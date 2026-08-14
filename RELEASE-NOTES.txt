@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed a possible crash when the note list refreshed after its screen had closed
 
 
 2.40

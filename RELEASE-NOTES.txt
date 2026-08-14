@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed the notes list widget leaving a database cursor open each time it updates
 
 
 2.40

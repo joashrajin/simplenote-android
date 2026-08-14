@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed the app logs shared with support losing entries and the device and account details once the log fills up
 
 
 2.40

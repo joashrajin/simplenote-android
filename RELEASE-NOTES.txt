@@ -1,5 +1,6 @@
 2.41
 -----
+* Stopped the Markdown preview from loading a font from Google Fonts, so previews make no network request
 
 
 2.40

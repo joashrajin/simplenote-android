@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed tapping the notes list widget's background opening a new note instead of the notes list
 * Fixed the notes list widget leaving a database cursor open each time it updates
 
 

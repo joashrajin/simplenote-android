@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed the notes list widget showing blank or wrong rows, or crashing, while its notes are loading
 
 
 2.40

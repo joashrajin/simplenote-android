@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed searches for words with more than one hyphen, such as state-of-the-art or a date like 2026-08-14
 
 
 2.40

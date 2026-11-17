@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed resizing the notes list widget leaving its notes and buttons unresponsive until the next refresh, and the note widget setup showing a note picker when signed out
 * Fixed the notes list widget showing blank or wrong rows, or crashing, while its notes are loading
 
 

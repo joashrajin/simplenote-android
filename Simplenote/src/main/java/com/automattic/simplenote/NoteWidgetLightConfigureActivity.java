@@ -69,6 +69,7 @@ public class NoteWidgetLightConfigureActivity extends AppCompatActivity {
         if (user.getStatus().equals(User.Status.NOT_AUTHORIZED)) {
             Toast.makeText(NoteWidgetLightConfigureActivity.this, R.string.log_in_add_widget, Toast.LENGTH_LONG).show();
             finish();
+            return;
         }
 
         // Get widget information

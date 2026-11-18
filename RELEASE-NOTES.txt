@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed Rate Us in About showing a browser error instead of opening the Play Store
 
 
 2.40

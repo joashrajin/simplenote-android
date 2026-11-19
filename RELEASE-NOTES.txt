@@ -1,5 +1,6 @@
 2.41
 -----
+* Imported notes keep their creation and modification times: dates in the imported file are now parsed as UTC, so they are no longer shifted by the device time zone
 
 
 2.40

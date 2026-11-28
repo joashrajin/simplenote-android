@@ -10,17 +10,17 @@
     android:layout_width="match_parent"
     android:orientation="vertical">
 
-    <ListView
-        android:id="@android:id/list"
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/note_list"
         android:background="@android:color/transparent"
         android:clipToPadding="false"
-        android:divider="@null"
         android:layout_height="match_parent"
         android:layout_width="match_parent"
         android:paddingBottom="@dimen/note_list_item_padding_bottom_button"
         android:scrollbarStyle="outsideOverlay"
+        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
         tools:listitem="@layout/note_list_row">
-    </ListView>
+    </androidx.recyclerview.widget.RecyclerView>
 
     <include
         android:id="@android:id/empty"

@@ -540,9 +540,9 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
         // Disable long press on notes when viewing Trash.
         if (mSelectedTag.id == TRASH_ID) {
-            getNoteListFragment().getListView().setLongClickable(false);
+            getNoteListFragment().setLongClickable(false);
         } else {
-            getNoteListFragment().getListView().setLongClickable(true);
+            getNoteListFragment().setLongClickable(true);
         }
 
         getNoteListFragment().refreshListFromNavSelect();
@@ -1313,16 +1313,8 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     }
 
     public void scrollToSelectedNote(String id) {
-        if (mNoteListFragment != null && mNoteListFragment.getListAdapter() != null) {
-            ListAdapter listAdapter = mNoteListFragment.getListAdapter();
-            ListView listView = mNoteListFragment.getListView();
-
-            for (int i = 0; i < listAdapter.getCount(); i++) {
-                if (((Note) listAdapter.getItem(i + listView.getHeaderViewsCount())).getSimperiumKey().equals(id)) {
-                    listView.smoothScrollToPosition(i);
-                    break;
-                }
-            }
+        if (mNoteListFragment != null) {
+            mNoteListFragment.scrollToNote(id);
         }
     }
 
@@ -1480,7 +1472,6 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
                 }
 
                 if (mNoteListFragment != null) {
-                    mNoteListFragment.setActivateOnItemClick(true);
                     mNoteListFragment.setDividerVisible(true);
                 }
 
@@ -1489,7 +1480,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
                     onNoteSelected(mCurrentNote.getSimperiumKey(), null, mCurrentNote.isMarkdownEnabled(), mCurrentNote.isPreviewEnabled());
                 } else {
                     mNoteEditorFragment.setPlaceholderVisible(true);
-                    mNoteListFragment.getListView().clearChoices();
+                    mNoteListFragment.clearSelection();
                 }
 
                 invalidateOptionsMenu();
@@ -1531,9 +1522,8 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             // Remove the editor fragment when rotating back to portrait
             mCurrentNote = null;
             if (mNoteListFragment != null) {
-                mNoteListFragment.setActivateOnItemClick(false);
                 mNoteListFragment.setDividerVisible(false);
-                mNoteListFragment.setActivatedPosition(ListView.INVALID_POSITION);
+                mNoteListFragment.clearSelection();
                 mNoteListFragment.refreshList();
             }
             FragmentManager fm = getSupportFragmentManager();
@@ -1703,6 +1693,12 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             mNoteEditorFragment.clearMarkdown();
             mNoteEditorFragment.hideMarkdown();
             mIsShowingMarkdown = false;
+        }
+    }
+
+    public void hideDetailPlaceholder() {
+        if (DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment != null) {
+            mNoteEditorFragment.setPlaceholderVisible(false);
         }
     }
 

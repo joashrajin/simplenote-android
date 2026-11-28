@@ -6,6 +6,7 @@ import static com.automattic.simplenote.models.Suggestion.Type.HISTORY;
 import static com.automattic.simplenote.models.Suggestion.Type.QUERY;
 import static com.automattic.simplenote.models.Suggestion.Type.TAG;
 import static com.automattic.simplenote.search.SearchQueryBuilder.TAG_PREFIX;
+import static com.automattic.simplenote.utils.TagsAdapter.TRASH_ID;
 import static com.automattic.simplenote.utils.PrefUtils.ALPHABETICAL_ASCENDING;
 import static com.automattic.simplenote.utils.PrefUtils.ALPHABETICAL_DESCENDING;
 import static com.automattic.simplenote.utils.PrefUtils.DATE_CREATED_ASCENDING;
@@ -50,9 +51,10 @@ import android.widget.Toast;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 import androidx.appcompat.widget.PopupMenu;
-import androidx.fragment.app.ListFragment;
+import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.DiffUtil;
+import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -86,7 +88,10 @@ import com.simperium.client.Bucket.ObjectCursor;
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import dagger.hilt.android.AndroidEntryPoint;
 
@@ -100,7 +105,7 @@ import dagger.hilt.android.AndroidEntryPoint;
  * interface.
  */
 @AndroidEntryPoint
-public class NoteListFragment extends ListFragment implements AdapterView.OnItemLongClickListener, AbsListView.MultiChoiceModeListener {
+public class NoteListFragment extends Fragment {
     /**
      * The preferences key representing the activated item position. Only used on tablets.
      */
@@ -124,7 +129,9 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
         public void onNoteSelected(String noteID, String matchOffsets, boolean isMarkdownEnabled, boolean isPreviewEnabled) {
         }
     };
-    protected NotesCursorAdapter mNotesAdapter;
+    protected NoteListAdapter mListAdapter;
+    private RecyclerView mRecyclerView;
+    private View mEmptyView;
     private ActionMode mActionMode;
     private View mRootView;
     private RobotoRegularTextView mEmptyViewButton;
@@ -133,7 +140,7 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
     private View mDividerLine;
     private FloatingActionButton mFloatingActionButton;
     private boolean mIsCondensedNoteList;
-    private ListView mList;
+    private final Set<Integer> mSelectedPositions = new HashSet<>();
     private RecyclerView mSuggestionList;
     private RelativeLayout mSuggestionLayout;
     private String mSelectedNoteId;
@@ -164,38 +171,27 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
     public NoteListFragment() {
     }
 
-    @Override
-    public boolean onItemLongClick(AdapterView<?> adapterView, View view, int position, long l) {
-        getListView().setChoiceMode(ListView.CHOICE_MODE_MULTIPLE_MODAL);
-        getListView().setItemChecked(position, true);
-
-        if (mActionMode == null) {
-            requireActivity().startActionMode(this);
+    private final ActionMode.Callback mActionModeCallback = new ActionMode.Callback() {
+        @Override
+        public boolean onCreateActionMode(ActionMode actionMode, Menu menu) {
+            mCallbacks.onActionModeCreated();
+            MenuInflater inflater = actionMode.getMenuInflater();
+            inflater.inflate(R.menu.bulk_edit, menu);
+            DrawableUtils.tintMenuWithAttribute(getActivity(), menu, R.attr.colorPrimary);
+            mActionMode = actionMode;
+            return true;
         }
 
-        return true;
-    }
+        @Override
+        public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+            return false;
+        }
 
-    @Override
-    public boolean onCreateActionMode(ActionMode actionMode, Menu menu) {
-        mCallbacks.onActionModeCreated();
-        MenuInflater inflater = actionMode.getMenuInflater();
-        inflater.inflate(R.menu.bulk_edit, menu);
-        DrawableUtils.tintMenuWithAttribute(getActivity(), menu, R.attr.colorPrimary);
-        mActionMode = actionMode;
-        return true;
-    }
-
-    @Override
-    public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
-        return false;
-    }
-
-    @Override
-    public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
-        if (getListView().getCheckedItemIds().length > 0) {
-            switch (item.getItemId()) {
-                case R.id.menu_link:
+        @Override
+        public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+            if (!mSelectedPositions.isEmpty()) {
+                int itemId = item.getItemId();
+                if (itemId == R.id.menu_link) {
                     AnalyticsTracker.track(
                         AnalyticsTracker.Stat.INTERNOTE_LINK_COPIED,
                         AnalyticsTracker.CATEGORY_LINK,
@@ -203,33 +199,67 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
                     );
                     BrowserUtils.copyToClipboard(requireContext(), getSelectedNoteLinks());
                     mode.finish();
-                    break;
-                case R.id.menu_trash:
+                    return true;
+                } else if (itemId == R.id.menu_trash) {
                     trashSelectedNotes();
-                    break;
-                case R.id.menu_pin:
+                    return true;
+                } else if (itemId == R.id.menu_pin) {
                     pinSelectedNotes();
-                    break;
+                    return true;
+                }
             }
+            return false;
         }
 
-        return false;
+        @Override
+        public void onDestroyActionMode(ActionMode mode) {
+            mCallbacks.onActionModeDestroyed();
+            mActionMode = null;
+            mSelectedPositions.clear();
+            if (mListAdapter != null) {
+                mListAdapter.setSelectedPositions(mSelectedPositions);
+                mListAdapter.notifyDataSetChanged();
+            }
+            if (getActivity() != null) {
+                NotesActivity notesActivity = (NotesActivity) getActivity();
+                if (mSelectedNoteId == null) {
+                    notesActivity.showDetailPlaceholder();
+                }
+            }
+        }
+    };
+
+    private void startActionMode() {
+        if (getActivity() != null) {
+            mActionMode = getActivity().startActionMode(mActionModeCallback);
+        }
     }
 
-    /**
-     * Replaces PinNotesTask: the legacy task toggled each checked note, so the selection is
-     * partitioned by current pin state before delegating to the repository-backed view model.
-     * The completion callback reproduces onPostExecute verbatim.
-     */
+    private void togglePositionSelection(int position) {
+        if (mSelectedPositions.contains(position)) {
+            mSelectedPositions.remove(position);
+        } else {
+            mSelectedPositions.add(position);
+        }
+        if (mSelectedPositions.isEmpty() && mActionMode != null) {
+            mActionMode.finish();
+        } else if (mActionMode != null) {
+            int checkedCount = mSelectedPositions.size();
+            mActionMode.setTitle(getResources().getQuantityString(R.plurals.selected_notes, checkedCount, checkedCount));
+            if (mListAdapter != null) {
+                mListAdapter.setSelectedPositions(mSelectedPositions);
+                mListAdapter.notifyDataSetChanged();
+            }
+        }
+    }
+
     private void pinSelectedNotes() {
-        SparseBooleanArray selectedRows = getListView().getCheckedItemPositions();
         List<String> notesToPin = new ArrayList<>();
         List<String> notesToUnpin = new ArrayList<>();
 
-        for (int i = 0; i < selectedRows.size(); i++) {
-            if (selectedRows.valueAt(i)) {
-                Note note = mNotesAdapter.getItem(selectedRows.keyAt(i));
-
+        for (int position : mSelectedPositions) {
+            if (position >= 0 && position < mListAdapter.getItemCount()) {
+                Note note = mListAdapter.getNote(position);
                 if (note.isPinned()) {
                     notesToUnpin.add(note.getSimperiumKey());
                 } else {
@@ -239,24 +269,21 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
         }
 
         mViewModel.pinNotes(notesToPin, notesToUnpin, () -> {
-            mActionMode.finish();
+            if (mActionMode != null) {
+                mActionMode.finish();
+            }
             refreshList();
         });
     }
 
-    /**
-     * Replaces TrashNotesTask with the same toggle partitioning as {@link #pinSelectedNotes()};
-     * every selected key feeds the undo bar, exactly as the legacy task collected them.
-     */
     private void trashSelectedNotes() {
-        SparseBooleanArray selectedRows = getListView().getCheckedItemPositions();
         List<String> notesToTrash = new ArrayList<>();
         List<String> notesToRestore = new ArrayList<>();
         final List<String> deletedNoteIds = new ArrayList<>();
 
-        for (int i = 0; i < selectedRows.size(); i++) {
-            if (selectedRows.valueAt(i)) {
-                Note note = mNotesAdapter.getItem(selectedRows.keyAt(i));
+        for (int position : mSelectedPositions) {
+            if (position >= 0 && position < mListAdapter.getItemCount()) {
+                Note note = mListAdapter.getNote(position);
                 deletedNoteIds.add(note.getSimperiumKey());
 
                 if (note.isDeleted()) {
@@ -276,54 +303,45 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
 
             if (!isDetached()) {
                 updateSelectionAfterTrashAction();
-                mActionMode.finish();
+                if (mActionMode != null) {
+                    mActionMode.finish();
+                }
                 refreshList();
             }
         });
     }
 
     private String getSelectedNoteLinks() {
-        SparseBooleanArray checkedPositions = getListView().getCheckedItemPositions();
         StringBuilder links = new StringBuilder();
-
-        for (int i = 0; i < checkedPositions.size(); i++) {
-            if (checkedPositions.valueAt(i)) {
-                Note note = mNotesAdapter.getItem(checkedPositions.keyAt(i));
+        for (int position : mSelectedPositions) {
+            if (position >= 0 && position < mListAdapter.getItemCount()) {
+                Note note = mListAdapter.getNote(position);
                 links.append(SimplenoteLinkify.getNoteLinkWithTitle(note.getTitle(), note.getSimperiumKey())).append("\n");
             }
         }
-
         return links.toString();
     }
 
     public List<Integer> getSelectedNotesPositions() {
-        SparseBooleanArray checkedPositions = getListView().getCheckedItemPositions();
-        ArrayList<Integer> positions = new ArrayList<>();
-
-        for (int i = 0; i < checkedPositions.size(); i++) {
-            if (checkedPositions.valueAt(i)) {
-                positions.add(checkedPositions.keyAt(i) - mList.getHeaderViewsCount());
-            }
-        }
-
+        List<Integer> positions = new ArrayList<>(mSelectedPositions);
+        Collections.sort(positions);
         return positions;
     }
 
     public void updateSelectionAfterTrashAction() {
         if (DisplayUtils.isLargeScreenLandscape(getActivity())) {
-            // Try to find the nearest note to the first deleted item
             List<Integer> deletedNotesPositions = getSelectedNotesPositions();
+            if (deletedNotesPositions.isEmpty()) return;
+
             int firstDeletedNote = deletedNotesPositions.get(0);
             int positionToSelect = -1;
-            // Loop through the notes below
-            for (int i = firstDeletedNote + 1; i < mNotesAdapter.getCount(); i++) {
+            for (int i = firstDeletedNote + 1; i < mListAdapter.getItemCount(); i++) {
                 if (!deletedNotesPositions.contains(i)) {
                     positionToSelect = i;
                     break;
                 }
             }
             if (positionToSelect == -1) {
-                // Loop through the above notes
                 for (int i = firstDeletedNote - 1; i >= 0; i--) {
                     if (!deletedNotesPositions.contains(i)) {
                         positionToSelect = i;
@@ -332,42 +350,19 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
                 }
             }
 
-            if (positionToSelect != -1) {
-                Note noteToSelect = mNotesAdapter.getItem(positionToSelect + mList.getHeaderViewsCount());
+            if (positionToSelect != -1 && positionToSelect < mListAdapter.getItemCount()) {
+                Note noteToSelect = mListAdapter.getNote(positionToSelect);
                 mCallbacks.onNoteSelected(noteToSelect.getSimperiumKey(), null, noteToSelect.isMarkdownEnabled(), noteToSelect.isPreviewEnabled());
-                // As we will trigger a list refresh later, save the selectedNoteId
                 mSelectedNoteId = noteToSelect.getSimperiumKey();
+                if (mListAdapter != null) {
+                    mListAdapter.setSelectedNoteId(mSelectedNoteId);
+                }
             } else {
-                // The list of notes is empty
-                ((NotesActivity) requireActivity()).showDetailPlaceholder();
+                if (getActivity() != null) {
+                    ((NotesActivity) getActivity()).showDetailPlaceholder();
+                }
             }
         }
-    }
-
-    @Override
-    public void onDestroyActionMode(ActionMode mode) {
-        mCallbacks.onActionModeDestroyed();
-        mActionMode = null;
-        if (getActivity() != null) {
-            NotesActivity notesActivity = (NotesActivity) getActivity();
-            setActivateOnItemClick(DisplayUtils.isLargeScreenLandscape(notesActivity));
-            if (mSelectedNoteId == null) {
-                notesActivity.showDetailPlaceholder();
-            }
-        }
-    }
-
-    @Override
-    public void onItemCheckedStateChanged(ActionMode actionMode, int position, long id, boolean checked) {
-        int checkedCount = getListView().getCheckedItemCount();
-
-        if (checkedCount == 0) {
-            actionMode.setTitle("");
-        } else {
-            actionMode.setTitle(getResources().getQuantityString(R.plurals.selected_notes, checkedCount, checkedCount));
-        }
-
-        actionMode.invalidate();
     }
 
     @Override
@@ -412,37 +407,28 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
 
         mRootView = view.findViewById(R.id.list_root);
 
-        LinearLayout emptyView = view.findViewById(android.R.id.empty);
-        emptyView.setVisibility(View.GONE);
-        mEmptyViewButton = emptyView.findViewById(R.id.button);
-        mEmptyViewImage = emptyView.findViewById(R.id.image);
-        mEmptyViewText = emptyView.findViewById(R.id.text);
+        mEmptyView = view.findViewById(android.R.id.empty);
+        mEmptyView.setVisibility(View.GONE);
+        mEmptyViewButton = mEmptyView.findViewById(R.id.button);
+        mEmptyViewImage = mEmptyView.findViewById(R.id.image);
+        mEmptyViewText = mEmptyView.findViewById(R.id.text);
         setEmptyListImage(R.drawable.ic_notes_24dp);
         setEmptyListMessage(getString(R.string.empty_notes_all));
         mDividerLine = view.findViewById(R.id.divider_line);
 
         if (DisplayUtils.isLargeScreenLandscape(notesActivity)) {
-            setActivateOnItemClick(true);
             mDividerLine.setVisibility(View.VISIBLE);
         }
 
         mFloatingActionButton = view.findViewById(R.id.fab_button);
-        mFloatingActionButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                createNewNote("", "action_bar_button");
+        mFloatingActionButton.setOnClickListener(v -> createNewNote("", "action_bar_button"));
+        mFloatingActionButton.setOnLongClickListener(v -> {
+            if (v.isHapticFeedbackEnabled()) {
+                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             }
-        });
-        mFloatingActionButton.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                if (v.isHapticFeedbackEnabled()) {
-                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                }
 
-                Toast.makeText(getContext(), requireContext().getString(R.string.new_note), Toast.LENGTH_SHORT).show();
-                return true;
-            }
+            Toast.makeText(getContext(), requireContext().getString(R.string.new_note), Toast.LENGTH_SHORT).show();
+            return true;
         });
 
         mSuggestionLayout = view.findViewById(R.id.suggestion_layout);
@@ -451,16 +437,63 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
         mSuggestionList.setAdapter(mSuggestionAdapter);
         mSuggestionList.setLayoutManager(new LinearLayoutManager(requireContext()));
 
-        mList = view.findViewById(android.R.id.list);
+        mRecyclerView = view.findViewById(R.id.note_list);
+        mRecyclerView.setLayoutManager(new LinearLayoutManager(requireContext()));
 
-        mNotesAdapter = new NotesCursorAdapter(requireContext(), null, 0);
-        setListAdapter(mNotesAdapter);
+        mListAdapter = new NoteListAdapter(
+            (note, position) -> {
+                if (mActionMode != null) {
+                    togglePositionSelection(position);
+                } else {
+                    onNoteClicked(note, position);
+                }
+                return kotlin.Unit.INSTANCE;
+            },
+            (note, position) -> {
+                if (mActionMode == null) {
+                    NotesActivity activity = (NotesActivity) getActivity();
+                    if (activity != null && activity.getSelectedTag() != null && activity.getSelectedTag().id != TRASH_ID) {
+                        startActionMode();
+                        togglePositionSelection(position);
+                        return true;
+                    }
+                }
+                return false;
+            }
+        );
+        mRecyclerView.setAdapter(mListAdapter);
+
+        ItemTouchHelper itemTouchHelper = new ItemTouchHelper(new ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT | ItemTouchHelper.RIGHT) {
+            @Override
+            public boolean onMove(@NonNull RecyclerView recyclerView, @NonNull RecyclerView.ViewHolder viewHolder, @NonNull RecyclerView.ViewHolder target) {
+                return false;
+            }
+
+            @Override
+            public void onSwiped(@NonNull RecyclerView.ViewHolder viewHolder, int direction) {
+                int position = viewHolder.getAdapterPosition();
+                if (position != RecyclerView.NO_POSITION && position < mListAdapter.getItemCount()) {
+                    Note note = mListAdapter.getNote(position);
+                    NotesActivity activity = (NotesActivity) getActivity();
+                    if (activity != null) {
+                        activity.trashNote(note);
+                    }
+                }
+            }
+
+            @Override
+            public int getSwipeDirs(@NonNull RecyclerView recyclerView, @NonNull RecyclerView.ViewHolder viewHolder) {
+                NotesActivity activity = (NotesActivity) getActivity();
+                if (activity != null && activity.getSelectedTag() != null && activity.getSelectedTag().id == TRASH_ID) {
+                    return 0;
+                }
+                return super.getSwipeDirs(recyclerView, viewHolder);
+            }
+        });
+        itemTouchHelper.attachToRecyclerView(mRecyclerView);
 
         mViewModel.getNoteList().observe(getViewLifecycleOwner(), this::onNoteListUpdated);
         mViewModel.getSuggestions().observe(getViewLifecycleOwner(), this::onSuggestionsUpdated);
-
-        getListView().setOnItemLongClickListener(this);
-        getListView().setMultiChoiceModeListener(this);
     }
 
     /**
@@ -484,11 +517,30 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
      * changeCursor; the invalid-query contract clears the list. On a sticky redelivery (view
      * recreated, same update instance) only the idempotent cursor swap repeats.
      */
+    private void onNoteClicked(Note note, int position) {
+        if (note == null) return;
+        mSelectedNoteId = note.getSimperiumKey();
+        if (mListAdapter != null) {
+            mListAdapter.setSelectedNoteId(mSelectedNoteId);
+            mListAdapter.notifyDataSetChanged();
+        }
+
+        String matchOffsets = null;
+        if (mViewModel.isSearching()) {
+            matchOffsets = mRenderedSearchSnapshot;
+        }
+
+        mCallbacks.onNoteSelected(
+            note.getSimperiumKey(),
+            matchOffsets,
+            note.isMarkdownEnabled(),
+            note.isPreviewEnabled()
+        );
+    }
+
     private void onNoteListUpdated(NoteListUpdate update) {
         int count;
 
-        // Reproduces the legacy onPostExecute suppression: no swap or side effects while the
-        // activity is gone or finishing. An unconsumed update's cursor is closed by the model.
         if (getActivity() == null || getActivity().isFinishing()) {
             return;
         }
@@ -497,8 +549,6 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
             NoteQueryResult.Notes notes = (NoteQueryResult.Notes) update.getResult();
             Bucket.ObjectCursor<Note> cursor = notes.getCursor();
 
-            // Defensive since the search path joined the shared pipeline (nothing swaps
-            // cursors around the model anymore): never hand the adapter a closed cursor.
             if (cursor.isClosed()) {
                 if (mViewModel.isSearching()) {
                     mViewModel.refreshListForSearch();
@@ -509,11 +559,23 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
             }
 
             mRenderedSearchSnapshot = notes.getSearchSnapshot();
-            mNotesAdapter.changeCursor(cursor);
-            count = mNotesAdapter.getCount();
+            List<Note> list = cursorToNotesList(cursor);
+            if (mListAdapter != null) {
+                mListAdapter.setCondensed(mIsCondensedNoteList);
+                mListAdapter.setSearching(mViewModel.isSearching());
+                mListAdapter.setTitleFontSize(mTitleFontSize);
+                mListAdapter.setPreviewFontSize(mPreviewFontSize);
+                mListAdapter.setSortPreference(PrefUtils.getIntPref(requireContext(), PrefUtils.PREF_SORT_ORDER));
+                mListAdapter.setSelectedNoteId(mSelectedNoteId);
+                mListAdapter.setSelectedPositions(mSelectedPositions);
+                mListAdapter.submitList(list);
+            }
+            count = list.size();
         } else {
             mRenderedSearchSnapshot = null;
-            mNotesAdapter.changeCursor(null);
+            if (mListAdapter != null) {
+                mListAdapter.submitList(Collections.emptyList());
+            }
             count = 0;
         }
 
@@ -528,27 +590,106 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
                 if (count == 0) {
                     notesActivity.showDetailPlaceholder();
                 } else {
-                    // Select the first note
                     selectFirstNote();
                 }
+            } else if (mSelectedNoteId != null && count > 0) {
+                notesActivity.hideDetailPlaceholder();
             }
 
             notesActivity.updateTrashMenuItem(true);
         }
 
-        if (mSelectedNoteId != null) {
-            setNoteSelected(mSelectedNoteId);
+        updateEmptyViewVisibility(count);
+    }
+
+    private List<Note> cursorToNotesList(Bucket.ObjectCursor<Note> cursor) {
+        List<Note> list = new ArrayList<>();
+        if (cursor != null && !cursor.isClosed()) {
+            cursor.moveToPosition(-1);
+            while (cursor.moveToNext()) {
+                list.add(cursor.getObject());
+            }
+        }
+        return list;
+    }
+
+    private void updateEmptyViewVisibility(int count) {
+        if (mEmptyView != null && mRecyclerView != null) {
+            if (count == 0) {
+                mEmptyView.setVisibility(View.VISIBLE);
+                mRecyclerView.setVisibility(View.GONE);
+            } else {
+                mEmptyView.setVisibility(View.GONE);
+                mRecyclerView.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
+    public void scrollToNote(String id) {
+        if (mRecyclerView != null && mListAdapter != null && id != null) {
+            for (int i = 0; i < mListAdapter.getItemCount(); i++) {
+                Note note = mListAdapter.getNote(i);
+                if (id.equals(note.getSimperiumKey())) {
+                    mRecyclerView.smoothScrollToPosition(i);
+                    break;
+                }
+            }
+        }
+    }
+
+    public void setLongClickable(boolean clickable) {
+        if (mRecyclerView != null) {
+            mRecyclerView.setLongClickable(clickable);
+        }
+    }
+
+    public void clearSelection() {
+        if (mActionMode != null) {
+            mActionMode.finish();
+        }
+        mSelectedNoteId = null;
+        mSelectedPositions.clear();
+        if (mListAdapter != null) {
+            mListAdapter.setSelectedNoteId(null);
+            mListAdapter.setSelectedPositions(mSelectedPositions);
+            mListAdapter.notifyDataSetChanged();
+        }
+    }
+
+    public void selectFirstNote() {
+        if (mListAdapter != null && mListAdapter.getItemCount() > 0) {
+            Note selectedNote = mListAdapter.getNote(0);
+            onNoteClicked(selectedNote, 0);
+        }
+    }
+
+    public void setNoteSelected(String selectedNoteID) {
+        mSelectedNoteId = selectedNoteID;
+        if (mListAdapter != null) {
+            mListAdapter.setSelectedNoteId(selectedNoteID);
+            mListAdapter.notifyDataSetChanged();
+        }
+    }
+
+    public void removeNote(String noteId) {
+        if (mSelectedNoteId != null && mSelectedNoteId.equals(noteId)) {
             mSelectedNoteId = null;
+            if (mListAdapter != null) {
+                mListAdapter.setSelectedNoteId(null);
+                mListAdapter.notifyDataSetChanged();
+            }
         }
     }
 
     public void showListPadding(boolean show) {
-        mList.setPadding(
-            mList.getPaddingLeft(),
-            mList.getPaddingTop(),
-            mList.getPaddingRight(),
-            show ? (int) getResources().getDimension(R.dimen.note_list_item_padding_bottom_button) : 0
-        );
+        if (mRecyclerView != null) {
+            mRecyclerView.setPadding(
+                mRecyclerView.getPaddingLeft(),
+                mRecyclerView.getPaddingTop(),
+                mRecyclerView.getPaddingRight(),
+                show ? (int) getResources().getDimension(R.dimen.note_list_item_padding_bottom_button) : 0
+            );
+        }
     }
 
     public void createNewNote(String title, String label) {
@@ -629,65 +770,8 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
         }
     }
 
-    @Override
-    public void onListItemClick(@NonNull ListView listView, @NonNull View view, int position, long id) {
-        if (!isAdded()) return;
-        super.onListItemClick(listView, view, position, id);
-
-        NoteViewHolder holder = (NoteViewHolder) view.getTag();
-        String noteID = holder.getNoteId();
-
-        if (noteID != null) {
-            Note note = mNotesAdapter.getItem(position);
-            mCallbacks.onNoteSelected(noteID, holder.mMatchOffsets, note.isMarkdownEnabled(), note.isPreviewEnabled());
-        }
-
-        mActivatedPosition = position;
-    }
-
-    /**
-     * Selects first row in the list if available
-     */
-    public void selectFirstNote() {
-        if (mNotesAdapter.getCount() > 0) {
-            Note selectedNote = mNotesAdapter.getItem(mList.getHeaderViewsCount());
-            mCallbacks.onNoteSelected(selectedNote.getSimperiumKey(), null, selectedNote.isMarkdownEnabled(), selectedNote.isPreviewEnabled());
-        }
-    }
-
-    @Override
-    public void onSaveInstanceState(@NonNull Bundle outState) {
-        super.onSaveInstanceState(outState);
-        if (mActivatedPosition != ListView.INVALID_POSITION) {
-            // Serialize and persist the activated item position.
-            outState.putInt(STATE_ACTIVATED_POSITION, mActivatedPosition);
-        }
-    }
-
     public View getRootView() {
         return mRootView;
-    }
-
-    /**
-     * Turns on activate-on-click mode. When this mode is on, list items will be
-     * given the 'activated' state when touched.
-     */
-    public void setActivateOnItemClick(boolean activateOnItemClick) {
-        // When setting CHOICE_MODE_SINGLE, ListView will automatically
-        // give items the 'activated' state when touched.
-        getListView().setChoiceMode(activateOnItemClick ? ListView.CHOICE_MODE_SINGLE : ListView.CHOICE_MODE_NONE);
-    }
-
-    public void setActivatedPosition(int position) {
-        if (getListView() != null) {
-            if (position == ListView.INVALID_POSITION) {
-                getListView().setItemChecked(mActivatedPosition, false);
-            } else {
-                getListView().setItemChecked(position, true);
-            }
-
-            mActivatedPosition = position;
-        }
     }
 
     public void setDividerVisible(boolean visible) {
@@ -780,25 +864,6 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
         }
     }
 
-    public void setNoteSelected(String selectedNoteID) {
-        // Loop through notes and set note selected if found
-        //noinspection unchecked
-        ObjectCursor<Note> cursor = (ObjectCursor<Note>) mNotesAdapter.getCursor();
-        if (cursor != null) {
-            for (int i = 0; i < cursor.getCount(); i++) {
-                cursor.moveToPosition(i);
-                String noteKey = cursor.getSimperiumKey();
-                if (noteKey != null && noteKey.equals(selectedNoteID)) {
-                    setActivatedPosition(i + mList.getHeaderViewsCount());
-                    return;
-                }
-            }
-        }
-
-        // Didn't find the note, let's try again after the cursor updates (see onNoteListUpdated)
-        mSelectedNoteId = selectedNoteID;
-    }
-
     /**
      * The search entry point NotesActivity's query listeners drive. State, suggestions, and
      * the submit refresh live in the view model; only the overlay visibility stays here (the
@@ -850,205 +915,6 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
          * Callback for when a note has been selected.
          */
         void onNoteSelected(String noteID, String matchOffsets, boolean isMarkdownEnabled, boolean isPreviewEnabled);
-    }
-
-    // view holder for NotesCursorAdapter
-    private static class NoteViewHolder {
-        private ImageView mHasCollaborators;
-        private ImageView mPinned;
-        private ImageView mPublished;
-        private TextView mContent;
-        private TextView mDate;
-        private TextView mTitle;
-        private String mMatchOffsets;
-        private String mNoteId;
-        private View mStatus;
-
-        public String getNoteId() {
-            return mNoteId;
-        }
-
-        public void setNoteId(String noteId) {
-            mNoteId = noteId;
-        }
-    }
-
-    public class NotesCursorAdapter extends CursorAdapter {
-        private ObjectCursor<Note> mCursor;
-
-        private SearchSnippetFormatter.SpanFactory mSnippetHighlighter = new TextHighlighter(requireActivity(),
-            R.attr.listSearchHighlightForegroundColor, R.attr.listSearchHighlightBackgroundColor);
-
-        public NotesCursorAdapter(Context context, ObjectCursor<Note> c, int flags) {
-            super(context, c, flags);
-            mCursor = c;
-        }
-
-        public void changeCursor(ObjectCursor<Note> cursor) {
-            mCursor = cursor;
-            super.changeCursor(cursor);
-        }
-
-        @Override
-        public Note getItem(int position) {
-            mCursor.moveToPosition(position - mList.getHeaderViewsCount());
-            return mCursor.getObject();
-        }
-
-        /*
-         *  nbradbury - implemented "holder pattern" to boost performance with large note lists
-         */
-        @Override
-        @SuppressLint("Range")
-        public View getView(final int position, View view, ViewGroup parent) {
-            final NoteViewHolder holder;
-
-            if (view == null) {
-                view = View.inflate(requireContext(), R.layout.note_list_row, null);
-                holder = new NoteViewHolder();
-                holder.mTitle = view.findViewById(R.id.note_title);
-                holder.mContent = view.findViewById(R.id.note_content);
-                holder.mDate = view.findViewById(R.id.note_date);
-                holder.mHasCollaborators = view.findViewById(R.id.note_shared);
-                holder.mPinned = view.findViewById(R.id.note_pinned);
-                holder.mPublished = view.findViewById(R.id.note_published);
-                holder.mStatus = view.findViewById(R.id.note_status);
-                view.setTag(holder);
-            } else {
-                holder = (NoteViewHolder) view.getTag();
-            }
-
-            if (holder.mTitle.getTextSize() != mTitleFontSize) {
-                holder.mTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, mTitleFontSize);
-                holder.mContent.setTextSize(TypedValue.COMPLEX_UNIT_SP, mPreviewFontSize);
-                holder.mDate.setTextSize(TypedValue.COMPLEX_UNIT_SP, mPreviewFontSize);
-            }
-
-            if (position == getListView().getCheckedItemPosition()) {
-                view.setActivated(true);
-            } else {
-                view.setActivated(false);
-            }
-
-            // for performance reasons we are going to get indexed values
-            // from the cursor instead of instantiating the entire bucket object
-            boolean isSearching = mViewModel.isSearching();
-            holder.mContent.setVisibility(mIsCondensedNoteList ? View.GONE : View.VISIBLE);
-            mCursor.moveToPosition(position);
-            holder.setNoteId(mCursor.getSimperiumKey());
-            Calendar date = getDateByPreference(mCursor.getObject());
-            holder.mDate.setText(date != null ? DateTimeUtils.getDateTextNumeric(date) : "");
-            holder.mDate.setVisibility(isSearching && date != null ? View.VISIBLE : View.GONE);
-            boolean hasCollaborators = mCursor.getObject().hasCollaborators();
-            holder.mHasCollaborators.setVisibility(!hasCollaborators || isSearching ? View.GONE : View.VISIBLE);
-            boolean isPinned = mCursor.getObject().isPinned();
-            holder.mPinned.setVisibility(!isPinned || isSearching ? View.GONE : View.VISIBLE);
-            boolean isPublished = !mCursor.getObject().getPublishedUrl().isEmpty();
-            holder.mPublished.setVisibility(!isPublished || isSearching ? View.GONE : View.VISIBLE);
-            boolean showIcons = isPinned || isPublished || hasCollaborators;
-            boolean showDate = isSearching && date != null;
-            holder.mStatus.setVisibility(showIcons || showDate ? View.VISIBLE : View.GONE);
-            String title = mCursor.getString(mCursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME));
-
-            if (TextUtils.isEmpty(title)) {
-                SpannableString newNoteString = new SpannableString(getString(R.string.new_note_list));
-                newNoteString.setSpan(new TextAppearanceSpan(getActivity(), R.style.UntitledNoteAppearance),
-                    0,
-                    newNoteString.length(),
-                    SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE
-                );
-                newNoteString.setSpan(new AbsoluteSizeSpan(mTitleFontSize, true),
-                    0,
-                    newNoteString.length(),
-                    SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE
-                );
-                holder.mTitle.setText(newNoteString);
-            } else {
-                SpannableStringBuilder titleChecklistString = new SpannableStringBuilder(title);
-                titleChecklistString = (SpannableStringBuilder) ChecklistUtils.addChecklistSpansForRegexAndColor(
-                    getContext(),
-                    titleChecklistString,
-                    ChecklistUtils.CHECKLIST_REGEX,
-                    ThemeUtils.getThemeTextColorId(getContext()),
-                    true
-                );
-                holder.mTitle.setText(titleChecklistString);
-            }
-
-            holder.mMatchOffsets = null;
-            int matchOffsetsIndex = -1;
-
-            try {
-                matchOffsetsIndex = mCursor.getColumnIndexOrThrow("match_offsets");
-            } catch (IllegalArgumentException ignored) {}
-
-            // Snippet rendering keys off the delivered search snapshot, never the live query
-            // text, so it can only see columns the displayed cursor was actually built with.
-            if (!TextUtils.isEmpty(mRenderedSearchSnapshot) && matchOffsetsIndex != -1) {
-                title = mCursor.getString(mCursor.getColumnIndexOrThrow(Note.MATCHED_TITLE_INDEX_NAME));
-                String snippet = mCursor.getString(mCursor.getColumnIndexOrThrow(Note.MATCHED_CONTENT_INDEX_NAME));
-                holder.mMatchOffsets = mCursor.getString(matchOffsetsIndex);
-
-                try {
-                    holder.mContent.setText(SearchSnippetFormatter.formatString(
-                        getContext(),
-                        snippet,
-                        mSnippetHighlighter,
-                        R.color.text_title_disabled));
-                    holder.mTitle.setText(SearchSnippetFormatter.formatString(
-                        getContext(),
-                        title,
-                        mSnippetHighlighter, ThemeUtils.getThemeTextColorId(getContext())));
-                } catch (NullPointerException e) {
-                    title = StrUtils.notNullStr(mCursor.getString(mCursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME)));
-                    holder.mTitle.setText(title);
-                    String matchedContentPreview = StrUtils.notNullStr(mCursor.getString(mCursor.getColumnIndexOrThrow(Note.CONTENT_PREVIEW_INDEX_NAME)));
-                    holder.mContent.setText(matchedContentPreview);
-                }
-            } else if (!mIsCondensedNoteList) {
-                String contentPreview = mCursor.getString(mCursor.getColumnIndexOrThrow(Note.CONTENT_PREVIEW_INDEX_NAME));
-
-                if (title == null || title.equals(contentPreview) || title.equals(getString(R.string.new_note_list))) {
-                    holder.mContent.setVisibility(View.GONE);
-                } else {
-                    holder.mContent.setText(contentPreview);
-                    SpannableStringBuilder checklistString = new SpannableStringBuilder(contentPreview);
-                    checklistString = (SpannableStringBuilder) ChecklistUtils.addChecklistSpansForRegexAndColor(
-                        getContext(),
-                        checklistString,
-                        ChecklistUtils.CHECKLIST_REGEX,
-                        R.color.text_title_disabled,
-                        true
-                    );
-                    holder.mContent.setText(checklistString);
-                }
-            }
-
-            // Add mouse right click support for showing a popup menu
-            view.setOnTouchListener(new View.OnTouchListener() {
-                @SuppressLint("ClickableViewAccessibility")
-                @Override
-                public boolean onTouch(View view, MotionEvent event) {
-                    if (event.getButtonState() == MotionEvent.BUTTON_SECONDARY && event.getAction() == MotionEvent.ACTION_DOWN) {
-                        showPopupMenuAtPosition(view, position);
-                        return true;
-                    }
-
-                    return false;
-                }
-            });
-
-            return view;
-        }
-
-        @Override
-        public View newView(Context context, Cursor cursor, ViewGroup viewGroup) {
-            return null;
-        }
-
-        @Override
-        public void bindView(View view, Context context, Cursor cursor) {
-        }
     }
 
     private class SuggestionAdapter extends RecyclerView.Adapter<SuggestionAdapter.ViewHolder> {
@@ -1221,11 +1087,11 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
     }
 
     private void showPopupMenuAtPosition(View view, int position) {
-        if (view.getContext() == null) {
+        if (view.getContext() == null || mListAdapter == null) {
             return;
         }
 
-        final Note note = mNotesAdapter.getItem(position + mList.getHeaderViewsCount());
+        final Note note = mListAdapter.getNote(position);
         if (note == null) {
             return;
         }
@@ -1234,14 +1100,13 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
         MenuInflater inflater = popup.getMenuInflater();
         inflater.inflate(R.menu.bulk_edit, popup.getMenu());
 
-        if (!getListView().isLongClickable()) {
-            // If viewing the trash, remove pin menu item and change trash menu title to 'Restore'
+        NotesActivity activity = (NotesActivity) getActivity();
+        if (activity != null && activity.getSelectedTag() != null && activity.getSelectedTag().id == TRASH_ID) {
             popup.getMenu().removeItem(R.id.menu_pin);
             if (popup.getMenu().getItem(POPUP_MENU_FIRST_ITEM_POSITION) != null) {
                 popup.getMenu().getItem(POPUP_MENU_FIRST_ITEM_POSITION).setTitle(R.string.restore);
             }
         } else if (popup.getMenu().getItem(POPUP_MENU_FIRST_ITEM_POSITION) != null) {
-            // If not viewing the trash, set pin menu title based on note pin state
             int pinTitle = note.isPinned() ? R.string.unpin_from_top : R.string.pin_to_top;
             popup.getMenu().getItem(POPUP_MENU_FIRST_ITEM_POSITION).setTitle(pinTitle);
         }

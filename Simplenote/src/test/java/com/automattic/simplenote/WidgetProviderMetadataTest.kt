@@ -5,7 +5,6 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.content.res.TypedArray
 import android.util.AttributeSet
-import android.util.TypedValue
 import android.util.Xml
 import android.view.View
 import android.view.ViewGroup
@@ -19,6 +18,7 @@ import androidx.annotation.StringRes
 import androidx.annotation.XmlRes
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -45,8 +45,6 @@ class WidgetProviderMetadataTest {
             expectedMinHeightRes = R.dimen.cell_widget,
             expectedTargetCellWidth = 2,
             expectedTargetCellHeight = 2,
-            expectedMaxResizeWidthDp = 530f,
-            expectedMaxResizeHeightDp = 530f,
             expectedConfigure = NoteWidgetLightConfigureActivity::class.java.name,
             expectedWidgetFeatures = AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE
         )
@@ -64,8 +62,6 @@ class WidgetProviderMetadataTest {
             expectedMinHeightRes = R.dimen.cell_widget,
             expectedTargetCellWidth = 2,
             expectedTargetCellHeight = 2,
-            expectedMaxResizeWidthDp = 530f,
-            expectedMaxResizeHeightDp = 530f,
             expectedConfigure = NoteWidgetDarkConfigureActivity::class.java.name,
             expectedWidgetFeatures = AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE
         )
@@ -83,8 +79,6 @@ class WidgetProviderMetadataTest {
             expectedMinHeightRes = R.dimen.cell_widget,
             expectedTargetCellWidth = 4,
             expectedTargetCellHeight = 3,
-            expectedMaxResizeWidthDp = 530f,
-            expectedMaxResizeHeightDp = 530f,
             expectedConfigure = null,
             expectedWidgetFeatures = 0
         )
@@ -102,8 +96,6 @@ class WidgetProviderMetadataTest {
             expectedMinHeightRes = R.dimen.cell_widget,
             expectedTargetCellWidth = 4,
             expectedTargetCellHeight = 3,
-            expectedMaxResizeWidthDp = 530f,
-            expectedMaxResizeHeightDp = 530f,
             expectedConfigure = null,
             expectedWidgetFeatures = 0
         )
@@ -138,8 +130,6 @@ class WidgetProviderMetadataTest {
         expectedMinHeightRes: Int,
         expectedTargetCellWidth: Int,
         expectedTargetCellHeight: Int,
-        expectedMaxResizeWidthDp: Float,
-        expectedMaxResizeHeightDp: Float,
         expectedConfigure: String?,
         expectedWidgetFeatures: Int
     ) {
@@ -163,8 +153,9 @@ class WidgetProviderMetadataTest {
             assertEquals(expectedMinHeightRes, readResourceId(attrs, android.R.attr.minHeight))
             assertEquals(expectedTargetCellWidth, readInt(attrs, android.R.attr.targetCellWidth))
             assertEquals(expectedTargetCellHeight, readInt(attrs, android.R.attr.targetCellHeight))
-            assertDimensionDp(expectedMaxResizeWidthDp, attrs, android.R.attr.maxResizeWidth)
-            assertDimensionDp(expectedMaxResizeHeightDp, attrs, android.R.attr.maxResizeHeight)
+            // No resize cap: widgets keep growing as large as before on tablets and foldables.
+            assertFalse(readAttr(attrs, android.R.attr.maxResizeWidth) { it.hasValue(0) })
+            assertFalse(readAttr(attrs, android.R.attr.maxResizeHeight) { it.hasValue(0) })
             assertEquals(expectedWidgetFeatures, readInt(attrs, android.R.attr.widgetFeatures))
 
             val configure = readAttr(attrs, android.R.attr.configure) { it.getString(0) }
@@ -184,14 +175,6 @@ class WidgetProviderMetadataTest {
     private fun readInt(attrs: AttributeSet, @AttrRes attr: Int): Int =
         readAttr(attrs, attr) { it.getInt(0, 0) }
 
-    private fun assertDimensionDp(expectedDp: Float, attrs: AttributeSet, @AttrRes attr: Int) {
-        val value = TypedValue()
-        val hasValue = readAttr(attrs, attr) { it.getValue(0, value) }
-        assertTrue("missing dimension attribute", hasValue)
-        assertEquals(TypedValue.TYPE_DIMENSION, value.type)
-        assertEquals(TypedValue.COMPLEX_UNIT_DIP, value.complexUnit)
-        assertEquals(expectedDp, TypedValue.complexToFloat(value.data), 0.01f)
-    }
 
     private fun <T> readAttr(attrs: AttributeSet, @AttrRes attr: Int, block: (TypedArray) -> T): T {
         val array = context.obtainStyledAttributes(attrs, intArrayOf(attr))

@@ -5,8 +5,6 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:description="@string/note_list_widget_description"
     android:initialLayout="@layout/note_list_widget_light_default"
-    android:maxResizeHeight="530dp"
-    android:maxResizeWidth="530dp"
     android:minHeight="@dimen/cell_widget"
     android:minWidth="@dimen/cell_widget_double"
     android:previewImage="@drawable/note_list_widget_preview_light"

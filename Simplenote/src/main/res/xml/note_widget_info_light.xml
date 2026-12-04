@@ -6,8 +6,6 @@
     android:configure="com.automattic.simplenote.NoteWidgetLightConfigureActivity"
     android:description="@string/note_widget_description"
     android:initialLayout="@layout/note_widget_light"
-    android:maxResizeHeight="530dp"
-    android:maxResizeWidth="530dp"
     android:minHeight="@dimen/cell_widget"
     android:minWidth="@dimen/cell_widget"
     android:previewImage="@drawable/note_widget_preview_light"

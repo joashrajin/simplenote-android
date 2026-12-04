@@ -253,6 +253,16 @@
     <string name="select_note">Select Note</string>
     <string name="log_in_add_widget">Log in to add this widget</string>
     <string name="log_in_use_widget">Log in to use widget</string>
+    <string name="note_widget_description">View and open a pinned note from your home screen.</string>
+    <string name="note_list_widget_description">Browse recent notes and create a new note from your home screen.</string>
+    <string name="note_widget_preview_title">To-Do List</string>
+    <string name="note_widget_preview_content">- Pick up groceries\n- Reply to Alex\n- Plan weekend trip</string>
+    <string name="note_list_widget_preview_title_1">Meeting Notes</string>
+    <string name="note_list_widget_preview_content_1">Review roadmap and assign next steps</string>
+    <string name="note_list_widget_preview_title_2">Shopping List</string>
+    <string name="note_list_widget_preview_content_2">Coffee beans, sourdough bread, olive oil</string>
+    <string name="note_list_widget_preview_title_3">Reading List</string>
+    <string name="note_list_widget_preview_content_3">The Design of Everyday Things</string>
 
     <string name="error">Error</string>
     <string name="restore">Restore</string>

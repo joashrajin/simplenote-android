@@ -8,6 +8,7 @@ import java.util.regex.Pattern
 
 object AutoBullet {
     private const val PATTERN_BULLET = "^([\\s]*)([-*+$CHAR_BULLET$CHAR_NO_BREAK_SPACE])[\\s]+(.*)$"
+    private val BULLET_PATTERN: Pattern = Pattern.compile(PATTERN_BULLET)
     private const val STR_SPACE = " "
 
     @JvmStatic
@@ -68,8 +69,7 @@ object AutoBullet {
     private fun extractBulletMetadata(input: String): BulletMetadata {
         val metadata = BulletMetadata()
 
-        val pattern = Pattern.compile(PATTERN_BULLET)
-        val matcher = pattern.matcher(input)
+        val matcher = BULLET_PATTERN.matcher(input)
 
         if (matcher.find()) {
             metadata.isBullet = true

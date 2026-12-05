@@ -15,39 +15,20 @@ package com.automattic.simplenote
  */
 class NoteEditorKeyboardState(isDismissed: Boolean = false) {
     var isDismissed: Boolean = isDismissed
-        get() {
-            if (hasPendingDismissal) {
-                field = true
-                hasPendingDismissal = false
-            }
-            return field
-        }
         private set
-
-    private var hasPendingDismissal: Boolean = false
 
     fun onKeyboardVisibilityChanged(isVisible: Boolean, isResumed: Boolean, hasWindowFocus: Boolean) {
         if (isVisible) {
             isDismissed = false
-            hasPendingDismissal = false
         } else if (isResumed && hasWindowFocus) {
-            hasPendingDismissal = true
-        } else {
-            hasPendingDismissal = false
+            isDismissed = true
         }
     }
 
     fun onWindowFocusChanged(hasFocus: Boolean) {
-        if (!hasFocus) {
-            hasPendingDismissal = false
-        } else if (hasPendingDismissal) {
-            isDismissed = true
-            hasPendingDismissal = false
-        }
     }
 
     fun onPause() {
-        hasPendingDismissal = false
     }
 
     fun shouldShowKeyboardOnResume(contentHasFocus: Boolean): Boolean = contentHasFocus && !isDismissed

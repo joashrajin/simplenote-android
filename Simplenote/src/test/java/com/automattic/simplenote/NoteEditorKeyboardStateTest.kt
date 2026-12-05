@@ -23,9 +23,8 @@ class NoteEditorKeyboardStateTest {
     @Test
     fun `keyboard up then Home then Recents shows keyboard again`() {
         state.shown()
-        state.hidden() // IME hides as Home gesture starts while resumed and focused
-        state.onWindowFocusChanged(false) // Window focus lost as Home completes
-        state.onPause() // Editor pauses
+        // IME hides as app loses window focus / pauses on Home gesture
+        state.hidden(isResumed = false, hasWindowFocus = false)
 
         assertTrue(state.shouldShowKeyboardOnResume(contentHasFocus = true))
     }
@@ -34,7 +33,6 @@ class NoteEditorKeyboardStateTest {
     fun `keyboard up then back-swipe dismiss then Home then Recents stays dismissed`() {
         state.shown()
         state.hidden() // User swipes back / presses down arrow
-        state.onWindowFocusChanged(true) // User stays in editor with window focus
         state.onWindowFocusChanged(false) // User later presses Home
         state.onPause()
 

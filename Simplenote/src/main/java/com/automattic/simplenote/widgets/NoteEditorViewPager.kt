@@ -10,18 +10,20 @@ open class NoteEditorViewPager @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : ViewPager(context, attrs) {
 
-    var isPagingEnabled: Boolean = false
+    private var mIsEnabled: Boolean = false
 
-    fun setPagingEnabled(enabled: Boolean) {
-        isPagingEnabled = enabled
+    open fun isPagingEnabled(): Boolean = mIsEnabled
+
+    open fun setPagingEnabled(enabled: Boolean) {
+        mIsEnabled = enabled
     }
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-        return isPagingEnabled && super.onInterceptTouchEvent(event)
+        return mIsEnabled && super.onInterceptTouchEvent(event)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!isPagingEnabled) {
+        if (!mIsEnabled) {
             return false
         }
 
@@ -33,10 +35,10 @@ open class NoteEditorViewPager @JvmOverloads constructor(
     }
 
     override fun performClick(): Boolean {
-        return isPagingEnabled && super.performClick()
+        return mIsEnabled && super.performClick()
     }
 
     override fun arrowScroll(direction: Int): Boolean {
-        return isPagingEnabled && super.arrowScroll(direction)
+        return mIsEnabled && super.arrowScroll(direction)
     }
 }

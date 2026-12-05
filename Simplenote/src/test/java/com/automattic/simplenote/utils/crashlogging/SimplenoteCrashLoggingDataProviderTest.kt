@@ -3,7 +3,10 @@ package com.automattic.simplenote.utils.crashlogging
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.utils.locale.LocaleProvider
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.kotlin.mock
@@ -38,5 +41,16 @@ class SimplenoteCrashLoggingDataProviderTest {
 
         assertFalse(provider.analyticsEnabledForCrashLogging())
         verify(repository).analyticsEnabledSnapshot()
+    }
+
+    @Test
+    fun userEmitsNullForCrashReports() = runTest {
+        val provider = SimplenoteCrashLoggingDataProvider(
+            mock<Simplenote>(),
+            localeProvider,
+            Provider { mock<PreferencesRepository>() }
+        )
+
+        assertNull(provider.user.first())
     }
 }

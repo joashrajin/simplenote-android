@@ -1,6 +1,5 @@
 package com.automattic.simplenote.utils.crashlogging
 
-import android.util.Log
 import com.automattic.android.tracks.crashlogging.CrashLoggingDataProvider
 import com.automattic.android.tracks.crashlogging.CrashLoggingUser
 import com.automattic.android.tracks.crashlogging.EventLevel
@@ -11,11 +10,9 @@ import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.utils.locale.LocaleProvider
-import com.simperium.client.User
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Provider
@@ -82,26 +79,9 @@ class SimplenoteCrashLoggingDataProvider @Inject constructor(
         return false
     }
 
-    private fun provideUser(): Flow<CrashLoggingUser?> =
-        flow {
-            emit(app.simperium?.user?.toCrashLoggingUser())
-        }.catch { e ->
-            Log.e(TAG, "Exception getting the user", e)
-            emit(null)
-        }
-
-    private fun User.toCrashLoggingUser(): CrashLoggingUser? {
-        if (userId.isNullOrEmpty()) return null
-
-        return CrashLoggingUser(
-            userID = userId,
-            email = email.orEmpty(),
-            username = ""
-        )
-    }
+    private fun provideUser(): Flow<CrashLoggingUser?> = flowOf(null)
 
     companion object {
         private const val DEBUG_RELEASE_NAME = "debug"
-        private val TAG: String = SimplenoteCrashLoggingDataProvider::class.java.getSimpleName()
     }
 }

@@ -130,9 +130,9 @@ class NoteWidgetLight : AppWidgetProvider() {
 
             views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
             views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.log_in_use_widget))
-            views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_dark, context.theme))
+            views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_light, context.theme))
             views.setTextViewText(R.id.widget_text_title, context.resources.getString(R.string.log_in_use_widget))
-            views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_dark, context.theme))
+            views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_light, context.theme))
             views.setViewVisibility(R.id.widget_text_content, View.GONE)
         } else {
             // Get note id from SharedPreferences
@@ -174,9 +174,9 @@ class NoteWidgetLight : AppWidgetProvider() {
                     // Set widget content
                     views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
                     views.setTextViewText(R.id.widget_text, title)
-                    views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_dark, context.theme))
+                    views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_light, context.theme))
                     views.setTextViewText(R.id.widget_text_title, title)
-                    views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_dark, context.theme))
+                    views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_light, context.theme))
                     var contentSpan = SpannableStringBuilder(content)
                     contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
                         contentSpan,
@@ -199,17 +199,17 @@ class NoteWidgetLight : AppWidgetProvider() {
 
                     views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
                     views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.note_not_found))
-                    views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_dark, context.theme))
+                    views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_light, context.theme))
                     views.setTextViewText(R.id.widget_text_title, context.resources.getString(R.string.note_not_found))
-                    views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_dark, context.theme))
+                    views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_light, context.theme))
                     views.setViewVisibility(R.id.widget_text_content, View.GONE)
                 }
             } else {
                 views.setOnClickPendingIntent(R.id.widget_layout, null)
                 views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.note_not_found))
-                views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_dark, context.theme))
+                views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_light, context.theme))
                 views.setTextViewText(R.id.widget_text_title, context.resources.getString(R.string.note_not_found))
-                views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_dark, context.theme))
+                views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_light, context.theme))
                 views.setViewVisibility(R.id.widget_text_content, View.GONE)
             }
         }

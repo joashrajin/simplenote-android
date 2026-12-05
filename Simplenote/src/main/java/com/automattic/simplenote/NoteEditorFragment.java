@@ -22,6 +22,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.Layout;
 import android.text.Spanned;
@@ -58,8 +59,11 @@ import androidx.core.app.ShareCompat;
 import androidx.core.view.MenuCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsAnimationCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+
+import java.util.List;
 import androidx.core.widget.NestedScrollView;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
@@ -697,6 +701,9 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
     }
 
     private ViewTreeObserver.OnWindowFocusChangeListener mWindowFocusChangeListener;
+    private ViewTreeObserver.OnWindowFocusChangeListener mKeyboardStateFocusListener;
+    private final Handler mKeyboardCommitHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mKeyboardCommitRunnable = () -> mKeyboardState.commitPendingDismissal();
 
     private void showSoftKeyboard() {
         if (getActivity() == null || mContentEditText == null) {
@@ -728,11 +735,31 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
         }
     }
 
+    private void registerKeyboardStateFocusListener() {
+        if (mKeyboardStateFocusListener == null && mContentEditText != null) {
+            mKeyboardStateFocusListener = hasFocus -> {
+                if (!hasFocus) {
+                    mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
+                }
+                mKeyboardState.onWindowFocusChanged(hasFocus);
+            };
+            mContentEditText.getViewTreeObserver().addOnWindowFocusChangeListener(mKeyboardStateFocusListener);
+        }
+    }
+
+    private void removeKeyboardStateFocusListener() {
+        if (mKeyboardStateFocusListener != null && mContentEditText != null) {
+            mContentEditText.getViewTreeObserver().removeOnWindowFocusChangeListener(mKeyboardStateFocusListener);
+            mKeyboardStateFocusListener = null;
+        }
+    }
+
     @Override
     public void onPause() {
         super.onPause();  // Always call the superclass method first
         mIsPaused = true;
 
+        mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
         mKeyboardState.onPause();
         removeWindowFocusListener();
 
@@ -757,6 +784,14 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
         mHighlighter.stop();
         saveNote();
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)");
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
+        removeWindowFocusListener();
+        removeKeyboardStateFocusListener();
     }
 
     @Override
@@ -1357,7 +1392,25 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
     private void trackKeyboardVisibility() {
         mIsKeyboardVisible = false;
 
-        mContentEditText.getViewTreeObserver().addOnWindowFocusChangeListener(mKeyboardState::onWindowFocusChanged);
+        registerKeyboardStateFocusListener();
+
+        ViewCompat.setWindowInsetsAnimationCallback(mRootView, new WindowInsetsAnimationCompat.Callback(
+                WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_STOP) {
+            @NonNull
+            @Override
+            public WindowInsetsCompat onProgress(@NonNull WindowInsetsCompat insets, @NonNull List<WindowInsetsAnimationCompat> runningAnimations) {
+                return insets;
+            }
+
+            @Override
+            public void onEnd(@NonNull WindowInsetsAnimationCompat animation) {
+                super.onEnd(animation);
+                if ((animation.getTypeMask() & WindowInsetsCompat.Type.ime()) != 0) {
+                    mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
+                    mKeyboardState.commitPendingDismissal();
+                }
+            }
+        });
 
         ViewCompat.setOnApplyWindowInsetsListener(mRootView, (view, windowInsets) -> {
             boolean isKeyboardVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime());
@@ -1366,6 +1419,12 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
                 mIsKeyboardVisible = isKeyboardVisible;
                 mKeyboardState.onKeyboardVisibilityChanged(isKeyboardVisible, isResumed(),
                         mContentEditText.hasWindowFocus());
+                if (!isKeyboardVisible && isResumed() && mContentEditText.hasWindowFocus()) {
+                    mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
+                    mKeyboardCommitHandler.postDelayed(mKeyboardCommitRunnable, 150);
+                } else {
+                    mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
+                }
                 hideToolbarForLandscapeEditing();
             }
 

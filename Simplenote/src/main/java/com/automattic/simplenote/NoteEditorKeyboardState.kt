@@ -17,19 +17,50 @@ class NoteEditorKeyboardState(isDismissed: Boolean = false) {
     var isDismissed: Boolean = isDismissed
         private set
 
-    fun onKeyboardVisibilityChanged(isVisible: Boolean, isResumed: Boolean, hasWindowFocus: Boolean) {
+    private var lastHideTimestamp: Long = 0L
+
+    @JvmOverloads
+    fun onKeyboardVisibilityChanged(
+        isVisible: Boolean,
+        isResumed: Boolean,
+        hasWindowFocus: Boolean,
+        timestamp: Long = System.currentTimeMillis()
+    ) {
         if (isVisible) {
             isDismissed = false
+            lastHideTimestamp = 0L
         } else if (isResumed && hasWindowFocus) {
             isDismissed = true
+            lastHideTimestamp = timestamp
+        } else {
+            isDismissed = false
+            lastHideTimestamp = 0L
         }
     }
 
-    fun onWindowFocusChanged(hasFocus: Boolean) {
+    @JvmOverloads
+    fun onWindowFocusChanged(hasFocus: Boolean, timestamp: Long = System.currentTimeMillis()) {
+        if (!hasFocus && lastHideTimestamp > 0L && (timestamp - lastHideTimestamp) < RECENT_HIDE_THRESHOLD_MS) {
+            isDismissed = false
+            lastHideTimestamp = 0L
+        }
     }
 
-    fun onPause() {
+    @JvmOverloads
+    fun onPause(timestamp: Long = System.currentTimeMillis()) {
+        if (lastHideTimestamp > 0L && (timestamp - lastHideTimestamp) < RECENT_HIDE_THRESHOLD_MS) {
+            isDismissed = false
+            lastHideTimestamp = 0L
+        }
+    }
+
+    fun commitPendingDismissal() {
+        lastHideTimestamp = 0L
     }
 
     fun shouldShowKeyboardOnResume(contentHasFocus: Boolean): Boolean = contentHasFocus && !isDismissed
+
+    private companion object {
+        private const val RECENT_HIDE_THRESHOLD_MS = 40L
+    }
 }

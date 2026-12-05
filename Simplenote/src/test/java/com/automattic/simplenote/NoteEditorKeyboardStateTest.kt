@@ -16,6 +16,7 @@ class NoteEditorKeyboardStateTest {
     fun `keyboard dismissed by the user is not shown again on resume`() {
         state.shown()
         state.hidden()
+        state.commitPendingDismissal()
 
         assertFalse(state.shouldShowKeyboardOnResume(contentHasFocus = true))
     }
@@ -23,8 +24,9 @@ class NoteEditorKeyboardStateTest {
     @Test
     fun `keyboard up then Home then Recents shows keyboard again`() {
         state.shown()
-        // IME hides as app loses window focus / pauses on Home gesture
-        state.hidden(isResumed = false, hasWindowFocus = false)
+        state.hidden(isResumed = true, hasWindowFocus = true) // IME hides as Home gesture starts
+        state.onWindowFocusChanged(false) // Window focus lost as Home completes
+        state.onPause() // Editor pauses
 
         assertTrue(state.shouldShowKeyboardOnResume(contentHasFocus = true))
     }
@@ -32,7 +34,8 @@ class NoteEditorKeyboardStateTest {
     @Test
     fun `keyboard up then back-swipe dismiss then Home then Recents stays dismissed`() {
         state.shown()
-        state.hidden() // User swipes back / presses down arrow
+        state.hidden(isResumed = true, hasWindowFocus = true) // User swipes back / presses down arrow
+        state.commitPendingDismissal() // User stays in editor, IME hide settles
         state.onWindowFocusChanged(false) // User later presses Home
         state.onPause()
 
@@ -59,6 +62,7 @@ class NoteEditorKeyboardStateTest {
     fun `rotation hides the keyboard briefly and it is still shown again on resume`() {
         state.shown()
         state.hidden()
+        state.onPause()
         state.shown()
 
         assertTrue(state.shouldShowKeyboardOnResume(contentHasFocus = true))
@@ -79,6 +83,7 @@ class NoteEditorKeyboardStateTest {
     fun `tapping the content after a dismissal shows the keyboard again on resume`() {
         state.shown()
         state.hidden()
+        state.commitPendingDismissal()
         state.shown()
 
         assertTrue(state.shouldShowKeyboardOnResume(contentHasFocus = true))

@@ -2,12 +2,16 @@ package com.automattic.simplenote.utils
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.annotation.VisibleForTesting
 import androidx.preference.PreferenceManager
 
 class WordPressTokenStore internal constructor(
     private val preferences: SharedPreferences,
     private val legacyPreferences: SharedPreferences
 ) {
+    // Migration and tombstone-scrub states commit synchronously so the result is trustworthy;
+    // steady state (tombstoned, no legacy key) is write-free, making this a one-time cost per
+    // transition even on main-thread callers.
     fun getToken(): String {
         synchronized(TOKEN_LOCK) {
             val token = getString(preferences, TOKEN_KEY)
@@ -108,6 +112,8 @@ class WordPressTokenStore internal constructor(
 
         private val TOKEN_LOCK = Any()
 
+        @get:VisibleForTesting
+        @set:VisibleForTesting
         internal var provider: (Context) -> WordPressTokenStore = { context ->
             val applicationContext = context.applicationContext ?: context
             WordPressTokenStore(

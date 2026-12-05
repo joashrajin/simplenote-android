@@ -1,6 +1,7 @@
 2.41
 -----
 * Fixed a possible crash when the reply to a login link could not be read
+* Fixed a second login email being requested when the button was tapped again before the first request finished
 
 
 2.40

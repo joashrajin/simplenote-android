@@ -27,7 +27,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.wordpress.passcodelock.PasscodePreferenceFragment
 import org.wordpress.passcodelock.PasscodePreferenceFragmentCompat
 
 /**
@@ -91,8 +90,8 @@ class PreferencesActivityTest {
         assertEquals(R.id.preferences_container, passcode.id)
 
         val passcodeArgs = passcode.requireArguments()
-        assertEquals(setOf(PasscodePreferenceFragment.KEY_SHOULD_INFLATE), passcodeArgs.keySet())
-        assertFalse(passcodeArgs.getBoolean(PasscodePreferenceFragment.KEY_SHOULD_INFLATE, true))
+        assertEquals(setOf(PasscodePreferenceFragmentCompat.KEY_SHOULD_INFLATE), passcodeArgs.keySet())
+        assertFalse(passcodeArgs.getBoolean(PasscodePreferenceFragmentCompat.KEY_SHOULD_INFLATE, true))
         assertEquals(null, preferences.arguments)
     }
 

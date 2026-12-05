@@ -1,0 +1,328 @@
+package org.wordpress.passcodelock
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.annotation.VisibleForTesting
+import androidx.preference.PreferenceManager
+
+/**
+ * Isolates passcode verifiers and biometric preferences into a dedicated SharedPreferences file
+ * excluded from Android Auto Backup and device transfer, migrating from default SharedPreferences
+ * with commit-before-delete semantics.
+ */
+class PasscodePreferenceStore internal constructor(
+    private val preferences: SharedPreferences,
+    private val legacyPreferences: SharedPreferences,
+    private val onClearKeystore: () -> Unit = { PasscodeHmacVerifier().deleteKey() },
+) {
+
+    internal fun getPassword(): StoredPassword? = synchronized(PASSCODE_LOCK) {
+        getEffectiveStateLocked().getPassword()
+    }
+
+    internal fun setPasswordHmac(encodedHmac: String): Boolean = synchronized(PASSCODE_LOCK) {
+        val state = getEffectiveStateLocked().withPasswordHmac(encodedHmac)
+        commitMutationLocked(state)
+    }
+
+    internal fun clearPassword(): Boolean = synchronized(PASSCODE_LOCK) {
+        val state = getEffectiveStateLocked().withoutPassword()
+        commitMutationLocked(state)
+    }
+
+    internal fun isFingerprintEnabled(): Boolean = synchronized(PASSCODE_LOCK) {
+        getEffectiveStateLocked().isFingerprintEnabled()
+    }
+
+    internal fun setFingerprintEnabled(enabled: Boolean): Boolean = synchronized(PASSCODE_LOCK) {
+        val state = getEffectiveStateLocked().withFingerprintEnabled(enabled)
+        commitMutationLocked(state)
+    }
+
+    fun prepareForBackup(): Boolean = synchronized(PASSCODE_LOCK) {
+        val dedicated = readSnapshot(preferences)
+        val legacy = readSnapshot(legacyPreferences)
+        val state = if (dedicated.migrationComplete) {
+            dedicated.state
+        } else {
+            PasscodeState.merge(dedicated.state, legacy.state)
+        }
+
+        if (!state.hasValidTypes()) {
+            return false
+        }
+
+        if (dedicated.migrationComplete && !legacy.hasPasscodeValues && !legacyCleanupPending) {
+            return true
+        }
+
+        commitState(state) && removeLegacyState()
+    }
+
+    fun clearPasscodeWithRetry(): Boolean = synchronized(PASSCODE_LOCK) {
+        val cleared = clearPasscodeLocked() || clearPasscodeLocked()
+        if (cleared) {
+            onClearKeystore()
+        }
+        cleared
+    }
+
+    private fun getEffectiveStateLocked(): PasscodeState {
+        val dedicated = readSnapshot(preferences)
+        val legacy = readSnapshot(legacyPreferences)
+        if (dedicated.migrationComplete) {
+            persistDedicatedStateBeforeRemovingLegacy(
+                dedicated.state,
+                legacy.hasPasscodeValues || legacyCleanupPending,
+            )
+            return dedicated.state
+        }
+
+        val effective = PasscodeState.merge(dedicated.state, legacy.state)
+        if (effective.hasValidTypes() && commitState(effective)) {
+            removeLegacyState()
+        }
+        return effective
+    }
+
+    private fun commitMutationLocked(state: PasscodeState): Boolean {
+        if (!state.hasValidTypes() || !commitState(state)) {
+            return false
+        }
+        removeLegacyState()
+        return true
+    }
+
+    private fun persistDedicatedStateBeforeRemovingLegacy(
+        state: PasscodeState,
+        hasLegacyState: Boolean,
+    ) {
+        if (!hasLegacyState || !state.hasValidTypes()) {
+            return
+        }
+        if (commitState(state)) {
+            removeLegacyState()
+        }
+    }
+
+    private fun clearPasscodeLocked(): Boolean {
+        val stateCommitted = commitState(PasscodeState.empty())
+        val legacyRemoved = removeLegacyState()
+        return stateCommitted && legacyRemoved
+    }
+
+    @SuppressLint("UseKtx")
+    private fun commitState(state: PasscodeState): Boolean {
+        val editor = preferences.edit()
+            .remove(HMAC_PASSWORD_KEY)
+            .remove(OLD_PASSWORD_KEY)
+            .remove(PASSWORD_KEY)
+            .remove(FINGERPRINT_KEY)
+        if (state.hmacPasswordPresent) {
+            editor.putString(HMAC_PASSWORD_KEY, state.hmacPassword as String)
+        }
+        if (state.oldPasswordPresent) {
+            editor.putString(OLD_PASSWORD_KEY, state.oldPassword as String)
+        }
+        if (state.passwordPresent) {
+            when (val value = state.password) {
+                is Int -> editor.putInt(PASSWORD_KEY, value)
+                is String -> editor.putString(PASSWORD_KEY, value)
+            }
+        }
+        if (state.fingerprintPresent) {
+            editor.putBoolean(FINGERPRINT_KEY, state.fingerprintEnabled as Boolean)
+        }
+        editor.putBoolean(MIGRATION_COMPLETE_KEY, true)
+        return editor.commit()
+    }
+
+    @SuppressLint("UseKtx")
+    private fun removeLegacyState(): Boolean {
+        val legacy = readSnapshot(legacyPreferences)
+        if (!legacy.hasPasscodeValues && !legacyCleanupPending) {
+            return true
+        }
+
+        legacyCleanupPending = true
+        val removed = legacyPreferences.edit()
+            .remove(HMAC_PASSWORD_KEY)
+            .remove(OLD_PASSWORD_KEY)
+            .remove(PASSWORD_KEY)
+            .remove(FINGERPRINT_KEY)
+            .commit()
+        legacyCleanupPending = !removed
+        return removed
+    }
+
+    internal sealed class StoredPassword {
+        data class HmacV1(val encoded: String) : StoredPassword()
+        data class LegacyMd5(val hexDigest: String) : StoredPassword()
+        data class LegacyHashCode(val hashCode: Int) : StoredPassword()
+        data class LegacyDes(val ciphertext: String) : StoredPassword()
+        data object Invalid : StoredPassword()
+    }
+
+    private data class Snapshot(
+        val state: PasscodeState,
+        val migrationComplete: Boolean,
+        val hasPasscodeValues: Boolean,
+    )
+
+    private data class PasscodeState(
+        val hmacPasswordPresent: Boolean,
+        val hmacPassword: Any?,
+        val oldPasswordPresent: Boolean,
+        val oldPassword: Any?,
+        val passwordPresent: Boolean,
+        val password: Any?,
+        val fingerprintPresent: Boolean,
+        val fingerprintEnabled: Any?,
+    ) {
+        fun withPasswordHmac(encodedHmac: String): PasscodeState {
+            val validFingerprint = fingerprintPresent && fingerprintEnabled is Boolean
+            return PasscodeState(
+                hmacPasswordPresent = true,
+                hmacPassword = encodedHmac,
+                oldPasswordPresent = false,
+                oldPassword = null,
+                passwordPresent = false,
+                password = null,
+                fingerprintPresent = validFingerprint,
+                fingerprintEnabled = if (validFingerprint) fingerprintEnabled else null,
+            )
+        }
+
+        fun withoutPassword(): PasscodeState {
+            val validFingerprint = fingerprintPresent && fingerprintEnabled is Boolean
+            return PasscodeState(
+                hmacPasswordPresent = false,
+                hmacPassword = null,
+                oldPasswordPresent = false,
+                oldPassword = null,
+                passwordPresent = false,
+                password = null,
+                fingerprintPresent = validFingerprint,
+                fingerprintEnabled = if (validFingerprint) fingerprintEnabled else null,
+            )
+        }
+
+        fun withFingerprintEnabled(enabled: Boolean): PasscodeState = copy(
+            fingerprintPresent = true,
+            fingerprintEnabled = enabled,
+        )
+
+        fun hasPasscodeValues(): Boolean =
+            hmacPasswordPresent || oldPasswordPresent || passwordPresent || fingerprintPresent
+
+        fun hasValidTypes(): Boolean =
+            (!hmacPasswordPresent || hmacPassword is String) &&
+                (!oldPasswordPresent || oldPassword is String) &&
+                (!passwordPresent || password is Int || password is String) &&
+                (!fingerprintPresent || fingerprintEnabled is Boolean)
+
+        fun getPassword(): StoredPassword? {
+            if (hmacPasswordPresent) {
+                return (hmacPassword as? String)?.let { StoredPassword.HmacV1(it) }
+                    ?: StoredPassword.Invalid
+            }
+            if (oldPasswordPresent) {
+                return (oldPassword as? String)?.let { StoredPassword.LegacyMd5(it) }
+                    ?: StoredPassword.Invalid
+            }
+            if (!passwordPresent) {
+                return null
+            }
+            return when (val value = password) {
+                is Int -> StoredPassword.LegacyHashCode(value)
+                is String -> if (DefaultAppLock.decryptLegacyDes(value) != null) {
+                    StoredPassword.LegacyDes(value)
+                } else {
+                    StoredPassword.Invalid
+                }
+                else -> StoredPassword.Invalid
+            }
+        }
+
+        fun isFingerprintEnabled(): Boolean {
+            if (!fingerprintPresent) return true
+            return fingerprintEnabled as? Boolean ?: false
+        }
+
+        companion object {
+            fun empty(): PasscodeState = PasscodeState(
+                hmacPasswordPresent = false,
+                hmacPassword = null,
+                oldPasswordPresent = false,
+                oldPassword = null,
+                passwordPresent = false,
+                password = null,
+                fingerprintPresent = false,
+                fingerprintEnabled = null,
+            )
+
+            fun merge(preferred: PasscodeState, fallback: PasscodeState): PasscodeState = PasscodeState(
+                hmacPasswordPresent = preferred.hmacPasswordPresent || fallback.hmacPasswordPresent,
+                hmacPassword = if (preferred.hmacPasswordPresent) preferred.hmacPassword else fallback.hmacPassword,
+                oldPasswordPresent = preferred.oldPasswordPresent || fallback.oldPasswordPresent,
+                oldPassword = if (preferred.oldPasswordPresent) preferred.oldPassword else fallback.oldPassword,
+                passwordPresent = preferred.passwordPresent || fallback.passwordPresent,
+                password = if (preferred.passwordPresent) preferred.password else fallback.password,
+                fingerprintPresent = preferred.fingerprintPresent || fallback.fingerprintPresent,
+                fingerprintEnabled = if (preferred.fingerprintPresent) {
+                    preferred.fingerprintEnabled
+                } else {
+                    fallback.fingerprintEnabled
+                },
+            )
+        }
+    }
+
+    companion object {
+        const val PREFERENCES_NAME = "passcode_lock"
+        const val HMAC_PASSWORD_KEY = "passcode_lock_prefs_password_hmac_v1"
+        const val PASSWORD_KEY = "passcode_lock_prefs_password_key"
+        const val OLD_PASSWORD_KEY = "wp_app_lock_password_key"
+        const val FINGERPRINT_KEY = "passcode_lock_prefs_fingerprint_enabled_key"
+        const val MIGRATION_COMPLETE_KEY = "legacy_migration_complete"
+
+        private val PASSCODE_LOCK = Any()
+        private var legacyCleanupPending = false
+
+        @JvmStatic
+        fun from(context: Context): PasscodePreferenceStore {
+            val appContext = context.applicationContext ?: context
+            return PasscodePreferenceStore(
+                preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE),
+                legacyPreferences = PreferenceManager.getDefaultSharedPreferences(appContext),
+            )
+        }
+
+        private fun readSnapshot(preferences: SharedPreferences): Snapshot {
+            val values: Map<String, *> = preferences.all ?: emptyMap<String, Any>()
+            val state = PasscodeState(
+                hmacPasswordPresent = values.containsKey(HMAC_PASSWORD_KEY),
+                hmacPassword = values[HMAC_PASSWORD_KEY],
+                oldPasswordPresent = values.containsKey(OLD_PASSWORD_KEY),
+                oldPassword = values[OLD_PASSWORD_KEY],
+                passwordPresent = values.containsKey(PASSWORD_KEY),
+                password = values[PASSWORD_KEY],
+                fingerprintPresent = values.containsKey(FINGERPRINT_KEY),
+                fingerprintEnabled = values[FINGERPRINT_KEY],
+            )
+            return Snapshot(
+                state = state,
+                migrationComplete = values[MIGRATION_COMPLETE_KEY] == true,
+                hasPasscodeValues = state.hasPasscodeValues(),
+            )
+        }
+
+        @VisibleForTesting
+        internal fun resetPendingCleanupForTesting() {
+            synchronized(PASSCODE_LOCK) {
+                legacyCleanupPending = false
+            }
+        }
+    }
+}

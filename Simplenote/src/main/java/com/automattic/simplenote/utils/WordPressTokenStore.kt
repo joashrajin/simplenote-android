@@ -1,144 +1,136 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import android.content.Context;
-import android.content.SharedPreferences;
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.preference.PreferenceManager
 
-import androidx.preference.PreferenceManager;
-
-public final class WordPressTokenStore {
-    static final String LEGACY_TOKEN_KEY = PrefUtils.PREF_WP_TOKEN;
-    static final String MIGRATION_COMPLETE_KEY = "legacy_migration_complete";
-    static final String PREFERENCES_NAME = "wordpress_auth";
-    static final String TOKEN_KEY = "access_token";
-    private static final Object TOKEN_LOCK = new Object();
-
-    private final SharedPreferences mPreferences;
-    private final SharedPreferences mLegacyPreferences;
-
-    public static WordPressTokenStore from(Context context) {
-        Context applicationContext = context.getApplicationContext();
-        if (applicationContext == null) {
-            applicationContext = context;
-        }
-
-        return new WordPressTokenStore(
-            applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE),
-            PreferenceManager.getDefaultSharedPreferences(applicationContext)
-        );
-    }
-
-    WordPressTokenStore(SharedPreferences preferences, SharedPreferences legacyPreferences) {
-        mPreferences = preferences;
-        mLegacyPreferences = legacyPreferences;
-    }
-
-    // Migration and tombstone-scrub states commit synchronously so the result is trustworthy;
-    // steady state (tombstoned, no legacy key) is write-free, making this a one-time cost per
-    // transition even on main-thread callers.
-    public String getToken() {
-        synchronized (TOKEN_LOCK) {
-            String token = getString(mPreferences, TOKEN_KEY);
-            if (getBoolean(mPreferences, MIGRATION_COMPLETE_KEY)) {
-                persistStateBeforeRemovingLegacyToken(token);
-                return token;
+class WordPressTokenStore internal constructor(
+    private val preferences: SharedPreferences,
+    private val legacyPreferences: SharedPreferences
+) {
+    fun getToken(): String {
+        synchronized(TOKEN_LOCK) {
+            val token = getString(preferences, TOKEN_KEY)
+            if (getBoolean(preferences, MIGRATION_COMPLETE_KEY)) {
+                persistStateBeforeRemovingLegacyToken(token)
+                return token
             }
 
-            String legacyToken = getString(mLegacyPreferences, LEGACY_TOKEN_KEY);
-            String tokenToStore = token.isEmpty() ? legacyToken : token;
+            val legacyToken = getString(legacyPreferences, LEGACY_TOKEN_KEY)
+            val tokenToStore = token.ifEmpty { legacyToken }
             if (commitState(tokenToStore)) {
-                removeLegacyToken();
+                removeLegacyToken()
             }
 
-            return tokenToStore;
+            return tokenToStore
         }
     }
 
-    public boolean setToken(String token) {
-        synchronized (TOKEN_LOCK) {
-            if (token == null || token.isEmpty()) {
-                return clearTokenLocked();
+    fun setToken(token: String?): Boolean {
+        synchronized(TOKEN_LOCK) {
+            if (token.isNullOrEmpty()) {
+                return clearTokenLocked()
             }
 
             if (!commitState(token)) {
-                return false;
+                return false
             }
 
-            removeLegacyToken();
-            return true;
+            removeLegacyToken()
+            return true
         }
     }
 
-    public boolean clearToken() {
-        synchronized (TOKEN_LOCK) {
-            return clearTokenLocked();
+    fun clearToken(): Boolean {
+        synchronized(TOKEN_LOCK) {
+            return clearTokenLocked()
         }
     }
 
-    public boolean clearTokenWithRetry() {
-        return clearToken() || clearToken();
-    }
+    fun clearTokenWithRetry(): Boolean = clearToken() || clearToken()
 
-    public boolean prepareForBackup() {
-        synchronized (TOKEN_LOCK) {
-            if (getBoolean(mPreferences, MIGRATION_COMPLETE_KEY)) {
-                return persistStateBeforeRemovingLegacyToken(getString(mPreferences, TOKEN_KEY));
+    fun prepareForBackup(): Boolean {
+        synchronized(TOKEN_LOCK) {
+            if (getBoolean(preferences, MIGRATION_COMPLETE_KEY)) {
+                return persistStateBeforeRemovingLegacyToken(getString(preferences, TOKEN_KEY))
             }
 
-            String token = getString(mPreferences, TOKEN_KEY);
-            String legacyToken = getString(mLegacyPreferences, LEGACY_TOKEN_KEY);
-            String tokenToStore = token.isEmpty() ? legacyToken : token;
+            val token = getString(preferences, TOKEN_KEY)
+            val legacyToken = getString(legacyPreferences, LEGACY_TOKEN_KEY)
+            val tokenToStore = token.ifEmpty { legacyToken }
 
-            return commitState(tokenToStore) && removeLegacyToken();
+            return commitState(tokenToStore) && removeLegacyToken()
         }
     }
 
-    private boolean clearTokenLocked() {
-        boolean stateCommitted = commitState("");
-        boolean legacyRemoved = removeLegacyToken();
-        return stateCommitted && legacyRemoved;
+    private fun clearTokenLocked(): Boolean {
+        val stateCommitted = commitState("")
+        val legacyRemoved = removeLegacyToken()
+        return stateCommitted && legacyRemoved
     }
 
-    private boolean persistStateBeforeRemovingLegacyToken(String token) {
-        if (!mLegacyPreferences.contains(LEGACY_TOKEN_KEY)) {
-            return true;
+    private fun persistStateBeforeRemovingLegacyToken(token: String): Boolean {
+        if (!legacyPreferences.contains(LEGACY_TOKEN_KEY)) {
+            return true
         }
 
-        return commitState(token) && removeLegacyToken();
+        return commitState(token) && removeLegacyToken()
     }
 
-    private boolean commitState(String token) {
-        SharedPreferences.Editor editor = mPreferences.edit();
+    private fun commitState(token: String): Boolean {
+        val editor = preferences.edit()
         if (token.isEmpty()) {
-            editor.remove(TOKEN_KEY);
+            editor.remove(TOKEN_KEY)
         } else {
-            editor.putString(TOKEN_KEY, token);
+            editor.putString(TOKEN_KEY, token)
         }
-        editor.putBoolean(MIGRATION_COMPLETE_KEY, true);
-        return editor.commit();
+        editor.putBoolean(MIGRATION_COMPLETE_KEY, true)
+        return editor.commit()
     }
 
-    private boolean removeLegacyToken() {
-        if (!mLegacyPreferences.contains(LEGACY_TOKEN_KEY)) {
-            return true;
+    private fun removeLegacyToken(): Boolean {
+        if (!legacyPreferences.contains(LEGACY_TOKEN_KEY)) {
+            return true
         }
 
-        return mLegacyPreferences.edit().remove(LEGACY_TOKEN_KEY).commit();
+        return legacyPreferences.edit().remove(LEGACY_TOKEN_KEY).commit()
     }
 
-    private static boolean getBoolean(SharedPreferences preferences, String key) {
-        try {
-            return preferences.getBoolean(key, false);
-        } catch (ClassCastException exception) {
-            return false;
+    companion object {
+        @JvmField
+        internal val LEGACY_TOKEN_KEY: String = PrefUtils.PREF_WP_TOKEN
+
+        internal const val MIGRATION_COMPLETE_KEY: String = "legacy_migration_complete"
+
+        internal const val PREFERENCES_NAME: String = "wordpress_auth"
+
+        internal const val TOKEN_KEY: String = "access_token"
+
+        private val TOKEN_LOCK = Any()
+
+        @JvmStatic
+        fun from(context: Context): WordPressTokenStore {
+            val applicationContext = context.applicationContext ?: context
+            return WordPressTokenStore(
+                applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE),
+                PreferenceManager.getDefaultSharedPreferences(applicationContext)
+            )
         }
-    }
 
-    private static String getString(SharedPreferences preferences, String key) {
-        try {
-            String value = preferences.getString(key, "");
-            return value == null ? "" : value;
-        } catch (ClassCastException exception) {
-            return "";
+        private fun getBoolean(preferences: SharedPreferences, key: String): Boolean {
+            return try {
+                preferences.getBoolean(key, false)
+            } catch (_: ClassCastException) {
+                false
+            }
+        }
+
+        private fun getString(preferences: SharedPreferences, key: String): String {
+            return try {
+                preferences.getString(key, "") ?: ""
+            } catch (_: ClassCastException) {
+                ""
+            }
         }
     }
 }

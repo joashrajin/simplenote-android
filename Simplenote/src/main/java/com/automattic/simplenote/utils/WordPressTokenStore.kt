@@ -108,14 +108,16 @@ class WordPressTokenStore internal constructor(
 
         private val TOKEN_LOCK = Any()
 
-        @JvmStatic
-        fun from(context: Context): WordPressTokenStore {
+        internal var provider: (Context) -> WordPressTokenStore = { context ->
             val applicationContext = context.applicationContext ?: context
-            return WordPressTokenStore(
+            WordPressTokenStore(
                 applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE),
                 PreferenceManager.getDefaultSharedPreferences(applicationContext)
             )
         }
+
+        @JvmStatic
+        fun from(context: Context): WordPressTokenStore = provider(context)
 
         private fun getBoolean(preferences: SharedPreferences, key: String): Boolean {
             return try {

@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.app.Application
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.Intent
 import android.os.Bundle
 import android.widget.RemoteViews
 import androidx.test.core.app.ApplicationProvider
@@ -36,6 +37,48 @@ class NoteWidgetOptionsChangedTest {
     @Test
     fun darkWidgetResizeIsPartialUpdate() {
         assertResizeIsPartialUpdate(NoteWidgetDark(), maxWidth = 201)
+    }
+
+    @Test
+    fun darkWidgetLifecycleCallbacksRunWithoutErrors() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val provider = NoteWidgetDark()
+
+        provider.onEnabled(context)
+        provider.onDisabled(context)
+        provider.onDeleted(context, intArrayOf(WIDGET_ID))
+    }
+
+    @Test
+    fun lightWidgetLifecycleCallbacksRunWithoutErrors() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val provider = NoteWidgetLight()
+
+        provider.onEnabled(context)
+        provider.onDisabled(context)
+        provider.onDeleted(context, intArrayOf(WIDGET_ID))
+    }
+
+    @Test
+    fun darkWidgetReceiveHandlesCustomExtraIntent() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val provider = NoteWidgetDark()
+        val intent = Intent("com.automattic.simplenote.action.UPDATE").apply {
+            putExtra(NoteWidgetDark.KEY_WIDGET_IDS_DARK, intArrayOf(WIDGET_ID))
+        }
+
+        provider.onReceive(context, intent)
+    }
+
+    @Test
+    fun lightWidgetReceiveHandlesCustomExtraIntent() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val provider = NoteWidgetLight()
+        val intent = Intent("com.automattic.simplenote.action.UPDATE").apply {
+            putExtra(NoteWidgetLight.KEY_WIDGET_IDS_LIGHT, intArrayOf(WIDGET_ID))
+        }
+
+        provider.onReceive(context, intent)
     }
 
     private fun assertResizeIsPartialUpdate(provider: AppWidgetProvider, maxWidth: Int) {

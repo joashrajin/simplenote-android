@@ -16,7 +16,6 @@ import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.ImageSpan;
 import android.util.AttributeSet;
-import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -35,6 +34,7 @@ import com.automattic.simplenote.utils.AppLog;
 import com.automattic.simplenote.utils.ChecklistUtils;
 import com.automattic.simplenote.utils.DisplayUtils;
 import com.automattic.simplenote.utils.DrawableUtils;
+import com.automattic.simplenote.utils.HapticFeedbackUtils;
 import com.automattic.simplenote.utils.LinkTokenizer;
 import com.automattic.simplenote.utils.SimplenoteLinkify;
 import com.automattic.simplenote.utils.ThemeUtils;
@@ -223,7 +223,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     // Updates the ImageSpan drawable to the new checked state
     public void toggleCheckbox(final CheckableSpan checkableSpan) {
         setCursorVisible(false);
-        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        HapticFeedbackUtils.performClockTick(this);
 
         final Editable editable = getText();
 

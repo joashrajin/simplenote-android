@@ -260,7 +260,7 @@ class WordPressTokenStoreTest {
         assertFalse(clearThread.isAlive)
         assertNull(threadFailure.get())
         assertEquals("legacy-token", migratedToken.get())
-        assertEquals(Boolean.TRUE, clearedToken.get())
+        assertEquals(true, clearedToken.get())
     }
 
     @Test

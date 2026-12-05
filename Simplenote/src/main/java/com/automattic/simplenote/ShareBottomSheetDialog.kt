@@ -42,8 +42,9 @@ class ShareBottomSheetDialog(
             collaborateButton.setOnClickListener { listener.onShareCollaborateClicked() }
 
             publishButton.setOnClickListener {
-                if (!NetworkUtils.isNetworkAvailable(requireContext())) {
-                    Toast.makeText(requireContext(), R.string.error_network_required, Toast.LENGTH_LONG).show()
+                val context = context ?: return@setOnClickListener
+                if (!NetworkUtils.isNetworkAvailable(context)) {
+                    Toast.makeText(context, R.string.error_network_required, Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
 
@@ -51,8 +52,9 @@ class ShareBottomSheetDialog(
             }
 
             unpublishButton.setOnClickListener {
-                if (!NetworkUtils.isNetworkAvailable(requireContext())) {
-                    Toast.makeText(requireContext(), R.string.error_network_required, Toast.LENGTH_LONG).show()
+                val context = context ?: return@setOnClickListener
+                if (!NetworkUtils.isNetworkAvailable(context)) {
+                    Toast.makeText(context, R.string.error_network_required, Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
 
@@ -63,7 +65,7 @@ class ShareBottomSheetDialog(
 
             shareOtherButton.setOnClickListener {
                 listener.onShareOtherClicked()
-                dismiss()
+                dismissAllowingStateLoss()
             }
         }
 
@@ -71,16 +73,20 @@ class ShareBottomSheetDialog(
     }
 
     fun show(manager: FragmentManager, note: Note?) {
-        if (fragment.isAdded) {
-            showNow(manager, TAG)
+        if (note == null || !fragment.isAdded || manager.isStateSaved ||
+            isAdded || manager.findFragmentByTag(TAG) != null
+        ) {
+            return
+        }
 
-            if (note!!.isPublished) {
-                publishButton.visibility = View.GONE
-                unpublishButton.visibility = View.VISIBLE
-            } else {
-                publishButton.visibility = View.VISIBLE
-                unpublishButton.visibility = View.GONE
-            }
+        showNow(manager, TAG)
+
+        if (note.isPublished) {
+            publishButton.visibility = View.GONE
+            unpublishButton.visibility = View.VISIBLE
+        } else {
+            publishButton.visibility = View.VISIBLE
+            unpublishButton.visibility = View.GONE
         }
     }
 

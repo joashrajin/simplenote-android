@@ -1,409 +1,410 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import android.content.SharedPreferences;
+import android.content.SharedPreferences
+import com.automattic.simplenote.utils.WordPressTokenStore.Companion.LEGACY_TOKEN_KEY
+import com.automattic.simplenote.utils.WordPressTokenStore.Companion.MIGRATION_COMPLETE_KEY
+import com.automattic.simplenote.utils.WordPressTokenStore.Companion.TOKEN_KEY
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.mockito.ArgumentMatchers.anyBoolean
+import org.mockito.ArgumentMatchers.anyString
+import org.mockito.InOrder
+import org.mockito.Mockito.clearInvocations
+import org.mockito.Mockito.inOrder
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when`
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
-import org.junit.Before;
-import org.junit.Test;
-import org.mockito.InOrder;
-
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
-
-import static com.automattic.simplenote.utils.WordPressTokenStore.LEGACY_TOKEN_KEY;
-import static com.automattic.simplenote.utils.WordPressTokenStore.MIGRATION_COMPLETE_KEY;
-import static com.automattic.simplenote.utils.WordPressTokenStore.TOKEN_KEY;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
-import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.inOrder;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
-public class WordPressTokenStoreTest {
-    private SharedPreferences mPreferences;
-    private SharedPreferences mLegacyPreferences;
-    private SharedPreferences.Editor mEditor;
-    private SharedPreferences.Editor mLegacyEditor;
-    private WordPressTokenStore mStore;
+class WordPressTokenStoreTest {
+    private lateinit var preferences: SharedPreferences
+    private lateinit var legacyPreferences: SharedPreferences
+    private lateinit var editor: SharedPreferences.Editor
+    private lateinit var legacyEditor: SharedPreferences.Editor
+    private lateinit var store: WordPressTokenStore
 
     @Before
-    public void setUp() {
-        mPreferences = mock(SharedPreferences.class);
-        mLegacyPreferences = mock(SharedPreferences.class);
-        mEditor = mock(SharedPreferences.Editor.class);
-        mLegacyEditor = mock(SharedPreferences.Editor.class);
+    fun setUp() {
+        preferences = mock(SharedPreferences::class.java)
+        legacyPreferences = mock(SharedPreferences::class.java)
+        editor = mock(SharedPreferences.Editor::class.java)
+        legacyEditor = mock(SharedPreferences.Editor::class.java)
 
-        when(mPreferences.edit()).thenReturn(mEditor);
-        when(mLegacyPreferences.edit()).thenReturn(mLegacyEditor);
-        when(mEditor.putBoolean(anyString(), anyBoolean())).thenReturn(mEditor);
-        when(mEditor.putString(anyString(), anyString())).thenReturn(mEditor);
-        when(mEditor.remove(anyString())).thenReturn(mEditor);
-        when(mLegacyEditor.remove(anyString())).thenReturn(mLegacyEditor);
-        when(mEditor.commit()).thenReturn(true);
-        when(mLegacyEditor.commit()).thenReturn(true);
+        `when`(preferences.edit()).thenReturn(editor)
+        `when`(legacyPreferences.edit()).thenReturn(legacyEditor)
+        `when`(editor.putBoolean(anyString(), anyBoolean())).thenReturn(editor)
+        `when`(editor.putString(anyString(), anyString())).thenReturn(editor)
+        `when`(editor.remove(anyString())).thenReturn(editor)
+        `when`(legacyEditor.remove(anyString())).thenReturn(legacyEditor)
+        `when`(editor.commit()).thenReturn(true)
+        `when`(legacyEditor.commit()).thenReturn(true)
 
-        mStore = new WordPressTokenStore(mPreferences, mLegacyPreferences);
+        store = WordPressTokenStore(preferences, legacyPreferences)
     }
 
     @Test
-    public void getTokenMigratesLegacyTokenBeforeDeletingIt() {
-        setStoredState("", false, "legacy-token");
+    fun getTokenMigratesLegacyTokenBeforeDeletingIt() {
+        setStoredState("", false, "legacy-token")
 
-        assertEquals("legacy-token", mStore.getToken());
+        assertEquals("legacy-token", store.getToken())
 
-        InOrder order = inOrder(mEditor, mLegacyPreferences, mLegacyEditor);
-        order.verify(mEditor).putString(TOKEN_KEY, "legacy-token");
-        order.verify(mEditor).putBoolean(MIGRATION_COMPLETE_KEY, true);
-        order.verify(mEditor).commit();
-        order.verify(mLegacyPreferences).edit();
-        order.verify(mLegacyEditor).remove(LEGACY_TOKEN_KEY);
-        order.verify(mLegacyEditor).commit();
+        val order: InOrder = inOrder(editor, legacyPreferences, legacyEditor)
+        order.verify(editor).putString(TOKEN_KEY, "legacy-token")
+        order.verify(editor).putBoolean(MIGRATION_COMPLETE_KEY, true)
+        order.verify(editor).commit()
+        order.verify(legacyPreferences).edit()
+        order.verify(legacyEditor).remove(LEGACY_TOKEN_KEY)
+        order.verify(legacyEditor).commit()
     }
 
     @Test
-    public void getTokenKeepsLegacyTokenWhenDedicatedWriteFails() {
-        setStoredState("", false, "legacy-token");
-        when(mEditor.commit()).thenReturn(false);
+    fun getTokenKeepsLegacyTokenWhenDedicatedWriteFails() {
+        setStoredState("", false, "legacy-token")
+        `when`(editor.commit()).thenReturn(false)
 
-        assertEquals("legacy-token", mStore.getToken());
+        assertEquals("legacy-token", store.getToken())
 
-        verify(mLegacyPreferences, never()).edit();
+        verify(legacyPreferences, never()).edit()
     }
 
     @Test
-    public void getTokenRetriesFailedInMemoryMigrationBeforeDeletingLegacyToken() {
-        FailedCommitState state = configureFailedCommitState();
+    fun getTokenRetriesFailedInMemoryMigrationBeforeDeletingLegacyToken() {
+        val state = configureFailedCommitState()
 
-        assertEquals("legacy-token", mStore.getToken());
-        assertFalse(state.migrationPersisted.get());
-        assertTrue(state.legacyTokenPresent.get());
+        assertEquals("legacy-token", store.getToken())
+        assertFalse(state.migrationPersisted.get())
+        assertTrue(state.legacyTokenPresent.get())
 
-        assertEquals("legacy-token", mStore.getToken());
-        assertEquals("legacy-token", state.persistedToken.get());
-        assertTrue(state.migrationPersisted.get());
-        assertFalse(state.legacyTokenPresent.get());
+        assertEquals("legacy-token", store.getToken())
+        assertEquals("legacy-token", state.persistedToken.get())
+        assertTrue(state.migrationPersisted.get())
+        assertFalse(state.legacyTokenPresent.get())
     }
 
     @Test
-    public void getTokenDoesNotReimportLegacyTokenAfterMigration() {
-        setStoredState("", true, "legacy-token");
+    fun getTokenDoesNotReimportLegacyTokenAfterMigration() {
+        setStoredState("", true, "legacy-token")
 
-        assertEquals("", mStore.getToken());
+        assertEquals("", store.getToken())
 
-        verify(mEditor, never()).putString(TOKEN_KEY, "legacy-token");
-        verify(mLegacyEditor).remove(LEGACY_TOKEN_KEY);
+        verify(editor, never()).putString(TOKEN_KEY, "legacy-token")
+        verify(legacyEditor).remove(LEGACY_TOKEN_KEY)
     }
 
     @Test
-    public void getTokenPrefersDedicatedToken() {
-        setStoredState("new-token", false, "legacy-token");
+    fun getTokenPrefersDedicatedToken() {
+        setStoredState("new-token", false, "legacy-token")
 
-        assertEquals("new-token", mStore.getToken());
+        assertEquals("new-token", store.getToken())
 
-        verify(mEditor).putString(TOKEN_KEY, "new-token");
-        verify(mEditor).putBoolean(MIGRATION_COMPLETE_KEY, true);
-        verify(mLegacyEditor).remove(LEGACY_TOKEN_KEY);
+        verify(editor).putString(TOKEN_KEY, "new-token")
+        verify(editor).putBoolean(MIGRATION_COMPLETE_KEY, true)
+        verify(legacyEditor).remove(LEGACY_TOKEN_KEY)
     }
 
     @Test
-    public void setTokenCommitsDedicatedTokenBeforeDeletingLegacyToken() {
-        when(mLegacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true);
+    fun setTokenCommitsDedicatedTokenBeforeDeletingLegacyToken() {
+        `when`(legacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true)
 
-        assertTrue(mStore.setToken("new-token"));
+        assertTrue(store.setToken("new-token"))
 
-        InOrder order = inOrder(mEditor, mLegacyPreferences, mLegacyEditor);
-        order.verify(mEditor).putString(TOKEN_KEY, "new-token");
-        order.verify(mEditor).putBoolean(MIGRATION_COMPLETE_KEY, true);
-        order.verify(mEditor).commit();
-        order.verify(mLegacyPreferences).edit();
-        order.verify(mLegacyEditor).remove(LEGACY_TOKEN_KEY);
-        order.verify(mLegacyEditor).commit();
+        val order: InOrder = inOrder(editor, legacyPreferences, legacyEditor)
+        order.verify(editor).putString(TOKEN_KEY, "new-token")
+        order.verify(editor).putBoolean(MIGRATION_COMPLETE_KEY, true)
+        order.verify(editor).commit()
+        order.verify(legacyPreferences).edit()
+        order.verify(legacyEditor).remove(LEGACY_TOKEN_KEY)
+        order.verify(legacyEditor).commit()
     }
 
     @Test
-    public void setTokenKeepsLegacyTokenWhenDedicatedWriteFails() {
-        when(mLegacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true);
-        when(mEditor.commit()).thenReturn(false);
+    fun setTokenKeepsLegacyTokenWhenDedicatedWriteFails() {
+        `when`(legacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true)
+        `when`(editor.commit()).thenReturn(false)
 
-        assertFalse(mStore.setToken("new-token"));
+        assertFalse(store.setToken("new-token"))
 
-        verify(mLegacyPreferences, never()).edit();
+        verify(legacyPreferences, never()).edit()
     }
 
     @Test
-    public void setTokenSucceedsWhenOnlyLegacyDeletionFails() {
-        when(mLegacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true);
-        when(mLegacyEditor.commit()).thenReturn(false);
+    fun setTokenSucceedsWhenOnlyLegacyDeletionFails() {
+        `when`(legacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true)
+        `when`(legacyEditor.commit()).thenReturn(false)
 
-        assertTrue(mStore.setToken("new-token"));
+        assertTrue(store.setToken("new-token"))
 
-        verify(mEditor).putString(TOKEN_KEY, "new-token");
-        verify(mEditor).putBoolean(MIGRATION_COMPLETE_KEY, true);
-        verify(mLegacyEditor).remove(LEGACY_TOKEN_KEY);
-        verify(mLegacyEditor).commit();
+        verify(editor).putString(TOKEN_KEY, "new-token")
+        verify(editor).putBoolean(MIGRATION_COMPLETE_KEY, true)
+        verify(legacyEditor).remove(LEGACY_TOKEN_KEY)
+        verify(legacyEditor).commit()
     }
 
     @Test
-    public void clearTokenCommitsTombstoneBeforeDeletingLegacyToken() {
-        when(mLegacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true);
+    fun clearTokenCommitsTombstoneBeforeDeletingLegacyToken() {
+        `when`(legacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true)
 
-        assertTrue(mStore.clearToken());
+        assertTrue(store.clearToken())
 
-        InOrder order = inOrder(mEditor, mLegacyPreferences, mLegacyEditor);
-        order.verify(mEditor).remove(TOKEN_KEY);
-        order.verify(mEditor).putBoolean(MIGRATION_COMPLETE_KEY, true);
-        order.verify(mEditor).commit();
-        order.verify(mLegacyPreferences).edit();
-        order.verify(mLegacyEditor).remove(LEGACY_TOKEN_KEY);
-        order.verify(mLegacyEditor).commit();
+        val order: InOrder = inOrder(editor, legacyPreferences, legacyEditor)
+        order.verify(editor).remove(TOKEN_KEY)
+        order.verify(editor).putBoolean(MIGRATION_COMPLETE_KEY, true)
+        order.verify(editor).commit()
+        order.verify(legacyPreferences).edit()
+        order.verify(legacyEditor).remove(LEGACY_TOKEN_KEY)
+        order.verify(legacyEditor).commit()
     }
 
     @Test
-    public void clearTokenAttemptsLegacyDeletionWhenTombstoneWriteFails() {
-        when(mLegacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true);
-        when(mEditor.commit()).thenReturn(false);
+    fun clearTokenAttemptsLegacyDeletionWhenTombstoneWriteFails() {
+        `when`(legacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true)
+        `when`(editor.commit()).thenReturn(false)
 
-        assertFalse(mStore.clearToken());
+        assertFalse(store.clearToken())
 
-        verify(mEditor).remove(TOKEN_KEY);
-        verify(mEditor).putBoolean(MIGRATION_COMPLETE_KEY, true);
-        verify(mEditor).commit();
-        verify(mLegacyEditor).remove(LEGACY_TOKEN_KEY);
-        verify(mLegacyEditor).commit();
+        verify(editor).remove(TOKEN_KEY)
+        verify(editor).putBoolean(MIGRATION_COMPLETE_KEY, true)
+        verify(editor).commit()
+        verify(legacyEditor).remove(LEGACY_TOKEN_KEY)
+        verify(legacyEditor).commit()
     }
 
     @Test
-    public void tombstonePreventsLegacyTokenReimportWhenDeletionFails() {
-        AtomicBoolean migrationComplete = new AtomicBoolean();
-        when(mPreferences.getString(TOKEN_KEY, "")).thenReturn("");
-        when(mPreferences.getBoolean(MIGRATION_COMPLETE_KEY, false)).thenAnswer(
-                invocation -> migrationComplete.get());
-        when(mEditor.putBoolean(MIGRATION_COMPLETE_KEY, true)).thenAnswer(invocation -> {
-            migrationComplete.set(true);
-            return mEditor;
-        });
-        when(mLegacyPreferences.getString(LEGACY_TOKEN_KEY, "")).thenReturn("legacy-token");
-        when(mLegacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true);
-        when(mLegacyEditor.commit()).thenReturn(false, true);
+    fun tombstonePreventsLegacyTokenReimportWhenDeletionFails() {
+        val migrationComplete = AtomicBoolean()
+        `when`(preferences.getString(TOKEN_KEY, "")).thenReturn("")
+        `when`(preferences.getBoolean(MIGRATION_COMPLETE_KEY, false)).thenAnswer {
+            migrationComplete.get()
+        }
+        `when`(editor.putBoolean(MIGRATION_COMPLETE_KEY, true)).thenAnswer {
+            migrationComplete.set(true)
+            editor
+        }
+        `when`(legacyPreferences.getString(LEGACY_TOKEN_KEY, "")).thenReturn("legacy-token")
+        `when`(legacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true)
+        `when`(legacyEditor.commit()).thenReturn(false, true)
 
-        assertFalse(mStore.clearToken());
-        assertTrue(migrationComplete.get());
+        assertFalse(store.clearToken())
+        assertTrue(migrationComplete.get())
 
-        clearInvocations(mEditor, mLegacyPreferences, mLegacyEditor);
+        clearInvocations(editor, legacyPreferences, legacyEditor)
 
-        assertEquals("", mStore.getToken());
+        assertEquals("", store.getToken())
 
-        verify(mEditor, never()).putString(TOKEN_KEY, "legacy-token");
-        verify(mLegacyEditor).remove(LEGACY_TOKEN_KEY);
-        verify(mLegacyEditor).commit();
+        verify(editor, never()).putString(TOKEN_KEY, "legacy-token")
+        verify(legacyEditor).remove(LEGACY_TOKEN_KEY)
+        verify(legacyEditor).commit()
     }
 
     @Test(timeout = 10_000)
-    public void clearTokenWaitsForConcurrentLegacyMigration() throws Exception {
-        setStoredState("", false, "legacy-token");
-        CountDownLatch migrationReadLegacy = new CountDownLatch(1);
-        CountDownLatch continueMigration = new CountDownLatch(1);
-        AtomicReference<String> migratedToken = new AtomicReference<>();
-        AtomicReference<Boolean> clearedToken = new AtomicReference<>();
-        AtomicReference<Throwable> threadFailure = new AtomicReference<>();
-        when(mLegacyPreferences.getString(LEGACY_TOKEN_KEY, "")).thenAnswer(invocation -> {
-            migrationReadLegacy.countDown();
+    fun clearTokenWaitsForConcurrentLegacyMigration() {
+        setStoredState("", false, "legacy-token")
+        val migrationReadLegacy = CountDownLatch(1)
+        val continueMigration = CountDownLatch(1)
+        val migratedToken = AtomicReference<String>()
+        val clearedToken = AtomicReference<Boolean>()
+        val threadFailure = AtomicReference<Throwable>()
+        `when`(legacyPreferences.getString(LEGACY_TOKEN_KEY, "")).thenAnswer {
+            migrationReadLegacy.countDown()
             if (!continueMigration.await(5, TimeUnit.SECONDS)) {
-                throw new AssertionError("Timed out waiting to continue token migration");
+                throw AssertionError("Timed out waiting to continue token migration")
             }
-            return "legacy-token";
-        });
+            "legacy-token"
+        }
 
-        SharedPreferences secondPreferences = mock(SharedPreferences.class);
-        SharedPreferences secondLegacyPreferences = mock(SharedPreferences.class);
-        SharedPreferences.Editor secondEditor = mock(SharedPreferences.Editor.class);
-        when(secondPreferences.edit()).thenReturn(secondEditor);
-        when(secondEditor.remove(anyString())).thenReturn(secondEditor);
-        when(secondEditor.putBoolean(anyString(), anyBoolean())).thenReturn(secondEditor);
-        when(secondEditor.commit()).thenReturn(true);
-        WordPressTokenStore secondStore = new WordPressTokenStore(secondPreferences, secondLegacyPreferences);
-        Thread migrationThread = new Thread(() -> {
+        val secondPreferences = mock(SharedPreferences::class.java)
+        val secondLegacyPreferences = mock(SharedPreferences::class.java)
+        val secondEditor = mock(SharedPreferences.Editor::class.java)
+        `when`(secondPreferences.edit()).thenReturn(secondEditor)
+        `when`(secondEditor.remove(anyString())).thenReturn(secondEditor)
+        `when`(secondEditor.putBoolean(anyString(), anyBoolean())).thenReturn(secondEditor)
+        `when`(secondEditor.commit()).thenReturn(true)
+        val secondStore = WordPressTokenStore(secondPreferences, secondLegacyPreferences)
+        val migrationThread = Thread({
             try {
-                migratedToken.set(mStore.getToken());
-            } catch (Throwable throwable) {
-                threadFailure.compareAndSet(null, throwable);
+                migratedToken.set(store.getToken())
+            } catch (throwable: Throwable) {
+                threadFailure.compareAndSet(null, throwable)
             }
-        }, "wordpress-token-migration");
-        Thread clearThread = new Thread(() -> {
+        }, "wordpress-token-migration")
+        val clearThread = Thread({
             try {
-                clearedToken.set(secondStore.clearToken());
-            } catch (Throwable throwable) {
-                threadFailure.compareAndSet(null, throwable);
+                clearedToken.set(secondStore.clearToken())
+            } catch (throwable: Throwable) {
+                threadFailure.compareAndSet(null, throwable)
             }
-        }, "wordpress-token-clear");
+        }, "wordpress-token-clear")
 
-        migrationThread.start();
-        assertTrue(migrationReadLegacy.await(5, TimeUnit.SECONDS));
-        clearThread.start();
+        migrationThread.start()
+        assertTrue(migrationReadLegacy.await(5, TimeUnit.SECONDS))
+        clearThread.start()
         try {
-            assertEquals(Thread.State.BLOCKED, waitForBlockedOrTerminated(clearThread));
+            assertEquals(Thread.State.BLOCKED, waitForBlockedOrTerminated(clearThread))
         } finally {
-            continueMigration.countDown();
+            continueMigration.countDown()
         }
 
-        migrationThread.join(5_000);
-        clearThread.join(5_000);
-        assertFalse(migrationThread.isAlive());
-        assertFalse(clearThread.isAlive());
-        assertNull(threadFailure.get());
-        assertEquals("legacy-token", migratedToken.get());
-        assertEquals(Boolean.TRUE, clearedToken.get());
+        migrationThread.join(5_000)
+        clearThread.join(5_000)
+        assertFalse(migrationThread.isAlive)
+        assertFalse(clearThread.isAlive)
+        assertNull(threadFailure.get())
+        assertEquals("legacy-token", migratedToken.get())
+        assertEquals(Boolean.TRUE, clearedToken.get())
     }
 
     @Test
-    public void prepareForBackupFailsWhenLegacyTokenCannotBeDeleted() {
-        setStoredState("", false, "legacy-token");
-        when(mLegacyEditor.commit()).thenReturn(false);
+    fun prepareForBackupFailsWhenLegacyTokenCannotBeDeleted() {
+        setStoredState("", false, "legacy-token")
+        `when`(legacyEditor.commit()).thenReturn(false)
 
-        assertFalse(mStore.prepareForBackup());
+        assertFalse(store.prepareForBackup())
     }
 
     @Test
-    public void prepareForBackupKeepsLegacyTokenWhenDedicatedWriteFails() {
-        setStoredState("", false, "legacy-token");
-        when(mEditor.commit()).thenReturn(false);
+    fun prepareForBackupKeepsLegacyTokenWhenDedicatedWriteFails() {
+        setStoredState("", false, "legacy-token")
+        `when`(editor.commit()).thenReturn(false)
 
-        assertFalse(mStore.prepareForBackup());
+        assertFalse(store.prepareForBackup())
 
-        verify(mLegacyPreferences, never()).edit();
+        verify(legacyPreferences, never()).edit()
     }
 
     @Test
-    public void prepareForBackupRetriesFailedInMemoryMigrationBeforeDeletingLegacyToken() {
-        FailedCommitState state = configureFailedCommitState();
+    fun prepareForBackupRetriesFailedInMemoryMigrationBeforeDeletingLegacyToken() {
+        val state = configureFailedCommitState()
 
-        assertEquals("legacy-token", mStore.getToken());
-        assertFalse(state.migrationPersisted.get());
-        assertTrue(state.legacyTokenPresent.get());
+        assertEquals("legacy-token", store.getToken())
+        assertFalse(state.migrationPersisted.get())
+        assertTrue(state.legacyTokenPresent.get())
 
-        assertTrue(mStore.prepareForBackup());
-        assertEquals("legacy-token", state.persistedToken.get());
-        assertTrue(state.migrationPersisted.get());
-        assertFalse(state.legacyTokenPresent.get());
+        assertTrue(store.prepareForBackup())
+        assertEquals("legacy-token", state.persistedToken.get())
+        assertTrue(state.migrationPersisted.get())
+        assertFalse(state.legacyTokenPresent.get())
     }
 
     @Test
-    public void prepareForBackupFailsWhenTombstonedLegacyTokenCannotBeDeleted() {
-        setStoredState("", true, "legacy-token");
-        when(mLegacyEditor.commit()).thenReturn(false);
+    fun prepareForBackupFailsWhenTombstonedLegacyTokenCannotBeDeleted() {
+        setStoredState("", true, "legacy-token")
+        `when`(legacyEditor.commit()).thenReturn(false)
 
-        assertFalse(mStore.prepareForBackup());
+        assertFalse(store.prepareForBackup())
     }
 
     @Test
-    public void getTokenScrubsMalformedLegacyValue() {
-        when(mPreferences.getString(TOKEN_KEY, "")).thenReturn("");
-        when(mPreferences.getBoolean(MIGRATION_COMPLETE_KEY, false)).thenReturn(false);
-        when(mLegacyPreferences.getString(LEGACY_TOKEN_KEY, "")).thenThrow(ClassCastException.class);
-        when(mLegacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true);
+    fun getTokenScrubsMalformedLegacyValue() {
+        `when`(preferences.getString(TOKEN_KEY, "")).thenReturn("")
+        `when`(preferences.getBoolean(MIGRATION_COMPLETE_KEY, false)).thenReturn(false)
+        `when`(legacyPreferences.getString(LEGACY_TOKEN_KEY, "")).thenThrow(ClassCastException::class.java)
+        `when`(legacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true)
 
-        assertEquals("", mStore.getToken());
+        assertEquals("", store.getToken())
 
-        verify(mEditor).putBoolean(MIGRATION_COMPLETE_KEY, true);
-        verify(mLegacyEditor).remove(LEGACY_TOKEN_KEY);
+        verify(editor).putBoolean(MIGRATION_COMPLETE_KEY, true)
+        verify(legacyEditor).remove(LEGACY_TOKEN_KEY)
     }
 
     @Test
-    public void setTokenWithNullOrEmptyClearsStoredTokenAndLegacyToken() {
-        setStoredState("existing-token", true, "legacy-token");
+    fun setTokenWithNullOrEmptyClearsStoredTokenAndLegacyToken() {
+        setStoredState("existing-token", true, "legacy-token")
 
-        assertTrue(mStore.setToken(null));
+        assertTrue(store.setToken(null))
 
-        verify(mEditor).remove(TOKEN_KEY);
-        verify(mEditor).putBoolean(MIGRATION_COMPLETE_KEY, true);
-        verify(mLegacyEditor).remove(LEGACY_TOKEN_KEY);
+        verify(editor).remove(TOKEN_KEY)
+        verify(editor).putBoolean(MIGRATION_COMPLETE_KEY, true)
+        verify(legacyEditor).remove(LEGACY_TOKEN_KEY)
 
-        clearInvocations(mEditor, mLegacyEditor);
+        clearInvocations(editor, legacyEditor)
 
-        assertTrue(mStore.setToken(""));
+        assertTrue(store.setToken(""))
 
-        verify(mEditor).remove(TOKEN_KEY);
-        verify(mLegacyEditor).remove(LEGACY_TOKEN_KEY);
+        verify(editor).remove(TOKEN_KEY)
+        verify(legacyEditor).remove(LEGACY_TOKEN_KEY)
     }
 
     @Test
-    public void clearTokenWithRetryRetriesOnceAfterFailedCommit() {
-        setStoredState("existing-token", true, "legacy-token");
-        when(mEditor.commit()).thenReturn(false).thenReturn(true);
+    fun clearTokenWithRetryRetriesOnceAfterFailedCommit() {
+        setStoredState("existing-token", true, "legacy-token")
+        `when`(editor.commit()).thenReturn(false).thenReturn(true)
 
-        assertTrue(mStore.clearTokenWithRetry());
+        assertTrue(store.clearTokenWithRetry())
 
-        verify(mEditor, times(2)).commit();
+        verify(editor, times(2)).commit()
     }
 
-    private void setStoredState(String token, boolean migrationComplete, String legacyToken) {
-        when(mPreferences.getString(TOKEN_KEY, "")).thenReturn(token);
-        when(mPreferences.getBoolean(MIGRATION_COMPLETE_KEY, false)).thenReturn(migrationComplete);
-        when(mLegacyPreferences.getString(LEGACY_TOKEN_KEY, "")).thenReturn(legacyToken);
-        when(mLegacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true);
+    private fun setStoredState(token: String, migrationComplete: Boolean, legacyToken: String) {
+        `when`(preferences.getString(TOKEN_KEY, "")).thenReturn(token)
+        `when`(preferences.getBoolean(MIGRATION_COMPLETE_KEY, false)).thenReturn(migrationComplete)
+        `when`(legacyPreferences.getString(LEGACY_TOKEN_KEY, "")).thenReturn(legacyToken)
+        `when`(legacyPreferences.contains(LEGACY_TOKEN_KEY)).thenReturn(true)
     }
 
-    private FailedCommitState configureFailedCommitState() {
-        FailedCommitState state = new FailedCommitState();
-        AtomicReference<String> inMemoryToken = new AtomicReference<>("");
-        AtomicBoolean inMemoryMigrationComplete = new AtomicBoolean();
-        AtomicInteger commitCount = new AtomicInteger();
+    private fun configureFailedCommitState(): FailedCommitState {
+        val state = FailedCommitState()
+        val inMemoryToken = AtomicReference("")
+        val inMemoryMigrationComplete = AtomicBoolean()
+        val commitCount = AtomicInteger()
 
-        when(mPreferences.getString(TOKEN_KEY, "")).thenAnswer(invocation -> inMemoryToken.get());
-        when(mPreferences.getBoolean(MIGRATION_COMPLETE_KEY, false)).thenAnswer(
-                invocation -> inMemoryMigrationComplete.get());
-        when(mEditor.putString(TOKEN_KEY, "legacy-token")).thenAnswer(invocation -> {
-            inMemoryToken.set("legacy-token");
-            return mEditor;
-        });
-        when(mEditor.putBoolean(MIGRATION_COMPLETE_KEY, true)).thenAnswer(invocation -> {
-            inMemoryMigrationComplete.set(true);
-            return mEditor;
-        });
-        when(mEditor.commit()).thenAnswer(invocation -> {
+        `when`(preferences.getString(TOKEN_KEY, "")).thenAnswer { inMemoryToken.get() }
+        `when`(preferences.getBoolean(MIGRATION_COMPLETE_KEY, false)).thenAnswer {
+            inMemoryMigrationComplete.get()
+        }
+        `when`(editor.putString(TOKEN_KEY, "legacy-token")).thenAnswer {
+            inMemoryToken.set("legacy-token")
+            editor
+        }
+        `when`(editor.putBoolean(MIGRATION_COMPLETE_KEY, true)).thenAnswer {
+            inMemoryMigrationComplete.set(true)
+            editor
+        }
+        `when`(editor.commit()).thenAnswer {
             if (commitCount.getAndIncrement() == 0) {
-                return false;
+                return@thenAnswer false
             }
 
-            state.persistedToken.set(inMemoryToken.get());
-            state.migrationPersisted.set(inMemoryMigrationComplete.get());
-            return true;
-        });
-        when(mLegacyPreferences.getString(LEGACY_TOKEN_KEY, "")).thenAnswer(
-                invocation -> state.legacyTokenPresent.get() ? "legacy-token" : "");
-        when(mLegacyPreferences.contains(LEGACY_TOKEN_KEY)).thenAnswer(
-                invocation -> state.legacyTokenPresent.get());
-        when(mLegacyEditor.commit()).thenAnswer(invocation -> {
-            state.legacyTokenPresent.set(false);
-            return true;
-        });
-
-        return state;
-    }
-
-    private static class FailedCommitState {
-        private final AtomicBoolean legacyTokenPresent = new AtomicBoolean(true);
-        private final AtomicBoolean migrationPersisted = new AtomicBoolean();
-        private final AtomicReference<String> persistedToken = new AtomicReference<>("");
-    }
-
-    private static Thread.State waitForBlockedOrTerminated(Thread thread) {
-        long timeout = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        Thread.State state = thread.getState();
-        while (state != Thread.State.BLOCKED && state != Thread.State.TERMINATED && System.nanoTime() < timeout) {
-            Thread.yield();
-            state = thread.getState();
+            state.persistedToken.set(inMemoryToken.get())
+            state.migrationPersisted.set(inMemoryMigrationComplete.get())
+            true
         }
-        return state;
+        `when`(legacyPreferences.getString(LEGACY_TOKEN_KEY, "")).thenAnswer {
+            if (state.legacyTokenPresent.get()) "legacy-token" else ""
+        }
+        `when`(legacyPreferences.contains(LEGACY_TOKEN_KEY)).thenAnswer {
+            state.legacyTokenPresent.get()
+        }
+        `when`(legacyEditor.commit()).thenAnswer {
+            state.legacyTokenPresent.set(false)
+            true
+        }
+
+        return state
+    }
+
+    private class FailedCommitState {
+        val legacyTokenPresent = AtomicBoolean(true)
+        val migrationPersisted = AtomicBoolean()
+        val persistedToken = AtomicReference("")
+    }
+
+    private fun waitForBlockedOrTerminated(thread: Thread): Thread.State {
+        val timeout = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        var state = thread.state
+        while (state != Thread.State.BLOCKED && state != Thread.State.TERMINATED && System.nanoTime() < timeout) {
+            Thread.yield()
+            state = thread.state
+        }
+        return state
     }
 }

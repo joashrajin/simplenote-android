@@ -9,6 +9,8 @@ import android.util.Log;
 
 import com.automattic.simplenote.utils.WordPressTokenStore;
 
+import org.wordpress.passcodelock.PasscodePreferenceStore;
+
 import java.io.IOException;
 
 public class SimplenoteBackupAgent extends BackupAgent {
@@ -32,8 +34,10 @@ public class SimplenoteBackupAgent extends BackupAgent {
 
     @Override
     public void onFullBackup(FullBackupDataOutput data) throws IOException {
-        if (!WordPressTokenStore.from(this).prepareForBackup()) {
-            throw new IOException("Unable to remove the legacy WordPress token before backup");
+        boolean tokenPrepared = WordPressTokenStore.from(this).prepareForBackup();
+        boolean passcodePrepared = PasscodePreferenceStore.from(this).prepareForBackup();
+        if (!tokenPrepared || !passcodePrepared) {
+            throw new IOException("Unable to scrub sensitive preferences before backup");
         }
 
         super.onFullBackup(data);
@@ -45,6 +49,9 @@ public class SimplenoteBackupAgent extends BackupAgent {
 
         if (!WordPressTokenStore.from(this).clearTokenWithRetry()) {
             Log.e(TAG, "Unable to clear the restored WordPress token");
+        }
+        if (!PasscodePreferenceStore.from(this).clearPasscodeWithRetry()) {
+            Log.e(TAG, "Unable to clear the restored passcode");
         }
     }
 }

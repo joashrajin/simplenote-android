@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Looper
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import com.automattic.simplenote.R
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test

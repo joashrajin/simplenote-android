@@ -342,15 +342,36 @@
     <string name="no_collaborators_search">No collaborators found</string>
 
     <!-- PASSCODE -->
+    <string name="passcode">PIN</string>
+    <string name="passcode_biometric_disable_title">Turn passcode lock off</string>
+    <string name="passcode_biometric_unlock_title">Unlock Simplenote</string>
     <string name="passcode_change_passcode">Change passcode</string>
+    <string name="passcode_description_biometric">Unlock with biometrics</string>
+    <string name="passcode_description_delete">Delete</string>
     <string name="passcode_enter_old_passcode">Enter your old passcode</string>
+    <string name="passcode_manage">Manage passcode</string>
     <string name="passcode_preference_title">Passcode Lock</string>
     <string name="passcode_re_enter_passcode">Confirm your passcode</string>
+    <string name="passcode_set">Passcode set</string>
     <string name="passcode_summary">Screenshots are disabled while passcode lock is on</string>
     <string name="passcode_turn_off">Turn passcode lock off</string>
     <string name="passcode_turn_on">Turn passcode lock on</string>
+    <string name="passcode_use_pin">Use PIN</string>
     <string name="passcode_wrong_passcode">Wrong passcode, please try again.</string>
+    <string name="passcodelock_hint" translatable="false"></string>
+    <string name="passcodelock_numpad_0" translatable="false">0</string>
+    <string name="passcodelock_numpad_1" translatable="false">1</string>
+    <string name="passcodelock_numpad_2" translatable="false">2</string>
+    <string name="passcodelock_numpad_3" translatable="false">3</string>
+    <string name="passcodelock_numpad_4" translatable="false">4</string>
+    <string name="passcodelock_numpad_5" translatable="false">5</string>
+    <string name="passcodelock_numpad_6" translatable="false">6</string>
+    <string name="passcodelock_numpad_7" translatable="false">7</string>
+    <string name="passcodelock_numpad_8" translatable="false">8</string>
+    <string name="passcodelock_numpad_9" translatable="false">9</string>
     <string name="passcodelock_prompt_message">Enter your passcode</string>
+    <string name="pref_key_change_passcode" translatable="false">change_passcode</string>
+    <string name="pref_key_passcode_toggle" translatable="false">turn_passcode_on_off</string>
 
     <!-- SHORTCUTS -->
     <string name="action">Action</string>

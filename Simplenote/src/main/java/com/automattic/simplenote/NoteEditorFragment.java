@@ -57,7 +57,9 @@ import androidx.appcompat.view.ActionMode;
 import androidx.core.app.ShareCompat;
 import androidx.core.view.MenuCompat;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.core.widget.NestedScrollView;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
@@ -694,23 +696,45 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
         }
     }
 
-    private void showSoftKeyboard() {
-        new Handler().postDelayed(() -> {
-            if (getActivity() == null) {
-                return;
-            }
+    private ViewTreeObserver.OnWindowFocusChangeListener mWindowFocusChangeListener;
 
-            InputMethodManager inputMethodManager = (InputMethodManager) getActivity().getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (inputMethodManager != null) {
-                inputMethodManager.showSoftInput(mContentEditText, 0);
-            }
-        }, 100);
+    private void showSoftKeyboard() {
+        if (getActivity() == null || mContentEditText == null) {
+            return;
+        }
+
+        if (mContentEditText.hasWindowFocus()) {
+            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getActivity().getWindow(), mContentEditText);
+            controller.show(WindowInsetsCompat.Type.ime());
+        } else {
+            removeWindowFocusListener();
+            mWindowFocusChangeListener = hasFocus -> {
+                if (hasFocus) {
+                    removeWindowFocusListener();
+                    if (getActivity() != null && mContentEditText != null) {
+                        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getActivity().getWindow(), mContentEditText);
+                        controller.show(WindowInsetsCompat.Type.ime());
+                    }
+                }
+            };
+            mContentEditText.getViewTreeObserver().addOnWindowFocusChangeListener(mWindowFocusChangeListener);
+        }
+    }
+
+    private void removeWindowFocusListener() {
+        if (mWindowFocusChangeListener != null && mContentEditText != null) {
+            mContentEditText.getViewTreeObserver().removeOnWindowFocusChangeListener(mWindowFocusChangeListener);
+            mWindowFocusChangeListener = null;
+        }
     }
 
     @Override
     public void onPause() {
         super.onPause();  // Always call the superclass method first
         mIsPaused = true;
+
+        mKeyboardState.onPause();
+        removeWindowFocusListener();
 
         // Hide soft keyboard if it is showing...
         DisplayUtils.hideKeyboard(mContentEditText);
@@ -1332,6 +1356,8 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
      */
     private void trackKeyboardVisibility() {
         mIsKeyboardVisible = false;
+
+        mContentEditText.getViewTreeObserver().addOnWindowFocusChangeListener(mKeyboardState::onWindowFocusChanged);
 
         ViewCompat.setOnApplyWindowInsetsListener(mRootView, (view, windowInsets) -> {
             boolean isKeyboardVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime());

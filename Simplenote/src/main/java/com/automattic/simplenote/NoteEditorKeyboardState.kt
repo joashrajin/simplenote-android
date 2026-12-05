@@ -11,20 +11,43 @@ package com.automattic.simplenote
  * A hide counts as a dismissal only while the editor is resumed and its window has focus: the
  * editor hides the keyboard itself in onPause(), and a dialog or popup taking the window focus
  * hides it too. Rotation and input method switches hide the keyboard briefly while resumed and
- * focused, then show it again, and showing it clears the dismissal. Until it shows again (about
- * 800 ms after a rotation on API 37) the hide reads as a dismissal, so leaving the editor inside
- * that window keeps the keyboard down on return, which is what the old behaviour did anyway.
+ * focused, then show it again, and showing it clears the dismissal.
  */
 class NoteEditorKeyboardState(isDismissed: Boolean = false) {
     var isDismissed: Boolean = isDismissed
+        get() {
+            if (hasPendingDismissal) {
+                field = true
+                hasPendingDismissal = false
+            }
+            return field
+        }
         private set
+
+    private var hasPendingDismissal: Boolean = false
 
     fun onKeyboardVisibilityChanged(isVisible: Boolean, isResumed: Boolean, hasWindowFocus: Boolean) {
         if (isVisible) {
             isDismissed = false
+            hasPendingDismissal = false
         } else if (isResumed && hasWindowFocus) {
-            isDismissed = true
+            hasPendingDismissal = true
+        } else {
+            hasPendingDismissal = false
         }
+    }
+
+    fun onWindowFocusChanged(hasFocus: Boolean) {
+        if (!hasFocus) {
+            hasPendingDismissal = false
+        } else if (hasPendingDismissal) {
+            isDismissed = true
+            hasPendingDismissal = false
+        }
+    }
+
+    fun onPause() {
+        hasPendingDismissal = false
     }
 
     fun shouldShowKeyboardOnResume(contentHasFocus: Boolean): Boolean = contentHasFocus && !isDismissed

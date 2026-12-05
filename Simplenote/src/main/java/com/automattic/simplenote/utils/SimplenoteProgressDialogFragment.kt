@@ -15,6 +15,8 @@ class SimplenoteProgressDialogFragment : DialogFragment() {
         retainInstance = true
         isCancelable = false
 
+        // Retained instances skip onCreate on config changes, so a saved state here means the host
+        // was rebuilt after process death: the request that would dismiss this dialog is gone.
         if (savedInstanceState != null) {
             showsDialog = false
             dismissAllowingStateLoss()

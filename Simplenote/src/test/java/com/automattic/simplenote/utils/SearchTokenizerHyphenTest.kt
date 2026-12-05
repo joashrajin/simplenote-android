@@ -1,48 +1,47 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import static org.junit.Assert.assertEquals;
+import org.junit.Assert.assertEquals
+import org.junit.Test
 
-import org.junit.Test;
-
-public class SearchTokenizerHyphenTest {
+class SearchTokenizerHyphenTest {
 
     @Test
-    public void testMultipleHyphensUseSinglePhrase() {
-        assertEquals("\"state-of-the-art*\"", new SearchTokenizer("state-of-the-art").toString());
+    fun testMultipleHyphensUseSinglePhrase() {
+        assertEquals("\"state-of-the-art*\"", SearchTokenizer("state-of-the-art").toString())
     }
 
     @Test
-    public void testNumericMultipleHyphensUseSinglePhrase() {
-        assertEquals("\"2026-08-14*\"", new SearchTokenizer("2026-08-14").toString());
+    fun testNumericMultipleHyphensUseSinglePhrase() {
+        assertEquals("\"2026-08-14*\"", SearchTokenizer("2026-08-14").toString())
     }
 
     @Test
-    public void testPhraseStateResetsBetweenTerms() {
-        assertEquals("\"a-b-c*\" \"d-e-f*\"", new SearchTokenizer("a-b-c d-e-f").toString());
+    fun testPhraseStateResetsBetweenTerms() {
+        assertEquals("\"a-b-c*\" \"d-e-f*\"", SearchTokenizer("a-b-c d-e-f").toString())
     }
 
     @Test
-    public void testSingleHyphenRetainsPhraseQuery() {
-        assertEquals("\"16-3*\"", new SearchTokenizer("16-3").toString());
+    fun testSingleHyphenRetainsPhraseQuery() {
+        assertEquals("\"16-3*\"", SearchTokenizer("16-3").toString())
     }
 
     @Test
-    public void testLeadingHyphenRetainsExclusion() {
-        assertEquals("16* -3*", new SearchTokenizer("16 -3").toString());
+    fun testLeadingHyphenRetainsExclusion() {
+        assertEquals("16* -3*", SearchTokenizer("16 -3").toString())
     }
 
     @Test
-    public void testQuotedMultipleHyphensRemainUnchanged() {
-        assertEquals("\"state-of-the-art\"", new SearchTokenizer("\"state-of-the-art\"").toString());
+    fun testQuotedMultipleHyphensRemainUnchanged() {
+        assertEquals("\"state-of-the-art\"", SearchTokenizer("\"state-of-the-art\"").toString())
     }
 
     @Test
-    public void testConsecutiveHyphensUseSinglePhrase() {
-        assertEquals("\"a--b*\"", new SearchTokenizer("a--b").toString());
+    fun testConsecutiveHyphensUseSinglePhrase() {
+        assertEquals("\"a--b*\"", SearchTokenizer("a--b").toString())
     }
 
     @Test
-    public void testTrailingHyphenRetainsPhraseQuery() {
-        assertEquals("\"a-*\"", new SearchTokenizer("a-").toString());
+    fun testTrailingHyphenRetainsPhraseQuery() {
+        assertEquals("\"a-*\"", SearchTokenizer("a-").toString())
     }
 }

@@ -1,325 +1,306 @@
-package com.automattic.simplenote.models;
+package com.automattic.simplenote.models
 
-import static org.junit.Assert.assertEquals;
+import com.simperium.client.Bucket
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.mockito.Mockito
 
-import com.simperium.client.Bucket;
+class NoteTest {
 
-import org.junit.Before;
-import org.junit.Test;
-import org.mockito.Mockito;
-
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-
-public class NoteTest {
-
-    private static final String CONTENT_PREVIEW = "consectetur adipisicing elit,"
-            + "sed do eiusmod tempor incididunt ut labore et dolore magna aliqua."
-            + "Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat."
-            + "Duis aute irure dolor in reprehenderit in voluptate velit esse cil.";
-    private static final String CONTENT_TITLE = "Lorem ipsum dolor sit amet";
-    private static final String CONTENT = CONTENT_TITLE + "\n" + CONTENT_PREVIEW;
-    private static final String KEY = "test";
-    private Note mNote;
-    private Bucket<Note> mockBucket = Mockito.mock(Bucket.class);
+    private lateinit var note: Note
+    @Suppress("UNCHECKED_CAST")
+    private val mockBucket: Bucket<Note> = Mockito.mock(Bucket::class.java) as Bucket<Note>
 
     @Before
-    public void setUp() {
-        mNote = new Note(KEY);
+    fun setUp() {
+        note = Note(KEY)
     }
 
     @Test
-    public void testKey() {
-        assertEquals(mNote.getSimperiumKey(), KEY);
+    fun testKey() {
+        assertEquals(KEY, note.simperiumKey)
     }
 
     @Test
-    public void testTagString() {
-        mNote.setTagString(" one two three  four ");
-        assertEquals(mNote.getTags(), tagList("one", "two", "three", "four"));
-        assertEquals(mNote.getTagString().toString(), "one two three four");
+    fun testTagString() {
+        note.setTagString(" one two three  four ")
+        assertEquals(tagList("one", "two", "three", "four"), note.tags)
+        assertEquals("one two three four", note.tagString.toString())
     }
 
     @Test
-    public void testTagStringNull() {
-        mNote.setTags(tagList("one", "two", "three"));
-        mNote.setTagString(null);
-        assertEquals(mNote.getTags(), Collections.<String>emptyList());
+    fun testTagStringNull() {
+        note.tags = tagList("one", "two", "three")
+        note.setTagString(null)
+        assertEquals(emptyList<String>(), note.tags)
     }
 
     @Test
-    public void testRemoveDupsFromTagString() {
-        mNote.setTagString(" one two tWo three two four ");
-        assertEquals(mNote.getTags(), tagList("one", "two", "three", "four"));
-        assertEquals(mNote.getTagString().toString(), "one two three four");
+    fun testRemoveDupsFromTagString() {
+        note.setTagString(" one two tWo three two four ")
+        assertEquals(tagList("one", "two", "three", "four"), note.tags)
+        assertEquals("one two three four", note.tagString.toString())
     }
 
     @Test
-    public void testParseTitleAndPreview() {
-        mNote.setContent(CONTENT);
-        assertEquals(mNote.getTitle(), CONTENT_TITLE);
-        assertEquals(mNote.getContentPreview(), CONTENT_PREVIEW);
+    fun testParseTitleAndPreview() {
+        note.content = CONTENT
+        assertEquals(CONTENT_TITLE, note.title)
+        assertEquals(CONTENT_PREVIEW, note.contentPreview)
     }
 
     @Test
-    public void testParseTitleAndPreviewStripsMarkdownHeadingLevelOne() {
-        mNote.setMarkdownEnabled(true);
-        mNote.setContent("# Heading\nbody text");
-        assertEquals(mNote.getTitle(), "Heading");
+    fun testParseTitleAndPreviewStripsMarkdownHeadingLevelOne() {
+        note.isMarkdownEnabled = true
+        note.content = "# Heading\nbody text"
+        assertEquals("Heading", note.title)
     }
 
     @Test
-    public void testParseTitleAndPreviewStripsMarkdownHeadingWithMultipleSpaces() {
-        mNote.setMarkdownEnabled(true);
-        mNote.setContent("#   Heading\nbody text");
-        assertEquals(mNote.getTitle(), "Heading");
+    fun testParseTitleAndPreviewStripsMarkdownHeadingWithMultipleSpaces() {
+        note.isMarkdownEnabled = true
+        note.content = "#   Heading\nbody text"
+        assertEquals("Heading", note.title)
     }
 
     @Test
-    public void testParseTitleAndPreviewStripsMarkdownHeadingLevelSix() {
-        mNote.setMarkdownEnabled(true);
-        mNote.setContent("###### Heading\nbody text");
-        assertEquals(mNote.getTitle(), "Heading");
+    fun testParseTitleAndPreviewStripsMarkdownHeadingLevelSix() {
+        note.isMarkdownEnabled = true
+        note.content = "###### Heading\nbody text"
+        assertEquals("Heading", note.title)
     }
 
     @Test
-    public void testParseTitleAndPreviewKeepsMarkdownHeadingLevelSevenUnstripped() {
-        mNote.setMarkdownEnabled(true);
-        mNote.setContent("####### Heading\nbody text");
-        assertEquals(mNote.getTitle(), "####### Heading");
+    fun testParseTitleAndPreviewKeepsMarkdownHeadingLevelSevenUnstripped() {
+        note.isMarkdownEnabled = true
+        note.content = "####### Heading\nbody text"
+        assertEquals("####### Heading", note.title)
     }
 
     @Test
-    public void testParseTitleAndPreviewKeepsHashtagWhenMarkdownDisabled() {
-        mNote.setMarkdownEnabled(false);
-        mNote.setContent("# Heading\nbody text");
-        assertEquals(mNote.getTitle(), "# Heading");
+    fun testParseTitleAndPreviewKeepsHashtagWhenMarkdownDisabled() {
+        note.isMarkdownEnabled = false
+        note.content = "# Heading\nbody text"
+        assertEquals("# Heading", note.title)
     }
 
     @Test
-    public void testParseTitleAndPreviewKeepsHashtagWithoutSpace() {
-        mNote.setMarkdownEnabled(true);
-        mNote.setContent("#Heading\nbody text");
-        assertEquals(mNote.getTitle(), "#Heading");
+    fun testParseTitleAndPreviewKeepsHashtagWithoutSpace() {
+        note.isMarkdownEnabled = true
+        note.content = "#Heading\nbody text"
+        assertEquals("#Heading", note.title)
     }
 
     @Test
-    public void testParseTitleAndPreviewStripsMarkdownHeadingFromSingleLineNote() {
-        mNote.setMarkdownEnabled(true);
-        mNote.setContent("# Heading");
-        assertEquals(mNote.getTitle(), "Heading");
-        assertEquals(mNote.getContentPreview(), "Heading");
+    fun testParseTitleAndPreviewStripsMarkdownHeadingFromSingleLineNote() {
+        note.isMarkdownEnabled = true
+        note.content = "# Heading"
+        assertEquals("Heading", note.title)
+        assertEquals("Heading", note.contentPreview)
     }
 
     @Test
-    public void testParseTitleAndPreviewUpdatesWhenMarkdownEnabledAfterTitleRead() {
-        mNote.setMarkdownEnabled(false);
-        mNote.setContent("# Heading\nbody text");
-        assertEquals(mNote.getTitle(), "# Heading");
+    fun testParseTitleAndPreviewUpdatesWhenMarkdownEnabledAfterTitleRead() {
+        note.isMarkdownEnabled = false
+        note.content = "# Heading\nbody text"
+        assertEquals("# Heading", note.title)
 
-        mNote.setMarkdownEnabled(true);
-        assertEquals(mNote.getTitle(), "Heading");
+        note.isMarkdownEnabled = true
+        assertEquals("Heading", note.title)
     }
 
     @Test
-    public void testParseTitleAndPreviewStripsClosingHashes() {
-        mNote.setMarkdownEnabled(true);
-        mNote.setContent("# Heading #\nbody text");
-        assertEquals(mNote.getTitle(), "Heading");
+    fun testParseTitleAndPreviewStripsClosingHashes() {
+        note.isMarkdownEnabled = true
+        note.content = "# Heading #\nbody text"
+        assertEquals("Heading", note.title)
     }
 
     @Test
-    public void testParseTitleAndPreviewStripsClosingHashesLevelTwo() {
-        mNote.setMarkdownEnabled(true);
-        mNote.setContent("## Heading ##\nbody text");
-        assertEquals(mNote.getTitle(), "Heading");
+    fun testParseTitleAndPreviewStripsClosingHashesLevelTwo() {
+        note.isMarkdownEnabled = true
+        note.content = "## Heading ##\nbody text"
+        assertEquals("Heading", note.title)
     }
 
     @Test
-    public void testParseTitleAndPreviewKeepsHashWithoutPrecedingSpace() {
-        mNote.setMarkdownEnabled(true);
-        mNote.setContent("# C#\nbody text");
-        assertEquals(mNote.getTitle(), "C#");
+    fun testParseTitleAndPreviewKeepsHashWithoutPrecedingSpace() {
+        note.isMarkdownEnabled = true
+        note.content = "# C#\nbody text"
+        assertEquals("C#", note.title)
     }
 
     @Test
-    public void testGetContentAfterTitleLineReturnsBodyAfterTitle() {
-        mNote.setContent("# Heading\nbody text");
-        assertEquals(mNote.getContentAfterTitleLine(), "\nbody text");
+    fun testGetContentAfterTitleLineReturnsBodyAfterTitle() {
+        note.content = "# Heading\nbody text"
+        assertEquals("\nbody text", note.contentAfterTitleLine)
     }
 
     @Test
-    public void testGetContentAfterTitleLineReturnsEmptyForSingleLineNote() {
-        mNote.setContent("# Heading");
-        assertEquals(mNote.getContentAfterTitleLine(), "");
+    fun testGetContentAfterTitleLineReturnsEmptyForSingleLineNote() {
+        note.content = "# Heading"
+        assertEquals("", note.contentAfterTitleLine)
     }
 
     @Test
-    public void testGetContentAfterTitleLineKeepsRepeatedTitleTextInBody() {
-        mNote.setContent("# Todo\n- Todo item");
-        assertEquals(mNote.getContentAfterTitleLine(), "\n- Todo item");
+    fun testGetContentAfterTitleLineKeepsRepeatedTitleTextInBody() {
+        note.content = "# Todo\n- Todo item"
+        assertEquals("\n- Todo item", note.contentAfterTitleLine)
     }
 
     @Test
-    public void testNoteDoesHaveTag() {
-        Tag tag = new Tag("tag");
-        tag.setName("Tag");
-        mNote.setTagString("tag tag2 tag3");
-        assertEquals(mNote.hasTag(tag), true);
+    fun testNoteDoesHaveTag() {
+        val tag = Tag("tag")
+        tag.name = "Tag"
+        note.setTagString("tag tag2 tag3")
+        assertEquals(true, note.hasTag(tag))
     }
 
     @Test
-    public void testNoteDoesNotHaveTag() {
-        Tag tag = new Tag("tag");
-        tag.setName("Tag");
-        mNote.setTagString("tag2 tag3");
-        assertEquals(mNote.hasTag(tag), false);
+    fun testNoteDoesNotHaveTag() {
+        val tag = Tag("tag")
+        tag.name = "Tag"
+        note.setTagString("tag2 tag3")
+        assertEquals(false, note.hasTag(tag))
     }
 
     @Test
-    public void testPinAndUnpinNote() {
-        mNote.setPinned(true);
-        assertEquals(mNote.isPinned(), true);
-        mNote.setPinned(false);
-        assertEquals(mNote.isPinned(), false);
+    fun testPinAndUnpinNote() {
+        note.isPinned = true
+        assertEquals(true, note.isPinned)
+        note.isPinned = false
+        assertEquals(false, note.isPinned)
     }
 
-    private List<String> tagList(String... tags) {
-        List<String> tagArray = new ArrayList<>(tags.length);
-        Collections.addAll(tagArray, tags);
-        return tagArray;
-    }
-
-    @Test
-    public void testGetContent() {
-        mNote.setContent(CONTENT);
-        assertEquals(mNote.getContent(), CONTENT);
+    private fun tagList(vararg tags: String): List<String> {
+        return tags.toList()
     }
 
     @Test
-    public void testEnabledAndDisabledPreview() {
-        mNote.setPreviewEnabled(true);
-        assertEquals(mNote.isPreviewEnabled(), true);
-        mNote.setPreviewEnabled(false);
-        assertEquals(mNote.isPreviewEnabled(), false);
+    fun testGetContent() {
+        note.content = CONTENT
+        assertEquals(CONTENT, note.content)
     }
 
     @Test
-    public void testEnabledAndDisabledMarkdown() {
-        mNote.setMarkdownEnabled(true);
-        assertEquals(mNote.isMarkdownEnabled(), true);
-        mNote.setMarkdownEnabled(false);
-        assertEquals(mNote.isMarkdownEnabled(), false);
+    fun testEnabledAndDisabledPreview() {
+        note.isPreviewEnabled = true
+        assertEquals(true, note.isPreviewEnabled)
+        note.isPreviewEnabled = false
+        assertEquals(false, note.isPreviewEnabled)
     }
 
     @Test
-    public void testDeletedAndUndeletedNote() {
-        mNote.setDeleted(true);
-        assertEquals(mNote.isDeleted(), true);
-        mNote.setDeleted(false);
-        assertEquals(mNote.isDeleted(), false);
+    fun testEnabledAndDisabledMarkdown() {
+        note.isMarkdownEnabled = true
+        assertEquals(true, note.isMarkdownEnabled)
+        note.isMarkdownEnabled = false
+        assertEquals(false, note.isMarkdownEnabled)
     }
 
     @Test
-    public void testNoteHasChanges() {
-        String tag = "tag";
-        boolean isPinned = true;
-        boolean isMarkdownEnabled = true;
-        boolean isPreviewEnabled = true;
-
-        Note note = new Note("note-test");
-        note.setContent(CONTENT);
-        note.setTagString(tag);
-        note.setPinned(isPinned);
-        note.setMarkdownEnabled(isMarkdownEnabled);
-        note.setPreviewEnabled(isPreviewEnabled);
-
-        assertEquals(note.hasChanges(CONTENT, isPinned, isMarkdownEnabled, isPreviewEnabled), false);
-
-        note.setContent("New content");
-        note.setTagString("New tag");
-        note.setPinned(false);
-        note.setMarkdownEnabled(false);
-        note.setPreviewEnabled(false);
-
-        assertEquals(note.hasChanges(CONTENT, isPinned, isMarkdownEnabled, isPreviewEnabled), true);
-
+    fun testDeletedAndUndeletedNote() {
+        note.isDeleted = true
+        assertEquals(true, note.isDeleted)
+        note.isDeleted = false
+        assertEquals(false, note.isDeleted)
     }
 
     @Test
-    public void testAddTag() {
-        List<String> initialTags = new ArrayList<>();
-        initialTags.add("tag1");
-        initialTags.add("tag2");
+    fun testNoteHasChanges() {
+        val tag = "tag"
+        val isPinned = true
+        val isMarkdownEnabled = true
+        val isPreviewEnabled = true
 
-        Note note = new Note("note-test");
-        note.setContent(CONTENT);
-        note.setTags(initialTags);
-        note.setBucket(mockBucket);
+        val testNote = Note("note-test")
+        testNote.content = CONTENT
+        testNote.setTagString(tag)
+        testNote.isPinned = isPinned
+        testNote.isMarkdownEnabled = isMarkdownEnabled
+        testNote.isPreviewEnabled = isPreviewEnabled
 
-        note.addTag("tag3");
+        assertEquals(false, testNote.hasChanges(CONTENT, isPinned, isMarkdownEnabled, isPreviewEnabled))
 
-        List<String> expectedTags = new ArrayList<>();
-        expectedTags.add("tag1");
-        expectedTags.add("tag2");
-        expectedTags.add("tag3");
+        testNote.content = "New content"
+        testNote.setTagString("New tag")
+        testNote.isPinned = false
+        testNote.isMarkdownEnabled = false
+        testNote.isPreviewEnabled = false
 
-
-        assertEquals(note.getTags(), expectedTags);
+        assertEquals(true, testNote.hasChanges(CONTENT, isPinned, isMarkdownEnabled, isPreviewEnabled))
     }
 
     @Test
-    public void testAddSameCanonicalTagDoesNotDuplicateTag() {
-        List<String> initialTags = new ArrayList<>();
-        initialTags.add("tag1");
-        initialTags.add("tag2");
+    fun testAddTag() {
+        val initialTags = mutableListOf("tag1", "tag2")
 
-        Note note = new Note("note-test");
-        note.setContent(CONTENT);
-        note.setTags(initialTags);
-        note.setBucket(mockBucket);
+        val testNote = Note("note-test")
+        testNote.content = CONTENT
+        testNote.tags = initialTags
+        testNote.bucket = mockBucket
 
-        note.addTag("TAG2");
+        testNote.addTag("tag3")
 
-        assertEquals(note.getTags(), initialTags);
+        val expectedTags = listOf("tag1", "tag2", "tag3")
+
+        assertEquals(expectedTags, testNote.tags)
     }
 
     @Test
-    public void testRemoveTag() {
-        List<String> initialTags = new ArrayList<>();
-        initialTags.add("tag1");
-        initialTags.add("tag2");
+    fun testAddSameCanonicalTagDoesNotDuplicateTag() {
+        val initialTags = mutableListOf("tag1", "tag2")
 
-        Note note = new Note("note-test");
-        note.setContent(CONTENT);
-        note.setTags(initialTags);
-        note.setBucket(mockBucket);
+        val testNote = Note("note-test")
+        testNote.content = CONTENT
+        testNote.tags = initialTags
+        testNote.bucket = mockBucket
 
-        note.removeTag("tag2");
+        testNote.addTag("TAG2")
 
-        List<String> expectedTags = new ArrayList<>();
-        expectedTags.add("tag1");
-
-        assertEquals(note.getTags(), expectedTags);
+        assertEquals(initialTags, testNote.tags)
     }
 
     @Test
-    public void testRemoveTagSameCanonicalName() {
-        List<String> initialTags = new ArrayList<>();
-        initialTags.add("tag1");
-        initialTags.add("tag2");
+    fun testRemoveTag() {
+        val initialTags = mutableListOf("tag1", "tag2")
 
-        Note note = new Note("note-test");
-        note.setContent(CONTENT);
-        note.setTags(initialTags);
-        note.setBucket(mockBucket);
+        val testNote = Note("note-test")
+        testNote.content = CONTENT
+        testNote.tags = initialTags
+        testNote.bucket = mockBucket
 
-        note.removeTag("TAG2");
+        testNote.removeTag("tag2")
 
-        List<String> expectedTags = new ArrayList<>();
-        expectedTags.add("tag1");
+        val expectedTags = listOf("tag1")
 
-        assertEquals(note.getTags(), expectedTags);
+        assertEquals(expectedTags, testNote.tags)
+    }
+
+    @Test
+    fun testRemoveTagSameCanonicalName() {
+        val initialTags = mutableListOf("tag1", "tag2")
+
+        val testNote = Note("note-test")
+        testNote.content = CONTENT
+        testNote.tags = initialTags
+        testNote.bucket = mockBucket
+
+        testNote.removeTag("TAG2")
+
+        val expectedTags = listOf("tag1")
+
+        assertEquals(expectedTags, testNote.tags)
+    }
+
+    private companion object {
+        private const val CONTENT_PREVIEW = "consectetur adipisicing elit," +
+            "sed do eiusmod tempor incididunt ut labore et dolore magna aliqua." +
+            "Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat." +
+            "Duis aute irure dolor in reprehenderit in voluptate velit esse cil."
+        private const val CONTENT_TITLE = "Lorem ipsum dolor sit amet"
+        private const val CONTENT = "$CONTENT_TITLE\n$CONTENT_PREVIEW"
+        private const val KEY = "test"
     }
 }

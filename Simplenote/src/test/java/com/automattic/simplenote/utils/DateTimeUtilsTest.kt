@@ -1,7 +1,9 @@
 package com.automattic.simplenote.utils
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.text.ParseException
 import java.time.Instant
 import java.util.Calendar
 import java.util.Locale
@@ -29,6 +31,22 @@ class DateTimeUtilsTest {
         val parsed = parseWithDefaults(Locale.US, TimeZone.getTimeZone("UTC"))
 
         assertEquals(EXPECTED_MILLIS, parsed.timeInMillis)
+    }
+
+    @Test
+    fun getDateCalendarThrowsParseExceptionForNullInput() {
+        assertThrows(ParseException::class.java) {
+            DateTimeUtils.getDateCalendar(null)
+        }
+    }
+
+    @Test
+    fun formattingMethodsReturnEmptyStringForNullInputs() {
+        assertEquals("", DateTimeUtils.getDateText(null, Calendar.getInstance()))
+        assertEquals("", DateTimeUtils.getDateText(null, null))
+        assertEquals("", DateTimeUtils.getDateTextNumeric(null))
+        assertEquals("", DateTimeUtils.getDateTextString(null, Calendar.getInstance()))
+        assertEquals("", DateTimeUtils.getDateTextString(null, null))
     }
 
     private fun parseWithDefaults(locale: Locale, timeZone: TimeZone): Calendar {

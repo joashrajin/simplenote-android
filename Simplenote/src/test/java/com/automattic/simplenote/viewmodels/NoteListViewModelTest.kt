@@ -1,6 +1,9 @@
 package com.automattic.simplenote.viewmodels
 
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
@@ -26,11 +29,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
@@ -49,14 +55,24 @@ class NoteListViewModelTest {
     private val notesRepository = FakeNotesRepository()
     private val preferencesRepository = FakePreferencesRepository()
     private val tagsRepository = FakeTagsRepository()
+    private val viewModelStore = ViewModelStore()
 
     private val viewModel by lazy {
-        NoteListViewModel(
-            notesRepository,
-            preferencesRepository,
-            tagsRepository,
-            coroutinesTestRule.testDispatcher,
-        )
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = NoteListViewModel(
+                notesRepository,
+                preferencesRepository,
+                tagsRepository,
+                coroutinesTestRule.testDispatcher,
+            ) as T
+        }
+        ViewModelProvider(viewModelStore, factory)[NoteListViewModel::class.java]
+    }
+
+    @After
+    fun tearDown() {
+        viewModelStore.clear()
     }
 
     private fun advanceUntilIdle() = coroutinesTestRule.testDispatcher.scheduler.advanceUntilIdle()
@@ -218,17 +234,16 @@ class NoteListViewModelTest {
     }
 
     @Test
-    fun cursorIsClosedEvenWhenReadingRowsThrows() {
+    fun cursorIsClosedEvenWhenReadingRowsThrows() = runTest(coroutinesTestRule.testDispatcher) {
         val failingCursor = mock<Bucket.ObjectCursor<Note>>()
         whenever(failingCursor.count).thenReturn(1)
         whenever(failingCursor.getColumnIndex(any())).thenReturn(-1)
         whenever(failingCursor.moveToNext()).thenReturn(true)
         whenever(failingCursor.getObject()).thenThrow(IllegalStateException("corrupt row"))
-        notesRepository.results.add(NoteQueryResult.Notes(failingCursor, null))
 
         try {
-            viewModel.refreshList(NoteFilter.AllNotes, false)
-            advanceUntilIdle()
+            viewModel.readCursorItems(failingCursor)
+            fail("Expected IllegalStateException")
         } catch (_: IllegalStateException) {
             // Expected from test cursor failure.
         }

@@ -19,6 +19,8 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.internal.GeneratedComponentManager
 import dagger.hilt.internal.GeneratedComponentManagerHolder
+import java.util.concurrent.Executor
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -42,7 +44,13 @@ class NoteListFragmentSelectionTest {
 
     @Before
     fun setUp() {
+        NoteListAdapter.setDiffExecutorForTesting(Executor(Runnable::run))
         hiltRule.inject()
+    }
+
+    @After
+    fun tearDown() {
+        NoteListAdapter.setDiffExecutorForTesting(null)
     }
 
     @Test

@@ -13,9 +13,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.annotation.VisibleForTesting
+import androidx.recyclerview.widget.AsyncDifferConfig
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import java.util.concurrent.Executor
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.utils.ChecklistUtils
 import com.automattic.simplenote.utils.DateTimeUtils
@@ -49,7 +52,7 @@ class NoteListAdapter @JvmOverloads constructor(
         R.attr.listSearchHighlightForegroundColor,
         R.attr.listSearchHighlightBackgroundColor,
     ),
-) : ListAdapter<NoteListRow, NoteListAdapter.NoteViewHolder>(DIFF_CALLBACK) {
+) : ListAdapter<NoteListRow, NoteListAdapter.NoteViewHolder>(createDiffConfig()) {
 
     interface Listener {
         fun onNoteClick(item: NoteListItem, position: Int)
@@ -219,6 +222,21 @@ class NoteListAdapter @JvmOverloads constructor(
 
     companion object {
         const val PAYLOAD_ACTIVATED = "activated"
+
+        @Volatile
+        private var diffExecutorOverride: Executor? = null
+
+        @VisibleForTesting
+        @JvmStatic
+        internal fun setDiffExecutorForTesting(executor: Executor?) {
+            diffExecutorOverride = executor
+        }
+
+        private fun createDiffConfig(): AsyncDifferConfig<NoteListRow> {
+            val builder = AsyncDifferConfig.Builder(DIFF_CALLBACK)
+            diffExecutorOverride?.let { builder.setBackgroundThreadExecutor(it) }
+            return builder.build()
+        }
 
         @JvmField
         val DIFF_CALLBACK = object : DiffUtil.ItemCallback<NoteListRow>() {

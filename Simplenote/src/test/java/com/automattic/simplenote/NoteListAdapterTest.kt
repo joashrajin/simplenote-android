@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.app.Application
 import android.content.Context
 import android.os.SystemClock
 import android.text.Spanned
@@ -23,6 +24,8 @@ import com.automattic.simplenote.utils.SearchSnippetFormatter
 import com.automattic.simplenote.widgets.CenteredImageSpan
 import com.automattic.simplenote.widgets.CheckableSpan
 import java.util.Calendar
+import java.util.concurrent.Executor
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -35,7 +38,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(application = Application::class, sdk = [35])
 class NoteListAdapterTest {
     private lateinit var themedContext: Context
     private lateinit var parent: FrameLayout
@@ -43,6 +46,7 @@ class NoteListAdapterTest {
 
     @Before
     fun setUp() {
+        NoteListAdapter.setDiffExecutorForTesting(Executor(Runnable::run))
         themedContext = ContextThemeWrapper(
             ApplicationProvider.getApplicationContext(),
             R.style.Theme_Simplestyle,
@@ -51,13 +55,20 @@ class NoteListAdapterTest {
         listener = RecordingListener()
     }
 
+    @After
+    fun tearDown() {
+        NoteListAdapter.setDiffExecutorForTesting(null)
+    }
+
     @Test
     fun bindsMultiLineNoteWithChecklistSpansInTitleAndPreview() {
         val adapter = NoteListAdapter(themedContext, listener)
+        // JVM Matcher reads SpannableStringBuilder lazily as ChecklistUtils shrinks it (unlike ART's
+        // String snapshot), so keep at most 3 chars after the unanchored checklist marker.
         val item = NoteListItem(
             simperiumKey = "n1",
-            title = "- [ ] Buy groceries",
-            contentPreview = "- [x] Milk and bread",
+            title = "- [ ] Go",
+            contentPreview = "- [x] Ok",
         )
         val holder = bindSingleRow(adapter, NoteListRow(item, defaultConfig(), isActivated = false))
 

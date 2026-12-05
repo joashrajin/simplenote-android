@@ -112,7 +112,7 @@ class NoteListViewModel @Inject constructor(
         }
     }
 
-    private suspend fun readCursorItems(cursor: Bucket.ObjectCursor<Note>): List<NoteListItem> {
+    internal suspend fun readCursorItems(cursor: Bucket.ObjectCursor<Note>): List<NoteListItem> {
         var enteredUse = false
         return try {
             withContext(ioDispatcher) {

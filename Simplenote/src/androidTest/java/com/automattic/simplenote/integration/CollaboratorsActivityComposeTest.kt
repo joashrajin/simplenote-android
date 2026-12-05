@@ -80,8 +80,9 @@ class CollaboratorsActivityComposeTest : BaseUITest() {
         launchCollaborators(note.simperiumKey).use {
             composeRule.waitUntilExactlyOneExists(hasText("name@test.com"), TIMEOUT)
 
-            // The FAB kept the View layout's add_tag contentDescription.
-            composeRule.onNodeWithContentDescription(getResourceString(R.string.add_tag)).performClick()
+            composeRule
+                .onNodeWithContentDescription(getResourceString(R.string.add_collaborator))
+                .performClick()
             composeRule.waitUntilExactlyOneExists(
                 hasText(getResourceString(R.string.add_collaborator)), TIMEOUT
             )

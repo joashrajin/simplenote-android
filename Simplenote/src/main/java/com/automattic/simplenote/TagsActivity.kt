@@ -14,6 +14,7 @@ import com.automattic.simplenote.compose.SimplenoteTheme
 import com.automattic.simplenote.compose.TagsScreen
 import com.automattic.simplenote.models.TagItem
 import com.automattic.simplenote.utils.DisplayUtils
+import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.toast
 import com.automattic.simplenote.viewmodels.TagsEvent
 import com.automattic.simplenote.viewmodels.TagsEvent.AddTagEvent
@@ -63,6 +64,7 @@ class TagsActivity : ThemedAppCompatActivity() {
                 tagToDelete?.let { tagItem ->
                     DeleteTagDialog(
                         onConfirm = {
+                            HapticFeedbackUtils.performConfirm(window.decorView)
                             tagToDelete = null
                             viewModel.deleteTag(tagItem)
                         },

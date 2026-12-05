@@ -79,6 +79,7 @@ import com.automattic.simplenote.utils.BrowserUtils;
 import com.automattic.simplenote.utils.ContextUtils;
 import com.automattic.simplenote.utils.DisplayUtils;
 import com.automattic.simplenote.utils.DrawableUtils;
+import com.automattic.simplenote.utils.HapticFeedbackUtils;
 import com.automattic.simplenote.utils.MatchOffsetHighlighter;
 import com.automattic.simplenote.utils.NetworkUtils;
 import com.automattic.simplenote.utils.NoteUtils;
@@ -784,8 +785,10 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
                 return true;
             case R.id.menu_copy:
                 if (BrowserUtils.copyToClipboard(requireContext(), mNote.getPublishedUrl())) {
+                    HapticFeedbackUtils.performConfirm(mRootView);
                     Snackbar.make(mRootView, R.string.link_copied, Snackbar.LENGTH_SHORT).show();
                 } else {
+                    HapticFeedbackUtils.performReject(mRootView);
                     Snackbar.make(mRootView, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show();
                 }
 
@@ -797,8 +800,10 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
                     "internote_link_copied_editor"
                 );
                 if (BrowserUtils.copyToClipboard(requireContext(), SimplenoteLinkify.getNoteLinkWithTitle(mNote.getTitle(), mNote.getSimperiumKey()))) {
+                    HapticFeedbackUtils.performConfirm(mRootView);
                     Snackbar.make(mRootView, R.string.link_copied, Snackbar.LENGTH_SHORT).show();
                 } else {
+                    HapticFeedbackUtils.performReject(mRootView);
                     Snackbar.make(mRootView, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show();
                 }
 
@@ -813,9 +818,11 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
                 showInfo();
                 return true;
             case R.id.menu_markdown:
+                HapticFeedbackUtils.performConfirm(mRootView);
                 setMarkdown(!item.isChecked());
                 return true;
             case R.id.menu_pin:
+                HapticFeedbackUtils.performConfirm(mRootView);
                 NoteUtils.setNotePin(mNote, !item.isChecked(), requireActivity(), refreshed -> {
                     if (refreshed != null) {
                         mNote = refreshed;
@@ -845,6 +852,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
                     return false;
                 }
 
+                HapticFeedbackUtils.performConfirm(mRootView);
                 deleteNote();
                 return true;
             case android.R.id.home:

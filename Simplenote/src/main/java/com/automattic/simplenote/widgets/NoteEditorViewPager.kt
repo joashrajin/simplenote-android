@@ -5,12 +5,16 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import androidx.viewpager.widget.ViewPager
 
-class NoteEditorViewPager @JvmOverloads constructor(
+open class NoteEditorViewPager @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
 ) : ViewPager(context, attrs) {
 
     var isPagingEnabled: Boolean = false
+
+    fun setPagingEnabled(enabled: Boolean) {
+        isPagingEnabled = enabled
+    }
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         return isPagingEnabled && super.onInterceptTouchEvent(event)

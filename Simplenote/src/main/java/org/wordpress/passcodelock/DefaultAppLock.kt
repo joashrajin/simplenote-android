@@ -1,14 +1,19 @@
 package org.wordpress.passcodelock
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.os.Bundle
+import android.util.Base64
 import org.wordpress.passcodelock.PasscodePreferenceStore.StoredPassword
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.DESKeySpec
 import kotlin.math.abs
 
 open class DefaultAppLock internal constructor(
@@ -114,6 +119,10 @@ open class DefaultAppLock internal constructor(
                 shouldUpgradeToHmac = true
                 verifyLegacyMd5(password, stored.hexDigest)
             }
+            is StoredPassword.LegacyDes -> {
+                shouldUpgradeToHmac = true
+                verifyLegacyDes(password, stored.ciphertext)
+            }
             StoredPassword.Invalid -> false
         }
 
@@ -158,11 +167,50 @@ open class DefaultAppLock internal constructor(
         BigInteger(1, digest).toString(16).padStart(32, '0')
     }.getOrNull()
 
+    private fun verifyLegacyDes(password: String, ciphertext: String): Boolean {
+        val storedPin = decryptLegacyDes(ciphertext) ?: return false
+        return MessageDigest.isEqual(
+            storedPin.toByteArray(StandardCharsets.UTF_8),
+            password.toByteArray(StandardCharsets.UTF_8),
+        )
+    }
+
     companion object {
         private val UNLOCK_CLASS_NAME: String = PasscodeUnlockActivity::class.java.name
         private const val OLD_PASSWORD_SALT = "sadasauidhsuyeuihdahdiauhs"
+        // Read-only legacy constants from the 2014 PasscodeLock format, retained solely to
+        // decrypt and migrate pre-2015 stored PINs to Keystore HMAC on first unlock.
+        private const val LEGACY_DES_SECRET = "5-maggio-2002-Karel-Poborsky"
+        private const val LEGACY_DES_SALT = "71a6d8bd-e860-4bf8-9970-eb2d904f6bc7"
+        private const val LEGACY_DES_TRANSFORMATION = "DES/ECB/PKCS5Padding"
 
         @JvmStatic
         fun isSupportedApi(): Boolean = true
+
+        // Read-only decryption for the legacy 2014 DES/ECB format; never used for encryption.
+        @SuppressLint("GetInstance")
+        internal fun decryptLegacyDes(ciphertext: String): String? {
+            if (ciphertext.isEmpty()) return null
+            return runCatching {
+                val keySpec = DESKeySpec(LEGACY_DES_SECRET.toByteArray(StandardCharsets.UTF_8))
+                val key = SecretKeyFactory.getInstance("DES").generateSecret(keySpec)
+                val encryptedBytes = Base64.decode(ciphertext, Base64.DEFAULT)
+                val cipher = Cipher.getInstance(LEGACY_DES_TRANSFORMATION)
+                cipher.init(Cipher.DECRYPT_MODE, key)
+                val plainText = String(cipher.doFinal(encryptedBytes), StandardCharsets.UTF_8)
+                stripLegacyDesSalt(plainText)
+            }.getOrNull()
+        }
+
+        private fun stripLegacyDesSalt(decrypted: String): String? {
+            val saltLength = LEGACY_DES_SALT.length
+            if (decrypted.length <= saltLength * 2 ||
+                !decrypted.startsWith(LEGACY_DES_SALT) ||
+                !decrypted.endsWith(LEGACY_DES_SALT)
+            ) {
+                return null
+            }
+            return decrypted.substring(saltLength, decrypted.length - saltLength)
+        }
     }
 }

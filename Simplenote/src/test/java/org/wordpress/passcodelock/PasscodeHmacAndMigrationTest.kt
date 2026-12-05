@@ -3,6 +3,7 @@ package org.wordpress.passcodelock
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.util.Base64
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.NoteWidgetLightConfigureActivity
@@ -29,8 +30,11 @@ import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.security.KeyStoreException
 import java.security.MessageDigest
+import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.DESKeySpec
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
@@ -197,10 +201,66 @@ class PasscodeHmacAndMigrationTest {
     }
 
     @Test
+    fun legacyDesPinUnlocksOnceAndMigratesToKeystoreHmac() {
+        val legacyDesCiphertext = legacyDesEncrypt(PIN)
+        defaultPrefs.edit()
+            .putString(PasscodePreferenceStore.PASSWORD_KEY, legacyDesCiphertext)
+            .commit()
+
+        val keyProvider = InMemoryKeyProvider()
+        val store = PasscodePreferenceStore(dedicatedPrefs, defaultPrefs) { keyProvider.deleteKey() }
+        val appLock = DefaultAppLock(
+            currentApp = application,
+            preferenceStore = store,
+            hmacVerifier = PasscodeHmacVerifier(keyProvider),
+            clockMillis = System::currentTimeMillis,
+        )
+
+        assertTrue(appLock.isPasswordLocked())
+        assertEquals(PasscodePreferenceStore.StoredPassword.LegacyDes(legacyDesCiphertext), store.getPassword())
+
+        // Wrong PIN fails and leaves the legacy DES entry intact (no migration).
+        assertFalse(appLock.verifyPassword(WRONG_PIN))
+        assertEquals(PasscodePreferenceStore.StoredPassword.LegacyDes(legacyDesCiphertext), store.getPassword())
+        assertFalse(dedicatedPrefs.contains(PasscodePreferenceStore.HMAC_PASSWORD_KEY))
+
+        // Correct PIN unlocks once, writes the HMAC verifier, and deletes the legacy DES value.
+        assertTrue(appLock.verifyPassword(PIN))
+        val migrated = dedicatedPrefs.getString(PasscodePreferenceStore.HMAC_PASSWORD_KEY, null)
+        assertNotNull(migrated)
+        assertTrue(migrated!!.startsWith("v1:"))
+        assertFalse(dedicatedPrefs.contains(PasscodePreferenceStore.PASSWORD_KEY))
+        assertFalse(defaultPrefs.contains(PasscodePreferenceStore.PASSWORD_KEY))
+        assertTrue(store.getPassword() is PasscodePreferenceStore.StoredPassword.HmacV1)
+
+        // Subsequent unlocks use the HMAC verifier; wrong PIN still fails.
+        assertTrue(appLock.verifyPassword(PIN))
+        assertFalse(appLock.verifyPassword(WRONG_PIN))
+    }
+
+    @Test
     fun unrecognizedLegacyStringOrMalformedTypeFailsClosed() {
         defaultPrefs.edit()
             .putString(PasscodePreferenceStore.PASSWORD_KEY, "legacy-des-ciphertext==")
             .commit()
+
+        val store = PasscodePreferenceStore(dedicatedPrefs, defaultPrefs)
+        assertEquals(PasscodePreferenceStore.StoredPassword.Invalid, store.getPassword())
+
+        val appLock = createAppLock()
+        assertTrue(appLock.isPasswordLocked())
+        assertFalse(appLock.verifyPassword(PIN))
+    }
+
+    @Test
+    fun desCiphertextWithoutExpectedSaltIsTreatedAsInvalid() {
+        val unsaltedCiphertext = legacyDesEncryptRaw(PIN)
+        defaultPrefs.edit()
+            .putString(PasscodePreferenceStore.PASSWORD_KEY, unsaltedCiphertext)
+            .commit()
+
+        val store = PasscodePreferenceStore(dedicatedPrefs, defaultPrefs)
+        assertEquals(PasscodePreferenceStore.StoredPassword.Invalid, store.getPassword())
 
         val appLock = createAppLock()
         assertTrue(appLock.isPasswordLocked())
@@ -288,6 +348,17 @@ class PasscodeHmacAndMigrationTest {
         return BigInteger(1, digest).toString(16).padStart(32, '0')
     }
 
+    private fun legacyDesEncrypt(pin: String): String =
+        legacyDesEncryptRaw(LEGACY_DES_SALT + pin + LEGACY_DES_SALT)
+
+    private fun legacyDesEncryptRaw(clearText: String): String {
+        val keySpec = DESKeySpec(LEGACY_DES_SECRET.toByteArray(StandardCharsets.UTF_8))
+        val key = SecretKeyFactory.getInstance("DES").generateSecret(keySpec)
+        val cipher = Cipher.getInstance("DES")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        return Base64.encodeToString(cipher.doFinal(clearText.toByteArray(StandardCharsets.UTF_8)), Base64.DEFAULT)
+    }
+
     private class InMemoryKeyProvider : PasscodeKeyProvider {
         private var key: SecretKey? = null
 
@@ -320,5 +391,7 @@ class PasscodeHmacAndMigrationTest {
         const val PIN = "1234"
         const val WRONG_PIN = "9999"
         const val OLD_PASSWORD_SALT = "sadasauidhsuyeuihdahdiauhs"
+        const val LEGACY_DES_SECRET = "5-maggio-2002-Karel-Poborsky"
+        const val LEGACY_DES_SALT = "71a6d8bd-e860-4bf8-9970-eb2d904f6bc7"
     }
 }

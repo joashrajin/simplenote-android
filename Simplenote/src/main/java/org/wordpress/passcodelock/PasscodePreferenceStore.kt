@@ -160,6 +160,7 @@ class PasscodePreferenceStore internal constructor(
         data class HmacV1(val encoded: String) : StoredPassword()
         data class LegacyMd5(val hexDigest: String) : StoredPassword()
         data class LegacyHashCode(val hashCode: Int) : StoredPassword()
+        data class LegacyDes(val ciphertext: String) : StoredPassword()
         data object Invalid : StoredPassword()
     }
 
@@ -235,8 +236,11 @@ class PasscodePreferenceStore internal constructor(
             }
             return when (val value = password) {
                 is Int -> StoredPassword.LegacyHashCode(value)
-                // Legacy 2014 DES-encrypted strings are no longer decryptable after removing the
-                // committed DES secret; fail closed rather than silently disabling lock.
+                is String -> if (DefaultAppLock.decryptLegacyDes(value) != null) {
+                    StoredPassword.LegacyDes(value)
+                } else {
+                    StoredPassword.Invalid
+                }
                 else -> StoredPassword.Invalid
             }
         }

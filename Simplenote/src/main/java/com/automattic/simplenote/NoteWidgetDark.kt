@@ -1,201 +1,211 @@
-package com.automattic.simplenote;
+package com.automattic.simplenote
 
-import static com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_DELETED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_FIRST_ADDED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_LAST_DELETED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_TAPPED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_SIGN_IN_TAPPED;
-import static com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK;
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.view.View
+import android.widget.RemoteViews
+import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_DELETED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_FIRST_ADDED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_LAST_DELETED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_TAPPED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_SIGN_IN_TAPPED
+import com.automattic.simplenote.di.AppEntryPoint
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.utils.ChecklistUtils
+import com.automattic.simplenote.utils.IntentUtils
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
+import com.simperium.client.User
+import dagger.hilt.android.EntryPointAccessors
 
-import android.app.PendingIntent;
-import android.appwidget.AppWidgetManager;
-import android.appwidget.AppWidgetProvider;
-import android.content.Context;
-import android.content.Intent;
-import android.os.Bundle;
-import android.text.SpannableStringBuilder;
-import android.view.View;
-import android.widget.RemoteViews;
+class NoteWidgetDark : AppWidgetProvider() {
 
-import com.automattic.simplenote.analytics.AnalyticsTracker;
-import com.automattic.simplenote.di.AppEntryPoint;
-import com.automattic.simplenote.models.Note;
-import com.automattic.simplenote.repositories.NotesRepository;
-import com.automattic.simplenote.utils.ChecklistUtils;
-import com.automattic.simplenote.utils.IntentUtils;
-import com.automattic.simplenote.utils.NoteUtils;
-import com.automattic.simplenote.utils.PrefUtils;
-import com.simperium.Simperium;
-import com.simperium.client.User;
-
-import dagger.hilt.android.EntryPointAccessors;
-
-public class NoteWidgetDark extends AppWidgetProvider {
-    public static final String KEY_WIDGET_IDS_DARK = "key_widget_ids_dark";
-
-    @Override
-    public void onReceive(Context context, Intent intent) {
-        if (intent.getExtras() != null && intent.hasExtra(KEY_WIDGET_IDS_DARK)) {
-            int[] ids = intent.getExtras().getIntArray(KEY_WIDGET_IDS_DARK);
-            this.onUpdate(context, AppWidgetManager.getInstance(context), ids);
+    override fun onReceive(context: Context?, intent: Intent?) {
+        if (context != null && intent?.extras != null && intent.hasExtra(KEY_WIDGET_IDS_DARK)) {
+            val ids = intent.extras?.getIntArray(KEY_WIDGET_IDS_DARK)
+            onUpdate(context, AppWidgetManager.getInstance(context), ids)
         } else {
-            super.onReceive(context, intent);
+            super.onReceive(context, intent)
         }
     }
 
-    @Override
-    public void onUpdate(final Context context, final AppWidgetManager appWidgetManager, final int[] appWidgetIds) {
-        // The note read behind each update ran synchronously on Main; goAsync keeps the
-        // broadcast alive while the whole update runs on IO instead.
-        final PendingResult pendingResult = goAsync();
-        WidgetStreams.runAsync(pendingResult, () -> {
-            for (int appWidgetId : appWidgetIds) {
-                Bundle appWidgetOptions = appWidgetManager.getAppWidgetOptions(appWidgetId);
-                updateWidget(context, appWidgetManager, appWidgetId, appWidgetOptions);
+    override fun onUpdate(context: Context?, appWidgetManager: AppWidgetManager?, appWidgetIds: IntArray?) {
+        if (context == null || appWidgetManager == null || appWidgetIds == null) return
+        val pendingResult = goAsync()
+        WidgetStreams.runAsync(pendingResult) {
+            for (appWidgetId in appWidgetIds) {
+                val appWidgetOptions = appWidgetManager.getAppWidgetOptions(appWidgetId)
+                updateWidget(context, appWidgetManager, appWidgetId, appWidgetOptions)
             }
-        });
+        }
     }
 
-    @Override
-    public void onAppWidgetOptionsChanged(Context context, AppWidgetManager appWidgetManager, int appWidgetId, Bundle newOptions) {
-        RemoteViews views = new RemoteViews(context.getPackageName(), PrefUtils.getLayoutWidget(context, false));
-        resizeWidget(newOptions, views);
-        appWidgetManager.partiallyUpdateAppWidget(appWidgetId, views);
+    override fun onAppWidgetOptionsChanged(
+        context: Context?,
+        appWidgetManager: AppWidgetManager?,
+        appWidgetId: Int,
+        newOptions: Bundle?
+    ) {
+        if (context == null || appWidgetManager == null || newOptions == null) return
+        val views = RemoteViews(context.packageName, PrefUtils.getLayoutWidget(context, false))
+        resizeWidget(newOptions, views)
+        appWidgetManager.partiallyUpdateAppWidget(appWidgetId, views)
     }
 
-    @Override
-    public void onDeleted(Context context, int[] appWidgetIds) {
+    override fun onDeleted(context: Context?, appWidgetIds: IntArray?) {
         AnalyticsTracker.track(
             NOTE_WIDGET_DELETED,
             CATEGORY_WIDGET,
             "note_widget_deleted"
-        );
+        )
     }
 
-    @Override
-    public void onEnabled(Context context) {
+    override fun onEnabled(context: Context?) {
         AnalyticsTracker.track(
             NOTE_WIDGET_FIRST_ADDED,
             CATEGORY_WIDGET,
             "note_widget_first_added"
-        );
+        )
     }
 
-    @Override
-    public void onDisabled(Context context) {
+    override fun onDisabled(context: Context?) {
         AnalyticsTracker.track(
             NOTE_WIDGET_LAST_DELETED,
             CATEGORY_WIDGET,
             "note_widget_last_deleted"
-        );
+        )
     }
 
-    private void resizeWidget(Bundle appWidgetOptions, RemoteViews views) {
-        // Show/Hide larger title and content based on widget width
+    private fun resizeWidget(appWidgetOptions: Bundle, views: RemoteViews) {
         if (appWidgetOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH) > 200) {
-            views.setViewVisibility(R.id.widget_text, View.GONE);
-            views.setViewVisibility(R.id.widget_text_title, View.VISIBLE);
-            views.setViewVisibility(R.id.widget_text_content, View.VISIBLE);
+            views.setViewVisibility(R.id.widget_text, View.GONE)
+            views.setViewVisibility(R.id.widget_text_title, View.VISIBLE)
+            views.setViewVisibility(R.id.widget_text_content, View.VISIBLE)
         } else {
-            views.setViewVisibility(R.id.widget_text, View.VISIBLE);
-            views.setViewVisibility(R.id.widget_text_title, View.GONE);
-            views.setViewVisibility(R.id.widget_text_content, View.GONE);
+            views.setViewVisibility(R.id.widget_text, View.VISIBLE)
+            views.setViewVisibility(R.id.widget_text_title, View.GONE)
+            views.setViewVisibility(R.id.widget_text_content, View.GONE)
         }
     }
 
-    private void updateWidget(Context context, AppWidgetManager appWidgetManager, int appWidgetId, Bundle appWidgetOptions) {
-        // Get widget views
-        RemoteViews views = new RemoteViews(context.getPackageName(), PrefUtils.getLayoutWidget(context, false));
-        resizeWidget(appWidgetOptions, views);
+    private fun updateWidget(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        appWidgetOptions: Bundle
+    ) {
+        val views = RemoteViews(context.packageName, PrefUtils.getLayoutWidget(context, false))
+        resizeWidget(appWidgetOptions, views)
 
-        // Verify user authentication
-        Simperium simperium = EntryPointAccessors
-                .fromApplication(context.getApplicationContext(), AppEntryPoint.class)
-                .simperium();
-        User user = simperium.getUser();
+        val simperium = EntryPointAccessors
+            .fromApplication(context.applicationContext, AppEntryPoint::class.java)
+            .simperium()
+        val user = simperium.user
 
-        if (user.getStatus().equals(User.Status.NOT_AUTHORIZED)) {
-            // Create intent to navigate to notes activity which redirects to login on widget click
-            Intent intent = IntentUtils.maybeAliasedIntent(context);
-            intent.putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_SIGN_IN_TAPPED);
-            intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent pendingIntent = PendingIntent.getActivity(context, appWidgetId, intent, PendingIntent.FLAG_IMMUTABLE);
+        if (user.status == User.Status.NOT_AUTHORIZED) {
+            val intent = IntentUtils.maybeAliasedIntent(context).apply {
+                putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_SIGN_IN_TAPPED)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                appWidgetId,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE
+            )
 
-            views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent);
-            views.setTextViewText(R.id.widget_text, context.getResources().getString(R.string.log_in_use_widget));
-            views.setTextColor(R.id.widget_text, context.getResources().getColor(R.color.text_title_dark, context.getTheme()));
-            views.setTextViewText(R.id.widget_text_title, context.getResources().getString(R.string.log_in_use_widget));
-            views.setTextColor(R.id.widget_text_title, context.getResources().getColor(R.color.text_title_dark, context.getTheme()));
-            views.setViewVisibility(R.id.widget_text_content, View.GONE);
+            views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
+            views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.log_in_use_widget))
+            views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_dark, context.theme))
+            views.setTextViewText(R.id.widget_text_title, context.resources.getString(R.string.log_in_use_widget))
+            views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_dark, context.theme))
+            views.setViewVisibility(R.id.widget_text_content, View.GONE)
         } else {
-            // Get note id from SharedPreferences
-            String key =  PrefUtils.getStringPref(context, PrefUtils.PREF_NOTE_WIDGET_NOTE + appWidgetId);
+            val key = PrefUtils.getStringPref(context, PrefUtils.PREF_NOTE_WIDGET_NOTE + appWidgetId) ?: ""
 
-            if (!key.isEmpty()) {
-                NotesRepository repository = WidgetStreams.notesRepository(context);
-                Note updatedNote = WidgetStreams.getNoteBlocking(repository, key);
+            if (key.isNotEmpty()) {
+                val repository = WidgetStreams.notesRepository(context)
+                val updatedNote = WidgetStreams.getNoteBlocking(repository, key)
 
                 if (updatedNote != null) {
-                    // Prepare bundle for NoteEditorActivity
-                    Bundle arguments = new Bundle();
-                    arguments.putBoolean(NoteEditorFragment.ARG_IS_FROM_WIDGET, true);
-                    arguments.putString(NoteEditorFragment.ARG_ITEM_ID, updatedNote.getSimperiumKey());
-                    arguments.putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, updatedNote.isMarkdownEnabled());
-                    arguments.putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, updatedNote.isPreviewEnabled());
-
-                    // Create intent to navigate to selected note on widget click
-                    Intent intent = new Intent(context, NoteEditorActivity.class);
-                    intent.putExtras(arguments);
-                    intent.putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_TAPPED);
-                    intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    PendingIntent pendingIntent = PendingIntent.getActivity(context, appWidgetId, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-
-                    // Body is everything after the title line; title text is never searched for
-                    String title = updatedNote.getTitle();
-                    String content = updatedNote.getContentAfterTitleLine();
-                    if (content.startsWith(Note.NEW_LINE)) {
-                        content = content.substring(1);
+                    val arguments = Bundle().apply {
+                        putBoolean(NoteEditorFragment.ARG_IS_FROM_WIDGET, true)
+                        putString(NoteEditorFragment.ARG_ITEM_ID, updatedNote.simperiumKey)
+                        putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, updatedNote.isMarkdownEnabled)
+                        putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, updatedNote.isPreviewEnabled)
                     }
 
-                    // Set widget content
-                    views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent);
-                    views.setTextViewText(R.id.widget_text, title);
-                    views.setTextColor(R.id.widget_text, context.getResources().getColor(R.color.text_title_dark, context.getTheme()));
-                    views.setTextViewText(R.id.widget_text_title, title);
-                    views.setTextColor(R.id.widget_text_title, context.getResources().getColor(R.color.text_title_dark, context.getTheme()));
-                    SpannableStringBuilder contentSpan = new SpannableStringBuilder(content);
-                    contentSpan = (SpannableStringBuilder) ChecklistUtils.addChecklistUnicodeSpansForRegex(
-                            contentSpan,
-                            ChecklistUtils.CHECKLIST_REGEX
-                    );
-                    views.setTextViewText(R.id.widget_text_content, contentSpan);
-                } else {
-                    // Create intent to navigate to widget configure activity on widget click
-                    Intent intent = new Intent(context, NoteWidgetDarkConfigureActivity.class);
-                    intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    intent.putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED);
-                    intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
-                    PendingIntent pendingIntent = PendingIntent.getActivity(context, appWidgetId, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                    val intent = Intent(context, NoteEditorActivity::class.java).apply {
+                        putExtras(arguments)
+                        putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_TAPPED)
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    }
+                    val pendingIntent = PendingIntent.getActivity(
+                        context,
+                        appWidgetId,
+                        intent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
 
-                    views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent);
-                    views.setTextViewText(R.id.widget_text, context.getResources().getString(R.string.note_not_found));
-                    views.setTextColor(R.id.widget_text, context.getResources().getColor(R.color.text_title_dark, context.getTheme()));
-                    views.setTextViewText(R.id.widget_text_title, context.getResources().getString(R.string.note_not_found));
-                    views.setTextColor(R.id.widget_text_title, context.getResources().getColor(R.color.text_title_dark, context.getTheme()));
-                    views.setViewVisibility(R.id.widget_text_content, View.GONE);
+                    val title = updatedNote.title
+                    var content = updatedNote.contentAfterTitleLine
+                    if (content.startsWith(Note.NEW_LINE)) {
+                        content = content.substring(1)
+                    }
+
+                    views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
+                    views.setTextViewText(R.id.widget_text, title)
+                    views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_dark, context.theme))
+                    views.setTextViewText(R.id.widget_text_title, title)
+                    views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_dark, context.theme))
+                    var contentSpan = SpannableStringBuilder(content)
+                    contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
+                        contentSpan,
+                        ChecklistUtils.CHECKLIST_REGEX
+                    ) as SpannableStringBuilder
+                    views.setTextViewText(R.id.widget_text_content, contentSpan)
+                } else {
+                    val intent = Intent(context, NoteWidgetDarkConfigureActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED)
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                    }
+                    val pendingIntent = PendingIntent.getActivity(
+                        context,
+                        appWidgetId,
+                        intent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+
+                    views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
+                    views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.note_not_found))
+                    views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_dark, context.theme))
+                    views.setTextViewText(R.id.widget_text_title, context.resources.getString(R.string.note_not_found))
+                    views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_dark, context.theme))
+                    views.setViewVisibility(R.id.widget_text_content, View.GONE)
                 }
             } else {
-                views.setOnClickPendingIntent(R.id.widget_layout, null);
-                views.setTextViewText(R.id.widget_text, context.getResources().getString(R.string.note_not_found));
-                views.setTextColor(R.id.widget_text, context.getResources().getColor(R.color.text_title_dark, context.getTheme()));
-                views.setTextViewText(R.id.widget_text_title, context.getResources().getString(R.string.note_not_found));
-                views.setTextColor(R.id.widget_text_title, context.getResources().getColor(R.color.text_title_dark, context.getTheme()));
-                views.setViewVisibility(R.id.widget_text_content, View.GONE);
+                views.setOnClickPendingIntent(R.id.widget_layout, null)
+                views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.note_not_found))
+                views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_dark, context.theme))
+                views.setTextViewText(R.id.widget_text_title, context.resources.getString(R.string.note_not_found))
+                views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_dark, context.theme))
+                views.setViewVisibility(R.id.widget_text_content, View.GONE)
             }
         }
 
-        appWidgetManager.updateAppWidget(appWidgetId, views);
+        appWidgetManager.updateAppWidget(appWidgetId, views)
+    }
+
+    companion object {
+        const val KEY_WIDGET_IDS_DARK: String = "key_widget_ids_dark"
     }
 }

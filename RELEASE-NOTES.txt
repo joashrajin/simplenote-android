@@ -2,6 +2,7 @@
 -----
 * Fixed a possible crash when the reply to a login link could not be read
 * Fixed a second login email being requested when the button was tapped again before the first request finished
+* Fixed a login code being checked twice when it was submitted again before the first check finished
 
 
 2.40

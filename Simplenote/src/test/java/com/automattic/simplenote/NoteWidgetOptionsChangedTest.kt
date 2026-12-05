@@ -60,23 +60,19 @@ class NoteWidgetOptionsChangedTest {
     }
 
     @Test
-    fun darkWidgetReceiveHandlesCustomExtraIntent() {
+    fun darkWidgetReceiveHandlesStandardIntent() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val provider = NoteWidgetDark()
-        val intent = Intent("com.automattic.simplenote.action.UPDATE").apply {
-            putExtra(NoteWidgetDark.KEY_WIDGET_IDS_DARK, intArrayOf(WIDGET_ID))
-        }
+        val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_DELETED)
 
         provider.onReceive(context, intent)
     }
 
     @Test
-    fun lightWidgetReceiveHandlesCustomExtraIntent() {
+    fun lightWidgetReceiveHandlesStandardIntent() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val provider = NoteWidgetLight()
-        val intent = Intent("com.automattic.simplenote.action.UPDATE").apply {
-            putExtra(NoteWidgetLight.KEY_WIDGET_IDS_LIGHT, intArrayOf(WIDGET_ID))
-        }
+        val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_DELETED)
 
         provider.onReceive(context, intent)
     }

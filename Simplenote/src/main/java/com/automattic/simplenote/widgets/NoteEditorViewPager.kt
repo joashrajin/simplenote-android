@@ -1,52 +1,38 @@
-package com.automattic.simplenote.widgets;
+package com.automattic.simplenote.widgets
 
-import android.content.Context;
-import android.util.AttributeSet;
-import android.view.MotionEvent;
+import android.content.Context
+import android.util.AttributeSet
+import android.view.MotionEvent
+import androidx.viewpager.widget.ViewPager
 
-import androidx.viewpager.widget.ViewPager;
+class NoteEditorViewPager @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+) : ViewPager(context, attrs) {
 
-public class NoteEditorViewPager extends ViewPager {
-    private boolean mIsEnabled;
+    var isPagingEnabled: Boolean = false
 
-    public NoteEditorViewPager(Context context, AttributeSet attrs) {
-        super(context, attrs);
-        this.mIsEnabled = false;
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        return isPagingEnabled && super.onInterceptTouchEvent(event)
     }
 
-    @Override
-    public boolean onInterceptTouchEvent(MotionEvent event) {
-        return this.mIsEnabled && super.onInterceptTouchEvent(event);
-    }
-
-    @Override
-    public boolean onTouchEvent(MotionEvent event) {
-        if (!mIsEnabled) {
-            return false;
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!isPagingEnabled) {
+            return false
         }
 
-        if (event.getAction() == MotionEvent.ACTION_UP) {
-            performClick();
+        if (event.action == MotionEvent.ACTION_UP) {
+            performClick()
         }
 
-        return super.onTouchEvent(event);
+        return super.onTouchEvent(event)
     }
 
-    @Override
-    public boolean performClick() {
-        return this.mIsEnabled && super.performClick();
+    override fun performClick(): Boolean {
+        return isPagingEnabled && super.performClick()
     }
 
-    @Override
-    public boolean arrowScroll(int direction) {
-        return this.mIsEnabled && super.arrowScroll(direction);
-    }
-
-    public boolean isPagingEnabled() {
-        return this.mIsEnabled;
-    }
-
-    public void setPagingEnabled(boolean enabled) {
-        this.mIsEnabled = enabled;
+    override fun arrowScroll(direction: Int): Boolean {
+        return isPagingEnabled && super.arrowScroll(direction)
     }
 }

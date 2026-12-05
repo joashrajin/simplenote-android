@@ -38,6 +38,8 @@ class NoteWidgetLight : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context?, appWidgetManager: AppWidgetManager?, appWidgetIds: IntArray?) {
+        // The note read behind each update ran synchronously on Main; goAsync keeps the
+        // broadcast alive while the whole update runs on IO instead.
         if (context == null || appWidgetManager == null || appWidgetIds == null) return
         val pendingResult = goAsync()
         WidgetStreams.runAsync(pendingResult) {
@@ -85,6 +87,7 @@ class NoteWidgetLight : AppWidgetProvider() {
     }
 
     private fun resizeWidget(appWidgetOptions: Bundle, views: RemoteViews) {
+        // Show/Hide larger title and content based on widget width
         if (appWidgetOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH) > 200) {
             views.setViewVisibility(R.id.widget_text, View.GONE)
             views.setViewVisibility(R.id.widget_text_title, View.VISIBLE)
@@ -102,15 +105,18 @@ class NoteWidgetLight : AppWidgetProvider() {
         appWidgetId: Int,
         appWidgetOptions: Bundle
     ) {
+        // Get widget views
         val views = RemoteViews(context.packageName, PrefUtils.getLayoutWidget(context, true))
         resizeWidget(appWidgetOptions, views)
 
+        // Verify user authentication
         val simperium = EntryPointAccessors
             .fromApplication(context.applicationContext, AppEntryPoint::class.java)
             .simperium()
         val user = simperium.user
 
         if (user.status == User.Status.NOT_AUTHORIZED) {
+            // Create intent to navigate to notes activity which redirects to login on widget click
             val intent = IntentUtils.maybeAliasedIntent(context).apply {
                 putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_SIGN_IN_TAPPED)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -124,11 +130,12 @@ class NoteWidgetLight : AppWidgetProvider() {
 
             views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
             views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.log_in_use_widget))
-            views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_light, context.theme))
+            views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_dark, context.theme))
             views.setTextViewText(R.id.widget_text_title, context.resources.getString(R.string.log_in_use_widget))
-            views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_light, context.theme))
+            views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_dark, context.theme))
             views.setViewVisibility(R.id.widget_text_content, View.GONE)
         } else {
+            // Get note id from SharedPreferences
             val key = PrefUtils.getStringPref(context, PrefUtils.PREF_NOTE_WIDGET_NOTE + appWidgetId) ?: ""
 
             if (key.isNotEmpty()) {
@@ -136,6 +143,7 @@ class NoteWidgetLight : AppWidgetProvider() {
                 val updatedNote = WidgetStreams.getNoteBlocking(repository, key)
 
                 if (updatedNote != null) {
+                    // Prepare bundle for NoteEditorActivity
                     val arguments = Bundle().apply {
                         putBoolean(NoteEditorFragment.ARG_IS_FROM_WIDGET, true)
                         putString(NoteEditorFragment.ARG_ITEM_ID, updatedNote.simperiumKey)
@@ -143,6 +151,7 @@ class NoteWidgetLight : AppWidgetProvider() {
                         putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, updatedNote.isPreviewEnabled)
                     }
 
+                    // Create intent to navigate to selected note on widget click
                     val intent = Intent(context, NoteEditorActivity::class.java).apply {
                         putExtras(arguments)
                         putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_TAPPED)
@@ -155,17 +164,19 @@ class NoteWidgetLight : AppWidgetProvider() {
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
 
+                    // Body is everything after the title line; title text is never searched for
                     val title = updatedNote.title
                     var content = updatedNote.contentAfterTitleLine
                     if (content.startsWith(Note.NEW_LINE)) {
                         content = content.substring(1)
                     }
 
+                    // Set widget content
                     views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
                     views.setTextViewText(R.id.widget_text, title)
-                    views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_light, context.theme))
+                    views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_dark, context.theme))
                     views.setTextViewText(R.id.widget_text_title, title)
-                    views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_light, context.theme))
+                    views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_dark, context.theme))
                     var contentSpan = SpannableStringBuilder(content)
                     contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
                         contentSpan,
@@ -173,6 +184,7 @@ class NoteWidgetLight : AppWidgetProvider() {
                     ) as SpannableStringBuilder
                     views.setTextViewText(R.id.widget_text_content, contentSpan)
                 } else {
+                    // Create intent to navigate to widget configure activity on widget click
                     val intent = Intent(context, NoteWidgetLightConfigureActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                         putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED)
@@ -187,17 +199,17 @@ class NoteWidgetLight : AppWidgetProvider() {
 
                     views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
                     views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.note_not_found))
-                    views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_light, context.theme))
+                    views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_dark, context.theme))
                     views.setTextViewText(R.id.widget_text_title, context.resources.getString(R.string.note_not_found))
-                    views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_light, context.theme))
+                    views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_dark, context.theme))
                     views.setViewVisibility(R.id.widget_text_content, View.GONE)
                 }
             } else {
                 views.setOnClickPendingIntent(R.id.widget_layout, null)
                 views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.note_not_found))
-                views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_light, context.theme))
+                views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_dark, context.theme))
                 views.setTextViewText(R.id.widget_text_title, context.resources.getString(R.string.note_not_found))
-                views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_light, context.theme))
+                views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_dark, context.theme))
                 views.setViewVisibility(R.id.widget_text_content, View.GONE)
             }
         }

@@ -28,7 +28,7 @@ class NoteEditorViewPagerTest {
     fun setUp() {
         activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         savedState = createPager().apply {
-            setPagingEnabled(false)
+            isPagingEnabled = false
             layoutPager(this)
         }.savePagerState()
     }
@@ -49,7 +49,7 @@ class NoteEditorViewPagerTest {
     fun restoredPagerAcceptsPagingWhenEnabled() {
         val pager = createPager().apply {
             setCurrentItem(1, false)
-            setPagingEnabled(true)
+            isPagingEnabled = true
             restorePagerState(savedState)
         }
         layoutPager(pager)

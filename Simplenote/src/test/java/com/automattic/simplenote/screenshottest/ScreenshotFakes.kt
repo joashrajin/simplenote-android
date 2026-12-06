@@ -3,6 +3,8 @@ package com.automattic.simplenote.screenshottest
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.TagItem
+import com.automattic.simplenote.repositories.AccountRepository
+import com.automattic.simplenote.repositories.AccountStatus
 import com.automattic.simplenote.repositories.CollaboratorsActionResult
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.MagicLinkRepository
@@ -14,10 +16,13 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.repositories.TagsRepository
+import com.automattic.simplenote.repositories.UserSession
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import org.json.JSONObject
+import org.mockito.kotlin.mock
 
 /**
  * Deterministic in-memory repositories backing the screenshot surfaces. They replace the
@@ -44,20 +49,41 @@ class ScreenshotTagsRepository : TagsRepository {
 
 class ScreenshotCollaboratorsRepository : CollaboratorsRepository {
     override fun isValidCollaborator(collaborator: String): Boolean = false
-    override suspend fun getCollaborators(noteId: String): CollaboratorsActionResult =
-        CollaboratorsActionResult.CollaboratorsList(emptyList())
+    override suspend fun getCollaborators(noteId: String, query: String?): CollaboratorsActionResult =
+        CollaboratorsActionResult.CollaboratorsList(
+            collaboratorsFor(noteId).filter { it.contains(query ?: "", ignoreCase = true) }
+        )
 
     override suspend fun addCollaborator(noteId: String, collaborator: String): CollaboratorsActionResult =
-        CollaboratorsActionResult.CollaboratorsList(emptyList())
+        CollaboratorsActionResult.CollaboratorsList(collaboratorsFor(noteId))
 
     override suspend fun removeCollaborator(noteId: String, collaborator: String): CollaboratorsActionResult =
-        CollaboratorsActionResult.CollaboratorsList(emptyList())
+        CollaboratorsActionResult.CollaboratorsList(collaboratorsFor(noteId) - collaborator)
 
     override suspend fun collaboratorsChanged(noteId: String): Flow<Boolean> = emptyFlow()
+
+    private fun collaboratorsFor(noteId: String): List<String> = when (noteId) {
+        NOTE_WITH_COLLABORATORS -> ScreenshotHarness.SAMPLE_COLLABORATORS
+        // A remote client can sync exact duplicate tag emails; the repository does not dedupe.
+        NOTE_WITH_DUPLICATE_COLLABORATORS -> listOf("ada@example.com", "ada@example.com")
+        else -> emptyList()
+    }
+
+    companion object {
+        /** Note ids the CollaboratorsActivity goldens launch with. */
+        const val NOTE_WITH_COLLABORATORS = "screenshot-note-collaborators"
+        const val NOTE_EMPTY = "screenshot-note-empty"
+
+        /** Note id for the duplicate-email regression test (no golden). */
+        const val NOTE_WITH_DUPLICATE_COLLABORATORS = "screenshot-note-duplicate-collaborators"
+    }
 }
 
 class ScreenshotNotesRepository : NotesRepository {
-    override suspend fun search(request: NoteSearchRequest): NoteQueryResult = NoteQueryResult.InvalidQuery
+    // An empty note list; the caller owns and closes the cursor, so each search returns a fresh one.
+    override suspend fun search(request: NoteSearchRequest): NoteQueryResult =
+        NoteQueryResult.Notes(mock(), searchSnapshot = null)
+
     override suspend fun getNote(key: String): Note? = null
     override suspend fun trashedNoteCount(): Int = 0
     override suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult =
@@ -68,9 +94,13 @@ class ScreenshotNotesRepository : NotesRepository {
     override suspend fun allNotesForExport(): List<Note> = emptyList()
     override suspend fun createNote(content: String, key: String?): Note = Note(key ?: "screenshot-note")
     override suspend fun saveNote(note: Note) = Unit
+    override fun noteForImport(content: String): Note = Note("screenshot-import")
+    override fun noteForImport(exportedJson: JSONObject): Note = Note("screenshot-import")
+    override fun saveImportedNote(note: Note) = Unit
     override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = Unit
     override suspend fun emptyTrash() = Unit
     override suspend fun setPinned(keys: List<String>, pinned: Boolean) = Unit
+    override suspend fun permanentlyDelete(key: String) = Unit
     override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = Unit
     override suspend fun setPublished(key: String, published: Boolean) = Unit
     override suspend fun getRevisions(key: String, max: Int): RevisionsResult = RevisionsResult.Failure
@@ -94,4 +124,14 @@ class ScreenshotMagicLinkRepository : MagicLinkRepository {
 
     override suspend fun requestLogin(username: String): MagicLinkResponseResult =
         MagicLinkResponseResult.MagicLinkError(code = 0)
+}
+
+class ScreenshotAccountRepository : AccountRepository {
+    override fun session(): UserSession = UserSession.UnauthorizedUser
+    override fun isLoggedIn(): Boolean = false
+    override fun userEmail(): String? = null
+    override suspend fun loginWithToken(email: String?, token: String?) = Unit
+    override suspend fun logout() = Unit
+    override fun accountChanges(): Flow<AccountStatus> = emptyFlow()
+    override suspend fun verificationStatus(): AccountStatus = AccountStatus.Unknown
 }

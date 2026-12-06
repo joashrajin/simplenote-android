@@ -4,7 +4,7 @@ import android.text.Spannable
 import android.text.Spanned
 import android.text.TextUtils
 import com.automattic.simplenote.widgets.SimplenoteEditText
-import java.io.UnsupportedEncodingException
+import java.nio.charset.StandardCharsets
 import java.util.Collections
 import java.util.Scanner
 import java.util.regex.Pattern
@@ -17,8 +17,6 @@ class MatchOffsetHighlighter(
     companion object {
         const val MATCH_INDEX_COUNT = 4
         const val MATCH_INDEX_START = 2
-
-        private const val CHARSET = "UTF-8"
 
         @JvmStatic
         protected var sListener: OnMatchListener = DefaultMatcher()
@@ -48,6 +46,7 @@ class MatchOffsetHighlighter(
             if (TextUtils.isEmpty(matches)) return
 
             val scanner = Scanner(matches!!)
+            val plainTextBytes = plainTextContent.toByteArray(StandardCharsets.UTF_8)
 
             // TODO: keep track of offsets and last index so we don't have to recalculate the entire byte length for every match which is pretty memory intensive
             while (scanner.hasNext()) {
@@ -63,12 +62,13 @@ class MatchOffsetHighlighter(
                     continue
                 }
 
-                if (plainTextContent.length < start) {
+                if (start < 0 || plainTextBytes.size < start) {
                     continue
                 }
 
                 // Adjust for amount of checklist items before the match
-                val textUpToMatch = plainTextContent.substring(0, start)
+                val characterStart = String(plainTextBytes, 0, start, StandardCharsets.UTF_8).length
+                val textUpToMatch = plainTextContent.substring(0, characterStart)
                 val pattern = Pattern.compile(ChecklistUtils.CHECKLIST_REGEX_LINES, Pattern.MULTILINE)
                 val matcher = pattern.matcher(textUpToMatch)
                 var matchCount = 0
@@ -118,10 +118,10 @@ class MatchOffsetHighlighter(
         @JvmStatic
         fun getByteOffset(text: Spannable, start: Int, end: Int): Int {
             var startPos = start
+            var endPos = end
             val source = text.toString()
-            val sourceBytes = source.toByteArray()
+            val sourceBytes = source.toByteArray(StandardCharsets.UTF_8)
 
-            val substring: String
             val length = sourceBytes.size
 
             // starting index cannot be negative
@@ -129,22 +129,18 @@ class MatchOffsetHighlighter(
                 startPos = 0
             }
 
-            if (startPos > length - 1) {
+            if (startPos >= length) {
                 // if start is past the end of string
                 return 0
-            } else if (end > length - 1) {
-                // end is past the end of the string, so cap at string's end
-                substring = String(sourceBytes.copyOfRange(startPos, length - 1))
-            } else {
-                // start and end are both valid indices
-                substring = String(sourceBytes.copyOfRange(startPos, end))
             }
 
-            try {
-                return substring.length - substring.toByteArray(charset(CHARSET)).size
-            } catch (e: UnsupportedEncodingException) {
+            endPos = Math.min(endPos, length)
+            if (endPos < startPos) {
                 return 0
             }
+
+            val substring = String(sourceBytes, startPos, endPos - startPos, StandardCharsets.UTF_8)
+            return substring.length - (endPos - startPos)
         }
     }
 

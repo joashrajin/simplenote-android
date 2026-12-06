@@ -1,24 +1,20 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import androidx.annotation.VisibleForTesting;
+import androidx.annotation.VisibleForTesting
+import java.text.SimpleDateFormat
+import java.util.ArrayDeque
+import java.util.Date
+import java.util.Deque
+import java.util.LinkedHashMap
+import java.util.Locale
 
-import java.text.SimpleDateFormat;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Date;
-import java.util.Deque;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+object AppLog {
+    private const val LOG_MAX = 100
+    private val LOCK = Any()
+    private val mHeaders: MutableMap<Type, HeaderProvider> = LinkedHashMap()
+    private val mQueue: Deque<String> = ArrayDeque(LOG_MAX)
 
-public class AppLog {
-    private static final int LOG_MAX = 100;
-    private static final Object LOCK = new Object();
-    private static final Map<Type, HeaderProvider> mHeaders = new LinkedHashMap<>();
-    private static final Deque<String> mQueue = new ArrayDeque<>(LOG_MAX);
-
-    public enum Type {
+    enum class Type {
         ACCOUNT,
         ACTION,
         AUTH,
@@ -31,70 +27,73 @@ public class AppLog {
         EDITOR
     }
 
-    public interface HeaderProvider {
-        String get();
+    fun interface HeaderProvider {
+        fun get(): String
     }
 
     // Headers hold per-process context (device and account blocks) that must survive rotation,
     // so shared diagnostics keep their context after the 100-entry window turns over.
-    public static void addHeader(Type type, String message) {
-        addHeader(type, () -> message);
+    @JvmStatic
+    fun addHeader(type: Type, message: String) {
+        addHeader(type, HeaderProvider { message })
     }
 
-    public static void addHeader(Type type, HeaderProvider provider) {
-        synchronized (LOCK) {
-            mHeaders.put(type, provider);
+    @JvmStatic
+    fun addHeader(type: Type, provider: HeaderProvider) {
+        synchronized(LOCK) {
+            mHeaders[type] = provider
         }
     }
 
-    public static void add(Type type, String message) {
-        String log;
-
-        if (type == Type.ACCOUNT || type == Type.DEVICE) {
-            log = message + "\n";
+    @JvmStatic
+    fun add(type: Type, message: String) {
+        val log = if (type == Type.ACCOUNT || type == Type.DEVICE) {
+            message + "\n"
         } else {
-            String timestamp = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(new Date());
-            log = timestamp + " - " + type.toString() + ": " + message + "\n";
+            val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+            "$timestamp - $type: $message\n"
         }
 
-        synchronized (LOCK) {
-            if (mQueue.size() == LOG_MAX) {
-                mQueue.removeFirst();
+        synchronized(LOCK) {
+            if (mQueue.size == LOG_MAX) {
+                mQueue.removeFirst()
             }
-            mQueue.addLast(log);
+            mQueue.addLast(log)
         }
     }
 
-    public static String get() {
-        Map<Type, HeaderProvider> headers;
-        List<String> entries;
+    @JvmStatic
+    fun get(): String {
+        val headers: Map<Type, HeaderProvider>
+        val entries: List<String>
 
-        synchronized (LOCK) {
-            headers = new LinkedHashMap<>(mHeaders);
-            entries = new ArrayList<>(mQueue);
+        synchronized(LOCK) {
+            headers = LinkedHashMap(mHeaders)
+            entries = ArrayList(mQueue)
         }
 
-        StringBuilder queue = new StringBuilder();
-        for (HeaderProvider provider : headers.values()) {
+        val queue = StringBuilder()
+        for (provider in headers.values) {
             try {
-                queue.append(provider.get()).append("\n");
-            } catch (RuntimeException ignored) {
+                queue.append(provider.get()).append("\n")
+            } catch (ignored: RuntimeException) {
                 // Keep queued diagnostics available if dynamic context cannot be read.
             }
         }
 
-        for (String entry : entries) {
-            queue.append(entry);
+        for (entry in entries) {
+            queue.append(entry)
         }
 
-        return queue.toString();
+        return queue.toString()
     }
 
     @VisibleForTesting
-    static void clearForTesting() {
-        synchronized (LOCK) {
-            mHeaders.clear();
-            mQueue.clear();
+    @JvmStatic
+    internal fun clearForTesting() {
+        synchronized(LOCK) {
+            mHeaders.clear()
+            mQueue.clear()
         }
     }
 }

@@ -42,4 +42,13 @@ class BrowserUtilsTest {
         ShadowWebView.setCurrentWebViewPackage(null)
         assertTrue(BrowserUtils.isWebViewInstalled(ApplicationProvider.getApplicationContext()))
     }
+
+    @Test
+    fun isWebViewInstalledDoesNotCacheNegativeResult() {
+        ShadowWebView.setCurrentWebViewPackage(null)
+        assertFalse(BrowserUtils.isWebViewInstalled(ApplicationProvider.getApplicationContext()))
+
+        ShadowWebView.setCurrentWebViewPackage(PackageInfo().apply { packageName = "com.google.android.webview" })
+        assertTrue(BrowserUtils.isWebViewInstalled(ApplicationProvider.getApplicationContext()))
+    }
 }

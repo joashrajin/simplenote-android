@@ -27,14 +27,19 @@ public class BrowserUtils {
     }
 
     public static boolean isWebViewInstalled(Context context) {
-        if (sIsWebViewInstalled == null) {
-            try {
-                sIsWebViewInstalled = WebViewCompat.getCurrentWebViewPackage(context) != null;
-            } catch (Exception exception) {
-                sIsWebViewInstalled = false;
-            }
+        if (Boolean.TRUE.equals(sIsWebViewInstalled)) {
+            return true;
         }
-        return sIsWebViewInstalled;
+
+        try {
+            if (WebViewCompat.getCurrentWebViewPackage(context) != null) {
+                sIsWebViewInstalled = true;
+                return true;
+            }
+        } catch (Exception exception) {
+            // Ignored
+        }
+        return false;
     }
 
     @VisibleForTesting

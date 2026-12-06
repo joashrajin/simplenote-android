@@ -216,7 +216,7 @@ dependencies {
     implementation "com.google.dagger:hilt-android:$google_dagger"
     ksp "com.google.dagger:hilt-compiler:$google_dagger"
 
-    implementation project(':PasscodeLock')
+    implementation 'androidx.biometric:biometric:1.1.0'
 
     // Compose already pulls this in; declared so baseline.prof keeps installing on sideloads and
     // non-Play stores if that transitive edge goes away.

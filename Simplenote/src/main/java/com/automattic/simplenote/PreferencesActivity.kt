@@ -7,7 +7,6 @@ import androidx.preference.Preference
 import com.automattic.simplenote.utils.DisplayUtils.disableScreenshotsIfLocked
 import com.automattic.simplenote.utils.SystemBarUtils
 import dagger.hilt.android.AndroidEntryPoint
-import org.wordpress.passcodelock.PasscodePreferenceFragment
 import org.wordpress.passcodelock.PasscodePreferenceFragmentCompat
 
 @AndroidEntryPoint
@@ -31,7 +30,7 @@ class PreferencesActivity : ThemedAppCompatActivity() {
         val passcodeTag = "tag_passcode"
         if (savedInstanceState == null) {
             val passcodeArgs = Bundle()
-            passcodeArgs.putBoolean(PasscodePreferenceFragment.KEY_SHOULD_INFLATE, false)
+            passcodeArgs.putBoolean(PasscodePreferenceFragmentCompat.KEY_SHOULD_INFLATE, false)
             passcodePreferenceFragment = PasscodePreferenceFragmentCompat()
             passcodePreferenceFragment.arguments = passcodeArgs
 

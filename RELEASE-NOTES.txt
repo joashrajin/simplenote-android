@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed a crash when importing a file that can't be opened. The import now shows its file error
 
 
 2.40

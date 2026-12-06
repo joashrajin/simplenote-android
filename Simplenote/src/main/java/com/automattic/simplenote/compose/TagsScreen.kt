@@ -99,11 +99,7 @@ fun TagsScreen(viewModel: TagsViewModel) {
     fun collapseSearch() {
         searchExpanded = false
         searchQuery = ""
-        // The frozen closeSearch() only clears the query (the View world relied on the collapsing
-        // SearchView firing one last onQueryTextChange("")); updateOnResult() then re-queries with
-        // that cleared query, restoring the full list.
         viewModel.closeSearch()
-        viewModel.updateOnResult()
     }
 
     // The collapsible SearchView action view consumed back presses while expanded.

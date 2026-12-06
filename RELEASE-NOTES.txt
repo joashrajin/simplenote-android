@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed the "invalid tag" and "added as collaborator" messages in the note editor showing again after the screen rotates
 
 
 2.40

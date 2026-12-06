@@ -1,6 +1,9 @@
 package com.automattic.simplenote.viewmodels
 
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.SimperiumCollaboratorsRepository
@@ -105,10 +108,41 @@ class NoteEditorViewModelTest {
     }
 
     @Test
+    fun eventIsNotReplayedToReplacementLifecycleOwner() {
+        val firstEvents = mutableListOf<NoteEditorEvent>()
+        val firstOwner = TestOwner(Lifecycle.State.STARTED)
+        viewModel.event.observe(firstOwner) { firstEvents.add(it) }
+
+        viewModel.addTag("test test1", note)
+
+        assertEquals(listOf(NoteEditorEvent.InvalidTag), firstEvents)
+        firstOwner.registry.currentState = Lifecycle.State.DESTROYED
+
+        val replacementEvents = mutableListOf<NoteEditorEvent>()
+        val replacementOwner = TestOwner(Lifecycle.State.STARTED)
+        viewModel.event.observe(replacementOwner) { replacementEvents.add(it) }
+
+        assertEquals(emptyList<NoteEditorEvent>(), replacementEvents)
+
+        viewModel.addTag("name@email.com", note)
+
+        assertEquals(
+            listOf(NoteEditorEvent.TagAsCollaborator("name@email.com")),
+            replacementEvents
+        )
+    }
+
+    @Test
     fun removeTagShouldUpdateUiStateAndNote() {
         viewModel.removeTag("tag2", note)
 
         assertEquals(listOf("tag1"), viewModel.uiState.value?.tags)
         assertEquals(listOf("tag1", "name@test.com"), note.tags)
+    }
+
+    private class TestOwner(initialState: Lifecycle.State) : LifecycleOwner {
+        val registry = LifecycleRegistry(this).apply { currentState = initialState }
+
+        override val lifecycle: Lifecycle = registry
     }
 }

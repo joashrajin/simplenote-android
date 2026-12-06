@@ -1,274 +1,273 @@
-package com.automattic.simplenote;
+package com.automattic.simplenote
 
-import static com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_TAPPED;
-import static com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK;
-
-import android.annotation.SuppressLint;
-import android.app.PendingIntent;
-import android.appwidget.AppWidgetManager;
-import android.content.Context;
-import android.content.DialogInterface;
-import android.content.Intent;
-import android.content.SharedPreferences;
-import android.database.Cursor;
-import android.os.Bundle;
-import android.text.SpannableStringBuilder;
-import android.view.ContextThemeWrapper;
-import android.view.LayoutInflater;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.CursorAdapter;
-import android.widget.ListView;
-import android.widget.RemoteViews;
-import android.widget.TextView;
-import android.widget.Toast;
-
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.preference.PreferenceManager;
-
-import com.automattic.simplenote.analytics.AnalyticsTracker;
-import com.automattic.simplenote.models.Note;
-import com.automattic.simplenote.repositories.NoteQueryResult;
-import com.automattic.simplenote.repositories.NotesRepository;
-import com.automattic.simplenote.utils.ChecklistUtils;
-import com.automattic.simplenote.utils.NoteUtils;
-import com.automattic.simplenote.utils.PrefUtils;
-import com.automattic.simplenote.utils.ThemeUtils;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.simperium.Simperium;
-import com.simperium.client.Bucket.ObjectCursor;
-import com.simperium.client.User;
-
-import javax.inject.Inject;
-
-import dagger.hilt.android.AndroidEntryPoint;
+import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.content.Context
+import android.content.Intent
+import android.database.Cursor
+import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.view.ContextThemeWrapper
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.CursorAdapter
+import android.widget.ListView
+import android.widget.RemoteViews
+import android.widget.TextView
+import android.widget.Toast
+import androidx.annotation.VisibleForTesting
+import androidx.appcompat.app.AppCompatActivity
+import androidx.preference.PreferenceManager
+import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_TAPPED
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NoteQueryResult
+import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.utils.ChecklistUtils
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.ThemeUtils
+import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.simperium.Simperium
+import com.simperium.client.Bucket.ObjectCursor
+import com.simperium.client.User
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
-public class NoteWidgetLightConfigureActivity extends AppCompatActivity {
-    private AppWidgetManager mWidgetManager;
-    private NotesCursorAdapter mNotesAdapter;
-    private ObjectCursor<Note> mDialogCursor;
-    private RemoteViews mRemoteViews;
-    private int mAppWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
+class NoteWidgetLightConfigureActivity : AppCompatActivity() {
+    private var mWidgetManager: AppWidgetManager? = null
+    private var mNotesAdapter: NotesCursorAdapter? = null
+    private var mDialogCursor: ObjectCursor<Note>? = null
+    private var mRemoteViews: RemoteViews? = null
+    private var mAppWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
 
-    @Inject NotesRepository notesRepository;
-    @Inject Simperium simperium;
+    @Inject
+    lateinit var notesRepository: NotesRepository
 
-    public NoteWidgetLightConfigureActivity() {
-        super();
-    }
+    @Inject
+    lateinit var simperium: Simperium
 
-    @Override
-    public void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
 
         // Set the result to CANCELED.  This will cause the widget host to cancel
         // out of the widget placement if the user presses the back button.
-        setResult(RESULT_CANCELED);
+        setResult(RESULT_CANCELED)
 
-        setContentView(R.layout.note_widget_configure);
+        setContentView(R.layout.note_widget_configure)
 
         // Verify user authentication.
-        User user = simperium.getUser();
+        val user = simperium.user
 
-        if (user.getStatus().equals(User.Status.NOT_AUTHORIZED)) {
-            Toast.makeText(NoteWidgetLightConfigureActivity.this, R.string.log_in_add_widget, Toast.LENGTH_LONG).show();
-            finish();
-            return;
+        if (user.status == User.Status.NOT_AUTHORIZED) {
+            Toast.makeText(
+                this@NoteWidgetLightConfigureActivity,
+                R.string.log_in_add_widget,
+                Toast.LENGTH_LONG
+            ).show()
+            finish()
+            return
         }
 
         // Get widget information
-        mWidgetManager = AppWidgetManager.getInstance(NoteWidgetLightConfigureActivity.this);
-        mRemoteViews = new RemoteViews(getPackageName(), PrefUtils.getLayoutWidget(NoteWidgetLightConfigureActivity.this, true));
-        Intent intent = getIntent();
-        Bundle extras = intent.getExtras();
+        mWidgetManager = AppWidgetManager.getInstance(this@NoteWidgetLightConfigureActivity)
+        mRemoteViews = RemoteViews(
+            packageName,
+            PrefUtils.getLayoutWidget(this@NoteWidgetLightConfigureActivity, true)
+        )
+        val intent = intent
+        val extras = intent.extras
 
         if (extras != null) {
-            mAppWidgetId = extras.getInt(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+            mAppWidgetId = extras.getInt(
+                AppWidgetManager.EXTRA_APPWIDGET_ID,
+                AppWidgetManager.INVALID_APPWIDGET_ID
+            )
         }
 
         if (mAppWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
-            finish();
-            return;
+            finish()
+            return
         }
 
-        showDialog();
+        showDialog()
 
-        if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.getExtras() != null &&
-            intent.getExtras().getSerializable(KEY_WIDGET_CLICK) == NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED) {
+        if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.extras != null &&
+            intent.extras?.getSerializable(KEY_WIDGET_CLICK) == NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED
+        ) {
             AnalyticsTracker.track(
                 NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED,
                 CATEGORY_WIDGET,
                 "note_widget_note_not_found_tapped"
-            );
+            )
         }
     }
 
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
+    override fun onDestroy() {
+        super.onDestroy()
 
         // The dialog's CursorAdapter never closes its cursor, which leaked on every configure
         // pass; the activity owns the cursor from delivery until here.
-        if (mDialogCursor != null) {
-            mDialogCursor.close();
-            mDialogCursor = null;
+        mDialogCursor?.close()
+        mDialogCursor = null
+    }
+
+    private fun showDialog() {
+        WidgetStreams.search(this, notesRepository, WidgetStreams.widgetListRequest(this)) { result ->
+            if (result is NoteQueryResult.Notes) {
+                showDialog(result.cursor)
+            } else {
+                finish()
+            }
         }
     }
 
-    private void showDialog() {
-        WidgetStreams.search(this, notesRepository, WidgetStreams.widgetListRequest(this), result -> {
-            if (result instanceof NoteQueryResult.Notes) {
-                showDialog(((NoteQueryResult.Notes) result).getCursor());
-            } else {
-                finish();
-            }
-        });
-    }
+    private fun showDialog(cursor: ObjectCursor<Note>) {
+        mDialogCursor = cursor
 
-    private void showDialog(ObjectCursor<Note> cursor) {
-        mDialogCursor = cursor;
-
-        Context context = new ContextThemeWrapper(NoteWidgetLightConfigureActivity.this, PrefUtils.getStyleWidgetDialog(NoteWidgetLightConfigureActivity.this));
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context);
+        val context = ContextThemeWrapper(
+            this@NoteWidgetLightConfigureActivity,
+            PrefUtils.getStyleWidgetDialog(this@NoteWidgetLightConfigureActivity)
+        )
+        val builder = MaterialAlertDialogBuilder(context)
         @SuppressLint("InflateParams")
-        final View layout = LayoutInflater.from(context).inflate(R.layout.note_widget_configure_list, null);
-        final ListView list = layout.findViewById(R.id.list);
-        mNotesAdapter = new NotesCursorAdapter(NoteWidgetLightConfigureActivity.this, cursor);
-        list.setAdapter(mNotesAdapter);
+        val layout = LayoutInflater.from(context).inflate(R.layout.note_widget_configure_list, null)
+        val list = layout.findViewById<ListView>(R.id.list)
+        mNotesAdapter = NotesCursorAdapter(this@NoteWidgetLightConfigureActivity, cursor)
+        list.adapter = mNotesAdapter
 
         builder.setView(layout)
             .setTitle(R.string.select_note)
-            .setOnDismissListener(
-                new DialogInterface.OnDismissListener() {
-                    @Override
-                    public void onDismiss(DialogInterface dialog) {
-                        finish();
-                    }
-                }
-            )
-            .setNegativeButton(android.R.string.cancel,
-                new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        finish();
-                    }
-                }
-            )
-            .show();
+            .setOnDismissListener { finish() }
+            .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
+            .show()
     }
 
-    private class NotesCursorAdapter extends CursorAdapter {
-        private final ObjectCursor<Note> mCursor;
+    private inner class NotesCursorAdapter(
+        context: Context,
+        private val mCursor: ObjectCursor<Note>
+    ) : CursorAdapter(context, mCursor, 0) {
 
-        private NotesCursorAdapter(Context context, ObjectCursor<Note> cursor) {
-            super(context, cursor, 0);
-            mCursor = cursor;
+        override fun newView(context: Context, cursor: Cursor, parent: ViewGroup): View {
+            return LayoutInflater.from(context).inflate(
+                PrefUtils.getLayoutWidgetListItem(context, ThemeUtils.isLightTheme(context)),
+                parent,
+                false
+            )
         }
 
-        @Override
-        public View newView(Context context, Cursor cursor, ViewGroup parent) {
-            return LayoutInflater.from(context).inflate(PrefUtils.getLayoutWidgetListItem(context, ThemeUtils.isLightTheme(context)), parent, false);
+        override fun getItem(position: Int): Note {
+            mCursor.moveToPosition(position)
+            return mCursor.getObject()
         }
 
-        @Override
-        public Note getItem(int position) {
-            mCursor.moveToPosition(position);
-            return mCursor.getObject();
-        }
-
-        @Override
-        public void bindView(View view, final Context context, final Cursor cursor) {
-            view.setTag(cursor.getPosition());
-            TextView titleTextView = view.findViewById(R.id.note_title);
-            TextView contentTextView = view.findViewById(R.id.note_content);
-            String title = "";
-            String snippet = "";
+        override fun bindView(view: View, context: Context, cursor: Cursor) {
+            view.tag = cursor.position
+            val titleTextView = view.findViewById<TextView>(R.id.note_title)
+            val contentTextView = view.findViewById<TextView>(R.id.note_content)
+            var title = ""
+            var snippet = ""
 
             if (cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME) > -1) {
-                title =  cursor.getString(cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME));
+                title = cursor.getString(cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME)) ?: ""
             }
 
             if (cursor.getColumnIndexOrThrow(Note.CONTENT_PREVIEW_INDEX_NAME) > -1) {
-                snippet =  cursor.getString(cursor.getColumnIndexOrThrow(Note.CONTENT_PREVIEW_INDEX_NAME));
+                snippet = cursor.getString(cursor.getColumnIndexOrThrow(Note.CONTENT_PREVIEW_INDEX_NAME)) ?: ""
             }
 
             // Populate fields with extracted properties
-            titleTextView.setText(title);
-            SpannableStringBuilder snippetSpan = new SpannableStringBuilder(snippet);
-            snippetSpan = (SpannableStringBuilder) ChecklistUtils.addChecklistSpansForRegexAndColor(
+            titleTextView.text = title
+            var snippetSpan = SpannableStringBuilder(snippet)
+            snippetSpan = ChecklistUtils.addChecklistSpansForRegexAndColor(
                 context,
                 snippetSpan,
                 ChecklistUtils.CHECKLIST_REGEX,
                 R.color.text_title_disabled,
                 true
-            );
-            contentTextView.setText(snippetSpan);
+            ) as SpannableStringBuilder
+            contentTextView.text = snippetSpan
 
-            view.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View view) {
-                    // Get the selected note
-                    Note note = mNotesAdapter.getItem((int)view.getTag());
+            view.setOnClickListener { v ->
+                // Get the selected note
+                val note = mNotesAdapter?.getItem(v.tag as Int) ?: return@setOnClickListener
 
-                    // Store link between note and widget in SharedPreferences
-                    SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
-                    preferences.edit().putString(PrefUtils.PREF_NOTE_WIDGET_NOTE + mAppWidgetId, note.getSimperiumKey()).apply();
+                // Store link between note and widget in SharedPreferences
+                val preferences = PreferenceManager.getDefaultSharedPreferences(context)
+                preferences.edit().putString(
+                    PrefUtils.PREF_NOTE_WIDGET_NOTE + mAppWidgetId,
+                    note.simperiumKey
+                ).apply()
 
-                    // Prepare bundle for NoteEditorActivity
-                    Bundle arguments = new Bundle();
-                    arguments.putBoolean(NoteEditorFragment.ARG_IS_FROM_WIDGET, true);
-                    arguments.putString(NoteEditorFragment.ARG_ITEM_ID, note.getSimperiumKey());
-                    arguments.putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled());
-                    arguments.putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled());
-
-                    // Create intent to navigate to selected note on widget click
-                    Intent intent = new Intent(context, NoteEditorActivity.class);
-                    intent.putExtras(arguments);
-                    intent.putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_TAPPED);
-                    intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    PendingIntent pendingIntent = createNoteClickPendingIntent(context, mAppWidgetId, intent);
-
-                    // Body is everything after the title line; title text is never searched for
-                    String title = note.getTitle();
-                    String content = note.getContentAfterTitleLine();
-                    if (content.startsWith(Note.NEW_LINE)) {
-                        content = content.substring(1);
-                    }
-
-                    // Set widget content
-                    mRemoteViews.setOnClickPendingIntent(R.id.widget_layout, pendingIntent);
-                    mRemoteViews.setTextViewText(R.id.widget_text, title);
-                    mRemoteViews.setTextColor(R.id.widget_text, getResources().getColor(R.color.text_title_light, context.getTheme()));
-                    mRemoteViews.setTextViewText(R.id.widget_text_title, title);
-                    mRemoteViews.setTextColor(R.id.widget_text_title, context.getResources().getColor(R.color.text_title_light, context.getTheme()));
-                    SpannableStringBuilder contentSpan = new SpannableStringBuilder(content);
-                    contentSpan = (SpannableStringBuilder) ChecklistUtils.addChecklistUnicodeSpansForRegex(
-                            contentSpan,
-                            ChecklistUtils.CHECKLIST_REGEX
-                    );
-                    mRemoteViews.setTextViewText(R.id.widget_text_content, contentSpan);
-                    mWidgetManager.updateAppWidget(mAppWidgetId, mRemoteViews);
-
-                    // Set the result as successful
-                    Intent resultValue = new Intent();
-                    resultValue.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, mAppWidgetId);
-                    setResult(RESULT_OK, resultValue);
-                    finish();
+                // Prepare bundle for NoteEditorActivity
+                val arguments = Bundle().apply {
+                    putBoolean(NoteEditorFragment.ARG_IS_FROM_WIDGET, true)
+                    putString(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey)
+                    putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled)
+                    putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled)
                 }
-            });
+
+                // Create intent to navigate to selected note on widget click
+                val intent = Intent(context, NoteEditorActivity::class.java).apply {
+                    putExtras(arguments)
+                    putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_TAPPED)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+                val pendingIntent = createNoteClickPendingIntent(context, mAppWidgetId, intent)
+
+                // Body is everything after the title line; title text is never searched for
+                val noteTitle = note.title ?: ""
+                var content = note.contentAfterTitleLine ?: ""
+                if (content.startsWith(Note.NEW_LINE)) {
+                    content = content.substring(1)
+                }
+
+                val remoteViews = mRemoteViews ?: return@setOnClickListener
+                // Set widget content
+                remoteViews.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
+                remoteViews.setTextViewText(R.id.widget_text, noteTitle)
+                remoteViews.setTextColor(
+                    R.id.widget_text,
+                    resources.getColor(R.color.text_title_light, context.theme)
+                )
+                remoteViews.setTextViewText(R.id.widget_text_title, noteTitle)
+                remoteViews.setTextColor(
+                    R.id.widget_text_title,
+                    context.resources.getColor(R.color.text_title_light, context.theme)
+                )
+                var contentSpan = SpannableStringBuilder(content)
+                contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
+                    contentSpan,
+                    ChecklistUtils.CHECKLIST_REGEX
+                ) as SpannableStringBuilder
+                remoteViews.setTextViewText(R.id.widget_text_content, contentSpan)
+                mWidgetManager?.updateAppWidget(mAppWidgetId, remoteViews)
+
+                // Set the result as successful
+                val resultValue = Intent().apply {
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, mAppWidgetId)
+                }
+                setResult(RESULT_OK, resultValue)
+                finish()
+            }
         }
     }
 
-    @androidx.annotation.VisibleForTesting
-    static PendingIntent createNoteClickPendingIntent(Context context, int appWidgetId, Intent intent) {
-        return PendingIntent.getActivity(
-            context,
-            appWidgetId,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
+    companion object {
+        @JvmStatic
+        @VisibleForTesting
+        fun createNoteClickPendingIntent(context: Context, appWidgetId: Int, intent: Intent): PendingIntent {
+            return PendingIntent.getActivity(
+                context,
+                appWidgetId,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
     }
 }

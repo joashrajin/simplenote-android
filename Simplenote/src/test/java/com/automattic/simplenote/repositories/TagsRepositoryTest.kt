@@ -80,7 +80,8 @@ class TagsRepositoryTest {
     fun saveTagUsesTheHighestExistingIndexPlusOneWhenItExceedsTheBucketCount() {
         val tag = mock<Tag>()
         whenever(tagsBucket.count()).thenReturn(2)
-        whenever(tagsBucket.searchObjects(any())).thenReturn(tagCursorWithIndex(7))
+        val cursor = tagCursorWithIndex(7)
+        whenever(tagsBucket.searchObjects(any())).thenReturn(cursor)
         whenever(tagsBucket.newObject(TagUtils.hashTag("work"))).thenReturn(tag)
 
         assertTrue(repository.saveTag("work"))
@@ -92,7 +93,8 @@ class TagsRepositoryTest {
     fun saveTagFallsBackToTheBucketCountWhenTheHighestTagHasNoIndex() {
         val tag = mock<Tag>()
         whenever(tagsBucket.count()).thenReturn(3)
-        whenever(tagsBucket.searchObjects(any())).thenReturn(tagCursorWithIndex(null))
+        val cursor = tagCursorWithIndex(null)
+        whenever(tagsBucket.searchObjects(any())).thenReturn(cursor)
         whenever(tagsBucket.newObject(TagUtils.hashTag("work"))).thenReturn(tag)
 
         assertTrue(repository.saveTag("work"))

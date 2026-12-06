@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed tags that differ only in letter case, such as "title" and "TITLE", staying separate in Turkish
 
 
 2.40

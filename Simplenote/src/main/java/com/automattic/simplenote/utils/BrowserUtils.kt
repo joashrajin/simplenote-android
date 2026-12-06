@@ -25,14 +25,20 @@ object BrowserUtils {
 
     @JvmStatic
     fun isWebViewInstalled(context: Context): Boolean {
-        if (sIsWebViewInstalled == null) {
-            sIsWebViewInstalled = try {
-                WebViewCompat.getCurrentWebViewPackage(context) != null
-            } catch (exception: Exception) {
+        if (sIsWebViewInstalled == true) {
+            return true
+        }
+
+        return try {
+            if (WebViewCompat.getCurrentWebViewPackage(context) != null) {
+                sIsWebViewInstalled = true
+                true
+            } else {
                 false
             }
+        } catch (exception: Exception) {
+            false
         }
-        return sIsWebViewInstalled == true
     }
 
     @VisibleForTesting

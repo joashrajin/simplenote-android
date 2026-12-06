@@ -3,7 +3,6 @@ package com.automattic.simplenote
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.os.AsyncTask
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -20,10 +19,12 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.MenuCompat
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import com.automattic.simplenote.Simplenote.SCROLL_POSITION_PREFERENCES
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_NOTE
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
@@ -36,16 +37,13 @@ import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.markdown.SimplenoteMarkdownFlavorDescriptor
 import com.google.android.material.snackbar.Snackbar
-import com.simperium.client.Bucket
-import com.simperium.client.BucketObjectMissingException
 import dagger.hilt.android.AndroidEntryPoint
 import org.intellij.markdown.html.HtmlGenerator
 import org.intellij.markdown.parser.MarkdownParser
-import java.lang.ref.SoftReference
 import javax.inject.Inject
 
 @AndroidEntryPoint
-class NoteMarkdownFragment : Fragment(), Bucket.Listener<Note> {
+class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
 
     companion object {
         const val ARG_ITEM_ID = "item_id"
@@ -73,7 +71,8 @@ class NoteMarkdownFragment : Fragment(), Bucket.Listener<Note> {
         }
     }
 
-    @Inject lateinit var mNotesBucket: Bucket<Note>
+    @Inject lateinit var notesRepository: NotesRepository
+    private lateinit var mNoteEditorStreams: NoteEditorStreams
     private var mNote: Note? = null
     private var mPreferences: SharedPreferences? = null
     private var mCss: String? = null
@@ -116,11 +115,20 @@ class NoteMarkdownFragment : Fragment(), Bucket.Listener<Note> {
         AppLog.add(Type.SCREEN, "Created (NoteMarkdownFragment)")
         mPreferences = requireContext().getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE)
 
+        mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
+
         // Load note if we were passed an ID.
         val arguments = arguments
         if (arguments != null && arguments.containsKey(ARG_ITEM_ID)) {
             val key = arguments.getString(ARG_ITEM_ID)
-            LoadNoteTask(this).executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, key)
+            if (key != null) {
+                mIsLoadingNote = true
+                mNoteEditorStreams.loadNote(key) { note ->
+                    mIsLoadingNote = false
+                    mNote = note
+                    activity?.invalidateOptionsMenu()
+                }
+            }
         }
 
         setHasOptionsMenu(true)
@@ -216,7 +224,11 @@ class NoteMarkdownFragment : Fragment(), Bucket.Listener<Note> {
                 }
 
                 mNote?.let { note ->
-                    if (BrowserUtils.copyToClipboard(requireContext(), SimplenoteLinkify.getNoteLinkWithTitle(note.title, note.simperiumKey))) {
+                    if (BrowserUtils.copyToClipboard(
+                            requireContext(),
+                            SimplenoteLinkify.getNoteLinkWithTitle(note.title, note.simperiumKey)
+                        )
+                    ) {
                         mMarkdown?.let { markdown ->
                             Snackbar.make(markdown, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
                         }
@@ -282,8 +294,8 @@ class NoteMarkdownFragment : Fragment(), Bucket.Listener<Note> {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (::mNotesBucket.isInitialized) {
-            mNotesBucket.removeListener(this)
+        if (::mNoteEditorStreams.isInitialized) {
+            mNoteEditorStreams.stopChangeCollection()
         }
         AppLog.add(Type.SYNC, "Removed note bucket listener (NoteMarkdownFragment)")
         AppLog.add(Type.SCREEN, "Destroyed (NoteMarkdownFragment)")
@@ -296,25 +308,24 @@ class NoteMarkdownFragment : Fragment(), Bucket.Listener<Note> {
         // Check https://issuetracker.google.com/issues/37124582 for more details
         (requireActivity() as AppCompatActivity).delegate.applyDayNight()
         checkWebView()
-        mNotesBucket.addListener(this)
+        mNoteEditorStreams.startChangeCollection(this)
         AppLog.add(Type.SYNC, "Added note bucket listener (NoteMarkdownFragment)")
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(requireContext()))
         AppLog.add(Type.SCREEN, "Resumed (NoteMarkdownFragment)")
     }
 
-    override fun onBeforeUpdateObject(bucket: Bucket<Note>, note: Note) {
+    override fun currentNoteKey(): String? = mNote?.simperiumKey
+
+    override fun onNoteModifiedRemotely(refreshed: Note) {
+        mNote = refreshed
+        refreshed.content?.let { updateMarkdown(it) }
+        activity?.invalidateOptionsMenu()
     }
 
-    override fun onDeleteObject(bucket: Bucket<Note>, note: Note) {
-    }
-
-    override fun onNetworkChange(bucket: Bucket<Note>, type: Bucket.ChangeType, key: String) {
-    }
-
-    override fun onSaveObject(bucket: Bucket<Note>, note: Note) {
-        if (note.equals(mNote)) {
+    override fun onNoteSaved(note: Note) {
+        if (note == mNote) {
             mNote = note
-            requireActivity().invalidateOptionsMenu()
+            activity?.invalidateOptionsMenu()
         }
 
         AppLog.add(
@@ -343,42 +354,4 @@ class NoteMarkdownFragment : Fragment(), Bucket.Listener<Note> {
             }
         }
     }
-
-    override fun onLocalQueueChange(bucket: Bucket<Note>, queuedObjects: Set<String>) {
-    }
-
-    override fun onSyncObject(bucket: Bucket<Note>, key: String) {
-    }
-
-    private class LoadNoteTask(context: NoteMarkdownFragment) : AsyncTask<String, Void, Void>() {
-        private val mNoteMarkdownFragmentReference: SoftReference<NoteMarkdownFragment> = SoftReference(context)
-
-        override fun onPreExecute() {
-            val fragment = mNoteMarkdownFragmentReference.get()
-            fragment?.mIsLoadingNote = true
-        }
-
-        override fun doInBackground(vararg args: String): Void? {
-            val fragment = mNoteMarkdownFragmentReference.get() ?: return null
-            if (!fragment.isAdded || !fragment.isNotesBucketInitialized()) return null
-
-            val noteID = args[0]
-
-            try {
-                fragment.mNote = fragment.mNotesBucket.get(noteID)
-            } catch (exception: BucketObjectMissingException) {
-                // TODO: Handle a missing note
-            }
-
-            return null
-        }
-
-        override fun onPostExecute(nada: Void?) {
-            val fragment = mNoteMarkdownFragmentReference.get()
-            fragment?.mIsLoadingNote = false
-            fragment?.activity?.invalidateOptionsMenu()
-        }
-    }
-
-    private fun isNotesBucketInitialized(): Boolean = ::mNotesBucket.isInitialized
 }

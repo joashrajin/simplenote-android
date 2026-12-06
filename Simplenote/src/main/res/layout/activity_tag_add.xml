@@ -11,11 +11,10 @@
 
     <LinearLayout
         android:id="@+id/layout"
-        android:background="?attr/drawerBackgroundColor"
+        android:background="?attr/colorSurface"
         android:layout_height="wrap_content"
         android:layout_width="wrap_content"
         android:orientation="vertical"
-        android:transitionName="shared_button"
         tools:ignore="UselessParent"
         tools:layout_width="match_parent">
 
@@ -38,7 +37,7 @@
             android:paddingEnd="@dimen/padding_large"
             android:paddingStart="@dimen/padding_large"
             app:errorEnabled="true"
-            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/tag_input"

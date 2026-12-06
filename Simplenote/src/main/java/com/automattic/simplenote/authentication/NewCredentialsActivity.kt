@@ -20,11 +20,11 @@ import android.view.View.OnFocusChangeListener
 import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatButton
 import androidx.appcompat.widget.Toolbar
 import androidx.core.content.ContextCompat
+import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.R
 import com.automattic.simplenote.ThemedAppCompatActivity
 import com.automattic.simplenote.utils.AccountNetworkUtils
@@ -34,6 +34,7 @@ import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.utils.SystemBarUtils
 import com.automattic.simplenote.utils.getColorStr
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
 import com.simperium.Simperium
 import com.simperium.SimperiumNotInitializedException
@@ -91,10 +92,6 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         }
     }
 
-    override fun onBackPressed() {
-        super.onBackPressed()
-    }
-
     @SuppressLint("RestrictedApi")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,6 +105,13 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
 
         if (this.intent.extras != null && this.intent.hasExtra("EXTRA_IS_LOGIN")) {
             this.isLogin = this.intent.getBooleanExtra("EXTRA_IS_LOGIN", false)
+        }
+
+        if (BuildConfig.DEBUG && isLogin) {
+            inputEmail = findViewById<View>(R.id.input_email) as TextInputLayout
+            inputEmail?.editText?.setText(BuildConfig.LOGIN_EMAIL)
+            inputPassword = findViewById<View>(R.id.input_password) as TextInputLayout
+            inputPassword?.editText?.setText(BuildConfig.LOGIN_PASSWORD)
         }
 
         val toolbar = findViewById<View>(R.id.toolbar) as Toolbar
@@ -282,7 +286,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId == android.R.id.home) {
-            this.onBackPressed()
+            onBackPressedDispatcher.onBackPressed()
             return true
         } else {
             return super.onOptionsItemSelected(item)
@@ -368,15 +372,13 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
 
     protected fun showDialogError(message: String?) {
         this.hideDialogProgress()
-        val context: Context = ContextThemeWrapper(this, this.theme)
-        AlertDialog.Builder(context).setTitle(R.string.simperium_dialog_title_error).setMessage(message)
+        MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error).setMessage(message)
             .setPositiveButton(R.string.simperium_okay, null as DialogInterface.OnClickListener?).show()
     }
 
     protected fun showDialogErrorExistingAccount() {
         this.hideDialogProgress()
-        val context: Context = ContextThemeWrapper(this, this.theme)
-        AlertDialog.Builder(context).setTitle(R.string.simperium_dialog_title_error)
+        MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error)
             .setMessage(R.string.simperium_dialog_message_signup_existing)
             .setNegativeButton(R.string.cancel, null as DialogInterface.OnClickListener?)
             .setPositiveButton(R.string.simperium_button_login
@@ -399,8 +401,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
 
     private fun showDialogErrorLoginReset() {
         this.hideDialogProgress()
-        val context: Context = ContextThemeWrapper(this, this.theme)
-        AlertDialog.Builder(context).setTitle(R.string.simperium_dialog_title_error).setMessage(
+        MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error).setMessage(
             this.getString(R.string.simperium_dialog_message_login_reset, PASSWORD_LENGTH_MINIMUM)
         ).setNegativeButton(R.string.cancel, null as DialogInterface.OnClickListener?)
             .setPositiveButton(R.string.simperium_button_login_reset
@@ -430,8 +431,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
     fun showUnverifiedAccountDialog() {
         hideDialogProgress()
 
-        val context: Context = ContextThemeWrapper(this, theme)
-        AlertDialog.Builder(context)
+        MaterialAlertDialogBuilder(this)
             .setTitle(com.simperium.R.string.simperium_account_verification)
             .setMessage(com.simperium.R.string.simperium_account_verification_message)
             .setNegativeButton(com.simperium.R.string.simperium_okay, null)
@@ -442,8 +442,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
     }
 
     private fun showDialogErrorBrowser(url: String) {
-        val context: Context = ContextThemeWrapper(this, this.theme)
-        AlertDialog.Builder(context).setTitle(R.string.simperium_dialog_title_error_browser)
+        MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error_browser)
             .setMessage(R.string.simperium_error_browser).setNeutralButton(R.string.simperium_dialog_button_copy_url
             ) { _, _ -> copyToClipboard(url) }
             .setPositiveButton(R.string.simperium_okay, null as DialogInterface.OnClickListener?).show()
@@ -451,8 +450,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
 
     protected fun showCompromisedPasswordDialog() {
         this.hideDialogProgress()
-        val context: Context = ContextThemeWrapper(this, this.theme)
-        AlertDialog.Builder(context).setTitle(R.string.simperium_compromised_password)
+        MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_compromised_password)
             .setMessage(R.string.simperium_compromised_password_message)
             .setNegativeButton(R.string.simperium_not_now, null as DialogInterface.OnClickListener?)
             .setPositiveButton(R.string.simperium_change_password

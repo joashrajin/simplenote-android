@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -109,10 +110,14 @@ class NoteListFragmentLifecycleTest {
         override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = Unit
         override suspend fun emptyTrash() = Unit
         override suspend fun setPinned(keys: List<String>, pinned: Boolean) = Unit
+        override suspend fun permanentlyDelete(key: String) = Unit
         override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = Unit
         override suspend fun setPublished(key: String, published: Boolean) = Unit
         override suspend fun getRevisions(key: String, max: Int): RevisionsResult = RevisionsResult.Failure
         override fun noteChanges(): Flow<NoteChange> = emptyFlow()
+        override fun noteForImport(content: String): Note = Note("fixture-import")
+        override fun noteForImport(exportedJson: JSONObject): Note = Note("fixture-import")
+        override fun saveImportedNote(note: Note) = Unit
     }
 
     private class StubPreferencesRepository : PreferencesRepository {

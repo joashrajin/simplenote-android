@@ -104,6 +104,13 @@ class AddCollaboratorViewModelTest {
     }
 
     @Test
+    fun addSameAccountDifferentCaseShouldTriggerCollaboratorCurrentUser() = runTest {
+        viewModel.addCollaborator(noteId, "TEST@Test.com")
+
+        assertEquals(AddCollaboratorViewModel.Event.CollaboratorCurrentUser, viewModel.event.value)
+    }
+
+    @Test
     fun closeShouldTriggerEventClose() {
         viewModel.close()
 

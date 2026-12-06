@@ -45,6 +45,8 @@
     <string name="notes_selected">%d notes selected</string>
     <string name="search">Search Notes or Tags</string>
     <string name="search_hint">Search notes or tags</string>
+    <string name="search_collaborators">Search Collaborators</string>
+    <string name="search_collaborators_hint">Search collaborators</string>
     <string name="search_tags">Search Tags</string>
     <string name="search_tags_hint">Search tags</string>
     <string name="notes">Notes</string>
@@ -54,12 +56,11 @@
     <string name="delete_dialog_title">Delete Permanently</string>
     <string name="trash">Trash</string>
     <string name="untagged_notes">Untagged Notes</string>
-    <string name="today">Today</string>
-    <string name="yesterday">Yesterday</string>
     <string name="information">Information</string>
     <string name="tags">Tags</string>
     <string name="edit">Edit</string>
     <string name="pin">Pin</string>
+    <string name="pinned">Pinned</string>
     <string name="toggle_pin">Toggle Pin to Top</string>
     <string name="pin_to_top">Pin to Top</string>
     <string name="unpin_from_top">Unpin from Top</string>
@@ -84,10 +85,6 @@
     <string name="previous">Previous</string>
     <string name="next">Next</string>
     <string name="of">of</string>
-    <string name="membership">Membership</string>
-    <string name="membership_free">Free</string>
-    <string name="membership_free_upgrade">Upgrade</string>
-    <string name="membership_premium">Premium</string>
     <string name="references">Referenced In</string>
     <string name="references_one">%1$d Reference, Last modified %2$s</string>
     <string name="references_other">%1$d References, Last modified %2$s</string>
@@ -178,9 +175,6 @@
     <string name="style_black">Black</string>
     <string name="style_classic">Classic</string>
     <string name="style_default">Default</string>
-    <string name="style_dialog_locked_button_positive">Upgrade</string>
-    <string name="style_dialog_locked_message">To use this style, you must have a premium membership.</string>
-    <string name="style_dialog_locked_title">Premium Style</string>
     <string name="style_matrix">Matrix</string>
     <string name="style_mono">Mono</string>
     <string name="style_preview">![Image](%1$s%2$s%3$shttps://img_url.com/jpg%4$s) Lorem ipsum dolor sit amet, consectetur adipiscing elit. Curabitur varius, ante eget lobortis mollis, felis leo maximus dolor, at mattis purus turpis et mi. Morbi a sapien turpis.</string>
@@ -193,6 +187,10 @@
     <string name="theme_auto">Dark at night only</string>
     <string name="theme_system">System default</string>
     <string name="theme">Theme</string>
+
+    <!-- App language -->
+    <string name="app_language">App language</string>
+    <string name="app_language_system_default">System default</string>
 
     <!-- About screen -->
     <string name="about">About</string>
@@ -285,7 +283,6 @@
     <string name="description_close">Close</string>
     <string name="description_delete_item">Delete item</string>
     <string name="description_down">Down</string>
-    <string name="description_locked">Locked</string>
     <string name="description_mail">Mail</string>
     <string name="description_sort">Sort</string>
     <string name="description_up">Up</string>
@@ -343,6 +340,7 @@
     <string name="collaborators_note_deleted">Note was deleted. You cannot edit collaborators on a note that was deleted.</string>
     <string name="collaborators_note_trashed">Note was trashed. You cannot edit collaborators on a note that is in the trash.</string>
     <string name="no_collaborators">No Collaborators</string>
+    <string name="no_collaborators_search">No collaborators found</string>
 
     <!-- PASSCODE -->
     <string name="passcode_change_passcode">Change passcode</string>

@@ -20,15 +20,17 @@ import android.view.View;
 import android.widget.RemoteViews;
 
 import com.automattic.simplenote.analytics.AnalyticsTracker;
+import com.automattic.simplenote.di.AppEntryPoint;
 import com.automattic.simplenote.models.Note;
+import com.automattic.simplenote.repositories.NotesRepository;
 import com.automattic.simplenote.utils.ChecklistUtils;
 import com.automattic.simplenote.utils.IntentUtils;
 import com.automattic.simplenote.utils.NoteUtils;
 import com.automattic.simplenote.utils.PrefUtils;
 import com.simperium.Simperium;
-import com.simperium.client.Bucket;
-import com.simperium.client.BucketObjectMissingException;
 import com.simperium.client.User;
+
+import dagger.hilt.android.EntryPointAccessors;
 
 public class NoteWidgetLight extends AppWidgetProvider {
     public static final String KEY_WIDGET_IDS_LIGHT = "key_widget_ids_light";
@@ -44,18 +46,23 @@ public class NoteWidgetLight extends AppWidgetProvider {
     }
 
     @Override
-    public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
-        for (int appWidgetId : appWidgetIds) {
-            Bundle appWidgetOptions = appWidgetManager.getAppWidgetOptions(appWidgetId);
-            updateWidget(context, appWidgetManager, appWidgetId, appWidgetOptions);
-        }
+    public void onUpdate(final Context context, final AppWidgetManager appWidgetManager, final int[] appWidgetIds) {
+        // The note read behind each update ran synchronously on Main; goAsync keeps the
+        // broadcast alive while the whole update runs on IO instead.
+        final PendingResult pendingResult = goAsync();
+        WidgetStreams.runAsync(pendingResult, () -> {
+            for (int appWidgetId : appWidgetIds) {
+                Bundle appWidgetOptions = appWidgetManager.getAppWidgetOptions(appWidgetId);
+                updateWidget(context, appWidgetManager, appWidgetId, appWidgetOptions);
+            }
+        });
     }
 
     @Override
     public void onAppWidgetOptionsChanged(Context context, AppWidgetManager appWidgetManager, int appWidgetId, Bundle newOptions) {
         RemoteViews views = new RemoteViews(context.getPackageName(), PrefUtils.getLayoutWidget(context, true));
         resizeWidget(newOptions, views);
-        appWidgetManager.updateAppWidget(appWidgetId, views);
+        appWidgetManager.partiallyUpdateAppWidget(appWidgetId, views);
     }
 
     @Override
@@ -104,8 +111,9 @@ public class NoteWidgetLight extends AppWidgetProvider {
         resizeWidget(appWidgetOptions, views);
 
         // Verify user authentication
-        Simplenote currentApp = (Simplenote) context.getApplicationContext();
-        Simperium simperium = currentApp.getSimperium();
+        Simperium simperium = EntryPointAccessors
+                .fromApplication(context.getApplicationContext(), AppEntryPoint.class)
+                .simperium();
         User user = simperium.getUser();
 
         if (user.getStatus().equals(User.Status.NOT_AUTHORIZED)) {
@@ -126,13 +134,10 @@ public class NoteWidgetLight extends AppWidgetProvider {
             String key =  PrefUtils.getStringPref(context, PrefUtils.PREF_NOTE_WIDGET_NOTE + appWidgetId);
 
             if (!key.isEmpty()) {
-                // Get notes bucket
-                Bucket<Note> notesBucket = currentApp.getNotesBucket();
+                NotesRepository repository = WidgetStreams.notesRepository(context);
+                Note updatedNote = WidgetStreams.getNoteBlocking(repository, key);
 
-                try {
-                    // Update note
-                    Note updatedNote = notesBucket.get(key);
-
+                if (updatedNote != null) {
                     // Prepare bundle for NoteEditorActivity
                     Bundle arguments = new Bundle();
                     arguments.putBoolean(NoteEditorFragment.ARG_IS_FROM_WIDGET, true);
@@ -147,9 +152,12 @@ public class NoteWidgetLight extends AppWidgetProvider {
                     intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                     PendingIntent pendingIntent = PendingIntent.getActivity(context, appWidgetId, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-                    // Remove title from content
+                    // Body is everything after the title line; title text is never searched for
                     String title = updatedNote.getTitle();
-                    String content = NoteUtils.getContentWithoutTitle(updatedNote.getContent(), title);
+                    String content = updatedNote.getContentAfterTitleLine();
+                    if (content.startsWith(Note.NEW_LINE)) {
+                        content = content.substring(1);
+                    }
 
                     // Set widget content
                     views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent);
@@ -163,7 +171,7 @@ public class NoteWidgetLight extends AppWidgetProvider {
                             ChecklistUtils.CHECKLIST_REGEX
                     );
                     views.setTextViewText(R.id.widget_text_content, contentSpan);
-                } catch (BucketObjectMissingException e) {
+                } else {
                     // Create intent to navigate to widget configure activity on widget click
                     Intent intent = new Intent(context, NoteWidgetLightConfigureActivity.class);
                     intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);

@@ -47,18 +47,15 @@ import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.View;
 import android.widget.LinearLayout;
-import android.widget.ListAdapter;
-import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.StringRes;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.ActionBarDrawerToggle;
-import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.view.ContextThemeWrapper;
 import androidx.appcompat.widget.SearchView;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.view.GravityCompat;
@@ -69,6 +66,7 @@ import androidx.fragment.app.FragmentTransaction;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwnerKt;
 import androidx.preference.PreferenceManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.automattic.simplenote.analytics.AnalyticsTracker;
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity;
@@ -89,6 +87,7 @@ import com.automattic.simplenote.utils.StrUtils;
 import com.automattic.simplenote.utils.TagsAdapter;
 import com.automattic.simplenote.utils.ThemeUtils;
 import com.automattic.simplenote.utils.UndoBarController;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.navigation.NavigationView;
 import com.simperium.Simperium;
 import com.simperium.client.Bucket;
@@ -97,6 +96,7 @@ import com.simperium.client.User;
 import org.wordpress.passcodelock.AppLockManager;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -117,8 +117,9 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
     private static String STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED = "STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED";
 
-    protected Bucket<Note> mNotesBucket;
-    protected Bucket<Tag> mTagsBucket;
+    @Inject protected Bucket<Note> mNotesBucket;
+    @Inject protected Bucket<Tag> mTagsBucket;
+    @Inject protected Simperium mSimperium;
     private boolean mHasTappedNoteListWidgetButton;
     private boolean mIsSettingsClicked;
     private boolean mIsShowingMarkdown;
@@ -206,15 +207,6 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
         mFragmentsContainer = findViewById(R.id.note_fragment_container);
 
-        Simplenote currentApp = (Simplenote) getApplication();
-        if (mNotesBucket == null) {
-            mNotesBucket = currentApp.getNotesBucket();
-        }
-
-        if (mTagsBucket == null) {
-            mTagsBucket = currentApp.getTagsBucket();
-        }
-
         mNotesActivityStreams = new NotesActivityStreams(notesRepository, LifecycleOwnerKt.getLifecycleScope(this));
         mNotesActivityStreams.start(getLifecycle(), this);
 
@@ -264,8 +256,8 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             checkForSharedContent(getIntent());
         }
 
-        currentApp.getSimperium().setOnUserCreatedListener(this);
-        currentApp.getSimperium().setUserStatusChangeListener(this);
+        mSimperium.setOnUserCreatedListener(this);
+        mSimperium.setUserStatusChangeListener(this);
     }
 
     @Override
@@ -370,18 +362,18 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     }
 
     private void showAlreadyLoggedInDialog() {
-        String email = ((Simplenote) getApplication()).getSimperium().getUser().getEmail();
+        String email = mSimperium.getUser().getEmail();
         Spanned alreadyLoggedInText = Html.fromHtml(getString(
             R.string.dialog_already_logged_in_message,
             "<b>" + email + "</b>"
         ));
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_already_logged_in_title)
             .setMessage(alreadyLoggedInText)
             .setPositiveButton(R.string.log_out, new DialogInterface.OnClickListener() {
                 @Override
                 public void onClick(DialogInterface dialog, int which) {
-                    AuthUtils.logOut((Simplenote) getApplication());
+                    AuthUtils.logOut(NotesActivity.this);
                     finish();
                 }
             })
@@ -410,14 +402,12 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         }
     }
 
-    @Override
-    public void onBackPressed() {
-        if (mDrawerLayout != null && mDrawerLayout.isDrawerOpen(GravityCompat.START)) {
+    private final OnBackPressedCallback mCloseDrawerOnBack = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
             mDrawerLayout.closeDrawer(GravityCompat.START);
-        } else {
-            super.onBackPressed();
         }
-    }
+    };
 
     @Override
     public void onActionModeCreated() {
@@ -455,7 +445,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         int[] colors = new int[] {
             getResources().getColor(R.color.text_title_disabled, getTheme()),
             ThemeUtils.getColorFromAttribute(NotesActivity.this, R.attr.colorAccent),
-            ThemeUtils.getColorFromAttribute(NotesActivity.this, R.attr.noteTitleColor)
+            ThemeUtils.getColorFromAttribute(NotesActivity.this, R.attr.colorOnSurface)
         };
 
         return new ColorStateList(states, colors);
@@ -508,6 +498,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         mDrawerToggle = new ActionBarDrawerToggle(this, mDrawerLayout, toolbar, R.string.open_drawer,
             R.string.close_drawer) {
             public void onDrawerClosed(View view) {
+                mCloseDrawerOnBack.setEnabled(false);
                 supportInvalidateOptionsMenu();
 
                 if (mIsSettingsClicked) {
@@ -518,7 +509,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             }
 
             public void onDrawerOpened(View drawerView) {
-                // noop
+                mCloseDrawerOnBack.setEnabled(true);
             }
 
             @Override
@@ -548,11 +539,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         }
 
         // Disable long press on notes when viewing Trash.
-        if (mSelectedTag.id == TRASH_ID) {
-            getNoteListFragment().getListView().setLongClickable(false);
-        } else {
-            getNoteListFragment().getListView().setLongClickable(true);
-        }
+        getNoteListFragment().setLongClickable(mSelectedTag.id != TRASH_ID);
 
         getNoteListFragment().refreshListFromNavSelect();
 
@@ -815,9 +802,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
      * @return true if user has invalid authorization
      */
     private boolean userAuthenticationIsInvalid() {
-        Simplenote currentApp = (Simplenote) getApplication();
-        Simperium simperium = currentApp.getSimperium();
-        User user = simperium.getUser();
+        User user = mSimperium.getUser();
         boolean isNotAuthorized = user.getStatus().equals(User.Status.NOT_AUTHORIZED);
         if (user.hasAccessToken() && isNotAuthorized) {
             AppLog.add(Type.ACCOUNT, "Access token not authorized");
@@ -831,8 +816,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     }
 
     public boolean userIsUnauthorized() {
-        Simplenote currentApp = (Simplenote) getApplication();
-        return currentApp.getSimperium().getUser().getStatus() == User.Status.NOT_AUTHORIZED;
+        return mSimperium.getUser().getStatus() == User.Status.NOT_AUTHORIZED;
     }
 
     public void setCurrentNote(Note note) {
@@ -1039,7 +1023,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
                 return true;
             case R.id.menu_empty_trash:
-                AlertDialog.Builder alert = new AlertDialog.Builder(new ContextThemeWrapper(this, R.style.Dialog));
+                MaterialAlertDialogBuilder alert = new MaterialAlertDialogBuilder(this);
 
                 alert.setTitle(R.string.empty_trash);
                 alert.setMessage(R.string.confirm_empty_trash);
@@ -1168,12 +1152,17 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     }
 
     public void trashNote(Note note) {
-        if (note == null || isFinishing()) {
+        if (note == null) {
             return;
         }
 
-        final String key = note.getSimperiumKey();
-        final boolean markTrashed = !note.isDeleted();
+        trashNote(note.getSimperiumKey(), !note.isDeleted());
+    }
+
+    public void trashNote(String key, boolean markTrashed) {
+        if (key == null || isFinishing()) {
+            return;
+        }
 
         mNotesActivityStreams.trashNote(key, markTrashed, refreshed -> {
             // The legacy code mutated the caller's instance, which the current note aliased;
@@ -1204,7 +1193,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             if (getNoteListFragment() != null) {
                 NoteListFragment fragment = getNoteListFragment();
                 if (DisplayUtils.isLargeScreenLandscape(this)) {
-                    fragment.updateSelectionAfterTrashAction();
+                    fragment.updateSelectionAfterTrashAction(Collections.singletonList(key));
                 }
                 fragment.getPrefs();
                 fragment.refreshList();
@@ -1322,16 +1311,8 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     }
 
     public void scrollToSelectedNote(String id) {
-        if (mNoteListFragment != null && mNoteListFragment.getListAdapter() != null) {
-            ListAdapter listAdapter = mNoteListFragment.getListAdapter();
-            ListView listView = mNoteListFragment.getListView();
-
-            for (int i = 0; i < listAdapter.getCount(); i++) {
-                if (((Note) listAdapter.getItem(i + listView.getHeaderViewsCount())).getSimperiumKey().equals(id)) {
-                    listView.smoothScrollToPosition(i);
-                    break;
-                }
-            }
+        if (mNoteListFragment != null) {
+            mNoteListFragment.scrollToNote(id);
         }
     }
 
@@ -1374,7 +1355,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
     public void startLoginActivity() {
         // Clear account-specific data
-        AuthUtils.logOut((Simplenote) getApplication());
+        AuthUtils.logOut(this);
 
         Intent intent = new Intent(NotesActivity.this, SimplenoteAuthenticationActivity.class);
         startActivityForResult(intent, Simperium.SIGNUP_SIGNIN_REQUEST);
@@ -1420,8 +1401,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             case Simperium.SIGNUP_SIGNIN_REQUEST:
                 invalidateOptionsMenu();
 
-                Simplenote app = (Simplenote) getApplication();
-                AnalyticsTracker.refreshMetadata(app.getSimperium().getUser().getEmail());
+                AnalyticsTracker.refreshMetadata(mSimperium.getUser().getEmail());
 
                 AnalyticsTracker.track(
                     USER_SIGNED_IN,
@@ -1460,6 +1440,11 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         super.onPostCreate(savedInstanceState);
         // Sync the toggle state after onRestoreInstanceState has occurred.
         mDrawerToggle.syncState();
+        // onDrawerOpened() does not fire for a drawer restored as open, so sync the callback too.
+        mCloseDrawerOnBack.setEnabled(mDrawerLayout.isDrawerOpen(GravityCompat.START));
+        // Registered here, after the fragments are attached, so an open drawer still wins over any
+        // back-stack callback they add. The dispatcher gives precedence to whatever is added last.
+        getOnBackPressedDispatcher().addCallback(this, mCloseDrawerOnBack);
     }
 
     @Override
@@ -1493,7 +1478,9 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
                     onNoteSelected(mCurrentNote.getSimperiumKey(), null, mCurrentNote.isMarkdownEnabled(), mCurrentNote.isPreviewEnabled());
                 } else {
                     mNoteEditorFragment.setPlaceholderVisible(true);
-                    mNoteListFragment.getListView().clearChoices();
+                    if (mNoteListFragment != null) {
+                        mNoteListFragment.clearActivatedNote();
+                    }
                 }
 
                 invalidateOptionsMenu();
@@ -1537,7 +1524,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             if (mNoteListFragment != null) {
                 mNoteListFragment.setActivateOnItemClick(false);
                 mNoteListFragment.setDividerVisible(false);
-                mNoteListFragment.setActivatedPosition(ListView.INVALID_POSITION);
+                mNoteListFragment.setActivatedPosition(RecyclerView.NO_POSITION);
                 mNoteListFragment.refreshList();
             }
             FragmentManager fm = getSupportFragmentManager();

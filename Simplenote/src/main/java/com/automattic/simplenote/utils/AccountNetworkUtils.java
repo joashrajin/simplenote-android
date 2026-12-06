@@ -46,16 +46,18 @@ public class AccountNetworkUtils {
 
             @Override
             public void onResponse(Call call, Response response) throws IOException {
-                // The delete account requests return 200 when the request was processed
-                // successfully. These requests send an email to the user with instructions
-                // to delete the account. This email is valid for 24h. If the user sends
-                // another request for deletion and the previous request is still valid,
-                // the server sends a response with code 202. We take both 200 and 202 as
-                // successful responses. Both codes are handled by isSuccessful()
-                if (response.isSuccessful()) {
-                    handler.onSuccess();
-                } else {
-                    handler.onFailure();
+                try (Response ignored = response) {
+                    // The delete account requests return 200 when the request was processed
+                    // successfully. These requests send an email to the user with instructions
+                    // to delete the account. This email is valid for 24h. If the user sends
+                    // another request for deletion and the previous request is still valid,
+                    // the server sends a response with code 202. We take both 200 and 202 as
+                    // successful responses. Both codes are handled by isSuccessful()
+                    if (response.isSuccessful()) {
+                        handler.onSuccess();
+                    } else {
+                        handler.onFailure();
+                    }
                 }
             }
         });
@@ -79,14 +81,14 @@ public class AccountNetworkUtils {
 
                             @Override
                             public void onResponse(@NonNull Call call, @NonNull Response response) {
-                                String url = call.request().url().toString();
-                                if (response.code() == 200) {
-                                    handler.onSuccess(url);
-                                } else {
-
-                                    handler.onFailure(new Exception("Error code: " + response.code()), url);
+                                try (Response ignored = response) {
+                                    String url = call.request().url().toString();
+                                    if (response.code() == 200) {
+                                        handler.onSuccess(url);
+                                    } else {
+                                        handler.onFailure(new Exception("Error code: " + response.code()), url);
+                                    }
                                 }
-
                             }
                         }
                 );

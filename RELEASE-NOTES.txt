@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed the word count in note info counting an extra word when a note starts with a symbol, such as a Markdown "#" heading
 
 
 2.40

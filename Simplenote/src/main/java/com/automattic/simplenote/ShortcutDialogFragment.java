@@ -9,6 +9,7 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatDialogFragment;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
+import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentTransaction;
 
 import com.automattic.simplenote.utils.DisplayUtils;
@@ -47,7 +48,8 @@ public class ShortcutDialogFragment extends AppCompatDialogFragment {
     }
 
     private @LayoutRes int getLayout() {
-        boolean isPreview = requireArguments().getBoolean(ARG_IS_PREVIEW);
+        Bundle arguments = getArguments();
+        boolean isPreview = arguments != null && arguments.getBoolean(ARG_IS_PREVIEW, false);
         return DisplayUtils.isLargeScreenLandscape(requireContext()) ? R.layout.dialog_shortcuts_all :
                 !(getActivity() instanceof NoteEditorActivity) ? R.layout.dialog_shortcuts_list :
                         isPreview ? R.layout.dialog_shortcuts_editor_preview :
@@ -55,8 +57,13 @@ public class ShortcutDialogFragment extends AppCompatDialogFragment {
     }
 
     public static void showShortcuts(@NonNull FragmentActivity activity, boolean isPreview) {
-        FragmentTransaction transaction = activity.getSupportFragmentManager().beginTransaction();
-        Fragment fragment = activity.getSupportFragmentManager().findFragmentByTag(DIALOG_TAG);
+        FragmentManager fragmentManager = activity.getSupportFragmentManager();
+        if (activity.isFinishing() || activity.isDestroyed() || fragmentManager.isStateSaved()) {
+            return;
+        }
+
+        FragmentTransaction transaction = fragmentManager.beginTransaction();
+        Fragment fragment = fragmentManager.findFragmentByTag(DIALOG_TAG);
 
         if (fragment != null) {
             transaction.remove(fragment);

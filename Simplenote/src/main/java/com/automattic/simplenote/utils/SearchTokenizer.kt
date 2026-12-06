@@ -1,141 +1,133 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-public class SearchTokenizer {
+class SearchTokenizer(private val mRawQuery: String?) {
 
-    static public final String EMPTY = "";
-
-    static public final char LITERAL = '/';
-    static public final char SPACE = ' ';
-    static public final char DOUBLE_QUOTE = '"';
-    static public final char SINGLE_QUOTE = '\'';
-    static public final char GLOB = '*';
-    static public final char COLON = ':';
-    static public final char ESCAPE = '\\';
-    static public final char HYPHEN = '-';
-
-    private String mRawQuery;
-
-    public SearchTokenizer(String query) {
-        mRawQuery = query;
+    companion object {
+        const val EMPTY = ""
+        const val LITERAL = '/'
+        const val SPACE = ' '
+        const val DOUBLE_QUOTE = '"'
+        const val SINGLE_QUOTE = '\''
+        const val GLOB = '*'
+        const val COLON = ':'
+        const val ESCAPE = '\\'
+        const val HYPHEN = '-'
     }
 
-    private String parseQuery() {
-        if (mRawQuery == null || mRawQuery.equals(EMPTY)) {
-            return EMPTY;
+    private fun parseQuery(): String {
+        if (mRawQuery.isNullOrEmpty()) {
+            return EMPTY
         }
 
-        StringBuilder query = new StringBuilder(mRawQuery.length());
+        val query = StringBuilder(mRawQuery.length)
 
         // iterate through each character
-        int length = mRawQuery.length();
+        val length = mRawQuery.length
 
         // if we have an open " or not
-        boolean inStrictTerm = false;
+        var inStrictTerm = false
 
         // if we've detected a search term
-        boolean inTerm = false;
+        var inTerm = false
 
         // if we're doing a literal query
-        boolean isLiteral = false;
+        var isLiteral = false
 
         // if the current char is a single or double quote
-        boolean isQuoteChar;
+        var isQuoteChar: Boolean
 
         // if the previous char was an escape char
-        boolean isEscaped = false;
+        var isEscaped = false
 
-        boolean hasHyphen = false;
+        var hasHyphen = false
 
         // the current character
-        char current = '\0', last, quoteChar = '\0';
+        var current = '\u0000'
+        var last: Char
+        var quoteChar = '\u0000'
 
-        for (int position = 0; position < length; position++) {
-
-            last = current;
-            current = mRawQuery.charAt(position);
+        for (position in 0 until length) {
+            last = current
+            current = mRawQuery[position]
 
             // if the last character was an \ and we weren't already escaped
-            isEscaped = last == ESCAPE && !isEscaped;
+            isEscaped = last == ESCAPE && !isEscaped
             // if it's a ' or " and it isn't be escaped
-            isQuoteChar = !isEscaped && (current == SINGLE_QUOTE || current == DOUBLE_QUOTE);
+            isQuoteChar = !isEscaped && (current == SINGLE_QUOTE || current == DOUBLE_QUOTE)
 
             // if query starts with / we're just going to give the complete query
             if (position == 0 && current == LITERAL && length > 1) {
-                isLiteral = true;
-                continue;
+                isLiteral = true
+                continue
             }
 
             // we're inside a quoted section and have found another quote, append and loop
             if (inStrictTerm && current == quoteChar) {
-                query.append(current);
-                inStrictTerm = false;
-                inTerm = false;
-                continue;
+                query.append(current)
+                inStrictTerm = false
+                inTerm = false
+                continue
             }
 
             // we're in a strict term and it's not a ", so append and continue
             if (inStrictTerm) {
-                query.append(current);
-                continue;
+                query.append(current)
+                continue
             }
 
             // we've found a matching end quote
             if (isQuoteChar) {
-                quoteChar = current;
+                quoteChar = current
                 // we were already in a term so end it with a glob
-                if (inTerm && !isLiteral) query.append(new char[]{GLOB, SPACE});
+                if (inTerm && !isLiteral) query.append(charArrayOf(GLOB, SPACE))
                 // start the strict term
-                query.append(current);
-                inStrictTerm = true;
-                inTerm = true;
-                continue;
+                query.append(current)
+                inStrictTerm = true
+                inTerm = true
+                continue
             }
 
             if (current == COLON && inTerm) {
-                inTerm = false;
-                query.append(current);
-                continue;
+                inTerm = false
+                query.append(current)
+                continue
             }
 
             if (current == HYPHEN && last != SPACE && position != 0) {
                 // If we have a hyphen character between two terms, with no space between them
                 if (!hasHyphen) {
-                    String space = Character.toString(SPACE);
-                    String lastCharacter = Character.toString(last);
-                    int tokenStartIndex = query.lastIndexOf(space, query.indexOf(lastCharacter));
-                    query.insert(Math.max(0, tokenStartIndex + 1), DOUBLE_QUOTE);
-                    hasHyphen = true;
+                    val space = SPACE.toString()
+                    val lastCharacter = last.toString()
+                    val tokenStartIndex = query.lastIndexOf(space, query.indexOf(lastCharacter))
+                    query.insert(Math.max(0, tokenStartIndex + 1), DOUBLE_QUOTE)
+                    hasHyphen = true
                 }
-                query.append(current);
-                continue;
+                query.append(current)
+                continue
             }
 
             if (current == SPACE) {
-                if (inTerm && !isLiteral) query.append(GLOB);
-                if (hasHyphen) query.append(DOUBLE_QUOTE);
-                query.append(current);
-                inTerm = false;
-                hasHyphen = false;
-                continue;
+                if (inTerm && !isLiteral) query.append(GLOB)
+                if (hasHyphen) query.append(DOUBLE_QUOTE)
+                query.append(current)
+                inTerm = false
+                hasHyphen = false
+                continue
             }
 
-            inTerm = true;
-            query.append(current);
-
+            inTerm = true
+            query.append(current)
         }
 
         // close the strict term
-        if (inStrictTerm) query.append(quoteChar);
-        if (inTerm && !inStrictTerm && !isLiteral) query.append(GLOB);
-        if (hasHyphen) query.append(DOUBLE_QUOTE);
+        if (inStrictTerm) query.append(quoteChar)
+        if (inTerm && !inStrictTerm && !isLiteral) query.append(GLOB)
+        if (hasHyphen) query.append(DOUBLE_QUOTE)
 
-        return query.toString();
+        return query.toString()
     }
 
-    @Override
-    public String toString() {
-        return parseQuery();
+    override fun toString(): String {
+        return parseQuery()
     }
-
-
 }

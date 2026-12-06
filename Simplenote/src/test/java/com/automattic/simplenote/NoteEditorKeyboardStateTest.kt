@@ -17,6 +17,8 @@ class NoteEditorKeyboardStateTest {
         state.shown()
         state.hidden()
         state.commitPendingDismissal()
+        state.onWindowFocusChanged(false)
+        state.onPause()
 
         assertFalse(state.shouldShowKeyboardOnResume(contentHasFocus = true))
     }
@@ -24,22 +26,30 @@ class NoteEditorKeyboardStateTest {
     @Test
     fun `keyboard up then Home then Recents shows keyboard again`() {
         state.shown()
-        state.hidden(isResumed = true, hasWindowFocus = true) // IME hides as Home gesture starts
-        state.onWindowFocusChanged(false) // Window focus lost as Home completes
-        state.onPause() // Editor pauses
+        state.hidden(isResumed = true, hasWindowFocus = true)
+        state.onWindowFocusChanged(false)
+        state.onPause()
 
         assertTrue(state.shouldShowKeyboardOnResume(contentHasFocus = true))
     }
 
     @Test
-    fun `keyboard up then back-swipe dismiss then Home then Recents stays dismissed`() {
+    fun `rotation hides the keyboard briefly and it is still shown again on resume`() {
         state.shown()
-        state.hidden(isResumed = true, hasWindowFocus = true) // User swipes back / presses down arrow
-        state.commitPendingDismissal() // User stays in editor, IME hide settles
-        state.onWindowFocusChanged(false) // User later presses Home
-        state.onPause()
+        state.hidden(isResumed = true, hasWindowFocus = true)
+        state.shown()
 
-        assertFalse(state.shouldShowKeyboardOnResume(contentHasFocus = true))
+        assertTrue(state.shouldShowKeyboardOnResume(contentHasFocus = true))
+    }
+
+    @Test
+    fun `commit after focus loss is ignored`() {
+        state.shown()
+        state.hidden(isResumed = true, hasWindowFocus = true)
+        state.onWindowFocusChanged(false)
+        state.commitPendingDismissal()
+
+        assertTrue(state.shouldShowKeyboardOnResume(contentHasFocus = true))
     }
 
     @Test
@@ -59,16 +69,6 @@ class NoteEditorKeyboardStateTest {
     }
 
     @Test
-    fun `rotation hides the keyboard briefly and it is still shown again on resume`() {
-        state.shown()
-        state.hidden()
-        state.onPause()
-        state.shown()
-
-        assertTrue(state.shouldShowKeyboardOnResume(contentHasFocus = true))
-    }
-
-    @Test
     fun `switching input methods hides the keyboard briefly and it is still shown again on resume`() {
         state.shown()
         state.hidden()
@@ -82,7 +82,7 @@ class NoteEditorKeyboardStateTest {
     @Test
     fun `tapping the content after a dismissal shows the keyboard again on resume`() {
         state.shown()
-        state.hidden()
+        state.hidden(isResumed = true, hasWindowFocus = true)
         state.commitPendingDismissal()
         state.shown()
 

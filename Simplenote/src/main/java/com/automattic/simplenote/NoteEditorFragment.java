@@ -1395,7 +1395,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
         registerKeyboardStateFocusListener();
 
         ViewCompat.setWindowInsetsAnimationCallback(mRootView, new WindowInsetsAnimationCompat.Callback(
-                WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_STOP) {
+                WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
             @NonNull
             @Override
             public WindowInsetsCompat onProgress(@NonNull WindowInsetsCompat insets, @NonNull List<WindowInsetsAnimationCompat> runningAnimations) {
@@ -1407,7 +1407,9 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
                 super.onEnd(animation);
                 if ((animation.getTypeMask() & WindowInsetsCompat.Type.ime()) != 0) {
                     mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
-                    mKeyboardState.commitPendingDismissal();
+                    if (isResumed() && mContentEditText != null && mContentEditText.hasWindowFocus()) {
+                        mKeyboardState.commitPendingDismissal();
+                    }
                 }
             }
         });
@@ -1421,7 +1423,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
                         mContentEditText.hasWindowFocus());
                 if (!isKeyboardVisible && isResumed() && mContentEditText.hasWindowFocus()) {
                     mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
-                    mKeyboardCommitHandler.postDelayed(mKeyboardCommitRunnable, 150);
+                    mKeyboardCommitHandler.postDelayed(mKeyboardCommitRunnable, 300);
                 } else {
                     mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
                 }

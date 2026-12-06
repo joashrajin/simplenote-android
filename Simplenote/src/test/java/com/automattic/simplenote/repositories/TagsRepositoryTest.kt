@@ -49,10 +49,22 @@ class TagsRepositoryTest {
         whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
     }
 
+    private fun emptyTagCursor(): Bucket.ObjectCursor<Tag> = mock()
+
+    private fun tagCursorWithIndex(index: Int?): Bucket.ObjectCursor<Tag> {
+        val cursor = mock<Bucket.ObjectCursor<Tag>>()
+        val highestTag = mock<Tag>()
+        whenever(highestTag.index).thenReturn(index)
+        whenever(cursor.moveToNext()).thenReturn(true)
+        whenever(cursor.getObject()).thenReturn(highestTag)
+        return cursor
+    }
+
     @Test
     fun saveTagCreatesAMissingTagWithTheCurrentBucketCountAsIndex() {
         val tag = mock<Tag>()
         whenever(tagsBucket.count()).thenReturn(4)
+        whenever(tagsBucket.searchObjects(any())).thenReturn(emptyTagCursor())
         whenever(tagsBucket.newObject(TagUtils.hashTag("work"))).thenReturn(tag)
 
         assertTrue(repository.saveTag("work"))
@@ -65,7 +77,32 @@ class TagsRepositoryTest {
     }
 
     @Test
+    fun saveTagUsesTheHighestExistingIndexPlusOneWhenItExceedsTheBucketCount() {
+        val tag = mock<Tag>()
+        whenever(tagsBucket.count()).thenReturn(2)
+        whenever(tagsBucket.searchObjects(any())).thenReturn(tagCursorWithIndex(7))
+        whenever(tagsBucket.newObject(TagUtils.hashTag("work"))).thenReturn(tag)
+
+        assertTrue(repository.saveTag("work"))
+
+        verify(tag).setIndex(8)
+    }
+
+    @Test
+    fun saveTagFallsBackToTheBucketCountWhenTheHighestTagHasNoIndex() {
+        val tag = mock<Tag>()
+        whenever(tagsBucket.count()).thenReturn(3)
+        whenever(tagsBucket.searchObjects(any())).thenReturn(tagCursorWithIndex(null))
+        whenever(tagsBucket.newObject(TagUtils.hashTag("work"))).thenReturn(tag)
+
+        assertTrue(repository.saveTag("work"))
+
+        verify(tag).setIndex(3)
+    }
+
+    @Test
     fun saveTagReturnsFalseWithoutCreatingATagWhenTheKeyIsInvalid() {
+        whenever(tagsBucket.searchObjects(any())).thenReturn(emptyTagCursor())
         whenever(tagsBucket.newObject(any())).thenThrow(BucketObjectNameInvalid("invalid"))
 
         assertFalse(repository.saveTag("invalid"))

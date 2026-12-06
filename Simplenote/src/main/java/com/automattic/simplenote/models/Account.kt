@@ -5,7 +5,7 @@ import com.simperium.client.BucketSchema
 import org.json.JSONException
 import org.json.JSONObject
 
-class Account private constructor(key: String, properties: JSONObject) : BucketObject(key, properties) {
+class Account private constructor(key: String?, properties: JSONObject) : BucketObject(key, properties) {
 
     fun hasSentEmail(email: String): Boolean {
         val sentTo = getProperty(FIELD_EMAIL_VERIFICATION_SENT_TO) as? String
@@ -29,7 +29,7 @@ class Account private constructor(key: String, properties: JSONObject) : BucketO
             autoIndex()
         }
 
-        override fun build(key: String, properties: JSONObject): Account {
+        override fun build(key: String?, properties: JSONObject): Account {
             return Account(key, properties)
         }
 

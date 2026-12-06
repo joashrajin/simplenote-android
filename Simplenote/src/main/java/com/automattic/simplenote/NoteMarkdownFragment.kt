@@ -115,7 +115,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         AppLog.add(Type.SCREEN, "Created (NoteMarkdownFragment)")
         mPreferences = requireContext().getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE)
 
-        mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
+        mNoteEditorStreams = NoteEditorStreams(notesRepository, viewLifecycleOwner.lifecycleScope)
 
         // Load note if we were passed an ID.
         val arguments = arguments
@@ -290,6 +290,14 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         copyLinkInternalItem.isEnabled = true
 
         super.onPrepareOptionsMenu(menu)
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        if (::mNoteEditorStreams.isInitialized) {
+            mNoteEditorStreams.stopChangeCollection()
+        }
+        mMarkdown = null
     }
 
     override fun onDestroy() {

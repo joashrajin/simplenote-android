@@ -1,6 +1,9 @@
 package com.automattic.simplenote
 
-import android.app.Application
+import android.os.Bundle
+import android.os.Looper
+import android.webkit.WebView
+import androidx.appcompat.app.AppCompatActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteChange
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -10,6 +13,12 @@ import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.simperium.client.Bucket
+import dagger.hilt.android.internal.managers.ActivityComponentManager
+import dagger.hilt.android.testing.HiltAndroidRule
+import dagger.hilt.android.testing.HiltAndroidTest
+import dagger.hilt.android.testing.HiltTestApplication
+import dagger.hilt.internal.GeneratedComponentManager
+import dagger.hilt.internal.GeneratedComponentManagerHolder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -20,21 +29,33 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [35])
+@Config(application = HiltTestApplication::class, sdk = [35])
 class NoteMarkdownFragmentTest {
+
+    @get:Rule
+    val hiltRule = HiltAndroidRule(this)
 
     @get:Rule
     val coroutinesTestRule = CoroutineTestRule(UnconfinedTestDispatcher())
 
     private val repository = FakeNotesRepository()
+
+    @Before
+    fun setUp() {
+        hiltRule.inject()
+    }
 
     @Test
     fun markdownContentDoesNotInjectRemoteStylesheets() {
@@ -145,6 +166,118 @@ class NoteMarkdownFragmentTest {
         runCurrent()
 
         assertTrue(renderedContent.isEmpty())
+    }
+
+    @Test
+    fun remoteUpdateAfterDestroyViewDoesNotCrashAndRecreatedViewReceivesUpdates() = runTest {
+        val initialNote = Note("note1").apply {
+            content = "Initial content"
+            isMarkdownEnabled = true
+        }
+        repository.notes["note1"] = initialNote
+
+        val activityController = Robolectric.buildActivity(TestNoteMarkdownHostActivity::class.java).setup()
+        val activity = activityController.get()
+        activity.supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentAttached(
+                    fm: androidx.fragment.app.FragmentManager,
+                    f: androidx.fragment.app.Fragment,
+                    context: android.content.Context
+                ) {
+                    if (f is NoteMarkdownFragment) {
+                        f.notesRepository = repository
+                    }
+                }
+            },
+            false
+        )
+
+        val fragment = NoteMarkdownFragment().apply {
+            arguments = Bundle().apply { putString(NoteMarkdownFragment.ARG_ITEM_ID, "note1") }
+        }
+
+        activity.supportFragmentManager.beginTransaction()
+            .add(android.R.id.content, fragment, "markdown_fragment")
+            .commitNow()
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // Initial remote update to render initial content in WebView
+        repository.changes.emit(NoteChange.NetworkChanged(Bucket.ChangeType.MODIFY, "note1"))
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // Capture the old WebView before detaching
+        val oldWebView = fragment.requireView().findViewById<WebView>(R.id.markdown)
+        val oldShadowWebView = shadowOf(oldWebView)
+        assertTrue(
+            "Old WebView should initially contain loaded content",
+            (oldShadowWebView.lastLoadDataWithBaseURL?.data ?: "").contains("Initial content")
+        )
+
+        // Destroy view (simulating view destruction while fragment remains)
+        activity.supportFragmentManager.beginTransaction()
+            .detach(fragment)
+            .commitNow()
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // Remote update while view is destroyed - should not update old WebView or crash
+        val updatedNote = Note("note1").apply {
+            content = "Updated content while detached"
+            isMarkdownEnabled = true
+        }
+        repository.notes["note1"] = updatedNote
+        repository.changes.emit(NoteChange.NetworkChanged(Bucket.ChangeType.MODIFY, "note1"))
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(
+            "Old WebView must not receive updates after view destruction",
+            (oldShadowWebView.lastLoadDataWithBaseURL?.data ?: "").contains("Updated content while detached")
+        )
+
+        // Recreate view
+        activity.supportFragmentManager.beginTransaction()
+            .attach(fragment)
+            .commitNow()
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val newWebView = fragment.requireView().findViewById<WebView>(R.id.markdown)
+        val newShadowWebView = shadowOf(newWebView)
+
+        // Remote update after view recreation - should update new WebView
+        val finalNote = Note("note1").apply {
+            content = "Final content after attach"
+            isMarkdownEnabled = true
+        }
+        repository.notes["note1"] = finalNote
+        repository.changes.emit(NoteChange.NetworkChanged(Bucket.ChangeType.MODIFY, "note1"))
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(
+            "New WebView must receive rendered content after re-attaching",
+            (newShadowWebView.lastLoadDataWithBaseURL?.data ?: "").contains("Final content after attach")
+        )
+    }
+
+    class TestNoteMarkdownHostActivity :
+        AppCompatActivity(),
+        GeneratedComponentManagerHolder {
+
+        private val componentManager by lazy { ActivityComponentManager(this) }
+
+        override fun onCreate(savedInstanceState: Bundle?) {
+            setTheme(R.style.Theme_Simplestyle)
+            super.onCreate(savedInstanceState)
+        }
+
+        override fun componentManager(): GeneratedComponentManager<*> = componentManager
+
+        override fun generatedComponent(): Any = componentManager.generatedComponent()
     }
 
     private class FakeNotesRepository : NotesRepository {

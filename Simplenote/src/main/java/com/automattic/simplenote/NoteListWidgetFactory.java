@@ -2,9 +2,7 @@ package com.automattic.simplenote;
 
 import android.content.Context;
 import android.content.Intent;
-import android.database.sqlite.SQLiteException;
 import android.text.SpannableStringBuilder;
-import android.util.Log;
 import android.view.View;
 import android.widget.RemoteViews;
 import android.widget.RemoteViewsService.RemoteViewsFactory;
@@ -12,10 +10,11 @@ import android.widget.RemoteViewsService.RemoteViewsFactory;
 import androidx.annotation.LayoutRes;
 
 import com.automattic.simplenote.models.Note;
+import com.automattic.simplenote.repositories.NoteQueryResult;
+import com.automattic.simplenote.repositories.NotesRepository;
 import com.automattic.simplenote.utils.ChecklistUtils;
 import com.automattic.simplenote.utils.PrefUtils;
 import com.simperium.client.Bucket;
-import com.simperium.client.Query;
 
 import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_NOTE_TAPPED;
 import static com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK;
@@ -105,27 +104,17 @@ public class NoteListWidgetFactory implements RemoteViewsFactory {
 
     @Override
     public synchronized void onDataSetChanged() {
-        Bucket.ObjectCursor<Note> candidate = null;
-        try {
-            Bucket<Note> notesBucket = ((Simplenote) mContext.getApplicationContext()).getNotesBucket();
-            Query<Note> query = Note.all(notesBucket);
-            query.include(Note.TITLE_INDEX_NAME, Note.CONTENT_PREVIEW_INDEX_NAME);
-            PrefUtils.sortNoteQuery(query, mContext, true);
-            candidate = query.execute();
-            // Simperium executes the SQLite query lazily when the cursor is first counted.
-            candidate.getCount();
-        } catch (SQLiteException exception) {
-            if (candidate != null) {
-                candidate.close();
+        // RemoteViewsService delivers onDataSetChanged on a binder thread, never Main, which is
+        // what lets the blocking bridge stand in for the legacy synchronous query.
+        NotesRepository repository = WidgetStreams.notesRepository(mContext);
+        NoteQueryResult result = WidgetStreams.searchBlocking(repository, WidgetStreams.widgetListRequest(mContext));
+        if (result instanceof NoteQueryResult.Notes) {
+            Bucket.ObjectCursor<Note> candidate = ((NoteQueryResult.Notes) result).getCursor();
+            Bucket.ObjectCursor<Note> previousCursor = mCursor;
+            mCursor = candidate;
+            if (previousCursor != null) {
+                previousCursor.close();
             }
-            Log.e(Simplenote.TAG, "Unable to refresh note-list widget", exception);
-            return;
-        }
-
-        Bucket.ObjectCursor<Note> previousCursor = mCursor;
-        mCursor = candidate;
-        if (previousCursor != null) {
-            previousCursor.close();
         }
     }
 

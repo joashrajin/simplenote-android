@@ -4,17 +4,19 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.DialogInterface
-import android.content.Intent
 import android.os.Looper
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.NoteEditorStreams
+import com.automattic.simplenote.NotesRepositoryEntryPoint
 import com.automattic.simplenote.R
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NotesRepository
+import dagger.hilt.android.EntryPointAccessors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -23,10 +25,9 @@ import org.junit.runner.RunWith
 import org.mockito.MockedStatic
 import org.mockito.Mockito
 import org.mockito.kotlin.any
-import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
-import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyBlocking
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -87,12 +88,13 @@ class NoteUtilsCharacterizationTest {
     @Test
     fun setNotePinStreamsAndTracksPinnedWhenPinning() {
         val note = pinStateNote(pinned = false)
-        val streams = mock<NoteEditorStreams>()
-        mockNoteEditorStreams(streams).use {
+        val repository = mock<NotesRepository>()
+        mockEntryPointAccessors(repository).use {
             Mockito.mockStatic(AnalyticsTracker::class.java).use { analyticsStatic ->
                 NoteUtils.setNotePin(note, true, activity) { }
+                shadowOf(Looper.getMainLooper()).idle()
 
-                verify(streams).setPinned(eq("note-key"), eq(true), any())
+                verifyBlocking(repository) { setPinned(listOf("note-key"), true) }
                 analyticsStatic.verify {
                     AnalyticsTracker.track(
                         AnalyticsTracker.Stat.EDITOR_NOTE_PINNED,
@@ -107,12 +109,13 @@ class NoteUtilsCharacterizationTest {
     @Test
     fun setNotePinStreamsAndTracksUnpinnedWhenUnpinning() {
         val note = pinStateNote(pinned = true)
-        val streams = mock<NoteEditorStreams>()
-        mockNoteEditorStreams(streams).use {
+        val repository = mock<NotesRepository>()
+        mockEntryPointAccessors(repository).use {
             Mockito.mockStatic(AnalyticsTracker::class.java).use { analyticsStatic ->
                 NoteUtils.setNotePin(note, false, activity) { }
+                shadowOf(Looper.getMainLooper()).idle()
 
-                verify(streams).setPinned(eq("note-key"), eq(false), any())
+                verifyBlocking(repository) { setPinned(listOf("note-key"), false) }
                 analyticsStatic.verify {
                     AnalyticsTracker.track(
                         AnalyticsTracker.Stat.EDITOR_NOTE_UNPINNED,
@@ -140,16 +143,15 @@ class NoteUtilsCharacterizationTest {
     @Test
     fun deleteNoteTrashesActiveNoteAndReportsDeletedId() {
         val note = deletedStateNote(deleted = false)
-        val streams = mock<NoteEditorStreams>()
-        val activityMock = mock<Activity>()
-        val resultIntent = argumentCaptor<Intent>()
-        mockNoteEditorStreams(streams).use {
+        val repository = mock<NotesRepository>()
+        mockEntryPointAccessors(repository).use {
             Mockito.mockStatic(AnalyticsTracker::class.java).use { analyticsStatic ->
-                NoteUtils.deleteNote(note, activityMock)
+                NoteUtils.deleteNote(note, activity)
+                shadowOf(Looper.getMainLooper()).idle()
 
-                verify(streams).setTrashed("note-key", true)
-                verify(activityMock).setResult(eq(Activity.RESULT_OK), resultIntent.capture())
-                assertEquals("note-key", resultIntent.firstValue.getStringExtra(Simplenote.DELETED_NOTE_ID))
+                verifyBlocking(repository) { setTrashed(listOf("note-key"), true) }
+                assertEquals(Activity.RESULT_OK, shadowOf(activity).resultCode)
+                assertEquals("note-key", shadowOf(activity).resultIntent?.getStringExtra(Simplenote.DELETED_NOTE_ID))
                 analyticsStatic.verify {
                     AnalyticsTracker.track(
                         AnalyticsTracker.Stat.EDITOR_NOTE_DELETED,
@@ -164,16 +166,15 @@ class NoteUtilsCharacterizationTest {
     @Test
     fun deleteNoteUntrashesDeletedNoteWithoutDeletedIdExtra() {
         val note = deletedStateNote(deleted = true)
-        val streams = mock<NoteEditorStreams>()
-        val activityMock = mock<Activity>()
-        val resultIntent = argumentCaptor<Intent>()
-        mockNoteEditorStreams(streams).use {
+        val repository = mock<NotesRepository>()
+        mockEntryPointAccessors(repository).use {
             Mockito.mockStatic(AnalyticsTracker::class.java).use { analyticsStatic ->
-                NoteUtils.deleteNote(note, activityMock)
+                NoteUtils.deleteNote(note, activity)
+                shadowOf(Looper.getMainLooper()).idle()
 
-                verify(streams).setTrashed("note-key", false)
-                verify(activityMock).setResult(eq(Activity.RESULT_OK), resultIntent.capture())
-                assertNull(resultIntent.firstValue.getStringExtra(Simplenote.DELETED_NOTE_ID))
+                verifyBlocking(repository) { setTrashed(listOf("note-key"), false) }
+                assertEquals(Activity.RESULT_OK, shadowOf(activity).resultCode)
+                assertNull(shadowOf(activity).resultIntent?.getStringExtra(Simplenote.DELETED_NOTE_ID))
             }
         }
     }
@@ -182,8 +183,8 @@ class NoteUtilsCharacterizationTest {
     fun showDialogDeletePermanentlyShowsDeleteDialogAndDeletesOnConfirm() {
         val note = mock<Note>()
         whenever(note.simperiumKey).thenReturn("note-key")
-        val streams = mock<NoteEditorStreams>()
-        mockNoteEditorStreams(streams).use {
+        val repository = mock<NotesRepository>()
+        mockEntryPointAccessors(repository).use {
             NoteUtils.showDialogDeletePermanently(activity, note)
             shadowOf(Looper.getMainLooper()).idle()
 
@@ -200,7 +201,7 @@ class NoteUtilsCharacterizationTest {
             dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
             shadowOf(Looper.getMainLooper()).idle()
 
-            verify(streams).permanentlyDelete(eq("note-key"), any())
+            verifyBlocking(repository) { permanentlyDelete("note-key") }
         }
     }
 
@@ -221,9 +222,13 @@ class NoteUtilsCharacterizationTest {
         }
     }
 
-    private fun mockNoteEditorStreams(streams: NoteEditorStreams): MockedStatic<NoteEditorStreams> {
-        return Mockito.mockStatic(NoteEditorStreams::class.java) { invocation ->
-            if (invocation.method.name == "from") streams else null
+    private fun mockEntryPointAccessors(repository: NotesRepository): MockedStatic<EntryPointAccessors> {
+        val entryPoint = mock<NotesRepositoryEntryPoint>()
+        whenever(entryPoint.notesRepository()).thenReturn(repository)
+        return Mockito.mockStatic(EntryPointAccessors::class.java).also { entryPointAccessors ->
+            entryPointAccessors.`when`<NotesRepositoryEntryPoint> {
+                EntryPointAccessors.fromApplication(any(), eq(NotesRepositoryEntryPoint::class.java))
+            }.thenReturn(entryPoint)
         }
     }
 

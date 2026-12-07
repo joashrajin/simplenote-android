@@ -1,24 +1,20 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import android.util.Log;
+import android.util.Log
+import com.automattic.simplenote.models.Tag
+import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.BucketObjectNameInvalid
+import com.simperium.client.Query
+import java.io.UnsupportedEncodingException
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import java.text.Normalizer
+import java.util.Locale
 
-import com.automattic.simplenote.models.Tag;
-import com.simperium.client.Bucket;
-import com.simperium.client.BucketObjectMissingException;
-import com.simperium.client.BucketObjectNameInvalid;
-import com.simperium.client.Query;
-
-import java.io.UnsupportedEncodingException;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-import java.text.Normalizer;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-
-public class TagUtils {
-    private static int MAXIMUM_LENGTH_ENCODED_HASH = 256;
-    private static final String TAG_INDEX_PROPERTY = "index";
+object TagUtils {
+    private const val MAXIMUM_LENGTH_ENCODED_HASH = 256
+    private const val TAG_INDEX_PROPERTY = "index"
 
     /**
      * Create a tag with the @param key and @param name in the @param bucket.
@@ -27,15 +23,17 @@ public class TagUtils {
      * @param name      {@link String} to use as tag name.
      * @param index     {@link int} to use as tag index.
      */
-    public static void createTag(Bucket<Tag> bucket, String name, int index) throws BucketObjectNameInvalid {
+    @JvmStatic
+    @Throws(BucketObjectNameInvalid::class)
+    fun createTag(bucket: Bucket<Tag>, name: String, index: Int) {
         try {
-            Tag tag = bucket.newObject(hashTag(name));
-            tag.setName(name);
-            tag.setIndex(index);
-            tag.save();
-        } catch (BucketObjectNameInvalid e) {
-            Log.e("createTag", "Could not create tag " + "\"" + name + "\"", e);
-            throw new BucketObjectNameInvalid(name);
+            val tag = bucket.newObject(hashTag(name))
+            tag.setName(name)
+            tag.setIndex(index)
+            tag.save()
+        } catch (e: BucketObjectNameInvalid) {
+            Log.e("createTag", "Could not create tag \"$name\"", e)
+            throw BucketObjectNameInvalid(name)
         }
     }
 
@@ -45,25 +43,27 @@ public class TagUtils {
      * @param bucket    {@link Bucket<Tag>} in which to create the tag.
      * @param name      {@link String} to use creating the tag.
      */
-    public static void createTagIfMissing(Bucket<Tag> bucket, String name) throws BucketObjectNameInvalid {
+    @JvmStatic
+    @Throws(BucketObjectNameInvalid::class)
+    fun createTagIfMissing(bucket: Bucket<Tag>, name: String) {
         if (isTagMissing(bucket, name)) {
-            createTag(bucket, name, getNextTagIndex(bucket));
+            createTag(bucket, name, getNextTagIndex(bucket))
         }
     }
 
-    private static int getNextTagIndex(Bucket<Tag> bucket) {
-        int tagCount = bucket.count();
-        Query<Tag> highestIndexQuery = bucket.query()
+    private fun getNextTagIndex(bucket: Bucket<Tag>): Int {
+        val tagCount = bucket.count()
+        val highestIndexQuery = bucket.query()
             .order(TAG_INDEX_PROPERTY, Query.SortType.DESCENDING)
-            .limit(1);
+            .limit(1)
 
-        try (Bucket.ObjectCursor<Tag> cursor = highestIndexQuery.execute()) {
+        return highestIndexQuery.execute().use { cursor ->
             if (!cursor.moveToNext()) {
-                return tagCount;
+                tagCount
+            } else {
+                val highestIndex = cursor.getObject().index
+                if (highestIndex == null) tagCount else maxOf(tagCount, highestIndex + 1)
             }
-
-            Integer highestIndex = cursor.getObject().getIndex();
-            return highestIndex == null ? tagCount : Math.max(tagCount, highestIndex + 1);
         }
     }
 
@@ -75,19 +75,10 @@ public class TagUtils {
      * @return          {@link List<String>} Sublist of tags that matched tagSearch's canonical
      *                  representation.
      */
-    public static List<String> findTagsMatch(List<String> tags, String tagSearch) {
-        List<String> tagsMatched = new ArrayList<>();
-
-        // Get the canonical hash of tag that is searched
-        String tagSearchHash = hashTag(tagSearch);
-        for (String tag : tags) {
-            String tagHash = hashTag(tag);
-            if (tagHash.equals(tagSearchHash)) {
-                tagsMatched.add(tag);
-            }
-        }
-
-        return tagsMatched;
+    @JvmStatic
+    fun findTagsMatch(tags: List<String>, tagSearch: String): List<String> {
+        val tagSearchHash = hashTag(tagSearch)
+        return tags.filter { hashTag(it) == tagSearchHash }
     }
 
     /**
@@ -98,16 +89,17 @@ public class TagUtils {
      *
      * @return          {@link String} canonical of tag if exists; lexical variation otherwise.
      */
-    public static String getCanonicalFromLexical(Bucket<Tag> bucket, String lexical) {
-        String hashed = hashTag(lexical);
+    @JvmStatic
+    fun getCanonicalFromLexical(bucket: Bucket<Tag>, lexical: String): String {
+        val hashed = hashTag(lexical)
 
-        try {
-            Tag tag = bucket.getObject(hashed);
-            Log.d("getCanonicalFromLexical", "Tag " + "\"" + hashed + "\"" + " does exist");
-            return tag.getName();
-        } catch (BucketObjectMissingException e) {
-            Log.d("getCanonicalFromLexical", "Tag " + "\"" + hashed + "\"" + " does not exist");
-            return lexical;
+        return try {
+            val tag = bucket.getObject(hashed)
+            Log.d("getCanonicalFromLexical", "Tag \"$hashed\" does exist")
+            tag.name
+        } catch (e: BucketObjectMissingException) {
+            Log.d("getCanonicalFromLexical", "Tag \"$hashed\" does not exist")
+            lexical
         }
     }
 
@@ -119,16 +111,17 @@ public class TagUtils {
      *
      * @return          {@link Boolean} TRUE if canonical tag exists; FALSE otherwise.
      */
-    public static boolean hasCanonicalOfLexical(Bucket<Tag> bucket, String lexical) {
-        String hashed = hashTag(lexical);
+    @JvmStatic
+    fun hasCanonicalOfLexical(bucket: Bucket<Tag>, lexical: String): Boolean {
+        val hashed = hashTag(lexical)
 
-        try {
-            bucket.getObject(hashed);
-            Log.d("hasCanonicalOfLexical", "Tag " + "\"" + hashed + "\"" + " does exist");
-            return true;
-        } catch (BucketObjectMissingException e) {
-            Log.d("hasCanonicalOfLexical", "Tag " + "\"" + hashed + "\"" + " does not exist");
-            return false;
+        return try {
+            bucket.getObject(hashed)
+            Log.d("hasCanonicalOfLexical", "Tag \"$hashed\" does exist")
+            true
+        } catch (e: BucketObjectMissingException) {
+            Log.d("hasCanonicalOfLexical", "Tag \"$hashed\" does not exist")
+            false
         }
     }
 
@@ -139,15 +132,16 @@ public class TagUtils {
      *
      * @return          {@link String} hashed to use as tag key.
      */
-    public static String hashTag(String name) {
-        try {
-            String normalized = Normalizer.normalize(name, Normalizer.Form.NFC);
-            String lowercased = normalized.toLowerCase(Locale.US);
-            String encoded = URLEncoder.encode(lowercased, StandardCharsets.UTF_8.name());
-            return replaceEncoded(encoded);
-        } catch (UnsupportedEncodingException e) {
+    @JvmStatic
+    fun hashTag(name: String): String {
+        return try {
+            val normalized = Normalizer.normalize(name, Normalizer.Form.NFC)
+            val lowercased = normalized.lowercase(Locale.US)
+            val encoded = URLEncoder.encode(lowercased, StandardCharsets.UTF_8.name())
+            replaceEncoded(encoded)
+        } catch (e: UnsupportedEncodingException) {
             // TODO: Handle encoding exception with a custom UTF-8 encoder.
-            return name;
+            name
         }
     }
 
@@ -158,15 +152,16 @@ public class TagUtils {
      *
      * @return          {@link boolean} true if hashed value is valid; false otherwise.
      */
-    public static boolean hashTagValid(String name) {
-        try {
-            String normalized = Normalizer.normalize(name, Normalizer.Form.NFC);
-            String lowercased = normalized.toLowerCase(Locale.US);
-            String encoded = replaceEncoded(URLEncoder.encode(lowercased, StandardCharsets.UTF_8.name()));
-            return encoded.length() <= MAXIMUM_LENGTH_ENCODED_HASH;
-        } catch (UnsupportedEncodingException e) {
+    @JvmStatic
+    fun hashTagValid(name: String): Boolean {
+        return try {
+            val normalized = Normalizer.normalize(name, Normalizer.Form.NFC)
+            val lowercased = normalized.lowercase(Locale.US)
+            val encoded = replaceEncoded(URLEncoder.encode(lowercased, StandardCharsets.UTF_8.name()))
+            encoded.length <= MAXIMUM_LENGTH_ENCODED_HASH
+        } catch (e: UnsupportedEncodingException) {
             // TODO: Handle encoding exception with a custom UTF-8 encoder.
-            return false;
+            false
         }
     }
 
@@ -178,14 +173,15 @@ public class TagUtils {
      *
      * @return          {@link Boolean} true if tag is missing; false otherwise.
      */
-    public static boolean isTagMissing(Bucket<Tag> bucket, String name) {
-        try {
-            bucket.getObject(hashTag(name));
-            Log.d("isTagMissing", "Tag " + "\"" + name + "\"" + " already exists");
-            return false;
-        } catch (BucketObjectMissingException e) {
-            Log.d("isTagMissing", "Tag " + "\"" + name + "\"" + " does not exist");
-            return true;
+    @JvmStatic
+    fun isTagMissing(bucket: Bucket<Tag>, name: String): Boolean {
+        return try {
+            bucket.getObject(hashTag(name))
+            Log.d("isTagMissing", "Tag \"$name\" already exists")
+            false
+        } catch (e: BucketObjectMissingException) {
+            Log.d("isTagMissing", "Tag \"$name\" does not exist")
+            true
         }
     }
 
@@ -200,12 +196,12 @@ public class TagUtils {
      *
      * @return          {@link String} replaced characters with encoded values.
      */
-    private static String replaceEncoded(String encoded) {
+    private fun replaceEncoded(encoded: String): String {
         return encoded
             .replace("+", "%20")
             .replace("*", "%2A")
             .replace("-", "%2D")
             .replace(".", "%2E")
-            .replace("_", "%5F");
+            .replace("_", "%5F")
     }
 }

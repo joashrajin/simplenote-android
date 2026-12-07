@@ -4,25 +4,23 @@ import android.app.Activity;
 import android.content.DialogInterface;
 import android.content.Intent;
 
-import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.view.ContextThemeWrapper;
+import androidx.core.util.Consumer;
 
 import com.automattic.simplenote.NoteEditorActivity;
+import com.automattic.simplenote.NoteEditorStreams;
 import com.automattic.simplenote.NotesActivity;
 import com.automattic.simplenote.R;
 import com.automattic.simplenote.Simplenote;
 import com.automattic.simplenote.analytics.AnalyticsTracker;
 import com.automattic.simplenote.models.Note;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.text.NumberFormat;
-import java.util.Calendar;
 
 public class NoteUtils {
-    public static void setNotePin(Note note, boolean isPinned) {
+    public static void setNotePin(Note note, boolean isPinned, Activity activity, Consumer<Note> onComplete) {
         if (note != null && isPinned != note.isPinned()) {
-            note.setPinned(isPinned);
-            note.setModificationDate(Calendar.getInstance());
-            note.save();
+            NoteEditorStreams.from(activity).setPinned(note.getSimperiumKey(), isPinned, onComplete);
 
             AnalyticsTracker.track(
                 isPinned ? AnalyticsTracker.Stat.EDITOR_NOTE_PINNED :
@@ -35,11 +33,10 @@ public class NoteUtils {
 
     public static void deleteNote(Note note, Activity activity) {
         if (note != null) {
-            note.setDeleted(!note.isDeleted());
-            note.setModificationDate(Calendar.getInstance());
-            note.save();
+            boolean isDeleted = !note.isDeleted();
+            NoteEditorStreams.from(activity).setTrashed(note.getSimperiumKey(), isDeleted);
             Intent resultIntent = new Intent();
-            if (note.isDeleted()) {
+            if (isDeleted) {
                 resultIntent.putExtra(Simplenote.DELETED_NOTE_ID, note.getSimperiumKey());
             }
             activity.setResult(Activity.RESULT_OK, resultIntent);
@@ -57,21 +54,18 @@ public class NoteUtils {
     }
 
     public static String getWordCount(String content) {
-        int words = (content.trim().length() == 0) ? 0 : content.trim().split("([\\W]+)").length;
+        String trimmedContent = content.trim();
+        int words = 0;
+        for (String word : trimmedContent.split("([\\W]+)")) {
+            if (!word.isEmpty()) {
+                words++;
+            }
+        }
         return NumberFormat.getInstance().format(words);
     }
 
-    public static String getContentWithoutTitle(String content, String title) {
-        int titleIndex = content.indexOf(title);
-        String contentWithoutTitle = titleIndex >= 0
-            ? content.substring(0, titleIndex) + content.substring(titleIndex + title.length())
-            : content;
-        int indexOfNewline = contentWithoutTitle.indexOf("\n") + 1;
-        return contentWithoutTitle.substring(indexOfNewline < contentWithoutTitle.length() ? indexOfNewline : 0);
-    }
-
     public static void showDialogDeletePermanently(final Activity activity, final Note note) {
-        new AlertDialog.Builder(new ContextThemeWrapper(activity, R.style.Dialog))
+        new MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.delete_dialog_title)
             .setMessage(R.string.delete_dialog_message)
             .setNegativeButton(R.string.cancel, null)
@@ -80,20 +74,20 @@ public class NoteUtils {
                 new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface dialog, int whichButton) {
                         if (note != null) {
-                            note.delete();
-
-                            // Show empty placeholder for large devices in landscape.
-                            if (activity instanceof NotesActivity) {
-                                NotesActivity notesActivity = (NotesActivity) activity;
-                                if (notesActivity.getNoteListFragment() != null) {
-                                    notesActivity.getNoteListFragment().updateSelectionAfterTrashAction();
-                                } else {
-                                    notesActivity.showDetailPlaceholder();
+                            NoteEditorStreams.from(activity).permanentlyDelete(note.getSimperiumKey(), () -> {
+                                // Show empty placeholder for large devices in landscape.
+                                if (activity instanceof NotesActivity) {
+                                    NotesActivity notesActivity = (NotesActivity) activity;
+                                    if (notesActivity.getNoteListFragment() != null) {
+                                        notesActivity.getNoteListFragment().updateSelectionAfterTrashAction();
+                                    } else {
+                                        notesActivity.showDetailPlaceholder();
+                                    }
+                                // Close editor for small devices and large devices in portrait.
+                                } else if (activity instanceof NoteEditorActivity) {
+                                    ((NoteEditorActivity) activity).finish();
                                 }
-                            // Close editor for small devices and large devices in portrait.
-                            } else if (activity instanceof NoteEditorActivity) {
-                                ((NoteEditorActivity) activity).finish();
-                            }
+                            });
                         } else {
                             DialogUtils.showDialogWithEmail(
                                 activity,

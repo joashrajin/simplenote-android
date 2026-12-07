@@ -1,5 +1,6 @@
 package com.automattic.simplenote;
 
+import android.app.Activity;
 import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -24,7 +25,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatDialogFragment;
-import androidx.appcompat.view.ContextThemeWrapper;
 import androidx.appcompat.widget.AppCompatCheckedTextView;
 import androidx.preference.PreferenceManager;
 
@@ -34,6 +34,7 @@ import com.automattic.simplenote.utils.DrawableUtils;
 import com.automattic.simplenote.utils.PrefUtils;
 import com.automattic.simplenote.utils.StrUtils;
 import com.automattic.simplenote.utils.WordPressUtils;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import net.openid.appauth.AuthorizationException;
 import net.openid.appauth.AuthorizationRequest;
@@ -126,7 +127,7 @@ public class WordPressDialogFragment extends AppCompatDialogFragment {
         });
 
         if (getActivity() != null) {
-            return new AlertDialog.Builder(new ContextThemeWrapper(requireContext(), R.style.Dialog))
+            return new MaterialAlertDialogBuilder(requireContext())
                     .setView(view)
                     .setTitle(R.string.post_to_wordpress)
                     .setPositiveButton(R.string.send_post, null)
@@ -208,7 +209,7 @@ public class WordPressDialogFragment extends AppCompatDialogFragment {
                 Spanned rowText = Html.fromHtml(String.format(
                         Locale.ENGLISH,
                         "%s<br/><small><span style=\"color:#" +
-                        Integer.toHexString(DrawableUtils.getColor(requireContext(), R.attr.notePreviewColor) & 0xffffff) +
+                        Integer.toHexString(DrawableUtils.getColor(requireContext(), R.attr.colorOnSurfaceVariant) & 0xffffff) +
                         "\">%s</span></small>",
                         site.getString(API_FIELD_NAME),
                         site.getString(API_FIELD_URL)
@@ -369,15 +370,24 @@ public class WordPressDialogFragment extends AppCompatDialogFragment {
 
             String postStatus = mDraftCheckbox.isChecked() ? "draft" : "publish";
 
+            // Split the note into a title (first line) and a body (everything after it)
             String title = "";
             String content = mNote.getContent();
-            if (!mNote.getTitle().equals(mNote.getContent())) {
-                title = mNote.getTitle();
-                content = content.substring(title.length());
+
+            String trimmedContent = content.trim();
+            int firstNewLinePosition = Note.findTitleLineEnd(trimmedContent);
+
+            // Single-line notes have no body-after-title (helper returns ""), but a
+            // WordPress post still needs its full text as body - unlike widgets,
+            // which correctly render an empty body. So the helper is only assigned
+            // inside the branch; the fallback below stays full content + empty title.
+            if (firstNewLinePosition > -1) {
+                title = trimmedContent.substring(0, firstNewLinePosition).trim();
+                content = mNote.getContentAfterTitleLine();
 
                 // Get rid of the #'s in front of markdown note titles
                 if (mNote.isMarkdownEnabled()) {
-                    title = title.replaceFirst("^(#{1,6}[\\s]?)", "");
+                    title = Note.stripMarkdownHeading(title);
                 }
             }
 
@@ -401,20 +411,48 @@ public class WordPressDialogFragment extends AppCompatDialogFragment {
 
                 @Override
                 public void onResponse(@NonNull Call call, @NonNull final Response response) {
-                    if (getActivity() == null) {
+                    final int responseCode;
+                    final boolean hasBody;
+                    final String responseString;
+                    final IOException readError;
+                    try (Response ignored = response) {
+                        if (getActivity() == null) {
+                            return;
+                        }
+                        responseCode = response.code();
+                        hasBody = response.body() != null;
+                        String bodyText = null;
+                        IOException ioError = null;
+                        if (hasBody && responseCode == 200) {
+                            try {
+                                bodyText = response.body().string();
+                            } catch (IOException e) {
+                                ioError = e;
+                            }
+                        }
+                        responseString = bodyText;
+                        readError = ioError;
+                    }
+
+                    Activity activity = getActivity();
+                    if (activity == null) {
                         return;
                     }
 
-                    getActivity().runOnUiThread(new Runnable() {
+                    activity.runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            try {
-                                if (response.body() == null) {
-                                    return;
-                                }
+                            if (!hasBody) {
+                                return;
+                            }
+                            if (readError != null) {
+                                Toast.makeText(getContext(), R.string.network_error_message, Toast.LENGTH_SHORT).show();
+                                setDialogStatus(DialogStatus.FIELDS);
+                                return;
+                            }
 
-                                if (response.code() == 200) {
-                                    String responseString = response.body().string();
+                            try {
+                                if (responseCode == 200) {
                                     JSONObject postResult = new JSONObject(responseString);
 
                                     mPostUrl = postResult.getString(API_FIELD_URL);
@@ -426,14 +464,22 @@ public class WordPressDialogFragment extends AppCompatDialogFragment {
                                             AnalyticsTracker.CATEGORY_NOTE,
                                             "wordpress_note_share_success"
                                     );
-                                } else if (response.code() == 403) {
-                                    Toast.makeText(getContext(), R.string.reconnect_to_wordpress, Toast.LENGTH_SHORT).show();
+                                } else if (responseCode == 403) {
+                                    Toast.makeText(
+                                            getContext(),
+                                            R.string.reconnect_to_wordpress,
+                                            Toast.LENGTH_SHORT
+                                    ).show();
                                     setDialogStatus(DialogStatus.CONNECT);
                                 } else {
-                                    Toast.makeText(getContext(), R.string.network_error_message, Toast.LENGTH_SHORT).show();
+                                    Toast.makeText(
+                                            getContext(),
+                                            R.string.network_error_message,
+                                            Toast.LENGTH_SHORT
+                                    ).show();
                                     setDialogStatus(DialogStatus.FIELDS);
                                 }
-                            } catch (IOException | JSONException e) {
+                            } catch (JSONException e) {
                                 Toast.makeText(getContext(), R.string.network_error_message, Toast.LENGTH_SHORT).show();
                                 setDialogStatus(DialogStatus.FIELDS);
                             }
@@ -465,73 +511,76 @@ public class WordPressDialogFragment extends AppCompatDialogFragment {
 
             @Override
             public void onResponse(@NonNull Call call, @NonNull final Response response) throws IOException {
-                if (getActivity() == null) {
-                    return;
-                }
-
-                if (response.code() == 200 && response.body() != null) {
-                    String resultString = response.body().string();
-                    try {
-                        JSONArray sitesArray = new JSONObject(resultString).getJSONArray(API_FIELD_SITES);
-                        final JSONArray newSitesArray = new JSONArray();
-                        for (int i = 0; i < sitesArray.length(); i++) {
-                            JSONObject site = sitesArray.getJSONObject(i);
-                            JSONObject parsedSite = new JSONObject();
-                            parsedSite.put(API_FIELD_NAME, site.getString(API_FIELD_NAME));
-
-                            URI uri;
-                            try {
-                                uri = new URI(site.getString(API_FIELD_URL));
-                            } catch (URISyntaxException e) {
-                                // Reset to connect state if we reach an error
-                                setDialogStatus(DialogStatus.CONNECT);
-                                return;
-                            }
-
-                            parsedSite.put(API_FIELD_URL, uri.getHost());
-                            newSitesArray.put(i, parsedSite);
-                        }
-
-                        getActivity().runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (newSitesArray.length() > 0) {
-                                    mSitesArray = newSitesArray;
-                                    saveSitesToPreferences();
-                                }
-                                SitesAdapter sitesAdapter = new SitesAdapter(getActivity());
-                                mListView.setAdapter(sitesAdapter);
-                            }
-                        });
-
-                    } catch (JSONException e) {
-                        getActivity().runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                // Reset to connect state if we reached an error
-                                if (mSitesArray.length() == 0) {
-                                    setDialogStatus(DialogStatus.CONNECT);
-                                }
-                            }
-                        });
-
-                    }
-                } else if (response.code() == 400 || mSitesArray.length() == 0) {
-                    if (!isAdded()) {
+                try (Response ignored = response) {
+                    if (getActivity() == null) {
                         return;
                     }
 
-                    getActivity().runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            // Remove WordPress sites
-                            SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(getActivity()).edit();
-                            editor.remove(PrefUtils.PREF_WORDPRESS_SITES);
-                            editor.apply();
-                            // Reset to connect state if we reached an error
-                            setDialogStatus(DialogStatus.CONNECT);
+                    if (response.code() == 200 && response.body() != null) {
+                        String resultString = response.body().string();
+                        try {
+                            JSONArray sitesArray = new JSONObject(resultString).getJSONArray(API_FIELD_SITES);
+                            final JSONArray newSitesArray = new JSONArray();
+                            for (int i = 0; i < sitesArray.length(); i++) {
+                                JSONObject site = sitesArray.getJSONObject(i);
+                                JSONObject parsedSite = new JSONObject();
+                                parsedSite.put(API_FIELD_NAME, site.getString(API_FIELD_NAME));
+
+                                URI uri;
+                                try {
+                                    uri = new URI(site.getString(API_FIELD_URL));
+                                } catch (URISyntaxException e) {
+                                    // Reset to connect state if we reach an error
+                                    setDialogStatus(DialogStatus.CONNECT);
+                                    return;
+                                }
+
+                                parsedSite.put(API_FIELD_URL, uri.getHost());
+                                newSitesArray.put(i, parsedSite);
+                            }
+
+                            getActivity().runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (newSitesArray.length() > 0) {
+                                        mSitesArray = newSitesArray;
+                                        saveSitesToPreferences();
+                                    }
+                                    SitesAdapter sitesAdapter = new SitesAdapter(getActivity());
+                                    mListView.setAdapter(sitesAdapter);
+                                }
+                            });
+
+                        } catch (JSONException e) {
+                            getActivity().runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    // Reset to connect state if we reached an error
+                                    if (mSitesArray.length() == 0) {
+                                        setDialogStatus(DialogStatus.CONNECT);
+                                    }
+                                }
+                            });
+
                         }
-                    });
+                    } else if (response.code() == 400 || mSitesArray.length() == 0) {
+                        if (!isAdded()) {
+                            return;
+                        }
+
+                        getActivity().runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                // Remove WordPress sites
+                                SharedPreferences.Editor editor = PreferenceManager
+                                        .getDefaultSharedPreferences(getActivity()).edit();
+                                editor.remove(PrefUtils.PREF_WORDPRESS_SITES);
+                                editor.apply();
+                                // Reset to connect state if we reached an error
+                                setDialogStatus(DialogStatus.CONNECT);
+                            }
+                        });
+                    }
                 }
             }
         });

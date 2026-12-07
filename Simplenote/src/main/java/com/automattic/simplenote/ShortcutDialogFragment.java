@@ -6,23 +6,30 @@ import android.view.View;
 
 import androidx.annotation.LayoutRes;
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatDialogFragment;
-import androidx.appcompat.view.ContextThemeWrapper;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.fragment.app.FragmentTransaction;
 
 import com.automattic.simplenote.utils.DisplayUtils;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 public class ShortcutDialogFragment extends AppCompatDialogFragment {
     public final static String DIALOG_TAG = "shortcut_tag";
     public final static String DIALOG_VISIBLE = "shortcut_visible";
 
-    private boolean mIsPreview;
+    private static final String ARG_IS_PREVIEW = "ARG_IS_PREVIEW";
 
-    private ShortcutDialogFragment(boolean isPreview) {
-        mIsPreview = isPreview;
+    public ShortcutDialogFragment() {
+    }
+
+    @NonNull
+    public static ShortcutDialogFragment newInstance(boolean isPreview) {
+        ShortcutDialogFragment fragment = new ShortcutDialogFragment();
+        Bundle arguments = new Bundle();
+        arguments.putBoolean(ARG_IS_PREVIEW, isPreview);
+        fragment.setArguments(arguments);
+        return fragment;
     }
 
     @NonNull
@@ -30,7 +37,7 @@ public class ShortcutDialogFragment extends AppCompatDialogFragment {
     public Dialog onCreateDialog(Bundle savedInstanceState) {
         if (getContext() != null && getActivity() != null) {
             View view = View.inflate(requireContext(), getLayout(), null);
-            return new AlertDialog.Builder(new ContextThemeWrapper(requireContext(), R.style.Dialog))
+            return new MaterialAlertDialogBuilder(requireContext())
                 .setView(view)
                 .setPositiveButton(android.R.string.ok, null)
                 .create();
@@ -40,9 +47,10 @@ public class ShortcutDialogFragment extends AppCompatDialogFragment {
     }
 
     private @LayoutRes int getLayout() {
+        boolean isPreview = requireArguments().getBoolean(ARG_IS_PREVIEW);
         return DisplayUtils.isLargeScreenLandscape(requireContext()) ? R.layout.dialog_shortcuts_all :
                 !(getActivity() instanceof NoteEditorActivity) ? R.layout.dialog_shortcuts_list :
-                        mIsPreview ? R.layout.dialog_shortcuts_editor_preview :
+                        isPreview ? R.layout.dialog_shortcuts_editor_preview :
                                 R.layout.dialog_shortcuts_editor_edit;
     }
 
@@ -54,7 +62,7 @@ public class ShortcutDialogFragment extends AppCompatDialogFragment {
             transaction.remove(fragment);
         }
 
-        ShortcutDialogFragment dialog = new ShortcutDialogFragment(isPreview);
+        ShortcutDialogFragment dialog = newInstance(isPreview);
         dialog.show(transaction, DIALOG_TAG);
     }
 }

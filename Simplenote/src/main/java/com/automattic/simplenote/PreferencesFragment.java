@@ -18,23 +18,23 @@ import static com.automattic.simplenote.utils.PrefUtils.DATE_MODIFIED_DESCENDING
 import android.app.Activity;
 import android.app.Fragment;
 import android.content.ComponentName;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
-import android.os.AsyncTask;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.widget.Switch;
 import android.widget.Toast;
 
+import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.view.ContextThemeWrapper;
 import androidx.core.app.ShareCompat;
-import androidx.core.content.ContextCompat;
 import androidx.fragment.app.FragmentActivity;
+import androidx.lifecycle.LifecycleOwnerKt;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
@@ -44,6 +44,8 @@ import com.automattic.simplenote.analytics.AnalyticsTracker;
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity;
 import com.automattic.simplenote.models.Note;
 import com.automattic.simplenote.models.Preferences;
+import com.automattic.simplenote.repositories.NotesRepository;
+import com.automattic.simplenote.repositories.TagsRepository;
 import com.automattic.simplenote.utils.AccountNetworkUtils;
 import com.automattic.simplenote.utils.AppLog;
 import com.automattic.simplenote.utils.AppLog.Type;
@@ -55,6 +57,8 @@ import com.automattic.simplenote.utils.HtmlCompat;
 import com.automattic.simplenote.utils.NetworkUtils;
 import com.automattic.simplenote.utils.PrefUtils;
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment;
+import com.automattic.simplenote.utils.locale.AppLanguage;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.simperium.Simperium;
 import com.simperium.client.Bucket;
 import com.simperium.client.BucketObjectMissingException;
@@ -64,25 +68,35 @@ import com.simperium.client.User;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 
+import javax.inject.Inject;
+
+import dagger.hilt.android.AndroidEntryPoint;
+import kotlinx.coroutines.Job;
+
 /**
  * A simple {@link Fragment} subclass.
  */
+@AndroidEntryPoint
 public class PreferencesFragment extends PreferenceFragmentCompat implements User.StatusChangeListener, Simperium.OnUserCreatedListener {
-    public static final String WEB_APP_URL = "https://app.simplenote.com";
-
     private static final int REQUEST_EXPORT_DATA = 9001;
     private static final int REQUEST_EXPORT_UNSYNCED = 9002;
     private static final int REQUEST_IMPORT_DATA = 9003;
 
-    private Bucket<Preferences> mPreferencesBucket;
+    @Inject protected Bucket<Preferences> mPreferencesBucket;
+    @Inject protected Simperium mSimperium;
     private SwitchPreferenceCompat mAnalyticsSwitch;
     private SimplenoteProgressDialogFragment mProgressDialogFragment;
+    private Job mUnsyncedNotesCheck;
+
+    @Inject NotesRepository notesRepository;
+    @Inject TagsRepository tagsRepository;
 
     public PreferencesFragment() {
         // Required empty public constructor
@@ -98,14 +112,11 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
         super.onActivityCreated(savedInstanceState);
 
         Preference authenticatePreference = findPreference("pref_key_authenticate");
-        Simplenote currentApp = (Simplenote) getActivity().getApplication();
-        Simperium simperium = currentApp.getSimperium();
-        simperium.setUserStatusChangeListener(this);
-        simperium.setOnUserCreatedListener(this);
-        mPreferencesBucket = currentApp.getPreferencesBucket();
+        mSimperium.setUserStatusChangeListener(this);
+        mSimperium.setOnUserCreatedListener(this);
 
-        authenticatePreference.setSummary(currentApp.getSimperium().getUser().getEmail());
-        if (simperium.needsAuthorization()) {
+        authenticatePreference.setSummary(mSimperium.getUser().getEmail());
+        if (mSimperium.needsAuthorization()) {
             authenticatePreference.setTitle(R.string.log_in);
         } else {
             authenticatePreference.setTitle(R.string.log_out);
@@ -118,12 +129,16 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
                     return false;
                 }
 
-                Simplenote currentApp = (Simplenote) getActivity().getApplication();
-                if (currentApp.getSimperium().needsAuthorization()) {
+                if (mSimperium.needsAuthorization()) {
                     Intent loginIntent = new Intent(getActivity(), SimplenoteAuthenticationActivity.class);
                     startActivityForResult(loginIntent, Simperium.SIGNUP_SIGNIN_REQUEST);
                 } else {
-                    new LogOutTask(PreferencesFragment.this).execute();
+                    mUnsyncedNotesCheck = PreferencesStreams.hasUnsyncedNotes(
+                            LifecycleOwnerKt.getLifecycleScope(getViewLifecycleOwner()),
+                            notesRepository,
+                            mUnsyncedNotesCheck,
+                            PreferencesFragment.this::onUnsyncedNotesChecked
+                    );
                 }
                 return true;
             }
@@ -224,11 +239,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
         });
 
         final Preference stylePreference = findPreference("pref_key_style");
-        stylePreference.setSummary(
-            PrefUtils.isPremium(requireContext()) ?
-                PrefUtils.getStyleNameFromIndexSelected(requireContext()) :
-                PrefUtils.getStyleNameDefault(requireContext())
-        );
+        stylePreference.setSummary(PrefUtils.getStyleNameFromIndexSelected(requireContext()));
         stylePreference.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
             @Override
             public boolean onPreferenceClick(Preference preference) {
@@ -236,6 +247,8 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
                 return true;
             }
         });
+
+        AppLanguage.bind(findPreference("pref_key_app_language"), requireActivity());
 
         final SwitchPreferenceCompat sustainerIconPreference = findPreference("pref_key_sustainer_icon");
         try {
@@ -250,23 +263,6 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
             }
         } catch (BucketObjectMissingException e) {
             sustainerIconPreference.setVisible(false);
-        }
-
-        final Preference membershipPreference = findPreference("pref_key_membership");
-        membershipPreference.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-            @Override
-            public boolean onPreferenceClick(Preference preference) {
-                ((PreferencesActivity) requireActivity()).openBrowserForMembership(getView());
-                return true;
-            }
-        });
-
-        if (PrefUtils.isPremium(requireContext())) {
-            membershipPreference.setLayoutResource(R.layout.preference_default);
-            membershipPreference.setSummary(R.string.membership_premium);
-        } else {
-            membershipPreference.setLayoutResource(R.layout.preference_button);
-            membershipPreference.setSummary(R.string.membership_free);
         }
 
         final ListPreference sortPreference = findPreference(PrefUtils.PREF_SORT_ORDER);
@@ -411,10 +407,9 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
 
         final DeleteAccountRequestHandler deleteAccountHandler = new DeleteAccountRequestHandlerImpl(this);
 
-        Simplenote currentApp = (Simplenote) requireActivity().getApplication();
-        Simperium simperium = currentApp.getSimperium();
-        String userEmail = simperium.getUser().getEmail();
-        final AlertDialog dialogDeleteAccount = new AlertDialog.Builder(new ContextThemeWrapper(context, R.style.Dialog))
+        String userEmail = mSimperium.getUser().getEmail();
+        final AlertDialog dialogDeleteAccount =
+                new MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
                 .setTitle(R.string.delete_account)
                 .setMessage(getString(R.string.delete_account_email_message, userEmail))
                 .setPositiveButton(R.string.delete_account, new DialogInterface.OnClickListener() {
@@ -434,7 +429,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
                             try {
                                 if (NetworkUtils.isNetworkAvailable(requireContext())) {
                                     AppLog.add(Type.ACCOUNT, "Making request to delete account");
-                                    String userToken = simperium.getUser().getAccessToken();
+                                    String userToken = mSimperium.getUser().getAccessToken();
                                     AccountNetworkUtils.makeDeleteAccountRequest(
                                             userEmail,
                                             userToken,
@@ -457,20 +452,6 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
                 .setNegativeButton(R.string.cancel, null)
                 .create();
 
-        dialogDeleteAccount.setOnShowListener(new DialogInterface.OnShowListener() {
-            @Override
-            public void onShow(DialogInterface dialog) {
-                FragmentActivity activity = getActivity();
-                if (activity == null) {
-                    return;
-                }
-
-                int colorRed = ContextCompat.getColor(activity, R.color.text_button_red);
-                dialogDeleteAccount
-                        .getButton(AlertDialog.BUTTON_POSITIVE)
-                        .setTextColor(colorRed);
-            }
-        });
         dialogDeleteAccount.show();
     }
 
@@ -480,8 +461,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
             return;
         }
 
-        AlertDialog dialogDeleteAccountConfirmation = new AlertDialog.Builder(
-                new ContextThemeWrapper(activity, R.style.Dialog))
+        AlertDialog dialogDeleteAccountConfirmation = new MaterialAlertDialogBuilder(activity)
                 .setTitle(R.string.error)
                 .setMessage(R.string.simperium_dialog_message_network)
                 .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
@@ -514,12 +494,9 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
             return;
         }
 
-        Simplenote currentApp = (Simplenote) activity.getApplication();
-        Simperium simperium = currentApp.getSimperium();
-        String userEmail = simperium.getUser().getEmail();
+        String userEmail = mSimperium.getUser().getEmail();
 
-        AlertDialog dialogDeleteAccountConfirmation = new AlertDialog.Builder(
-                new ContextThemeWrapper(activity, R.style.Dialog))
+        AlertDialog dialogDeleteAccountConfirmation = new MaterialAlertDialogBuilder(activity)
                 .setTitle(R.string.request_received)
                 .setMessage(getString(R.string.account_deletion_message, userEmail))
                 .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
@@ -558,18 +535,39 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
         }
     }
 
-    private boolean hasUnsyncedNotes() {
-        Simplenote application = (Simplenote) getActivity().getApplication();
-        Bucket<Note> notesBucket = application.getNotesBucket();
-        Bucket.ObjectCursor<Note> notesCursor = notesBucket.allObjects();
-        while (notesCursor.moveToNext()) {
-            Note note = notesCursor.getObject();
-            if (note.isNew() || note.isModified()) {
-                return true;
-            }
+    // LogOutTask's onPostExecute: the view lifecycle scope cancels this delivery when the view
+    // dies, which is when the legacy WeakReference guard returned early.
+    private void onUnsyncedNotesChecked(Boolean hasUnsyncedNotes) {
+        // Safety first! Check if any notes are unsynced and warn the user if so.
+        if (hasUnsyncedNotes) {
+            new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.unsynced_notes)
+                .setMessage(R.string.unsynced_notes_message)
+                .setPositiveButton(R.string.log_out_anyway,
+                    new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialogInterface, int i) {
+                            logOut();
+                        }
+                    }
+                )
+                .setNeutralButton(R.string.export_unsynced_notes,
+                    new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialogInterface, int i) {
+                            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                            intent.addCategory(Intent.CATEGORY_OPENABLE);
+                            intent.setType("application/json");
+                            intent.putExtra(Intent.EXTRA_TITLE, getString(R.string.export_file));
+                            startActivityForResult(intent, REQUEST_EXPORT_UNSYNCED);
+                        }
+                    }
+                )
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+        } else {
+            logOut();
         }
-
-        return false;
     }
 
     private void logOut() {
@@ -580,7 +578,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
                 "preferences_sign_out_button"
         );
 
-        AuthUtils.logOut((Simplenote) requireActivity().getApplication());
+        AuthUtils.logOut(requireContext());
 
         getActivity().finish();
     }
@@ -596,8 +594,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
                 }
             });
 
-            Simplenote app = (Simplenote) getActivity().getApplication();
-            AnalyticsTracker.refreshMetadata(app.getSimperium().getUser().getEmail());
+            AnalyticsTracker.refreshMetadata(mSimperium.getUser().getEmail());
 
             AnalyticsTracker.track(
                     AnalyticsTracker.Stat.USER_SIGNED_IN,
@@ -617,10 +614,19 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
     }
 
     private void exportData(Uri uri, boolean isUnsyncedNotes) {
-        Simplenote currentApp = (Simplenote) requireActivity().getApplication();
-        Bucket<Note> noteBucket = currentApp.getNotesBucket();
+        // The resolver is captured while the fragment is attached; the write itself must not
+        // touch fragment lifecycle, since it completes even when the fragment dies mid-export.
+        final ContentResolver resolver = requireContext().getContentResolver();
+        PreferencesStreams.exportNotes(
+                LifecycleOwnerKt.getLifecycleScope(this),
+                notesRepository,
+                notes -> writeExportedNotes(resolver, uri, isUnsyncedNotes, notes),
+                success -> toast(success ? R.string.export_message_success : R.string.export_message_failure)
+        );
+    }
+
+    private boolean writeExportedNotes(ContentResolver resolver, Uri uri, boolean isUnsyncedNotes, List<Note> notes) {
         JSONObject account = new JSONObject();
-        Bucket.ObjectCursor<Note> cursor = noteBucket.allObjects();
 
         try {
             JSONArray activeNotes = new JSONArray();
@@ -632,9 +638,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
                 }
             };
 
-            while (cursor.moveToNext()) {
-                Note note = cursor.getObject();
-
+            for (Note note : notes) {
                 if (isUnsyncedNotes && !note.isNew() && !note.isModified()) {
                     continue;
                 }
@@ -674,18 +678,27 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
             account.put("activeNotes", activeNotes);
             account.put("trashedNotes", trashedNotes);
 
-            ParcelFileDescriptor parcelFileDescriptor = requireContext().getContentResolver().openFileDescriptor(uri, "w");
+            try (ParcelFileDescriptor parcelFileDescriptor = openForOverwrite(resolver, uri)) {
+                if (parcelFileDescriptor == null) {
+                    return false;
+                }
 
-            if (parcelFileDescriptor != null) {
                 FileOutputStream fileOutputStream = new FileOutputStream(parcelFileDescriptor.getFileDescriptor());
                 fileOutputStream.write(account.toString(2).replace("\\/","/").getBytes());
-                parcelFileDescriptor.close();
-                toast(R.string.export_message_success);
-            } else {
-                toast(R.string.export_message_failure);
+                return true;
             }
         } catch (Exception e) {
-            toast(R.string.export_message_failure);
+            return false;
+        }
+    }
+
+    // "wt" truncates a larger existing file; some providers reject it, and "w" is still better than failing.
+    @VisibleForTesting
+    static ParcelFileDescriptor openForOverwrite(ContentResolver resolver, Uri uri) throws FileNotFoundException {
+        try {
+            return resolver.openFileDescriptor(uri, "wt");
+        } catch (FileNotFoundException | IllegalArgumentException | UnsupportedOperationException e) {
+            return resolver.openFileDescriptor(uri, "w");
         }
     }
 
@@ -699,7 +712,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
                 return;
             }
 
-            Importer.fromUri(activity, uri);
+            Importer.fromUri(activity, uri, notesRepository, tagsRepository);
             toast(R.string.import_message_success);
 
             AppLog.add(Type.IMPORT, "Notes imported correctly!");
@@ -744,60 +757,6 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
                 prefs.save();
             } catch (BucketObjectNameInvalid bucketObjectNameInvalid) {
                 bucketObjectNameInvalid.printStackTrace();
-            }
-        }
-    }
-
-    private static class LogOutTask extends AsyncTask<Void, Void, Boolean> {
-        private WeakReference<PreferencesFragment> mPreferencesFragmentReference;
-
-        LogOutTask(PreferencesFragment fragment) {
-            mPreferencesFragmentReference = new WeakReference<>(fragment);
-        }
-
-        @Override
-        protected Boolean doInBackground(Void... voids) {
-            PreferencesFragment fragment = mPreferencesFragmentReference.get();
-            return fragment == null || fragment.hasUnsyncedNotes();
-        }
-
-        @Override
-        protected void onPostExecute(Boolean hasUnsyncedNotes) {
-            final PreferencesFragment fragment = mPreferencesFragmentReference.get();
-
-            if (fragment == null) {
-                return;
-            }
-
-            // Safety first! Check if any notes are unsynced and warn the user if so.
-            if (hasUnsyncedNotes) {
-                new AlertDialog.Builder(new ContextThemeWrapper(fragment.requireContext(), R.style.Dialog))
-                    .setTitle(R.string.unsynced_notes)
-                    .setMessage(R.string.unsynced_notes_message)
-                    .setPositiveButton(R.string.log_out_anyway,
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialogInterface, int i) {
-                                fragment.logOut();
-                            }
-                        }
-                    )
-                    .setNeutralButton(R.string.export_unsynced_notes,
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialogInterface, int i) {
-                                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                                intent.setType("application/json");
-                                intent.putExtra(Intent.EXTRA_TITLE, fragment.getString(R.string.export_file));
-                                fragment.startActivityForResult(intent, REQUEST_EXPORT_UNSYNCED);
-                            }
-                        }
-                    )
-                    .setNegativeButton(R.string.cancel, null)
-                    .show();
-            } else {
-                fragment.logOut();
             }
         }
     }

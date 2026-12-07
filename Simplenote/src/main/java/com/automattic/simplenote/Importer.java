@@ -100,8 +100,22 @@ public class Importer {
     }
 
     private void importJsonExport(JSONObject export) throws JSONException, ParseException {
+        boolean hasActiveNotes = export.has("activeNotes");
+        boolean hasTrashedNotes = export.has("trashedNotes");
+
+        if (!hasActiveNotes && !hasTrashedNotes) {
+            throw new JSONException("Neither activeNotes nor trashedNotes is present");
+        }
+
         JSONArray activeNotes = export.optJSONArray("activeNotes");
+        if (hasActiveNotes && activeNotes == null) {
+            throw new JSONException("activeNotes is present but is not an array");
+        }
+
         JSONArray trashedNotes = export.optJSONArray("trashedNotes");
+        if (hasTrashedNotes && trashedNotes == null) {
+            throw new JSONException("trashedNotes is present but is not an array");
+        }
 
         ArrayList<Note> notesList = new ArrayList<>();
 

@@ -23,13 +23,14 @@
         android:visibility="gone"
         app:errorEnabled="true"
         tools:visibility="visible"
-        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
+        style="@style/Widget.Material3.TextInputLayout.OutlinedBox">
 
         <com.google.android.material.textfield.TextInputEditText
             android:inputType="textEmailAddress"
             android:imeOptions="flagNoExtractUi"
             android:layout_height="match_parent"
             android:layout_width="match_parent">
+            <requestFocus />
         </com.google.android.material.textfield.TextInputEditText>
 
     </com.google.android.material.textfield.TextInputLayout>

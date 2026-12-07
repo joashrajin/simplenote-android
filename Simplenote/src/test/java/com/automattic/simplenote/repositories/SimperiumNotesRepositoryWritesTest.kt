@@ -13,8 +13,11 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -27,6 +30,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import java.text.ParseException
 import java.util.Calendar
 
 @ExperimentalCoroutinesApi
@@ -85,6 +89,70 @@ class SimperiumNotesRepositoryWritesTest {
             verify(note).title
             verify(note).save()
         }
+    }
+
+    @Test
+    fun noteForImportFromContentReproducesTheLegacyFactoryWithoutSaving() {
+        val note = mock<Note>()
+        whenever(note.creationDate).thenReturn(Calendar.getInstance())
+        whenever(notesBucket.newObject()).thenReturn(note)
+
+        val built = repository.noteForImport("imported text")
+
+        assertSame(note, built)
+        inOrder(notesBucket, note) {
+            verify(notesBucket).newObject()
+            verify(note).setContent("imported text")
+            verify(note).setCreationDate(any())
+            verify(note).setModificationDate(any())
+        }
+        verify(note, never()).save()
+    }
+
+    @Test
+    fun noteForImportFromExportedJsonReproducesTheLegacyFactoryWithoutSaving() {
+        val note = mock<Note>()
+        whenever(notesBucket.newObject()).thenReturn(note)
+        val exported = JSONObject()
+            .put("content", "imported")
+            .put("creationDate", "2016-03-01T17:18:39.267Z")
+            .put("lastModified", "2016-03-02T08:00:00.000Z")
+            .put("tags", JSONArray(listOf("tag1")))
+            .put("pinned", true)
+            .put("markdown", true)
+
+        val built = repository.noteForImport(exported)
+
+        assertSame(note, built)
+        inOrder(notesBucket, note) {
+            verify(notesBucket).newObject()
+            verify(note).setContent("imported")
+            verify(note).setCreationDate(any())
+            verify(note).setModificationDate(any())
+            verify(note).setTags(any<JSONArray>())
+            verify(note).setPinned(true)
+            verify(note).setMarkdownEnabled(true)
+        }
+        verify(note, never()).save()
+    }
+
+    @Test
+    fun noteForImportFromExportedJsonPropagatesAnUnparseableDate() {
+        val note = mock<Note>()
+        whenever(notesBucket.newObject()).thenReturn(note)
+        val exported = JSONObject().put("content", "imported").put("creationDate", "not a date")
+
+        assertThrows(ParseException::class.java) { repository.noteForImport(exported) }
+        verify(note, never()).save()
+    }
+
+    @Test
+    fun saveImportedNoteSavesTheNote() {
+        val note = mock<Note>()
+
+        repository.saveImportedNote(note)
+
+        verify(note).save()
     }
 
     @Test
@@ -150,11 +218,24 @@ class SimperiumNotesRepositoryWritesTest {
         val note = mock<Note>()
         whenever(notesBucket.get("missing")).thenThrow(BucketObjectMissingException())
         whenever(notesBucket.get("key2")).thenReturn(note)
+        objectStoreWith()
 
         repository.setTrashed(listOf("missing", "key2"), true)
 
         verify(note).setDeleted(true)
         verify(note).save()
+    }
+
+    @Test
+    fun setTrashedMissingFromTheBucketFallsBackToTheObjectStoreScan() = runTest {
+        whenever(notesBucket.get("key1")).thenThrow(BucketObjectMissingException())
+        val ghostless = noteWithKey("key1")
+        objectStoreWith(ghostless)
+
+        repository.setTrashed(listOf("key1"), true)
+
+        verify(ghostless).setDeleted(true)
+        verify(ghostless).save()
     }
 
     @Test
@@ -195,11 +276,41 @@ class SimperiumNotesRepositoryWritesTest {
         val note = mock<Note>()
         whenever(notesBucket.get("missing")).thenThrow(BucketObjectMissingException())
         whenever(notesBucket.get("key2")).thenReturn(note)
+        objectStoreWith()
 
         repository.setPinned(listOf("missing", "key2"), true)
 
         verify(note).setPinned(true)
         verify(note).save()
+    }
+
+    @Test
+    fun permanentlyDeleteDeletesTheBucketObject() = runTest {
+        val note = mock<Note>()
+        whenever(notesBucket.get("key1")).thenReturn(note)
+
+        repository.permanentlyDelete("key1")
+
+        verify(note).delete()
+    }
+
+    @Test
+    fun permanentlyDeleteToleratesAMissingNote() = runTest {
+        whenever(notesBucket.get("missing")).thenThrow(BucketObjectMissingException())
+        objectStoreWith()
+
+        repository.permanentlyDelete("missing")
+    }
+
+    @Test
+    fun permanentlyDeleteMissingFromTheBucketFallsBackToTheObjectStoreScan() = runTest {
+        whenever(notesBucket.get("key1")).thenThrow(BucketObjectMissingException())
+        val ghostless = noteWithKey("key1")
+        objectStoreWith(ghostless)
+
+        repository.permanentlyDelete("key1")
+
+        verify(ghostless).delete()
     }
 
     @Test
@@ -220,6 +331,7 @@ class SimperiumNotesRepositoryWritesTest {
     @Test
     fun setPreviewEnabledToleratesAMissingNote() = runTest {
         whenever(notesBucket.get("missing")).thenThrow(BucketObjectMissingException())
+        objectStoreWith()
 
         repository.setPreviewEnabled("missing", true)
     }
@@ -242,6 +354,7 @@ class SimperiumNotesRepositoryWritesTest {
     @Test
     fun setPublishedToleratesAMissingNote() = runTest {
         whenever(notesBucket.get("missing")).thenThrow(BucketObjectMissingException())
+        objectStoreWith()
 
         repository.setPublished("missing", false)
     }
@@ -295,6 +408,7 @@ class SimperiumNotesRepositoryWritesTest {
     @Test
     fun getRevisionsWithAMissingNoteReturnsFailureWithoutRequestingRevisions() = runTest {
         whenever(notesBucket.get("missing")).thenThrow(BucketObjectMissingException())
+        objectStoreWith()
 
         assertEquals(RevisionsResult.Failure, repository.getRevisions("missing", 30))
         verify(notesBucket, never()).getRevisions(any<Note>(), any(), any())
@@ -360,6 +474,19 @@ class SimperiumNotesRepositoryWritesTest {
         val note = mock<Note>()
         whenever(note.simperiumKey).thenReturn(key)
         return note
+    }
+
+    // A missing-key write falls back to the object-store scan the way reads do; these stubs
+    // model the store's contents for that scan.
+    private fun objectStoreWith(vararg notes: Note): Bucket.ObjectCursor<Note> {
+        val allCursor = mock<Bucket.ObjectCursor<Note>>()
+        whenever(notesBucket.allObjects()).thenReturn(allCursor)
+        val moves = notes.map { true } + false
+        whenever(allCursor.moveToNext()).thenReturn(moves.first(), *moves.drop(1).toTypedArray())
+        if (notes.isNotEmpty()) {
+            whenever(allCursor.getObject()).thenReturn(notes.first(), *notes.drop(1).toTypedArray())
+        }
+        return allCursor
     }
 
     private fun revisionCallbacks(note: Note): Bucket.RevisionsRequestCallbacks<Note> =

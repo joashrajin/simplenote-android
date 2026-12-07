@@ -1,6 +1,5 @@
 package com.automattic.simplenote.viewmodels
 
-import android.view.View
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
@@ -27,28 +26,40 @@ class TagsViewModel @Inject constructor(
     val event: LiveData<TagsEvent> = _event
 
     private var jobTagsFlow: Job? = null
+    private var jobUiState: Job? = null
+    private var activeSearchQuery: String? = null
+    private var pendingSearchUpdate = false
+    private var uiStateSequence = 0L
 
     fun start() {
-        viewModelScope.launch {
-            val tagItems = getTagsUseCase.allTags()
-            _uiState.value = UiState(tagItems)
-        }
+        activeSearchQuery = null
+        pendingSearchUpdate = false
+        requestUiState()
     }
 
     fun startListeningTagChanges() {
         jobTagsFlow = viewModelScope.launch {
             tagsRepository.tagsChanged().collect {
-                val searchQuery = _uiState.value?.searchQuery
-                updateUiState(searchQuery)
+                requestUiState()
             }
         }
     }
 
-    private suspend fun updateUiState(searchQuery: String?, searchUpdate: Boolean = false) {
-        val tagItems = if (searchQuery == null) getTagsUseCase.allTags()
-            else getTagsUseCase.searchTags(searchQuery)
+    private fun requestUiState(searchUpdate: Boolean = false) {
+        pendingSearchUpdate = pendingSearchUpdate || searchUpdate
+        val searchQuery = activeSearchQuery
+        val sequence = ++uiStateSequence
+        jobUiState?.cancel()
+        jobUiState = viewModelScope.launch {
+            val tagItems = if (searchQuery == null) getTagsUseCase.allTags()
+                else getTagsUseCase.searchTags(searchQuery)
 
-        _uiState.value = UiState(tagItems, searchUpdate, searchQuery)
+            if (sequence == uiStateSequence) {
+                val deliverSearchUpdate = pendingSearchUpdate
+                pendingSearchUpdate = false
+                _uiState.value = UiState(tagItems, deliverSearchUpdate, searchQuery)
+            }
+        }
     }
 
     fun clickAddTag() {
@@ -64,13 +75,13 @@ class TagsViewModel @Inject constructor(
     }
 
     fun closeSearch() {
-        _uiState.value = _uiState.value?.copy(searchUpdate = true, searchQuery = null)
+        activeSearchQuery = null
+        requestUiState(true)
     }
 
     fun search(searchQuery: String) {
-        viewModelScope.launch {
-            updateUiState(searchQuery, true)
-        }
+        activeSearchQuery = searchQuery
+        requestUiState(true)
     }
 
     fun stopListeningTagChanges() {
@@ -80,10 +91,7 @@ class TagsViewModel @Inject constructor(
     }
 
     fun updateOnResult() {
-        viewModelScope.launch {
-            val searchQuery = _uiState.value?.searchQuery
-            updateUiState(searchQuery)
-        }
+        requestUiState()
     }
 
     fun clickEditTag(tagItem: TagItem) {
@@ -98,8 +106,8 @@ class TagsViewModel @Inject constructor(
         }
     }
 
-    fun longClickDeleteTag(view: View) {
-        _event.postValue(TagsEvent.LongDeleteTagEvent(view))
+    fun longClickDeleteTag(tagItem: TagItem) {
+        _event.postValue(TagsEvent.LongDeleteTagEvent(tagItem))
     }
 
     fun deleteTag(tagItem: TagItem) {
@@ -122,5 +130,8 @@ sealed class TagsEvent {
     object FinishEvent : TagsEvent()
     data class EditTagEvent(val tagItem: TagItem) : TagsEvent()
     data class DeleteTagEvent(val tagItem: TagItem) : TagsEvent()
-    data class LongDeleteTagEvent(val view: View) : TagsEvent()
+    // The one sanctioned change to this frozen ViewModel: the event used to leak the long-pressed
+    // View through the VM; it now carries the tapped TagItem and the activity anchors the
+    // haptic/toast itself.
+    data class LongDeleteTagEvent(val tagItem: TagItem) : TagsEvent()
 }

@@ -29,11 +29,12 @@ class SimperiumPreferencesRepository @Inject constructor(
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : PreferencesRepository {
 
-    // The repository is unscoped, so a per-instance bucket listener would leak on every injection.
-    // Instead of listening, the snapshot is read from the bucket once at construction (matching the
-    // one legacy read each static analyticsIsEnabled() call performed) and refreshed by every
-    // suspend read and write. The construction-time read is guarded so dependency injection never
-    // fails: any failure falls back to the legacy pre-init default of enabled analytics.
+    // The repository is deliberately left unscoped in DataModule (unlike its singleton siblings),
+    // so a per-instance bucket listener would leak on every injection. Instead of listening, the
+    // snapshot is read from the bucket once at construction (matching the one legacy read each
+    // static analyticsIsEnabled() call performed) and refreshed by every suspend read and write.
+    // The construction-time read is guarded so dependency injection never fails: any failure falls
+    // back to the legacy pre-init default of enabled analytics.
     private val analyticsSnapshot = AtomicBoolean(
         try {
             readAnalyticsEnabled()
@@ -57,12 +58,13 @@ class SimperiumPreferencesRepository @Inject constructor(
     override fun analyticsEnabledSnapshot(): Boolean = analyticsSnapshot.get()
 
     override suspend fun recentSearches(): List<String> = withContext(ioDispatcher) {
-        getOrCreatePreferences()?.recentSearches ?: emptyList()
+        getOrCreatePreferences()?.nonBlankRecentSearches() ?: emptyList()
     }
 
     override suspend fun addRecentSearch(query: String, index: Int) = withContext(ioDispatcher) {
+        if (query.isBlank()) return@withContext
         val preferences = getOrCreatePreferences() ?: return@withContext
-        val recents = preferences.recentSearches
+        val recents = preferences.nonBlankRecentSearches()
         recents.remove(query)
         recents.add(index.coerceIn(0, recents.size), query)
         preferences.setRecentSearches(recents.take(MAX_RECENT_SEARCHES))
@@ -71,7 +73,7 @@ class SimperiumPreferencesRepository @Inject constructor(
 
     override suspend fun removeRecentSearch(query: String): Int = withContext(ioDispatcher) {
         val preferences = getOrCreatePreferences() ?: return@withContext -1
-        val recents = preferences.recentSearches
+        val recents = preferences.nonBlankRecentSearches()
         val removedIndex = recents.indexOf(query)
         recents.remove(query)
         preferences.setRecentSearches(recents)
@@ -107,6 +109,9 @@ class SimperiumPreferencesRepository @Inject constructor(
     } catch (exception: BucketObjectMissingException) {
         DEFAULT_ANALYTICS_ENABLED
     }
+
+    private fun Preferences.nonBlankRecentSearches() =
+        recentSearches.filterNotTo(mutableListOf()) { it.isBlank() }
 
     private fun getOrCreatePreferences(): Preferences? = try {
         preferencesBucket.get(PREFERENCES_OBJECT_KEY)

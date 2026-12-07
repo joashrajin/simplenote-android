@@ -1,132 +1,105 @@
-package com.automattic.simplenote.analytics;
+package com.automattic.simplenote.analytics
 
-import android.content.Context;
-import android.content.SharedPreferences;
-import android.text.TextUtils;
+import android.content.Context
+import androidx.preference.PreferenceManager
+import com.automattic.android.tracks.TracksClient
+import com.automattic.android.tracks.TracksClient.NosaraUserType
+import org.json.JSONObject
+import java.util.Locale
+import java.util.UUID
 
-import androidx.preference.PreferenceManager;
+class AnalyticsTrackerNosara(private val context: Context) : AnalyticsTracker.Tracker {
 
-import com.automattic.android.tracks.TracksClient;
+    private var userName: String? = null
+    private var anonID: String? = null
+    private val nosaraClient: TracksClient? = TracksClient.getClient(context)
 
-import org.json.JSONObject;
-
-import java.util.Locale;
-import java.util.Map;
-import java.util.UUID;
-
-public class AnalyticsTrackerNosara implements AnalyticsTracker.Tracker {
-
-    private static final String TRACKS_ANON_ID = "nosara_tracks_anon_id";
-    private static final String EVENTS_PREFIX = "spandroid_";
-
-    private String mUserName = null;
-    private String mAnonID = null; // do not access this variable directly. Use methods.
-
-    private TracksClient mNosaraClient;
-    private Context mContext;
-
-    public AnalyticsTrackerNosara(Context context) {
-        if (null == context) {
-            mNosaraClient = null;
-            return;
-        }
-
-        mContext = context;
-        mNosaraClient = TracksClient.getClient(context);
-    }
-
-    private void clearAnonID() {
-        mAnonID = null;
-        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(mContext);
+    private fun clearAnonID() {
+        anonID = null
+        val preferences = PreferenceManager.getDefaultSharedPreferences(context)
         if (preferences.contains(TRACKS_ANON_ID)) {
-            final SharedPreferences.Editor editor = preferences.edit();
-            editor.remove(TRACKS_ANON_ID);
-            editor.apply();
+            preferences.edit()
+                .remove(TRACKS_ANON_ID)
+                .apply()
         }
     }
 
-    private String getAnonID() {
-        if (mAnonID == null) {
-            SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(mContext);
-            mAnonID = preferences.getString(TRACKS_ANON_ID, null);
+    private fun getAnonID(): String? {
+        if (anonID == null) {
+            val preferences = PreferenceManager.getDefaultSharedPreferences(context)
+            anonID = preferences.getString(TRACKS_ANON_ID, null)
         }
-        return mAnonID;
+        return anonID
     }
 
-    private String generateNewAnonID() {
-        String uuid = UUID.randomUUID().toString();
-        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(mContext);
-        final SharedPreferences.Editor editor = preferences.edit();
-        editor.putString(TRACKS_ANON_ID, uuid);
-        editor.apply();
-
-        mAnonID = uuid;
-        return uuid;
+    private fun generateNewAnonID(): String {
+        val uuid = UUID.randomUUID().toString()
+        val preferences = PreferenceManager.getDefaultSharedPreferences(context)
+        preferences.edit()
+            .putString(TRACKS_ANON_ID, uuid)
+            .apply()
+        anonID = uuid
+        return uuid
     }
 
-    @Override
-    public void track(AnalyticsTracker.Stat stat, String category, String label) {
-        track(stat, category, label, null);
+    override fun track(stat: AnalyticsTracker.Stat, category: String?, label: String?) {
+        track(stat, category, label, null)
     }
 
-    @Override
-    public void track(AnalyticsTracker.Stat stat, String category, String label, Map<String, ?> properties) {
-        if (mNosaraClient == null) {
-            return;
-        }
+    override fun track(
+        stat: AnalyticsTracker.Stat,
+        category: String?,
+        label: String?,
+        properties: Map<String, *>?
+    ) {
+        val client = nosaraClient ?: return
 
-        String eventName = stat.name().toLowerCase(Locale.ROOT);
+        val eventName = stat.name.lowercase(Locale.ROOT)
 
-        final String user;
-        final TracksClient.NosaraUserType userType;
-        if (mUserName != null) {
-            user = mUserName;
-            userType = TracksClient.NosaraUserType.SIMPLENOTE;
+        val user: String
+        val userType: NosaraUserType
+        val currentUserName = userName
+        if (currentUserName != null) {
+            user = currentUserName
+            userType = NosaraUserType.SIMPLENOTE
         } else {
             // This is just a security checks since the anonID is already available here.
             // refresh metadata is called on login/logout/startup and it loads/generates the anonId when necessary.
-            if (getAnonID() == null) {
-                user = generateNewAnonID();
-            } else {
-                user = getAnonID();
-            }
-            userType = TracksClient.NosaraUserType.ANON;
+            user = getAnonID() ?: generateNewAnonID()
+            userType = NosaraUserType.ANON
         }
 
         if (properties != null) {
-            JSONObject propertiesJson = new JSONObject(properties);
-            mNosaraClient.track(EVENTS_PREFIX + eventName, propertiesJson, user, userType);
+            client.track(EVENTS_PREFIX + eventName, JSONObject(properties), user, userType)
         } else {
-            mNosaraClient.track(EVENTS_PREFIX + eventName, user, userType);
+            client.track(EVENTS_PREFIX + eventName, user, userType)
         }
     }
 
-    @Override
-    public void refreshMetadata(String username) {
-        if (mNosaraClient == null) {
-            return;
-        }
+    override fun refreshMetadata(username: String?) {
+        val client = nosaraClient ?: return
 
-        if (!TextUtils.isEmpty(username)) {
-            mUserName = username;
-            if (getAnonID() != null) {
-                mNosaraClient.trackAliasUser(mUserName, getAnonID(), TracksClient.NosaraUserType.SIMPLENOTE);
-                clearAnonID();
+        if (!username.isNullOrEmpty()) {
+            userName = username
+            val currentAnonID = getAnonID()
+            if (currentAnonID != null) {
+                client.trackAliasUser(username, currentAnonID, NosaraUserType.SIMPLENOTE)
+                clearAnonID()
             }
         } else {
-            mUserName = null;
+            userName = null
             if (getAnonID() == null) {
-                generateNewAnonID();
+                generateNewAnonID()
             }
         }
     }
 
-    @Override
-    public void flush() {
-        if (mNosaraClient == null) {
-            return;
-        }
+    override fun flush() {
+        nosaraClient?.flush()
+    }
 
-        mNosaraClient.flush();
+    companion object {
+        private const val TRACKS_ANON_ID = "nosara_tracks_anon_id"
+        private const val EVENTS_PREFIX = "spandroid_"
     }
 }

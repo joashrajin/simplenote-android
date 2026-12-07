@@ -21,7 +21,6 @@ import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.USER_ACC
 import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.USER_SIGNED_IN;
 import static com.automattic.simplenote.utils.DisplayUtils.disableScreenshotsIfLocked;
 import static com.automattic.simplenote.utils.TagsAdapter.ALL_NOTES_ID;
-import static com.automattic.simplenote.utils.TagsAdapter.DEFAULT_ITEM_POSITION;
 import static com.automattic.simplenote.utils.TagsAdapter.SETTINGS_ID;
 import static com.automattic.simplenote.utils.TagsAdapter.TAGS_ID;
 import static com.automattic.simplenote.utils.TagsAdapter.TRASH_ID;
@@ -47,18 +46,15 @@ import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.View;
 import android.widget.LinearLayout;
-import android.widget.ListAdapter;
-import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.StringRes;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.ActionBarDrawerToggle;
-import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.view.ContextThemeWrapper;
 import androidx.appcompat.widget.SearchView;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.view.GravityCompat;
@@ -69,13 +65,14 @@ import androidx.fragment.app.FragmentTransaction;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwnerKt;
 import androidx.preference.PreferenceManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.automattic.simplenote.analytics.AnalyticsTracker;
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity;
 import com.automattic.simplenote.models.Note;
 import com.automattic.simplenote.models.Tag;
-import com.automattic.simplenote.repositories.CollaboratorsRepository;
 import com.automattic.simplenote.repositories.NotesRepository;
+import com.automattic.simplenote.usecases.GetTagsUseCase;
 import com.automattic.simplenote.utils.AppLog;
 import com.automattic.simplenote.utils.AppLog.Type;
 import com.automattic.simplenote.utils.AuthUtils;
@@ -89,6 +86,7 @@ import com.automattic.simplenote.utils.StrUtils;
 import com.automattic.simplenote.utils.TagsAdapter;
 import com.automattic.simplenote.utils.ThemeUtils;
 import com.automattic.simplenote.utils.UndoBarController;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.navigation.NavigationView;
 import com.simperium.Simperium;
 import com.simperium.client.Bucket;
@@ -97,10 +95,10 @@ import com.simperium.client.User;
 import org.wordpress.passcodelock.AppLockManager;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import javax.inject.Inject;
 
@@ -109,7 +107,7 @@ import dagger.hilt.android.AndroidEntryPoint;
 @AndroidEntryPoint
 public class NotesActivity extends ThemedAppCompatActivity implements NoteListFragment.Callbacks,
     User.StatusChangeListener, Simperium.OnUserCreatedListener, UndoBarController.UndoListener,
-    NotesActivityStreams.Listener {
+    NotesActivityStreams.Listener, NavigationTagsStream.Listener {
     public static String TAG_NOTE_LIST = "noteList";
     public static String TAG_NOTE_EDITOR = "noteEditor";
 
@@ -117,8 +115,8 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
     private static String STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED = "STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED";
 
-    protected Bucket<Note> mNotesBucket;
-    protected Bucket<Tag> mTagsBucket;
+    @Inject protected Bucket<Note> mNotesBucket;
+    @Inject protected Simperium mSimperium;
     private boolean mHasTappedNoteListWidgetButton;
     private boolean mIsSettingsClicked;
     private boolean mIsShowingMarkdown;
@@ -152,49 +150,10 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     private ActionBarDrawerToggle mDrawerToggle;
     private TagsAdapter mTagsAdapter;
     private TagsAdapter.TagMenuItem mSelectedTag;
-    @Inject CollaboratorsRepository collaboratorsRepository;
+    @Inject GetTagsUseCase getTagsUseCase;
     @Inject NotesRepository notesRepository;
+    private NavigationTagsStream mNavigationTagsStream;
     private NotesActivityStreams mNotesActivityStreams;
-    // Tags bucket listener
-    private Bucket.Listener<Tag> mTagsMenuUpdater = new Bucket.Listener<Tag>() {
-        @Override
-        public void onSyncObject(Bucket<Tag> bucket, String key) {
-
-        }
-
-        @Override
-        public void onLocalQueueChange(Bucket<Tag> bucket, Set<String> queuedObjects) {
-
-        }
-
-        void updateNavigationDrawer() {
-            runOnUiThread(new Runnable() {
-                public void run() {
-                    updateNavigationDrawerItems();
-                }
-            });
-        }
-
-        @Override
-        public void onSaveObject(Bucket<Tag> bucket, Tag tag) {
-            updateNavigationDrawer();
-        }
-
-        @Override
-        public void onDeleteObject(Bucket<Tag> bucket, Tag tag) {
-            updateNavigationDrawer();
-        }
-
-        @Override
-        public void onNetworkChange(Bucket<Tag> bucket, Bucket.ChangeType type, String key) {
-            updateNavigationDrawer();
-        }
-
-        @Override
-        public void onBeforeUpdateObject(Bucket<Tag> bucket, Tag object) {
-            // noop
-        }
-    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -206,21 +165,21 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
         mFragmentsContainer = findViewById(R.id.note_fragment_container);
 
-        Simplenote currentApp = (Simplenote) getApplication();
-        if (mNotesBucket == null) {
-            mNotesBucket = currentApp.getNotesBucket();
-        }
-
-        if (mTagsBucket == null) {
-            mTagsBucket = currentApp.getTagsBucket();
-        }
-
         mNotesActivityStreams = new NotesActivityStreams(notesRepository, LifecycleOwnerKt.getLifecycleScope(this));
         mNotesActivityStreams.start(getLifecycle(), this);
 
         Toolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
         configureNavigationDrawer(toolbar);
+        mNavigationTagsStream = new NavigationTagsStream(
+            getTagsUseCase,
+            LifecycleOwnerKt.getLifecycleScope(this)
+        );
+        mNavigationTagsStream.start(
+            getLifecycle(),
+            () -> PrefUtils.getBoolPref(this, PrefUtils.PREF_SORT_TAGS_ALPHA),
+            this
+        );
 
         if (savedInstanceState == null) {
             mNoteListFragment = new NoteListFragment();
@@ -264,8 +223,8 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             checkForSharedContent(getIntent());
         }
 
-        currentApp.getSimperium().setOnUserCreatedListener(this);
-        currentApp.getSimperium().setUserStatusChangeListener(this);
+        mSimperium.setOnUserCreatedListener(this);
+        mSimperium.setUserStatusChangeListener(this);
     }
 
     @Override
@@ -337,22 +296,6 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         // collecting, so lifting the addNote mute at the same point reproduces both the
         // suppression window and its in-resume expiry.
         mNotesActivityStreams.unmute();
-        mTagsBucket.addListener(mTagsMenuUpdater);
-        AppLog.add(Type.SYNC, "Added tag bucket listener (NotesActivity)");
-
-        updateNavigationDrawerItems();
-
-        // if the user is not authenticated and the tag doesn't exist revert to default drawer selection
-        if (userIsUnauthorized()) {
-            if (mTagsAdapter.getPosition(mSelectedTag) == -1) {
-                mSelectedTag = null;
-                mNavigationMenu.getItem(DEFAULT_ITEM_POSITION).setChecked(true);
-            }
-        }
-
-        if (mSelectedTag != null) {
-            filterListBySelectedTag();
-        }
 
         selectNewNoteIfNeeded();
 
@@ -370,18 +313,18 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     }
 
     private void showAlreadyLoggedInDialog() {
-        String email = ((Simplenote) getApplication()).getSimperium().getUser().getEmail();
+        String email = mSimperium.getUser().getEmail();
         Spanned alreadyLoggedInText = Html.fromHtml(getString(
             R.string.dialog_already_logged_in_message,
             "<b>" + email + "</b>"
         ));
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_already_logged_in_title)
             .setMessage(alreadyLoggedInText)
             .setPositiveButton(R.string.log_out, new DialogInterface.OnClickListener() {
                 @Override
                 public void onClick(DialogInterface dialog, int which) {
-                    AuthUtils.logOut((Simplenote) getApplication());
+                    AuthUtils.logOut(NotesActivity.this);
                     finish();
                 }
             })
@@ -392,8 +335,6 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     @Override
     protected void onPause() {
         super.onPause();  // Always call the superclass method first
-        mTagsBucket.removeListener(mTagsMenuUpdater);
-        AppLog.add(Type.SYNC, "Removed tag bucket listener (NotesActivity)");
         AppLog.add(Type.SCREEN, "Paused (NotesActivity)");
     }
 
@@ -410,14 +351,12 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         }
     }
 
-    @Override
-    public void onBackPressed() {
-        if (mDrawerLayout != null && mDrawerLayout.isDrawerOpen(GravityCompat.START)) {
+    private final OnBackPressedCallback mCloseDrawerOnBack = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
             mDrawerLayout.closeDrawer(GravityCompat.START);
-        } else {
-            super.onBackPressed();
         }
-    }
+    };
 
     @Override
     public void onActionModeCreated() {
@@ -455,7 +394,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         int[] colors = new int[] {
             getResources().getColor(R.color.text_title_disabled, getTheme()),
             ThemeUtils.getColorFromAttribute(NotesActivity.this, R.attr.colorAccent),
-            ThemeUtils.getColorFromAttribute(NotesActivity.this, R.attr.noteTitleColor)
+            ThemeUtils.getColorFromAttribute(NotesActivity.this, R.attr.colorOnSurface)
         };
 
         return new ColorStateList(states, colors);
@@ -508,6 +447,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         mDrawerToggle = new ActionBarDrawerToggle(this, mDrawerLayout, toolbar, R.string.open_drawer,
             R.string.close_drawer) {
             public void onDrawerClosed(View view) {
+                mCloseDrawerOnBack.setEnabled(false);
                 supportInvalidateOptionsMenu();
 
                 if (mIsSettingsClicked) {
@@ -518,7 +458,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             }
 
             public void onDrawerOpened(View drawerView) {
-                // noop
+                mCloseDrawerOnBack.setEnabled(true);
             }
 
             @Override
@@ -531,6 +471,19 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     }
 
     private void filterListBySelectedTag() {
+        applySelectedTagFilter(true, true, true);
+    }
+
+    private void reconcileSelectedTagAfterResume() {
+        applySelectedTagFilter(true, false, true);
+    }
+
+    private void refreshSelectedTagAfterChange() {
+        applySelectedTagFilter(false, false, false);
+    }
+
+    private void applySelectedTagFilter(boolean trackSelection, boolean revealList, boolean fromNavSelect) {
+        mSelectedTag = mTagsAdapter.rebindSelection(mSelectedTag).item;
         MenuItem selectedMenuItem = mNavigationMenu.findItem((int) mSelectedTag.id);
 
         if (selectedMenuItem != null) {
@@ -541,20 +494,20 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
         checkEmptyListText(mSearchMenuItem != null && mSearchMenuItem.isActionViewExpanded());
 
-        if (mNoteListFragment.isHidden()) {
+        if (revealList && mNoteListFragment.isHidden()) {
             FragmentTransaction fragmentTransaction = getSupportFragmentManager().beginTransaction();
             fragmentTransaction.show(mNoteListFragment);
             fragmentTransaction.commitNowAllowingStateLoss();
         }
 
         // Disable long press on notes when viewing Trash.
-        if (mSelectedTag.id == TRASH_ID) {
-            getNoteListFragment().getListView().setLongClickable(false);
-        } else {
-            getNoteListFragment().getListView().setLongClickable(true);
-        }
+        getNoteListFragment().setLongClickable(mSelectedTag.id != TRASH_ID);
 
-        getNoteListFragment().refreshListFromNavSelect();
+        if (fromNavSelect) {
+            getNoteListFragment().refreshListFromNavSelect();
+        } else {
+            getNoteListFragment().refreshList();
+        }
 
         Map<String, String> properties = new HashMap<>(1);
 
@@ -573,12 +526,14 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
                 break;
         }
 
-        AnalyticsTracker.track(
-            LIST_TAG_VIEWED,
-            CATEGORY_TAG,
-            "selected_tag_in_navigation_drawer",
-            properties
-        );
+        if (trackSelection) {
+            AnalyticsTracker.track(
+                LIST_TAG_VIEWED,
+                CATEGORY_TAG,
+                "selected_tag_in_navigation_drawer",
+                properties
+            );
+        }
 
         setSelectedTagActive();
     }
@@ -654,30 +609,10 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         }
     }
 
-    private List<Tag> getTagsFromCursor(Bucket.ObjectCursor<Tag> tagCursor) {
-        List<Tag> tags = new ArrayList<>();
-
-        for (int i = 0; i < tagCursor.getCount(); i++) {
-            tagCursor.moveToNext();
-            Tag tag = tagCursor.getObject();
-            if (!collaboratorsRepository.isValidCollaborator(tag.getName())) {
-                tags.add(tag);
-            }
-        }
-
-        return tags;
-    }
-
-    private void updateNavigationDrawerItems() {
-        boolean isAlphaSort = PrefUtils.getBoolPref(this, PrefUtils.PREF_SORT_TAGS_ALPHA);
-        List<Tag> tags;
-        if (isAlphaSort) {
-            tags = getTagsFromCursor(Tag.allSortedAlphabetically(mTagsBucket).execute());
-        } else {
-            tags = getTagsFromCursor(Tag.allWithName(mTagsBucket).execute());
-        }
-
+    private TagsAdapter.SelectionUpdate updateNavigationDrawerItems(List<Tag> tags) {
         mTagsAdapter.submitList(tags);
+        TagsAdapter.SelectionUpdate selectionUpdate = mTagsAdapter.rebindSelection(mSelectedTag);
+        mSelectedTag = selectionUpdate.item;
         mNavigationMenu.removeGroup(GROUP_SECONDARY);
         mNavigationMenu.removeGroup(GROUP_TERTIARY);
 
@@ -705,13 +640,14 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             }
 
             mNavigationMenu.add(GROUP_TERTIARY, UNTAGGED_NOTES_ID, Menu.NONE, getString(R.string.untagged_notes)).setIcon(R.drawable.ic_untagged_24dp).setCheckable(true);
-            setSelectedTagActive();
             emptyTagsDivider.setVisibility(View.GONE);
             emptyTagsHint.setVisibility(View.GONE);
         } else {
             emptyTagsDivider.setVisibility(View.VISIBLE);
             emptyTagsHint.setVisibility(View.VISIBLE);
         }
+        setSelectedTagActive();
+        return selectionUpdate;
     }
 
     public void createNewNote(View view) {
@@ -734,6 +670,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             mSelectedTag = mTagsAdapter.getDefaultItem();
         }
 
+        mSelectedTag = mTagsAdapter.rebindSelection(mSelectedTag).item;
         MenuItem selectedMenuItem = mNavigationMenu.findItem((int) mSelectedTag.id);
 
         if (selectedMenuItem != null) {
@@ -743,6 +680,22 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         }
 
         setTitle(mSelectedTag.name);
+    }
+
+    @Override
+    public void onNavigationTags(List<Tag> tags, boolean isInitial) {
+        TagsAdapter.SelectionUpdate selectionUpdate = updateNavigationDrawerItems(tags);
+
+        switch (selectionUpdate.getFilterRefresh(isInitial)) {
+            case INITIAL:
+                reconcileSelectedTagAfterResume();
+                break;
+            case AUTOMATIC:
+                refreshSelectedTagAfterChange();
+                break;
+            case NONE:
+                break;
+        }
     }
 
     public TagsAdapter.TagMenuItem getSelectedTag() {
@@ -815,9 +768,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
      * @return true if user has invalid authorization
      */
     private boolean userAuthenticationIsInvalid() {
-        Simplenote currentApp = (Simplenote) getApplication();
-        Simperium simperium = currentApp.getSimperium();
-        User user = simperium.getUser();
+        User user = mSimperium.getUser();
         boolean isNotAuthorized = user.getStatus().equals(User.Status.NOT_AUTHORIZED);
         if (user.hasAccessToken() && isNotAuthorized) {
             AppLog.add(Type.ACCOUNT, "Access token not authorized");
@@ -831,8 +782,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     }
 
     public boolean userIsUnauthorized() {
-        Simplenote currentApp = (Simplenote) getApplication();
-        return currentApp.getSimperium().getUser().getStatus() == User.Status.NOT_AUTHORIZED;
+        return mSimperium.getUser().getStatus() == User.Status.NOT_AUTHORIZED;
     }
 
     public void setCurrentNote(Note note) {
@@ -1039,7 +989,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
                 return true;
             case R.id.menu_empty_trash:
-                AlertDialog.Builder alert = new AlertDialog.Builder(new ContextThemeWrapper(this, R.style.Dialog));
+                MaterialAlertDialogBuilder alert = new MaterialAlertDialogBuilder(this);
 
                 alert.setTitle(R.string.empty_trash);
                 alert.setMessage(R.string.confirm_empty_trash);
@@ -1168,12 +1118,17 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     }
 
     public void trashNote(Note note) {
-        if (note == null || isFinishing()) {
+        if (note == null) {
             return;
         }
 
-        final String key = note.getSimperiumKey();
-        final boolean markTrashed = !note.isDeleted();
+        trashNote(note.getSimperiumKey(), !note.isDeleted());
+    }
+
+    public void trashNote(String key, boolean markTrashed) {
+        if (key == null || isFinishing()) {
+            return;
+        }
 
         mNotesActivityStreams.trashNote(key, markTrashed, refreshed -> {
             // The legacy code mutated the caller's instance, which the current note aliased;
@@ -1204,7 +1159,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             if (getNoteListFragment() != null) {
                 NoteListFragment fragment = getNoteListFragment();
                 if (DisplayUtils.isLargeScreenLandscape(this)) {
-                    fragment.updateSelectionAfterTrashAction();
+                    fragment.updateSelectionAfterTrashAction(Collections.singletonList(key));
                 }
                 fragment.getPrefs();
                 fragment.refreshList();
@@ -1322,16 +1277,8 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     }
 
     public void scrollToSelectedNote(String id) {
-        if (mNoteListFragment != null && mNoteListFragment.getListAdapter() != null) {
-            ListAdapter listAdapter = mNoteListFragment.getListAdapter();
-            ListView listView = mNoteListFragment.getListView();
-
-            for (int i = 0; i < listAdapter.getCount(); i++) {
-                if (((Note) listAdapter.getItem(i + listView.getHeaderViewsCount())).getSimperiumKey().equals(id)) {
-                    listView.smoothScrollToPosition(i);
-                    break;
-                }
-            }
+        if (mNoteListFragment != null) {
+            mNoteListFragment.scrollToNote(id);
         }
     }
 
@@ -1374,7 +1321,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
     public void startLoginActivity() {
         // Clear account-specific data
-        AuthUtils.logOut((Simplenote) getApplication());
+        AuthUtils.logOut(this);
 
         Intent intent = new Intent(NotesActivity.this, SimplenoteAuthenticationActivity.class);
         startActivityForResult(intent, Simperium.SIGNUP_SIGNIN_REQUEST);
@@ -1420,8 +1367,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             case Simperium.SIGNUP_SIGNIN_REQUEST:
                 invalidateOptionsMenu();
 
-                Simplenote app = (Simplenote) getApplication();
-                AnalyticsTracker.refreshMetadata(app.getSimperium().getUser().getEmail());
+                AnalyticsTracker.refreshMetadata(mSimperium.getUser().getEmail());
 
                 AnalyticsTracker.track(
                     USER_SIGNED_IN,
@@ -1460,6 +1406,11 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         super.onPostCreate(savedInstanceState);
         // Sync the toggle state after onRestoreInstanceState has occurred.
         mDrawerToggle.syncState();
+        // onDrawerOpened() does not fire for a drawer restored as open, so sync the callback too.
+        mCloseDrawerOnBack.setEnabled(mDrawerLayout.isDrawerOpen(GravityCompat.START));
+        // Registered here, after the fragments are attached, so an open drawer still wins over any
+        // back-stack callback they add. The dispatcher gives precedence to whatever is added last.
+        getOnBackPressedDispatcher().addCallback(this, mCloseDrawerOnBack);
     }
 
     @Override
@@ -1493,7 +1444,9 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
                     onNoteSelected(mCurrentNote.getSimperiumKey(), null, mCurrentNote.isMarkdownEnabled(), mCurrentNote.isPreviewEnabled());
                 } else {
                     mNoteEditorFragment.setPlaceholderVisible(true);
-                    mNoteListFragment.getListView().clearChoices();
+                    if (mNoteListFragment != null) {
+                        mNoteListFragment.clearActivatedNote();
+                    }
                 }
 
                 invalidateOptionsMenu();
@@ -1537,7 +1490,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             if (mNoteListFragment != null) {
                 mNoteListFragment.setActivateOnItemClick(false);
                 mNoteListFragment.setDividerVisible(false);
-                mNoteListFragment.setActivatedPosition(ListView.INVALID_POSITION);
+                mNoteListFragment.setActivatedPosition(RecyclerView.NO_POSITION);
                 mNoteListFragment.refreshList();
             }
             FragmentManager fm = getSupportFragmentManager();

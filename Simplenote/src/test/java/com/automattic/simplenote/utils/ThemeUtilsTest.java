@@ -30,7 +30,7 @@ public class ThemeUtilsTest {
         Context context = mock(Context.class);
         TypedArray attributes = mock(TypedArray.class);
         UnsupportedOperationException failure = new UnsupportedOperationException("not a resource");
-        when(context.obtainStyledAttributes(aryEq(new int[]{R.attr.noteEditorTextColor})))
+        when(context.obtainStyledAttributes(aryEq(new int[]{R.attr.colorOnSurface})))
                 .thenReturn(attributes);
         when(attributes.getResourceId(0, android.R.color.black)).thenThrow(failure);
 

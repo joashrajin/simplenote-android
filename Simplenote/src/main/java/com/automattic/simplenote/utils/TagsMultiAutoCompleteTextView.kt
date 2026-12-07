@@ -1,122 +1,103 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import android.content.Context;
-import android.text.Editable;
-import android.text.TextWatcher;
-import android.util.AttributeSet;
-import android.view.KeyEvent;
-import android.view.View;
-import android.widget.AdapterView;
-import android.widget.AdapterView.OnItemClickListener;
-import android.widget.LinearLayout.LayoutParams;
+import android.content.Context
+import android.text.Editable
+import android.text.TextWatcher
+import android.util.AttributeSet
+import android.view.KeyEvent
+import android.view.View
+import android.widget.AdapterView
+import android.widget.LinearLayout.LayoutParams
+import androidx.appcompat.widget.AppCompatMultiAutoCompleteTextView
+import com.automattic.simplenote.R
+import com.automattic.simplenote.models.Tag
+import com.simperium.client.Bucket
 
-import androidx.appcompat.widget.AppCompatMultiAutoCompleteTextView;
-
-import com.automattic.simplenote.R;
-import com.automattic.simplenote.models.Tag;
-import com.simperium.client.Bucket;
-
-import static com.automattic.simplenote.utils.SearchTokenizer.SPACE;
-
-public class TagsMultiAutoCompleteTextView extends AppCompatMultiAutoCompleteTextView implements OnItemClickListener {
-    private Bucket<Tag> mBucketTag;
-    private OnTagAddedListener mTagAddedListener;
-    private TextWatcher mTextWatcher = new TextWatcher() {
-        @Override
-        public void afterTextChanged(Editable s) {
-            if (s.length() > 0) {
-                setLayoutParams(new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+open class TagsMultiAutoCompleteTextView : AppCompatMultiAutoCompleteTextView, AdapterView.OnItemClickListener {
+    private var bucketTag: Bucket<Tag>? = null
+    private var tagAddedListener: OnTagAddedListener? = null
+    private val textWatcher = object : TextWatcher {
+        override fun afterTextChanged(s: Editable) {
+            layoutParams = if (s.isNotEmpty()) {
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
             } else {
-                setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+                LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             }
         }
 
-        @Override
-        public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+        override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
         }
 
-        @Override
-        public void onTextChanged(CharSequence s, int start, int before, int count) {
-            if (count >= 1 && s.charAt(start) == SPACE) {
-                saveTagOrShowError(s.toString());
+        override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
+            if (count >= 1 && s[start] == SearchTokenizer.SPACE) {
+                saveTagOrShowError(s.toString())
             }
         }
-    };
-
-    public interface OnTagAddedListener {
-        void onTagAdded(String tag);
     }
 
-    public TagsMultiAutoCompleteTextView(Context context) {
-        super(context);
-        init();
+    interface OnTagAddedListener {
+        fun onTagAdded(tag: String?)
     }
 
-    public TagsMultiAutoCompleteTextView(Context context, AttributeSet attrs) {
-        super(context, attrs);
-        init();
+    constructor(context: Context) : super(context) {
+        init()
     }
 
-    public TagsMultiAutoCompleteTextView(Context context, AttributeSet attrs, int defStyle) {
-        super(context, attrs, defStyle);
-        init();
+    constructor(context: Context, attrs: AttributeSet?) : super(context, attrs) {
+        init()
     }
 
-    @Override
-    public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                saveTagOrShowError(getText().toString());
+    constructor(context: Context, attrs: AttributeSet?, defStyle: Int) : super(context, attrs, defStyle) {
+        init()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_ENTER) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                saveTagOrShowError(text.toString())
             }
-            return true;
-        } else {
-            return super.dispatchKeyEvent(event);
+            return true
         }
+        return super.dispatchKeyEvent(event)
     }
 
-    @Override
-    public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-        notifyTagsChanged();
+    override fun onItemClick(parent: AdapterView<*>, view: View, position: Int, id: Long) {
+        notifyTagsChanged()
     }
 
-    public void init() {
-        setOnItemClickListener(this);
-        addTextChangedListener(mTextWatcher);
+    open fun init() {
+        setOnItemClickListener(this)
+        addTextChangedListener(textWatcher)
     }
 
-    public void notifyTagsChanged() {
-        String lexical = getText().toString().trim();
-        String canonical = TagUtils.getCanonicalFromLexical(mBucketTag, lexical);
-        notifyTagsChanged(canonical);
+    open fun notifyTagsChanged() {
+        val lexical = text.toString().trim()
+        val canonical = TagUtils.getCanonicalFromLexical(bucketTag, lexical)
+        notifyTagsChanged(canonical)
     }
 
-    public void notifyTagsChanged(String tag) {
-        if (mTagAddedListener != null) {
-            mTagAddedListener.onTagAdded(tag);
-        }
+    open fun notifyTagsChanged(tag: String?) {
+        tagAddedListener?.onTagAdded(tag)
     }
 
-    private void saveTagOrShowError(String text) {
+    private fun saveTagOrShowError(text: String) {
         if (TagUtils.hashTagValid(text)) {
-            notifyTagsChanged();
+            notifyTagsChanged()
         } else {
-            removeTextChangedListener(mTextWatcher);
-            setText(getText().toString().trim());
-            setSelection(getText().length());
-            addTextChangedListener(mTextWatcher);
-            Context context = getContext();
-            DialogUtils.showDialogWithEmail(
-                context,
-                context.getString(R.string.rename_tag_message_length)
-            );
+            removeTextChangedListener(textWatcher)
+            val trimmedText = text.trim()
+            setText(trimmedText)
+            setSelection(trimmedText.length)
+            addTextChangedListener(textWatcher)
+            DialogUtils.showDialogWithEmail(context, context.getString(R.string.rename_tag_message_length))
         }
     }
 
-    public void setBucketTag(Bucket<Tag> bucket) {
-        mBucketTag = bucket;
+    fun setBucketTag(bucket: Bucket<Tag>?) {
+        bucketTag = bucket
     }
 
-    public void setOnTagAddedListener(OnTagAddedListener listener) {
-        mTagAddedListener = listener;
+    fun setOnTagAddedListener(listener: OnTagAddedListener?) {
+        tagAddedListener = listener
     }
 }

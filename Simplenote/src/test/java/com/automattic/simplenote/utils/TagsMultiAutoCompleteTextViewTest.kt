@@ -93,6 +93,18 @@ class TagsMultiAutoCompleteTextViewTest {
     }
 
     @Test
+    fun nullCanonicalTagReachesListenerWithoutThrowing() {
+        val listener = mock<OnTagAddedListener>()
+        val input = createPlainInput("tag")
+        input.setBucketTag(canonicalBucket("tag", null))
+        input.setOnTagAddedListener(listener)
+
+        input.onItemClick(mock<AdapterView<*>>(), mock<View>(), 0, 0)
+
+        verify(listener).onTagAdded(null)
+    }
+
+    @Test
     fun clearingTagAddedListenerStopsNotifications() {
         val listener = mock<OnTagAddedListener>()
         val input = createPlainInput("tag")
@@ -118,7 +130,7 @@ class TagsMultiAutoCompleteTextViewTest {
         }
     }
 
-    private fun canonicalBucket(lexical: String, canonical: String): Bucket<Tag> {
+    private fun canonicalBucket(lexical: String, canonical: String?): Bucket<Tag> {
         val bucket = mock<Bucket<Tag>>()
         val tag = mock<Tag>()
         whenever(bucket.getObject(TagUtils.hashTag(lexical))).thenReturn(tag)

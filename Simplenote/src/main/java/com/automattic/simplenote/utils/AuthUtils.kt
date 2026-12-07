@@ -20,7 +20,7 @@ object AuthUtils {
         AnalyticsTracker.refreshMetadata(null)
 
         // Remove Passcode Lock password
-        AppLockManager.getInstance().appLock.setPassword("")
+        AppLockManager.getInstance().getAppLock()!!.setPassword("")
 
         WidgetUtils.updateNoteWidgets(context)
     }

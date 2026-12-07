@@ -14,13 +14,11 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
-import android.os.AsyncTask;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -53,19 +51,27 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.view.ActionMode;
 import androidx.core.app.ShareCompat;
 import androidx.core.view.MenuCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.core.widget.NestedScrollView;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
+import androidx.lifecycle.LifecycleOwnerKt;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.preference.PreferenceManager;
 
+import com.automattic.android.tracks.crashlogging.CrashLogging;
 import com.automattic.simplenote.analytics.AnalyticsTracker;
 import com.automattic.simplenote.models.Note;
 import com.automattic.simplenote.models.Tag;
+import com.automattic.simplenote.repositories.NoteQueryResult;
+import com.automattic.simplenote.repositories.NotesRepository;
+import com.automattic.simplenote.search.SortOrder;
 import com.automattic.simplenote.utils.AppLog;
 import com.automattic.simplenote.utils.AppLog.Type;
 import com.automattic.simplenote.utils.AutoBullet;
@@ -94,15 +100,17 @@ import com.simperium.client.Bucket;
 import com.simperium.client.BucketObjectMissingException;
 import com.simperium.client.Query;
 
-import java.lang.ref.WeakReference;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.List;
-import java.util.Set;
+
+import javax.inject.Inject;
 
 import dagger.hilt.android.AndroidEntryPoint;
 
 @AndroidEntryPoint
-public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note>,
+public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdateObjectListener<Note>,
+        NoteEditorStreams.ChangeListener,
         TextWatcher, OnTagAddedListener, View.OnFocusChangeListener,
         SimplenoteEditText.OnSelectionChangedListener,
         ShareBottomSheetDialog.ShareSheetListener,
@@ -121,13 +129,17 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
     // overflow binder for large notes), so we persist just the cursor position ourselves.
     private static final String STATE_CURSOR_POSITION = "state_cursor_position";
     private static final String STATE_CONTENT_HAS_FOCUS = "state_content_has_focus";
+    private static final String STATE_KEYBOARD_DISMISSED = "state_keyboard_dismissed";
     private static final int AUTOSAVE_DELAY_MILLIS = 2000;
     private static final int MAX_REVISIONS = 30;
     private static final int PUBLISH_TIMEOUT = 20000;
     private static final int HISTORY_TIMEOUT = 10000;
+    @Inject CrashLogging mCrashLogging;
     private Note mNote;
     private final Runnable mAutoSaveRunnable = this::saveAndSyncNote;
-    private Bucket<Note> mNotesBucket;
+    @Inject protected Bucket<Note> mNotesBucket;
+    @Inject protected Bucket<Tag> mTagsBucket;
+    @Inject NotesRepository notesRepository;
     private View mRootView;
     private View mTagPadding;
     private SimplenoteEditText mContentEditText;
@@ -171,9 +183,13 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
     private String mCss;
     private WebView mMarkdown;
     private boolean mIsPaused;
+    private boolean mIsKeyboardVisible;
+    private NoteEditorKeyboardState mKeyboardState = new NoteEditorKeyboardState(false);
     private boolean mIsFromWidget;
 
     private NoteEditorViewModel viewModel;
+
+    private NoteEditorStreams mNoteEditorStreams;
 
     // Hides the history bottom sheet if no revisions are loaded
     private final Runnable mHistoryTimeoutRunnable = new Runnable() {
@@ -320,19 +336,18 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         mShareBottomSheet = new ShareBottomSheetDialog(this, this);
         mHistoryBottomSheet = new HistoryBottomSheetDialog(this, this);
 
-        Simplenote currentApp = (Simplenote) requireActivity().getApplication();
-        mNotesBucket = currentApp.getNotesBucket();
-
         viewModel = new ViewModelProvider(this).get(NoteEditorViewModel.class);
         setObservers();
 
-        mCallIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_call_white_24dp, R.attr.actionModeTextColor);
-        mEmailIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_email_24dp, R.attr.actionModeTextColor);
-        mLinkIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_note_24dp, R.attr.actionModeTextColor);
-        mMapIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_map_24dp, R.attr.actionModeTextColor);
-        mBrowserIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_browser_24dp, R.attr.actionModeTextColor);
-        mCopyIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_copy_24dp, R.attr.actionModeTextColor);
-        mShareIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_share_24dp, R.attr.actionModeTextColor);
+        mNoteEditorStreams = new NoteEditorStreams(notesRepository, LifecycleOwnerKt.getLifecycleScope(this));
+
+        mCallIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_call_white_24dp, R.attr.colorPrimary);
+        mEmailIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_email_24dp, R.attr.colorPrimary);
+        mLinkIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_note_24dp, R.attr.colorPrimary);
+        mMapIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_map_24dp, R.attr.colorPrimary);
+        mBrowserIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_browser_24dp, R.attr.colorPrimary);
+        mCopyIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_copy_24dp, R.attr.colorPrimary);
+        mShareIcon = DrawableUtils.tintDrawableWithAttribute(getActivity(), R.drawable.ic_share_24dp, R.attr.colorPrimary);
 
         mAutoSaveHandler = new Handler();
         mPublishTimeoutHandler = new Handler();
@@ -361,10 +376,8 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
 
             @Override
             public Cursor runQueryOnBackgroundThread(CharSequence filter) {
-                Activity activity = getActivity();
-                if (activity == null) return null;
-                Simplenote application = (Simplenote) activity.getApplication();
-                Query<Tag> query = application.getTagsBucket().query();
+                if (getActivity() == null || mTagsBucket == null) return null;
+                Query<Tag> query = mTagsBucket.query();
                 // make the tag name available to the cursor
                 query.include(Tag.NAME_PROPERTY);
                 // sort the tags by their names
@@ -400,14 +413,15 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
                     return null;
                 }
 
-                Simplenote application = (Simplenote) mActivity.getApplication();
-                Query<Note> query = application.getNotesBucket().query();
-                query.include(Note.PINNED_INDEX_NAME);
-                query.include(Note.TITLE_INDEX_NAME);
-                query.where(Note.DELETED_PROPERTY, Query.ComparisonType.NOT_EQUAL_TO, true);
-                query.where(Note.TITLE_INDEX_NAME, Query.ComparisonType.LIKE, String.format("%%%s%%", filter));
-                PrefUtils.sortNoteQuery(query, requireContext(), true);
-                Cursor cursor = query.execute();
+                SortOrder sortOrder = SortOrder.Companion.fromPreference(
+                        PrefUtils.getIntPref(requireContext(), PrefUtils.PREF_SORT_ORDER));
+                NoteQueryResult result = mNoteEditorStreams.interlinkSuggestions(filter.toString(), sortOrder);
+
+                if (!(result instanceof NoteQueryResult.Notes)) {
+                    return null;
+                }
+
+                Cursor cursor = ((NoteQueryResult.Notes) result).getCursor();
 
                 final int heightAutocomplete = DisplayUtils.dpToPx(requireContext(), cursor.getCount() * 48);
                 final int heightDisplay = DisplayUtils.getDisplayPixelSize(requireContext()).y;
@@ -441,16 +455,21 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         if (savedInstanceState != null) {
             mRestoreCursorPosition = savedInstanceState.getInt(STATE_CURSOR_POSITION, -1);
             mRestoreContentFocus = savedInstanceState.getBoolean(STATE_CONTENT_HAS_FOCUS, false);
+            mKeyboardState = new NoteEditorKeyboardState(
+                    savedInstanceState.getBoolean(STATE_KEYBOARD_DISMISSED, false));
         }
         mContentEditText.addOnSelectionChangedListener(this);
         mContentEditText.setOnCheckboxToggledListener(this);
+        mContentEditText.setOnChecklistErrorListener(
+            error -> mCrashLogging.sendReport(error, Collections.emptyMap(), null)
+        );
         mContentEditText.setMovementMethod(SimplenoteMovementMethod.getInstance());
         mContentEditText.setOnFocusChangeListener(this);
         mContentEditText.setTextSize(TypedValue.COMPLEX_UNIT_SP, PrefUtils.getFontSize(requireContext()));
         mContentEditText.setDropDownBackgroundResource(R.drawable.bg_list_popup);
         mContentEditText.setAdapter(mLinkAutocompleteAdapter);
         mTagInput = mRootView.findViewById(R.id.tag_input);
-        mTagInput.setBucketTag(((Simplenote) requireActivity().getApplication()).getTagsBucket());
+        mTagInput.setBucketTag(mTagsBucket);
         mTagInput.setDropDownBackgroundResource(R.drawable.bg_list_popup);
         mTagInput.setTokenizer(new SpaceTokenizer());
         mTagInput.setAdapter(mTagAutocompleteAdapter);
@@ -459,6 +478,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         mTagPadding = mRootView.findViewById(R.id.tag_padding);
         mHighlighter = new MatchOffsetHighlighter(mMatchHighlighter, mContentEditText);
         mPlaceholderView = mRootView.findViewById(R.id.placeholder);
+        trackKeyboardVisibility();
 
         if (DisplayUtils.isLargeScreenLandscape(getActivity()) && mNote == null) {
             mPlaceholderView.setVisibility(View.VISIBLE);
@@ -531,7 +551,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
                 AppLog.add(Type.ACTION, "Opened from list (NoteEditorFragment)");
             }
 
-            new LoadNoteTask(this).executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, key);
+            loadNote(key);
         } else if (DisplayUtils.isLargeScreenLandscape(getActivity()) && savedInstanceState != null) {
             // Restore selected note when in dual pane mode
             String noteId = savedInstanceState.getString(STATE_NOTE_ID);
@@ -650,14 +670,15 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         super.onResume();
         checkWebView();
         mIsPaused = false;
-        mNotesBucket.addListener(this);
+        mNoteEditorStreams.startChangeCollection(this);
+        mNotesBucket.addOnBeforeUpdateObjectListener(this);
         AppLog.add(Type.SYNC, "Added note bucket listener (NoteEditorFragment)");
         mTagInput.setOnTagAddedListener(this);
 
         if (mContentEditText != null) {
             mContentEditText.setTextSize(TypedValue.COMPLEX_UNIT_SP, PrefUtils.getFontSize(requireContext()));
 
-            if (mContentEditText.hasFocus()) {
+            if (mKeyboardState.shouldShowKeyboardOnResume(mContentEditText.hasFocus())) {
                 showSoftKeyboard();
             }
         }
@@ -717,7 +738,8 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
     @Override
     public void onDestroy() {
         super.onDestroy();
-        mNotesBucket.removeListener(this);
+        mNoteEditorStreams.stopChangeCollection();
+        mNotesBucket.removeOnBeforeUpdateObjectListener(this);
         AppLog.add(Type.SYNC, "Removed note bucket listener (NoteEditorFragment)");
         AppLog.add(Type.SCREEN, "Destroyed (NoteEditorFragment)");
     }
@@ -734,6 +756,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         if (mContentEditText != null) {
             outState.putInt(STATE_CURSOR_POSITION, mContentEditText.getSelectionStart());
             outState.putBoolean(STATE_CONTENT_HAS_FOCUS, mContentEditText.hasFocus());
+            outState.putBoolean(STATE_KEYBOARD_DISMISSED, mKeyboardState.isDismissed());
         }
     }
 
@@ -789,8 +812,15 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
                 setMarkdown(!item.isChecked());
                 return true;
             case R.id.menu_pin:
-                NoteUtils.setNotePin(mNote, !item.isChecked());
-                requireActivity().invalidateOptionsMenu();
+                NoteUtils.setNotePin(mNote, !item.isChecked(), requireActivity(), refreshed -> {
+                    if (refreshed != null) {
+                        mNote = refreshed;
+                    }
+
+                    if (getActivity() != null) {
+                        getActivity().invalidateOptionsMenu();
+                    }
+                });
                 return true;
             case R.id.menu_publish:
                 if (item.isChecked()) {
@@ -923,6 +953,9 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
     }
 
     private void deleteNote() {
+        // Flush pending edits before the trash write moves to the IO dispatcher, so the
+        // onPause save that follows finish() has nothing left to race it with.
+        saveNote();
         NoteUtils.deleteNote(mNote, getActivity());
         requireActivity().finish();
     }
@@ -1018,16 +1051,12 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         if (activity instanceof NoteEditorActivity) {
             NoteEditorActivity editorActivity = (NoteEditorActivity) activity;
 
-            if (mIsMarkdownEnabled) {
-                editorActivity.showTabs();
+            editorActivity.setMarkdownEnabled(mIsMarkdownEnabled);
 
-                if (mNoteMarkdownFragment == null) {
-                    // Get markdown fragment and update content
-                    mNoteMarkdownFragment = editorActivity.getNoteMarkdownFragment();
-                    mNoteMarkdownFragment.updateMarkdown(mContentEditText.getPreviewTextContent());
-                }
-            } else {
-                editorActivity.hideTabs();
+            if (mIsMarkdownEnabled && mNoteMarkdownFragment == null) {
+                // Get markdown fragment and update content
+                mNoteMarkdownFragment = editorActivity.getNoteMarkdownFragment();
+                mNoteMarkdownFragment.updateMarkdown(mContentEditText.getPreviewTextContent());
             }
         } else if (activity instanceof NotesActivity) {
             setMarkdownEnabled(mIsMarkdownEnabled);
@@ -1054,7 +1083,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         mPlaceholderView.setVisibility(View.GONE);
         mMatchOffsets = matchOffsets;
         saveNote();
-        new LoadNoteTask(this).executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, noteID);
+        loadNote(noteID);
     }
 
     private void updateNote(Note updatedNote) {
@@ -1176,7 +1205,6 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
     public void afterTextChanged(Editable editable) {
         attemptAutoList(editable);
         setTitleSpan(editable);
-        mContentEditText.fixLineSpacing();
     }
 
     @Override
@@ -1199,7 +1227,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
 
         // Temporarily remove the text watcher as we process checklists to prevent callback looping
         mContentEditText.removeTextChangedListener(this);
-        mContentEditText.processChecklists();
+        mContentEditText.processChecklists(start, count);
         mContentEditText.addTextChangedListener(this);
     }
 
@@ -1211,13 +1239,17 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
      * spans are removed when {@link MetricAffectingSpan} is removed.
      */
     private void setTitleSpan(Editable editable) {
+        if (editable == null || editable.length() == 0) {
+            return;
+        }
+
         for (MetricAffectingSpan span : editable.getSpans(0, editable.length(), MetricAffectingSpan.class)) {
             if (span instanceof RelativeSizeSpan || span instanceof StyleSpan) {
                 editable.removeSpan(span);
             }
         }
 
-        int newLinePosition = getNoteContentString().indexOf("\n");
+        int newLinePosition = TextUtils.indexOf(editable, '\n');
 
         if (newLinePosition == 0) {
             return;
@@ -1247,7 +1279,13 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
                 " / Characters: " + NoteUtils.getCharactersCount(mNote.getContent()) +
                 " / Words: " + NoteUtils.getWordCount(mNote.getContent()) + ")"
         );
-        new SaveNoteTask(this).executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+        mNoteEditorStreams.saveNote(this::saveNote, () -> {
+            if (getActivity() != null && !getActivity().isFinishing()) {
+                // Update links
+                linkifyEditorContent();
+                updateMarkdownView();
+            }
+        });
     }
 
     public boolean isPlaceholderVisible() {
@@ -1282,6 +1320,38 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         hideToolbarForLandscapeEditing();
     }
 
+    /**
+     * Keeps the landscape editing chrome and the keyboard re-show on resume in step with the keyboard.
+     *
+     * The toolbar and the markdown tabs are hidden to make room for the keyboard, so keyboard
+     * visibility is what they should follow. Focus alone is not enough: a predictive back gesture
+     * hides the keyboard at the system level without sending a key event to the view hierarchy, so
+     * SimplenoteEditText.onKeyPreIme() never runs, the content field keeps focus, and the chrome
+     * would stay hidden with no way to bring it back. For the same reason onResume() asks
+     * mKeyboardState rather than the focus whether to show the keyboard again.
+     */
+    private void trackKeyboardVisibility() {
+        mIsKeyboardVisible = false;
+
+        ViewCompat.setOnApplyWindowInsetsListener(mRootView, (view, windowInsets) -> {
+            boolean isKeyboardVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime());
+
+            if (isKeyboardVisible != mIsKeyboardVisible) {
+                mIsKeyboardVisible = isKeyboardVisible;
+                mKeyboardState.onKeyboardVisibilityChanged(isKeyboardVisible, isResumed(),
+                        mContentEditText.hasWindowFocus());
+                hideToolbarForLandscapeEditing();
+            }
+
+            return windowInsets;
+        });
+    }
+
+    @VisibleForTesting
+    boolean isKeyboardDismissed() {
+        return mKeyboardState.isDismissed();
+    }
+
     void hideToolbarForLandscapeEditing() {
         if (getActivity() == null || !(getActivity() instanceof NoteEditorActivity) || mNote == null) {
             return;
@@ -1291,6 +1361,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         int displayMode = getResources().getConfiguration().orientation;
 
         if (mContentEditText.hasFocus() &&
+                mIsKeyboardVisible &&
                 displayMode == Configuration.ORIENTATION_LANDSCAPE &&
                 !activity.isPreviewTabSelected()) {
             if (mNote.isMarkdownEnabled()) {
@@ -1334,24 +1405,18 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
     @Override
     public void onSharePublishClicked() {
         publishNote();
-        if (mShareBottomSheet != null) {
-            mShareBottomSheet.dismiss();
-        }
+        dismissBottomSheet(mShareBottomSheet);
     }
 
     @Override
     public void onShareUnpublishClicked() {
         unpublishNote();
-        if (mShareBottomSheet != null) {
-            mShareBottomSheet.dismiss();
-        }
+        dismissBottomSheet(mShareBottomSheet);
     }
 
     @Override
     public void onWordPressPostClicked() {
-        if (mShareBottomSheet != null) {
-            mShareBottomSheet.dismiss();
-        }
+        dismissBottomSheet(mShareBottomSheet);
 
         if (getFragmentManager() == null) {
             return;
@@ -1377,7 +1442,14 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
 
     @Override
     public void onShareDismissed() {
+        dismissBottomSheet(mShareBottomSheet);
+    }
 
+    @Override
+    public void onShareOtherClicked() {
+        if (mNote != null) {
+            showShare(mNote.getContent());
+        }
     }
 
     /**
@@ -1387,24 +1459,22 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
     @Override
     public void onHistoryCancelClicked() {
         mContentEditText.setText(mNote.getContent());
-        if (mHistoryBottomSheet != null) {
-            mHistoryBottomSheet.dismiss();
-        }
+        dismissBottomSheet(mHistoryBottomSheet);
     }
 
     @Override
     public void onHistoryRestoreClicked() {
-        if (mHistoryBottomSheet != null) {
-            mHistoryBottomSheet.dismiss();
-        }
+        dismissBottomSheet(mHistoryBottomSheet);
         saveAndSyncNote();
     }
 
     @Override
     public void onHistoryDismissed() {
-        if (!mHistoryBottomSheet.didTapOnButton()) {
+        if (mHistoryBottomSheet != null && !mHistoryBottomSheet.didTapOnButton()) {
             mContentEditText.setText(mNote.getContent());
         }
+
+        dismissBottomSheet(mHistoryBottomSheet);
 
         if (mHistoryTimeoutHandler != null) {
             mHistoryTimeoutHandler.removeCallbacks(mHistoryTimeoutRunnable);
@@ -1414,6 +1484,12 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
     @Override
     public void onHistoryUpdateNote(String content) {
         mContentEditText.setText(content);
+    }
+
+    private void dismissBottomSheet(BottomSheetDialogBase bottomSheet) {
+        if (bottomSheet != null) {
+            bottomSheet.dismiss();
+        }
     }
 
     private void saveNote() {
@@ -1526,11 +1602,18 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
 
     private void setPublishedNote(boolean isPublished) {
         if (mNote != null) {
-            mNote.setPublished(isPublished);
-            mNote.save();
+            // reset publish status in 20 seconds if we don't hear back from Simperium. Armed
+            // before the write launches so the onPause disarm and the remote-confirm cancel
+            // always run after the arm, as they did around the legacy synchronous save.
+            if (mPublishTimeoutHandler != null) {
+                mPublishTimeoutHandler.postDelayed(mPublishTimeoutRunnable, PUBLISH_TIMEOUT);
+            }
 
-            // reset publish status in 20 seconds if we don't hear back from Simperium
-            mPublishTimeoutHandler.postDelayed(mPublishTimeoutRunnable, PUBLISH_TIMEOUT);
+            mNoteEditorStreams.setPublished(mNote.getSimperiumKey(), isPublished, refreshed -> {
+                if (refreshed != null) {
+                    mNote = refreshed;
+                }
+            });
 
             AnalyticsTracker.track(
                 isPublished ? EDITOR_NOTE_PUBLISHED : EDITOR_NOTE_UNPUBLISHED,
@@ -1636,7 +1719,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
 
     private void showShare(String text) {
         startActivity(
-            ShareCompat.IntentBuilder.from(requireActivity())
+            new ShareCompat.IntentBuilder(requireActivity())
                 .setText(text)
                 .setType("text/plain")
                 .createChooserIntent()
@@ -1657,45 +1740,37 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
     private void showHistorySheet() {
         if (isAdded() && mHistoryBottomSheet != null && !mHistoryBottomSheet.isAdded()) {
             // Request revisions for the current note
-            mNotesBucket.getRevisions(mNote, MAX_REVISIONS, mHistoryBottomSheet.getRevisionsRequestCallbacks());
+            final long revisionsRequestGeneration = mHistoryBottomSheet.beginRevisionsRequest();
+            mNoteEditorStreams.getRevisions(mNote.getSimperiumKey(), MAX_REVISIONS,
+                    result -> mHistoryBottomSheet.onRevisionsResult(revisionsRequestGeneration, result));
             saveNote();
 
             mHistoryBottomSheet.show(requireFragmentManager(), mNote);
         }
     }
 
+    /* Note change stream, collected on Main by NoteEditorStreams */
     @Override
-    public void onDeleteObject(Bucket<Note> noteBucket, Note note) {
+    public String currentNoteKey() {
+        return mNote == null ? null : mNote.getSimperiumKey();
     }
 
+    // the open note changed on the network, apply the refreshed copy
     @Override
-    public void onNetworkChange(Bucket<Note> noteBucket, Bucket.ChangeType changeType, final String key) {
-        if (changeType == Bucket.ChangeType.MODIFY) {
-            if (getNote() != null && getNote().getSimperiumKey().equals(key)) {
-                try {
-                    final Note updatedNote = noteBucket.get(key);
-
-                    if (getActivity() != null) {
-                        getActivity().runOnUiThread(() -> {
-                            if (mPublishTimeoutHandler != null) {
-                                mPublishTimeoutHandler.removeCallbacks(mPublishTimeoutRunnable);
-                            }
-
-                            updateNote(updatedNote);
-                            updatePublishedState(true);
-                        });
-                    }
-                } catch (BucketObjectMissingException e) {
-                    e.printStackTrace();
-                }
-            }
+    public void onNoteModifiedRemotely(@NonNull Note updatedNote) {
+        if (mPublishTimeoutHandler != null) {
+            mPublishTimeoutHandler.removeCallbacks(mPublishTimeoutRunnable);
         }
+
+        updateNote(updatedNote);
+        updatePublishedState(true);
     }
 
     @Override
-    public void onSaveObject(Bucket<Note> noteBucket, Note note) {
+    public void onNoteSaved(@NonNull Note note) {
         if (mIsPaused) {
-            mNotesBucket.removeListener(this);
+            mNoteEditorStreams.stopChangeCollection();
+            mNotesBucket.removeOnBeforeUpdateObjectListener(this);
             AppLog.add(Type.SYNC, "Removed note bucket listener (NoteEditorFragment)");
         }
 
@@ -1721,153 +1796,71 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         note.setContent(mContentEditText.getPlainTextContent());
     }
 
-    @Override
-    public void onLocalQueueChange(Bucket<Note> bucket, Set<String> queuedObjects) {
+    private void loadNote(String noteID) {
+        mContentEditText.removeTextChangedListener(this);
+        mIsLoadingNote = true;
 
+        mNoteEditorStreams.loadNote(noteID, this::onNoteLoaded);
     }
 
-    @Override
-    public void onSyncObject(Bucket<Note> bucket, String key) {
-
-    }
-
-    private static class LoadNoteTask extends AsyncTask<String, Void, Void> {
-        WeakReference<NoteEditorFragment> mNoteEditorFragmentReference;
-
-        LoadNoteTask(NoteEditorFragment fragment) {
-            mNoteEditorFragmentReference = new WeakReference<>(fragment);
+    private void onNoteLoaded(Note note) {
+        if (getActivity() == null || getActivity().isFinishing()) {
+            return;
         }
 
-        @Override
-        protected void onPreExecute() {
-            NoteEditorFragment fragment = mNoteEditorFragmentReference.get();
+        if (note != null) {
+            mNote = note;
 
-            if (fragment != null) {
-                fragment.mContentEditText.removeTextChangedListener(fragment);
-                fragment.mIsLoadingNote = true;
+            // Set the current note in NotesActivity when on a tablet
+            if (getActivity() instanceof NotesActivity) {
+                ((NotesActivity) getActivity()).setCurrentNote(mNote);
             }
+
+            // Set markdown and preview flags for current note
+            mIsMarkdownEnabled = mNote.isMarkdownEnabled();
+            mIsPreviewEnabled = mNote.isPreviewEnabled();
+            AppLog.add(
+                Type.SYNC,
+                "Loaded note (ID: " + mNote.getSimperiumKey() +
+                    " / Title: " + mNote.getTitle() +
+                    " / Characters: " + NoteUtils.getCharactersCount(mNote.getContent()) +
+                    " / Words: " + NoteUtils.getWordCount(mNote.getContent()) + ")"
+            );
         }
 
-        @Override
-        protected Void doInBackground(String... args) {
-            NoteEditorFragment fragment = mNoteEditorFragmentReference.get();
+        refreshContent(false);
 
-            if (fragment == null || fragment.getActivity() == null) {
-                return null;
-            }
+        if (mMatchOffsets != null) {
+            int columnIndex = mNote.getBucket().getSchema().getFullTextIndex().getColumnIndex(Note.CONTENT_PROPERTY);
+            mHighlighter.highlightMatches(mMatchOffsets, columnIndex);
+        }
 
-            String noteID = args[0];
-            Simplenote application = (Simplenote) fragment.getActivity().getApplication();
-            Bucket<Note> notesBucket = application.getNotesBucket();
+        mContentEditText.addTextChangedListener(this);
 
-            try {
-                fragment.mNote = notesBucket.get(noteID);
+        if (mNote != null && mNote.getContent().isEmpty()) {
+            // Show soft keyboard
+            mContentEditText.requestFocus();
 
-                // Set the current note in NotesActivity when on a tablet
-                if (fragment.getActivity() instanceof NotesActivity) {
-                    ((NotesActivity) fragment.getActivity()).setCurrentNote(fragment.mNote);
+            new Handler().postDelayed(() -> {
+                if (getActivity() == null) {
+                    return;
                 }
 
-                // Set markdown and preview flags for current note
-                if (fragment.mNote != null) {
-                    fragment.mIsMarkdownEnabled = fragment.mNote.isMarkdownEnabled();
-                    fragment.mIsPreviewEnabled = fragment.mNote.isPreviewEnabled();
-                    AppLog.add(
-                        Type.SYNC,
-                        "Loaded note (ID: " + fragment.mNote.getSimperiumKey() +
-                            " / Title: " + fragment.mNote.getTitle() +
-                            " / Characters: " + NoteUtils.getCharactersCount(fragment.mNote.getContent()) +
-                            " / Words: " + NoteUtils.getWordCount(fragment.mNote.getContent()) + ")"
-                    );
+                InputMethodManager inputMethodManager = (InputMethodManager) getActivity().getSystemService(Context.INPUT_METHOD_SERVICE);
+
+                if (inputMethodManager != null) {
+                    inputMethodManager.showSoftInput(mContentEditText, 0);
                 }
-            } catch (BucketObjectMissingException e) {
-                // See if the note is in the object store
-                Bucket.ObjectCursor<Note> notesCursor = notesBucket.allObjects();
-
-                while (notesCursor.moveToNext()) {
-                    Note currentNote = notesCursor.getObject();
-
-                    if (currentNote != null && currentNote.getSimperiumKey().equals(noteID)) {
-                        fragment.mNote = currentNote;
-                        return null;
-                    }
-                }
-            }
-
-            return null;
+            }, 100);
+        } else if (mNote != null) {
+            // If we have a valid note, hide the placeholder
+            setPlaceholderVisible(false);
         }
 
-        @Override
-        protected void onPostExecute(Void nada) {
-            final NoteEditorFragment fragment = mNoteEditorFragmentReference.get();
-            if (fragment == null || fragment.getActivity() == null || fragment.getActivity().isFinishing()) {
-                return;
-            }
-
-            fragment.refreshContent(false);
-
-            if (fragment.mMatchOffsets != null) {
-                int columnIndex = fragment.mNote.getBucket().getSchema().getFullTextIndex().getColumnIndex(Note.CONTENT_PROPERTY);
-                fragment.mHighlighter.highlightMatches(fragment.mMatchOffsets, columnIndex);
-            }
-
-            fragment.mContentEditText.addTextChangedListener(fragment);
-
-            if (fragment.mNote != null && fragment.mNote.getContent().isEmpty()) {
-                // Show soft keyboard
-                fragment.mContentEditText.requestFocus();
-
-                new Handler().postDelayed(() -> {
-                    if (fragment.getActivity() == null) {
-                        return;
-                    }
-
-                    InputMethodManager inputMethodManager = (InputMethodManager) fragment.getActivity().getSystemService(Context.INPUT_METHOD_SERVICE);
-
-                    if (inputMethodManager != null) {
-                        inputMethodManager.showSoftInput(fragment.mContentEditText, 0);
-                    }
-                }, 100);
-            } else if (fragment.mNote != null) {
-                // If we have a valid note, hide the placeholder
-                fragment.setPlaceholderVisible(false);
-            }
-
-            fragment.updateMarkdownView();
-            fragment.requireActivity().invalidateOptionsMenu();
-            fragment.linkifyEditorContent();
-            fragment.mIsLoadingNote = false;
-        }
-    }
-
-    private static class SaveNoteTask extends AsyncTask<Void, Void, Void> {
-        WeakReference<NoteEditorFragment> mNoteEditorFragmentReference;
-
-        SaveNoteTask(NoteEditorFragment fragment) {
-            mNoteEditorFragmentReference = new WeakReference<>(fragment);
-        }
-
-        @Override
-        protected Void doInBackground(Void... args) {
-            NoteEditorFragment fragment = mNoteEditorFragmentReference.get();
-
-            if (fragment != null) {
-                fragment.saveNote();
-            }
-
-            return null;
-        }
-
-        @Override
-        protected void onPostExecute(Void nada) {
-            NoteEditorFragment fragment = mNoteEditorFragmentReference.get();
-
-            if (fragment != null && fragment.getActivity() != null && !fragment.getActivity().isFinishing()) {
-                // Update links
-                fragment.linkifyEditorContent();
-                fragment.updateMarkdownView();
-            }
-        }
+        updateMarkdownView();
+        requireActivity().invalidateOptionsMenu();
+        linkifyEditorContent();
+        mIsLoadingNote = false;
     }
 
     private void linkifyEditorContent() {
@@ -1902,20 +1895,6 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         }
     }
 
-    private ColorStateList getChipBackgroundColor() {
-        int[][] states = new int[][] {
-            new int[] { android.R.attr.state_checked}, // checked
-            new int[] {-android.R.attr.state_checked}  // unchecked
-        };
-
-        int[] colors = new int[] {
-            ThemeUtils.getColorFromAttribute(requireContext(), R.attr.chipCheckedOnBackgroundColor),
-            ThemeUtils.getColorFromAttribute(requireContext(), R.attr.chipCheckedOffBackgroundColor)
-        };
-
-        return new ColorStateList(states, colors);
-    }
-
     private void setChips(List<String> tags) {
         mTagPadding.setVisibility(tags.size() > 0 ? View.VISIBLE : View.GONE);
         mTagChips.setVisibility(tags.size() > 0 ? View.VISIBLE : View.GONE);
@@ -1923,12 +1902,10 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         mTagChips.removeAllViews();
 
         for (String tag : tags) {
-            final Chip chip = new Chip(requireContext());
+            final Chip chip = (Chip) getLayoutInflater().inflate(R.layout.tag_chip, mTagChips, false);
             chip.setText(tag);
-            chip.setCheckable(true);
             chip.setCheckedIcon(null);
-            chip.setChipBackgroundColor(getChipBackgroundColor());
-            chip.setTextColor(ThemeUtils.getColorFromAttribute(requireContext(), R.attr.chipTextColor));
+            chip.setCloseIconVisible(false);
             chip.setStateListAnimator(null);
             chip.setOnCheckedChangeListener((buttonView, isChecked) -> chip.setCloseIconVisible(isChecked));
             chip.setOnCloseIconClickListener(view -> {

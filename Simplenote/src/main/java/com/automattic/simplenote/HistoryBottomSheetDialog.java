@@ -13,20 +13,16 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
-import androidx.fragment.app.FragmentActivity;
 import androidx.fragment.app.FragmentManager;
 
 import com.automattic.simplenote.models.Note;
+import com.automattic.simplenote.repositories.RevisionsResult;
 import com.automattic.simplenote.utils.DateTimeUtils;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
-import com.simperium.client.Bucket;
-
-import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.Map;
 
 public class HistoryBottomSheetDialog extends BottomSheetDialogBase {
     public static final String TAG = HistoryBottomSheetDialog.class.getSimpleName();
@@ -136,14 +132,9 @@ public class HistoryBottomSheetDialog extends BottomSheetDialogBase {
             getDialog().setOnShowListener(new DialogInterface.OnShowListener() {
                 @Override
                 public void onShow(DialogInterface dialogInterface) {
-                    BottomSheetDialog bottomSheetDialog = (BottomSheetDialog) dialogInterface;
-                    FrameLayout bottomSheet = bottomSheetDialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
-
-                    if (bottomSheet != null) {
-                        BottomSheetBehavior behavior = BottomSheetBehavior.from(bottomSheet);
-                        behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
-                        behavior.setSkipCollapsed(true);
-                    }
+                    BottomSheetBehavior<FrameLayout> behavior = ((BottomSheetDialog) dialogInterface).getBehavior();
+                    behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+                    behavior.setSkipCollapsed(true);
                 }
             });
 
@@ -173,54 +164,36 @@ public class HistoryBottomSheetDialog extends BottomSheetDialogBase {
         }
     }
 
-    public Bucket.RevisionsRequestCallbacks<Note> getRevisionsRequestCallbacks() {
-        final long requestGeneration = ++mRevisionsRequestGeneration;
+    public long beginRevisionsRequest() {
         mNoteRevisionsList = null;
-        return new Bucket.RevisionsRequestCallbacks<Note>() {
-            // Note: These callbacks won't be running on the main thread
-            @Override
-            public void onComplete(Map<Integer, Note> revisionsMap) {
-                ArrayList<Note> revisions = new ArrayList<>(revisionsMap.values());
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (requestGeneration != mRevisionsRequestGeneration || mNote == null) {
-                            return;
-                        }
-
-                        mNoteRevisionsList = revisions;
-                        updateProgressBar();
-                    }
-                });
-            }
-
-            @Override
-            public void onRevision(String key, int version, JSONObject object) {
-            }
-
-            @Override
-            public void onError(Throwable exception) {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        Dialog dialog = getDialog();
-                        if (requestGeneration != mRevisionsRequestGeneration || dialog == null || !dialog.isShowing()
-                                || mProgressBar == null || mErrorText == null) {
-                            return;
-                        }
-
-                        mProgressBar.setVisibility(View.GONE);
-                        mErrorText.setVisibility(View.VISIBLE);
-                    }
-                });
-            }
-        };
+        return ++mRevisionsRequestGeneration;
     }
 
-    private void runOnUiThread(@NonNull Runnable runnable) {
-        FragmentActivity activity = mFragment.getActivity();
-        if (activity != null) {
-            activity.runOnUiThread(runnable);
+    public void onRevisionsResult(long requestGeneration, RevisionsResult result) {
+        if (requestGeneration != mRevisionsRequestGeneration) {
+            return;
+        }
+
+        if (result instanceof RevisionsResult.Success) {
+            if (!mFragment.isAdded() || mNote == null) {
+                return;
+            }
+
+            // Copy into an array list, to work better with the 0-index based seekbar
+            mNoteRevisionsList = new ArrayList<>(((RevisionsResult.Success) result).getRevisions());
+            updateProgressBar();
+        } else {
+            if (!mFragment.isAdded()) {
+                return;
+            }
+
+            Dialog dialog = getDialog();
+            if (dialog == null || !dialog.isShowing() || mProgressBar == null || mErrorText == null) {
+                return;
+            }
+
+            mProgressBar.setVisibility(View.GONE);
+            mErrorText.setVisibility(View.VISIBLE);
         }
     }
 

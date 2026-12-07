@@ -14,37 +14,27 @@ import android.app.Dialog;
 import android.view.View;
 
 import androidx.fragment.app.Fragment;
-import androidx.fragment.app.FragmentActivity;
 import androidx.fragment.app.FragmentManager;
 
 import com.automattic.simplenote.models.Note;
-import com.simperium.client.Bucket;
+import com.automattic.simplenote.repositories.RevisionsResult;
 
 import org.junit.Before;
 import org.junit.Test;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.Collections;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class HistoryBottomSheetDialogTest {
     private Fragment mHostFragment;
-    private FragmentActivity mHostActivity;
     private HistoryBottomSheetDialog mSheet;
 
     @Before
     public void setUp() {
         mHostFragment = mock(Fragment.class);
-        mHostActivity = mock(FragmentActivity.class);
         when(mHostFragment.isAdded()).thenReturn(true);
-        when(mHostFragment.getActivity()).thenReturn(mHostActivity);
-        when(mHostFragment.requireActivity()).thenReturn(mHostActivity);
-        doAnswer(invocation -> {
-            invocation.<Runnable>getArgument(0).run();
-            return null;
-        }).when(mHostActivity).runOnUiThread(any(Runnable.class));
         mSheet = new HistoryBottomSheetDialog(
                 mHostFragment,
                 mock(HistoryBottomSheetDialog.HistorySheetListener.class)
@@ -84,11 +74,11 @@ public class HistoryBottomSheetDialogTest {
         Note olderRevision = mock(Note.class);
         Note currentRevision = mock(Note.class);
         ReflectionHelpers.setField(mSheet, "mNote", currentNote);
-        Bucket.RevisionsRequestCallbacks<Note> olderCallbacks = mSheet.getRevisionsRequestCallbacks();
-        Bucket.RevisionsRequestCallbacks<Note> currentCallbacks = mSheet.getRevisionsRequestCallbacks();
+        long olderGeneration = mSheet.beginRevisionsRequest();
+        long currentGeneration = mSheet.beginRevisionsRequest();
 
-        currentCallbacks.onComplete(revisions(currentRevision));
-        olderCallbacks.onComplete(revisions(olderRevision));
+        mSheet.onRevisionsResult(currentGeneration, revisionsResult(currentRevision));
+        mSheet.onRevisionsResult(olderGeneration, revisionsResult(olderRevision));
 
         ArrayList<Note> revisions = ReflectionHelpers.getField(mSheet, "mNoteRevisionsList");
         assertSame(currentRevision, revisions.get(0));
@@ -98,24 +88,21 @@ public class HistoryBottomSheetDialogTest {
     public void completionQueuedBeforeNewRequestCannotApplyAfterIt() {
         Note currentNote = mock(Note.class);
         Note olderRevision = mock(Note.class);
-        ArrayList<Runnable> uiTasks = new ArrayList<>();
+        ArrayList<Runnable> deliveries = new ArrayList<>();
         ReflectionHelpers.setField(mSheet, "mNote", currentNote);
-        doAnswer(invocation -> {
-            uiTasks.add(invocation.getArgument(0));
-            return null;
-        }).when(mHostActivity).runOnUiThread(any(Runnable.class));
-        Bucket.RevisionsRequestCallbacks<Note> olderCallbacks = mSheet.getRevisionsRequestCallbacks();
+        long olderGeneration = mSheet.beginRevisionsRequest();
+        RevisionsResult olderResult = revisionsResult(olderRevision);
 
-        olderCallbacks.onComplete(revisions(olderRevision));
-        mSheet.getRevisionsRequestCallbacks();
-        uiTasks.get(0).run();
+        deliveries.add(() -> mSheet.onRevisionsResult(olderGeneration, olderResult));
+        mSheet.beginRevisionsRequest();
+        deliveries.get(0).run();
 
         assertNull(ReflectionHelpers.getField(mSheet, "mNoteRevisionsList"));
     }
 
     @Test
     public void errorWithoutDialogDoesNotTouchDestroyedViews() {
-        mSheet.getRevisionsRequestCallbacks().onError(new RuntimeException("request failed"));
+        mSheet.onRevisionsResult(mSheet.beginRevisionsRequest(), RevisionsResult.Failure.INSTANCE);
     }
 
     @Test
@@ -128,15 +115,13 @@ public class HistoryBottomSheetDialogTest {
         ReflectionHelpers.setField(mSheet, "mProgressBar", progress);
         ReflectionHelpers.setField(mSheet, "mErrorText", error);
 
-        mSheet.getRevisionsRequestCallbacks().onError(new RuntimeException("request failed"));
+        mSheet.onRevisionsResult(mSheet.beginRevisionsRequest(), RevisionsResult.Failure.INSTANCE);
 
         verify(progress).setVisibility(View.GONE);
         verify(error).setVisibility(View.VISIBLE);
     }
 
-    private Map<Integer, Note> revisions(Note revision) {
-        Map<Integer, Note> revisions = new LinkedHashMap<>();
-        revisions.put(1, revision);
-        return revisions;
+    private RevisionsResult revisionsResult(Note revision) {
+        return new RevisionsResult.Success(Collections.singletonList(revision));
     }
 }

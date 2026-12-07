@@ -1,133 +1,108 @@
-package com.automattic.simplenote.authentication;
+package com.automattic.simplenote.authentication
 
-import android.content.Intent;
-import android.os.Bundle;
-import android.view.MenuItem;
-
-import androidx.activity.OnBackPressedCallback;
-import androidx.annotation.Nullable;
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.appcompat.widget.Toolbar;
-import androidx.fragment.app.Fragment;
-import androidx.fragment.app.FragmentManager;
-
-import com.automattic.simplenote.R;
-import com.automattic.simplenote.ThemedAppCompatActivity;
-import com.automattic.simplenote.authentication.magiclink.MagicLinkConfirmationFragment;
-import com.automattic.simplenote.utils.SystemBarUtils;
-
-import dagger.hilt.android.AndroidEntryPoint;
+import android.content.Intent
+import android.os.Bundle
+import android.view.MenuItem
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.widget.Toolbar
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
+import com.automattic.simplenote.R
+import com.automattic.simplenote.ThemedAppCompatActivity
+import com.automattic.simplenote.authentication.magiclink.MagicLinkConfirmationFragment
+import com.automattic.simplenote.utils.SystemBarUtils
+import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
-public class SimplenoteSignupActivity extends ThemedAppCompatActivity {
-    public final static String SIGNUP_FRAGMENT_TAG = "signup";
+class SimplenoteSignupActivity : ThemedAppCompatActivity() {
+    private lateinit var toolbar: Toolbar
 
-    // Used to differentiate between sign in and sign up in the sign in activity
-    public static final String KEY_IS_LOGIN = "KEY_IS_LOGIN";
-
-    Toolbar mToolbar;
-
-    FragmentManager.OnBackStackChangedListener mBackstackListener = new FragmentManager.OnBackStackChangedListener() {
-        @Override
-        public void onBackStackChanged() {
-            final Fragment fragment = getSupportFragmentManager().findFragmentByTag(SIGNUP_FRAGMENT_TAG);
-            if (fragment instanceof SignInFragment) {
-                mToolbar.setTitle(R.string.login_screen_title);
-            } else if (fragment instanceof SignupFragment) {
-                mToolbar.setTitle(R.string.simperium_button_signup);
-            } else if (fragment instanceof MagicLinkConfirmationFragment) {
-                mToolbar.setTitle(R.string.magic_link_enter_code_title);
-            }
+    private val backStackListener = FragmentManager.OnBackStackChangedListener {
+        val fragment = supportFragmentManager.findFragmentByTag(SIGNUP_FRAGMENT_TAG)
+        when {
+            fragment is SignInFragment -> toolbar.setTitle(R.string.login_screen_title)
+            fragment is SignupFragment -> toolbar.setTitle(R.string.simperium_button_signup)
+            fragment is MagicLinkConfirmationFragment -> toolbar.setTitle(R.string.magic_link_enter_code_title)
         }
-    };
+    }
 
-    @Override
-    protected void onCreate(@Nullable Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_signup);
-        final boolean isSignUp = !getIntent().getBooleanExtra(KEY_IS_LOGIN, false);
-        initContainer(isSignUp);
-        initToolbar(isSignUp);
+    private val returnToAuthOnBack = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            val fragment = supportFragmentManager.findFragmentByTag(SIGNUP_FRAGMENT_TAG)
+            if (fragment is MagicLinkConfirmationFragment) {
+                // Old logic doesn't expect a backstack of fragments. This is to fit magic links only.
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+                return
+            }
+            // This is weird. But see SimplenoteCredentialsActivity for why this is necessary.
+            startActivity(Intent(this@SimplenoteSignupActivity, SimplenoteAuthenticationActivity::class.java))
+            finish()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_signup)
+        val isSignUp = !intent.getBooleanExtra(KEY_IS_LOGIN, false)
+        initContainer(isSignUp)
+        initToolbar(isSignUp)
 
         // Edge-to-edge comes from ThemedAppCompatActivity; wire this screen's insets.
         SystemBarUtils.applyInsets(
             findViewById(R.id.main),
-            mToolbar,
+            toolbar,
             findViewById(R.id.fragment_container)
-        );
+        )
 
-        getOnBackPressedDispatcher().addCallback(this, mReturnToAuthOnBack);
+        onBackPressedDispatcher.addCallback(this, returnToAuthOnBack)
     }
 
-    private void initContainer(final boolean isSignUp) {
-        Fragment fragment = getSupportFragmentManager().findFragmentByTag(SIGNUP_FRAGMENT_TAG);
-        if (fragment == null) {
-            fragment = createFragment(isSignUp);
-            getSupportFragmentManager().beginTransaction()
-                    .replace(R.id.fragment_container, fragment, SIGNUP_FRAGMENT_TAG)
-                    .commit();
+    override fun onPause() {
+        super.onPause()
+        supportFragmentManager.removeOnBackStackChangedListener(backStackListener)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        supportFragmentManager.addOnBackStackChangedListener(backStackListener)
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (item.itemId == android.R.id.home) {
+            onBackPressedDispatcher.onBackPressed()
+            return true
+        }
+        return super.onOptionsItemSelected(item)
+    }
+
+    private fun initContainer(isSignUp: Boolean) {
+        if (supportFragmentManager.findFragmentByTag(SIGNUP_FRAGMENT_TAG) == null) {
+            supportFragmentManager.beginTransaction()
+                .replace(R.id.fragment_container, createFragment(isSignUp), SIGNUP_FRAGMENT_TAG)
+                .commit()
         }
     }
 
-    private Fragment createFragment(final boolean isSignUp) {
-        if (isSignUp) {
-            return new SignupFragment();
-        } else {
-            return new SignInFragment();
+    private fun initToolbar(isSignUp: Boolean) {
+        toolbar = findViewById(com.simperium.R.id.toolbar)
+        toolbar.setTitle(if (isSignUp) R.string.simperium_button_signup else R.string.login_screen_title)
+        setSupportActionBar(toolbar)
+
+        supportActionBar?.apply {
+            setDisplayHomeAsUpEnabled(true)
+            setDisplayShowHomeEnabled(true)
         }
     }
 
-    @Override
-    protected void onPause() {
-        super.onPause();
-        getSupportFragmentManager().removeOnBackStackChangedListener(mBackstackListener);
+    private fun createFragment(isSignUp: Boolean): Fragment =
+        if (isSignUp) SignupFragment() else SignInFragment()
+
+    companion object {
+        const val SIGNUP_FRAGMENT_TAG = "signup"
+
+        // Used to differentiate between sign in and sign up in the sign in activity
+        const val KEY_IS_LOGIN = "KEY_IS_LOGIN"
     }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        getSupportFragmentManager().addOnBackStackChangedListener(mBackstackListener);
-    }
-
-    private void initToolbar(final boolean isSignUp) {
-        mToolbar = findViewById(com.simperium.R.id.toolbar);
-        if (isSignUp) {
-            mToolbar.setTitle(R.string.simperium_button_signup);
-        } else {
-            mToolbar.setTitle(R.string.login_screen_title);
-        }
-        setSupportActionBar(mToolbar);
-
-        if (getSupportActionBar() != null) {
-            getSupportActionBar().setDisplayHomeAsUpEnabled(true);
-            getSupportActionBar().setDisplayShowHomeEnabled(true);
-        }
-    }
-
-    @Override
-    public boolean onOptionsItemSelected(MenuItem item) {
-        if (item.getItemId() ==  android.R.id.home) {
-            getOnBackPressedDispatcher().onBackPressed();
-            return true;
-        } else {
-            return super.onOptionsItemSelected(item);
-        }
-    }
-
-    private final OnBackPressedCallback mReturnToAuthOnBack = new OnBackPressedCallback(true) {
-        @Override
-        public void handleOnBackPressed() {
-            Fragment fragment = getSupportFragmentManager().findFragmentByTag(SIGNUP_FRAGMENT_TAG);
-            if (fragment instanceof MagicLinkConfirmationFragment) {
-                // Old logic doesn't expect a backstack of fragments. This is to fit magic links only.
-                setEnabled(false);
-                getOnBackPressedDispatcher().onBackPressed();
-                setEnabled(true);
-                return;
-            }
-            // This is weird. But see SimplenoteCredentialsActivity for why this is necessary.
-            startActivity(new Intent(SimplenoteSignupActivity.this, SimplenoteAuthenticationActivity.class));
-            finish();
-        }
-    };
 }

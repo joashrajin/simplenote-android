@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.content.pm.PackageInfo
 import android.os.Bundle
 import android.os.Looper
 import android.webkit.WebView
@@ -12,6 +13,7 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
+import com.automattic.simplenote.utils.BrowserUtils
 import com.simperium.client.Bucket
 import dagger.hilt.android.internal.managers.ActivityComponentManager
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -29,6 +31,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +40,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowWebView
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltAndroidTest
@@ -55,6 +59,14 @@ class NoteMarkdownFragmentTest {
     @Before
     fun setUp() {
         hiltRule.inject()
+        BrowserUtils.resetIsWebViewInstalledForTesting()
+        ShadowWebView.setCurrentWebViewPackage(PackageInfo().apply { packageName = "com.google.android.webview" })
+    }
+
+    @After
+    fun tearDown() {
+        ShadowWebView.setCurrentWebViewPackage(null)
+        BrowserUtils.resetIsWebViewInstalledForTesting()
     }
 
     @Test

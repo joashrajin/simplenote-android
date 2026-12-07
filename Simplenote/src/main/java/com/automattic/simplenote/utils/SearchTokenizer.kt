@@ -1,6 +1,6 @@
 package com.automattic.simplenote.utils
 
-class SearchTokenizer(private val mRawQuery: String?) {
+class SearchTokenizer(private val rawQuery: String?) {
 
     companion object {
         const val EMPTY = ""
@@ -15,14 +15,14 @@ class SearchTokenizer(private val mRawQuery: String?) {
     }
 
     private fun parseQuery(): String {
-        if (mRawQuery.isNullOrEmpty()) {
+        if (rawQuery.isNullOrEmpty()) {
             return EMPTY
         }
 
-        val query = StringBuilder(mRawQuery.length)
+        val query = StringBuilder(rawQuery.length)
 
         // iterate through each character
-        val length = mRawQuery.length
+        val length = rawQuery.length
 
         // if we have an open " or not
         var inStrictTerm = false
@@ -48,7 +48,7 @@ class SearchTokenizer(private val mRawQuery: String?) {
 
         for (position in 0 until length) {
             last = current
-            current = mRawQuery[position]
+            current = rawQuery[position]
 
             // if the last character was an \ and we weren't already escaped
             isEscaped = last == ESCAPE && !isEscaped
@@ -96,9 +96,7 @@ class SearchTokenizer(private val mRawQuery: String?) {
             if (current == HYPHEN && last != SPACE && position != 0) {
                 // If we have a hyphen character between two terms, with no space between them
                 if (!hasHyphen) {
-                    val space = SPACE.toString()
-                    val lastCharacter = last.toString()
-                    val tokenStartIndex = query.lastIndexOf(space, query.indexOf(lastCharacter))
+                    val tokenStartIndex = query.lastIndexOf(SPACE)
                     query.insert(Math.max(0, tokenStartIndex + 1), DOUBLE_QUOTE)
                     hasHyphen = true
                 }

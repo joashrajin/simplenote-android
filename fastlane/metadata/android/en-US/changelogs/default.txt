@@ -1,1 +1,1 @@
-We've improved note editing reliability by fixing an issue that could cause an error when working with very large notes, making it easier to capture and update your content without interruption.
+Sharing a note now opens the system share sheet, so all your apps, such as Gmail and WhatsApp, are available. Note titles no longer show the "#" of Markdown headings, and the Markdown preview now shows notes from the desktop apps correctly. We also fixed crashes with checklists, login links and the back gesture.

@@ -2,9 +2,11 @@ package com.automattic.simplenote
 
 import android.app.Application
 import android.os.Bundle
+import android.os.Looper
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.FragmentFactory
 import com.automattic.simplenote.utils.ThemeUtils
+import org.junit.After
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -12,11 +14,24 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class ShortcutDialogFragmentTest {
+    private val controllers = mutableListOf<ActivityController<AppCompatActivity>>()
+
+    @After
+    fun tearDown() {
+        controllers.forEach { it.close() }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun buildActivity(): ActivityController<AppCompatActivity> =
+        Robolectric.buildActivity(AppCompatActivity::class.java).also { controllers.add(it) }
+
     @Test
     fun defaultFactoryCanInstantiateFragment() {
         val fragment = instantiate()
@@ -36,7 +51,7 @@ class ShortcutDialogFragmentTest {
 
     @Test
     fun showShortcutsSkipsWhenActivityIsFinishing() {
-        val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
+        val controller = buildActivity()
         controller.get().setTheme(ThemeUtils.getStyle(controller.get()))
         val activity = controller.setup().get()
         activity.finish()
@@ -48,7 +63,7 @@ class ShortcutDialogFragmentTest {
 
     @Test
     fun showShortcutsSkipsWhenFragmentManagerStateIsSaved() {
-        val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
+        val controller = buildActivity()
         controller.get().setTheme(ThemeUtils.getStyle(controller.get()))
         val activity = controller.setup().get()
         controller.pause().stop().saveInstanceState(Bundle())
@@ -60,7 +75,7 @@ class ShortcutDialogFragmentTest {
 
     @Test
     fun onCreateDialogHandlesMissingArgumentsWithoutCrashing() {
-        val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
+        val controller = buildActivity()
         controller.get().setTheme(ThemeUtils.getStyle(controller.get()))
         val activity = controller.setup().get()
         val fragment = ShortcutDialogFragment()

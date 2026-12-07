@@ -741,10 +741,15 @@ class NoteListViewModelTest {
             return gate.await()
         }
 
-        override fun tagChanges(): Flow<Unit> = emptyFlow()
-        override suspend fun tagItems(): List<TagItem> = emptyList()
-        override suspend fun allTags(): List<Tag> = emptyList()
-        override suspend fun searchTags(search: String): List<Tag> = emptyList()
+        override fun saveTag(tagName: String): Boolean = true
+        override fun isTagValid(tagName: String): Boolean = true
+        override fun isTagMissing(tagName: String): Boolean = false
+        override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
+        override fun getCanonicalTagName(tagName: String): String = tagName
+        override fun renameTag(tagName: String, oldTag: Tag): Boolean = true
+        override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
+        override suspend fun allTags(): List<TagItem> = emptyList()
+        override suspend fun searchTags(query: String): List<TagItem> = emptyList()
         override suspend fun deleteTag(tag: Tag) = Unit
     }
 }

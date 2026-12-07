@@ -34,6 +34,11 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 
+import javax.inject.Inject;
+
+import dagger.hilt.android.AndroidEntryPoint;
+
+@AndroidEntryPoint
 public class InfoBottomSheetDialog extends BottomSheetDialogBase {
     public static final String TAG = InfoBottomSheetDialog.class.getSimpleName();
 
@@ -45,6 +50,8 @@ public class InfoBottomSheetDialog extends BottomSheetDialogBase {
     private static final long NO_REQUEST = 0L;
 
     private final Observer<ReferenceState> mReferenceObserver = this::onReferenceStateChanged;
+
+    @Inject SyncTimes<Note> noteSyncTimes;
 
     private LinearLayout mDateTimeSyncedLayout;
     private LinearLayout mReferencesLayout;
@@ -88,15 +95,10 @@ public class InfoBottomSheetDialog extends BottomSheetDialogBase {
             getDialog().setOnShowListener(new DialogInterface.OnShowListener() {
                 @Override
                 public void onShow(DialogInterface dialogInterface) {
-                    BottomSheetDialog bottomSheetDialog = (BottomSheetDialog) dialogInterface;
-                    FrameLayout bottomSheet = bottomSheetDialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
-
-                    if (bottomSheet != null) {
-                        BottomSheetBehavior<FrameLayout> behavior = BottomSheetBehavior.from(bottomSheet);
-                        behavior.setPeekHeight(DisplayUtils.getDisplayPixelSize(requireContext()).y / 2);
-                        behavior.setState(BottomSheetBehavior.STATE_COLLAPSED);
-                        behavior.setSkipCollapsed(true);
-                    }
+                    BottomSheetBehavior<FrameLayout> behavior = ((BottomSheetDialog) dialogInterface).getBehavior();
+                    behavior.setPeekHeight(DisplayUtils.getDisplayPixelSize(requireContext()).y / 2);
+                    behavior.setState(BottomSheetBehavior.STATE_COLLAPSED);
+                    behavior.setSkipCollapsed(true);
                 }
             });
         }
@@ -120,9 +122,7 @@ public class InfoBottomSheetDialog extends BottomSheetDialogBase {
                 calendarFromMillis(arguments.getLong(ARG_MODIFIED))
         ));
 
-        Calendar sync = ((Simplenote) requireActivity().getApplication())
-                .getNoteSyncTimes()
-                .getLastSyncTime(mNoteKey);
+        Calendar sync = noteSyncTimes.getLastSyncTime(mNoteKey);
         if (sync != null) {
             mDateTimeSynced.setText(DateTimeUtils.getDateTextString(requireContext(), sync));
             mDateTimeSyncedLayout.setVisibility(View.VISIBLE);

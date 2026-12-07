@@ -10,17 +10,17 @@
     android:layout_width="match_parent"
     android:orientation="vertical">
 
-    <ListView
+    <androidx.recyclerview.widget.RecyclerView
         android:id="@android:id/list"
         android:background="@android:color/transparent"
         android:clipToPadding="false"
-        android:divider="@null"
         android:layout_height="match_parent"
         android:layout_width="match_parent"
         android:paddingBottom="@dimen/note_list_item_padding_bottom_button"
         android:scrollbarStyle="outsideOverlay"
+        android:scrollbars="vertical"
         tools:listitem="@layout/note_list_row">
-    </ListView>
+    </androidx.recyclerview.widget.RecyclerView>
 
     <include
         android:id="@android:id/empty"
@@ -30,9 +30,10 @@
 
     <RelativeLayout
         android:id="@+id/suggestion_layout"
-        android:background="?attr/mainBackgroundColor"
+        android:background="?attr/colorSurface"
         android:clickable="true"
         android:focusable="true"
+        android:importantForAccessibility="no"
         android:layout_height="match_parent"
         android:layout_width="match_parent"
         android:visibility="gone">
@@ -48,7 +49,7 @@
 
     <View
         android:id="@+id/divider_line"
-        android:background="?attr/simplenoteDividerColor"
+        android:background="?attr/colorOutlineVariant"
         android:layout_gravity="end"
         android:layout_height="fill_parent"
         android:layout_width="@dimen/divider_height"
@@ -64,11 +65,7 @@
         android:layout_marginEnd="@dimen/padding_large"
         android:layout_width="wrap_content"
         android:src="@drawable/ic_new_note_24dp"
-        app:backgroundTint="?attr/fabColor"
-        app:borderWidth="0dp"
-        app:elevation="8dp"
-        app:pressedTranslationZ="12dp"
-        app:tint="?attr/fabIconColor">
+        style="@style/Widget.Simplenote.Fab">
     </com.google.android.material.floatingactionbutton.FloatingActionButton>
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

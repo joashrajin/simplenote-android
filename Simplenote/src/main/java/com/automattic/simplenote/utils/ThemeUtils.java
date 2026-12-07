@@ -9,7 +9,6 @@ import android.net.Uri;
 
 import androidx.annotation.AttrRes;
 import androidx.annotation.NonNull;
-import androidx.annotation.StyleRes;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.preference.PreferenceManager;
 
@@ -105,7 +104,7 @@ public class ThemeUtils {
             return 0;
         }
 
-        return getResourceIdFromAttribute(context, R.attr.noteEditorTextColor);
+        return getResourceIdFromAttribute(context, R.attr.colorOnSurface);
     }
 
     public static int getColorFromAttribute(@NonNull Context context, @AttrRes int attribute) {
@@ -159,47 +158,23 @@ public class ThemeUtils {
         }
     }
 
-    public static @StyleRes int getThemeFromStyle(Context context) {
+    public static int getStyle(Context context) {
         switch (PrefUtils.getStyleIndexSelected(context)) {
             case STYLE_BLACK:
-                return R.style.Theme_Simplestyle_BottomSheetDialog_Black;
+                return R.style.Style_Black;
             case STYLE_CLASSIC:
-                return R.style.Theme_Simplestyle_BottomSheetDialog_Classic;
+                return R.style.Style_Classic;
             case STYLE_MATRIX:
-                return R.style.Theme_Simplestyle_BottomSheetDialog_Matrix;
+                return R.style.Style_Matrix;
             case STYLE_MONO:
-                return R.style.Theme_Simplestyle_BottomSheetDialog_Mono;
+                return R.style.Style_Mono;
             case STYLE_PUBLICATION:
-                return R.style.Theme_Simplestyle_BottomSheetDialog_Publication;
+                return R.style.Style_Publication;
             case STYLE_SEPIA:
-                return R.style.Theme_Simplestyle_BottomSheetDialog_Sepia;
+                return R.style.Style_Sepia;
             case STYLE_DEFAULT:
             default:
-                return R.style.Theme_Simplestyle_BottomSheetDialog_Default;
-        }
-    }
-
-    public static int getStyle(Context context) {
-        if (PrefUtils.getStyleNameFromIndexSelected(context).isEmpty() || !PrefUtils.isPremium(context)) {
-            return R.style.Style_Default;
-        } else {
-            switch (PrefUtils.getStyleIndexSelected(context)) {
-                case STYLE_BLACK:
-                    return R.style.Style_Black;
-                case STYLE_CLASSIC:
-                    return R.style.Style_Classic;
-                case STYLE_MATRIX:
-                    return R.style.Style_Matrix;
-                case STYLE_MONO:
-                    return R.style.Style_Mono;
-                case STYLE_PUBLICATION:
-                    return R.style.Style_Publication;
-                case STYLE_SEPIA:
-                    return R.style.Style_Sepia;
-                case STYLE_DEFAULT:
-                default:
-                    return R.style.Style_Default;
-            }
+                return R.style.Style_Default;
         }
     }
 }

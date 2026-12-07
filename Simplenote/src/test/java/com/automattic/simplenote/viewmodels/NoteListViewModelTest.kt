@@ -83,9 +83,8 @@ class NoteListViewModelTest {
         .map { suggestion -> suggestion.name to suggestion.type }
 
     @Test
-    fun refreshBuildsAPinnedFirstRequestForEveryFilter() {
+    fun refreshBuildsAPinnedFirstRequestForEveryFilterWhenNotSearching() {
         preferencesRepository.sort = SortOrder.CREATED_ASC
-        viewModel.searchNotes("welcome tag:x", isSubmit = false)
         val filters = listOf(
             NoteFilter.AllNotes,
             NoteFilter.Trash,
@@ -101,7 +100,7 @@ class NoteListViewModelTest {
 
         assertEquals(
             filters.map { filter ->
-                NoteSearchRequest(filter, "welcome tag:x", SortOrder.CREATED_ASC, pinnedFirst = true)
+                NoteSearchRequest(filter, null, SortOrder.CREATED_ASC, pinnedFirst = true)
             },
             notesRepository.requests
         )
@@ -323,6 +322,58 @@ class NoteListViewModelTest {
     }
 
     @Test
+    fun activeSearchRefreshesStayGlobalAndUnpinnedForTagAndTrashFilters() {
+        preferencesRepository.sort = SortOrder.CREATED_ASC
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.searchNotes("hello tag:x", isSubmit = true)
+        advanceUntilIdle()
+
+        val filters = listOf(NoteFilter.InTag("shopping"), NoteFilter.Trash)
+        for (filter in filters) {
+            notesRepository.results.add(NoteQueryResult.InvalidQuery)
+            viewModel.refreshList(filter, true)
+            advanceUntilIdle()
+        }
+
+        assertEquals(
+            List(3) {
+                NoteSearchRequest(NoteFilter.AllNotes, "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false)
+            },
+            notesRepository.requests
+        )
+        assertEquals(NoteFilter.Trash, viewModel.filter)
+        assertFalse(requireNotNull(viewModel.noteList.value).isFromNavSelect)
+    }
+
+    @Test
+    fun stoppingSearchRestoresSelectedFilterAndPinnedOrderingBeforeClearingTheQuery() {
+        val filter = NoteFilter.InTag("shopping")
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.refreshList(filter, false)
+        advanceUntilIdle()
+
+        viewModel.searchNotes("hello", isSubmit = false)
+        viewModel.stopSearching()
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.refreshList(filter, false)
+        advanceUntilIdle()
+
+        viewModel.clearSearchQuery()
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.refreshList(filter, false)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(
+                NoteSearchRequest(filter, null, SortOrder.MODIFIED_DESC, pinnedFirst = true),
+                NoteSearchRequest(filter, "hello", SortOrder.MODIFIED_DESC, pinnedFirst = true),
+                NoteSearchRequest(filter, null, SortOrder.MODIFIED_DESC, pinnedFirst = true),
+            ),
+            notesRepository.requests
+        )
+    }
+
+    @Test
     fun searchWithoutSubmitIssuesNoListRefresh() {
         viewModel.searchNotes("hello", isSubmit = false)
         advanceUntilIdle()
@@ -355,7 +406,7 @@ class NoteListViewModelTest {
     }
 
     @Test
-    fun aPlainRefreshSupersedesAnInFlightSearchRefresh() {
+    fun anOrdinaryRefreshSupersedesAnInFlightSearchWithoutChangingItsQueryShape() {
         val gate = CompletableDeferred<NoteQueryResult>()
         notesRepository.gates.add(gate)
         viewModel.searchNotes("hello", isSubmit = true)
@@ -372,7 +423,7 @@ class NoteListViewModelTest {
         assertEquals(1, notesRepository.cancelledSearches)
         assertEquals(listOf("plain"), requireNotNull(viewModel.noteList.value).items.map { it.simperiumKey })
         assertEquals(
-            NoteSearchRequest(NoteFilter.InTag("shopping"), "hello", SortOrder.MODIFIED_DESC, pinnedFirst = true),
+            NoteSearchRequest(NoteFilter.AllNotes, "hello", SortOrder.MODIFIED_DESC, pinnedFirst = false),
             notesRepository.requests.last()
         )
         verify(plainCursor).close()
@@ -690,15 +741,15 @@ class NoteListViewModelTest {
             return gate.await()
         }
 
-        override fun saveTag(tagName: String): Boolean = false
-        override fun isTagValid(tagName: String): Boolean = false
+        override fun saveTag(tagName: String): Boolean = true
+        override fun isTagValid(tagName: String): Boolean = true
         override fun isTagMissing(tagName: String): Boolean = false
         override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
         override fun getCanonicalTagName(tagName: String): String = tagName
-        override fun renameTag(tagName: String, oldTag: Tag): Boolean = false
+        override fun renameTag(tagName: String, oldTag: Tag): Boolean = true
+        override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
         override suspend fun allTags(): List<TagItem> = emptyList()
         override suspend fun searchTags(query: String): List<TagItem> = emptyList()
         override suspend fun deleteTag(tag: Tag) = Unit
-        override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
     }
 }

@@ -1,263 +1,227 @@
-package com.automattic.simplenote.authentication;
+package com.automattic.simplenote.authentication
 
-import android.app.Activity;
-import android.content.Intent;
-import android.net.Uri;
-import android.os.Build;
-import android.os.Bundle;
-import android.os.LocaleList;
-import android.text.Editable;
-import android.text.Html;
-import android.text.TextWatcher;
-import android.util.Patterns;
-import android.view.LayoutInflater;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.TextView;
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.LocaleList
+import android.text.Editable
+import android.text.Html
+import android.text.TextWatcher
+import android.util.Patterns
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.Fragment
+import com.automattic.simplenote.R
+import com.automattic.simplenote.utils.AppLog
+import com.automattic.simplenote.utils.BrowserUtils
+import com.automattic.simplenote.utils.DisplayUtils
+import com.automattic.simplenote.utils.NetworkUtils
+import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.TextInputLayout
+import com.simperium.util.Logger
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.Response
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.IOException
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
-import androidx.fragment.app.DialogFragment;
-import androidx.fragment.app.Fragment;
+class SignupFragment : Fragment() {
+    private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
 
-import com.automattic.simplenote.R;
-import com.automattic.simplenote.utils.AppLog;
-import com.automattic.simplenote.utils.BrowserUtils;
-import com.automattic.simplenote.utils.DisplayUtils;
-import com.automattic.simplenote.utils.NetworkUtils;
-import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.textfield.TextInputLayout;
-import com.simperium.util.Logger;
-
-import org.json.JSONException;
-import org.json.JSONObject;
-
-import java.io.IOException;
-import java.util.Locale;
-import java.util.concurrent.TimeUnit;
-
-import okhttp3.Call;
-import okhttp3.Callback;
-import okhttp3.HttpUrl;
-import okhttp3.MediaType;
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.RequestBody;
-import okhttp3.Response;
-
-public class SignupFragment extends Fragment {
-    private static final int TIMEOUT_SECS = 30;
-    private static final String HTTP_SCHEME = "https";
-    private static final String HTTP_HOST = "app.simplenote.com";
-    private static final String SIMPLENOTE_SIGNUP_PATH = "account/request-signup";
-    private static final String ACCEPT_LANGUAGE = "Accept-Language";
-
-    private static final MediaType JSON_MEDIA_TYPE =
-        MediaType.parse("application/json; charset=utf-8");
-
-    private SimplenoteProgressDialogFragment progressDialogFragment;
-
-    @Nullable
-    @Override
-    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
-                             @Nullable Bundle savedInstanceState) {
-        View view = inflater.inflate(R.layout.fragment_signup, container, false);
-        initUi(view);
-        return view;
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
+        val view = inflater.inflate(R.layout.fragment_signup, container, false)
+        initUi(view)
+        return view
     }
 
-    private void initUi(View view) {
-        initFooter((TextView) view.findViewById(com.simperium.R.id.text_footer));
-        initSignupButton(view);
+    private fun initUi(view: View) {
+        initFooter(view.findViewById<TextView>(com.simperium.R.id.text_footer))
+        initSignupButton(view)
     }
 
-    @SuppressWarnings("ConstantConditions")
-    private void initSignupButton(View view) {
-        EditText emailEditText = ((TextInputLayout) view.findViewById(R.id.input_email)).getEditText();
-        final Button signupButton = view.findViewById(R.id.button);
-        setButtonState(signupButton, emailEditText.getText());
-        listenToEmailChanges(emailEditText, signupButton);
-        listenToSignupClick(signupButton, emailEditText);
+    private fun initSignupButton(view: View) {
+        val emailEditText = view.findViewById<TextInputLayout>(R.id.input_email).editText!!
+        val signupButton = view.findViewById<Button>(R.id.button)
+        setButtonState(signupButton, emailEditText.text)
+        listenToEmailChanges(emailEditText, signupButton)
+        listenToSignupClick(signupButton, emailEditText)
     }
 
-    private void listenToEmailChanges(EditText emailEditText, final Button signupButton) {
-        emailEditText.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void afterTextChanged(Editable s) {
-                setButtonState(signupButton, s);
+    private fun listenToEmailChanges(emailEditText: EditText, signupButton: Button) {
+        emailEditText.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable) {
+                setButtonState(signupButton, s)
             }
 
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-            }
-        });
+            override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {}
+        })
     }
 
-    private void listenToSignupClick(Button signupButton, final EditText emailEditText) {
-        signupButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (NetworkUtils.isNetworkAvailable(requireContext())) {
-                    showProgressDialog();
-                    signupUser(emailEditText.getText().toString());
-                } else {
-                    showDialogError(getString(R.string.simperium_dialog_message_network));
-                }
+    private fun listenToSignupClick(signupButton: Button, emailEditText: EditText) {
+        signupButton.setOnClickListener {
+            if (NetworkUtils.isNetworkAvailable(requireContext())) {
+                showProgressDialog()
+                signupUser(emailEditText.text.toString())
+            } else {
+                showDialogError(getString(R.string.simperium_dialog_message_network))
             }
-        });
-    }
-
-    private void showProgressDialog() {
-        progressDialogFragment =
-                SimplenoteProgressDialogFragment.newInstance(getString(R.string.simperium_dialog_progress_signing_up));
-        progressDialogFragment.setStyle(DialogFragment.STYLE_NO_TITLE, R.style.Simperium);
-        progressDialogFragment.show(requireFragmentManager(), SimplenoteProgressDialogFragment.TAG);
-    }
-
-    private void hideDialogProgress() {
-        if (progressDialogFragment != null && !progressDialogFragment.isHidden()) {
-            progressDialogFragment.dismiss();
-            progressDialogFragment = null;
         }
     }
 
-    private void signupUser(String email) {
-        new OkHttpClient()
-            .newBuilder()
-            .readTimeout(TIMEOUT_SECS, TimeUnit.SECONDS)
-            .build()
-            .newCall(buildCall(email))
-            .enqueue(buildCallback(email));
+    private fun showProgressDialog() {
+        val fragment = SimplenoteProgressDialogFragment.newInstance(
+            getString(R.string.simperium_dialog_progress_signing_up)
+        )
+        progressDialogFragment = fragment
+        fragment.setStyle(DialogFragment.STYLE_NO_TITLE, R.style.Simperium)
+        fragment.show(requireFragmentManager(), SimplenoteProgressDialogFragment.TAG)
     }
 
-    private Request buildCall(String email) {
-        return new Request.Builder()
+    private fun hideDialogProgress() {
+        val fragment = progressDialogFragment ?: return
+        if (!fragment.isHidden) {
+            fragment.dismiss()
+            progressDialogFragment = null
+        }
+    }
+
+    private fun signupUser(email: String) {
+        OkHttpClient()
+            .newBuilder()
+            .readTimeout(TIMEOUT_SECS.toLong(), TimeUnit.SECONDS)
+            .build()
+            .newCall(buildCall(email))
+            .enqueue(buildCallback(email))
+    }
+
+    private fun buildCall(email: String): Request {
+        return Request.Builder()
             .url(buildUrl())
             .post(buildJsonBody(email))
             .header(ACCEPT_LANGUAGE, getLanguage())
-            .build();
+            .build()
     }
 
-    private RequestBody buildJsonBody(String email) {
-        JSONObject json = new JSONObject();
+    private fun buildJsonBody(email: String): RequestBody {
+        val json = JSONObject()
         try {
-            json.put("username", email);
-        } catch (JSONException e) {
-            throw new IllegalArgumentException("Cannot construct json with supplied email: " + email);
+            json.put("username", email)
+        } catch (e: JSONException) {
+            throw IllegalArgumentException("Cannot construct json with supplied email: $email")
         }
-        return RequestBody.create(JSON_MEDIA_TYPE, json.toString());
+        return RequestBody.create(JSON_MEDIA_TYPE, json.toString())
     }
 
-    private HttpUrl buildUrl() {
-        return new HttpUrl.Builder()
+    private fun buildUrl(): HttpUrl {
+        return HttpUrl.Builder()
             .scheme(HTTP_SCHEME)
             .host(HTTP_HOST)
             .addPathSegments(SIMPLENOTE_SIGNUP_PATH)
-            .build();
+            .build()
     }
 
-    private String getLanguage() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            return LocaleList.getDefault().toLanguageTags();
+    private fun getLanguage(): String {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            LocaleList.getDefault().toLanguageTags()
         } else {
-            return Locale.getDefault().getLanguage();
+            Locale.getDefault().language
         }
     }
 
-    private Callback buildCallback(final String email) {
-        return new Callback() {
-            @Override
-            public void onFailure(@NonNull Call call, @NonNull final IOException error) {
-                Activity activity = getActivity();
-                if (activity != null) {
-                    activity.runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            showDialogError(getString(R.string.dialog_message_signup_error));
-                            AppLog.add(AppLog.Type.ACCOUNT, "Sign up failure: " + error.getMessage());
-                            Logger.log(error.getMessage(), error);
-                        }
-                    });
+    private fun buildCallback(email: String): Callback {
+        return object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                val activity = activity ?: return
+                activity.runOnUiThread {
+                    showDialogError(getString(R.string.dialog_message_signup_error))
+                    AppLog.add(AppLog.Type.ACCOUNT, "Sign up failure: ${e.message}")
+                    Logger.log(e.message, e)
                 }
             }
 
-            @Override
-            public void onResponse(@NonNull Call call, @NonNull Response response) {
-                try (Response ignored = response) {
-                    Activity activity = getActivity();
-                    if (activity != null) {
-                        activity.runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                hideDialogProgress();
-                                DisplayUtils.hideKeyboard(getView());
-                                showConfirmationScreen(email);
-                            }
-                        });
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    val activity = activity ?: return
+                    activity.runOnUiThread {
+                        hideDialogProgress()
+                        DisplayUtils.hideKeyboard(view)
+                        showConfirmationScreen(email)
                     }
                 }
             }
-        };
+        }
     }
 
-    private void showDialogError(String message) {
-        hideDialogProgress();
-        new MaterialAlertDialogBuilder(requireActivity())
+    private fun showDialogError(message: String) {
+        hideDialogProgress()
+        MaterialAlertDialogBuilder(requireActivity())
             .setTitle(R.string.simperium_dialog_title_error)
             .setMessage(message)
             .setPositiveButton(android.R.string.ok, null)
-            .show();
+            .show()
     }
 
-    private void showConfirmationScreen(String email) {
-        ConfirmationFragment confirmationFragment = ConfirmationFragment.newInstance(email, true);
+    private fun showConfirmationScreen(email: String) {
+        val confirmationFragment = ConfirmationFragment.newInstance(email, true)
         requireFragmentManager().beginTransaction()
             .replace(R.id.fragment_container, confirmationFragment, SimplenoteSignupActivity.SIGNUP_FRAGMENT_TAG)
-            .commit();
+            .commit()
     }
 
-    private void setButtonState(Button signupButton, CharSequence email) {
-        signupButton.setEnabled(isValidEmail(email));
+    private fun setButtonState(signupButton: Button, email: CharSequence) {
+        signupButton.isEnabled = isValidEmail(email)
     }
 
-    private boolean isValidEmail(CharSequence text) {
-        return Patterns.EMAIL_ADDRESS.matcher(text).matches();
+    private fun isValidEmail(text: CharSequence): Boolean {
+        return Patterns.EMAIL_ADDRESS.matcher(text).matches()
     }
 
-    private void initFooter(TextView footer) {
-        String colorLink = Integer.toHexString(
-            ContextCompat.getColor(requireActivity(), com.simperium.R.color.text_link) & 0xffffff);
-        footer.setText(
-            Html.fromHtml(
-                String.format(
-                    getResources().getString(com.simperium.R.string.simperium_footer_signup),
-                    "<span style=\"color:#",
-                    colorLink,
-                    "\">",
-                    "</span>"
-                )
+    private fun initFooter(footer: TextView) {
+        val colorLink = Integer.toHexString(
+            ContextCompat.getColor(requireActivity(), com.simperium.R.color.text_link) and 0xffffff
+        )
+        footer.text = Html.fromHtml(
+            String.format(
+                resources.getString(com.simperium.R.string.simperium_footer_signup),
+                "<span style=\"color:#",
+                colorLink,
+                "\">",
+                "</span>"
             )
-        );
-        footer.setOnClickListener(
-            new View.OnClickListener() {
-                @Override
-                public void onClick(View view) {
-                    String url = getString(com.simperium.R.string.simperium_footer_signup_url);
-                    if (BrowserUtils.isBrowserInstalled(requireContext())) {
-                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                    } else {
-                        BrowserUtils.showDialogErrorBrowser(requireContext(), url);
-                    }
-                }
+        )
+        footer.setOnClickListener {
+            val url = getString(com.simperium.R.string.simperium_footer_signup_url)
+            if (BrowserUtils.isBrowserInstalled(requireContext())) {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } else {
+                BrowserUtils.showDialogErrorBrowser(requireContext(), url)
             }
-        );
+        }
+    }
+
+    companion object {
+        private const val TIMEOUT_SECS = 30
+        private const val HTTP_SCHEME = "https"
+        private const val HTTP_HOST = "app.simplenote.com"
+        private const val SIMPLENOTE_SIGNUP_PATH = "account/request-signup"
+        private const val ACCEPT_LANGUAGE = "Accept-Language"
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaTypeOrNull()
     }
 }

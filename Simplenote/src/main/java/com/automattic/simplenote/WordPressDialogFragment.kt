@@ -1,588 +1,533 @@
-package com.automattic.simplenote;
+package com.automattic.simplenote
 
-import android.app.Activity;
-import android.app.Dialog;
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
-import android.content.Intent;
-import android.content.SharedPreferences;
-import android.net.Uri;
-import android.os.Bundle;
-import android.text.Html;
-import android.text.Spanned;
-import android.text.TextUtils;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
-import android.widget.Button;
-import android.widget.CheckBox;
-import android.widget.ListView;
-import android.widget.TextView;
-import android.widget.Toast;
+import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.text.Html
+import android.text.TextUtils
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.ListView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatDialogFragment
+import androidx.appcompat.widget.AppCompatCheckedTextView
+import androidx.preference.PreferenceManager
+import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.StrUtils
+import com.automattic.simplenote.utils.WordPressUtils
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import net.openid.appauth.AuthorizationException
+import net.openid.appauth.AuthorizationResponse
+import net.openid.appauth.AuthorizationService
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.IOException
+import java.net.URI
+import java.net.URISyntaxException
+import java.util.Locale
+import java.util.UUID
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.app.AppCompatDialogFragment;
-import androidx.appcompat.widget.AppCompatCheckedTextView;
-import androidx.preference.PreferenceManager;
+class WordPressDialogFragment : AppCompatDialogFragment() {
+    companion object {
+        const val DIALOG_TAG = "wordpress_dialog"
+        private const val API_FIELD_URL = "URL"
+        private const val API_FIELD_NAME = "name"
+        private const val API_FIELD_SITES = "sites"
+    }
 
-import com.automattic.simplenote.analytics.AnalyticsTracker;
-import com.automattic.simplenote.models.Note;
-import com.automattic.simplenote.utils.DrawableUtils;
-import com.automattic.simplenote.utils.PrefUtils;
-import com.automattic.simplenote.utils.StrUtils;
-import com.automattic.simplenote.utils.WordPressUtils;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+    private lateinit var mConnectSection: View
+    private lateinit var mPostingSection: View
+    private lateinit var mFieldsSection: View
+    private lateinit var mSuccessSection: View
+    private lateinit var mListView: ListView
+    private lateinit var mDraftCheckbox: CheckBox
+    private lateinit var mPostSuccessTextView: TextView
+    private lateinit var mPostButton: Button
+    private lateinit var mCancelButton: Button
+    private var mPostUrl: String? = null
 
-import net.openid.appauth.AuthorizationException;
-import net.openid.appauth.AuthorizationRequest;
-import net.openid.appauth.AuthorizationResponse;
-import net.openid.appauth.AuthorizationService;
+    private var mSitesArray = JSONArray()
+    private var mNote: Note? = null
+    private var mAuthState: String? = null
 
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-
-import java.io.IOException;
-import java.net.URI;
-import java.net.URISyntaxException;
-import java.util.Locale;
-import java.util.UUID;
-
-import okhttp3.Call;
-import okhttp3.Callback;
-import okhttp3.Response;
-
-public class WordPressDialogFragment extends AppCompatDialogFragment {
-    public final static String DIALOG_TAG = "wordpress_dialog";
-    private final static String API_FIELD_URL = "URL";
-    private final static String API_FIELD_NAME = "name";
-    private final static String API_FIELD_SITES = "sites";
-
-    private View mConnectSection, mPostingSection, mFieldsSection, mSuccessSection;
-    private ListView mListView;
-    private CheckBox mDraftCheckbox;
-    private TextView mPostSuccessTextView;
-    private Button mPostButton, mCancelButton;
-    private String mPostUrl;
-
-    private JSONArray mSitesArray = new JSONArray();
-    private Note mNote;
-    private String mAuthState;
-
-    private enum DialogStatus {
+    private enum class DialogStatus {
         CONNECT,
         FIELDS,
         POSTING,
         SUCCESS
     }
 
-    @NonNull
-    @Override
-    public Dialog onCreateDialog(Bundle savedInstanceState) {
-        View view = View.inflate(getActivity(), R.layout.dialog_wordpress_post, null);
-        mConnectSection = view.findViewById(R.id.wp_dialog_section_connect);
-        mPostingSection = view.findViewById(R.id.wp_dialog_section_posting);
-        mFieldsSection = view.findViewById(R.id.wp_dialog_section_fields);
-        mSuccessSection = view.findViewById(R.id.wp_dialog_section_success);
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        val view = View.inflate(activity, R.layout.dialog_wordpress_post, null)
+        mConnectSection = view.findViewById(R.id.wp_dialog_section_connect)
+        mPostingSection = view.findViewById(R.id.wp_dialog_section_posting)
+        mFieldsSection = view.findViewById(R.id.wp_dialog_section_fields)
+        mSuccessSection = view.findViewById(R.id.wp_dialog_section_success)
 
-        mListView = view.findViewById(R.id.wp_dialog_list_view);
-        mDraftCheckbox = view.findViewById(R.id.wp_dialog_draft_checkbox);
+        mListView = view.findViewById(R.id.wp_dialog_list_view)
+        mDraftCheckbox = view.findViewById(R.id.wp_dialog_draft_checkbox)
 
-        Button copyUrlButton = view.findViewById(R.id.wp_dialog_copy_url);
-        Button shareUrlButton = view.findViewById(R.id.wp_dialog_share);
-        mPostSuccessTextView = view.findViewById(R.id.wp_dialog_success_summary);
+        val copyUrlButton = view.findViewById<Button>(R.id.wp_dialog_copy_url)
+        val shareUrlButton = view.findViewById<Button>(R.id.wp_dialog_share)
+        mPostSuccessTextView = view.findViewById(R.id.wp_dialog_success_summary)
 
-        copyUrlButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                if (getActivity() == null) {
-                    return;
-                }
+        copyUrlButton.setOnClickListener {
+            val currentActivity = activity ?: return@setOnClickListener
 
-                ClipboardManager clipboard = (ClipboardManager) getActivity().getSystemService(Context.CLIPBOARD_SERVICE);
-                if (clipboard != null) {
-                    ClipData clip = ClipData.newPlainText("Simplenote", mPostUrl);
-                    clipboard.setPrimaryClip(clip);
-                    Toast.makeText(requireContext(), R.string.link_copied, Toast.LENGTH_SHORT).show();
-                }
+            val clipboard =
+                currentActivity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager?
+            if (clipboard != null) {
+                val clip = ClipData.newPlainText("Simplenote", mPostUrl)
+                clipboard.setPrimaryClip(clip)
+                Toast.makeText(requireContext(), R.string.link_copied, Toast.LENGTH_SHORT).show()
             }
-        });
+        }
 
-        shareUrlButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                if (getActivity() == null) {
-                    return;
-                }
-
-                Intent share = new Intent(android.content.Intent.ACTION_SEND);
-                share.setType("text/plain");
-                share.putExtra(Intent.EXTRA_TEXT, mPostUrl);
-
-                startActivity(Intent.createChooser(share, getString(R.string.wordpress_post_link)));
+        shareUrlButton.setOnClickListener {
+            if (activity == null) {
+                return@setOnClickListener
             }
-        });
 
-        if (getActivity() != null) {
-            return new MaterialAlertDialogBuilder(requireContext())
-                    .setView(view)
-                    .setTitle(R.string.post_to_wordpress)
-                    .setPositiveButton(R.string.send_post, null)
-                    .setNegativeButton(R.string.cancel, null)
-                    .create();
+            val share = Intent(Intent.ACTION_SEND)
+            share.type = "text/plain"
+            share.putExtra(Intent.EXTRA_TEXT, mPostUrl)
+
+            startActivity(Intent.createChooser(share, getString(R.string.wordpress_post_link)))
+        }
+
+        return if (activity != null) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setView(view)
+                .setTitle(R.string.post_to_wordpress)
+                .setPositiveButton(R.string.send_post, null)
+                .setNegativeButton(R.string.cancel, null)
+                .create()
         } else {
-            return super.onCreateDialog(savedInstanceState);
+            super.onCreateDialog(savedInstanceState)
         }
     }
 
-    @Override
-    public void onResume() {
-        super.onResume();
+    override fun onResume() {
+        super.onResume()
 
         // Get the alert dialog buttons, so we can set their visibility and titles
-        final AlertDialog dialog = (AlertDialog)getDialog();
-        if (dialog != null)
-        {
-            mPostButton = dialog.getButton(Dialog.BUTTON_POSITIVE);
-            mPostButton.setOnClickListener(onPostClickListener);
-            mCancelButton = dialog.getButton(Dialog.BUTTON_NEGATIVE);
+        val alertDialog = dialog as AlertDialog?
+        if (alertDialog != null) {
+            mPostButton = alertDialog.getButton(Dialog.BUTTON_POSITIVE)
+            mPostButton.setOnClickListener(onPostClickListener)
+            mCancelButton = alertDialog.getButton(Dialog.BUTTON_NEGATIVE)
         }
 
         // Don't reset if we've resumed in a state besides connect
-        if (mConnectSection.getVisibility() != View.VISIBLE) {
-            return;
+        if (mConnectSection.visibility != View.VISIBLE) {
+            return
         }
 
-        if (!WordPressUtils.hasWPToken(getActivity())) {
+        if (!WordPressUtils.hasWPToken(activity)) {
             // No WordPress token found, show connect UI
-            setDialogStatus(DialogStatus.CONNECT);
+            setDialogStatus(DialogStatus.CONNECT)
         } else {
-            setDialogStatus(DialogStatus.FIELDS);
+            setDialogStatus(DialogStatus.FIELDS)
         }
 
-        loadSites(); // Load locally stored sites
-        fetchSitesFromAPI(); // Fetch any new sites from the API
+        loadSites() // Load locally stored sites
+        fetchSitesFromAPI() // Fetch any new sites from the API
     }
 
-    private void loadSites() {
-        if (getActivity() == null || !WordPressUtils.hasWPToken(getActivity())) {
-            return;
+    private fun loadSites() {
+        val currentActivity = activity ?: return
+        if (!WordPressUtils.hasWPToken(currentActivity)) {
+            return
         }
 
         if (loadSitesFromPreferences()) {
-            SitesAdapter sitesAdapter = new SitesAdapter(getActivity());
-            mListView.setAdapter(sitesAdapter);
-            return;
+            mListView.adapter = SitesAdapter(currentActivity)
+            return
         }
 
-        fetchSitesFromAPI();
+        fetchSitesFromAPI()
     }
 
-    private class SitesAdapter extends ArrayAdapter<String> {
-        private SitesAdapter(@NonNull Context context) {
-            super(context, 0);
-        }
+    private inner class SitesAdapter(context: Context) : ArrayAdapter<String>(context, 0) {
+        override fun getCount(): Int = mSitesArray.length()
 
-        @Override
-        public int getCount() {
-            return mSitesArray.length();
-        }
-
-        @NonNull
-        @Override
-        public View getView(int position, @Nullable View convertView, @NonNull ViewGroup parent) {
-            final SiteViewHolder holder;
-            if (convertView == null) {
-                convertView = getLayoutInflater().inflate(R.layout.list_item_single_choice, parent, false);
-                holder = new SiteViewHolder();
-                holder.titleTextView = convertView.findViewById(android.R.id.text1);
-                convertView.setTag(holder);
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            var rowView = convertView
+            val holder: SiteViewHolder
+            if (rowView == null) {
+                rowView = layoutInflater.inflate(R.layout.list_item_single_choice, parent, false)
+                holder = SiteViewHolder()
+                holder.titleTextView = rowView.findViewById(android.R.id.text1)
+                rowView.tag = holder
             } else {
-                holder = (SiteViewHolder) convertView.getTag();
+                holder = rowView.tag as SiteViewHolder
             }
 
             try {
-                JSONObject site = mSitesArray.getJSONObject(position);
-                Spanned rowText = Html.fromHtml(String.format(
+                val site = mSitesArray.getJSONObject(position)
+                val colorHex = Integer.toHexString(
+                    DrawableUtils.getColor(requireContext(), R.attr.colorOnSurfaceVariant) and 0xffffff
+                )
+                val rowText = Html.fromHtml(
+                    String.format(
                         Locale.ENGLISH,
-                        "%s<br/><small><span style=\"color:#" +
-                        Integer.toHexString(DrawableUtils.getColor(requireContext(), R.attr.colorOnSurfaceVariant) & 0xffffff) +
-                        "\">%s</span></small>",
+                        "%s<br/><small><span style=\"color:#$colorHex\">%s</span></small>",
                         site.getString(API_FIELD_NAME),
                         site.getString(API_FIELD_URL)
-                ));
-                holder.titleTextView.setText(rowText);
-            } catch (JSONException e) {
-                holder.titleTextView.setText(R.string.untitled_site);
+                    )
+                )
+                holder.titleTextView.text = rowText
+            } catch (e: JSONException) {
+                holder.titleTextView.setText(R.string.untitled_site)
             }
 
-            if (position == 0 && mListView.getCheckedItemPosition() < 0) {
-                mListView.setItemChecked(0, true);
+            if (position == 0 && mListView.checkedItemPosition < 0) {
+                mListView.setItemChecked(0, true)
             }
 
-            return convertView;
-        }
-
-        private class SiteViewHolder {
-            AppCompatCheckedTextView titleTextView;
+            return rowView
         }
     }
 
-    private void saveSitesToPreferences() {
-        if (getActivity() == null) {
-            return;
-        }
-
-        SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(getActivity()).edit();
-        editor.putString(PrefUtils.PREF_WORDPRESS_SITES, mSitesArray.toString());
-        editor.apply();
+    private class SiteViewHolder {
+        lateinit var titleTextView: AppCompatCheckedTextView
     }
 
-    private boolean loadSitesFromPreferences() {
-        if (getActivity() == null) {
-            return false;
-        }
+    private fun saveSitesToPreferences() {
+        val currentActivity = activity ?: return
 
-        String savedSites = PrefUtils.getStringPref(getActivity(), PrefUtils.PREF_WORDPRESS_SITES);
-        if (!TextUtils.isEmpty(savedSites)) {
-            try {
-                mSitesArray = new JSONArray(savedSites);
-                return true;
-            } catch (JSONException e) {
-                return false;
+        val editor = PreferenceManager.getDefaultSharedPreferences(currentActivity).edit()
+        editor.putString(PrefUtils.PREF_WORDPRESS_SITES, mSitesArray.toString())
+        editor.apply()
+    }
+
+    private fun loadSitesFromPreferences(): Boolean {
+        val currentActivity = activity ?: return false
+
+        val savedSites = PrefUtils.getStringPref(currentActivity, PrefUtils.PREF_WORDPRESS_SITES)
+        if (!savedSites.isNullOrEmpty()) {
+            return try {
+                mSitesArray = JSONArray(savedSites)
+                true
+            } catch (e: JSONException) {
+                false
             }
         }
 
-        return false;
+        return false
     }
 
-    public void setNote(Note note) {
-        mNote = note;
+    fun setNote(note: Note?) {
+        mNote = note
     }
 
-    private void setDialogStatus(DialogStatus status) {
-        mConnectSection.setVisibility(status == DialogStatus.CONNECT ? View.VISIBLE : View.GONE);
-        mFieldsSection.setVisibility(status == DialogStatus.FIELDS ? View.VISIBLE : View.GONE);
-        mPostingSection.setVisibility(status == DialogStatus.POSTING ? View.VISIBLE : View.GONE);
-        mSuccessSection.setVisibility(status == DialogStatus.SUCCESS ? View.VISIBLE : View.GONE);
-        mCancelButton.setVisibility(status == DialogStatus.FIELDS || status == DialogStatus.CONNECT ? View.VISIBLE : View.GONE);
-        mPostButton.setVisibility(status == DialogStatus.POSTING ? View.GONE : View.VISIBLE);
+    private fun setDialogStatus(status: DialogStatus) {
+        mConnectSection.visibility = if (status == DialogStatus.CONNECT) View.VISIBLE else View.GONE
+        mFieldsSection.visibility = if (status == DialogStatus.FIELDS) View.VISIBLE else View.GONE
+        mPostingSection.visibility = if (status == DialogStatus.POSTING) View.VISIBLE else View.GONE
+        mSuccessSection.visibility = if (status == DialogStatus.SUCCESS) View.VISIBLE else View.GONE
+        mCancelButton.visibility =
+            if (status == DialogStatus.FIELDS || status == DialogStatus.CONNECT) View.VISIBLE else View.GONE
+        mPostButton.visibility = if (status == DialogStatus.POSTING) View.GONE else View.VISIBLE
 
         if (status == DialogStatus.SUCCESS) {
-            mPostButton.setText(R.string.done);
+            mPostButton.setText(R.string.done)
         } else if (status == DialogStatus.CONNECT) {
-            mPostButton.setText(R.string.connect_with_wordpress);
+            mPostButton.setText(R.string.connect_with_wordpress)
         } else {
-            mPostButton.setText(R.string.send_post);
+            mPostButton.setText(R.string.send_post)
         }
     }
 
-    @Override
-    public void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode != WordPressUtils.OAUTH_ACTIVITY_CODE || data == null || getActivity() == null) {
-            return;
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val currentActivity = activity
+        if (requestCode != WordPressUtils.OAUTH_ACTIVITY_CODE || data == null || currentActivity == null) {
+            return
         }
 
-        AuthorizationResponse authResponse = AuthorizationResponse.fromIntent(data);
-        AuthorizationException authException = AuthorizationException.fromIntent(data);
+        val authResponse = AuthorizationResponse.fromIntent(data)
+        val authException = AuthorizationException.fromIntent(data)
         if (authException != null) {
             // Error encountered
-            Uri dataUri = data.getData();
-
-            if (dataUri == null) {
-                return;
-            }
+            val dataUri = data.data ?: return
 
             if (StrUtils.isSameStr(dataUri.getQueryParameter("code"), "1")) {
-                Toast.makeText(getActivity(), getString(R.string.wpcom_log_in_error_unverified), Toast.LENGTH_SHORT).show();
+                Toast.makeText(currentActivity, getString(R.string.wpcom_log_in_error_unverified), Toast.LENGTH_SHORT).show()
             } else {
-                Toast.makeText(getActivity(), getString(R.string.wpcom_log_in_error_generic), Toast.LENGTH_SHORT).show();
+                Toast.makeText(currentActivity, getString(R.string.wpcom_log_in_error_generic), Toast.LENGTH_SHORT).show()
             }
         } else if (authResponse != null) {
             // Save token and finish activity
-            Simplenote app = (Simplenote)getActivity().getApplication();
-            boolean authSuccess = WordPressUtils.processAuthResponse(app, authResponse, mAuthState, false);
+            val app = currentActivity.application as Simplenote
+            val authSuccess = WordPressUtils.processAuthResponse(app, authResponse, mAuthState, false)
             if (!authSuccess) {
-                Toast.makeText(getActivity(), getString(R.string.wpcom_log_in_error_generic), Toast.LENGTH_SHORT).show();
+                Toast.makeText(currentActivity, getString(R.string.wpcom_log_in_error_generic), Toast.LENGTH_SHORT).show()
             } else {
                 AnalyticsTracker.track(
-                        AnalyticsTracker.Stat.WPCC_LOGIN_SUCCEEDED,
-                        AnalyticsTracker.CATEGORY_USER,
-                        "wpcc_login_succeeded_post_fragment"
-                );
+                    AnalyticsTracker.Stat.WPCC_LOGIN_SUCCEEDED,
+                    AnalyticsTracker.CATEGORY_USER,
+                    "wpcc_login_succeeded_post_fragment"
+                )
 
-                loadSites();
-                setDialogStatus(DialogStatus.FIELDS);
+                loadSites()
+                setDialogStatus(DialogStatus.FIELDS)
             }
         }
     }
 
-    private final View.OnClickListener onPostClickListener = new View.OnClickListener() {
-        @Override
-        public void onClick(View view) {
-            if (mNote == null || !isAdded()) {
-                return;
+    private val onPostClickListener = object : View.OnClickListener {
+        override fun onClick(view: View) {
+            val note = mNote
+            if (note == null || !isAdded) {
+                return
             }
 
             // Perform different actions depending on the state of the dialog
-            if (mSuccessSection.getVisibility() == View.VISIBLE) {
-                dismiss();
-                return;
-            } else if (mConnectSection.getVisibility() == View.VISIBLE) {
-                if (getActivity() == null) {
-                    return;
-                }
+            if (mSuccessSection.visibility == View.VISIBLE) {
+                dismiss()
+                return
+            } else if (mConnectSection.visibility == View.VISIBLE) {
+                val currentActivity = activity ?: return
 
-                AuthorizationRequest.Builder authBuilder = WordPressUtils.getWordPressAuthorizationRequestBuilder();
+                val authBuilder = WordPressUtils.getWordPressAuthorizationRequestBuilder()
                 // Set a unique state value
-                mAuthState = "app-" + UUID.randomUUID();
-                authBuilder.setState(mAuthState);
+                mAuthState = "app-${UUID.randomUUID()}"
+                authBuilder.setState(mAuthState)
 
-                AuthorizationRequest request = authBuilder.build();
-                AuthorizationService authService = new AuthorizationService(getActivity());
-                Intent authIntent = authService.getAuthorizationRequestIntent(request);
-                startActivityForResult(authIntent, WordPressUtils.OAUTH_ACTIVITY_CODE);
-                return;
+                val request = authBuilder.build()
+                val authService = AuthorizationService(currentActivity)
+                val authIntent = authService.getAuthorizationRequestIntent(request)
+                startActivityForResult(authIntent, WordPressUtils.OAUTH_ACTIVITY_CODE)
+                return
             }
 
-            int selectedListPosition = mListView.getCheckedItemPosition();
+            val selectedListPosition = mListView.checkedItemPosition
             if (selectedListPosition < 0) {
-                Toast.makeText(getContext(), R.string.select_site, Toast.LENGTH_SHORT).show();
-                return;
+                Toast.makeText(context, R.string.select_site, Toast.LENGTH_SHORT).show()
+                return
             }
 
-            JSONObject site;
-            try {
-                site = mSitesArray.getJSONObject(selectedListPosition);
-            } catch (JSONException e) {
-                Toast.makeText(getContext(), R.string.could_not_access_site_data, Toast.LENGTH_SHORT).show();
-                return;
+            val site = try {
+                mSitesArray.getJSONObject(selectedListPosition)
+            } catch (e: JSONException) {
+                Toast.makeText(context, R.string.could_not_access_site_data, Toast.LENGTH_SHORT).show()
+                return
             }
 
-            String noteContent = mNote.getContent();
+            val noteContent = note.content
             if (TextUtils.isEmpty(noteContent)) {
-                Toast.makeText(getContext(), R.string.empty_note_post, Toast.LENGTH_SHORT).show();
-                return;
+                Toast.makeText(context, R.string.empty_note_post, Toast.LENGTH_SHORT).show()
+                return
             }
 
-            String postStatus = mDraftCheckbox.isChecked() ? "draft" : "publish";
+            val postStatus = if (mDraftCheckbox.isChecked) "draft" else "publish"
 
             // Split the note into a title (first line) and a body (everything after it)
-            String title = "";
-            String content = mNote.getContent();
+            var title = ""
+            var content = note.content
 
-            String trimmedContent = content.trim();
-            int firstNewLinePosition = Note.findTitleLineEnd(trimmedContent);
+            val trimmedContent = content.trim()
+            val firstNewLinePosition = Note.findTitleLineEnd(trimmedContent)
 
             // Single-line notes have no body-after-title (helper returns ""), but a
             // WordPress post still needs its full text as body - unlike widgets,
             // which correctly render an empty body. So the helper is only assigned
             // inside the branch; the fallback below stays full content + empty title.
             if (firstNewLinePosition > -1) {
-                title = trimmedContent.substring(0, firstNewLinePosition).trim();
-                content = mNote.getContentAfterTitleLine();
+                title = trimmedContent.substring(0, firstNewLinePosition).trim()
+                content = note.contentAfterTitleLine
 
                 // Get rid of the #'s in front of markdown note titles
-                if (mNote.isMarkdownEnabled()) {
-                    title = Note.stripMarkdownHeading(title);
+                if (note.isMarkdownEnabled) {
+                    title = Note.stripMarkdownHeading(title)
                 }
             }
 
-            setDialogStatus(DialogStatus.POSTING);
-            WordPressUtils.publishPost(getContext(), site.optString(API_FIELD_URL, ""), title, content, postStatus, new Callback() {
-                @Override
-                public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                    if (getActivity() == null) {
-                        return;
+            setDialogStatus(DialogStatus.POSTING)
+            WordPressUtils.publishPost(
+                context,
+                site.optString(API_FIELD_URL, ""),
+                title,
+                content,
+                postStatus,
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        val currentActivity = activity ?: return
+
+                        currentActivity.runOnUiThread {
+                            Toast.makeText(context, "A network error was encountered. Please try again.", Toast.LENGTH_SHORT).show()
+                            setDialogStatus(DialogStatus.FIELDS)
+                        }
                     }
 
-                    getActivity().runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            Toast.makeText(getContext(), "A network error was encountered. Please try again.", Toast.LENGTH_SHORT).show();
-                            setDialogStatus(DialogStatus.FIELDS);
-                        }
-                    });
-
-                }
-
-                @Override
-                public void onResponse(@NonNull Call call, @NonNull final Response response) {
-                    final int responseCode;
-                    final boolean hasBody;
-                    final String responseString;
-                    final IOException readError;
-                    try (Response ignored = response) {
-                        if (getActivity() == null) {
-                            return;
-                        }
-                        responseCode = response.code();
-                        hasBody = response.body() != null;
-                        String bodyText = null;
-                        IOException ioError = null;
-                        if (hasBody && responseCode == 200) {
-                            try {
-                                bodyText = response.body().string();
-                            } catch (IOException e) {
-                                ioError = e;
+                    override fun onResponse(call: Call, response: Response) {
+                        var responseCode = 0
+                        var hasBody = false
+                        var responseString: String? = null
+                        var readError: IOException? = null
+                        response.use {
+                            if (activity == null) {
+                                return
                             }
+                            responseCode = response.code
+                            hasBody = response.body != null
+                            var bodyText: String? = null
+                            var ioError: IOException? = null
+                            if (hasBody && responseCode == 200) {
+                                val body = response.body
+                                if (body != null) {
+                                    try {
+                                        bodyText = body.string()
+                                    } catch (e: IOException) {
+                                        ioError = e
+                                    }
+                                }
+                            }
+                            responseString = bodyText
+                            readError = ioError
                         }
-                        responseString = bodyText;
-                        readError = ioError;
-                    }
 
-                    Activity activity = getActivity();
-                    if (activity == null) {
-                        return;
-                    }
+                        val currentActivity = activity ?: return
 
-                    activity.runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
+                        currentActivity.runOnUiThread {
                             if (!hasBody) {
-                                return;
+                                return@runOnUiThread
                             }
                             if (readError != null) {
-                                Toast.makeText(getContext(), R.string.network_error_message, Toast.LENGTH_SHORT).show();
-                                setDialogStatus(DialogStatus.FIELDS);
-                                return;
+                                Toast.makeText(context, R.string.network_error_message, Toast.LENGTH_SHORT).show()
+                                setDialogStatus(DialogStatus.FIELDS)
+                                return@runOnUiThread
                             }
 
                             try {
                                 if (responseCode == 200) {
-                                    JSONObject postResult = new JSONObject(responseString);
+                                    val resultBody = responseString
+                                    if (resultBody != null) {
+                                        val postResult = JSONObject(resultBody)
 
-                                    mPostUrl = postResult.getString(API_FIELD_URL);
-                                    mPostSuccessTextView.setText(getString(R.string.success, mPostUrl));
-                                    setDialogStatus(DialogStatus.SUCCESS);
+                                        mPostUrl = postResult.getString(API_FIELD_URL)
+                                        mPostSuccessTextView.text = getString(R.string.success, mPostUrl)
+                                        setDialogStatus(DialogStatus.SUCCESS)
 
-                                    AnalyticsTracker.track(
+                                        AnalyticsTracker.track(
                                             AnalyticsTracker.Stat.NOTE_SHARED_TO_WORDPRESS,
                                             AnalyticsTracker.CATEGORY_NOTE,
                                             "wordpress_note_share_success"
-                                    );
+                                        )
+                                    }
                                 } else if (responseCode == 403) {
                                     Toast.makeText(
-                                            getContext(),
-                                            R.string.reconnect_to_wordpress,
-                                            Toast.LENGTH_SHORT
-                                    ).show();
-                                    setDialogStatus(DialogStatus.CONNECT);
+                                        context,
+                                        R.string.reconnect_to_wordpress,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    setDialogStatus(DialogStatus.CONNECT)
                                 } else {
                                     Toast.makeText(
-                                            getContext(),
-                                            R.string.network_error_message,
-                                            Toast.LENGTH_SHORT
-                                    ).show();
-                                    setDialogStatus(DialogStatus.FIELDS);
+                                        context,
+                                        R.string.network_error_message,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    setDialogStatus(DialogStatus.FIELDS)
                                 }
-                            } catch (JSONException e) {
-                                Toast.makeText(getContext(), R.string.network_error_message, Toast.LENGTH_SHORT).show();
-                                setDialogStatus(DialogStatus.FIELDS);
+                            } catch (e: JSONException) {
+                                Toast.makeText(context, R.string.network_error_message, Toast.LENGTH_SHORT).show()
+                                setDialogStatus(DialogStatus.FIELDS)
                             }
                         }
-                    });
+                    }
                 }
-            });
+            )
         }
-    };
+    }
 
-    private void fetchSitesFromAPI() {
-        WordPressUtils.getSites(getActivity(), new Callback() {
-            @Override
-            public void onFailure(@NonNull final Call call, @NonNull IOException e) {
-                if (getActivity() == null) {
-                    return;
-                }
+    private fun fetchSitesFromAPI() {
+        WordPressUtils.getSites(activity, object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                val currentActivity = activity ?: return
 
-                getActivity().runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (mSitesArray.length() == 0) {
-                            // Reset to connect state if we reached an error
-                            setDialogStatus(DialogStatus.CONNECT);
-                        }
+                currentActivity.runOnUiThread {
+                    if (mSitesArray.length() == 0) {
+                        // Reset to connect state if we reached an error
+                        setDialogStatus(DialogStatus.CONNECT)
                     }
-                });
+                }
             }
 
-            @Override
-            public void onResponse(@NonNull Call call, @NonNull final Response response) throws IOException {
-                try (Response ignored = response) {
-                    if (getActivity() == null) {
-                        return;
-                    }
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    val currentActivity = activity ?: return
 
-                    if (response.code() == 200 && response.body() != null) {
-                        String resultString = response.body().string();
+                    val body = response.body
+                    if (response.code == 200 && body != null) {
+                        val resultString = body.string()
                         try {
-                            JSONArray sitesArray = new JSONObject(resultString).getJSONArray(API_FIELD_SITES);
-                            final JSONArray newSitesArray = new JSONArray();
-                            for (int i = 0; i < sitesArray.length(); i++) {
-                                JSONObject site = sitesArray.getJSONObject(i);
-                                JSONObject parsedSite = new JSONObject();
-                                parsedSite.put(API_FIELD_NAME, site.getString(API_FIELD_NAME));
+                            val sitesArray = JSONObject(resultString).getJSONArray(API_FIELD_SITES)
+                            val newSitesArray = JSONArray()
+                            for (i in 0 until sitesArray.length()) {
+                                val site = sitesArray.getJSONObject(i)
+                                val parsedSite = JSONObject()
+                                parsedSite.put(API_FIELD_NAME, site.getString(API_FIELD_NAME))
 
-                                URI uri;
-                                try {
-                                    uri = new URI(site.getString(API_FIELD_URL));
-                                } catch (URISyntaxException e) {
+                                val uri = try {
+                                    URI(site.getString(API_FIELD_URL))
+                                } catch (e: URISyntaxException) {
                                     // Reset to connect state if we reach an error
-                                    setDialogStatus(DialogStatus.CONNECT);
-                                    return;
+                                    setDialogStatus(DialogStatus.CONNECT)
+                                    return
                                 }
 
-                                parsedSite.put(API_FIELD_URL, uri.getHost());
-                                newSitesArray.put(i, parsedSite);
+                                parsedSite.put(API_FIELD_URL, uri.host)
+                                newSitesArray.put(i, parsedSite)
                             }
 
-                            getActivity().runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (newSitesArray.length() > 0) {
-                                        mSitesArray = newSitesArray;
-                                        saveSitesToPreferences();
-                                    }
-                                    SitesAdapter sitesAdapter = new SitesAdapter(getActivity());
-                                    mListView.setAdapter(sitesAdapter);
+                            currentActivity.runOnUiThread {
+                                if (newSitesArray.length() > 0) {
+                                    mSitesArray = newSitesArray
+                                    saveSitesToPreferences()
                                 }
-                            });
-
-                        } catch (JSONException e) {
-                            getActivity().runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    // Reset to connect state if we reached an error
-                                    if (mSitesArray.length() == 0) {
-                                        setDialogStatus(DialogStatus.CONNECT);
-                                    }
-                                }
-                            });
-
-                        }
-                    } else if (response.code() == 400 || mSitesArray.length() == 0) {
-                        if (!isAdded()) {
-                            return;
-                        }
-
-                        getActivity().runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                // Remove WordPress sites
-                                SharedPreferences.Editor editor = PreferenceManager
-                                        .getDefaultSharedPreferences(getActivity()).edit();
-                                editor.remove(PrefUtils.PREF_WORDPRESS_SITES);
-                                editor.apply();
+                                mListView.adapter = SitesAdapter(currentActivity)
+                            }
+                        } catch (e: JSONException) {
+                            currentActivity.runOnUiThread {
                                 // Reset to connect state if we reached an error
-                                setDialogStatus(DialogStatus.CONNECT);
+                                if (mSitesArray.length() == 0) {
+                                    setDialogStatus(DialogStatus.CONNECT)
+                                }
                             }
-                        });
+                        }
+                    } else if (response.code == 400 || mSitesArray.length() == 0) {
+                        if (!isAdded) {
+                            return
+                        }
+
+                        currentActivity.runOnUiThread {
+                            // Remove WordPress sites
+                            val editor = PreferenceManager
+                                .getDefaultSharedPreferences(currentActivity).edit()
+                            editor.remove(PrefUtils.PREF_WORDPRESS_SITES)
+                            editor.apply()
+                            // Reset to connect state if we reached an error
+                            setDialogStatus(DialogStatus.CONNECT)
+                        }
                     }
                 }
             }
-        });
+        })
     }
 }

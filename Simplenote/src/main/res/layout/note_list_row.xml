@@ -5,6 +5,8 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:background="?attr/listBackgroundSelector"
+    android:clickable="true"
+    android:focusable="true"
     android:layout_height="wrap_content"
     android:layout_width="match_parent"
     android:orientation="vertical"
@@ -37,7 +39,7 @@
 
         <ImageView
             android:id="@+id/note_pinned"
-            android:contentDescription="@string/published"
+            android:contentDescription="@string/pin"
             android:clickable="false"
             android:focusable="false"
             android:layout_height="@dimen/icon_status"

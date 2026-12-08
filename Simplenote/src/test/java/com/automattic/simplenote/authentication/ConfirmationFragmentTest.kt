@@ -1,32 +1,32 @@
 package com.automattic.simplenote.authentication
 
+import android.content.Context
 import android.graphics.Typeface
-import android.os.Bundle
 import android.text.Spanned
 import android.text.method.LinkMovementMethod
 import android.text.style.StyleSpan
 import android.text.style.URLSpan
 import android.widget.TextView
-import androidx.test.core.app.ActivityScenario
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.os.bundleOf
+import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
-import com.automattic.simplenote.TagsActivity
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/**
- * Pins [ConfirmationFragment]: the argument keys newInstance writes, the bolded email in the sign-up or log-in
- * confirmation copy (sign-up when the flag is missing), and the support line with its mailto link made clickable.
- */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [35])
@@ -34,103 +34,142 @@ class ConfirmationFragmentTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
 
+    private val context: Context = ApplicationProvider.getApplicationContext()
+
+    @Before
+    fun setUp() {
+        ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
+    }
+
     @Test
     fun newInstanceWritesTheEmailAndSignUpFlagUnderFixedKeys() {
-        val arguments = ConfirmationFragment.newInstance(EMAIL, false).requireArguments()
+        val signUp = ConfirmationFragment.newInstance(EMAIL, true)
+        val signUpArgs = signUp.requireArguments()
+        assertEquals(setOf("CONFIRMATION_EMAIL_KEY", "IS_SIGNUP_KEY"), signUpArgs.keySet())
+        assertEquals(EMAIL, signUpArgs.getString("CONFIRMATION_EMAIL_KEY"))
+        assertTrue(signUpArgs.getBoolean("IS_SIGNUP_KEY"))
 
-        assertEquals(setOf("CONFIRMATION_EMAIL_KEY", "IS_SIGNUP_KEY"), arguments.keySet())
-        assertEquals(EMAIL, arguments.getString("CONFIRMATION_EMAIL_KEY"))
-        assertEquals(false, arguments.getBoolean("IS_SIGNUP_KEY", true))
+        val logIn = ConfirmationFragment.newInstance(EMAIL, false)
+        val logInArgs = logIn.requireArguments()
+        assertEquals(EMAIL, logInArgs.getString("CONFIRMATION_EMAIL_KEY"))
+        assertFalse(logInArgs.getBoolean("IS_SIGNUP_KEY"))
     }
 
     @Test
     fun signUpShowsTheEmailConfirmationCopyWithTheEmailInBold() {
-        withShown(ConfirmationFragment.newInstance(EMAIL, true)) { view ->
-            val text = view.emailConfirmation().text as Spanned
+        val fragment = attach(ConfirmationFragment.newInstance(EMAIL, true))
+        val emailView = fragment.requireView().findViewById<TextView>(R.id.email_confirmation_text)
 
-            assertEquals(
-                "We've sent an email to $EMAIL. Please check your inbox and follow the instructions.",
-                text.toString()
-            )
-            assertBold(text, EMAIL)
-        }
+        assertEquals(
+            String.format(context.getString(R.string.email_confirmation_text), EMAIL),
+            emailView.text.toString(),
+        )
+        assertSingleBoldSpan(emailView.text as Spanned, EMAIL)
     }
 
     @Test
     fun logInShowsTheMagicLinkCopyWithTheEmailInBold() {
-        withShown(ConfirmationFragment.newInstance(EMAIL, false)) { view ->
-            val text = view.emailConfirmation().text as Spanned
+        val fragment = attach(ConfirmationFragment.newInstance(EMAIL, false))
+        val emailView = fragment.requireView().findViewById<TextView>(R.id.email_confirmation_text)
 
-            assertEquals(
-                "If an account exists, we've sent an email to $EMAIL containing a link that'll log you in.",
-                text.toString()
-            )
-            assertBold(text, EMAIL)
-        }
+        assertEquals(
+            String.format(context.getString(R.string.magic_link_request_login_dialog), EMAIL),
+            emailView.text.toString(),
+        )
+        assertSingleBoldSpan(emailView.text as Spanned, EMAIL)
     }
 
     @Test
     fun missingSignUpFlagFallsBackToTheSignUpCopy() {
-        val fragment = ConfirmationFragment()
-        fragment.arguments = Bundle().apply { putString("CONFIRMATION_EMAIL_KEY", EMAIL) }
-
-        withShown(fragment) { view ->
-            assertTrue(view.emailConfirmation().text.startsWith("We've sent an email to $EMAIL."))
+        val fragment = ConfirmationFragment().apply {
+            arguments = bundleOf("CONFIRMATION_EMAIL_KEY" to EMAIL)
         }
-    }
+        val attached = attach(fragment)
+        val emailView = attached.requireView().findViewById<TextView>(R.id.email_confirmation_text)
 
-    @Test
-    fun nullEmailIsRenderedAsTheTextNull() {
-        withShown(ConfirmationFragment.newInstance(null, true)) { view ->
-            val text = view.emailConfirmation().text as Spanned
-
-            assertTrue(text.startsWith("We've sent an email to null."))
-            assertBold(text, "null")
-        }
+        assertEquals(
+            String.format(context.getString(R.string.email_confirmation_text), EMAIL),
+            emailView.text.toString(),
+        )
+        assertSingleBoldSpan(emailView.text as Spanned, EMAIL)
     }
 
     @Test
     fun supportLineLinksTheSupportEmailAndIsClickable() {
-        withShown(ConfirmationFragment.newInstance(EMAIL, true)) { view ->
-            val support = view.findViewById<TextView>(R.id.support_text)
-            val text = support.text as Spanned
-            val links = text.getSpans(0, text.length, URLSpan::class.java)
+        val fragment = attach(ConfirmationFragment.newInstance(EMAIL, true))
+        val supportView = fragment.requireView().findViewById<TextView>(R.id.support_text)
 
-            assertEquals(
-                "Didn't get an email? You may already have an account. Contact support@simplenote.com for help.",
-                text.toString()
-            )
-            assertEquals(listOf("mailto:support@simplenote.com"), links.map { it.url })
-            assertEquals(
-                "support@simplenote.com",
-                text.subSequence(text.getSpanStart(links[0]), text.getSpanEnd(links[0])).toString()
-            )
-            assertTrue(support.movementMethod is LinkMovementMethod)
-        }
+        assertTrue(supportView.movementMethod is LinkMovementMethod)
+        val spanned = supportView.text as Spanned
+        assertEquals(
+            String.format(context.getString(R.string.support_text), SUPPORT_EMAIL),
+            spanned.toString(),
+        )
+        val links = spanned.getSpans(0, spanned.length, URLSpan::class.java)
+        assertEquals(1, links.size)
+        assertEquals("mailto:$SUPPORT_EMAIL", links[0].url)
+        assertEquals(
+            SUPPORT_EMAIL,
+            spanned.subSequence(spanned.getSpanStart(links[0]), spanned.getSpanEnd(links[0])).toString(),
+        )
     }
 
-    private fun withShown(fragment: ConfirmationFragment, assertions: (android.view.View) -> Unit) {
-        val scenario: ActivityScenario<TagsActivity> =
-            ScreenshotHarness.launchSettled(TagsActivity::class.java, AppStyle.DEFAULT, darkMode = false)
-        scenario.use {
-            it.onActivity { activity ->
-                activity.supportFragmentManager.beginTransaction()
-                    .add(android.R.id.content, fragment)
-                    .commitNow()
-                assertions(fragment.requireView())
-            }
-        }
+    @Test
+    fun nullEmailIsRenderedAsEmptyStringInsteadOfLiteralNull() {
+        val fragment = attach(ConfirmationFragment.newInstance(null, true))
+        val emailView = fragment.requireView().findViewById<TextView>(R.id.email_confirmation_text)
+
+        val expected = String.format(context.getString(R.string.email_confirmation_text), "")
+        assertEquals(expected, emailView.text.toString())
+        assertFalse(emailView.text.toString().contains("null"))
     }
 
-    private fun android.view.View.emailConfirmation(): TextView = findViewById(R.id.email_confirmation_text)
+    @Test
+    fun htmlCharactersInEmailAreEscapedAndRenderedLiterallyInBold() {
+        val htmlEmail = "a&<b>@example.com"
+        val fragment = attach(ConfirmationFragment.newInstance(htmlEmail, true))
+        val emailView = fragment.requireView().findViewById<TextView>(R.id.email_confirmation_text)
 
-    private fun assertBold(text: Spanned, expected: String) {
-        val bold = text.getSpans(0, text.length, StyleSpan::class.java).filter { it.style == Typeface.BOLD }
-        assertEquals(1, bold.size)
-        assertEquals(expected, text.subSequence(text.getSpanStart(bold[0]), text.getSpanEnd(bold[0])).toString())
+        assertEquals(
+            String.format(context.getString(R.string.email_confirmation_text), htmlEmail),
+            emailView.text.toString(),
+        )
+        assertSingleBoldSpan(emailView.text as Spanned, htmlEmail)
+    }
+
+    @Test
+    fun missingArgumentsDoNotCrashOrRenderLiteralNull() {
+        val fragment = attach(ConfirmationFragment())
+        val emailView = fragment.requireView().findViewById<TextView>(R.id.email_confirmation_text)
+
+        val expected = String.format(context.getString(R.string.email_confirmation_text), "")
+        assertEquals(expected, emailView.text.toString())
+        assertFalse(emailView.text.toString().contains("null"))
+    }
+
+    private fun attach(fragment: ConfirmationFragment): ConfirmationFragment {
+        val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
+        controller.get().setTheme(R.style.Theme_Simplestyle)
+        val activity = controller.setup().get()
+        activity.supportFragmentManager.beginTransaction()
+            .add(android.R.id.content, fragment)
+            .commitNow()
+        return fragment
+    }
+
+    private fun assertSingleBoldSpan(spanned: Spanned, expectedText: String) {
+        val spans = spanned.getSpans(0, spanned.length, StyleSpan::class.java)
+            .filter { it.style == Typeface.BOLD }
+        assertEquals(1, spans.size)
+        val span = spans[0]
+        assertEquals(
+            expectedText,
+            spanned.subSequence(spanned.getSpanStart(span), spanned.getSpanEnd(span)).toString(),
+        )
     }
 
     private companion object {
-        const val EMAIL = "ada@example.com"
+        const val EMAIL = "alice@example.com"
+        const val SUPPORT_EMAIL = "support@simplenote.com"
     }
 }

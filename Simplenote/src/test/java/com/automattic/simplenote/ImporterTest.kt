@@ -94,6 +94,17 @@ class ImporterTest {
     }
 
     @Test
+    fun jsonImportWithActiveNotesNotArrayThrowsParseError() {
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importer.dispatchFileImport("json", """{"activeNotes":"not an array"}""")
+        }
+
+        assertEquals(Importer.FailureReason.ParseError, exception.reason)
+        verifyNoInteractions(notesRepository)
+        verifyNoInteractions(tagsRepository)
+    }
+
+    @Test
     fun jsonImportWithActiveNotesNotArrayAndValidTrashedNotesThrowsParseError() {
         val trashed = noteWithTags()
         whenever(notesRepository.noteForImport(any<JSONObject>())).thenReturn(trashed)
@@ -107,6 +118,17 @@ class ImporterTest {
 
         assertEquals(Importer.FailureReason.ParseError, exception.reason)
         verify(notesRepository, never()).saveImportedNote(any())
+        verifyNoInteractions(tagsRepository)
+    }
+
+    @Test
+    fun jsonImportWithTrashedNotesNotArrayThrowsParseError() {
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importer.dispatchFileImport("json", """{"trashedNotes":123}""")
+        }
+
+        assertEquals(Importer.FailureReason.ParseError, exception.reason)
+        verifyNoInteractions(notesRepository)
         verifyNoInteractions(tagsRepository)
     }
 
@@ -170,6 +192,16 @@ class ImporterTest {
     fun anUnknownExportTypeThrowsWithoutTouchingTheRepositories() {
         val exception = assertThrows(Importer.ImportException::class.java) {
             importer.dispatchFileImport("pdf", "whatever")
+        }
+
+        assertEquals(Importer.FailureReason.UnknownExportType, exception.reason)
+        verifyNoInteractions(notesRepository, tagsRepository)
+    }
+
+    @Test
+    fun aMissingFileTypeIsAnUnknownExportType() {
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importer.dispatchFileImport(null, "whatever")
         }
 
         assertEquals(Importer.FailureReason.UnknownExportType, exception.reason)

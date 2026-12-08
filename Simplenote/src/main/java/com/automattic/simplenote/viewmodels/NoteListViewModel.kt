@@ -72,9 +72,18 @@ class NoteListViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Replaces RefreshListTask. Outside search mode, reproduces queryNotes: the selected filter,
+     * pinned ordering first, then the preferred sort. While search mode is active, callbacks
+     * preserve the global, unpinned query shape established by [refreshListForSearch].
+     */
     fun refreshList(filter: NoteFilter, fromNavSelect: Boolean) {
         this.filter = filter
-        launchRefresh(filter, pinnedFirst = true, fromNavSelect = fromNavSelect)
+        if (isSearching) {
+            refreshListForSearch()
+        } else {
+            launchRefresh(filter, pinnedFirst = true, fromNavSelect = fromNavSelect)
+        }
     }
 
     fun refreshListForSearch() {

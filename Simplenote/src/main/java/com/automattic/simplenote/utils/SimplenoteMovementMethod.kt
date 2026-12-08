@@ -8,7 +8,19 @@ import com.automattic.simplenote.widgets.CheckableSpan
 
 // Only allows onClick events for CheckableSpans
 class SimplenoteMovementMethod : ArrowKeyMovementMethod() {
+    private var focusDisabledForTouch = false
+
     override fun onTouchEvent(textView: TextView, buffer: Spannable, event: MotionEvent): Boolean {
+        val action = event.action
+        val layout = textView.layout
+        if (layout == null) {
+            if (focusDisabledForTouch && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
+                textView.isFocusableInTouchMode = true
+                focusDisabledForTouch = false
+            }
+            return false
+        }
+
         var x = event.x.toInt()
         var y = event.y.toInt()
 
@@ -18,7 +30,6 @@ class SimplenoteMovementMethod : ArrowKeyMovementMethod() {
         x += textView.scrollX
         y += textView.scrollY
 
-        val layout = textView.layout
         val line = layout.getLineForVertical(y)
         var off = layout.getOffsetForHorizontal(line, x.toFloat())
         val lineStart = layout.getLineStart(line)
@@ -31,17 +42,28 @@ class SimplenoteMovementMethod : ArrowKeyMovementMethod() {
         val checkableSpans = buffer.getSpans(off, off, CheckableSpan::class.java)
 
         if (checkableSpans.isNotEmpty()) {
-            when (event.action) {
+            when (action) {
                 MotionEvent.ACTION_DOWN -> if (!textView.hasFocus()) {
                     textView.isFocusableInTouchMode = false
+                    focusDisabledForTouch = true
                 }
                 MotionEvent.ACTION_UP -> {
                     checkableSpans[0].onClick(textView)
                     textView.isFocusableInTouchMode = true
+                    focusDisabledForTouch = false
+                }
+                MotionEvent.ACTION_CANCEL -> if (focusDisabledForTouch) {
+                    textView.isFocusableInTouchMode = true
+                    focusDisabledForTouch = false
                 }
             }
 
             return true
+        }
+
+        if (focusDisabledForTouch && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
+            textView.isFocusableInTouchMode = true
+            focusDisabledForTouch = false
         }
 
         return false

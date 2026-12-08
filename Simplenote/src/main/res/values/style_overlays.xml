@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="ThemeOverlay.Simplestyle.Style.Black" parent="">
+        <item name="actionModeCloseButtonStyle">@style/CloseButtonStyle.Accent</item>
+        <item name="colorAccent">@color/item_black_light</item>
+        <item name="colorOnSecondaryContainer">@android:color/black</item>
+        <item name="colorPrimary">@android:color/black</item>
+        <item name="colorSecondaryContainer">@color/secondary_container_black_light</item>
+        <item name="editorSearchHighlightBackgroundColor">@android:color/black</item>
+        <item name="editorSearchHighlightForegroundColor">@android:color/white</item>
+        <item name="listBackgroundSelector">@drawable/bg_list_black</item>
+        <item name="listSearchHighlightBackgroundColor">@android:color/black</item>
+        <item name="listSearchHighlightForegroundColor">@android:color/white</item>
+    </style>
+
+    <style name="ThemeOverlay.Simplestyle.Style.Classic" parent="">
+        <item name="actionModeCloseButtonStyle">@style/CloseButtonStyle.Accent</item>
+        <item name="colorAccent">@color/item_classic_light</item>
+        <item name="colorOnSecondaryContainer">@color/blue_50</item>
+        <item name="colorPrimary">@color/blue_50</item>
+        <item name="colorSecondaryContainer">@color/secondary_container_classic_light</item>
+        <item name="editorSearchHighlightBackgroundColor">@color/blue_5</item>
+        <item name="editorSearchHighlightForegroundColor">@color/blue_60</item>
+        <item name="listBackgroundSelector">@drawable/bg_list_classic</item>
+        <item name="listSearchHighlightBackgroundColor">@color/blue_5</item>
+        <item name="listSearchHighlightForegroundColor">@color/blue_60</item>
+        <item name="toolbarIconColor">@color/blue_50</item>
+    </style>
+
+    <style name="ThemeOverlay.Simplestyle.Style.Default" parent="" />
+
+    <style name="ThemeOverlay.Simplestyle.Style.Matrix" parent="">
+        <item name="android:windowBackground">@color/background_light</item>
+        <item name="actionModeCloseButtonStyle">@style/CloseButtonStyle.Accent</item>
+        <item name="colorAccent">@color/item_matrix_light</item>
+        <item name="colorOnSecondaryContainer">@color/green</item>
+        <item name="colorPrimary">@color/green</item>
+        <item name="colorPrimaryDark">@color/background_light</item>
+        <item name="colorSecondaryContainer">@color/secondary_container_matrix_light</item>
+        <item name="editorSearchHighlightBackgroundColor">@color/green_5</item>
+        <item name="editorSearchHighlightForegroundColor">@color/green_60</item>
+        <item name="emptyImageColor">@color/empty_light</item>
+        <item name="listBackgroundSelector">@drawable/bg_list_matrix</item>
+        <item name="listSearchHighlightBackgroundColor">@color/green_5</item>
+        <item name="listSearchHighlightForegroundColor">@color/green_60</item>
+        <item name="styleFontFamily">monospace</item>
+    </style>
+
+    <style name="ThemeOverlay.Simplestyle.Style.Mono" parent="">
+        <item name="actionModeCloseButtonStyle">@style/CloseButtonStyle.Accent</item>
+        <item name="colorAccent">@color/item_mono_light</item>
+        <item name="colorOnSecondaryContainer">@color/gray</item>
+        <item name="colorPrimary">@color/gray</item>
+        <item name="colorSecondaryContainer">@color/secondary_container_mono_light</item>
+        <item name="editorSearchHighlightBackgroundColor">@color/gray_5</item>
+        <item name="editorSearchHighlightForegroundColor">@color/gray_60</item>
+        <item name="listBackgroundSelector">@drawable/bg_list_mono</item>
+        <item name="listSearchHighlightBackgroundColor">@color/gray_5</item>
+        <item name="listSearchHighlightForegroundColor">@color/gray_60</item>
+        <item name="styleFontFamily">monospace</item>
+    </style>
+
+    <style name="ThemeOverlay.Simplestyle.Style.Publication" parent="">
+        <item name="actionModeCloseButtonStyle">@style/CloseButtonStyle.Accent</item>
+        <item name="colorAccent">@color/item_publication_light</item>
+        <item name="colorOnSecondaryContainer">@color/red</item>
+        <item name="colorPrimary">@color/red</item>
+        <item name="colorSecondaryContainer">@color/secondary_container_publication_light</item>
+        <item name="editorSearchHighlightBackgroundColor">@color/red_5</item>
+        <item name="editorSearchHighlightForegroundColor">@color/red_60</item>
+        <item name="listBackgroundSelector">@drawable/bg_list_publication</item>
+        <item name="listSearchHighlightBackgroundColor">@color/red_5</item>
+        <item name="listSearchHighlightForegroundColor">@color/red_60</item>
+        <item name="styleFontFamily">serif</item>
+    </style>
+
+    <style name="ThemeOverlay.Simplestyle.Style.Sepia" parent="">
+        <item name="android:windowBackground">@color/background_light_sepia</item>
+        <item name="actionModeCloseButtonStyle">@style/CloseButtonStyle.Accent</item>
+        <item name="colorAccent">@color/item_sepia_light</item>
+        <item name="colorOnSecondaryContainer">@color/orange</item>
+        <item name="colorPrimary">@color/orange</item>
+        <item name="colorPrimaryDark">@color/background_light_sepia</item>
+        <item name="colorSecondaryContainer">@color/secondary_container_sepia_light</item>
+        <item name="colorSurface">@color/background_light_sepia</item>
+        <item name="colorSurfaceContainerLow">@color/background_light_sepia</item>
+        <item name="editorSearchHighlightBackgroundColor">@color/orange_5</item>
+        <item name="editorSearchHighlightForegroundColor">@color/orange_60</item>
+        <item name="emptyImageColor">@color/empty_light_sepia</item>
+        <item name="listBackgroundSelector">@drawable/bg_list_sepia</item>
+        <item name="listSearchHighlightBackgroundColor">@color/orange_5</item>
+        <item name="listSearchHighlightForegroundColor">@color/orange_60</item>
+        <item name="toolbarStyle">@style/Widget.Simplenote.Toolbar.Sepia</item>
+    </style>
+
+</resources>

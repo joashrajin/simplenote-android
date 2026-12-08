@@ -4,12 +4,17 @@
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:configure="com.automattic.simplenote.NoteWidgetLightConfigureActivity"
+    android:description="@string/note_widget_description"
     android:initialLayout="@layout/note_widget_light"
     android:minHeight="@dimen/cell_widget"
     android:minWidth="@dimen/cell_widget"
     android:previewImage="@drawable/note_widget_preview_light"
+    android:previewLayout="@layout/note_widget_preview_light"
     android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="2"
+    android:targetCellWidth="2"
     android:updatePeriodMillis="21600000"
     android:widgetCategory="home_screen"
-    tools:targetApi="jelly_bean_mr1">
+    android:widgetFeatures="reconfigurable"
+    tools:targetApi="s">
 </appwidget-provider>

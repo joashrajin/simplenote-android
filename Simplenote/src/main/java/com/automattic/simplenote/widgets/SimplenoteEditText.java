@@ -16,7 +16,9 @@ import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.ImageSpan;
 import android.util.AttributeSet;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -24,6 +26,7 @@ import android.widget.AdapterView;
 
 import androidx.annotation.DrawableRes;
 import androidx.appcompat.widget.AppCompatMultiAutoCompleteTextView;
+import androidx.core.view.ViewCompat;
 
 import com.automattic.simplenote.R;
 import com.automattic.simplenote.analytics.AnalyticsTracker;
@@ -50,6 +53,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     private static final int MAX_SAFE_LINE_WINDOW = 2048;
 
     private LinkTokenizer mTokenizer;
+    private ChecklistAccessibilityHelper mChecklistAccessibilityHelper;
     private final List<OnSelectionChangedListener> listeners;
     private OnCheckboxToggledListener mOnCheckboxToggledListener;
     private OnChecklistErrorListener mOnChecklistErrorListener;
@@ -128,6 +132,8 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         setOnItemClickListener(this);
         setTokenizer(mTokenizer);
         setThreshold(1);
+        mChecklistAccessibilityHelper = new ChecklistAccessibilityHelper(this);
+        ViewCompat.setAccessibilityDelegate(this, mChecklistAccessibilityHelper);
     }
 
     private boolean shouldOverridePredictiveTextBehavior() {
@@ -193,16 +199,39 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         }
 
         super.onFocusChanged(focused, direction, previouslyFocusedRect);
+        if (mChecklistAccessibilityHelper != null) {
+            mChecklistAccessibilityHelper.onFocusChanged(focused, direction, previouslyFocusedRect);
+        }
+    }
+
+    @Override
+    protected boolean dispatchHoverEvent(MotionEvent event) {
+        if (mChecklistAccessibilityHelper != null && mChecklistAccessibilityHelper.dispatchHoverEvent(event)) {
+            return true;
+        }
+        return super.dispatchHoverEvent(event);
+    }
+
+    @Override
+    protected void onTextChanged(CharSequence text, int start, int lengthBefore, int lengthAfter) {
+        super.onTextChanged(text, start, lengthBefore, lengthAfter);
+        if (mChecklistAccessibilityHelper != null) {
+            mChecklistAccessibilityHelper.invalidateRoot();
+        }
     }
 
     // Updates the ImageSpan drawable to the new checked state
     public void toggleCheckbox(final CheckableSpan checkableSpan) {
         setCursorVisible(false);
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
 
         final Editable editable = getText();
 
         final int checkboxStart = editable.getSpanStart(checkableSpan);
         final int checkboxEnd = editable.getSpanEnd(checkableSpan);
+        if (mChecklistAccessibilityHelper != null && checkboxStart >= 0) {
+            mChecklistAccessibilityHelper.invalidateVirtualView(checkboxStart);
+        }
 
         final int selectionStart = getSelectionStart();
         final int selectionEnd = getSelectionEnd();
@@ -455,6 +484,9 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         }
 
         discardLayoutIfOutOfSync();
+        if (mChecklistAccessibilityHelper != null) {
+            mChecklistAccessibilityHelper.invalidateRoot();
+        }
     }
 
     /**

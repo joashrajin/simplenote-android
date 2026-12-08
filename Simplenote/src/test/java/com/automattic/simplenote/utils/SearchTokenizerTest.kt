@@ -60,6 +60,20 @@ class SearchTokenizerTest {
     }
 
     @Test
+    fun testNullQueryReturnsEmpty() {
+        val tokenizer = SearchTokenizer(null)
+
+        assertThat(tokenizer.toString(), `is`(""))
+    }
+
+    @Test
+    fun testEmptyQueryReturnsEmpty() {
+        val tokenizer = SearchTokenizer("")
+
+        assertThat(tokenizer.toString(), `is`(""))
+    }
+
+    @Test
     fun testPhraseStartsAtCurrentTermWhenEarlierTermSharesTheLastCharacter() {
         assertThat(SearchTokenizer("note state-of-the-art").toString(), `is`("note* \"state-of-the-art*\""))
     }

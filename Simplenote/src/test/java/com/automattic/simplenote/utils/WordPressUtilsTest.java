@@ -3,13 +3,15 @@ package com.automattic.simplenote.utils;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import android.app.Application;
 import android.net.Uri;
 
+import com.automattic.simplenote.AccountStreams;
 import com.automattic.simplenote.Simplenote;
+import com.automattic.simplenote.repositories.AccountRepository;
 
 import net.openid.appauth.AuthorizationRequest;
 import net.openid.appauth.AuthorizationResponse;
@@ -18,6 +20,7 @@ import net.openid.appauth.ResponseTypeValues;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.MockedStatic;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
@@ -34,30 +37,40 @@ public class WordPressUtilsTest {
     public void missingExpectedAndResponseStateIsRejected() {
         Simplenote application = mock(Simplenote.class);
 
-        boolean result = WordPressUtils.processAuthResponse(
-            application,
-            authorizationResponse(null),
-            null,
-            true
-        );
+        try (MockedStatic<AccountStreams> accountStreams = mockStatic(AccountStreams.class)) {
+            boolean result = WordPressUtils.processAuthResponse(
+                application,
+                authorizationResponse(null),
+                null,
+                true
+            );
 
-        assertFalse(result);
+            assertFalse(result);
+            accountStreams.verifyNoInteractions();
+        }
+
         verifyNoInteractions(application);
     }
 
     @Test
     public void matchingNonEmptyStateStillAuthorizesUser() {
         Simplenote application = mock(Simplenote.class);
+        AccountRepository repository = mock(AccountRepository.class);
 
-        boolean result = WordPressUtils.processAuthResponse(
-            application,
-            authorizationResponse(AUTH_STATE),
-            AUTH_STATE,
-            true
-        );
+        try (MockedStatic<AccountStreams> accountStreams = mockStatic(AccountStreams.class)) {
+            accountStreams.when(() -> AccountStreams.accountRepository(application)).thenReturn(repository);
 
-        assertTrue(result);
-        verify(application).loginWithToken(USER_EMAIL, SIMPERIUM_TOKEN);
+            boolean result = WordPressUtils.processAuthResponse(
+                application,
+                authorizationResponse(AUTH_STATE),
+                AUTH_STATE,
+                true
+            );
+
+            assertTrue(result);
+            accountStreams.verify(
+                () -> AccountStreams.logInWithToken(repository, USER_EMAIL, SIMPERIUM_TOKEN));
+        }
     }
 
     private AuthorizationResponse authorizationResponse(String state) {

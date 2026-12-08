@@ -5114,12 +5114,8 @@ HSPLcom/automattic/simplenote/authentication/SignupFragment;->listenToEmailChang
 HSPLcom/automattic/simplenote/authentication/SignupFragment;->listenToSignupClick(Landroid/widget/Button;Landroid/widget/EditText;)V
 HSPLcom/automattic/simplenote/authentication/SignupFragment;->onCreateView(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;
 HSPLcom/automattic/simplenote/authentication/SignupFragment;->setButtonState(Landroid/widget/Button;Ljava/lang/CharSequence;)V
-Lcom/automattic/simplenote/authentication/SignupFragment$1;
-HSPLcom/automattic/simplenote/authentication/SignupFragment$1;-><init>(Lcom/automattic/simplenote/authentication/SignupFragment;Landroid/widget/Button;)V
-Lcom/automattic/simplenote/authentication/SignupFragment$2;
-HSPLcom/automattic/simplenote/authentication/SignupFragment$2;-><init>(Lcom/automattic/simplenote/authentication/SignupFragment;Landroid/widget/EditText;)V
-Lcom/automattic/simplenote/authentication/SignupFragment$4;
-HSPLcom/automattic/simplenote/authentication/SignupFragment$4;-><init>(Lcom/automattic/simplenote/authentication/SignupFragment;)V
+Lcom/automattic/simplenote/authentication/SignupFragment$listenToEmailChanges$1;
+HSPLcom/automattic/simplenote/authentication/SignupFragment$listenToEmailChanges$1;-><init>(Lcom/automattic/simplenote/authentication/SignupFragment;Landroid/widget/Button;)V
 Lcom/automattic/simplenote/authentication/SimplenoteAuthenticationActivity;
 HSPLcom/automattic/simplenote/authentication/SimplenoteAuthenticationActivity;-><init>()V
 HSPLcom/automattic/simplenote/authentication/SimplenoteAuthenticationActivity;->buttonSignupClicked()V

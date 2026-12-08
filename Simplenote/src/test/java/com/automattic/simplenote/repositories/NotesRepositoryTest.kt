@@ -76,7 +76,7 @@ class NotesRepositoryTest {
 
         repository.setPreviewEnabled("key1", true)
 
-        verify(note).setPreviewEnabled(true)
+        verify(note).isPreviewEnabled = true
         verify(note).save()
     }
 
@@ -86,7 +86,7 @@ class NotesRepositoryTest {
 
         repository.setPublished("key1", true)
 
-        verify(note).setPublished(true)
+        verify(note).isPublished = true
         verify(note).save()
     }
 
@@ -97,8 +97,8 @@ class NotesRepositoryTest {
 
         repository.setPinned(listOf("key1"), false)
 
-        verify(note).setPinned(false)
-        verify(note).setModificationDate(any())
+        verify(note).isPinned = false
+        verify(note).modificationDate = any()
         verify(note).save()
     }
 

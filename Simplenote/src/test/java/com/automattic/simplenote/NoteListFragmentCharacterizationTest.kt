@@ -255,6 +255,27 @@ class NoteListFragmentCharacterizationTest {
         assertTrue(activity.selectedNotes.isEmpty())
     }
 
+    @Test
+    @Config(qualifiers = "large-land")
+    fun setNoteSelectedWithNullIdIsSilentNoOp() {
+        val (_, fragment) = launchFragment()
+        deliverNotes(fragment, notes("key-a", "key-b"))
+
+        fragment.setNoteSelected(null)
+        idle()
+        assertEquals(listOf(false, false), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertTrue(fragment.selectedNotesPositions.isEmpty())
+    }
+
+    @Test
+    fun scrollToNoteWithNullIdIsSilentNoOp() {
+        val (_, fragment) = launchFragment()
+        deliverNotes(fragment, notes("key-a", "key-b"))
+
+        fragment.scrollToNote(null)
+        idle()
+    }
+
     private fun launchFragment(): Pair<TestHostActivity, NoteListFragment> {
         val activity = Robolectric.buildActivity(TestHostActivity::class.java).setup().get()
         val fragment = NoteListFragment()

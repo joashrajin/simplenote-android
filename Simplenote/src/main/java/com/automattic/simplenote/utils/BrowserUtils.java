@@ -7,16 +7,19 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
 import android.view.ContextThemeWrapper;
-import android.webkit.WebView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AlertDialog;
+import androidx.annotation.VisibleForTesting;
+import androidx.webkit.WebViewCompat;
 
 import com.automattic.simplenote.R;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 public class BrowserUtils {
     public static final String URL_WEB_VIEW = "https://play.google.com/store/apps/details?id=com.google.android.webview";
+
+    private static Boolean sIsWebViewInstalled = null;
 
     public static boolean isBrowserInstalled(Context context) {
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(context.getString(R.string.simperium_url)));
@@ -24,12 +27,24 @@ public class BrowserUtils {
     }
 
     public static boolean isWebViewInstalled(Context context) {
-        try {
-            new WebView(context);
+        if (Boolean.TRUE.equals(sIsWebViewInstalled)) {
             return true;
-        } catch (Exception exception) {
-            return false;
         }
+
+        try {
+            if (WebViewCompat.getCurrentWebViewPackage(context) != null) {
+                sIsWebViewInstalled = true;
+                return true;
+            }
+        } catch (Exception exception) {
+            // Ignored
+        }
+        return false;
+    }
+
+    @VisibleForTesting
+    public static void resetIsWebViewInstalledForTesting() {
+        sIsWebViewInstalled = null;
     }
 
     public static boolean copyToClipboard(Context base, String url) {
@@ -60,7 +75,7 @@ public class BrowserUtils {
 
     public static void showDialogErrorBrowser(Context base, final String url) {
         final Context context = new ContextThemeWrapper(base, base.getTheme());
-        new AlertDialog.Builder(context)
+        new MaterialAlertDialogBuilder(context)
             .setTitle(R.string.simperium_dialog_title_error_browser)
             .setMessage(R.string.simperium_error_browser)
             .setNeutralButton(R.string.simperium_dialog_button_copy_url,
@@ -81,7 +96,7 @@ public class BrowserUtils {
 
     public static void showDialogErrorException(Context base, final String url) {
         final Context context = new ContextThemeWrapper(base, base.getTheme());
-        new AlertDialog.Builder(context)
+        new MaterialAlertDialogBuilder(context)
             .setTitle(R.string.dialog_browser_exception_title)
             .setMessage(R.string.dialog_browser_exception_message)
             .setNeutralButton(R.string.dialog_browser_exception_button_copy_url,

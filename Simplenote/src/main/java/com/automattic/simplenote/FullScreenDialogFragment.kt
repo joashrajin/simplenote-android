@@ -1,120 +1,75 @@
-package com.automattic.simplenote;
+package com.automattic.simplenote
 
-import android.app.Dialog;
-import android.content.Context;
-import android.content.res.Resources;
-import android.os.Bundle;
-import android.util.TypedValue;
-import android.view.LayoutInflater;
-import android.view.Menu;
-import android.view.MenuItem;
-import android.view.View;
-import android.view.ViewGroup;
-import android.view.Window;
-
-import androidx.annotation.DimenRes;
-import androidx.annotation.IdRes;
-import androidx.activity.ComponentDialog;
-import androidx.activity.OnBackPressedCallback;
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-import androidx.annotation.StringRes;
-import androidx.appcompat.app.ActionBar;
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.appcompat.widget.Toolbar;
-import androidx.core.content.res.ResourcesCompat;
-import androidx.core.view.ViewCompat;
-import androidx.fragment.app.DialogFragment;
-import androidx.fragment.app.Fragment;
-import androidx.fragment.app.FragmentActivity;
-import androidx.fragment.app.FragmentManager;
-import androidx.fragment.app.FragmentTransaction;
-
-import com.automattic.simplenote.utils.DrawableUtils;
-
-import java.util.UUID;
+import android.app.Dialog
+import android.content.Context
+import android.content.res.Resources
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.LayoutInflater
+import android.view.MenuItem
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import androidx.activity.ComponentDialog
+import androidx.activity.OnBackPressedCallback
+import androidx.annotation.DimenRes
+import androidx.annotation.IdRes
+import androidx.annotation.StringRes
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.Toolbar
+import androidx.core.content.res.ResourcesCompat
+import androidx.core.view.ViewCompat
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
+import androidx.fragment.app.FragmentTransaction
+import com.automattic.simplenote.utils.DrawableUtils
+import java.util.UUID
 
 /**
- * A {@link DialogFragment} implementing the full-screen dialog pattern defined in the
- * <a href="https://material.io/guidelines/components/dialogs.html#dialogs-full-screen-dialogs">
- * Material Design guidelines</a>.
+ * A [DialogFragment] implementing the full-screen dialog pattern defined in the
+ * [Material Design guidelines](https://material.io/guidelines/components/dialogs.html#dialogs-full-screen-dialogs).
  */
-public class FullScreenDialogFragment extends DialogFragment {
-    public static final String TAG = FullScreenDialogFragment.class.getSimpleName();
-
-    private static final String ARG_ACTION = "ARG_ACTION";
-    private static final String ARG_BACK_STACK_NAME = "ARG_BACK_STACK_NAME";
-    private static final String ARG_CONTAINER = "ARG_CONTAINER";
-    private static final String ARG_ELEVATION = "ARG_ELEVATION";
-    private static final String ARG_HIDE_ACTIVITY_BAR = "ARG_HIDE_ACTIVITY_BAR";
-    private static final String ARG_SUBTITLE = "ARG_SUBTITLE";
-    private static final String ARG_TITLE = "ARG_TITLE";
-    private static final int ID_ACTION = 1;
-
-    private Fragment mFragment;
-    private FullScreenDialogController mController;
-    private OnConfirmListener mOnConfirmListener;
-    private OnDismissListener mOnDismissListener;
-    private String mAction;
-    private String mBackStackName;
-    private String mSubtitle;
-    private String mTitle;
-    private Toolbar mToolbar;
-    private boolean mHideActivityBar;
-    private float mElevation;
-    @IdRes private int mContainer;
-
-    public interface FullScreenDialogContent {
-        boolean onConfirmClicked(FullScreenDialogController controller);
-        boolean onDismissClicked(FullScreenDialogController controller);
-        void onViewCreated(FullScreenDialogController controller);
+class FullScreenDialogFragment : DialogFragment() {
+    interface FullScreenDialogContent {
+        fun onConfirmClicked(controller: FullScreenDialogController): Boolean
+        fun onDismissClicked(controller: FullScreenDialogController): Boolean
+        fun onViewCreated(controller: FullScreenDialogController)
     }
 
-    public interface FullScreenDialogController {
-        void confirm(@Nullable Bundle result);
-        void dismiss();
+    interface FullScreenDialogController {
+        fun confirm(result: Bundle?)
+        fun dismiss()
     }
 
-    public interface OnConfirmListener {
-        void onConfirm(@Nullable Bundle result);
+    fun interface OnConfirmListener {
+        fun onConfirm(result: Bundle?)
     }
 
-    public interface OnDismissListener {
-        void onDismiss();
+    fun interface OnDismissListener {
+        fun onDismiss()
     }
 
-    protected static FullScreenDialogFragment newInstance(Builder builder) {
-        FullScreenDialogFragment dialog = new FullScreenDialogFragment();
-        dialog.setArguments(setArguments(builder));
-        //noinspection deprecation
-        dialog.setContent(Fragment.instantiate(builder.mContext, builder.mClass.getName(), builder.mArguments));
-        dialog.setOnConfirmListener(builder.mOnConfirmListener);
-        dialog.setOnDismissListener(builder.mOnDismissListener);
-        dialog.setHideActivityBar(builder.mHideActivityBar);
-        return dialog;
-    }
+    private var fragment: Fragment? = null
+    private lateinit var controller: FullScreenDialogController
+    private var confirmListener: OnConfirmListener? = null
+    private var dismissListener: OnDismissListener? = null
+    private var action: String? = null
+    private var backStackName: String? = null
+    private var subtitle: String? = null
+    private var title: String? = null
+    private lateinit var toolbar: Toolbar
+    private var hideActivityBar: Boolean = false
+    private var elevation: Float = 0f
+    @IdRes private var containerId: Int = 0
 
-    private static Bundle setArguments(Builder builder) {
-        Bundle bundle = new Bundle();
-        bundle.putString(ARG_ACTION, builder.mAction);
-        // Unique per dialog, so dismiss() pops only this entry. A back stack id would not work: FragmentManager
-        // gives the entry a new id when a cancelled predictive back gesture commits it again.
-        bundle.putString(ARG_BACK_STACK_NAME, UUID.randomUUID().toString());
-        bundle.putInt(ARG_CONTAINER, builder.mContainer);
-        bundle.putFloat(ARG_ELEVATION, builder.mElevation);
-        bundle.putString(ARG_TITLE, builder.mTitle);
-        bundle.putString(ARG_SUBTITLE, builder.mSubtitle);
-        bundle.putBoolean(ARG_HIDE_ACTIVITY_BAR, builder.mHideActivityBar);
-        return bundle;
-    }
-
-    @Override
-    public void onActivityCreated(Bundle savedInstanceState) {
-        super.onActivityCreated(savedInstanceState);
+    @Suppress("DEPRECATION")
+    override fun onActivityCreated(savedInstanceState: Bundle?) {
+        super.onActivityCreated(savedInstanceState)
 
         // The view can be created again while the child fragment manager still holds the content.
-        if (getChildFragmentManager().findFragmentById(R.id.full_screen_dialog_fragment_content) == null) {
-            getChildFragmentManager()
+        if (childFragmentManager.findFragmentById(R.id.full_screen_dialog_fragment_content) == null) {
+            childFragmentManager
                 .beginTransaction()
                 .setCustomAnimations(
                     R.anim.full_screen_dialog_fragment_none,
@@ -122,508 +77,444 @@ public class FullScreenDialogFragment extends DialogFragment {
                     0,
                     R.anim.full_screen_dialog_fragment_none
                 )
-                .add(R.id.full_screen_dialog_fragment_content, mFragment)
-                .commitNow();
+                .add(R.id.full_screen_dialog_fragment_content, requireNotNull(fragment))
+                .commitNow()
         }
     }
 
-    @Override
-    public void onCreate(@Nullable Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        initBuilderArguments();
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        initBuilderArguments()
 
         if (savedInstanceState != null) {
-            mFragment = getChildFragmentManager().findFragmentById(R.id.full_screen_dialog_fragment_content);
+            fragment = childFragmentManager.findFragmentById(R.id.full_screen_dialog_fragment_content)
         }
 
-        mController = new FullScreenDialogController() {
-            @Override
-            public void confirm(@Nullable Bundle result) {
-                FullScreenDialogFragment.this.confirm(result);
+        controller = object : FullScreenDialogController {
+            override fun confirm(result: Bundle?) {
+                this@FullScreenDialogFragment.confirm(result)
             }
 
-            @Override
-            public void dismiss() {
-                FullScreenDialogFragment.this.dismiss();
+            override fun dismiss() {
+                this@FullScreenDialogFragment.dismiss()
             }
-        };
+        }
     }
 
-    @NonNull
-    @Override
-    public Dialog onCreateDialog(Bundle savedInstanceState) {
-        ComponentDialog dialog = new ComponentDialog(requireContext(), getTheme());
-        dialog.getOnBackPressedDispatcher().addCallback(
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        val dialog = ComponentDialog(requireContext(), theme)
+        dialog.onBackPressedDispatcher.addCallback(
             dialog,
-            new OnBackPressedCallback(true) {
-                @Override
-                public void handleOnBackPressed() {
-                    onBackPressed();
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    onBackPressed()
                 }
             }
-        );
+        )
 
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        return dialog;
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        return dialog
     }
 
-    @Nullable
-    @Override
-    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
-        if (mHideActivityBar) {
-            hideActivityBar();
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        if (hideActivityBar) {
+            hideActivityBar()
         }
 
-        ViewGroup view = (ViewGroup) inflater.inflate(R.layout.fragment_full_screen_dialog, container, false);
-        initToolbar(view);
-        setThemeBackground(view);
-        view.setFocusableInTouchMode(true);
-        view.requestFocus();
+        val view = inflater.inflate(R.layout.fragment_full_screen_dialog, container, false) as ViewGroup
+        initToolbar(view)
+        setThemeBackground(view)
+        view.isFocusableInTouchMode = true
+        view.requestFocus()
 
-        return view;
+        return view
     }
 
-    @Override
-    public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
-        ((FullScreenDialogContent) getContent()).onViewCreated(mController);
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        (content as FullScreenDialogContent).onViewCreated(controller)
     }
 
-    @Override
-    public void dismiss() {
+    override fun dismiss() {
         // Already detached, e.g. after an earlier dismiss(). DialogFragment ignores this too.
-        if (getActivity() == null) {
-            return;
+        if (activity == null) {
+            return
         }
 
         // If isStateSaved() is true, it means that the application is not in the foreground, thus, we cannot
         // dismiss the dialog because it would cause an IllegalStateException
-        if (isStateSaved()) {
-            return;
+        if (isStateSaved) {
+            return
         }
 
-        if (mOnDismissListener != null) {
-            mOnDismissListener.onDismiss();
-        }
+        dismissListener?.onDismiss()
 
-        if (mHideActivityBar) {
-            showActivityBar();
+        if (hideActivityBar) {
+            showActivityBar()
         }
 
         // show() does not call super, so DialogFragment.dismiss() would only remove the fragment and leave its
         // entry on the back stack. A later back gesture would then bring the fragment back.
-        if (mBackStackName != null) {
-            getParentFragmentManager().popBackStack(mBackStackName, FragmentManager.POP_BACK_STACK_INCLUSIVE);
+        val name = backStackName
+        if (name != null) {
+            parentFragmentManager.popBackStack(name, FragmentManager.POP_BACK_STACK_INCLUSIVE)
         } else {
             // State saved by an older app version has no name, and popping a null name would clear the back stack.
-            super.dismiss();
+            super.dismiss()
         }
     }
 
-    @Override
-    public void show(FragmentManager manager, String tag) {
-        show(manager.beginTransaction(), tag);
+    override fun show(manager: FragmentManager, tag: String?) {
+        show(manager.beginTransaction(), tag)
     }
 
-    @Override
-    public int show(FragmentTransaction transaction, String tag) {
-        initBuilderArguments();
+    override fun show(transaction: FragmentTransaction, tag: String?): Int {
+        initBuilderArguments()
         transaction.setCustomAnimations(
             R.anim.full_screen_dialog_fragment_slide_up,
             0,
             0,
             R.anim.full_screen_dialog_fragment_slide_down
-        );
-        @IdRes int container = mContainer != 0 ? mContainer : android.R.id.content;
-        return transaction.add(container, this, tag).addToBackStack(mBackStackName).commit();
+        )
+        val container = if (containerId != 0) containerId else android.R.id.content
+        return transaction.add(container, this, tag).addToBackStack(backStackName).commit()
     }
 
-    protected void confirm(Bundle result) {
-        if (mOnConfirmListener != null) {
-            mOnConfirmListener.onConfirm(result);
-        }
-
-        dismiss();
+    protected fun confirm(result: Bundle?) {
+        confirmListener?.onConfirm(result)
+        dismiss()
     }
 
     /**
-     * Get {@link Fragment} to be able to interact directly with it.
-     *
-     * @return {@link Fragment} dialog content
+     * Get the [Fragment] dialog content, to be able to interact directly with it.
      */
-    public Fragment getContent() {
-        return mFragment;
-    }
+    val content: Fragment?
+        get() = fragment
 
     /**
-     * Hide {@link androidx.appcompat.app.AppCompatActivity} bar when showing fullscreen dialog.
+     * Hide the [AppCompatActivity] bar when showing the fullscreen dialog.
      */
-    public void hideActivityBar() {
-        FragmentActivity activity = getActivity();
+    fun hideActivityBar() {
+        val currentActivity = activity
 
-        if (activity instanceof AppCompatActivity) {
-            ActionBar actionBar = ((AppCompatActivity) activity).getSupportActionBar();
+        if (currentActivity is AppCompatActivity) {
+            val actionBar = currentActivity.supportActionBar
 
-            if (actionBar != null && actionBar.isShowing()) {
-                actionBar.hide();
+            if (actionBar != null && actionBar.isShowing) {
+                actionBar.hide()
             }
         }
     }
 
     /**
-     * Initialize arguments passed in {@link Builder}.
+     * Initialize arguments passed in the [Builder].
      */
-    private void initBuilderArguments() {
-        if (getArguments() != null) {
-            Bundle bundle = getArguments();
-            mAction = bundle.getString(ARG_ACTION);
-            mBackStackName = bundle.getString(ARG_BACK_STACK_NAME);
-            mContainer = bundle.getInt(ARG_CONTAINER);
-            mElevation = bundle.getFloat(ARG_ELEVATION);
-            mTitle = bundle.getString(ARG_TITLE);
-            mSubtitle = bundle.getString(ARG_SUBTITLE);
-            mHideActivityBar = bundle.getBoolean(ARG_HIDE_ACTIVITY_BAR);
+    private fun initBuilderArguments() {
+        arguments?.let { bundle ->
+            action = bundle.getString(ARG_ACTION)
+            backStackName = bundle.getString(ARG_BACK_STACK_NAME)
+            containerId = bundle.getInt(ARG_CONTAINER)
+            elevation = bundle.getFloat(ARG_ELEVATION)
+            title = bundle.getString(ARG_TITLE)
+            subtitle = bundle.getString(ARG_SUBTITLE)
+            hideActivityBar = bundle.getBoolean(ARG_HIDE_ACTIVITY_BAR)
         }
     }
 
     /**
-     * Initialize toolbar title and action.
-     *
-     * @param view {@link View}
+     * Initialize the toolbar title and action.
      */
-    private void initToolbar(View view) {
-        mToolbar = view.findViewById(R.id.full_screen_dialog_fragment_toolbar);
-        mToolbar.setElevation(mElevation);
-        mToolbar.setTitle(mTitle);
-        mToolbar.setSubtitle(mSubtitle);
-        mToolbar.setNavigationIcon(DrawableUtils.tintDrawableWithAttribute(view.getContext(), R.drawable.ic_cross_24dp, R.attr.toolbarIconColor));
-        mToolbar.setNavigationContentDescription(R.string.description_close);
-        mToolbar.setNavigationOnClickListener(
-            new View.OnClickListener() {
-                @Override
-                public void onClick(View view) {
-                    onDismissClicked();
+    private fun initToolbar(view: View) {
+        toolbar = view.findViewById(R.id.full_screen_dialog_fragment_toolbar)
+        toolbar.elevation = elevation
+        toolbar.title = title
+        toolbar.subtitle = subtitle
+        toolbar.setNavigationIcon(
+            DrawableUtils.tintDrawableWithAttribute(view.context, R.drawable.ic_cross_24dp, R.attr.toolbarIconColor)
+        )
+        toolbar.setNavigationContentDescription(R.string.description_close)
+        toolbar.setNavigationOnClickListener { onDismissClicked() }
+
+        val actionText = action
+        if (!actionText.isNullOrEmpty()) {
+            val menu = toolbar.menu
+            val actionItem = menu.add(0, ID_ACTION, 0, actionText)
+            actionItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            actionItem.setOnMenuItemClickListener { item ->
+                if (item.itemId == ID_ACTION) {
+                    onConfirmClicked()
+                    true
+                } else {
+                    false
                 }
             }
-        );
-
-        if (!mAction.isEmpty()) {
-            Menu menu = mToolbar.getMenu();
-            MenuItem action = menu.add(0, ID_ACTION, 0, mAction);
-            action.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
-            action.setOnMenuItemClickListener(
-                new MenuItem.OnMenuItemClickListener() {
-                    @Override
-                    public boolean onMenuItemClick(MenuItem item) {
-                        if (item.getItemId() == ID_ACTION) {
-                            onConfirmClicked();
-                            return true;
-                        } else {
-                            return false;
-                        }
-                    }
-                }
-            );
         }
     }
 
-    public void onBackPressed() {
-        if (isAdded()) {
-            onDismissClicked();
+    fun onBackPressed() {
+        if (isAdded) {
+            onDismissClicked()
         }
     }
 
-    protected void onConfirmClicked() {
-        boolean isConsumed = ((FullScreenDialogContent) mFragment).onConfirmClicked(mController);
+    protected fun onConfirmClicked() {
+        val isConsumed = (fragment as FullScreenDialogContent).onConfirmClicked(controller)
 
         if (!isConsumed) {
-            mController.confirm(null);
+            controller.confirm(null)
         }
     }
 
-    protected void onDismissClicked() {
-        boolean isConsumed = ((FullScreenDialogContent) mFragment).onDismissClicked(mController);
+    protected fun onDismissClicked() {
+        val isConsumed = (fragment as FullScreenDialogContent).onDismissClicked(controller)
 
         if (!isConsumed) {
-            mController.dismiss();
+            controller.dismiss()
         }
     }
 
     /**
-     * Set {@link Fragment} as dialog content.
-     *
-     * @param fragment {@link Fragment} to set as dialog content
+     * Set the [Fragment] as dialog content.
      */
-    private void setContent(Fragment fragment) {
-        mFragment = fragment;
+    private fun setContent(fragment: Fragment) {
+        this.fragment = fragment
     }
 
     /**
-     * Set flag to hide activity bar when showing fullscreen dialog.
-     *
-     * @param hide boolean to hide activity bar
+     * Set the flag to hide the activity bar when showing the fullscreen dialog.
      */
-    public void setHideActivityBar(boolean hide) {
-        mHideActivityBar = hide;
+    fun setHideActivityBar(hide: Boolean) {
+        hideActivityBar = hide
     }
 
     /**
-     * Set callback to call when dialog is closed due to confirm click.
-     *
-     * @param listener {@link OnConfirmListener} interface to call on confirm click
+     * Set the callback to call when the dialog is closed due to a confirm click.
      */
-    public void setOnConfirmListener(@Nullable OnConfirmListener listener) {
-        mOnConfirmListener = listener;
+    fun setOnConfirmListener(listener: OnConfirmListener?) {
+        confirmListener = listener
     }
 
     /**
-     * Set callback to call when dialog is closed due to dismiss click.
-     *
-     * @param listener {@link OnDismissListener} interface to call on dismiss click
+     * Set the callback to call when the dialog is closed due to a dismiss click.
      */
-    public void setOnDismissListener(@Nullable OnDismissListener listener) {
-        mOnDismissListener = listener;
+    fun setOnDismissListener(listener: OnDismissListener?) {
+        dismissListener = listener
     }
 
     /**
-     * Set {@link FullScreenDialogFragment} subtitle text.
-     *
-     * @param text {@link String} to set as subtitle text
+     * Set the subtitle text.
      */
-    public void setSubtitle(@NonNull String text) {
-        mSubtitle = text;
-        mToolbar.setSubtitle(mSubtitle);
+    fun setSubtitle(text: String) {
+        subtitle = text
+        toolbar.subtitle = subtitle
     }
 
     /**
-     * Set {@link FullScreenDialogFragment} subtitle text.
-     *
-     * @param textId resource ID to set as subtitle text
+     * Set the subtitle text resource.
      */
-    public void setSubtitle(@StringRes int textId) {
-        mSubtitle = requireContext().getString(textId);
-        mToolbar.setSubtitle(mSubtitle);
+    fun setSubtitle(@StringRes textId: Int) {
+        subtitle = requireContext().getString(textId)
+        toolbar.subtitle = subtitle
     }
 
     /**
-     * Set theme background for {@link FullScreenDialogFragment} view.
-     *
-     * @param view {@link View} to set background
+     * Set the theme background for the dialog view.
      */
-    private void setThemeBackground(View view) {
-        TypedValue value = new TypedValue();
-        requireActivity().getTheme().resolveAttribute(android.R.attr.windowBackground, value, true);
+    private fun setThemeBackground(view: View) {
+        val value = TypedValue()
+        requireActivity().theme.resolveAttribute(android.R.attr.windowBackground, value, true)
 
         if (value.type >= TypedValue.TYPE_FIRST_COLOR_INT && value.type <= TypedValue.TYPE_LAST_COLOR_INT) {
-            view.setBackgroundColor(value.data);
+            view.setBackgroundColor(value.data)
         } else {
             try {
                 ViewCompat.setBackground(
                     view,
-                    ResourcesCompat.getDrawable(requireActivity().getResources(), value.resourceId, requireActivity().getTheme())
-                );
-            } catch (Resources.NotFoundException ignore) {
+                    ResourcesCompat.getDrawable(requireActivity().resources, value.resourceId, requireActivity().theme)
+                )
+            } catch (ignore: Resources.NotFoundException) {
             }
         }
     }
 
     /**
-     * Show {@link androidx.appcompat.app.AppCompatActivity} bar when hiding fullscreen dialog.
+     * Show the [AppCompatActivity] bar when hiding the fullscreen dialog.
      */
-    public void showActivityBar() {
-        FragmentActivity activity = getActivity();
+    fun showActivityBar() {
+        val currentActivity = activity
 
-        if (activity instanceof AppCompatActivity) {
-            ActionBar actionBar = ((AppCompatActivity) activity).getSupportActionBar();
+        if (currentActivity is AppCompatActivity) {
+            val actionBar = currentActivity.supportActionBar
 
-            if (actionBar != null && !actionBar.isShowing()) {
-                actionBar.show();
+            if (actionBar != null && !actionBar.isShowing) {
+                actionBar.show()
             }
         }
     }
 
-    public static class Builder {
-        Bundle mArguments;
-        Class<? extends Fragment> mClass;
-        Context mContext;
-        OnConfirmListener mOnConfirmListener;
-        OnDismissListener mOnDismissListener;
-        String mAction = "";
-        String mSubtitle = "";
-        String mTitle = "";
-        boolean mHideActivityBar = false;
-        float mElevation = 0;
-        @IdRes int mContainer = 0;
+    class Builder(internal val context: Context) {
+        internal var arguments: Bundle? = null
+        internal lateinit var contentClass: Class<out Fragment>
+        internal var onConfirmListener: OnConfirmListener? = null
+        internal var onDismissListener: OnDismissListener? = null
+        internal var action: String = ""
+        internal var subtitle: String = ""
+        internal var title: String = ""
+        internal var hideActivityBar: Boolean = false
+        internal var elevation: Float = context.resources.getDimension(R.dimen.elevation_toolbar)
+        @IdRes internal var containerId: Int = 0
 
         /**
-         * Builder to construct {@link FullScreenDialogFragment}.
-         *
-         * @param context {@link Context}
+         * Creates the [FullScreenDialogFragment] with the provided parameters.
          */
-        public Builder(@NonNull Context context) {
-            mContext = context;
-            mElevation = mContext.getResources().getDimension(R.dimen.elevation_toolbar);
+        fun build(): FullScreenDialogFragment = newInstance(this)
+
+        /**
+         * Set the action text.
+         */
+        fun setAction(text: String): Builder {
+            action = text
+            return this
         }
 
         /**
-         * Creates {@link FullScreenDialogFragment} with provided parameters.
-         *
-         * @return {@link FullScreenDialogFragment} instance created
+         * Set the action text resource.
          */
-        public FullScreenDialogFragment build() {
-            return FullScreenDialogFragment.newInstance(this);
-        }
+        fun setAction(@StringRes textId: Int): Builder = setAction(context.getString(textId))
 
         /**
-         * Set {@link FullScreenDialogFragment} action text.
+         * Set the [Fragment] to be added as dialog content, which must implement [FullScreenDialogContent].
          *
-         * @param text {@link String} to set as action text
-         * @return {@link Builder} object to allow for chaining of calls to set methods
+         * @throws IllegalArgumentException if the content class does not implement [FullScreenDialogContent].
          */
-        public Builder setAction(@NonNull String text) {
-            mAction = text;
-            return this;
-        }
-
-        /**
-         * Set {@link FullScreenDialogFragment} action text.
-         *
-         * @param textId resource ID to set as action text
-         */
-        public Builder setAction(@StringRes int textId) {
-            return setAction(mContext.getString(textId));
-        }
-
-        /**
-         * Set {@link Fragment} to be added as dialog, which must implement {@link FullScreenDialogContent}.
-         *
-         * @param contentClass     Fragment class to be instantiated
-         * @param contentArguments arguments to be added to Fragment
-         * @return {@link Builder} object to allow for chaining of calls to set methods
-         * @throws IllegalArgumentException if content class does not implement
-         *                                  {@link FullScreenDialogContent} interface
-         */
-        public Builder setContent(Class<? extends Fragment> contentClass, @Nullable Bundle contentArguments) {
-            if (!FullScreenDialogContent.class.isAssignableFrom(contentClass)) {
-                throw new IllegalArgumentException("The fragment class must implement FullScreenDialogContent interface");
+        fun setContent(contentClass: Class<out Fragment>, contentArguments: Bundle?): Builder {
+            if (!FullScreenDialogContent::class.java.isAssignableFrom(contentClass)) {
+                throw IllegalArgumentException("The fragment class must implement FullScreenDialogContent interface")
             }
 
-            mClass = contentClass;
-            mArguments = contentArguments;
-            return this;
+            this.contentClass = contentClass
+            arguments = contentArguments
+            return this
         }
 
         /**
-         * Set flag to hide activity bar when showing fullscreen dialog.
-         *
-         * @param hide boolean to hide activity bar
-         * @return {@link Builder} object to allow for chaining of calls to set methods
+         * Set the flag to hide the activity bar when showing the fullscreen dialog.
          */
-        public Builder setHideActivityBar(boolean hide) {
-            mHideActivityBar = hide;
-            return this;
+        fun setHideActivityBar(hide: Boolean): Builder {
+            hideActivityBar = hide
+            return this
         }
 
         /**
-         * Set {@link FullScreenDialogFragment} subtitle text.
-         *
-         * @param text {@link String} to set as subtitle text
-         * @return {@link Builder} object to allow for chaining of calls to set methods
+         * Set the subtitle text.
          */
-        public Builder setSubtitle(@NonNull String text) {
-            mSubtitle = text;
-            return this;
+        fun setSubtitle(text: String): Builder {
+            subtitle = text
+            return this
         }
 
         /**
-         * Set {@link FullScreenDialogFragment} subtitle text.
-         *
-         * @param textId resource ID to set as subtitle text
-         * @return {@link Builder} object to allow for chaining of calls to set methods
+         * Set the subtitle text resource.
          */
-        public Builder setSubtitle(@StringRes int textId) {
-            mSubtitle = mContext.getString(textId);
-            return this;
+        fun setSubtitle(@StringRes textId: Int): Builder {
+            subtitle = context.getString(textId)
+            return this
         }
 
         /**
-         * Set {@link FullScreenDialogFragment} title text.
-         *
-         * @param text {@link String} to set as title text
-         * @return {@link Builder} object to allow for chaining of calls to set methods
+         * Set the title text.
          */
-        public Builder setTitle(@NonNull String text) {
-            mTitle = text;
-            return this;
+        fun setTitle(text: String): Builder {
+            title = text
+            return this
         }
 
         /**
-         * Set {@link FullScreenDialogFragment} title text.
-         *
-         * @param textId resource ID to set as title text
-         * @return {@link Builder} object to allow for chaining of calls to set methods
+         * Set the title text resource.
          */
-        public Builder setTitle(@StringRes int textId) {
-            mTitle = mContext.getString(textId);
-            return this;
+        fun setTitle(@StringRes textId: Int): Builder {
+            title = context.getString(textId)
+            return this
         }
 
         /**
-         * Set {@link FullScreenDialogFragment} toolbar elevation.
-         *
-         * @param elevation {@link Float} to set as toolbar elevation
-         * @return {@link Builder} object to allow for chaining of calls to set methods
+         * Set the toolbar elevation.
          */
-        public Builder setToolbarElevation(float elevation) {
-            mElevation = elevation;
-            return this;
+        fun setToolbarElevation(elevation: Float): Builder {
+            this.elevation = elevation
+            return this
         }
 
         /**
-         * Set {@link FullScreenDialogFragment} toolbar elevation.
-         *
-         * @param dimension resource ID dimension to set as toolbar elevation
-         * @return {@link Builder} object to allow for chaining of calls to set methods
+         * Set the toolbar elevation dimension resource.
          */
-        public Builder setToolbarElevation(@DimenRes int dimension) {
+        fun setToolbarElevation(@DimenRes dimension: Int): Builder {
             if (dimension == 0) {
-                return setToolbarElevation(Float.valueOf(dimension));
-            } else {
-                mElevation = mContext.getResources().getDimension(dimension);
-                return this;
+                return setToolbarElevation(dimension.toFloat())
             }
+            elevation = context.resources.getDimension(dimension)
+            return this
         }
 
         /**
-         * Set callback to call when dialog is closed due to confirm click.
-         *
-         * @param listener {@link OnConfirmListener} interface to call on confirm click
-         * @return {@link Builder} object to allow for chaining of calls to set methods
+         * Set the callback to call when the dialog is closed due to a confirm click.
          */
-        public Builder setOnConfirmListener(@Nullable OnConfirmListener listener) {
-            mOnConfirmListener = listener;
-            return this;
+        fun setOnConfirmListener(listener: OnConfirmListener?): Builder {
+            onConfirmListener = listener
+            return this
         }
 
         /**
-         * Set callback to call when dialog is closed due to dismiss click.
-         *
-         * @param listener {@link OnDismissListener} interface to call on dismiss click
-         * @return {@link Builder} object to allow for chaining of calls to set methods
+         * Set the callback to call when the dialog is closed due to a dismiss click.
          */
-        public Builder setOnDismissListener(@Nullable OnDismissListener listener) {
-            mOnDismissListener = listener;
-            return this;
+        fun setOnDismissListener(listener: OnDismissListener?): Builder {
+            onDismissListener = listener
+            return this
         }
 
         /**
-         * Set container view for full-screen dialog.
-         *
-         * @param container resource ID to use as container of full-screen dialog
-         * @return {@link Builder} object to allow for chaining of calls to set methods
+         * Set the container view for the full-screen dialog.
          */
-        public Builder setViewContainer(@IdRes int container) {
-            mContainer = container;
-            return this;
+        fun setViewContainer(@IdRes container: Int): Builder {
+            containerId = container
+            return this
+        }
+    }
+
+    companion object {
+        @JvmField
+        val TAG: String = FullScreenDialogFragment::class.java.simpleName
+
+        private const val ARG_ACTION = "ARG_ACTION"
+        private const val ARG_BACK_STACK_NAME = "ARG_BACK_STACK_NAME"
+        private const val ARG_CONTAINER = "ARG_CONTAINER"
+        private const val ARG_ELEVATION = "ARG_ELEVATION"
+        private const val ARG_HIDE_ACTIVITY_BAR = "ARG_HIDE_ACTIVITY_BAR"
+        private const val ARG_SUBTITLE = "ARG_SUBTITLE"
+        private const val ARG_TITLE = "ARG_TITLE"
+        private const val ID_ACTION = 1
+
+        internal fun newInstance(builder: Builder): FullScreenDialogFragment {
+            val dialog = FullScreenDialogFragment()
+            dialog.setArguments(setArguments(builder))
+            dialog.setContent(Fragment.instantiate(builder.context, builder.contentClass.name, builder.arguments))
+            dialog.setOnConfirmListener(builder.onConfirmListener)
+            dialog.setOnDismissListener(builder.onDismissListener)
+            dialog.setHideActivityBar(builder.hideActivityBar)
+            return dialog
+        }
+
+        private fun setArguments(builder: Builder): Bundle {
+            return Bundle().apply {
+                putString(ARG_ACTION, builder.action)
+                // Unique per dialog, so dismiss() pops only this entry. A back stack id would not work: FragmentManager
+                // gives the entry a new id when a cancelled predictive back gesture commits it again.
+                putString(ARG_BACK_STACK_NAME, UUID.randomUUID().toString())
+                putInt(ARG_CONTAINER, builder.containerId)
+                putFloat(ARG_ELEVATION, builder.elevation)
+                putString(ARG_TITLE, builder.title)
+                putString(ARG_SUBTITLE, builder.subtitle)
+                putBoolean(ARG_HIDE_ACTIVITY_BAR, builder.hideActivityBar)
+            }
         }
     }
 }

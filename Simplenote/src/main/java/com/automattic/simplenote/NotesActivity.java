@@ -34,6 +34,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -41,6 +42,7 @@ import android.text.Html;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.view.KeyEvent;
+import android.view.KeyboardShortcutGroup;
 import android.view.Menu;
 import android.view.MenuInflater;
 import android.view.MenuItem;
@@ -52,6 +54,8 @@ import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 import androidx.annotation.StringRes;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.ActionBarDrawerToggle;
@@ -1609,6 +1613,19 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
                 }
             default:
                 return super.onKeyUp(keyCode, event);
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.N)
+    @Override
+    public void onProvideKeyboardShortcuts(
+            List<KeyboardShortcutGroup> data,
+            @Nullable Menu menu,
+            int deviceId
+    ) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId);
+        if (data != null) {
+            data.add(ShortcutDialogFragment.buildKeyboardShortcutGroup(this, false, false));
         }
     }
 

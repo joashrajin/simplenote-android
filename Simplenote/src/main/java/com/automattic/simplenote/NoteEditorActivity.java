@@ -13,10 +13,13 @@ import static com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
+import android.view.KeyboardShortcutGroup;
+import android.view.Menu;
 import android.view.View;
 import android.widget.ImageButton;
 import android.widget.RelativeLayout;
@@ -24,6 +27,8 @@ import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 import androidx.appcompat.widget.Toolbar;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
@@ -51,6 +56,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
+import java.util.List;
 
 import javax.inject.Inject;
 
@@ -403,6 +409,19 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
                 }
             default:
                 return super.onKeyUp(keyCode, event);
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.N)
+    @Override
+    public void onProvideKeyboardShortcuts(
+            List<KeyboardShortcutGroup> data,
+            @Nullable Menu menu,
+            int deviceId
+    ) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId);
+        if (data != null) {
+            data.add(ShortcutDialogFragment.buildKeyboardShortcutGroup(this, true, isPreviewTabSelected()));
         }
     }
 

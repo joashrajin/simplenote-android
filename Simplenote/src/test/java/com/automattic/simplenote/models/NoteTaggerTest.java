@@ -136,7 +136,14 @@ public class NoteTaggerTest {
     }
 
     @Test
-    public void unsupportedChangeDiscardsPendingSnapshot() throws Exception {
+    public void remoteNoteRemovalRefreshesTagObservers() throws Exception {
+        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.REMOVE, NOTE_KEY);
+
+        verifyTagObserversRefreshed();
+    }
+
+    @Test
+    public void removalDiscardsPendingSnapshot() throws Exception {
         Note note = noteWithTags("alpha");
         mNoteTagger.onBeforeUpdateObject(mNotesBucket, note);
         replaceTags(note, "beta");
@@ -145,7 +152,7 @@ public class NoteTaggerTest {
         mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY);
 
         verify(mNotesBucket, never()).getObject(anyString());
-        verifyNoInteractions(mTagsBucket);
+        verify(mTagsBucket, times(1)).notifyOnNetworkChangeListeners(Bucket.ChangeType.INDEX);
     }
 
     @Test

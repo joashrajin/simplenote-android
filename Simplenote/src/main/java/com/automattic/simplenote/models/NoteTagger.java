@@ -71,6 +71,8 @@ public class NoteTagger implements Bucket.Listener<Note> {
             if (currentTags != null && !previousTags.equals(currentTags)) {
                 refreshTagObservers();
             }
+        } else if (changeType == Bucket.ChangeType.REMOVE) {
+            refreshTagObservers();
         }
     }
 

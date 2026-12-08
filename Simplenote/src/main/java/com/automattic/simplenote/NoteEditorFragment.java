@@ -1799,8 +1799,9 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
     private void showHistorySheet() {
         if (isAdded() && mHistoryBottomSheet != null && !mHistoryBottomSheet.isAdded()) {
             // Request revisions for the current note
+            final long revisionsRequestGeneration = mHistoryBottomSheet.beginRevisionsRequest();
             mNoteEditorStreams.getRevisions(mNote.getSimperiumKey(), MAX_REVISIONS,
-                    mHistoryBottomSheet::onRevisionsResult);
+                    result -> mHistoryBottomSheet.onRevisionsResult(revisionsRequestGeneration, result));
             saveNote();
 
             mHistoryBottomSheet.show(requireFragmentManager(), mNote);

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Looper
 import android.view.inputmethod.InputMethodManager
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import com.automattic.simplenote.AddTagActivity
@@ -55,12 +56,15 @@ class AddTagActivityScreenshotTest {
             val inputMethodManager = inputMethodManager(scenario)
             assertFalse(shadowOf(inputMethodManager).isSoftInputVisible)
 
+            // A keyboard request queued before the pause must not survive it.
             scenario.moveToState(Lifecycle.State.STARTED)
             shadowOf(Looper.getMainLooper()).idleFor(keyboardDelay)
             assertFalse(shadowOf(inputMethodManager).isSoftInputVisible)
 
+            // A START arriving late, while only STARTED, must not schedule the keyboard.
             scenario.onActivity { activity ->
-                ViewModelProvider(activity)[AddTagViewModel::class.java].start()
+                val viewModel = ViewModelProvider(activity)[AddTagViewModel::class.java]
+                eventStream(viewModel).postValue(AddTagViewModel.Event.START)
             }
             shadowOf(Looper.getMainLooper()).idle()
             shadowOf(Looper.getMainLooper()).idleFor(keyboardDelay)
@@ -97,4 +101,12 @@ class AddTagActivityScreenshotTest {
         }
         return inputMethodManager
     }
+
+    // AddTagViewModel.start() only posts START once per SavedStateHandle, so the test posts
+    // directly to the event stream to simulate a late START delivery.
+    @Suppress("UNCHECKED_CAST")
+    private fun eventStream(viewModel: AddTagViewModel): MutableLiveData<AddTagViewModel.Event> =
+        AddTagViewModel::class.java.getDeclaredField("_event")
+            .apply { isAccessible = true }
+            .get(viewModel) as MutableLiveData<AddTagViewModel.Event>
 }

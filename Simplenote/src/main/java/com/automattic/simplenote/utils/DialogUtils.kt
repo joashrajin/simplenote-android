@@ -6,7 +6,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import com.automattic.simplenote.R
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import java.util.Objects
+import java.util.Locale
 
 object DialogUtils {
     /**
@@ -18,6 +18,11 @@ object DialogUtils {
      */
     @JvmStatic
     fun showDialogWithEmail(context: Context, message: String) {
+        val accentHex = String.format(
+            Locale.US,
+            "%06x",
+            ThemeUtils.getColorFromAttribute(context, R.attr.colorAccent) and 0xffffff
+        )
         val dialog: AlertDialog = MaterialAlertDialogBuilder(context)
             .setTitle(R.string.error)
             .setMessage(
@@ -26,7 +31,7 @@ object DialogUtils {
                         message,
                         context.getString(R.string.support_email),
                         "<span style=\"color:#",
-                        Integer.toHexString(ThemeUtils.getColorFromAttribute(context, R.attr.colorAccent) and 0xffffff),
+                        accentHex,
                         "\">",
                         "</span>"
                     )
@@ -34,7 +39,7 @@ object DialogUtils {
             )
             .setPositiveButton(android.R.string.ok, null)
             .show()
-        Objects.requireNonNull<TextView>(dialog.findViewById(android.R.id.message)).movementMethod =
+        dialog.findViewById<TextView>(android.R.id.message)?.movementMethod =
             LinkMovementMethod.getInstance()
     }
 }

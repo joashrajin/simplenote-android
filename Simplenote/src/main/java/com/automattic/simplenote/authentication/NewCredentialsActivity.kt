@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.text.Editable
@@ -56,6 +57,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         const val PREF_HIDE_EMAIL_FIELD: String = "pref_hide_email_field"
         const val PASSWORD_LENGTH_LOGIN: Int = 4
         const val PASSWORD_LENGTH_MINIMUM: Int = 8
+        const val AUTOFILL_HINT_NEW_PASSWORD: String = "newPassword"
     }
     private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
     private var button: AppCompatButton? = null
@@ -171,6 +173,11 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
 
         this.inputPassword = findViewById<View>(R.id.input_password) as TextInputLayout
         if (inputPassword!!.editText != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                inputPassword?.editText?.setAutofillHints(
+                    if (isLogin) View.AUTOFILL_HINT_PASSWORD else AUTOFILL_HINT_NEW_PASSWORD
+                )
+            }
             if (this.intent.extras != null && this.intent.hasExtra("EXTRA_PASSWORD")) {
                 inputPassword?.editText?.setText(this.intent.getStringExtra("EXTRA_PASSWORD"))
             }

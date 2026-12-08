@@ -22,17 +22,23 @@ class CollaboratorsViewModel @Inject constructor(
     private val _event = SingleLiveEvent<Event>()
     val event: LiveData<Event> = _event
 
-    private lateinit var noteId: String
+    private var noteId: String? = null
 
     private var jobCollaborators: Job? = null
+    private var queryJob: Job? = null
 
     private var searchQuery: String? = null
 
     fun loadCollaborators(noteId: String) {
         this.noteId = noteId
         searchQuery = null
-        viewModelScope.launch {
-            updateUiState(noteId)
+        launchQuery(noteId, searchUpdate = false)
+    }
+
+    private fun launchQuery(noteId: String, searchUpdate: Boolean) {
+        queryJob?.cancel()
+        queryJob = viewModelScope.launch {
+            updateUiState(noteId, searchUpdate)
         }
     }
 
@@ -49,19 +55,23 @@ class CollaboratorsViewModel @Inject constructor(
     }
 
     fun startListeningChanges() {
+        val currentNoteId = noteId ?: return
+        jobCollaborators?.cancel()
         jobCollaborators = viewModelScope.launch {
-            collaboratorsRepository.collaboratorsChanged(noteId).collect {
-                updateUiState(noteId)
+            collaboratorsRepository.collaboratorsChanged(currentNoteId).collect {
+                updateUiState(currentNoteId)
             }
         }
     }
 
     fun stopListeningChanges() {
         jobCollaborators?.cancel()
+        jobCollaborators = null
     }
 
     fun clickAddCollaborator() {
-        _event.value = Event.AddCollaboratorEvent(noteId)
+        val currentNoteId = noteId ?: return
+        _event.value = Event.AddCollaboratorEvent(currentNoteId)
     }
 
     fun longClickAddCollaborator() {
@@ -81,22 +91,21 @@ class CollaboratorsViewModel @Inject constructor(
     }
 
     fun closeSearch() {
+        val currentNoteId = noteId ?: return
         searchQuery = null
-        viewModelScope.launch {
-            updateUiState(noteId, searchUpdate = false)
-        }
+        launchQuery(currentNoteId, searchUpdate = false)
     }
 
     fun search(searchQuery: String) {
+        val currentNoteId = noteId ?: return
         this.searchQuery = searchQuery
-        viewModelScope.launch {
-            updateUiState(noteId, searchUpdate = true)
-        }
+        launchQuery(currentNoteId, searchUpdate = true)
     }
 
     fun removeCollaborator(collaborator: String) {
+        val currentNoteId = noteId ?: return
         viewModelScope.launch {
-            when (val result = collaboratorsRepository.removeCollaborator(noteId, collaborator)) {
+            when (val result = collaboratorsRepository.removeCollaborator(currentNoteId, collaborator)) {
                 is CollaboratorsActionResult.CollaboratorsList -> {
                     when {
                         result.collaborators.isEmpty() -> {
@@ -104,7 +113,7 @@ class CollaboratorsViewModel @Inject constructor(
                             _uiState.value = UiState.EmptyCollaborators(allCollaboratorsRemoved = true)
                         }
                         searchQuery.isNullOrEmpty() -> _uiState.value = UiState.CollaboratorsList(result.collaborators)
-                        else -> updateUiState(noteId)
+                        else -> updateUiState(currentNoteId)
                     }
 
                     AnalyticsTracker.track(

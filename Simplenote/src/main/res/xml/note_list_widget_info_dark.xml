@@ -3,12 +3,16 @@
 <appwidget-provider
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
+    android:description="@string/note_list_widget_description"
     android:initialLayout="@layout/note_list_widget_dark_default"
     android:minHeight="@dimen/cell_widget"
     android:minWidth="@dimen/cell_widget_double"
     android:previewImage="@drawable/note_list_widget_preview_dark"
+    android:previewLayout="@layout/note_list_widget_preview_dark"
     android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="3"
+    android:targetCellWidth="4"
     android:updatePeriodMillis="21600000"
     android:widgetCategory="home_screen"
-    tools:targetApi="jelly_bean_mr1">
+    tools:targetApi="s">
 </appwidget-provider>

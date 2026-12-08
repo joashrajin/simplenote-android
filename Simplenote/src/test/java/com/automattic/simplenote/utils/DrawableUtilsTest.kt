@@ -47,42 +47,6 @@ class DrawableUtilsTest {
     private val themed: Context = ContextThemeWrapper(app, ThemeUtils.getStyle(app))
 
     @Test
-    fun tintDrawableReturnsNullForNullDrawable() {
-        assertNull(DrawableUtils.tintDrawable(null, Color.RED))
-    }
-
-    @Test
-    fun tintDrawableTintsAndReturnsSameInstance() {
-        val drawable = RecordingDrawable()
-
-        val result = DrawableUtils.tintDrawable(drawable, TINT)
-
-        assertSame(drawable, result)
-        assertEquals(TINT, drawable.tint!!.defaultColor)
-    }
-
-    @Test
-    fun tintDrawableFromResourceTintsRenderedPixels() {
-        val result = DrawableUtils.tintDrawable(app, R.drawable.ic_cross_24dp, TINT)
-
-        assertOpaquePixelsAre(TINT, result!!)
-    }
-
-    @Test
-    fun tintDrawableFromResourceMutatesSoOtherInstancesStayUntinted() {
-        DrawableUtils.tintDrawable(app, R.drawable.ic_cross_24dp, TINT)
-
-        assertOpaquePixelsAre(Color.WHITE, app.getDrawable(R.drawable.ic_cross_24dp)!!)
-    }
-
-    @Test
-    fun tintDrawableWithResourceIdsResolvesColorResource() {
-        val result = DrawableUtils.tintDrawableWithResource(app, R.drawable.ic_cross_24dp, R.color.blue_50)
-
-        assertOpaquePixelsAre(app.getColor(R.color.blue_50), result!!)
-    }
-
-    @Test
     fun tintDrawableWithResourceOnDrawableResolvesColorResource() {
         val drawable = RecordingDrawable()
 
@@ -94,7 +58,7 @@ class DrawableUtilsTest {
 
     @Test
     fun tintDrawableWithResourceOnNullDrawableReturnsNull() {
-        assertNull(DrawableUtils.tintDrawableWithResource(app, null as Drawable?, R.color.red_50))
+        assertNull(DrawableUtils.tintDrawableWithResource(app, null, R.color.red_50))
     }
 
     @Test
@@ -104,6 +68,13 @@ class DrawableUtilsTest {
         val result = DrawableUtils.tintDrawableWithAttribute(themed, R.drawable.ic_cross_24dp, R.attr.colorPrimary)
 
         assertOpaquePixelsAre(expected, result!!)
+    }
+
+    @Test
+    fun tintDrawableWithAttributeMutatesSoOtherInstancesStayUntinted() {
+        DrawableUtils.tintDrawableWithAttribute(themed, R.drawable.ic_cross_24dp, R.attr.colorPrimary)
+
+        assertOpaquePixelsAre(Color.WHITE, app.getDrawable(R.drawable.ic_cross_24dp)!!)
     }
 
     @Test
@@ -178,26 +149,6 @@ class DrawableUtilsTest {
     }
 
     @Test
-    fun tintMenuItemSetsTintedIcon() {
-        val icon = RecordingDrawable()
-        val item = menuItem(icon)
-
-        DrawableUtils.tintMenuItem(item, TINT)
-
-        assertEquals(TINT, icon.tint!!.defaultColor)
-        verify(item).setIcon(icon)
-    }
-
-    @Test
-    fun tintMenuItemWithoutIconSetsNullIcon() {
-        val item = menuItem(null)
-
-        DrawableUtils.tintMenuItem(item, TINT)
-
-        verify(item).setIcon(null as Drawable?)
-    }
-
-    @Test
     fun tintMenuItemWithAttributeResolvesThemeAttribute() {
         val icon = RecordingDrawable()
         val item = menuItem(icon)
@@ -209,31 +160,29 @@ class DrawableUtilsTest {
     }
 
     @Test
-    fun tintMenuTintsEveryItem() {
+    fun tintMenuItemWithAttributeWithoutIconSetsNullIcon() {
+        val item = menuItem(null)
+
+        DrawableUtils.tintMenuItemWithAttribute(themed, item, R.attr.toolbarIconColor)
+
+        verify(item).setIcon(null as Drawable?)
+    }
+
+    @Test
+    fun tintMenuWithAttributeTintsEveryItem() {
         val icons = listOf(RecordingDrawable(), RecordingDrawable())
         val items = icons.map { menuItem(it) }
-        val menu = menu(items)
+        val expected = resolveAttribute(themed, R.attr.colorPrimary)
 
-        DrawableUtils.tintMenu(menu, TINT)
+        DrawableUtils.tintMenuWithAttribute(themed, menu(items), R.attr.colorPrimary)
 
-        icons.forEach { assertEquals(TINT, it.tint!!.defaultColor) }
+        icons.forEach { assertEquals(expected, it.tint!!.defaultColor) }
         items.forEachIndexed { index, item -> verify(item).setIcon(icons[index]) }
     }
 
     @Test
-    fun tintMenuWithAttributeResolvesThemeAttribute() {
-        val icon = RecordingDrawable()
-        val item = menuItem(icon)
-
-        DrawableUtils.tintMenuWithAttribute(themed, menu(listOf(item)), R.attr.colorPrimary)
-
-        assertEquals(resolveAttribute(themed, R.attr.colorPrimary), icon.tint!!.defaultColor)
-        verify(item).setIcon(icon)
-    }
-
-    @Test
-    fun tintMenuOnEmptyMenuIsNoOp() {
-        DrawableUtils.tintMenu(menu(emptyList()), TINT)
+    fun tintMenuWithAttributeOnEmptyMenuIsNoOp() {
+        DrawableUtils.tintMenuWithAttribute(themed, menu(emptyList()), R.attr.colorPrimary)
     }
 
     private fun menuItem(icon: Drawable?): MenuItem = mock<MenuItem>().also { whenever(it.icon).thenReturn(icon) }
@@ -288,7 +237,6 @@ class DrawableUtilsTest {
 
     private companion object {
         const val SIZE = 48
-        const val TINT = 0xFF336699.toInt()
         const val OPAQUE = 0xFF000000.toInt()
     }
 }

@@ -9,6 +9,7 @@ import androidx.appcompat.view.ContextThemeWrapper;
 
 import com.automattic.simplenote.R;
 
+import java.util.Locale;
 import java.util.Objects;
 
 public class DialogUtils {
@@ -20,13 +21,19 @@ public class DialogUtils {
      * @param message   {@link String} for the dialog message.
      */
     public static void showDialogWithEmail(Context context, String message) {
+        // Always six digits. Integer.toHexString drops leading zeros, so #008a20 became #8a20.
+        String accentHex = String.format(
+            Locale.US,
+            "%06x",
+            ThemeUtils.getColorFromAttribute(context, R.attr.colorAccent) & 0xffffff
+        );
         final AlertDialog dialog = new AlertDialog.Builder(new ContextThemeWrapper(context, R.style.Dialog))
             .setTitle(R.string.error)
             .setMessage(HtmlCompat.fromHtml(String.format(
                 message,
                 context.getString(R.string.support_email),
                 "<span style=\"color:#",
-                Integer.toHexString(ThemeUtils.getColorFromAttribute(context, R.attr.colorAccent) & 0xffffff),
+                accentHex,
                 "\">",
                 "</span>"
             )))

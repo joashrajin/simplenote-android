@@ -22,6 +22,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.Layout;
 import android.text.Spanned;
@@ -32,6 +33,7 @@ import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
 import android.text.style.URLSpan;
 import android.text.util.Linkify;
+import android.util.SparseIntArray;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.Menu;
@@ -57,7 +59,12 @@ import androidx.appcompat.view.ActionMode;
 import androidx.core.app.ShareCompat;
 import androidx.core.view.MenuCompat;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsAnimationCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+
+import java.util.List;
 import androidx.core.widget.NestedScrollView;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
@@ -138,7 +145,9 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
     @Inject CrashLogging mCrashLogging;
     private Note mNote;
     private final Runnable mAutoSaveRunnable = this::saveAndSyncNote;
-    private Bucket<Note> mNotesBucket;
+    @Inject protected Bucket<Note> mNotesBucket;
+    @Inject protected Bucket<Tag> mTagsBucket;
+    @Inject NotesRepository notesRepository;
     private View mRootView;
     private View mTagPadding;
     private SimplenoteEditText mContentEditText;
@@ -174,6 +183,8 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
     private Drawable mShareIcon;
     private MatchOffsetHighlighter.SpanFactory mMatchHighlighter;
     private String mMatchOffsets;
+    private String mSearchMatchIndexedContent;
+    private final SparseIntArray mSearchMatchCharacterLocations = new SparseIntArray();
     private int mCurrentCursorPosition;
     private HistoryBottomSheetDialog mHistoryBottomSheet;
     private LinearLayout mError;
@@ -188,7 +199,6 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
 
     private NoteEditorViewModel viewModel;
 
-    @Inject NotesRepository notesRepository;
     private NoteEditorStreams mNoteEditorStreams;
 
     // Hides the history bottom sheet if no revisions are loaded
@@ -332,12 +342,9 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(requireContext()));
         AppLog.add(Type.SCREEN, "Created (NoteEditorFragment)");
         mPreferences = requireContext().getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE);
-        mInfoBottomSheet = new InfoBottomSheetDialog(this);
+        mInfoBottomSheet = new InfoBottomSheetDialog();
         mShareBottomSheet = new ShareBottomSheetDialog(this, this);
         mHistoryBottomSheet = new HistoryBottomSheetDialog(this, this);
-
-        Simplenote currentApp = (Simplenote) requireActivity().getApplication();
-        mNotesBucket = currentApp.getNotesBucket();
 
         viewModel = new ViewModelProvider(this).get(NoteEditorViewModel.class);
         setObservers();
@@ -379,10 +386,8 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
 
             @Override
             public Cursor runQueryOnBackgroundThread(CharSequence filter) {
-                Activity activity = getActivity();
-                if (activity == null) return null;
-                Simplenote application = (Simplenote) activity.getApplication();
-                Query<Tag> query = application.getTagsBucket().query();
+                if (getActivity() == null || mTagsBucket == null) return null;
+                Query<Tag> query = mTagsBucket.query();
                 // make the tag name available to the cursor
                 query.include(Tag.NAME_PROPERTY);
                 // sort the tags by their names
@@ -474,7 +479,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
         mContentEditText.setDropDownBackgroundResource(R.drawable.bg_list_popup);
         mContentEditText.setAdapter(mLinkAutocompleteAdapter);
         mTagInput = mRootView.findViewById(R.id.tag_input);
-        mTagInput.setBucketTag(((Simplenote) requireActivity().getApplication()).getTagsBucket());
+        mTagInput.setBucketTag(mTagsBucket);
         mTagInput.setDropDownBackgroundResource(R.drawable.bg_list_popup);
         mTagInput.setTokenizer(new SpaceTokenizer());
         mTagInput.setAdapter(mTagAutocompleteAdapter);
@@ -545,7 +550,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
             String key = arguments.getString(ARG_ITEM_ID);
 
             if (arguments.containsKey(ARG_MATCH_OFFSETS)) {
-                mMatchOffsets = arguments.getString(ARG_MATCH_OFFSETS);
+                setMatchOffsets(arguments.getString(ARG_MATCH_OFFSETS));
             }
 
             mIsFromWidget = arguments.getBoolean(ARG_IS_FROM_WIDGET);
@@ -614,15 +619,48 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
 
     private int getFirstSearchMatchLocation() {
         if (getActivity() != null && getActivity() instanceof NoteEditorActivity) {
-            return ((NoteEditorActivity) getActivity()).getCurrentSearchMatchIndexLocation();
+            int byteLocation = ((NoteEditorActivity) getActivity()).getCurrentSearchMatchIndexLocation();
+            return getSearchMatchCharacterLocation(byteLocation);
         }
 
         int defaultFirstLocation = MatchOffsetHighlighter.getFirstMatchLocation(
                 mContentEditText.getText(),
-                mMatchOffsets
+                mMatchOffsets,
+                getSearchMatchIndexedContent()
         );
 
         return defaultFirstLocation;
+    }
+
+    private int getSearchMatchCharacterLocation(int byteLocation) {
+        String indexedContent = getSearchMatchIndexedContent();
+        int cachedIndex = mSearchMatchCharacterLocations.indexOfKey(byteLocation);
+        if (cachedIndex >= 0) {
+            return mSearchMatchCharacterLocations.valueAt(cachedIndex);
+        }
+
+        int characterLocation = MatchOffsetHighlighter.getCharacterLocation(
+                mContentEditText.getText(),
+                indexedContent,
+                byteLocation
+        );
+        mSearchMatchCharacterLocations.put(byteLocation, characterLocation);
+        return characterLocation;
+    }
+
+    private String getSearchMatchIndexedContent() {
+        if (mSearchMatchIndexedContent == null) {
+            mSearchMatchIndexedContent = mNote == null
+                    ? mContentEditText.getPlainTextContent()
+                    : mNote.getContent();
+        }
+        return mSearchMatchIndexedContent;
+    }
+
+    private void setMatchOffsets(String matchOffsets) {
+        mMatchOffsets = matchOffsets;
+        mSearchMatchIndexedContent = null;
+        mSearchMatchCharacterLocations.clear();
     }
 
     private void setScroll() {
@@ -662,10 +700,14 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
     }
 
     public void scrollToMatch(int location) {
-        if (isAdded()) {
+        if (isAdded() && getView() != null && mMatchOffsets != null) {
             // Calculate how far to scroll to bring the match into view
             Layout layout = mContentEditText.getLayout();
-            int lineTop = layout.getLineTop(layout.getLineForOffset(location));
+            if (layout == null) {
+                return;
+            }
+            int characterLocation = getSearchMatchCharacterLocation(location);
+            int lineTop = layout.getLineTop(layout.getLineForOffset(characterLocation));
             ((NestedScrollView) mRootView).smoothScrollTo(0, lineTop);
         }
     }
@@ -699,23 +741,68 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
         }
     }
 
-    private void showSoftKeyboard() {
-        new Handler().postDelayed(() -> {
-            if (getActivity() == null) {
-                return;
-            }
+    private ViewTreeObserver.OnWindowFocusChangeListener mWindowFocusChangeListener;
+    private ViewTreeObserver.OnWindowFocusChangeListener mKeyboardStateFocusListener;
+    private final Handler mKeyboardCommitHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mKeyboardCommitRunnable = () -> mKeyboardState.commitPendingDismissal();
 
-            InputMethodManager inputMethodManager = (InputMethodManager) getActivity().getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (inputMethodManager != null) {
-                inputMethodManager.showSoftInput(mContentEditText, 0);
-            }
-        }, 100);
+    private void showSoftKeyboard() {
+        if (getActivity() == null || mContentEditText == null) {
+            return;
+        }
+
+        if (mContentEditText.hasWindowFocus()) {
+            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getActivity().getWindow(), mContentEditText);
+            controller.show(WindowInsetsCompat.Type.ime());
+        } else {
+            removeWindowFocusListener();
+            mWindowFocusChangeListener = hasFocus -> {
+                if (hasFocus) {
+                    removeWindowFocusListener();
+                    if (getActivity() != null && mContentEditText != null) {
+                        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getActivity().getWindow(), mContentEditText);
+                        controller.show(WindowInsetsCompat.Type.ime());
+                    }
+                }
+            };
+            mContentEditText.getViewTreeObserver().addOnWindowFocusChangeListener(mWindowFocusChangeListener);
+        }
+    }
+
+    private void removeWindowFocusListener() {
+        if (mWindowFocusChangeListener != null && mContentEditText != null) {
+            mContentEditText.getViewTreeObserver().removeOnWindowFocusChangeListener(mWindowFocusChangeListener);
+            mWindowFocusChangeListener = null;
+        }
+    }
+
+    private void registerKeyboardStateFocusListener() {
+        if (mKeyboardStateFocusListener == null && mContentEditText != null) {
+            mKeyboardStateFocusListener = hasFocus -> {
+                if (!hasFocus) {
+                    mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
+                }
+                mKeyboardState.onWindowFocusChanged(hasFocus);
+            };
+            mContentEditText.getViewTreeObserver().addOnWindowFocusChangeListener(mKeyboardStateFocusListener);
+        }
+    }
+
+    private void removeKeyboardStateFocusListener() {
+        if (mKeyboardStateFocusListener != null && mContentEditText != null) {
+            mContentEditText.getViewTreeObserver().removeOnWindowFocusChangeListener(mKeyboardStateFocusListener);
+            mKeyboardStateFocusListener = null;
+        }
     }
 
     @Override
     public void onPause() {
         super.onPause();  // Always call the superclass method first
         mIsPaused = true;
+
+        mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
+        mKeyboardState.onPause();
+        removeWindowFocusListener();
 
         // Hide soft keyboard if it is showing...
         DisplayUtils.hideKeyboard(mContentEditText);
@@ -738,6 +825,14 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
         mHighlighter.stop();
         saveNote();
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)");
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
+        removeWindowFocusListener();
+        removeKeyboardStateFocusListener();
     }
 
     @Override
@@ -957,6 +1052,8 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
 
     @Override
     public void onCheckboxToggled() {
+        clearSearchMatches();
+
         // Save note (using delay) after toggling a checkbox
         if (mAutoSaveHandler != null) {
             mAutoSaveHandler.removeCallbacks(mAutoSaveRunnable);
@@ -1093,8 +1190,8 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
         }
 
         mPlaceholderView.setVisibility(View.GONE);
-        mMatchOffsets = matchOffsets;
         saveNote();
+        setMatchOffsets(matchOffsets);
         loadNote(noteID);
     }
 
@@ -1227,20 +1324,34 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
             mAutoSaveHandler.postDelayed(mAutoSaveRunnable, AUTOSAVE_DELAY_MILLIS);
         }
 
-        // Remove search highlight spans when note content changes
-        if (mMatchOffsets != null) {
-            mMatchOffsets = null;
-            mHighlighter.removeMatches();
-        }
-
-        if (!DisplayUtils.isLargeScreenLandscape(requireContext())) {
-            ((NoteEditorActivity) requireActivity()).setSearchMatchBarVisible(false);
-        }
+        clearSearchMatches();
 
         // Temporarily remove the text watcher as we process checklists to prevent callback looping
         mContentEditText.removeTextChangedListener(this);
         mContentEditText.processChecklists(start, count);
         mContentEditText.addTextChangedListener(this);
+    }
+
+    private void clearSearchMatches() {
+        if (mMatchOffsets != null) {
+            setMatchOffsets(null);
+            mHighlighter.removeMatches();
+
+            Bundle arguments = getArguments();
+            if (arguments != null) {
+                arguments.remove(ARG_MATCH_OFFSETS);
+            }
+
+            Activity activity = getActivity();
+            if (activity != null) {
+                activity.getIntent().removeExtra(ARG_MATCH_OFFSETS);
+            }
+        }
+
+        Activity activity = getActivity();
+        if (activity instanceof NoteEditorActivity && !DisplayUtils.isLargeScreenLandscape(activity)) {
+            ((NoteEditorActivity) activity).setSearchMatchBarVisible(false);
+        }
     }
 
     /**
@@ -1345,6 +1456,28 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
     private void trackKeyboardVisibility() {
         mIsKeyboardVisible = false;
 
+        registerKeyboardStateFocusListener();
+
+        ViewCompat.setWindowInsetsAnimationCallback(mRootView, new WindowInsetsAnimationCompat.Callback(
+                WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            @NonNull
+            @Override
+            public WindowInsetsCompat onProgress(@NonNull WindowInsetsCompat insets, @NonNull List<WindowInsetsAnimationCompat> runningAnimations) {
+                return insets;
+            }
+
+            @Override
+            public void onEnd(@NonNull WindowInsetsAnimationCompat animation) {
+                super.onEnd(animation);
+                if ((animation.getTypeMask() & WindowInsetsCompat.Type.ime()) != 0) {
+                    mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
+                    if (isResumed() && mContentEditText != null && mContentEditText.hasWindowFocus()) {
+                        mKeyboardState.commitPendingDismissal();
+                    }
+                }
+            }
+        });
+
         ViewCompat.setOnApplyWindowInsetsListener(mRootView, (view, windowInsets) -> {
             boolean isKeyboardVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime());
 
@@ -1352,6 +1485,12 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
                 mIsKeyboardVisible = isKeyboardVisible;
                 mKeyboardState.onKeyboardVisibilityChanged(isKeyboardVisible, isResumed(),
                         mContentEditText.hasWindowFocus());
+                if (!isKeyboardVisible && isResumed() && mContentEditText.hasWindowFocus()) {
+                    mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
+                    mKeyboardCommitHandler.postDelayed(mKeyboardCommitRunnable, 300);
+                } else {
+                    mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable);
+                }
                 hideToolbarForLandscapeEditing();
             }
 
@@ -1517,6 +1656,9 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
             String content = mContentEditText.getPlainTextContent();
 
             if (mNote.hasChanges(content, mNote.isPinned(), mIsMarkdownEnabled, mIsPreviewEnabled)) {
+                if (!TextUtils.equals(mNote.getContent(), content)) {
+                    clearSearchMatches();
+                }
                 mNote.setContent(content);
                 mNote.setModificationDate(Calendar.getInstance());
                 mNote.setMarkdownEnabled(mIsMarkdownEnabled);
@@ -1752,8 +1894,9 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
     private void showHistorySheet() {
         if (isAdded() && mHistoryBottomSheet != null && !mHistoryBottomSheet.isAdded()) {
             // Request revisions for the current note
+            final long revisionsRequestGeneration = mHistoryBottomSheet.beginRevisionsRequest();
             mNoteEditorStreams.getRevisions(mNote.getSimperiumKey(), MAX_REVISIONS,
-                    mHistoryBottomSheet::onRevisionsResult);
+                    result -> mHistoryBottomSheet.onRevisionsResult(revisionsRequestGeneration, result));
             saveNote();
 
             mHistoryBottomSheet.show(requireFragmentManager(), mNote);
@@ -1843,7 +1986,11 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
 
         if (mMatchOffsets != null) {
             int columnIndex = mNote.getBucket().getSchema().getFullTextIndex().getColumnIndex(Note.CONTENT_PROPERTY);
-            mHighlighter.highlightMatches(mMatchOffsets, columnIndex);
+            mHighlighter.highlightMatches(
+                    mMatchOffsets,
+                    columnIndex,
+                    mNote.getContent()
+            );
         }
 
         mContentEditText.addTextChangedListener(this);

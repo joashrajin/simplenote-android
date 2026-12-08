@@ -120,6 +120,22 @@ class DialogUtilsTest {
         assertEquals("Something went wrong.", messageView(dialog).text.toString())
     }
 
+    @Test
+    fun accentHexIsZeroPaddedToSixDigitsForMatrixStyle() {
+        val matrixController = Robolectric.buildActivity(AppCompatActivity::class.java)
+        matrixController.get().setTheme(R.style.Style_Matrix)
+        val matrixActivity = matrixController.setup().get()
+
+        DialogUtils.showDialogWithEmail(matrixActivity, "%3\$s")
+        shadowOf(Looper.getMainLooper()).idle()
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+
+        val accent = ThemeUtils.getColorFromAttribute(matrixActivity, R.attr.colorAccent)
+        val expectedHex = String.format(java.util.Locale.US, "%06x", accent and 0xffffff)
+        assertEquals(6, expectedHex.length)
+        assertEquals(expectedHex, messageView(dialog).text.toString())
+    }
+
     private fun show(message: String): AlertDialog {
         DialogUtils.showDialogWithEmail(activity, message)
         shadowOf(Looper.getMainLooper()).idle()

@@ -104,15 +104,18 @@ public class NoteListWidgetFactory implements RemoteViewsFactory {
 
     @Override
     public synchronized void onDataSetChanged() {
-        if (mCursor != null) {
-            mCursor.close();
-        }
-
         // RemoteViewsService delivers onDataSetChanged on a binder thread, never Main, which is
         // what lets the blocking bridge stand in for the legacy synchronous query.
         NotesRepository repository = WidgetStreams.notesRepository(mContext);
         NoteQueryResult result = WidgetStreams.searchBlocking(repository, WidgetStreams.widgetListRequest(mContext));
-        mCursor = result instanceof NoteQueryResult.Notes ? ((NoteQueryResult.Notes) result).getCursor() : null;
+        if (result instanceof NoteQueryResult.Notes) {
+            Bucket.ObjectCursor<Note> candidate = ((NoteQueryResult.Notes) result).getCursor();
+            Bucket.ObjectCursor<Note> previousCursor = mCursor;
+            mCursor = candidate;
+            if (previousCursor != null) {
+                previousCursor.close();
+            }
+        }
     }
 
     @Override

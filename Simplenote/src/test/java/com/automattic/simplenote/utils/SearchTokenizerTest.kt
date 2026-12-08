@@ -58,4 +58,39 @@ class SearchTokenizerTest {
         tokenizer = SearchTokenizer("quote in \"a ' quote\"")
         assertThat(tokenizer.toString(), `is`("quote* in* \"a ' quote\""))
     }
+
+    @Test
+    fun testNullQueryReturnsEmpty() {
+        val tokenizer = SearchTokenizer(null)
+
+        assertThat(tokenizer.toString(), `is`(""))
+    }
+
+    @Test
+    fun testEmptyQueryReturnsEmpty() {
+        val tokenizer = SearchTokenizer("")
+
+        assertThat(tokenizer.toString(), `is`(""))
+    }
+
+    @Test
+    fun testPhraseStartsAtCurrentTermWhenEarlierTermSharesTheLastCharacter() {
+        assertThat(SearchTokenizer("note state-of-the-art").toString(), `is`("note* \"state-of-the-art*\""))
+    }
+
+    @Test
+    fun testRepeatedCompoundTermsUseIndependentPhrases() {
+        assertThat(
+            SearchTokenizer("state-of-the-art state-of-the-art").toString(),
+            `is`("\"state-of-the-art*\" \"state-of-the-art*\"")
+        )
+    }
+
+    @Test
+    fun testEarlierStrictTermDoesNotCaptureTheCompoundPhrase() {
+        assertThat(
+            SearchTokenizer("\"note\" state-of-the-art").toString(),
+            `is`("\"note\" \"state-of-the-art*\"")
+        )
+    }
 }

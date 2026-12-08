@@ -63,9 +63,9 @@ class SimperiumNotesRepositoryWritesTest {
         assertSame(note, created)
         inOrder(notesBucket, note) {
             verify(notesBucket).newObject()
-            verify(note).setCreationDate(any())
-            verify(note).setModificationDate(creationDate)
-            verify(note).setContent("shared text")
+            verify(note).creationDate = any()
+            verify(note).modificationDate = creationDate
+            verify(note).content = "shared text"
             verify(note).save()
         }
         verify(note, never()).title
@@ -83,9 +83,9 @@ class SimperiumNotesRepositoryWritesTest {
         assertSame(note, created)
         inOrder(notesBucket, note) {
             verify(notesBucket).newObject("welcome-android")
-            verify(note).setCreationDate(any())
-            verify(note).setModificationDate(creationDate)
-            verify(note).setContent("welcome")
+            verify(note).creationDate = any()
+            verify(note).modificationDate = creationDate
+            verify(note).content = "welcome"
             verify(note).title
             verify(note).save()
         }
@@ -102,9 +102,9 @@ class SimperiumNotesRepositoryWritesTest {
         assertSame(note, built)
         inOrder(notesBucket, note) {
             verify(notesBucket).newObject()
-            verify(note).setContent("imported text")
-            verify(note).setCreationDate(any())
-            verify(note).setModificationDate(any())
+            verify(note).content = "imported text"
+            verify(note).creationDate = any()
+            verify(note).modificationDate = any()
         }
         verify(note, never()).save()
     }
@@ -126,12 +126,12 @@ class SimperiumNotesRepositoryWritesTest {
         assertSame(note, built)
         inOrder(notesBucket, note) {
             verify(notesBucket).newObject()
-            verify(note).setContent("imported")
-            verify(note).setCreationDate(any())
-            verify(note).setModificationDate(any())
+            verify(note).content = "imported"
+            verify(note).creationDate = any()
+            verify(note).modificationDate = any()
             verify(note).setTags(any<JSONArray>())
-            verify(note).setPinned(true)
-            verify(note).setMarkdownEnabled(true)
+            verify(note).isPinned = true
+            verify(note).isMarkdownEnabled = true
         }
         verify(note, never()).save()
     }
@@ -175,12 +175,12 @@ class SimperiumNotesRepositoryWritesTest {
 
         inOrder(notesBucket, note1, note2) {
             verify(notesBucket).get("key1")
-            verify(note1).setDeleted(true)
-            verify(note1).setModificationDate(any())
+            verify(note1).isDeleted = true
+            verify(note1).modificationDate = any()
             verify(note1).save()
             verify(notesBucket).get("key2")
-            verify(note2).setDeleted(true)
-            verify(note2).setModificationDate(any())
+            verify(note2).isDeleted = true
+            verify(note2).modificationDate = any()
             verify(note2).save()
         }
     }
@@ -195,8 +195,8 @@ class SimperiumNotesRepositoryWritesTest {
 
         inOrder(notesBucket, note) {
             verify(notesBucket).get("key1")
-            verify(note).setDeleted(false)
-            verify(note).setModificationDate(any())
+            verify(note).isDeleted = false
+            verify(note).modificationDate = any()
             verify(note).save()
         }
     }
@@ -209,7 +209,7 @@ class SimperiumNotesRepositoryWritesTest {
 
         repository.setTrashed(listOf("key1"), true)
 
-        verify(note, never()).setDeleted(any())
+        verify(note, never()).isDeleted = any()
         verify(note, never()).save()
     }
 
@@ -222,7 +222,7 @@ class SimperiumNotesRepositoryWritesTest {
 
         repository.setTrashed(listOf("missing", "key2"), true)
 
-        verify(note).setDeleted(true)
+        verify(note).isDeleted = true
         verify(note).save()
     }
 
@@ -234,7 +234,7 @@ class SimperiumNotesRepositoryWritesTest {
 
         repository.setTrashed(listOf("key1"), true)
 
-        verify(ghostless).setDeleted(true)
+        verify(ghostless).isDeleted = true
         verify(ghostless).save()
     }
 
@@ -249,12 +249,12 @@ class SimperiumNotesRepositoryWritesTest {
 
         inOrder(notesBucket, note1, note2) {
             verify(notesBucket).get("key1")
-            verify(note1).setPinned(true)
-            verify(note1).setModificationDate(any())
+            verify(note1).isPinned = true
+            verify(note1).modificationDate = any()
             verify(note1).save()
             verify(notesBucket).get("key2")
-            verify(note2).setPinned(true)
-            verify(note2).setModificationDate(any())
+            verify(note2).isPinned = true
+            verify(note2).modificationDate = any()
             verify(note2).save()
         }
     }
@@ -267,7 +267,7 @@ class SimperiumNotesRepositoryWritesTest {
 
         repository.setPinned(listOf("key1"), true)
 
-        verify(note, never()).setPinned(any())
+        verify(note, never()).isPinned = any()
         verify(note, never()).save()
     }
 
@@ -280,7 +280,7 @@ class SimperiumNotesRepositoryWritesTest {
 
         repository.setPinned(listOf("missing", "key2"), true)
 
-        verify(note).setPinned(true)
+        verify(note).isPinned = true
         verify(note).save()
     }
 
@@ -322,10 +322,10 @@ class SimperiumNotesRepositoryWritesTest {
 
         inOrder(notesBucket, note) {
             verify(notesBucket).get("key1")
-            verify(note).setPreviewEnabled(true)
+            verify(note).isPreviewEnabled = true
             verify(note).save()
         }
-        verify(note, never()).setModificationDate(any())
+        verify(note, never()).modificationDate = any()
     }
 
     @Test
@@ -345,10 +345,10 @@ class SimperiumNotesRepositoryWritesTest {
 
         inOrder(notesBucket, note) {
             verify(notesBucket).get("key1")
-            verify(note).setPublished(true)
+            verify(note).isPublished = true
             verify(note).save()
         }
-        verify(note, never()).setModificationDate(any())
+        verify(note, never()).modificationDate = any()
     }
 
     @Test

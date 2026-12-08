@@ -44,8 +44,8 @@ class NoteQueryCountTest {
 
     private fun createNote(key: String, deleted: Boolean) {
         notesBucket.newObject(key).apply {
-            setContent("content")
-            setDeleted(deleted)
+            content = "content"
+            isDeleted = deleted
         }
     }
 }

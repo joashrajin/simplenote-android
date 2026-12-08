@@ -1,10 +1,8 @@
 package com.automattic.simplenote
 
 import android.app.Dialog
-import android.content.Context
 import android.content.DialogInterface
 import android.content.DialogInterface.OnShowListener
-import android.content.res.Configuration
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -42,7 +40,9 @@ class TagDialogFragment() : AppCompatDialogFragment(), OnShowListener {
     private val dialogEditTag get() = _dialogEditTag!!
 
     private var _binding: EditTagBinding? = null
-    private val binding  get() = _binding!!
+    private val binding get() = _binding!!
+
+    private var observersRegistered = false
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         return buildDialog()
@@ -50,6 +50,9 @@ class TagDialogFragment() : AppCompatDialogFragment(), OnShowListener {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        viewModel.uiState.removeObservers(this)
+        viewModel.event.removeObservers(this)
+        observersRegistered = false
         _binding = null
         _dialogEditTag = null
     }
@@ -72,34 +75,42 @@ class TagDialogFragment() : AppCompatDialogFragment(), OnShowListener {
     }
 
     private fun setObservers() {
-        viewModel.uiState.observe(this, { (_, _, errorMsg) ->
-            if (errorMsg != null) {
-                binding.inputTagName.error = getString(errorMsg)
-                dialogEditTag.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled = false
-            } else {
-                binding.inputTagName.error = null
-                dialogEditTag.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled = true
-            }
-        })
+        if (observersRegistered) {
+            return
+        }
+        observersRegistered = true
 
-        viewModel.event.observe(this, { event: TagDialogEvent ->
+        viewModel.uiState.observe(this) { (_, _, errorMsg) ->
+            val currentBinding = _binding ?: return@observe
+            val currentDialog = _dialogEditTag ?: return@observe
+            if (errorMsg != null) {
+                currentBinding.inputTagName.error = getString(errorMsg)
+                currentDialog.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = false
+            } else {
+                currentBinding.inputTagName.error = null
+                currentDialog.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = true
+            }
+        }
+
+        viewModel.event.observe(this) { event: TagDialogEvent ->
             when (event) {
-                CloseEvent, FinishEvent -> dismiss()
+                CloseEvent, FinishEvent -> dismissAllowingStateLoss()
                 ShowErrorEvent -> {
-                    val context = requireContext()
+                    val context = context ?: return@observe
                     DialogUtils.showDialogWithEmail(context, context.getString(R.string.rename_tag_message))
                 }
                 is ConflictEvent -> {
+                    if (_binding == null || _dialogEditTag == null) return@observe
                     val (canonicalTagName, oldTagName) = event
                     showDialogErrorConflict(canonicalTagName, oldTagName)
                 }
             }
-        })
+        }
     }
 
     override fun onShow(dialog: DialogInterface) {
         val tag = resolveTag() ?: run {
-            dismiss()
+            dismissAllowingStateLoss()
             return
         }
         setObservers()
@@ -108,8 +119,18 @@ class TagDialogFragment() : AppCompatDialogFragment(), OnShowListener {
     }
 
     private fun startUiState(tag: Tag) {
-        viewModel.start(tag)
-        binding.inputTagName.editText?.setText(tag.name)
+        val existingState = viewModel.uiState.value
+        val targetName = if (existingState != null && existingState.oldTag.simperiumKey == tag.simperiumKey) {
+            existingState.tagName
+        } else {
+            viewModel.start(tag)
+            tag.name
+        }
+        val editText = binding.inputTagName.editText
+        if (editText != null && editText.text?.toString() != targetName) {
+            editText.setText(targetName)
+            editText.setSelection(targetName.length)
+        }
     }
 
     private fun resolveTag(): Tag? {

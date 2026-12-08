@@ -127,6 +127,13 @@ class ShareBottomSheetDialogTest {
 
     @Test
     fun publishAndUnpublishReachTheirCallbacksWhenOnline() {
+        val connectivity = ApplicationProvider.getApplicationContext<Context>()
+            .getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val capabilities = ShadowNetworkCapabilities.newInstance().apply {
+            shadowOf(this).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+        shadowOf(connectivity).setNetworkCapabilities(connectivity.activeNetwork, capabilities)
+
         val sheet = show(note(published = false))
 
         sheet.button(R.id.share_publish_button).performClick()
@@ -204,6 +211,40 @@ class ShareBottomSheetDialogTest {
 
     private fun connectivity(): ConnectivityManager = ApplicationProvider.getApplicationContext<Context>()
         .getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+
+    @Test
+    fun showsNothingWhenNoteIsNull() {
+        val sheet = ShareBottomSheetDialog(host, listener)
+
+        sheet.show(activity.supportFragmentManager, null as Note?)
+        ScreenshotHarness.settle()
+
+        assertNull(activity.supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG))
+        assertFalse(sheet.isAdded)
+    }
+
+    @Test
+    fun showsNothingWhenFragmentManagerStateIsSaved() {
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        val sheet = ShareBottomSheetDialog(host, listener)
+
+        sheet.show(activity.supportFragmentManager, note(published = false))
+        ScreenshotHarness.settle()
+
+        assertNull(activity.supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG))
+        assertFalse(sheet.isAdded)
+    }
+
+    @Test
+    fun duplicateShowWhileAlreadyAddedDoesNotCrash() {
+        val sheet = show(note(published = false))
+
+        sheet.show(activity.supportFragmentManager, note(published = true))
+        ScreenshotHarness.settle()
+
+        assertTrue(sheet.isAdded)
+        assertTrue(sheet.dialog!!.isShowing)
+    }
 
     private fun show(note: Note): ShareBottomSheetDialog {
         val sheet = ShareBottomSheetDialog(host, listener)

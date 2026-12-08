@@ -18,6 +18,7 @@ import androidx.fragment.app.FragmentManager;
 import com.automattic.simplenote.models.Note;
 import com.automattic.simplenote.repositories.RevisionsResult;
 import com.automattic.simplenote.utils.DateTimeUtils;
+import com.automattic.simplenote.utils.HapticFeedbackUtils;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 
@@ -68,6 +69,10 @@ public class HistoryBottomSheetDialog extends BottomSheetDialogBase {
                     return;
                 }
 
+                if (fromUser) {
+                    HapticFeedbackUtils.performClockTick(seekBar);
+                }
+
                 Calendar noteDate = null;
 
                 if (progress == mNoteRevisionsList.size() && mNote != null) {
@@ -111,6 +116,7 @@ public class HistoryBottomSheetDialog extends BottomSheetDialogBase {
         mButtonRestore.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                HapticFeedbackUtils.performConfirm(v);
                 mDidTapButton = true;
                 mListener.onHistoryRestoreClicked();
             }

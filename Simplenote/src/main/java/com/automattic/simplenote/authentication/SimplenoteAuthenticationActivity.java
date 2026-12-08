@@ -1,27 +1,25 @@
 package com.automattic.simplenote.authentication;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
-import android.view.ContextThemeWrapper;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
+import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 
+import com.automattic.simplenote.AccountStreams;
 import com.automattic.simplenote.R;
 import com.automattic.simplenote.Simplenote;
 import com.automattic.simplenote.analytics.AnalyticsTracker;
+import com.automattic.simplenote.repositories.AccountRepository;
 import com.automattic.simplenote.utils.IntentUtils;
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment;
 import com.automattic.simplenote.utils.StrUtils;
@@ -29,6 +27,7 @@ import com.automattic.simplenote.utils.SystemBarUtils;
 import com.automattic.simplenote.utils.WordPressUtils;
 import com.automattic.simplenote.viewmodels.MagicLinkUiState;
 import com.automattic.simplenote.viewmodels.CompleteMagicLinkViewModel;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.simperium.android.AuthenticationActivity;
 
 import net.openid.appauth.AuthorizationException;
@@ -56,7 +55,7 @@ public class SimplenoteAuthenticationActivity extends AuthenticationActivity {
     private AlertDialog mPendingDialog;
 
     @Inject
-    Simplenote simplenote;
+    AccountRepository accountRepository;
 
     @Nullable
     CompleteMagicLinkViewModel completeMagicLinkViewModel;
@@ -69,21 +68,9 @@ public class SimplenoteAuthenticationActivity extends AuthenticationActivity {
         // Android 15+, where the platform enforces it anyway.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             SystemBarUtils.applyEdgeToEdge(this);
-
-            // Apply navigation bar insets to avoid button overlap with 3-button navigation
-            ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content), (v, windowInsets) -> {
-                Insets systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-
-                // Apply bottom padding to avoid navigation bar overlap
-                v.setPadding(
-                    v.getPaddingLeft(),
-                    v.getPaddingTop(),
-                    v.getPaddingRight(),
-                    systemBars.bottom
-                );
-
-                return WindowInsetsCompat.CONSUMED;
-            });
+            SystemBarUtils.applySystemBarAndCutoutPadding(
+                findViewById(com.simperium.R.id.activity_authentication_root)
+            );
         }
 
         final Intent intent = getIntent();
@@ -97,7 +84,7 @@ public class SimplenoteAuthenticationActivity extends AuthenticationActivity {
                 if (state instanceof MagicLinkUiState.Success) {
                     hideDialog();
                     final MagicLinkUiState.Success stateResult = (MagicLinkUiState.Success) state;
-                    simplenote.loginWithToken(stateResult.getEmail(), stateResult.getToken());
+                    AccountStreams.logInWithToken(accountRepository, stateResult.getEmail(), stateResult.getToken());
 
                     startNotesActivity(this, false);
 
@@ -267,8 +254,7 @@ public class SimplenoteAuthenticationActivity extends AuthenticationActivity {
             return;
         }
 
-        Context context = new ContextThemeWrapper(SimplenoteAuthenticationActivity.this, getTheme());
-        mPendingDialog = new AlertDialog.Builder(context)
+        mPendingDialog = new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.simperium_dialog_title_error)
                 .setMessage(message)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {

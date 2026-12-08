@@ -5,7 +5,6 @@ import android.content.Context
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.RemoteViews
-import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.utils.PrefUtils
 import org.junit.Assert.assertEquals
@@ -27,33 +26,54 @@ class DarkNoteListWidgetButtonTintTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        PreferenceManager.getDefaultSharedPreferences(context)
-            .edit()
-            .putBoolean(PrefUtils.PREF_PREMIUM, false)
-            .commit()
     }
 
     @Test
     fun defaultDarkWidgetAppliesGrayTintThroughRemoteViews() {
         val layout = PrefUtils.getLayoutWidgetList(context, false)
         assertEquals(R.layout.note_list_widget_dark_default, layout)
+        assertWidgetButtonTint(layout, R.color.gray_100)
+    }
 
+    @Test
+    fun styledDarkWidgetsApplyGrayTintThroughRemoteViews() {
+        val tintedLayouts = listOf(
+            R.layout.note_list_widget_dark_classic,
+            R.layout.note_list_widget_dark_matrix,
+            R.layout.note_list_widget_dark_mono,
+            R.layout.note_list_widget_dark_publication,
+            R.layout.note_list_widget_dark_sepia
+        )
+        tintedLayouts.forEach { layout -> assertWidgetButtonTint(layout, R.color.gray_100) }
+    }
+
+    @Test
+    fun darkWidgetsDeclareTintInAndroidNamespace() {
+        val tintedLayouts = listOf(
+            R.layout.note_list_widget_dark_default,
+            R.layout.note_list_widget_dark_classic,
+            R.layout.note_list_widget_dark_matrix,
+            R.layout.note_list_widget_dark_mono,
+            R.layout.note_list_widget_dark_publication,
+            R.layout.note_list_widget_dark_sepia
+        )
+        tintedLayouts.forEach { layout ->
+            assertEquals("tint of $layout", R.color.gray_100, widgetButtonTintResource(layout))
+        }
+    }
+
+    private fun assertWidgetButtonTint(layout: Int, expectedTint: Int) {
         val root = RemoteViews(context.packageName, layout).apply(context, FrameLayout(context))
         val button = root.findViewById<ImageView>(R.id.widget_button)
         val tint = button.imageTintList
 
         assertTrue(button.javaClass == ImageView::class.java)
         assertNotNull(tint)
-        assertEquals(context.getColor(R.color.gray_100), tint!!.defaultColor)
+        assertEquals(context.getColor(expectedTint), tint!!.defaultColor)
     }
 
-    @Test
-    fun defaultDarkWidgetDeclaresTintInAndroidNamespace() {
-        assertEquals(R.color.gray_100, widgetButtonTintResource())
-    }
-
-    private fun widgetButtonTintResource(): Int {
-        val parser = context.resources.getXml(R.layout.note_list_widget_dark_default)
+    private fun widgetButtonTintResource(layout: Int): Int {
+        val parser = context.resources.getXml(layout)
         try {
             while (parser.eventType != XmlPullParser.END_DOCUMENT) {
                 if (
@@ -67,7 +87,7 @@ class DarkNoteListWidgetButtonTintTest {
         } finally {
             parser.close()
         }
-        fail("Missing widget_button in the default dark widget layout")
+        fail("Missing widget_button in layout $layout")
         return 0
     }
 

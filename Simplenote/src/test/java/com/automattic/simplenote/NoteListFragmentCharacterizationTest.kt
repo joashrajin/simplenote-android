@@ -32,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 
 /**
@@ -47,6 +48,8 @@ class NoteListFragmentCharacterizationTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
 
+    private val activityControllers = mutableListOf<ActivityController<TestHostActivity>>()
+
     @Before
     fun setUp() {
         NoteListAdapter.setDiffExecutorForTesting(Executor(Runnable::run))
@@ -56,6 +59,8 @@ class NoteListFragmentCharacterizationTest {
     @After
     fun tearDown() {
         NoteListAdapter.setDiffExecutorForTesting(null)
+        activityControllers.asReversed().forEach { it.destroy() }
+        activityControllers.clear()
     }
 
     @Test
@@ -277,7 +282,9 @@ class NoteListFragmentCharacterizationTest {
     }
 
     private fun launchFragment(): Pair<TestHostActivity, NoteListFragment> {
-        val activity = Robolectric.buildActivity(TestHostActivity::class.java).setup().get()
+        val controller = Robolectric.buildActivity(TestHostActivity::class.java).setup()
+        activityControllers += controller
+        val activity = controller.get()
         val fragment = NoteListFragment()
         activity.supportFragmentManager.beginTransaction()
             .add(android.R.id.content, fragment)

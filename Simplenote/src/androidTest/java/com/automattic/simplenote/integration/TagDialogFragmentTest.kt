@@ -264,7 +264,7 @@ class TagDialogFragmentTest : BaseUITest() {
         val titleMergeDialog = getResourceString(R.string.dialog_tag_conflict_title)
         onView(withText(titleMergeDialog)).check(matches(isDisplayed()))
 
-        val canonical = TagUtils.getCanonicalFromLexical(tagsBucket, "tag3")
+        val canonical = checkNotNull(TagUtils.getCanonicalFromLexical(tagsBucket, "tag3"))
         val mergeMessage = getResourceStringWithArgs(R.string.dialog_tag_conflict_message, canonical, "tag2", canonical)
         onView(withId(R.id.message))
                 .check(matches(withText(mergeMessage)))
@@ -325,7 +325,7 @@ class TagDialogFragmentTest : BaseUITest() {
         onView(withText(titleMergeDialog))
                 .check(matches(isDisplayed()))
 
-        val canonical = TagUtils.getCanonicalFromLexical(tagsBucket, "tag1")
+        val canonical = checkNotNull(TagUtils.getCanonicalFromLexical(tagsBucket, "tag1"))
         val mergeMessage = getResourceStringWithArgs(R.string.dialog_tag_conflict_message, canonical, "tag2", canonical)
         onView(withId(R.id.message))
                 .check(matches(withText(mergeMessage)))

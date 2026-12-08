@@ -199,6 +199,16 @@ class ImporterTest {
     }
 
     @Test
+    fun aMissingFileTypeIsAnUnknownExportType() {
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importer.dispatchFileImport(null, "whatever")
+        }
+
+        assertEquals(Importer.FailureReason.UnknownExportType, exception.reason)
+        verifyNoInteractions(notesRepository, tagsRepository)
+    }
+
+    @Test
     fun malformedJsonThrowsParseErrorWithoutSaving() {
         val exception = assertThrows(Importer.ImportException::class.java) {
             importer.dispatchFileImport("json", "not json at all")

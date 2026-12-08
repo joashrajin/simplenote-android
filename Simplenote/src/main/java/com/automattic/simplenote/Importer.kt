@@ -19,7 +19,7 @@ class Importer(
 ) {
     @VisibleForTesting
     @Throws(ImportException::class)
-    internal fun dispatchFileImport(fileType: String, content: String) {
+    internal fun dispatchFileImport(fileType: String?, content: String) {
         when (fileType) {
             "json" -> importJsonFile(content)
             "md" -> importMarkdown(content)

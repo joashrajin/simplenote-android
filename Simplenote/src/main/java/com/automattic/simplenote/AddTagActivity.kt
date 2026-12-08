@@ -15,6 +15,7 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import com.automattic.simplenote.databinding.ActivityTagAddBinding
 import com.automattic.simplenote.utils.DisplayUtils
+import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.viewmodels.AddTagViewModel
@@ -106,11 +107,13 @@ class AddTagActivity : AppCompatActivity() {
                 }
                 AddTagViewModel.Event.CLOSE -> finishAfterTransition()
                 AddTagViewModel.Event.FINISH -> {
+                    HapticFeedbackUtils.performConfirm(root)
                     DisplayUtils.hideKeyboard(tagInput)
                     setResult(RESULT_OK)
                     finishAfterTransition()
                 }
                 AddTagViewModel.Event.SHOW_ERROR -> {
+                    HapticFeedbackUtils.performReject(root)
                     DisplayUtils.hideKeyboard(tagInput)
                     showDialogError()
                 }

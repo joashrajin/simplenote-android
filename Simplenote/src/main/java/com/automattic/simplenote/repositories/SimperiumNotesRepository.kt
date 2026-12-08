@@ -149,7 +149,7 @@ class SimperiumNotesRepository @Inject constructor(
         val note = if (key == null) notesBucket.newObject() else notesBucket.newObject(key)
         note.creationDate = Calendar.getInstance()
         note.modificationDate = note.creationDate
-        note.setContent(content)
+        note.content = content
         if (key != null) {
             // The welcome-note path primes the lazy title before the first save.
             note.title

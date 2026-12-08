@@ -63,7 +63,7 @@ class TestBucketTest {
 
     @Test
     fun queriesTreatMissingPropertiesAsAbsentValues() {
-        notesBucket.newObject("bare").setContent("needle")
+        notesBucket.newObject("bare").apply { content = "needle" }
 
         assertEquals(1, Note.search(notesBucket, "needle").count())
         assertEquals(1, Note.allWithNoTag(notesBucket).count())
@@ -71,9 +71,9 @@ class TestBucketTest {
 
     private fun createNote(key: String, content: String, tags: List<String>, deleted: Boolean) {
         notesBucket.newObject(key).apply {
-            setContent(content)
-            setTags(tags)
-            setDeleted(deleted)
+            this.content = content
+            this.tags = tags
+            this.isDeleted = deleted
         }
     }
 }

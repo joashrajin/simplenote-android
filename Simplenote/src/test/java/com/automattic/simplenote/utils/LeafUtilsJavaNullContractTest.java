@@ -47,10 +47,6 @@ public class LeafUtilsJavaNullContractTest {
 
         assertThrows(NullPointerException.class, () -> DrawableUtils.setMenuItemAlpha(null, 0.3));
         assertThrows(NullPointerException.class,
-            () -> DrawableUtils.tintDrawableWithResource(null, R.drawable.ic_cross_24dp, R.color.red_50));
-        assertThrows(NullPointerException.class,
-            () -> DrawableUtils.tintDrawable(null, R.drawable.ic_cross_24dp, 0));
-        assertThrows(NullPointerException.class,
             () -> DrawableUtils.tintDrawableWithResource(null, drawable, R.color.red_50));
         assertThrows(NullPointerException.class,
             () -> DrawableUtils.tintDrawableWithAttribute(null, R.drawable.ic_cross_24dp, R.attr.colorPrimary));
@@ -59,18 +55,10 @@ public class LeafUtilsJavaNullContractTest {
             () -> DrawableUtils.tintMenuWithAttribute(null, menu, R.attr.colorPrimary));
         assertThrows(NullPointerException.class,
             () -> DrawableUtils.tintMenuWithAttribute(mContext, null, R.attr.colorPrimary));
-        assertThrows(NullPointerException.class, () -> DrawableUtils.tintMenu(null, 0));
-        assertThrows(NullPointerException.class, () -> DrawableUtils.tintMenuItem(null, 0));
         assertThrows(NullPointerException.class,
             () -> DrawableUtils.tintMenuItemWithAttribute(null, item, R.attr.colorPrimary));
         assertThrows(NullPointerException.class,
             () -> DrawableUtils.tintMenuItemWithAttribute(mContext, null, R.attr.colorPrimary));
-    }
-
-    @Test
-    public void networkUtilsSpeedGettersThrowOnNullContext() {
-        assertThrows(NullPointerException.class, () -> NetworkUtils.getNetworkSpeed(null));
-        assertThrows(NullPointerException.class, () -> NetworkUtils.getNetworkSpeedWifi(null));
     }
 
     @Test

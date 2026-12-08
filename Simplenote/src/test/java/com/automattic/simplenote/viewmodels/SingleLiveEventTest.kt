@@ -79,6 +79,34 @@ class SingleLiveEventTest {
     }
 
     @Test
+    fun setValueIsDeliveredOnceAndNotRedeliveredAfterRestart() {
+        val event = SingleLiveEvent<String>()
+        val owner = startedOwner()
+        val values = mutableListOf<String>()
+        event.observe(owner) { values.add(it) }
+
+        event.value = "event"
+        assertEquals(listOf("event"), values)
+
+        owner.recreate()
+        assertEquals(listOf("event"), values)
+    }
+
+    @Test
+    fun onlyOneOfMultipleObserversIsNotified() {
+        val event = SingleLiveEvent<String>()
+        val firstValues = mutableListOf<String>()
+        val secondValues = mutableListOf<String>()
+        event.observe(startedOwner()) { firstValues.add(it) }
+        event.observe(startedOwner()) { secondValues.add(it) }
+
+        event.value = "event"
+
+        assertEquals(listOf("event"), firstValues)
+        assertTrue(secondValues.isEmpty())
+    }
+
+    @Test
     fun promotedPostWaitsForAnActiveObserver() {
         val event = SingleLiveEvent<String>()
         event.postValue("next")
@@ -98,6 +126,11 @@ class SingleLiveEventTest {
         override val lifecycle: Lifecycle = registry
 
         fun start() {
+            registry.currentState = Lifecycle.State.STARTED
+        }
+
+        fun recreate() {
+            registry.currentState = Lifecycle.State.CREATED
             registry.currentState = Lifecycle.State.STARTED
         }
 

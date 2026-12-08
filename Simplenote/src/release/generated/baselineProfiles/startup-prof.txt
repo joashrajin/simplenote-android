@@ -4234,8 +4234,8 @@ HSPLcom/automattic/simplenote/NoteListFragment$$ExternalSyntheticLambda1;->onCha
 Lcom/automattic/simplenote/NoteListFragment$$ExternalSyntheticLambda2;
 HSPLcom/automattic/simplenote/NoteListFragment$$ExternalSyntheticLambda2;-><init>(Lcom/automattic/simplenote/NoteListFragment;)V
 HSPLcom/automattic/simplenote/NoteListFragment$$ExternalSyntheticLambda2;->onChanged(Ljava/lang/Object;)V
-Lcom/automattic/simplenote/NoteListFragment$1;
-HSPLcom/automattic/simplenote/NoteListFragment$1;-><init>()V
+Lcom/automattic/simplenote/NoteListFragment$Companion$defaultCallbacks$1;
+HSPLcom/automattic/simplenote/NoteListFragment$Companion$defaultCallbacks$1;-><init>()V
 Lcom/automattic/simplenote/NoteListFragment$Callbacks;
 Lcom/automattic/simplenote/NoteListFragment$SuggestionAdapter;
 HSPLcom/automattic/simplenote/NoteListFragment$SuggestionAdapter;->-$$Nest$mupdateItems(Lcom/automattic/simplenote/NoteListFragment$SuggestionAdapter;Ljava/util/List;)V
@@ -4894,8 +4894,6 @@ HSPLcom/automattic/simplenote/utils/ThemeUtils;->getStyle(Landroid/content/Conte
 HSPLcom/automattic/simplenote/utils/ThemeUtils;->setTheme(Landroid/app/Activity;)V
 Lcom/automattic/simplenote/utils/UndoBarController;
 HSPLcom/automattic/simplenote/utils/UndoBarController;-><init>(Lcom/automattic/simplenote/utils/UndoBarController$UndoListener;)V
-Lcom/automattic/simplenote/utils/UndoBarController$1;
-HSPLcom/automattic/simplenote/utils/UndoBarController$1;-><init>(Lcom/automattic/simplenote/utils/UndoBarController;)V
 Lcom/automattic/simplenote/utils/UndoBarController$UndoListener;
 Lcom/automattic/simplenote/utils/WidgetUtils;
 HSPLcom/automattic/simplenote/utils/WidgetUtils;->updateNoteWidgets(Landroid/content/Context;)V

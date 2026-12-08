@@ -16,7 +16,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.DrawableCompat
 import androidx.vectordrawable.graphics.drawable.AnimatedVectorDrawableCompat
 
-@Suppress("unused")
 object DrawableUtils {
     @JvmStatic
     fun setMenuItemAlpha(menuItem: MenuItem, @FloatRange(from = 0.0, to = 1.0) alpha: Double) {
@@ -27,13 +26,7 @@ object DrawableUtils {
         }
     }
 
-    @JvmStatic
-    fun tintDrawableWithResource(context: Context, @DrawableRes drawableRes: Int, @ColorRes colorRes: Int): Drawable? {
-        return tintDrawableWithResource(context, ContextCompat.getDrawable(context, drawableRes), colorRes)
-    }
-
-    @JvmStatic
-    fun tintDrawable(context: Context, @DrawableRes drawableRes: Int, @ColorInt color: Int): Drawable? {
+    private fun tintDrawable(context: Context, @DrawableRes drawableRes: Int, @ColorInt color: Int): Drawable? {
         return tintDrawable(ContextCompat.getDrawable(context, drawableRes), color)
     }
 
@@ -43,8 +36,7 @@ object DrawableUtils {
         return tintDrawable(drawable, tint)
     }
 
-    @JvmStatic
-    fun tintDrawable(drawable: Drawable?, @ColorInt color: Int): Drawable? {
+    private fun tintDrawable(drawable: Drawable?, @ColorInt color: Int): Drawable? {
         if (drawable == null) {
             return null
         }
@@ -87,16 +79,14 @@ object DrawableUtils {
         tintMenu(menu, color)
     }
 
-    @JvmStatic
-    fun tintMenu(menu: Menu, @ColorInt color: Int) {
+    private fun tintMenu(menu: Menu, @ColorInt color: Int) {
         for (i in 0 until menu.size()) {
             val item = menu.getItem(i)
             tintMenuItem(item, color)
         }
     }
 
-    @JvmStatic
-    fun tintMenuItem(menuItem: MenuItem, @ColorInt color: Int) {
+    private fun tintMenuItem(menuItem: MenuItem, @ColorInt color: Int) {
         val tinted = tintDrawable(menuItem.icon, color)
         menuItem.setIcon(tinted)
     }

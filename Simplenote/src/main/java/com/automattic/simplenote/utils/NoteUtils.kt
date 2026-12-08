@@ -1,0 +1,93 @@
+package com.automattic.simplenote.utils
+
+import android.app.Activity
+import android.content.Intent
+import androidx.core.util.Consumer
+import com.automattic.simplenote.NoteEditorActivity
+import com.automattic.simplenote.NoteEditorStreams
+import com.automattic.simplenote.NotesActivity
+import com.automattic.simplenote.R
+import com.automattic.simplenote.Simplenote
+import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.models.Note
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.text.NumberFormat
+
+object NoteUtils {
+    @JvmStatic
+    fun setNotePin(note: Note?, isPinned: Boolean, activity: Activity, onComplete: Consumer<Note?>) {
+        if (note != null && isPinned != note.isPinned) {
+            NoteEditorStreams.from(activity).setPinned(note.simperiumKey, isPinned, onComplete)
+
+            AnalyticsTracker.track(
+                if (isPinned) AnalyticsTracker.Stat.EDITOR_NOTE_PINNED else AnalyticsTracker.Stat.EDITOR_NOTE_UNPINNED,
+                AnalyticsTracker.CATEGORY_NOTE,
+                "pin_button"
+            )
+        }
+    }
+
+    @JvmStatic
+    fun deleteNote(note: Note?, activity: Activity?) {
+        if (note != null) {
+            val isDeleted = !note.isDeleted
+            NoteEditorStreams.from(activity!!).setTrashed(note.simperiumKey, isDeleted)
+            val resultIntent = Intent()
+            if (isDeleted) {
+                resultIntent.putExtra(Simplenote.DELETED_NOTE_ID, note.simperiumKey)
+            }
+            activity.setResult(Activity.RESULT_OK, resultIntent)
+
+            AnalyticsTracker.track(
+                AnalyticsTracker.Stat.EDITOR_NOTE_DELETED,
+                AnalyticsTracker.CATEGORY_NOTE,
+                "trash_menu_item"
+            )
+        }
+    }
+
+    @JvmStatic
+    fun getCharactersCount(content: String): String {
+        return NumberFormat.getInstance().format(content.length.toLong())
+    }
+
+    @JvmStatic
+    fun getWordCount(content: String): String {
+        val words = content.trim().split(Regex("([\\W]+)")).count { it.isNotEmpty() }
+        return NumberFormat.getInstance().format(words.toLong())
+    }
+
+    @JvmStatic
+    fun showDialogDeletePermanently(activity: Activity, note: Note?) {
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.delete_dialog_title)
+            .setMessage(R.string.delete_dialog_message)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(
+                R.string.delete
+            ) { _, _ ->
+                if (note != null) {
+                    NoteEditorStreams.from(activity).permanentlyDelete(note.simperiumKey) {
+                        // Show empty placeholder for large devices in landscape.
+                        if (activity is NotesActivity) {
+                            val noteListFragment = activity.noteListFragment
+                            if (noteListFragment != null) {
+                                noteListFragment.updateSelectionAfterTrashAction()
+                            } else {
+                                activity.showDetailPlaceholder()
+                            }
+                        // Close editor for small devices and large devices in portrait.
+                        } else if (activity is NoteEditorActivity) {
+                            activity.finish()
+                        }
+                    }
+                } else {
+                    DialogUtils.showDialogWithEmail(
+                        activity,
+                        activity.getString(R.string.delete_dialog_error_message)
+                    )
+                }
+            }
+            .show()
+    }
+}

@@ -16,8 +16,40 @@ class NoteEditorKeyboardStateTest {
     fun `keyboard dismissed by the user is not shown again on resume`() {
         state.shown()
         state.hidden()
+        state.commitPendingDismissal()
+        state.onWindowFocusChanged(false)
+        state.onPause()
 
         assertFalse(state.shouldShowKeyboardOnResume(contentHasFocus = true))
+    }
+
+    @Test
+    fun `keyboard up then Home then Recents shows keyboard again`() {
+        state.shown()
+        state.hidden(isResumed = true, hasWindowFocus = true)
+        state.onWindowFocusChanged(false)
+        state.onPause()
+
+        assertTrue(state.shouldShowKeyboardOnResume(contentHasFocus = true))
+    }
+
+    @Test
+    fun `rotation hides the keyboard briefly and it is still shown again on resume`() {
+        state.shown()
+        state.hidden(isResumed = true, hasWindowFocus = true)
+        state.shown()
+
+        assertTrue(state.shouldShowKeyboardOnResume(contentHasFocus = true))
+    }
+
+    @Test
+    fun `commit after focus loss is ignored`() {
+        state.shown()
+        state.hidden(isResumed = true, hasWindowFocus = true)
+        state.onWindowFocusChanged(false)
+        state.commitPendingDismissal()
+
+        assertTrue(state.shouldShowKeyboardOnResume(contentHasFocus = true))
     }
 
     @Test
@@ -37,15 +69,6 @@ class NoteEditorKeyboardStateTest {
     }
 
     @Test
-    fun `rotation hides the keyboard briefly and it is still shown again on resume`() {
-        state.shown()
-        state.hidden()
-        state.shown()
-
-        assertTrue(state.shouldShowKeyboardOnResume(contentHasFocus = true))
-    }
-
-    @Test
     fun `switching input methods hides the keyboard briefly and it is still shown again on resume`() {
         state.shown()
         state.hidden()
@@ -59,7 +82,8 @@ class NoteEditorKeyboardStateTest {
     @Test
     fun `tapping the content after a dismissal shows the keyboard again on resume`() {
         state.shown()
-        state.hidden()
+        state.hidden(isResumed = true, hasWindowFocus = true)
+        state.commitPendingDismissal()
         state.shown()
 
         assertTrue(state.shouldShowKeyboardOnResume(contentHasFocus = true))

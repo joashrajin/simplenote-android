@@ -218,7 +218,7 @@ class ShareBottomSheetDialogTest {
         content = "Shared note"
         if (published) {
             setProperty(Note.PUBLISH_URL_PROPERTY, "abc123")
-            setPublished(true)
+            isPublished = true
         }
     }
 

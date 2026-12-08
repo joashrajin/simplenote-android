@@ -90,7 +90,7 @@ object TagUtils {
      * @return          {@link String} canonical of tag if exists; lexical variation otherwise.
      */
     @JvmStatic
-    fun getCanonicalFromLexical(bucket: Bucket<Tag>, lexical: String): String {
+    fun getCanonicalFromLexical(bucket: Bucket<Tag>, lexical: String): String? {
         val hashed = hashTag(lexical)
 
         return try {

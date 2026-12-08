@@ -5133,11 +5133,9 @@ HSPLcom/automattic/simplenote/authentication/SimplenoteSignupActivity;->initTool
 HSPLcom/automattic/simplenote/authentication/SimplenoteSignupActivity;->onCreate(Landroid/os/Bundle;)V
 HSPLcom/automattic/simplenote/authentication/SimplenoteSignupActivity;->onPause()V
 HSPLcom/automattic/simplenote/authentication/SimplenoteSignupActivity;->onResume()V
-Lcom/automattic/simplenote/authentication/SimplenoteSignupActivity$1;
-HSPLcom/automattic/simplenote/authentication/SimplenoteSignupActivity$1;-><init>(Lcom/automattic/simplenote/authentication/SimplenoteSignupActivity;)V
-Lcom/automattic/simplenote/authentication/SimplenoteSignupActivity$2;
-HSPLcom/automattic/simplenote/authentication/SimplenoteSignupActivity$2;-><init>(Lcom/automattic/simplenote/authentication/SimplenoteSignupActivity;Z)V
-HSPLcom/automattic/simplenote/authentication/SimplenoteSignupActivity$2;->handleOnBackPressed()V
+Lcom/automattic/simplenote/authentication/SimplenoteSignupActivity$returnToAuthOnBack$1;
+HSPLcom/automattic/simplenote/authentication/SimplenoteSignupActivity$returnToAuthOnBack$1;-><init>(Lcom/automattic/simplenote/authentication/SimplenoteSignupActivity;)V
+HSPLcom/automattic/simplenote/authentication/SimplenoteSignupActivity$returnToAuthOnBack$1;->handleOnBackPressed()V
 Lcom/automattic/simplenote/authentication/SimplenoteSignupActivity_GeneratedInjector;
 Lcom/automattic/simplenote/authentication/magiclink/Hilt_MagicLinkConfirmationFragment;
 Lcom/automattic/simplenote/authentication/magiclink/MagicLinkConfirmationFragment;

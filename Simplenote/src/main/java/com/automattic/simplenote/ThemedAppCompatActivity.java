@@ -66,7 +66,7 @@ abstract public class ThemedAppCompatActivity extends AppCompatActivity
 
     @Override
     public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key) {
-        if (key.equals(PrefUtils.PREF_THEME) || key.equals(PrefUtils.PREF_STYLE_INDEX)) {
+        if (PrefUtils.PREF_THEME.equals(key) || PrefUtils.PREF_STYLE_INDEX.equals(key)) {
             if (getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) {
                 recreate();
             } else {

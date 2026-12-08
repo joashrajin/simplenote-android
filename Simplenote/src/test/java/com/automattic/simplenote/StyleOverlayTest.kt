@@ -27,6 +27,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -41,11 +42,27 @@ import javax.xml.parsers.DocumentBuilderFactory
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class StyleOverlayTest {
+    // ThemedAppCompatActivity changes the process-wide night mode, which recreates every activity AppCompat still
+    // tracks. Activities that earlier test classes left alive (some host Hilt fragments) would be recreated under
+    // this class's plain Application and crash, so forget them before and after each test.
+    @Before
+    fun setUp() {
+        forgetActivityDelegatesFromOtherTests()
+    }
+
     @After
     fun tearDown() {
+        forgetActivityDelegatesFromOtherTests()
         val context = ApplicationProvider.getApplicationContext<Context>()
         PreferenceManager.getDefaultSharedPreferences(context).edit().clear().commit()
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+    }
+
+    private fun forgetActivityDelegatesFromOtherTests() {
+        val delegates = AppCompatDelegate::class.java.getDeclaredField("sActivityDelegates")
+            .apply { isAccessible = true }
+            .get(null) as MutableCollection<*>
+        delegates.clear()
     }
 
     @Test

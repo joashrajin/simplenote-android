@@ -26,6 +26,21 @@ object ChecklistUtils {
     const val CHECKED_MARKDOWN = "- [x]"
     const val UNCHECKED_MARKDOWN = "- [ ]"
 
+    private val CHECKLIST_PATTERN: Pattern = Pattern.compile(CHECKLIST_REGEX, Pattern.MULTILINE)
+    private val CHECKLIST_LINES_PATTERN: Pattern = Pattern.compile(CHECKLIST_REGEX_LINES, Pattern.MULTILINE)
+    private val CHECKLIST_LINES_CHECKED_PATTERN: Pattern =
+        Pattern.compile(CHECKLIST_REGEX_LINES_CHECKED, Pattern.MULTILINE)
+    private val CHECKLIST_LINES_UNCHECKED_PATTERN: Pattern =
+        Pattern.compile(CHECKLIST_REGEX_LINES_UNCHECKED, Pattern.MULTILINE)
+
+    private fun patternFor(regex: String): Pattern = when (regex) {
+        CHECKLIST_REGEX -> CHECKLIST_PATTERN
+        CHECKLIST_REGEX_LINES -> CHECKLIST_LINES_PATTERN
+        CHECKLIST_REGEX_LINES_CHECKED -> CHECKLIST_LINES_CHECKED_PATTERN
+        CHECKLIST_REGEX_LINES_UNCHECKED -> CHECKLIST_LINES_UNCHECKED_PATTERN
+        else -> Pattern.compile(regex, Pattern.MULTILINE)
+    }
+
     /**
      * Replaces each markdown checklist matched by [regex] (CHECKLIST_REGEX or one of the CHECKLIST_REGEX_LINES
      * variants) with a no-break space carrying a [CenteredImageSpan] checkbox tinted with the [color] resource and a
@@ -43,7 +58,7 @@ object ChecklistUtils {
             return SpannableStringBuilder("")
         }
 
-        val m = Pattern.compile(regex, Pattern.MULTILINE).matcher(editable)
+        val m = patternFor(regex).matcher(editable)
         var positionAdjustment = 0
 
         while (m.find()) {
@@ -102,7 +117,7 @@ object ChecklistUtils {
             return SpannableStringBuilder("")
         }
 
-        val m = Pattern.compile(regex, Pattern.MULTILINE).matcher(editable)
+        val m = patternFor(regex).matcher(editable)
 
         var positionAdjustment = 0
         while (m.find()) {

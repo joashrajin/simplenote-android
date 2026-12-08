@@ -47,7 +47,7 @@ class AddCollaboratorViewModel @Inject constructor(
 
     private fun isCurrentUser(collaborator: String): Boolean {
         return when (val currentUser = accountRepository.session()) {
-            is UserSession.AuthorizedUser -> currentUser.user.email == collaborator
+            is UserSession.AuthorizedUser -> currentUser.user.email.equals(collaborator, ignoreCase = true)
             is UserSession.UnauthorizedUser -> false // This should not happen.
         }
     }

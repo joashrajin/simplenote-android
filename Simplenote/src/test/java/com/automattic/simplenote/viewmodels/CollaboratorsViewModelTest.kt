@@ -6,7 +6,10 @@ import com.automattic.simplenote.repositories.CollaboratorsActionResult
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.viewmodels.CollaboratorsViewModel.Event
 import com.automattic.simplenote.viewmodels.CollaboratorsViewModel.UiState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -329,5 +332,67 @@ class CollaboratorsViewModelTest {
         viewModel.startListeningChanges()
 
         assertEquals(UiState.CollaboratorsList(filteredList, false, searchQuery), viewModel.uiState.value)
+    }
+
+    @Test
+    fun actionsBeforeLoadCollaboratorsDoNotCrash() = runTest {
+        viewModel.startListeningChanges()
+        viewModel.clickAddCollaborator()
+        viewModel.search("foo")
+        viewModel.closeSearch()
+        viewModel.removeCollaborator(collaboratorFoo)
+
+        assertEquals(null, viewModel.uiState.value)
+        assertEquals(null, viewModel.event.value)
+    }
+
+    @Test
+    fun startListeningChangesCancelsPreviousListenerJob() = runTest {
+        viewModel.loadCollaborators(noteId)
+        var activeCollectors = 0
+        val flow = callbackFlow<Boolean> {
+            activeCollectors++
+            awaitClose { activeCollectors-- }
+        }
+        whenever(mockCollaboratorsRepository.collaboratorsChanged(noteId)).thenReturn(flow)
+
+        viewModel.startListeningChanges()
+        assertEquals(1, activeCollectors)
+
+        viewModel.startListeningChanges()
+        assertEquals(1, activeCollectors)
+
+        viewModel.stopListeningChanges()
+        assertEquals(0, activeCollectors)
+    }
+
+    @Test
+    fun newerSearchCancelsSupersededSearchQuery() = runTest {
+        val firstResult = CompletableDeferred<CollaboratorsActionResult>()
+        val secondResult = CompletableDeferred<CollaboratorsActionResult>()
+        val fakeRepository = object : CollaboratorsRepository {
+            override fun isValidCollaborator(collaborator: String) = true
+            override suspend fun getCollaborators(noteId: String, query: String?): CollaboratorsActionResult =
+                when (query) {
+                    "foo" -> firstResult.await()
+                    "bar" -> secondResult.await()
+                    else -> CollaboratorsActionResult.CollaboratorsList(collaborators)
+                }
+            override suspend fun addCollaborator(noteId: String, collaborator: String) =
+                CollaboratorsActionResult.CollaboratorsList(collaborators)
+            override suspend fun removeCollaborator(noteId: String, collaborator: String) =
+                CollaboratorsActionResult.CollaboratorsList(collaborators)
+            override suspend fun collaboratorsChanged(noteId: String) = emptyFlow<Boolean>()
+        }
+        val vm = CollaboratorsViewModel(fakeRepository)
+        vm.loadCollaborators(noteId)
+
+        vm.search("foo")
+        vm.search("bar")
+
+        secondResult.complete(CollaboratorsActionResult.CollaboratorsList(listOf(collaboratorBar)))
+        firstResult.complete(CollaboratorsActionResult.CollaboratorsList(listOf(collaboratorFoo)))
+
+        assertEquals(UiState.CollaboratorsList(listOf(collaboratorBar), true, "bar"), vm.uiState.value)
     }
 }

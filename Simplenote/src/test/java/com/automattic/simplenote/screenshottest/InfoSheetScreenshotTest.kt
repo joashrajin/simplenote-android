@@ -1,6 +1,5 @@
 package com.automattic.simplenote.screenshottest
 
-import androidx.fragment.app.Fragment
 import com.automattic.simplenote.InfoBottomSheetDialog
 import com.automattic.simplenote.TagsActivity
 import com.automattic.simplenote.models.Note
@@ -71,9 +70,7 @@ class InfoSheetScreenshotTest {
     private fun capture(style: AppStyle, darkMode: Boolean, goldenName: String) {
         ScreenshotHarness.launchSettled(TagsActivity::class.java, style, darkMode).use { scenario ->
             scenario.onActivity { activity ->
-                val host = Fragment()
-                activity.supportFragmentManager.beginTransaction().add(host, "screenshot-host").commitNow()
-                InfoBottomSheetDialog(host).show(activity.supportFragmentManager, sampleNote())
+                InfoBottomSheetDialog().show(activity.supportFragmentManager, sampleNote())
             }
             ScreenshotHarness.settle()
             captureScreenRoboImage(ScreenshotHarness.goldenFilePath(goldenName))

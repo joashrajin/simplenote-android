@@ -73,13 +73,13 @@ class ImporterTest {
 
         inOrder(notesRepository, trashed) {
             verify(notesRepository, times(3)).noteForImport(any<JSONObject>())
-            verify(trashed).setDeleted(true)
+            verify(trashed).isDeleted = true
             verify(notesRepository).saveImportedNote(active1)
             verify(notesRepository).saveImportedNote(active2)
             verify(notesRepository).saveImportedNote(trashed)
         }
-        verify(active1, never()).setDeleted(any())
-        verify(active2, never()).setDeleted(any())
+        verify(active1, never()).isDeleted = any()
+        verify(active2, never()).isDeleted = any()
     }
 
     @Test
@@ -105,6 +105,23 @@ class ImporterTest {
     }
 
     @Test
+    fun jsonImportWithActiveNotesNotArrayAndValidTrashedNotesThrowsParseError() {
+        val trashed = noteWithTags()
+        whenever(notesRepository.noteForImport(any<JSONObject>())).thenReturn(trashed)
+
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importer.dispatchFileImport(
+                "json",
+                """{"activeNotes":"not an array","trashedNotes":[{"content":"a"}]}"""
+            )
+        }
+
+        assertEquals(Importer.FailureReason.ParseError, exception.reason)
+        verify(notesRepository, never()).saveImportedNote(any())
+        verifyNoInteractions(tagsRepository)
+    }
+
+    @Test
     fun jsonImportWithTrashedNotesNotArrayThrowsParseError() {
         val exception = assertThrows(Importer.ImportException::class.java) {
             importer.dispatchFileImport("json", """{"trashedNotes":123}""")
@@ -112,6 +129,23 @@ class ImporterTest {
 
         assertEquals(Importer.FailureReason.ParseError, exception.reason)
         verifyNoInteractions(notesRepository)
+        verifyNoInteractions(tagsRepository)
+    }
+
+    @Test
+    fun jsonImportWithTrashedNotesNotArrayAndValidActiveNotesThrowsParseError() {
+        val active = noteWithTags()
+        whenever(notesRepository.noteForImport(any<JSONObject>())).thenReturn(active)
+
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importer.dispatchFileImport(
+                "json",
+                """{"activeNotes":[{"content":"a"}],"trashedNotes":123}"""
+            )
+        }
+
+        assertEquals(Importer.FailureReason.ParseError, exception.reason)
+        verify(notesRepository, never()).saveImportedNote(any())
         verifyNoInteractions(tagsRepository)
     }
 
@@ -132,7 +166,7 @@ class ImporterTest {
 
         importer.dispatchFileImport("json", """{"trashedNotes":[{"content":"a"}]}""")
 
-        verify(trashed).setDeleted(true)
+        verify(trashed).isDeleted = true
         verify(notesRepository).saveImportedNote(trashed)
     }
 

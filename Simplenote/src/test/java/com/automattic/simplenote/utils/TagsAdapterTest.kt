@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Resources
 import android.view.MenuItem
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.search.NoteFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -102,5 +103,98 @@ class TagsAdapterTest {
 
         assertEquals("stable-key", selected.key)
         assertEquals("work", selected.name)
+    }
+
+    @Test
+    fun getPositionReturnsZeroForAllNotesItem() {
+        val allNotes = adapter.getItem(0)
+
+        assertEquals(0, adapter.getPosition(allNotes))
+    }
+
+    @Test
+    fun getPositionReturnsOneForTrashItem() {
+        val trash = adapter.getItem(1)
+
+        assertEquals(1, adapter.getPosition(trash))
+    }
+
+    @Test
+    fun getPositionReturnsMinusOneForUntaggedWithoutCustomTags() {
+        val untagged = adapter.getItem(adapter.count - 1)
+
+        assertEquals(-1, adapter.getPosition(untagged))
+    }
+
+    @Test
+    fun getPositionReturnsLastPositionForUntaggedWithCustomTags() {
+        adapter.submitList(listOf(Tag("alpha")))
+        val untagged = adapter.getItem(adapter.count - 1)
+
+        assertEquals(adapter.count - 1, adapter.getPosition(untagged))
+    }
+
+    @Test
+    fun getPositionFindsCustomTagsByTheirKey() {
+        adapter.submitList(listOf(Tag("alpha"), Tag("beta")))
+
+        assertEquals(2, adapter.getPosition(adapter.getItem(2)))
+        assertEquals(3, adapter.getPosition(adapter.getItem(3)))
+    }
+
+    @Test
+    fun getPositionReturnsMinusOneForRemovedCustomTag() {
+        adapter.submitList(listOf(Tag("alpha"), Tag("beta")))
+        val alpha = adapter.getItem(2)
+
+        adapter.submitList(listOf(Tag("beta")))
+
+        assertEquals(-1, adapter.getPosition(alpha))
+    }
+
+    @Test
+    fun getPositionReturnsMinusOneWhenTagListIsNull() {
+        adapter.submitList(listOf(Tag("alpha")))
+        val alpha = adapter.getItem(2)
+
+        adapter.submitList(null)
+
+        assertEquals(-1, adapter.getPosition(alpha))
+    }
+
+    @Test
+    fun getCountAndCountCustomReflectMinimumAndCustomItems() {
+        assertEquals(3, adapter.count)
+        assertEquals(0, adapter.getCountCustom())
+
+        adapter.submitList(listOf(Tag("alpha"), Tag("beta")))
+
+        assertEquals(5, adapter.count)
+        assertEquals(2, adapter.getCountCustom())
+    }
+
+    @Test
+    fun getDefaultItemIsTheAllNotesItem() {
+        val defaultItem = adapter.getDefaultItem()
+
+        assertEquals(TagsAdapter.ALL_NOTES_ID.toLong(), defaultItem.id)
+        assertEquals(NoteFilter.AllNotes, defaultItem.getFilter())
+    }
+
+    @Test
+    fun getTagFromItemResolvesSpecialIds() {
+        val allNotesMenu = mock<MenuItem> {
+            on { itemId } doReturn TagsAdapter.ALL_NOTES_ID
+        }
+        val trashMenu = mock<MenuItem> {
+            on { itemId } doReturn TagsAdapter.TRASH_ID
+        }
+        val untaggedMenu = mock<MenuItem> {
+            on { itemId } doReturn TagsAdapter.UNTAGGED_NOTES_ID
+        }
+
+        assertEquals(TagsAdapter.ALL_NOTES_ID.toLong(), adapter.getTagFromItem(allNotesMenu).id)
+        assertEquals(TagsAdapter.TRASH_ID.toLong(), adapter.getTagFromItem(trashMenu).id)
+        assertEquals(TagsAdapter.UNTAGGED_NOTES_ID.toLong(), adapter.getTagFromItem(untaggedMenu).id)
     }
 }

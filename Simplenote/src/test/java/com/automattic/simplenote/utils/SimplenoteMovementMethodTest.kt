@@ -155,6 +155,47 @@ class SimplenoteMovementMethodTest {
         assertTrue(secondCheckbox.isChecked)
     }
 
+    @Test
+    fun returnsFalseWithoutCrashingWhenLayoutIsNull() {
+        val text = SpannableStringBuilder("☐ first").apply {
+            setSpan(firstCheckbox, 0, 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        val unlaidOutView = FocusableTextView(context).apply {
+            setText(text, TextView.BufferType.SPANNABLE)
+        }
+        val event = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 0f, 0f, 0)
+        try {
+            assertFalse(method.onTouchEvent(unlaidOutView, unlaidOutView.text as Spannable, event))
+        } finally {
+            event.recycle()
+        }
+        assertFalse(firstCheckbox.isChecked)
+    }
+
+    @Test
+    fun cancelAfterDownOnCheckboxRestoresFocusabilityWithoutToggling() {
+        val view = textView()
+
+        assertTrue(touch(view, MotionEvent.ACTION_DOWN, 0))
+        assertFalse(view.isFocusableInTouchMode)
+
+        assertTrue(touch(view, MotionEvent.ACTION_CANCEL, 0))
+        assertTrue(view.isFocusableInTouchMode)
+        assertFalse(firstCheckbox.isChecked)
+    }
+
+    @Test
+    fun upOutsideCheckboxAfterDownOnCheckboxRestoresFocusabilityWithoutToggling() {
+        val view = textView()
+
+        assertTrue(touch(view, MotionEvent.ACTION_DOWN, 0))
+        assertFalse(view.isFocusableInTouchMode)
+
+        assertFalse(touch(view, MotionEvent.ACTION_UP, 4))
+        assertTrue(view.isFocusableInTouchMode)
+        assertFalse(firstCheckbox.isChecked)
+    }
+
     private companion object {
         const val SIZE = 1000
         const val SECOND_LINE_START = 8

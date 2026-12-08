@@ -1,0 +1,173 @@
+package com.automattic.simplenote.widgets
+
+import android.app.Application
+import android.content.Context
+import android.graphics.Rect
+import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.view.ContextThemeWrapper
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.CheckBox
+import androidx.core.view.ViewCompat
+import androidx.customview.widget.ExploreByTouchHelper
+import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.R
+import com.automattic.simplenote.utils.ChecklistUtils
+import com.automattic.simplenote.utils.ThemeUtils
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [35])
+class SimplenoteEditTextAccessibilityTest {
+    private val app: Context = ApplicationProvider.getApplicationContext()
+    private val context: Context = ContextThemeWrapper(app, ThemeUtils.getStyle(app))
+
+    @Test
+    fun plainNoteExposesNoVirtualChecklistNodes() {
+        val editText = createLaidOutEditText("Plain note without checklists")
+        val helper = requireHelper(editText)
+        val virtualIds = mutableListOf<Int>()
+
+        helper.getVisibleVirtualViews(virtualIds)
+
+        assertTrue(virtualIds.isEmpty())
+    }
+
+    @Test
+    fun checklistItemsExposeCheckedStateLabelsAndBounds() {
+        val editText = createLaidOutEditText(
+            listOf("Header", "- [ ] Buy milk", "- [x] Ship release", "- [ ] ")
+        )
+        val provider = requireNotNull(editText.accessibilityNodeProvider)
+        val helper = requireHelper(editText)
+        val virtualIds = mutableListOf<Int>()
+
+        helper.getVisibleVirtualViews(virtualIds)
+
+        assertEquals(3, virtualIds.size)
+
+        val firstNode = requireNotNull(provider.createAccessibilityNodeInfo(virtualIds[0]))
+        val secondNode = requireNotNull(provider.createAccessibilityNodeInfo(virtualIds[1]))
+        val thirdNode = requireNotNull(provider.createAccessibilityNodeInfo(virtualIds[2]))
+
+        assertEquals(CheckBox::class.java.name, firstNode.className)
+        assertTrue(firstNode.isCheckable)
+        @Suppress("DEPRECATION")
+        assertFalse(firstNode.isChecked)
+        assertEquals("Buy milk", firstNode.contentDescription)
+        assertTrue(firstNode.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK })
+        assertNonEmptyBounds(firstNode)
+
+        assertTrue(secondNode.isCheckable)
+        @Suppress("DEPRECATION")
+        assertTrue(secondNode.isChecked)
+        assertEquals("Ship release", secondNode.contentDescription)
+        assertNonEmptyBounds(secondNode)
+
+        @Suppress("DEPRECATION")
+        assertFalse(thirdNode.isChecked)
+        assertEquals(context.getString(R.string.checklist_item_empty), thirdNode.contentDescription)
+        assertNonEmptyBounds(thirdNode)
+    }
+
+    @Test
+    fun performingClickOnVirtualCheckboxTogglesStateAndNotifiesListener() {
+        val editText = createLaidOutEditText("- [ ] Buy milk")
+        val provider = requireNotNull(editText.accessibilityNodeProvider)
+        val helper = requireHelper(editText)
+        val virtualIds = mutableListOf<Int>()
+        helper.getVisibleVirtualViews(virtualIds)
+        val itemId = virtualIds.single()
+
+        var toggledCount = 0
+        editText.setOnCheckboxToggledListener { toggledCount++ }
+
+        assertTrue(provider.performAction(itemId, AccessibilityNodeInfo.ACTION_CLICK, null))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val updatedNode = requireNotNull(provider.createAccessibilityNodeInfo(itemId))
+        @Suppress("DEPRECATION")
+        assertTrue(updatedNode.isChecked)
+        assertEquals("- [x] Buy milk", editText.plainTextContent)
+        assertEquals(1, toggledCount)
+    }
+
+    @Test
+    fun disabledEditorDoesNotToggleVirtualCheckbox() {
+        val editText = createLaidOutEditText("- [ ] Buy milk")
+        editText.isEnabled = false
+        val provider = requireNotNull(editText.accessibilityNodeProvider)
+        val helper = requireHelper(editText)
+        val virtualIds = mutableListOf<Int>()
+        helper.getVisibleVirtualViews(virtualIds)
+        val itemId = virtualIds.single()
+
+        assertFalse(provider.performAction(itemId, AccessibilityNodeInfo.ACTION_CLICK, null))
+        assertEquals("- [ ] Buy milk", editText.plainTextContent)
+    }
+
+    @Test
+    fun hitTestingFindsVirtualCheckboxAtRenderedBounds() {
+        val editText = createLaidOutEditText("- [ ] Buy milk")
+        val provider = requireNotNull(editText.accessibilityNodeProvider)
+        val helper = requireHelper(editText)
+        val virtualIds = mutableListOf<Int>()
+        helper.getVisibleVirtualViews(virtualIds)
+        val itemId = virtualIds.single()
+
+        val bounds = Rect()
+        @Suppress("DEPRECATION")
+        requireNotNull(provider.createAccessibilityNodeInfo(itemId)).getBoundsInParent(bounds)
+
+        assertEquals(itemId, helper.getVirtualViewAt(bounds.centerX().toFloat(), bounds.centerY().toFloat()))
+        assertEquals(ExploreByTouchHelper.INVALID_ID, helper.getVirtualViewAt(-10f, -10f))
+    }
+
+    private fun createLaidOutEditText(content: String): SimplenoteEditText {
+        return createLaidOutEditText(listOf(content))
+    }
+
+    private fun createLaidOutEditText(lines: List<String>): SimplenoteEditText {
+        val builder = SpannableStringBuilder()
+        lines.forEachIndexed { index, line ->
+            if (index > 0) builder.append('\n')
+            val lineEditText = SimplenoteEditText(context).apply {
+                setText(line)
+                processChecklists()
+            }
+            builder.append(lineEditText.text ?: "")
+        }
+        return SimplenoteEditText(context).apply {
+            layoutParams = ViewGroup.LayoutParams(400, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setText(builder)
+            measure(
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.AT_MOST)
+            )
+            layout(0, 0, measuredWidth, measuredHeight)
+        }
+    }
+
+    private fun requireHelper(editText: SimplenoteEditText): ChecklistAccessibilityHelper {
+        val delegate = ViewCompat.getAccessibilityDelegate(editText)
+        assertNotNull(delegate)
+        return delegate as ChecklistAccessibilityHelper
+    }
+
+    private fun assertNonEmptyBounds(node: AccessibilityNodeInfo) {
+        val bounds = Rect()
+        @Suppress("DEPRECATION")
+        node.getBoundsInParent(bounds)
+        assertTrue("Expected non-empty bounds, got $bounds", bounds.width() > 0 && bounds.height() > 0)
+    }
+}

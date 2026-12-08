@@ -21,7 +21,7 @@ class NoteListRowAccessibilityTest {
         val pinned = row.findViewById<ImageView>(R.id.note_pinned)
         val published = row.findViewById<ImageView>(R.id.note_published)
 
-        assertEquals(context.getString(R.string.pin), pinned.contentDescription)
+        assertEquals(context.getString(R.string.pinned), pinned.contentDescription)
         assertEquals(context.getString(R.string.published), published.contentDescription)
     }
 }

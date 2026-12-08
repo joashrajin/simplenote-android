@@ -2,8 +2,11 @@ package com.automattic.simplenote.utils
 
 import android.app.Application
 import android.os.Bundle
+import android.view.View
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.automattic.simplenote.R
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -80,6 +83,18 @@ class SimplenoteProgressDialogFragmentTest {
         assertSame(dialog, retained)
         assertNotNull(dialog.dialog)
         assertTrue(dialog.dialog!!.isShowing)
+    }
+
+    @Test
+    fun dialogShowsTheMessageAndProgressBar() {
+        val controller = launchHost()
+        val dialog = SimplenoteProgressDialogFragment.newInstance("Loading")
+        dialog.showNow(controller.get().supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
+
+        val dialogView = dialog.dialog!!
+        assertNotNull(dialogView.findViewById<View>(R.id.message))
+        assertNotNull(dialogView.findViewById<View>(android.R.id.progress))
+        assertEquals("Loading", dialogView.findViewById<TextView>(R.id.message).text.toString())
     }
 
     private fun launchHost(savedState: Bundle? = null): ActivityController<AppCompatActivity> {

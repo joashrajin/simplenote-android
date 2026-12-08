@@ -84,7 +84,7 @@ class SimperiumBucketsTest {
         }
         val noteCountIndexer = indexers.filterIsInstance<NoteCountIndexer>().single()
 
-        val indexedBucket = NoteCountIndexer::class.java.getDeclaredField("mNotesBucket").let { field ->
+        val indexedBucket = NoteCountIndexer::class.java.getDeclaredField("notesBucket").let { field ->
             field.isAccessible = true
             field.get(noteCountIndexer)
         }

@@ -452,13 +452,13 @@ class SimperiumAccountRepositoryTest {
         tokenStore: WordPressTokenStore,
         defaultPreferences: SharedPreferences,
     ): AutoCloseable {
-        val tokenStoreStatic: MockedStatic<WordPressTokenStore> = Mockito.mockStatic(WordPressTokenStore::class.java)
-        tokenStoreStatic.`when`<WordPressTokenStore> { WordPressTokenStore.from(context) }.thenReturn(tokenStore)
+        val previousProvider = WordPressTokenStore.provider
+        WordPressTokenStore.provider = { tokenStore }
         val preferenceManagerStatic: MockedStatic<PreferenceManager> = Mockito.mockStatic(PreferenceManager::class.java)
         preferenceManagerStatic.`when`<SharedPreferences> { PreferenceManager.getDefaultSharedPreferences(context) }
             .thenReturn(defaultPreferences)
         return AutoCloseable {
-            tokenStoreStatic.close()
+            WordPressTokenStore.provider = previousProvider
             preferenceManagerStatic.close()
         }
     }

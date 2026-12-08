@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.annotation.StringRes
+import androidx.core.text.htmlEncode
 import androidx.fragment.app.Fragment
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.HtmlCompat
@@ -24,8 +25,10 @@ class ConfirmationFragment : Fragment() {
     }
 
     private fun initEmailConfirmation(emailConfirmation: TextView) {
-        val isSignup = requireArguments().getBoolean(IS_SIGNUP_KEY, true)
-        val boldEmail = "<b>" + requireArguments().getString(CONFIRMATION_EMAIL_KEY) + "</b>"
+        val args = arguments
+        val isSignup = args?.getBoolean(IS_SIGNUP_KEY, true) ?: true
+        val email = args?.getString(CONFIRMATION_EMAIL_KEY).orEmpty()
+        val boldEmail = "<b>" + email.htmlEncode() + "</b>"
         @StringRes val stringRes = if (isSignup) {
             R.string.email_confirmation_text
         } else {

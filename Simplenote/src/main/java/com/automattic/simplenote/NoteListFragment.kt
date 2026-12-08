@@ -761,7 +761,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             return
         }
 
-        mViewModel.refreshList(activity.selectedTag.filter, fromNav)
+        mViewModel.refreshList(activity.selectedTag.getFilter(), fromNav)
 
         WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)
     }
@@ -778,10 +778,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         val note = notesBucket.newObject()
-        note.setContent(title)
-        note.setCreationDate(Calendar.getInstance())
-        note.setModificationDate(note.creationDate)
-        note.setMarkdownEnabled(PrefUtils.getBoolPref(getActivity(), PrefUtils.PREF_MARKDOWN_ENABLED, false))
+        note.content = title
+        note.creationDate = Calendar.getInstance()
+        note.modificationDate = note.creationDate
+        note.isMarkdownEnabled = PrefUtils.getBoolPref(getActivity(), PrefUtils.PREF_MARKDOWN_ENABLED, false)
 
         val selectedTag = notesActivity.selectedTag
         if (selectedTag != null && selectedTag.name != null) {

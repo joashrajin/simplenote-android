@@ -10,6 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.isNull
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -223,6 +224,7 @@ class NoteCharacterizationTest {
         val query: Query<Note> = mock()
         whenever(bucket.query()).thenReturn(query)
         whenever(query.where(any(), any(), any())).thenReturn(query)
+        whenever(query.where(any(), any(), isNull())).thenReturn(query)
         return bucket to query
     }
 }

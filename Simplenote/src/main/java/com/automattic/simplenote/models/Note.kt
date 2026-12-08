@@ -1,615 +1,594 @@
-package com.automattic.simplenote.models;
+package com.automattic.simplenote.models
 
-import android.text.TextUtils;
+import android.text.TextUtils
+import com.automattic.simplenote.utils.DateTimeUtils
+import com.automattic.simplenote.utils.StrUtils
+import com.automattic.simplenote.utils.TagUtils
+import com.simperium.client.Bucket
+import com.simperium.client.BucketObject
+import com.simperium.client.BucketSchema
+import com.simperium.client.Query
+import com.simperium.client.Query.ComparisonType
+import com.simperium.util.Uuid
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.math.BigDecimal
+import java.text.ParseException
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+import java.util.regex.Pattern
 
-import androidx.annotation.NonNull;
+class Note : BucketObject {
 
-import com.automattic.simplenote.utils.DateTimeUtils;
-import com.automattic.simplenote.utils.StrUtils;
-import com.automattic.simplenote.utils.TagUtils;
-import com.simperium.client.Bucket;
-import com.simperium.client.BucketObject;
-import com.simperium.client.BucketSchema;
-import com.simperium.client.Query;
-import com.simperium.client.Query.ComparisonType;
-import com.simperium.util.Uuid;
+    constructor() : this(Uuid.uuid())
 
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
+    constructor(key: String?) : this(key, JSONObject())
 
-import java.math.BigDecimal;
-import java.text.ParseException;
-import java.text.SimpleDateFormat;
-import java.util.ArrayList;
-import java.util.Calendar;
-import java.util.List;
-import java.util.Locale;
-import java.util.TimeZone;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+    constructor(key: String?, properties: JSONObject) : super(key, properties)
 
-public class Note extends BucketObject {
-    public static final String BUCKET_NAME = "note";
-    public static final String MARKDOWN_TAG = "markdown";
-    public static final String PINNED_TAG = "pinned";
-    public static final String SHARED_TAG = "shared";
-    public static final String PREVIEW_TAG = "preview";
-    public static final String PUBLISHED_TAG = "published";
-    public static final String NEW_LINE = "\n";
-    public static final String CONTENT_PROPERTY = "content";
-    public static final String KEY_PROPERTY = "key";
-    public static final String TAGS_PROPERTY = "tags";
-    public static final String SYSTEM_TAGS_PROPERTY = "systemTags";
-    public static final String CREATION_DATE_PROPERTY = "creationDate";
-    public static final String MODIFICATION_DATE_PROPERTY = "modificationDate";
-    public static final String SHARE_URL_PROPERTY = "shareURL";
-    public static final String PUBLISH_URL_PROPERTY = "publishURL";
-    public static final String DELETED_PROPERTY = "deleted";
-    public static final String TITLE_INDEX_NAME = "title";
-    public static final String CONTENT_PREVIEW_INDEX_NAME = "contentPreview";
-    public static final String PINNED_INDEX_NAME = "pinned";
-    public static final String MODIFIED_INDEX_NAME = "modified";
-    public static final String CREATED_INDEX_NAME = "created";
-    public static final String MATCHED_TITLE_INDEX_NAME = "matchedTitle";
-    public static final String MATCHED_CONTENT_INDEX_NAME = "matchedContent";
-    public static final String PUBLISH_URL = "http://simp.ly/p/";
-    public static final String[] FULL_TEXT_INDEXES = new String[]{
-            Note.TITLE_INDEX_NAME, Note.CONTENT_PROPERTY};
-    public static final int MAX_TITLE_LINE_CHARS = 200;
-    private static final Pattern MARKDOWN_HEADING_OPENING_PATTERN = Pattern.compile("^ {0,3}#{1,6}[ \\t]+");
-    private static final Pattern MARKDOWN_HEADING_CLOSING_PATTERN = Pattern.compile("(?:^|[ \\t]+)#+\\z");
-    private static final String BLANK_CONTENT = "";
-    private static final String SPACE = " ";
-    private static final int MAX_PREVIEW_CHARS = 300;
-    protected String mTitle = null;
-    protected String mContentPreview = null;
+    internal var mTitle: String? = null
+    internal var mContentPreview: String? = null
 
-    public Note() {
-        this(Uuid.uuid());
-    }
-
-    public Note(String key) {
-        this(key, new JSONObject());
-    }
-
-    public Note(String key, JSONObject properties) {
-        super(key, properties);
-    }
-
-    public static Query<Note> all(Bucket<Note> noteBucket) {
-        return noteBucket.query()
-                .where(DELETED_PROPERTY, ComparisonType.NOT_EQUAL_TO, true);
-    }
-
-    public static Query<Note> allDeleted(Bucket<Note> noteBucket) {
-        return noteBucket.query()
-                .where(DELETED_PROPERTY, ComparisonType.EQUAL_TO, true);
-    }
-
-    public static Query<Note> search(Bucket<Note> noteBucket, String searchString) {
-        return noteBucket.query()
-                .where(DELETED_PROPERTY, ComparisonType.NOT_EQUAL_TO, true)
-                .where(CONTENT_PROPERTY, ComparisonType.LIKE, "%" + searchString + "%");
-    }
-
-    public static Query<Note> allInTag(Bucket<Note> noteBucket, String tag) {
-        return noteBucket.query()
-                .where(DELETED_PROPERTY, ComparisonType.NOT_EQUAL_TO, true)
-                .where(TAGS_PROPERTY, ComparisonType.EQUAL_TO, tag);
-    }
-
-    public static Query<Note> allWithNoTag(Bucket<Note> noteBucket) {
-        return noteBucket.query()
-                .where(DELETED_PROPERTY, ComparisonType.NOT_EQUAL_TO, true)
-                .where(TAGS_PROPERTY, ComparisonType.EQUAL_TO, null);
-    }
-
-    public static Note fromContent(Bucket<Note> notesBucket, String content) {
-        Note note = notesBucket.newObject();
-        note.setContent(content);
-        note.setCreationDate(Calendar.getInstance());
-        note.setModificationDate(note.getCreationDate());
-
-        return note;
-    }
-
-    public static Note fromExportedJson(Bucket<Note> notesBucket, JSONObject noteJson) throws JSONException, ParseException {
-        Note note = notesBucket.newObject();
-        note.setContent(noteJson.optString("content", ""));
-        note.setCreationDate(noteJson.has("creationDate") ? DateTimeUtils.getDateCalendar(noteJson.getString("creationDate")) : Calendar.getInstance());
-        note.setModificationDate(noteJson.has("lastModified") ? DateTimeUtils.getDateCalendar(noteJson.getString("lastModified")) : Calendar.getInstance());
-        note.setTags(noteJson.has("tags") ? noteJson.getJSONArray("tags") : new JSONArray());
-        note.setPinned(noteJson.optBoolean("pinned", false));
-        note.setMarkdownEnabled(noteJson.optBoolean("markdown", false));
-
-        return note;
-    }
-
-    public static Calendar numberToDate(Number time) {
-        Calendar date = Calendar.getInstance();
-        if (time != null) {
-            // Flick Note uses millisecond resolution timestamps Simplenote expects seconds
-            // since we only deal with create and modify timestamps, they should all have occurred
-            // at the present time or in the past.
-            float now = (float) date.getTimeInMillis() / 1000;
-            float magnitude = time.floatValue() / now;
-            if (magnitude >= 2.f) time = time.longValue() / 1000;
-            date.setTimeInMillis(time.longValue() * 1000);
-        }
-        return date;
-    }
-
-    public static String numberToDateString(@NonNull Number number) {
-        long milliseconds = new BigDecimal(number.toString()).multiply(new BigDecimal(1000)).longValue();
-        Calendar calendar = Calendar.getInstance();
-        calendar.setTimeInMillis(milliseconds);
-        SimpleDateFormat date = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-        date.setTimeZone(TimeZone.getTimeZone("UTC"));
-        return date.format(calendar.getTime());
-    }
-
-    protected void updateTitleAndPreview() {
-        // try to build a title and preview property out of content
-        String content = getContent().trim();
-        if (content.length() > MAX_PREVIEW_CHARS) {
-            content = content.substring(0, MAX_PREVIEW_CHARS - 1);
+    val title: String
+        get() {
+            if (mTitle == null) {
+                updateTitleAndPreview()
+            }
+            return mTitle!!
         }
 
-        int firstNewLinePosition = findTitleLineEnd(content);
-        if (firstNewLinePosition > -1) {
-            mTitle = content.substring(0, firstNewLinePosition).trim();
+    val contentPreview: String
+        get() {
+            if (mContentPreview == null) {
+                updateTitleAndPreview()
+            }
+            return mContentPreview!!
+        }
 
-            if (firstNewLinePosition < content.length()) {
-                mContentPreview = content.substring(firstNewLinePosition, content.length());
-                mContentPreview = mContentPreview.replace(NEW_LINE, SPACE).replace(SPACE + SPACE, SPACE).trim();
+    var content: String
+        get() = getProperty(CONTENT_PROPERTY) as String? ?: BLANK_CONTENT
+        set(value) {
+            mTitle = null
+            mContentPreview = null
+            setProperty(CONTENT_PROPERTY, value)
+        }
+
+    val contentAfterTitleLine: String
+        get() {
+            val trimmedContent = content.trim()
+            val titleLineEnd = findTitleLineEnd(trimmedContent)
+
+            if (titleLineEnd == -1) {
+                return BLANK_CONTENT
+            }
+
+            return trimmedContent.substring(titleLineEnd)
+        }
+
+    var creationDate: Calendar
+        get() = numberToDate(getProperty(CREATION_DATE_PROPERTY) as Number?)
+        set(value) {
+            setProperty(CREATION_DATE_PROPERTY, value.timeInMillis / 1000)
+        }
+
+    val creationDateString: String
+        get() = numberToDateString(getProperty(CREATION_DATE_PROPERTY) as Number)
+
+    var modificationDate: Calendar
+        get() = numberToDate(getProperty(MODIFICATION_DATE_PROPERTY) as Number?)
+        set(value) {
+            setProperty(MODIFICATION_DATE_PROPERTY, value.timeInMillis / 1000)
+        }
+
+    val modificationDateString: String
+        get() = numberToDateString(getProperty(MODIFICATION_DATE_PROPERTY) as Number)
+
+    val publishedUrl: String
+        get() {
+            val urlCode = getProperty(PUBLISH_URL_PROPERTY) as String?
+            if (TextUtils.isEmpty(urlCode)) {
+                return ""
+            }
+
+            return PUBLISH_URL + urlCode
+        }
+
+    var isDeleted: Boolean
+        get() {
+            val deleted = getProperty(DELETED_PROPERTY)
+            if (deleted == null) {
+                return false
+            }
+            if (deleted is Boolean) {
+                return deleted
+            }
+            // Simperium-iOS sets booleans as integer values (0 or 1)
+            return deleted is Number && deleted.toInt() != 0
+        }
+        set(value) {
+            setProperty(DELETED_PROPERTY, value)
+        }
+
+    var isMarkdownEnabled: Boolean
+        get() = hasSystemTag(MARKDOWN_TAG)
+        set(value) {
+            if (value) {
+                addSystemTag(MARKDOWN_TAG)
             } else {
-                mContentPreview = content;
+                removeSystemTag(MARKDOWN_TAG)
             }
-        } else {
-            mTitle = content;
-            mContentPreview = content;
+
+            mTitle = null
+            mContentPreview = null
         }
 
-        if (isMarkdownEnabled()) {
-            boolean isPreviewSameAsTitle = mContentPreview.equals(mTitle);
-            mTitle = stripMarkdownHeading(mTitle);
-
-            if (isPreviewSameAsTitle) {
-                mContentPreview = mTitle;
+    var isPinned: Boolean
+        get() = hasSystemTag(PINNED_TAG)
+        set(value) {
+            if (value) {
+                addSystemTag(PINNED_TAG)
+            } else {
+                removeSystemTag(PINNED_TAG)
             }
         }
-    }
 
-    /**
-     * Finds where the title line ends in a trimmed note content
-     * A note has a separate title line only if a newline appears within
-     * {@link #MAX_TITLE_LINE_CHARS} characters.
-     * 
-     * @param trimmedContent the note content with leading and trailing whitespace removed
-     * @return the index of the newline that ends the title line, or -1 if there's none
-     */
-    public static int findTitleLineEnd(@NonNull String trimmedContent) {
-        int firstNewLinePosition = trimmedContent.indexOf(NEW_LINE);
-        return (firstNewLinePosition > -1 && firstNewLinePosition < MAX_TITLE_LINE_CHARS) ? firstNewLinePosition : -1;
-    }
+    val isShared: Boolean
+        get() = hasSystemTag(SHARED_TAG)
 
-    /**
-     * Returns the note content that comes after the title line, so callers can show
-     * the body without searching for the title text.
-     * Returns "" when there is no second line.
-     * 
-     * @return the content after newline that ends the title
-     */
-    @NonNull
-    public String getContentAfterTitleLine() {
-        String trimmedContent = getContent().trim();
-        int titleLineEnd = findTitleLineEnd(trimmedContent);
-
-        if (titleLineEnd == -1) {
-            return BLANK_CONTENT;
-        }
-
-        return trimmedContent.substring(titleLineEnd);
-    }
-
-    /**
-     * Removes the opening and closing marks of an ATX heading.
-     * Returns the line unchanged if it is not a heading, or if the heading has no text.
-     * 
-     * @param line the leading line of text in a note
-     * @return the heading text without marks, or the original line if unchanged 
-     */
-    @NonNull
-    public static String stripMarkdownHeading(@NonNull String line) {
-        Matcher openingMatcher = MARKDOWN_HEADING_OPENING_PATTERN.matcher(line);
-
-        if (!openingMatcher.find()) {
-            return line;
-        }
-
-        String headingText = line.substring(openingMatcher.end()).trim();
-        headingText = MARKDOWN_HEADING_CLOSING_PATTERN.matcher(headingText).replaceFirst("");
-        return headingText.isEmpty() ? line : headingText;
-    }
-
-    public String getTitle() {
-        if (mTitle == null) {
-            updateTitleAndPreview();
-        }
-        return mTitle;
-    }
-
-    public String getContent() {
-        Object content = getProperty(CONTENT_PROPERTY);
-        if (content == null) {
-            return BLANK_CONTENT;
-        }
-        return (String) content;
-    }
-
-    public void setContent(String content) {
-        mTitle = null;
-        mContentPreview = null;
-        setProperty(CONTENT_PROPERTY, content);
-    }
-
-    public String getContentPreview() {
-        if (mContentPreview == null) {
-            updateTitleAndPreview();
-        }
-        return mContentPreview;
-    }
-
-    public Calendar getCreationDate() {
-        return numberToDate((Number) getProperty(CREATION_DATE_PROPERTY));
-    }
-
-    public String getCreationDateString() {
-        return numberToDateString((Number) getProperty(CREATION_DATE_PROPERTY));
-    }
-
-    public void setCreationDate(Calendar creationDate) {
-        setProperty(CREATION_DATE_PROPERTY, creationDate.getTimeInMillis() / 1000);
-    }
-
-    public Calendar getModificationDate() {
-        return numberToDate((Number) getProperty(MODIFICATION_DATE_PROPERTY));
-    }
-
-    public String getModificationDateString() {
-        return numberToDateString((Number) getProperty(MODIFICATION_DATE_PROPERTY));
-    }
-
-    public void setModificationDate(Calendar modificationDate) {
-        setProperty(MODIFICATION_DATE_PROPERTY, modificationDate.getTimeInMillis() / 1000);
-    }
-
-    public String getPublishedUrl() {
-        String urlCode = (String) getProperty(PUBLISH_URL_PROPERTY);
-        if (TextUtils.isEmpty(urlCode)) {
-            return "";
-        }
-
-        return PUBLISH_URL + urlCode;
-    }
-
-    public boolean hasTag(String tag) {
-        List<String> tags = getTags();
-        String tagLower = tag.toLowerCase(Locale.US);
-        for (String tagName : tags) {
-            if (tagLower.equals(tagName.toLowerCase(Locale.US))) return true;
-        }
-        return false;
-    }
-
-    public boolean hasTag(Tag tag) {
-        return hasTag(tag.getSimperiumKey());
-    }
-
-    public List<String> getTags() {
-
-        JSONArray tags = (JSONArray) getProperty(TAGS_PROPERTY);
-
-        if (tags == null) {
-            tags = new JSONArray();
-            setProperty(TAGS_PROPERTY, "");
-        }
-
-        int length = tags.length();
-
-        List<String> tagList = new ArrayList<>(length);
-
-        if (length == 0) return tagList;
-
-        for (int i = 0; i < length; i++) {
-            String tag = tags.optString(i);
-            if (!tag.equals(""))
-                tagList.add(tag);
-        }
-
-        return tagList;
-    }
-
-    public void addTag(String tagName) {
-        List<String> tags = getTags();
-
-        // Avoid adding tags with the same canonical name
-        List<String> tagsMatched = TagUtils.findTagsMatch(tags, tagName);
-        if (tagsMatched.isEmpty()) {
-            tags.add(tagName);
-        }
-
-        setTags(tags);
-        setModificationDate(Calendar.getInstance());
-
-        save();
-    }
-
-    public void removeTag(String tagName) {
-        List<String> tags = getTags();
-
-        List<String> tagsMatched = TagUtils.findTagsMatch(tags, tagName);
-        tags.removeAll(tagsMatched);
-
-        setTags(tags);
-        setModificationDate(Calendar.getInstance());
-
-        save();
-    }
-
-    public void setTags(List<String> tags) {
-        setProperty(TAGS_PROPERTY, new JSONArray(tags));
-    }
-
-    public void setTags(JSONArray tags) {
-        setProperty(TAGS_PROPERTY, tags);
-    }
-
-    /**
-     * String of tags delimited by a space
-     */
-    public CharSequence getTagString() {
-        StringBuilder tagString = new StringBuilder();
-        List<String> tags = getTags();
-        for (String tag : tags) {
-            if (tagString.length() > 0) {
-                tagString.append(SPACE);
+    var isPreviewEnabled: Boolean
+        get() = hasSystemTag(PREVIEW_TAG)
+        set(value) {
+            if (value) {
+                addSystemTag(PREVIEW_TAG)
+            } else {
+                removeSystemTag(PREVIEW_TAG)
             }
-            tagString.append(tag);
-        }
-        return tagString;
-    }
-
-    /**
-     * Sets the note's tags by providing it with a {@link String} of space separated tags.
-     * Filters out duplicate tags.
-     *
-     * @param tagString a space delimited list of tags
-     */
-    public void setTagString(String tagString) {
-        List<String> tags = getTags();
-        tags.clear();
-
-        if (tagString == null) {
-            setTags(tags);
-            return;
         }
 
-        // Make sure string has a trailing space
-        if (tagString.length() > 1 && !tagString.substring(tagString.length() - 1).equals(SPACE))
-            tagString = tagString + SPACE;
-        // for comparing case-insensitive strings, would like to find a way to
-        // do this without allocating a new list and strings
-        List<String> tagsUpperCase = new ArrayList<>();
-        // remove all current tags
-        int start = 0;
-        int next;
-        String possible;
-        String possibleUpperCase;
-        // search tag string for space characters and pull out individual tags
-        do {
-            next = tagString.indexOf(SPACE, start);
-            if (next > start) {
-                possible = tagString.substring(start, next);
-                possibleUpperCase = possible.toUpperCase(Locale.US);
-                if (!possible.equals(SPACE) && !tagsUpperCase.contains(possibleUpperCase)) {
-                    tagsUpperCase.add(possibleUpperCase);
-                    tags.add(possible);
+    var isPublished: Boolean
+        get() = hasSystemTag(PUBLISHED_TAG) && !TextUtils.isEmpty(publishedUrl)
+        set(value) {
+            if (value) {
+                addSystemTag(PUBLISHED_TAG)
+            } else {
+                removeSystemTag(PUBLISHED_TAG)
+            }
+        }
+
+    var tags: List<String>
+        get() {
+            var tags = getProperty(TAGS_PROPERTY) as JSONArray?
+
+            if (tags == null) {
+                tags = JSONArray()
+                setProperty(TAGS_PROPERTY, "")
+            }
+
+            val length = tags.length()
+
+            val tagList = ArrayList<String>(length)
+
+            if (length == 0) return tagList
+
+            for (i in 0 until length) {
+                val tag = tags.optString(i)
+                if (tag != "") {
+                    tagList.add(tag)
                 }
             }
-            start = next + 1;
-        } while (next > -1);
-        setTags(tags);
+
+            return tagList
+        }
+        set(value) {
+            setProperty(TAGS_PROPERTY, JSONArray(value))
+        }
+
+    val tagString: CharSequence
+        get() {
+            val tagStringBuilder = StringBuilder()
+            for (tag in tags) {
+                if (tagStringBuilder.length > 0) {
+                    tagStringBuilder.append(SPACE)
+                }
+                tagStringBuilder.append(tag)
+            }
+            return tagStringBuilder
+        }
+
+    fun setTagString(tagString: String?) {
+        val tags = this.tags.toMutableList()
+        tags.clear()
+
+        if (tagString == null) {
+            this.tags = tags
+            return
+        }
+
+        var normalizedTagString = tagString
+        // Make sure string has a trailing space
+        if (normalizedTagString.length > 1 && !normalizedTagString.substring(normalizedTagString.length - 1).equals(SPACE)) {
+            normalizedTagString += SPACE
+        }
+        // for comparing case-insensitive strings, would like to find a way to
+        // do this without allocating a new list and strings
+        val tagsUpperCase = ArrayList<String>()
+        // remove all current tags
+        var start = 0
+        var next: Int
+        // search tag string for space characters and pull out individual tags
+        do {
+            next = normalizedTagString.indexOf(SPACE, start)
+            if (next > start) {
+                val possible = normalizedTagString.substring(start, next)
+                val possibleUpperCase = possible.uppercase(Locale.US)
+                if (possible != SPACE && !tagsUpperCase.contains(possibleUpperCase)) {
+                    tagsUpperCase.add(possibleUpperCase)
+                    tags.add(possible)
+                }
+            }
+            start = next + 1
+        } while (next > -1)
+        this.tags = tags
     }
 
-    public JSONArray getSystemTags() {
-        JSONArray tags = (JSONArray) getProperty(SYSTEM_TAGS_PROPERTY);
+    fun hasTag(tag: String): Boolean {
+        val tagLower = tag.lowercase(Locale.US)
+        for (tagName in tags) {
+            if (tagLower == tagName.lowercase(Locale.US)) return true
+        }
+        return false
+    }
+
+    fun hasTag(tag: Tag): Boolean {
+        return hasTag(tag.simperiumKey)
+    }
+
+    fun addTag(tagName: String) {
+        val tags = this.tags.toMutableList()
+
+        // Avoid adding tags with the same canonical name
+        val tagsMatched = TagUtils.findTagsMatch(tags, tagName)
+        if (tagsMatched.isEmpty()) {
+            tags.add(tagName)
+        }
+
+        this.tags = tags
+        modificationDate = Calendar.getInstance()
+
+        save()
+    }
+
+    fun removeTag(tagName: String) {
+        val tags = this.tags.toMutableList()
+
+        val tagsMatched = TagUtils.findTagsMatch(tags, tagName)
+        tags.removeAll(tagsMatched)
+
+        this.tags = tags
+        modificationDate = Calendar.getInstance()
+
+        save()
+    }
+
+    fun setTags(tags: JSONArray) {
+        setProperty(TAGS_PROPERTY, tags)
+    }
+
+    fun getSystemTags(): JSONArray {
+        var tags = getProperty(SYSTEM_TAGS_PROPERTY) as JSONArray?
         if (tags == null) {
-            tags = new JSONArray();
-            setProperty(SYSTEM_TAGS_PROPERTY, tags);
+            tags = JSONArray()
+            setProperty(SYSTEM_TAGS_PROPERTY, tags)
         }
-        return tags;
+        return tags
     }
 
-    public Boolean isDeleted() {
-        Object deleted = getProperty(DELETED_PROPERTY);
-        if (deleted == null) {
-            return false;
-        }
-        if (deleted instanceof Boolean) {
-            return (Boolean) deleted;
-        } else {
-            // Simperium-iOS sets booleans as integer values (0 or 1)
-            return deleted instanceof Number && ((Number) deleted).intValue() != 0;
-        }
+    fun enableMarkdown() {
+        isMarkdownEnabled = true
     }
 
-    public void setDeleted(boolean deleted) {
-        setProperty(DELETED_PROPERTY, deleted);
-    }
-
-    public boolean isMarkdownEnabled() {
-        return hasSystemTag(MARKDOWN_TAG);
-    }
-
-    public void enableMarkdown() {
-        setMarkdownEnabled(true);
-    }
-
-    public void setMarkdownEnabled(boolean isMarkdownEnabled) {
-        if (isMarkdownEnabled) {
-            addSystemTag(MARKDOWN_TAG);
-        } else {
-            removeSystemTag(MARKDOWN_TAG);
-        }
-
-        mTitle = null;
-        mContentPreview = null;
-    }
-
-    public boolean isPinned() {
-        return hasSystemTag(PINNED_TAG);
-    }
-
-    public boolean isShared() {
-        return hasSystemTag(SHARED_TAG);
-    }
-
-    public boolean hasCollaborators() {
-        for (String tag : getTags()) {
+    fun hasCollaborators(): Boolean {
+        for (tag in tags) {
             if (StrUtils.isEmail(tag)) {
-                return true;
+                return true
             }
         }
 
-        return false;
-     }
+        return false
+    }
 
-    public void setPinned(boolean isPinned) {
-        if (isPinned) {
-            addSystemTag(PINNED_TAG);
-        } else {
-            removeSystemTag(PINNED_TAG);
+    fun hasChanges(content: String, isPinned: Boolean, isMarkdownEnabled: Boolean, isPreviewEnabled: Boolean): Boolean {
+        return !content.equals(this.content) ||
+            this.isPinned != isPinned ||
+            this.isMarkdownEnabled != isMarkdownEnabled ||
+            this.isPreviewEnabled != isPreviewEnabled
+    }
+
+    private fun updateTitleAndPreview() {
+        // try to build a title and preview property out of content
+        var trimmedContent = content.trim()
+        if (trimmedContent.length > MAX_PREVIEW_CHARS) {
+            trimmedContent = trimmedContent.substring(0, MAX_PREVIEW_CHARS - 1)
         }
-    }
 
-    public boolean isPreviewEnabled() {
-        return hasSystemTag(PREVIEW_TAG);
-    }
+        var title: String
+        var contentPreview: String
+        val firstNewLinePosition = findTitleLineEnd(trimmedContent)
+        if (firstNewLinePosition > -1) {
+            title = trimmedContent.substring(0, firstNewLinePosition).trim()
 
-    public void setPreviewEnabled(boolean isPreviewEnabled) {
-        if (isPreviewEnabled) {
-            addSystemTag(PREVIEW_TAG);
+            if (firstNewLinePosition < trimmedContent.length) {
+                contentPreview = trimmedContent.substring(firstNewLinePosition, trimmedContent.length)
+                    .replace(NEW_LINE, SPACE)
+                    .replace(SPACE + SPACE, SPACE)
+                    .trim()
+            } else {
+                contentPreview = trimmedContent
+            }
         } else {
-            removeSystemTag(PREVIEW_TAG);
+            title = trimmedContent
+            contentPreview = trimmedContent
         }
-    }
 
-    public boolean isPublished() {
-        return hasSystemTag(PUBLISHED_TAG) && !TextUtils.isEmpty(getPublishedUrl());
-    }
+        if (isMarkdownEnabled) {
+            val isPreviewSameAsTitle = contentPreview == title
+            title = stripMarkdownHeading(title)
 
-    public void setPublished(boolean isPublished) {
-        if (isPublished) {
-            addSystemTag(PUBLISHED_TAG);
-        } else {
-            removeSystemTag(PUBLISHED_TAG);
-        }
-    }
-
-    private boolean hasSystemTag(String tag) {
-        if (TextUtils.isEmpty(tag))
-            return false;
-
-        JSONArray tags = getSystemTags();
-        int length = tags.length();
-        for (int i = 0; i < length; i++) {
-            if (tags.optString(i).equals(tag)) {
-                return true;
+            if (isPreviewSameAsTitle) {
+                contentPreview = title
             }
         }
 
-        return false;
+        mTitle = title
+        mContentPreview = contentPreview
     }
 
-    private void addSystemTag(String tag) {
+    private fun hasSystemTag(tag: String): Boolean {
+        if (TextUtils.isEmpty(tag)) return false
+
+        val tags = getSystemTags()
+        val length = tags.length()
+        for (i in 0 until length) {
+            if (tags.optString(i) == tag) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private fun addSystemTag(tag: String) {
         if (TextUtils.isEmpty(tag)) {
-            return;
+            return
         }
 
         // Ensure we don't add the same tag again
         if (!hasSystemTag(tag)) {
-            getSystemTags().put(tag);
+            getSystemTags().put(tag)
         }
     }
 
-    private void removeSystemTag(String tag) {
+    private fun removeSystemTag(tag: String) {
         if (!hasSystemTag(tag)) {
-            return;
+            return
         }
 
-        JSONArray tags = getSystemTags();
-        JSONArray newTags = new JSONArray();
-        int length = tags.length();
+        val tags = getSystemTags()
+        val newTags = JSONArray()
+        val length = tags.length()
         try {
-            for (int i = 0; i < length; i++) {
-                Object val = tags.get(i);
-                if (!val.equals(tag))
-                    newTags.put(val);
+            for (i in 0 until length) {
+                val value = tags.get(i)
+                if (value != tag) {
+                    newTags.put(value)
+                }
             }
-        } catch (JSONException e) {
+        } catch (e: JSONException) {
             // could not update pinned setting
         }
 
-        setProperty(SYSTEM_TAGS_PROPERTY, newTags);
+        setProperty(SYSTEM_TAGS_PROPERTY, newTags)
     }
 
-    /**
-     * Check if the note has any changes
-     *
-     * @param content           the new note content
-     * @param isPinned          note is pinned
-     * @param isMarkdownEnabled note has markdown enabled
-     * @param isPreviewEnabled  note has preview enabled
-     * @return true if note has changes, false if it is unchanged.
-     */
-    public boolean hasChanges(String content, boolean isPinned, boolean isMarkdownEnabled, boolean isPreviewEnabled) {
-        return !content.equals(this.getContent())
-                || this.isPinned() != isPinned
-                || this.isMarkdownEnabled() != isMarkdownEnabled
-                || this.isPreviewEnabled() != isPreviewEnabled;
+    companion object {
+        private val MARKDOWN_HEADING_OPENING_PATTERN = Pattern.compile("^ {0,3}#{1,6}[ \\t]+")
+        private val MARKDOWN_HEADING_CLOSING_PATTERN = Pattern.compile("(?:^|[ \\t]+)#+\\z")
+        private const val BLANK_CONTENT = ""
+        private const val SPACE = " "
+        private const val MAX_PREVIEW_CHARS = 300
+
+        const val BUCKET_NAME = "note"
+        const val MARKDOWN_TAG = "markdown"
+        const val PINNED_TAG = "pinned"
+        const val SHARED_TAG = "shared"
+        const val PREVIEW_TAG = "preview"
+        const val PUBLISHED_TAG = "published"
+        const val NEW_LINE = "\n"
+        const val CONTENT_PROPERTY = "content"
+        const val KEY_PROPERTY = "key"
+        const val TAGS_PROPERTY = "tags"
+        const val SYSTEM_TAGS_PROPERTY = "systemTags"
+        const val CREATION_DATE_PROPERTY = "creationDate"
+        const val MODIFICATION_DATE_PROPERTY = "modificationDate"
+        const val SHARE_URL_PROPERTY = "shareURL"
+        const val PUBLISH_URL_PROPERTY = "publishURL"
+        const val DELETED_PROPERTY = "deleted"
+        const val TITLE_INDEX_NAME = "title"
+        const val CONTENT_PREVIEW_INDEX_NAME = "contentPreview"
+        const val PINNED_INDEX_NAME = "pinned"
+        const val MODIFIED_INDEX_NAME = "modified"
+        const val CREATED_INDEX_NAME = "created"
+        const val MATCHED_TITLE_INDEX_NAME = "matchedTitle"
+        const val MATCHED_CONTENT_INDEX_NAME = "matchedContent"
+        const val PUBLISH_URL = "http://simp.ly/p/"
+
+        @JvmField
+        val FULL_TEXT_INDEXES: Array<String> = arrayOf(TITLE_INDEX_NAME, CONTENT_PROPERTY)
+
+        const val MAX_TITLE_LINE_CHARS = 200
+
+        @JvmStatic
+        fun all(noteBucket: Bucket<Note>): Query<Note> {
+            return noteBucket.query()
+                .where(DELETED_PROPERTY, ComparisonType.NOT_EQUAL_TO, true)
+        }
+
+        @JvmStatic
+        fun allDeleted(noteBucket: Bucket<Note>): Query<Note> {
+            return noteBucket.query()
+                .where(DELETED_PROPERTY, ComparisonType.EQUAL_TO, true)
+        }
+
+        @JvmStatic
+        fun search(noteBucket: Bucket<Note>, searchString: String): Query<Note> {
+            return noteBucket.query()
+                .where(DELETED_PROPERTY, ComparisonType.NOT_EQUAL_TO, true)
+                .where(CONTENT_PROPERTY, ComparisonType.LIKE, "%$searchString%")
+        }
+
+        @JvmStatic
+        fun allInTag(noteBucket: Bucket<Note>, tag: String): Query<Note> {
+            return noteBucket.query()
+                .where(DELETED_PROPERTY, ComparisonType.NOT_EQUAL_TO, true)
+                .where(TAGS_PROPERTY, ComparisonType.EQUAL_TO, tag)
+        }
+
+        @JvmStatic
+        fun allWithNoTag(noteBucket: Bucket<Note>): Query<Note> {
+            return noteBucket.query()
+                .where(DELETED_PROPERTY, ComparisonType.NOT_EQUAL_TO, true)
+                .where(TAGS_PROPERTY, ComparisonType.EQUAL_TO, null)
+        }
+
+        @JvmStatic
+        fun fromContent(notesBucket: Bucket<Note>, content: String): Note {
+            val note = notesBucket.newObject()
+            note.content = content
+            note.creationDate = Calendar.getInstance()
+            note.modificationDate = note.creationDate
+
+            return note
+        }
+
+        @JvmStatic
+        @Throws(JSONException::class, ParseException::class)
+        fun fromExportedJson(notesBucket: Bucket<Note>, noteJson: JSONObject): Note {
+            val note = notesBucket.newObject()
+            note.content = noteJson.optString("content", "")
+            note.creationDate = if (noteJson.has("creationDate")) {
+                DateTimeUtils.getDateCalendar(noteJson.getString("creationDate"))
+            } else {
+                Calendar.getInstance()
+            }
+            note.modificationDate = if (noteJson.has("lastModified")) {
+                DateTimeUtils.getDateCalendar(noteJson.getString("lastModified"))
+            } else {
+                Calendar.getInstance()
+            }
+            note.setTags(if (noteJson.has("tags")) noteJson.getJSONArray("tags") else JSONArray())
+            note.isPinned = noteJson.optBoolean("pinned", false)
+            note.isMarkdownEnabled = noteJson.optBoolean("markdown", false)
+
+            return note
+        }
+
+        @JvmStatic
+        fun numberToDate(time: Number?): Calendar {
+            val date = Calendar.getInstance()
+            if (time != null) {
+                // Flick Note uses millisecond resolution timestamps Simplenote expects seconds
+                // since we only deal with create and modify timestamps, they should all have occurred
+                // at the present time or in the past.
+                val now = date.timeInMillis / 1000f
+                val magnitude = time.toFloat() / now
+                var seconds = time.toLong()
+                if (magnitude >= 2f) {
+                    seconds /= 1000
+                }
+                date.timeInMillis = seconds * 1000
+            }
+            return date
+        }
+
+        @JvmStatic
+        fun numberToDateString(number: Number): String {
+            val milliseconds = BigDecimal(number.toString()).multiply(BigDecimal(1000)).toLong()
+            val calendar = Calendar.getInstance()
+            calendar.timeInMillis = milliseconds
+            val date = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+            date.timeZone = TimeZone.getTimeZone("UTC")
+            return date.format(calendar.time)
+        }
+
+        /**
+         * Finds where the title line ends in a trimmed note content
+         * A note has a separate title line only if a newline appears within
+         * [MAX_TITLE_LINE_CHARS] characters.
+         *
+         * @param trimmedContent the note content with leading and trailing whitespace removed
+         * @return the index of the newline that ends the title line, or -1 if there's none
+         */
+        @JvmStatic
+        fun findTitleLineEnd(trimmedContent: String): Int {
+            val firstNewLinePosition = trimmedContent.indexOf(NEW_LINE)
+            return if (firstNewLinePosition > -1 && firstNewLinePosition < MAX_TITLE_LINE_CHARS) {
+                firstNewLinePosition
+            } else {
+                -1
+            }
+        }
+
+        /**
+         * Removes the opening and closing marks of an ATX heading.
+         * Returns the line unchanged if it is not a heading, or if the heading has no text.
+         *
+         * @param line the leading line of text in a note
+         * @return the heading text without marks, or the original line if unchanged
+         */
+        @JvmStatic
+        fun stripMarkdownHeading(line: String): String {
+            val openingMatcher = MARKDOWN_HEADING_OPENING_PATTERN.matcher(line)
+
+            if (!openingMatcher.find()) {
+                return line
+            }
+
+            var headingText = line.substring(openingMatcher.end()).trim()
+            headingText = MARKDOWN_HEADING_CLOSING_PATTERN.matcher(headingText).replaceFirst("")
+            return if (headingText.isEmpty()) line else headingText
+        }
     }
 
-    public static class Schema extends BucketSchema<Note> {
+    class Schema : BucketSchema<Note>() {
 
-        protected static NoteIndexer sNoteIndexer = new NoteIndexer();
-        protected static NoteFullTextIndexer sFullTextIndexer = new NoteFullTextIndexer();
-
-        public Schema() {
-            autoIndex();
-            addIndex(sNoteIndexer);
-            setupFullTextIndex(sFullTextIndexer, NoteFullTextIndexer.INDEXES);
-            setDefault(CONTENT_PROPERTY, "");
-            setDefault(SYSTEM_TAGS_PROPERTY, new JSONArray());
-            setDefault(TAGS_PROPERTY, new JSONArray());
-            setDefault(DELETED_PROPERTY, false);
-            setDefault(SHARE_URL_PROPERTY, "");
-            setDefault(PUBLISH_URL_PROPERTY, "");
+        init {
+            autoIndex()
+            addIndex(sNoteIndexer)
+            setupFullTextIndex(sFullTextIndexer, *NoteFullTextIndexer.INDEXES)
+            setDefault(Note.CONTENT_PROPERTY, "")
+            setDefault(Note.SYSTEM_TAGS_PROPERTY, JSONArray())
+            setDefault(Note.TAGS_PROPERTY, JSONArray())
+            setDefault(Note.DELETED_PROPERTY, false)
+            setDefault(Note.SHARE_URL_PROPERTY, "")
+            setDefault(Note.PUBLISH_URL_PROPERTY, "")
         }
 
-        public String getRemoteName() {
-            return Note.BUCKET_NAME;
+        override fun getRemoteName(): String = Note.BUCKET_NAME
+
+        override fun build(key: String?, properties: JSONObject): Note = Note(key, properties)
+
+        override fun update(note: Note, properties: JSONObject) {
+            note.properties = properties
+            note.mTitle = null
+            note.mContentPreview = null
         }
 
-        public Note build(String key, JSONObject properties) {
-            return new Note(key, properties);
-        }
-
-        public void update(Note note, JSONObject properties) {
-            note.setProperties(properties);
-            note.mTitle = null;
-            note.mContentPreview = null;
+        companion object {
+            private val sNoteIndexer = NoteIndexer()
+            private val sFullTextIndexer = NoteFullTextIndexer()
         }
     }
 }

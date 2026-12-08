@@ -73,13 +73,13 @@ class ImporterTest {
 
         inOrder(notesRepository, trashed) {
             verify(notesRepository, times(3)).noteForImport(any<JSONObject>())
-            verify(trashed).setDeleted(true)
+            verify(trashed).isDeleted = true
             verify(notesRepository).saveImportedNote(active1)
             verify(notesRepository).saveImportedNote(active2)
             verify(notesRepository).saveImportedNote(trashed)
         }
-        verify(active1, never()).setDeleted(any())
-        verify(active2, never()).setDeleted(any())
+        verify(active1, never()).isDeleted = any()
+        verify(active2, never()).isDeleted = any()
     }
 
     @Test
@@ -144,7 +144,7 @@ class ImporterTest {
 
         importer.dispatchFileImport("json", """{"trashedNotes":[{"content":"a"}]}""")
 
-        verify(trashed).setDeleted(true)
+        verify(trashed).isDeleted = true
         verify(notesRepository).saveImportedNote(trashed)
     }
 

@@ -50,14 +50,14 @@ class StyleOverlayTest {
 
     @Test
     @Config(sdk = [35])
-    fun overlayResourcesMirrorLegacyStyleBags() {
+    fun overlayResourcesMirrorStyleBags() {
         assertOverlaySourceParity("values")
         assertOverlaySourceParity("values-night")
     }
 
     @Test
     @Config(sdk = [35])
-    fun resolverMapsPremiumAndFallbackSelections() {
+    fun resolverMapsSelectionsAndFallbacks() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
 
@@ -65,19 +65,14 @@ class StyleOverlayTest {
             assertEquals(style.overlay, StyleOverlayUtils.getStyleOverlay(style.index))
 
             preferences.edit()
-                .putBoolean(PrefUtils.PREF_PREMIUM, true)
                 .putInt(PrefUtils.PREF_STYLE_INDEX, style.index)
                 .commit()
             assertEquals(style.overlay, StyleOverlayUtils.getStyleOverlay(context))
-
-            preferences.edit().putBoolean(PrefUtils.PREF_PREMIUM, false).commit()
-            assertEquals(DEFAULT_OVERLAY, StyleOverlayUtils.getStyleOverlay(context))
         }
 
         INVALID_STYLE_INDEXES.forEach { index ->
             assertEquals(DEFAULT_OVERLAY, StyleOverlayUtils.getStyleOverlay(index))
             preferences.edit()
-                .putBoolean(PrefUtils.PREF_PREMIUM, true)
                 .putInt(PrefUtils.PREF_STYLE_INDEX, index)
                 .commit()
             assertEquals(DEFAULT_OVERLAY, StyleOverlayUtils.getStyleOverlay(context))
@@ -89,13 +84,13 @@ class StyleOverlayTest {
 
     @Test
     @Config(sdk = [23, 35], qualifiers = "notnight")
-    fun lightOverlayThemesMatchLegacyStyles() {
+    fun lightOverlayThemesMatchStyleBags() {
         assertResolvedThemeParity()
     }
 
     @Test
     @Config(sdk = [23, 35], qualifiers = "night")
-    fun darkOverlayThemesMatchLegacyStyles() {
+    fun darkOverlayThemesMatchStyleBags() {
         assertResolvedThemeParity()
     }
 
@@ -113,13 +108,13 @@ class StyleOverlayTest {
 
     @Test
     @Config(sdk = [23, 35], qualifiers = "notnight")
-    fun nonPremiumActivitiesUseTheDefaultOverlay() {
+    fun invalidStyleIndexActivitiesUseTheDefaultOverlay() {
         STYLE_CASES.forEach { requestedStyle ->
             val controller = launchProbe(
                 R.style.Theme_Simplestyle_Splash,
                 requestedStyle,
                 isNight = false,
-                isPremium = false,
+                styleIndex = INVALID_STYLE_INDEXES.first(),
             )
             try {
                 val activity = controller.get()
@@ -128,7 +123,7 @@ class StyleOverlayTest {
                     R.style.Theme_Simplestyle,
                     DEFAULT_OVERLAY,
                 )
-                assertAppliedStyle("non-premium ${requestedStyle.name}", activity, expected)
+                assertAppliedStyle("invalid index ${requestedStyle.name}", activity, expected)
             } finally {
                 controller.pause().stop().destroy()
             }
@@ -153,7 +148,6 @@ class StyleOverlayTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         PreferenceManager.getDefaultSharedPreferences(context).edit()
             .clear()
-            .putBoolean(PrefUtils.PREF_PREMIUM, true)
             .putInt(PrefUtils.PREF_STYLE_INDEX, ThemeUtils.STYLE_DEFAULT)
             .putString(PrefUtils.PREF_THEME, THEME_LIGHT)
             .commit()
@@ -245,7 +239,7 @@ class StyleOverlayTest {
             val overlayOnly = context.resources.newTheme().apply { applyStyle(style.overlay, true) }
             assertFalse(
                 "${style.name} overlay must not inherit Theme.Simplestyle",
-                overlayOnly.resolveAttribute(R.attr.noteTitleColor, TypedValue(), false),
+                overlayOnly.resolveAttribute(R.attr.colorOnPrimary, TypedValue(), false),
             )
         }
     }
@@ -293,13 +287,12 @@ class StyleOverlayTest {
         initialTheme: Int,
         style: StyleCase,
         isNight: Boolean,
-        isPremium: Boolean = true,
+        styleIndex: Int = style.index,
     ): ActivityController<ProbeActivity> {
         val context = ApplicationProvider.getApplicationContext<Context>()
         PreferenceManager.getDefaultSharedPreferences(context).edit()
             .clear()
-            .putBoolean(PrefUtils.PREF_PREMIUM, isPremium)
-            .putInt(PrefUtils.PREF_STYLE_INDEX, style.index)
+            .putInt(PrefUtils.PREF_STYLE_INDEX, styleIndex)
             .putString(PrefUtils.PREF_THEME, if (isNight) THEME_DARK else THEME_LIGHT)
             .commit()
 
@@ -390,16 +383,11 @@ class StyleOverlayTest {
     ) {
         assertColorDrawableEquals(
             "$label toolbar background",
-            resolvedColor(expected, R.attr.toolbarColor),
+            resolvedColor(expected, R.attr.colorSurfaceContainerLow),
             activity.toolbar.background,
         )
-        assertEquals(
-            "$label toolbar popup theme",
-            resolvedResource(expected, R.attr.toolbarPopupTheme),
-            activity.toolbar.popupTheme,
-        )
 
-        activity.toolbar.inflateMenu(R.menu.tags_list)
+        activity.toolbar.inflateMenu(R.menu.notes_list)
         val searchView = requireNotNull(
             activity.toolbar.menu.findItem(R.id.menu_search).actionView as? SearchView,
         ) { "$label search action view" }
@@ -413,7 +401,7 @@ class StyleOverlayTest {
         assertRepresentativeAttributes("$label action mode context", expected, actionModeBar.context.theme)
         assertColorDrawableEquals(
             "$label action mode background",
-            resolvedColor(expected, R.attr.actionModeBackgroundColor),
+            resolvedColor(expected, R.attr.colorSurfaceContainerLow),
             actionModeBar.background,
         )
         actionMode?.finish()
@@ -501,15 +489,6 @@ class StyleOverlayTest {
         val values = theme.obtainStyledAttributes(intArrayOf(attribute))
         return try {
             values.getColor(0, Color.TRANSPARENT)
-        } finally {
-            values.recycle()
-        }
-    }
-
-    private fun resolvedResource(theme: Resources.Theme, attribute: Int): Int {
-        val values = theme.obtainStyledAttributes(intArrayOf(attribute))
-        return try {
-            values.getResourceId(0, 0)
         } finally {
             values.recycle()
         }
@@ -666,33 +645,26 @@ class StyleOverlayTest {
         private val OWNED_ATTRIBUTES = intArrayOf(
             android.R.attr.alertDialogTheme,
             android.R.attr.windowBackground,
-            R.attr.actionModeBackgroundColor,
             R.attr.actionModeCloseButtonStyle,
-            R.attr.actionModeTextColor,
             R.attr.alertDialogTheme,
-            R.attr.chipCheckedOffBackgroundColor,
-            R.attr.chipCheckedOnBackgroundColor,
+            R.attr.bottomSheetDialogTheme,
             R.attr.colorAccent,
+            R.attr.colorOnSecondaryContainer,
             R.attr.colorPrimary,
             R.attr.colorPrimaryDark,
-            R.attr.drawerBackgroundColor,
-            R.attr.drawerBackgroundSelector,
+            R.attr.colorSecondaryContainer,
+            R.attr.colorSurface,
+            R.attr.colorSurfaceContainerLow,
             R.attr.editorSearchHighlightBackgroundColor,
             R.attr.editorSearchHighlightForegroundColor,
             R.attr.emptyImageColor,
-            R.attr.fabColor,
-            R.attr.fabIconColor,
-            R.attr.iconTintColor,
             R.attr.listBackgroundSelector,
             R.attr.listSearchHighlightBackgroundColor,
             R.attr.listSearchHighlightForegroundColor,
-            R.attr.mainBackgroundColor,
-            R.attr.noteEditorTextColor,
-            R.attr.sheetBackgroundColor,
+            R.attr.materialAlertDialogTheme,
             R.attr.styleFontFamily,
-            R.attr.toolbarColor,
             R.attr.toolbarIconColor,
-            R.attr.toolbarPopupTheme,
+            R.attr.toolbarStyle,
         )
 
         private val SYSTEM_BAR_ATTRIBUTES = intArrayOf(
@@ -704,22 +676,21 @@ class StyleOverlayTest {
         )
 
         private val REPRESENTATIVE_COMPONENT_ATTRIBUTES = intArrayOf(
-            R.attr.actionModeBackgroundColor,
-            R.attr.actionModeCloseButtonStyle,
-            R.attr.actionModeTextColor,
             R.attr.colorAccent,
-            R.attr.toolbarColor,
+            R.attr.colorOnSecondaryContainer,
+            R.attr.colorPrimary,
+            R.attr.colorSurfaceContainerLow,
             R.attr.toolbarIconColor,
-            R.attr.toolbarPopupTheme,
         )
 
         private val RESOURCE_ID_ATTRIBUTES = intArrayOf(
             android.R.attr.alertDialogTheme,
             R.attr.actionModeCloseButtonStyle,
             R.attr.alertDialogTheme,
-            R.attr.drawerBackgroundSelector,
+            R.attr.bottomSheetDialogTheme,
             R.attr.listBackgroundSelector,
-            R.attr.toolbarPopupTheme,
+            R.attr.materialAlertDialogTheme,
+            R.attr.toolbarStyle,
         )
     }
 }

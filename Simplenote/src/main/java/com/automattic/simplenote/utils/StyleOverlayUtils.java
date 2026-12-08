@@ -13,10 +13,6 @@ public final class StyleOverlayUtils {
 
     @StyleRes
     public static int getStyleOverlay(@NonNull Context context) {
-        if (!PrefUtils.isPremium(context)) {
-            return R.style.ThemeOverlay_Simplestyle_Style_Default;
-        }
-
         return getStyleOverlay(PrefUtils.getStyleIndexSelected(context));
     }
 

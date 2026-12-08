@@ -54,8 +54,14 @@
             android:key="pref_key_style"
             android:summary="%s"
             android:title="@string/style"
-            app:isPreferenceVisible="false"
             tools:summary="@string/style_classic">
+        </Preference>
+
+        <Preference
+            android:key="pref_key_app_language"
+            android:persistent="false"
+            android:title="@string/app_language"
+            tools:summary="@string/app_language_system_default">
         </Preference>
 
         <SwitchPreferenceCompat
@@ -109,14 +115,6 @@
 
     <PreferenceCategory
         android:title="@string/account">
-
-        <Preference
-            android:key="pref_key_membership"
-            android:title="@string/membership"
-            app:isPreferenceVisible="false"
-            tools:layout="@layout/preference_button"
-            tools:summary="@string/membership_free">
-        </Preference>
 
         <Preference
             android:key="pref_key_authenticate"

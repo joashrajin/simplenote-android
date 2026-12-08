@@ -13,8 +13,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Baseline goldens for the TagsActivity list screen. Proof matrix for the harness:
- * {light, dark} x {Default, Black}.
+ * Goldens for the Compose TagsScreen, hosted by the real TagsActivity so SimplenoteTheme resolves
+ * from the persisted style like production. Proof matrix for the harness:
+ * {light, dark} x {Default, Black}, plus the Matrix/Sepia night cells below.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -37,6 +38,19 @@ class TagsActivityScreenshotTest {
     @Test
     @Config(qualifiers = ScreenshotHarness.NIGHT)
     fun darkBlack() = capture(AppStyle.BLACK, darkMode = true, goldenName = "tags_activity_dark_black")
+
+    // Matrix and Sepia night record the accepted attr-retirement deltas (top bars on
+    // colorSurfaceContainerLow: Matrix #000000 -> #121416, Sepia #2d2b29 -> #23211f) and, since
+    // the Compose conversion, the style font adoption: SimplenoteTheme applies styleFontFamily to
+    // all text (Matrix renders monospace), where the deleted RobotoRegularTextView rows had
+    // hard-pinned Roboto regardless of style.
+    @Test
+    @Config(qualifiers = ScreenshotHarness.NIGHT)
+    fun darkMatrix() = capture(AppStyle.MATRIX, darkMode = true, goldenName = "tags_activity_dark_matrix")
+
+    @Test
+    @Config(qualifiers = ScreenshotHarness.NIGHT)
+    fun darkSepia() = capture(AppStyle.SEPIA, darkMode = true, goldenName = "tags_activity_dark_sepia")
 
     private fun capture(style: AppStyle, darkMode: Boolean, goldenName: String) {
         ScreenshotHarness.launchSettled(TagsActivity::class.java, style, darkMode).use { scenario ->

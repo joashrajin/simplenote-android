@@ -1,11 +1,12 @@
 apply plugin: 'com.android.application'
 apply plugin: 'io.sentry.android.gradle'
-apply plugin: 'kotlin-android'
-apply plugin: 'kotlin-kapt'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+apply plugin: 'com.google.devtools.ksp'
 apply plugin: 'dagger.hilt.android.plugin'
 // Adds recordRoborazzi<Variant> / verifyRoborazzi<Variant> / compareRoborazzi<Variant> tasks for
 // the screenshot tests under src/test/java/com/automattic/simplenote/screenshottest.
 apply plugin: 'io.github.takahirom.roborazzi'
+apply plugin: 'androidx.baselineprofile'
 
 def versionProperties = loadPropertiesFromFile(file("${rootDir}/version.properties"))
 
@@ -20,8 +21,8 @@ android {
 
         release {
             minifyEnabled true
-            shrinkResources false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
 
         // Dedicated build type for screenshots so that we can add the special
@@ -44,8 +45,18 @@ android {
         versionCode versionProperties.getProperty("versionCode").toInteger()
 
         minSdkVersion 23
-        targetSdkVersion 35
-        testInstrumentationRunner 'com.automattic.simplenote.SimplenoteAppRunner'
+        targetSdkVersion 36
+
+        // The manifest merger permits exactly one <instrumentation> entry (AGP stamps the
+        // configured runner's name onto any declared in a source manifest), so the runner is
+        // switched at build time instead: the fastlane screenshots lane assembles the test APK
+        // with -PscreenshotInstrumentation to declare ScreenshotAppRunner, which keeps the
+        // production application class that ScreenshotTest's real-account flow needs.
+        testInstrumentationRunner project.hasProperty('screenshotInstrumentation') \
+            ? 'com.automattic.simplenote.ScreenshotAppRunner' \
+            : 'com.automattic.simplenote.SimplenoteAppRunner'
+        // ScreenshotTest logs in to a real account. The fastlane take_screenshots lane runs it separately.
+        testInstrumentationRunnerArgument 'notClass', 'com.automattic.simplenote.screenshots.ScreenshotTest'
 
         buildConfigField "String", "SENTRY_DSN", "\"https://89e443ca3fd84e588d1809cfbfcc40f4@sentry.io/1455558\""
     }
@@ -66,21 +77,34 @@ android {
         animationsDisabled = true
     }
 
-    // Target Java8 to avoid use certain Kotlin's features
+    // Built-in Kotlin derives the Kotlin jvmTarget from targetCompatibility.
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
-    }
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_11.toString()
     }
 
     viewBinding {
         enabled = true
     }
+    buildFeatures {
+        buildConfig true
+        // The Compose compiler version comes from the Kotlin-bundled plugin; no composeOptions
+        // block on Kotlin 2.x.
+        compose true
+    }
     lint {
         checkReleaseBuilds false
     }
+}
+
+// Known issue: AGP 9.5 registers generate<Variant>ComposePreviewRunfiles for every Compose variant, and creating it
+// throws on variants without unit tests (all but debug, including the variants this plugin adds). So
+// `./gradlew tasks` fails; building, testing and linting do not realize those tasks. Re-enabling unit tests on
+// every variant fixes the listing but breaks `./gradlew test`: the screenshot tests import debug-only sources.
+baselineProfile {
+    // R8 moves the classes in startup-prof.txt into their own leading DEX file. R8 rejects wildcard rules
+    // there, unlike in baseline-prof.txt.
+    dexLayoutOptimization = true
 }
 
 sentry {
@@ -106,19 +130,21 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.mockito:mockito-core:5.18.0'
     testImplementation 'org.mockito:mockito-inline:5.2.0'
+    // AGP 9 adds a resources-only copy of each dependency jar to the unit test classpath. Mockito's
+    // objenesis 3.3 ships a META-INF/INDEX.LIST that its copy keeps, so JDK 17 throws InvalidJarIndexError
+    // when Robolectric looks up org/**/robolectric.properties. objenesis 3.5+ no longer ships the index.
+    testImplementation 'org.objenesis:objenesis:3.6'
     androidTestImplementation 'androidx.test:core:1.7.0'
     androidTestImplementation 'androidx.annotation:annotation:1.9.1'
     androidTestImplementation 'androidx.test:runner:1.7.0'
     androidTestImplementation 'androidx.test:rules:1.7.0'
     androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.4.0'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
-    androidTestImplementation('androidx.test.espresso:espresso-contrib:3.7.0') {
-        // Necessary to avoid version conflicts
-        exclude group: 'androidx', module: 'appcompat'
-        exclude group: 'androidx', module: 'support-v4'
-        exclude group: 'androidx', module: 'support-annotations'
-        exclude module: 'recyclerview-v7'
-    }
+    androidTestImplementation 'androidx.test.espresso:espresso-contrib:3.7.0'
+    // Hilt instrumentation harness: HiltTestApplication (installed by SimplenoteAppRunner) and the
+    // TestDataModule @TestInstallIn replacement of DataModule.
+    androidTestImplementation "com.google.dagger:hilt-android-testing:$google_dagger"
+    kspAndroidTest "com.google.dagger:hilt-compiler:$google_dagger"
     // Infrastructure to test fragments
     testImplementation "androidx.arch.core:core-testing:2.2.0"
     testImplementation "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2"
@@ -126,7 +152,7 @@ dependencies {
 
 
     // Support for JsonObjects in unit tests since they are used by BucketObjects
-    testImplementation 'org.json:json:20210307'
+    testImplementation 'org.json:json:20260719'
 
     // Roborazzi screenshot tests (screenshottest package): Robolectric native-graphics rendering,
     // ActivityScenario, and Hilt test components for launching @AndroidEntryPoint activities.
@@ -135,7 +161,7 @@ dependencies {
     testImplementation 'androidx.test:core:1.7.0'
     testImplementation 'androidx.test.espresso:espresso-core:3.7.0'
     testImplementation "com.google.dagger:hilt-android-testing:$google_dagger"
-    kaptTest "com.google.dagger:hilt-compiler:$google_dagger"
+    kspTest "com.google.dagger:hilt-compiler:$google_dagger"
 
     // Fastlane screengrab for screenshots automation
     androidTestImplementation "tools.fastlane:screengrab:$screengrabVersion"
@@ -154,7 +180,7 @@ dependencies {
     implementation 'androidx.preference:preference:1.2.1'
     implementation 'androidx.work:work-runtime:2.10.3'
     implementation 'androidx.concurrent:concurrent-futures:1.3.0'
-    implementation "androidx.constraintlayout:constraintlayout:2.2.1"
+    implementation 'androidx.webkit:webkit:1.12.1'
     // Support for ViewModels and LiveData
     implementation "androidx.activity:activity-ktx:1.10.1"
     implementation "androidx.fragment:fragment-ktx:1.8.8"
@@ -165,6 +191,23 @@ dependencies {
     // Support for androidx Fragments
     implementation "androidx.lifecycle:lifecycle-viewmodel-savedstate:$androidxLifecycleVersion"
 
+    // Jetpack Compose (SimplenoteTheme bridge; screens arrive in later PRs). The BOM pins every
+    // androidx.compose artifact version; it must also be applied to the test configurations,
+    // which do not inherit the main one's platform.
+    implementation platform('androidx.compose:compose-bom:2026.06.01')
+    androidTestImplementation platform('androidx.compose:compose-bom:2026.06.01')
+    testImplementation platform('androidx.compose:compose-bom:2026.06.01')
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.activity:activity-compose'
+    implementation "androidx.lifecycle:lifecycle-runtime-compose:$androidxLifecycleVersion"
+    // The candidate screens' ViewModels all expose LiveData.
+    implementation 'androidx.compose.runtime:runtime-livedata'
+    debugImplementation 'androidx.compose.ui:ui-tooling'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
+    testImplementation 'androidx.compose.ui:ui-test-junit4'
+
     // Third Party
     implementation 'com.squareup.okhttp3:okhttp:5.1.0'
     implementation("org.jetbrains:markdown:0.7.3")
@@ -172,9 +215,14 @@ dependencies {
 
     // Dagger Hilt dependencies
     implementation "com.google.dagger:hilt-android:$google_dagger"
-    kapt "com.google.dagger:hilt-compiler:$google_dagger"
+    ksp "com.google.dagger:hilt-compiler:$google_dagger"
 
     implementation project(':PasscodeLock')
+
+    // Compose already pulls this in; declared so baseline.prof keeps installing on sideloads and
+    // non-Play stores if that transitive edge goes away.
+    implementation 'androidx.profileinstaller:profileinstaller:1.4.1'
+    baselineProfile project(':baselineprofile')
 }
 
 repositories {
@@ -196,31 +244,6 @@ repositories {
     }
 }
 
-if(["storeFile", "storePassword", "keyAlias", "keyPassword"].count { !project.hasProperty(it) } == 0 ){
-    android {
-      signingConfigs {
-          release {
-              storeFile = rootProject.file(project.storeFile)
-              storePassword = project.storePassword
-              keyAlias = project.keyAlias
-              keyPassword = project.keyPassword
-          }
-      }
-    }
-    android.buildTypes.release.signingConfig = android.signingConfigs.release
-}
-
-task copyGradlePropertiesIfMissing(group: "generate", description: "Copy Gradle Properties") {
-    if (!file("${rootDir}/Simplenote/gradle.properties").exists()) {
-        copy {
-            from("${rootDir}/Simplenote")
-            into("${rootDir}/Simplenote")
-            include('gradle.properties-example')
-            rename('gradle.properties-example', 'gradle.properties')
-        }
-    }
-}
-
 static def loadPropertiesFromFile(inputFile) {
     def properties = new Properties()
     inputFile.withInputStream { stream ->
@@ -233,38 +256,29 @@ static String toSnakeCase( String text ) {
     text.replaceAll( /([A-Z])/, /_$1/ ).replaceAll( /^_/, '' )
 }
 
-android.applicationVariants.all { variant ->
-    variant.generateBuildConfigProvider.configure {
-        dependsOn(copyGradlePropertiesIfMissing)
-    }
-    def inputFile = file("${rootDir}/Simplenote/gradle.properties")
-    def properties = loadPropertiesFromFile(inputFile)
-    properties.any { property ->
-        def key = toSnakeCase(property.key).toUpperCase()
-        if (key == "SIMPERIUM_APP_ID" ||
-            key == "SIMPERIUM_APP_KEY" ||
-            key == "GOOGLE_ANALYTICS_ID" ||
-            key == "LOGIN_EMAIL" ||
-            key == "LOGIN_PASSWORD" ||
-            key == "WPCOM_CLIENT_ID" ||
-            key == "SCREENSHOT_EMAIL" ||
-            key == "SCREENSHOT_PASSWORD") {
-            buildConfigField "String", key, "\"${property.value}\""
-        }
-    }
-    buildConfigField "String", "BUILD", "\"${gitDescribe()}\""
-    buildConfigField "String", "BUILD_HASH", "\"${gitHash()}\""
-}
+def secretBuildConfigKeys = [
+    "SIMPERIUM_APP_ID",
+    "SIMPERIUM_APP_KEY",
+    "GOOGLE_ANALYTICS_ID",
+    "LOGIN_EMAIL",
+    "LOGIN_PASSWORD",
+    "WPCOM_CLIENT_ID",
+    "SCREENSHOT_EMAIL",
+    "SCREENSHOT_PASSWORD",
+]
+def buildDescription = gitDescribe()
+def buildHash = gitHash()
+def stringField = { value -> new com.android.build.api.variant.BuildConfigField("String", "\"${value}\"", null) }
 
-if (project.hasProperty("debugStoreFile")) {
-    def sharedDebugStore = file(project.debugStoreFile.replaceFirst("^~", System.getProperty("user.home")))
-    if (sharedDebugStore.exists()) {
-        android {
-            signingConfigs {
-                debug {
-                    storeFile sharedDebugStore
-                }
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        gradle.ext.secretProperties.each { property ->
+            def key = toSnakeCase(property.key).toUpperCase()
+            if (key in secretBuildConfigKeys) {
+                variant.buildConfigFields.put(key, stringField(property.value))
             }
         }
+        variant.buildConfigFields.put("BUILD", stringField(buildDescription))
+        variant.buildConfigFields.put("BUILD_HASH", stringField(buildHash))
     }
 }

@@ -4823,8 +4823,8 @@ HSPLcom/automattic/simplenote/NoteListFragment$$ExternalSyntheticLambda1;->onCha
 Lcom/automattic/simplenote/NoteListFragment$$ExternalSyntheticLambda2;
 HSPLcom/automattic/simplenote/NoteListFragment$$ExternalSyntheticLambda2;-><init>(Lcom/automattic/simplenote/NoteListFragment;)V
 HSPLcom/automattic/simplenote/NoteListFragment$$ExternalSyntheticLambda2;->onChanged(Ljava/lang/Object;)V
-Lcom/automattic/simplenote/NoteListFragment$1;
-HSPLcom/automattic/simplenote/NoteListFragment$1;-><init>()V
+Lcom/automattic/simplenote/NoteListFragment$Companion$defaultCallbacks$1;
+HSPLcom/automattic/simplenote/NoteListFragment$Companion$defaultCallbacks$1;-><init>()V
 Lcom/automattic/simplenote/NoteListFragment$Callbacks;
 Lcom/automattic/simplenote/NoteListFragment$SuggestionAdapter;
 HSPLcom/automattic/simplenote/NoteListFragment$SuggestionAdapter;->-$$Nest$mupdateItems(Lcom/automattic/simplenote/NoteListFragment$SuggestionAdapter;Ljava/util/List;)V

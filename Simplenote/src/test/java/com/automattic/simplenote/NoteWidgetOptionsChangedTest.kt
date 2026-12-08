@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.app.Application
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.Intent
 import android.os.Bundle
 import android.widget.RemoteViews
 import androidx.test.core.app.ApplicationProvider
@@ -36,6 +37,44 @@ class NoteWidgetOptionsChangedTest {
     @Test
     fun darkWidgetResizeIsPartialUpdate() {
         assertResizeIsPartialUpdate(NoteWidgetDark(), maxWidth = 201)
+    }
+
+    @Test
+    fun darkWidgetLifecycleCallbacksRunWithoutErrors() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val provider = NoteWidgetDark()
+
+        provider.onEnabled(context)
+        provider.onDisabled(context)
+        provider.onDeleted(context, intArrayOf(WIDGET_ID))
+    }
+
+    @Test
+    fun lightWidgetLifecycleCallbacksRunWithoutErrors() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val provider = NoteWidgetLight()
+
+        provider.onEnabled(context)
+        provider.onDisabled(context)
+        provider.onDeleted(context, intArrayOf(WIDGET_ID))
+    }
+
+    @Test
+    fun darkWidgetReceiveHandlesStandardIntent() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val provider = NoteWidgetDark()
+        val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_DELETED)
+
+        provider.onReceive(context, intent)
+    }
+
+    @Test
+    fun lightWidgetReceiveHandlesStandardIntent() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val provider = NoteWidgetLight()
+        val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_DELETED)
+
+        provider.onReceive(context, intent)
     }
 
     private fun assertResizeIsPartialUpdate(provider: AppWidgetProvider, maxWidth: Int) {

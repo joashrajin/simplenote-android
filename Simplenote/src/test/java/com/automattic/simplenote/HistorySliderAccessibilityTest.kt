@@ -43,12 +43,11 @@ class HistorySliderAccessibilityTest {
             assertEquals(activity.getString(R.string.history), node.contentDescription)
             assertEquals(SeekBar::class.java.name, node.className)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                val range = node.rangeInfo
-                assertNotNull(range)
-                assertEquals(0f, range.min)
-                assertEquals(4f, range.max)
-                assertEquals(2f, range.current)
-                assertEquals(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, range.type)
+                assertNotNull(node.rangeInfo)
+                assertEquals(0f, node.rangeInfo.min)
+                assertEquals(4f, node.rangeInfo.max)
+                assertEquals(2f, node.rangeInfo.current)
+                assertEquals(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, node.rangeInfo.type)
             } else {
                 assertTrue(
                     node.actionList.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)

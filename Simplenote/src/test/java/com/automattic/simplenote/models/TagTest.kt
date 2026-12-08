@@ -74,7 +74,7 @@ class TagTest {
     fun renameToClosesNotesCursorOnceOnSuccess() {
         tag.renameTo(OLD_TAG, NEW_TAG, 0, notesBucket)
 
-        verify(note).setTags(listOf(NEW_TAG))
+        verify(note).tags = listOf(NEW_TAG)
         verify(note).save()
         verify(cursor).close()
         assertEquals(NEW_TAG, tag.getName())

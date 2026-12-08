@@ -31,6 +31,15 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
+      # Robolectric downloads its android-all jars from Maven Central at test time and fails the run when
+      # that download does. Gradle's cache does not cover them.
+      - name: Cache Robolectric jars
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-
+
       - name: Unit tests
         run: ./gradlew --stacktrace :Simplenote:testDebugUnitTest
 
@@ -72,7 +81,7 @@ jobs:
       API_LEVEL: 34
       TARGET: google_apis
       ARCH: x86_64
-      EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+      EMULATOR_OPTIONS: -no-window -gpu software -noaudio -no-boot-anim -camera-back none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

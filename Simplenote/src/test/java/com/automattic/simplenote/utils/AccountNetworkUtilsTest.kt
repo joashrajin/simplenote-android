@@ -12,6 +12,7 @@ import okio.Buffer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,6 +60,19 @@ class AccountNetworkUtilsTest {
         assertEquals(EMAIL, json.getString("username"))
         assertEquals(TOKEN, json.getString("token"))
         assertEquals(languageTags(), request.header("Accept-Language"))
+    }
+
+    @Test
+    fun deleteAccountWithNullEmailAndTokenBuildsTheRequestWithoutThoseKeys() {
+        val handler = mock<DeleteAccountRequestHandler>()
+        val recorder = recordCall { AccountNetworkUtils.makeDeleteAccountRequest(null, null, handler) }
+
+        val request = recorder.request!!
+        assertEquals("POST", request.method)
+        val body = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+        val json = JSONObject(body)
+        assertFalse(json.has("username"))
+        assertFalse(json.has("token"))
     }
 
     @Test

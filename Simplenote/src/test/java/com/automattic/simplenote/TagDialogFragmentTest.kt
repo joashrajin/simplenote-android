@@ -117,6 +117,32 @@ class TagDialogFragmentTest {
         scenario.onActivity { assertNull(dialogFragment(it)) }
     }
 
+    @Test
+    fun recreatedDialogPreservesEditedTagName() {
+        scenario.onActivity { activity ->
+            val fragment = dialogFragment(activity)!!
+            nameField(fragment).setText("Soups")
+        }
+
+        scenario.recreate()
+        ScreenshotHarness.settle()
+
+        scenario.onActivity { activity ->
+            val restored = dialogFragment(activity)!!
+            assertEquals("Soups", nameField(restored).text.toString())
+        }
+    }
+
+    @Test
+    fun repeatedOnShowPreservesEditedTagName() {
+        scenario.onActivity { activity ->
+            val fragment = dialogFragment(activity)!!
+            nameField(fragment).setText("Soups")
+            fragment.onShow(fragment.requireDialog())
+            assertEquals("Soups", nameField(fragment).text.toString())
+        }
+    }
+
     private fun dialogFragment(activity: TagsActivity) =
         activity.supportFragmentManager.findFragmentByTag(TagDialogFragment.DIALOG_TAG) as TagDialogFragment?
 

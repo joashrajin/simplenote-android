@@ -460,8 +460,7 @@ private fun AddCollaboratorFab(onClick: () -> Unit, onLongClick: () -> Unit) {
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_add_24dp),
-                // The View layout reused add_tag as the FAB's contentDescription; kept identical.
-                contentDescription = stringResource(R.string.add_tag),
+                contentDescription = stringResource(R.string.add_collaborator),
             )
         }
     }

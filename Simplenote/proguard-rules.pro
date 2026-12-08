@@ -39,3 +39,10 @@
 # intents across app updates. Serialization records the class name, so an obfuscated name that
 # changes between releases would make a pre-update widget tap fail to deserialize the extra.
 -keepnames class com.automattic.simplenote.analytics.AnalyticsTracker$Stat
+
+# Room instantiates WorkDatabase_Impl reflectively via its no-arg constructor at WorkManager
+# startup. Under AGP 9 strict full mode, Room 2.6's consumer rule (`-keep class * extends
+# androidx.room.RoomDatabase`) no longer implies `<init>()`.
+-keep class androidx.work.impl.WorkDatabase_Impl {
+    <init>();
+}

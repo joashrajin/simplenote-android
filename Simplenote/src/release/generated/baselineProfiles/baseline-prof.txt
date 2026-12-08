@@ -5555,8 +5555,6 @@ HSPLcom/automattic/simplenote/utils/ThemeUtils;->getStyle(Landroid/content/Conte
 HSPLcom/automattic/simplenote/utils/ThemeUtils;->setTheme(Landroid/app/Activity;)V
 Lcom/automattic/simplenote/utils/UndoBarController;
 HSPLcom/automattic/simplenote/utils/UndoBarController;-><init>(Lcom/automattic/simplenote/utils/UndoBarController$UndoListener;)V
-Lcom/automattic/simplenote/utils/UndoBarController$1;
-HSPLcom/automattic/simplenote/utils/UndoBarController$1;-><init>(Lcom/automattic/simplenote/utils/UndoBarController;)V
 Lcom/automattic/simplenote/utils/UndoBarController$UndoListener;
 Lcom/automattic/simplenote/utils/WidgetUtils;
 HSPLcom/automattic/simplenote/utils/WidgetUtils;->updateNoteWidgets(Landroid/content/Context;)V

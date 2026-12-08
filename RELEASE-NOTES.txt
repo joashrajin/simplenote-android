@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed sorting by date for notes that have a missing or invalid creation or modification date
 
 
 2.40

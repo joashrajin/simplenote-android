@@ -72,7 +72,8 @@ open class TagsMultiAutoCompleteTextView : AppCompatMultiAutoCompleteTextView, A
 
     open fun notifyTagsChanged() {
         val lexical = text.toString().trim()
-        val canonical = TagUtils.getCanonicalFromLexical(bucketTag, lexical)
+        val bucket = bucketTag
+        val canonical = if (bucket != null) TagUtils.getCanonicalFromLexical(bucket, lexical) else lexical
         notifyTagsChanged(canonical)
     }
 

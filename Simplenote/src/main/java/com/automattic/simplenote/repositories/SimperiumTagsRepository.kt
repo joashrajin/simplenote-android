@@ -51,7 +51,7 @@ class SimperiumTagsRepository @Inject constructor(
     }
 
     override fun getCanonicalTagName(tagName: String): String {
-        return TagUtils.getCanonicalFromLexical(tagsBucket, tagName)
+        return TagUtils.getCanonicalFromLexical(tagsBucket, tagName) ?: tagName
     }
 
     override fun renameTag(tagName: String, oldTag: Tag): Boolean {

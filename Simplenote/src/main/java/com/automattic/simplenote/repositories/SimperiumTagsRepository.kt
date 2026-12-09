@@ -56,7 +56,7 @@ class SimperiumTagsRepository @Inject constructor(
 
     override fun renameTag(tagName: String, oldTag: Tag): Boolean {
         return try {
-            val index = if (oldTag.hasIndex()) oldTag.index else tagsBucket.count()
+            val index = (if (oldTag.hasIndex()) oldTag.index else null) ?: tagsBucket.count()
             oldTag.renameTo(oldTag.name, tagName, index, notesBucket)
             true
         } catch (e: BucketObjectNameInvalid) {

@@ -111,6 +111,12 @@
             android:title="@string/passcode_change_passcode">
         </Preference>
 
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_fingerprint_unlock"
+            android:persistent="false"
+            android:title="@string/passcode_fingerprint_unlock">
+        </SwitchPreferenceCompat>
+
     </PreferenceCategory>
 
     <PreferenceCategory

@@ -7,6 +7,7 @@ import android.os.Looper
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.os.bundleOf
 import androidx.preference.Preference
+import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -42,17 +43,21 @@ class PasscodePreferenceFragmentCompatTest {
     private lateinit var activity: AppCompatActivity
     private lateinit var togglePreference: Preference
     private lateinit var changePreference: Preference
+    private lateinit var fingerprintPreference: SwitchPreferenceCompat
 
     @Before
     fun setUp() {
         appLock = DefaultAppLock(application)
         AppLockManager.getInstance().setCurrentAppLock(appLock)
+        AbstractPasscodeKeyboardActivity.biometricGatewayOverride =
+            FakeBiometricGateway(PasscodeBiometricAvailability.AVAILABLE)
     }
 
     // AppLockManager is a process-wide singleton; disable and clear the lock so it can't leak into
     // later tests in the same Robolectric process.
     @After
     fun tearDown() {
+        AbstractPasscodeKeyboardActivity.biometricGatewayOverride = null
         AppLockManager.getInstance().setCurrentAppLock(null)
     }
 
@@ -114,6 +119,74 @@ class PasscodePreferenceFragmentCompatTest {
         assertFalse(changePreference.isEnabled)
     }
 
+    @Test
+    fun fingerprintSwitchHiddenWithoutPasscode() {
+        launchFragment()
+
+        assertFalse(fingerprintPreference.isVisible)
+    }
+
+    @Test
+    fun fingerprintSwitchVisibleEnabledAndCheckedWhenPasscodeSetAndAvailable() {
+        appLock.setPassword(PASSCODE)
+        launchFragment()
+
+        assertTrue(fingerprintPreference.isVisible)
+        assertTrue(fingerprintPreference.isEnabled)
+        assertTrue(fingerprintPreference.isChecked)
+        assertEquals(null, fingerprintPreference.summary)
+    }
+
+    @Test
+    fun fingerprintSwitchOffDisablesFingerprint() {
+        appLock.setPassword(PASSCODE)
+        launchFragment()
+
+        assertTrue(fingerprintPreference.onPreferenceChangeListener!!.onPreferenceChange(fingerprintPreference, false))
+
+        assertFalse(appLock.isFingerprintEnabled())
+    }
+
+    @Test
+    fun fingerprintSwitchNoneEnrolledIsVisibleDisabledWithSummary() {
+        AbstractPasscodeKeyboardActivity.biometricGatewayOverride =
+            FakeBiometricGateway(PasscodeBiometricAvailability.NONE_ENROLLED)
+        appLock.setPassword(PASSCODE)
+        launchFragment()
+
+        assertTrue(fingerprintPreference.isVisible)
+        assertFalse(fingerprintPreference.isEnabled)
+        assertFalse(fingerprintPreference.isChecked)
+        assertEquals(
+            application.getString(R.string.passcode_fingerprint_none_enrolled),
+            fingerprintPreference.summary,
+        )
+    }
+
+    @Test
+    fun fingerprintSwitchUnavailableIsHidden() {
+        AbstractPasscodeKeyboardActivity.biometricGatewayOverride =
+            FakeBiometricGateway(PasscodeBiometricAvailability.UNAVAILABLE)
+        appLock.setPassword(PASSCODE)
+        launchFragment()
+
+        assertFalse(fingerprintPreference.isVisible)
+    }
+
+    @Test
+    fun clearingAndResettingPasscodeResetsFingerprintSwitchToChecked() {
+        appLock.setPassword(PASSCODE)
+        appLock.disableFingerprint()
+        assertFalse(appLock.isFingerprintEnabled())
+
+        appLock.setPassword(null)
+        appLock.setPassword(PASSCODE)
+        launchFragment()
+
+        assertTrue(appLock.isFingerprintEnabled())
+        assertTrue(fingerprintPreference.isChecked)
+    }
+
     private fun launchFragment() {
         val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
         controller.get().setTheme(R.style.Theme_AppCompat_Light)
@@ -126,7 +199,10 @@ class PasscodePreferenceFragmentCompatTest {
             .commitNow()
         togglePreference = preference(R.string.pref_key_passcode_toggle)
         changePreference = preference(R.string.pref_key_change_passcode)
-        fragment.setPreferences(togglePreference, changePreference)
+        fingerprintPreference = SwitchPreferenceCompat(activity).apply {
+            key = application.getString(R.string.pref_key_fingerprint_unlock)
+        }
+        fragment.setPreferences(togglePreference, changePreference, fingerprintPreference)
     }
 
     private fun preference(keyRes: Int): Preference =

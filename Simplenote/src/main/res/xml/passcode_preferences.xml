@@ -13,4 +13,9 @@
         android:title="@string/passcode_change_passcode"
         android:persistent="false" />
 
+    <SwitchPreferenceCompat
+        android:key="@string/pref_key_fingerprint_unlock"
+        android:title="@string/passcode_fingerprint_unlock"
+        android:persistent="false" />
+
 </PreferenceCategory>

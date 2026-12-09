@@ -7,6 +7,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SwitchPreferenceCompat
 import com.automattic.simplenote.R
 
 class PasscodePreferenceFragmentCompat :
@@ -15,6 +16,10 @@ class PasscodePreferenceFragmentCompat :
 
     private var togglePasscodePreference: Preference? = null
     private var changePasscodePreference: Preference? = null
+    private var fingerprintPreference: SwitchPreferenceCompat? = null
+
+    private val biometricGateway: PasscodeBiometricGateway
+        get() = AbstractPasscodeKeyboardActivity.biometricGatewayOverride ?: DefaultPasscodeBiometricGateway
 
     private val managePasscodeLauncher: ActivityResultLauncher<Intent> =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -29,7 +34,13 @@ class PasscodePreferenceFragmentCompat :
             addPreferencesFromResource(R.xml.passcode_preferences)
             togglePasscodePreference = findPreference(getString(R.string.pref_key_passcode_toggle))
             changePasscodePreference = findPreference(getString(R.string.pref_key_change_passcode))
+            fingerprintPreference = findPreference(getString(R.string.pref_key_fingerprint_unlock))
         }
+        refreshPreferenceState()
+    }
+
+    override fun onResume() {
+        super.onResume()
         refreshPreferenceState()
     }
 
@@ -49,9 +60,14 @@ class PasscodePreferenceFragmentCompat :
      * When the preferences are nested in a parent screen's XML layout, the inflated preferences
      * are wired in here.
      */
-    fun setPreferences(togglePreference: Preference, changePreference: Preference) {
+    fun setPreferences(
+        togglePreference: Preference,
+        changePreference: Preference,
+        fingerprintPreference: SwitchPreferenceCompat?,
+    ) {
         togglePasscodePreference = togglePreference
         changePasscodePreference = changePreference
+        this.fingerprintPreference = fingerprintPreference
         refreshPreferenceState()
     }
 
@@ -95,6 +111,37 @@ class PasscodePreferenceFragmentCompat :
         } else {
             toggle.setTitle(R.string.passcode_turn_on)
             change.isEnabled = false
+        }
+
+        val fingerprint = fingerprintPreference ?: return
+        val context = context ?: return
+        fingerprint.onPreferenceChangeListener = Preference.OnPreferenceChangeListener { _, newValue ->
+            if (newValue == true) {
+                appLock.enableFingerprint()
+            } else {
+                appLock.disableFingerprint()
+            }
+        }
+        if (!appLock.isPasswordLocked()) {
+            fingerprint.isVisible = false
+            return
+        }
+        when (biometricGateway.availability(context)) {
+            PasscodeBiometricAvailability.AVAILABLE -> {
+                fingerprint.isVisible = true
+                fingerprint.isEnabled = true
+                fingerprint.isChecked = appLock.isFingerprintEnabled()
+                fingerprint.summary = null
+            }
+            PasscodeBiometricAvailability.NONE_ENROLLED -> {
+                fingerprint.isVisible = true
+                fingerprint.isEnabled = false
+                fingerprint.isChecked = false
+                fingerprint.setSummary(R.string.passcode_fingerprint_none_enrolled)
+            }
+            PasscodeBiometricAvailability.UNAVAILABLE -> {
+                fingerprint.isVisible = false
+            }
         }
     }
 

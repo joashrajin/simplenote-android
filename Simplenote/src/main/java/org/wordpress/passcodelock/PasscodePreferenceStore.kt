@@ -194,19 +194,16 @@ class PasscodePreferenceStore internal constructor(
             )
         }
 
-        fun withoutPassword(): PasscodeState {
-            val validFingerprint = fingerprintPresent && fingerprintEnabled is Boolean
-            return PasscodeState(
-                hmacPasswordPresent = false,
-                hmacPassword = null,
-                oldPasswordPresent = false,
-                oldPassword = null,
-                passwordPresent = false,
-                password = null,
-                fingerprintPresent = validFingerprint,
-                fingerprintEnabled = if (validFingerprint) fingerprintEnabled else null,
-            )
-        }
+        fun withoutPassword(): PasscodeState = PasscodeState(
+            hmacPasswordPresent = false,
+            hmacPassword = null,
+            oldPasswordPresent = false,
+            oldPassword = null,
+            passwordPresent = false,
+            password = null,
+            fingerprintPresent = false,
+            fingerprintEnabled = null,
+        )
 
         fun withFingerprintEnabled(enabled: Boolean): PasscodeState = copy(
             fingerprintPresent = true,

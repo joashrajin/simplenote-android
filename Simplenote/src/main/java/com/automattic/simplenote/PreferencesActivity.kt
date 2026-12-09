@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.View
 import androidx.appcompat.widget.Toolbar
 import androidx.preference.Preference
+import androidx.preference.SwitchPreferenceCompat
 import com.automattic.simplenote.utils.DisplayUtils.disableScreenshotsIfLocked
 import com.automattic.simplenote.utils.SystemBarUtils
 import dagger.hilt.android.AndroidEntryPoint
@@ -61,9 +62,11 @@ class PreferencesActivity : ThemedAppCompatActivity() {
             preferencesFragment.findPreference(getString(R.string.pref_key_passcode_toggle))
         val changePref: Preference? =
             preferencesFragment.findPreference(getString(R.string.pref_key_change_passcode))
+        val fingerprintPref: SwitchPreferenceCompat? =
+            preferencesFragment.findPreference(getString(R.string.pref_key_fingerprint_unlock))
 
         if (togglePref != null && changePref != null) {
-            passcodePreferenceFragment.setPreferences(togglePref, changePref)
+            passcodePreferenceFragment.setPreferences(togglePref, changePref, fingerprintPref)
         }
     }
 

@@ -1,87 +1,69 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import android.app.Activity;
-import android.content.Context;
-import android.content.SharedPreferences;
-import android.content.res.TypedArray;
-import android.graphics.Point;
-import android.net.Uri;
+import android.app.Activity
+import android.content.Context
+import android.content.res.Configuration.UI_MODE_NIGHT_MASK
+import android.content.res.Configuration.UI_MODE_NIGHT_YES
+import androidx.annotation.AttrRes
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.preference.PreferenceManager
+import com.automattic.simplenote.R
+import kotlin.math.min
 
-import androidx.annotation.AttrRes;
-import androidx.annotation.NonNull;
-import androidx.appcompat.app.AppCompatDelegate;
-import androidx.preference.PreferenceManager;
+object ThemeUtils {
+    const val STYLE_BLACK = 2
+    const val STYLE_CLASSIC = 1
+    const val STYLE_DEFAULT = 0
+    const val STYLE_MONO = 4
+    const val STYLE_PUBLICATION = 5
+    const val STYLE_MATRIX = 3
+    const val STYLE_SEPIA = 6
 
-import com.automattic.simplenote.R;
-
-import java.util.List;
-
-import static android.content.res.Configuration.UI_MODE_NIGHT_MASK;
-import static android.content.res.Configuration.UI_MODE_NIGHT_YES;
-
-public class ThemeUtils {
-    public static final int STYLE_BLACK = 2;
-    public static final int STYLE_CLASSIC = 1;
-    public static final int STYLE_DEFAULT = 0;
-    public static final int STYLE_MONO = 4;
-    public static final int STYLE_PUBLICATION = 5;
-    public static final int STYLE_MATRIX = 3;
-    public static final int STYLE_SEPIA = 6;
-
-    public static final int[] STYLE_ARRAY = {
+    @JvmField
+    val STYLE_ARRAY = intArrayOf(
         STYLE_DEFAULT,
         STYLE_CLASSIC,
         STYLE_BLACK,
         STYLE_MATRIX,
         STYLE_MONO,
         STYLE_PUBLICATION,
-        STYLE_SEPIA
-    };
+        STYLE_SEPIA,
+    )
 
-    private static final String PREFERENCES_URI_AUTHORITY = "preferences";
-    private static final String URI_SEGMENT_THEME = "theme";
-    private static final int THEME_AUTO = 2;
-    private static final int THEME_DARK = 1;
-    private static final int THEME_LIGHT = 0;
-    private static final int THEME_SYSTEM = 3;
+    private const val PREFERENCES_URI_AUTHORITY = "preferences"
+    private const val URI_SEGMENT_THEME = "theme"
+    private const val THEME_AUTO = 2
+    private const val THEME_DARK = 1
+    private const val THEME_LIGHT = 0
+    private const val THEME_SYSTEM = 3
 
-    public static void setTheme(Activity activity) {
-            // if we have a data uri that sets the theme let's do it here
-        Uri data = activity.getIntent().getData();
-        if (data != null) {
-            if (data.getAuthority().equals(PREFERENCES_URI_AUTHORITY)) {
-                List<String> segments = data.getPathSegments();
-
-                // check if we have reached /preferences/theme
-                if (segments.size() > 0 && segments.get(0).equals(URI_SEGMENT_THEME)) {
-
-                    // activate the theme preference
-                    SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(activity);
-                    SharedPreferences.Editor editor = preferences.edit();
-                    editor.putBoolean(PrefUtils.PREF_THEME_MODIFIED, true);
-
-                    editor.apply();
-                }
+    @JvmStatic
+    fun setTheme(activity: Activity) {
+        // if we have a data uri that sets the theme let's do it here
+        val data = activity.intent.data
+        if (data != null && data.authority == PREFERENCES_URI_AUTHORITY) {
+            val segments = data.pathSegments
+            // check if we have reached /preferences/theme
+            if (segments.isNotEmpty() && segments[0] == URI_SEGMENT_THEME) {
+                // activate the theme preference
+                val preferences = PreferenceManager.getDefaultSharedPreferences(activity)
+                preferences.edit()
+                    .putBoolean(PrefUtils.PREF_THEME_MODIFIED, true)
+                    .apply()
             }
         }
 
-        switch (PrefUtils.getIntPref(activity, PrefUtils.PREF_THEME, THEME_SYSTEM)) {
-            case THEME_DARK:
-                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
-                break;
-            case THEME_LIGHT:
-                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO);
-                break;
-            case THEME_AUTO:
-            case THEME_SYSTEM:
-                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM);
-                break;
+        when (PrefUtils.getIntPref(activity, PrefUtils.PREF_THEME, THEME_SYSTEM)) {
+            THEME_DARK -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+            THEME_LIGHT -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+            THEME_AUTO, THEME_SYSTEM ->
+                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
         }
     }
 
-    public static boolean isLightTheme(Context context) {
-        return (context.getResources().getConfiguration().uiMode & UI_MODE_NIGHT_MASK) != UI_MODE_NIGHT_YES;
-    }
+    @JvmStatic
+    fun isLightTheme(context: Context): Boolean =
+        (context.resources.configuration.uiMode and UI_MODE_NIGHT_MASK) != UI_MODE_NIGHT_YES
 
     /*
      * returns the optimal pixel width to use for the menu drawer based on:
@@ -90,91 +72,87 @@ public class ThemeUtils {
      * http://android-developers.blogspot.co.uk/2014/10/material-design-on-android-checklist.html
      * https://medium.com/sebs-top-tips/material-navigation-drawer-sizing-558aea1ad266
      */
-    public static int getOptimalDrawerWidth(Context context) {
-        Point displaySize = DisplayUtils.getDisplayPixelSize(context);
-        int appBarHeight = DisplayUtils.getActionBarHeight(context);
-        int drawerWidth = Math.min(displaySize.x, displaySize.y) - appBarHeight;
-        int maxDp = (DisplayUtils.isXLarge(context) ? 400 : 320);
-        int maxPx = DisplayUtils.dpToPx(context, maxDp);
-        return Math.min(drawerWidth, maxPx);
+    @JvmStatic
+    fun getOptimalDrawerWidth(context: Context): Int {
+        val displaySize = DisplayUtils.getDisplayPixelSize(context)
+        val appBarHeight = DisplayUtils.getActionBarHeight(context)
+        val drawerWidth = min(displaySize.x, displaySize.y) - appBarHeight
+        val maxDp = if (DisplayUtils.isXLarge(context)) 400 else 320
+        val maxPx = DisplayUtils.dpToPx(context, maxDp)
+        return min(drawerWidth, maxPx)
     }
 
-    public static int getThemeTextColorId(Context context) {
+    @JvmStatic
+    fun getThemeTextColorId(context: Context?): Int {
         if (context == null) {
-            return 0;
+            return 0
         }
 
-        return getResourceIdFromAttribute(context, R.attr.colorOnSurface);
+        return getResourceIdFromAttribute(context, R.attr.colorOnSurface)
     }
 
-    public static int getColorFromAttribute(@NonNull Context context, @AttrRes int attribute) {
-        return context.getColor(getColorResourceFromAttribute(context, attribute));
-    }
+    @JvmStatic
+    fun getColorFromAttribute(context: Context, @AttrRes attribute: Int): Int =
+        context.getColor(getColorResourceFromAttribute(context, attribute))
 
-    public static int getColorResourceFromAttribute(@NonNull Context context, @AttrRes int attribute) {
-        return getResourceIdFromAttribute(context, attribute);
-    }
+    @JvmStatic
+    fun getColorResourceFromAttribute(context: Context, @AttrRes attribute: Int): Int =
+        getResourceIdFromAttribute(context, attribute)
 
-    private static int getResourceIdFromAttribute(Context context, @AttrRes int attribute) {
-        TypedArray attributes = context.obtainStyledAttributes(new int[]{attribute});
-        Throwable failure = null;
+    private fun getResourceIdFromAttribute(context: Context, @AttrRes attribute: Int): Int {
+        val attributes = context.obtainStyledAttributes(intArrayOf(attribute))
+        var failure: Throwable? = null
         try {
-            return attributes.getResourceId(0, android.R.color.black);
-        } catch (RuntimeException | Error exception) {
-            failure = exception;
-            throw exception;
+            return attributes.getResourceId(0, android.R.color.black)
+        } catch (exception: RuntimeException) {
+            failure = exception
+            throw exception
+        } catch (error: Error) {
+            failure = error
+            throw error
         } finally {
             try {
-                attributes.recycle();
-            } catch (RuntimeException | Error recycleFailure) {
+                attributes.recycle()
+            } catch (recycleFailure: RuntimeException) {
                 if (failure != null) {
-                    failure.addSuppressed(recycleFailure);
+                    failure.addSuppressed(recycleFailure)
                 } else {
-                    throw recycleFailure;
+                    throw recycleFailure
+                }
+            } catch (recycleFailure: Error) {
+                if (failure != null) {
+                    failure.addSuppressed(recycleFailure)
+                } else {
+                    throw recycleFailure
                 }
             }
         }
     }
 
-    public static String getCssFromStyle(Context context) {
-        boolean isLight = isLightTheme(context);
+    @JvmStatic
+    fun getCssFromStyle(context: Context): String {
+        val isLight = isLightTheme(context)
 
-        switch (PrefUtils.getStyleIndexSelected(context)) {
-            case STYLE_BLACK:
-                return isLight ? "light_black.css" : "dark_black.css";
-            case STYLE_CLASSIC:
-                return isLight ? "light_classic.css" : "dark_classic.css";
-            case STYLE_MATRIX:
-                return isLight ? "light_matrix.css" : "dark_matrix.css";
-            case STYLE_MONO:
-                return isLight ? "light_mono.css" : "dark_mono.css";
-            case STYLE_PUBLICATION:
-                return isLight ? "light_publication.css" : "dark_publication.css";
-            case STYLE_SEPIA:
-                return isLight ? "light_sepia.css" : "dark_sepia.css";
-            case STYLE_DEFAULT:
-            default:
-                return isLight ? "light_default.css" : "dark_default.css";
+        return when (PrefUtils.getStyleIndexSelected(context)) {
+            STYLE_BLACK -> if (isLight) "light_black.css" else "dark_black.css"
+            STYLE_CLASSIC -> if (isLight) "light_classic.css" else "dark_classic.css"
+            STYLE_MATRIX -> if (isLight) "light_matrix.css" else "dark_matrix.css"
+            STYLE_MONO -> if (isLight) "light_mono.css" else "dark_mono.css"
+            STYLE_PUBLICATION -> if (isLight) "light_publication.css" else "dark_publication.css"
+            STYLE_SEPIA -> if (isLight) "light_sepia.css" else "dark_sepia.css"
+            else -> if (isLight) "light_default.css" else "dark_default.css"
         }
     }
 
-    public static int getStyle(Context context) {
-        switch (PrefUtils.getStyleIndexSelected(context)) {
-            case STYLE_BLACK:
-                return R.style.Style_Black;
-            case STYLE_CLASSIC:
-                return R.style.Style_Classic;
-            case STYLE_MATRIX:
-                return R.style.Style_Matrix;
-            case STYLE_MONO:
-                return R.style.Style_Mono;
-            case STYLE_PUBLICATION:
-                return R.style.Style_Publication;
-            case STYLE_SEPIA:
-                return R.style.Style_Sepia;
-            case STYLE_DEFAULT:
-            default:
-                return R.style.Style_Default;
+    @JvmStatic
+    fun getStyle(context: Context): Int =
+        when (PrefUtils.getStyleIndexSelected(context)) {
+            STYLE_BLACK -> R.style.Style_Black
+            STYLE_CLASSIC -> R.style.Style_Classic
+            STYLE_MATRIX -> R.style.Style_Matrix
+            STYLE_MONO -> R.style.Style_Mono
+            STYLE_PUBLICATION -> R.style.Style_Publication
+            STYLE_SEPIA -> R.style.Style_Sepia
+            else -> R.style.Style_Default
         }
-    }
 }

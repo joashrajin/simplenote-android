@@ -1,127 +1,117 @@
-package com.automattic.simplenote;
+package com.automattic.simplenote
 
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertSame;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import android.app.Dialog
+import android.view.View
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.RevisionsResult
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Before
+import org.junit.Test
+import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.eq
+import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.spy
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when`
+import org.robolectric.util.ReflectionHelpers
+import java.util.concurrent.atomic.AtomicReference
 
-import android.app.Dialog;
-import android.view.View;
-
-import androidx.fragment.app.Fragment;
-import androidx.fragment.app.FragmentManager;
-
-import com.automattic.simplenote.models.Note;
-import com.automattic.simplenote.repositories.RevisionsResult;
-
-import org.junit.Before;
-import org.junit.Test;
-import org.robolectric.util.ReflectionHelpers;
-
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.concurrent.atomic.AtomicReference;
-
-public class HistoryBottomSheetDialogTest {
-    private Fragment mHostFragment;
-    private HistoryBottomSheetDialog mSheet;
+class HistoryBottomSheetDialogTest {
+    private lateinit var hostFragment: Fragment
+    private lateinit var sheet: HistoryBottomSheetDialog
 
     @Before
-    public void setUp() {
-        mHostFragment = mock(Fragment.class);
-        when(mHostFragment.isAdded()).thenReturn(true);
-        mSheet = new HistoryBottomSheetDialog(
-                mHostFragment,
-                mock(HistoryBottomSheetDialog.HistorySheetListener.class)
-        );
+    fun setUp() {
+        hostFragment = mock(Fragment::class.java)
+        `when`(hostFragment.isAdded).thenReturn(true)
+        sheet = HistoryBottomSheetDialog(
+            hostFragment,
+            mock(HistoryBottomSheetDialog.HistorySheetListener::class.java),
+        )
     }
 
     @Test
-    public void showInstallsNewNoteAndClearsOldRevisionsBeforeShowing() {
-        HistoryBottomSheetDialog sheet = spy(mSheet);
-        Note oldNote = mock(Note.class);
-        Note newNote = mock(Note.class);
-        ArrayList<Note> oldRevisions = new ArrayList<>();
-        oldRevisions.add(mock(Note.class));
-        ReflectionHelpers.setField(sheet, "note", oldNote);
-        ReflectionHelpers.setField(sheet, "noteRevisionsList", oldRevisions);
-        ReflectionHelpers.setField(sheet, "loadingView", mock(View.class));
-        ReflectionHelpers.setField(sheet, "sliderView", mock(View.class));
+    fun showInstallsNewNoteAndClearsOldRevisionsBeforeShowing() {
+        val spiedSheet = spy(sheet)
+        val oldNote = mock(Note::class.java)
+        val newNote = mock(Note::class.java)
+        val oldRevisions = arrayListOf(mock(Note::class.java))
+        ReflectionHelpers.setField(spiedSheet, "note", oldNote)
+        ReflectionHelpers.setField(spiedSheet, "noteRevisionsList", oldRevisions)
+        ReflectionHelpers.setField(spiedSheet, "loadingView", mock(View::class.java))
+        ReflectionHelpers.setField(spiedSheet, "sliderView", mock(View::class.java))
 
-        AtomicReference<Note> noteAtShow = new AtomicReference<>();
-        AtomicReference<ArrayList<Note>> revisionsAtShow = new AtomicReference<>();
-        doAnswer(invocation -> {
-            noteAtShow.set(ReflectionHelpers.getField(sheet, "note"));
-            revisionsAtShow.set(ReflectionHelpers.getField(sheet, "noteRevisionsList"));
-            ReflectionHelpers.setField(sheet, "noteRevisionsList", null);
-            return null;
-        }).when(sheet).showNow(any(FragmentManager.class), eq(HistoryBottomSheetDialog.TAG));
+        val noteAtShow = AtomicReference<Note?>()
+        val revisionsAtShow = AtomicReference<ArrayList<Note>?>()
+        doAnswer {
+            noteAtShow.set(ReflectionHelpers.getField(spiedSheet, "note"))
+            revisionsAtShow.set(ReflectionHelpers.getField(spiedSheet, "noteRevisionsList"))
+            ReflectionHelpers.setField(spiedSheet, "noteRevisionsList", null)
+            null
+        }.`when`(spiedSheet).showNow(any(FragmentManager::class.java), eq(HistoryBottomSheetDialog.TAG))
 
-        sheet.show(mock(FragmentManager.class), newNote);
+        spiedSheet.show(mock(FragmentManager::class.java), newNote)
 
-        assertSame(newNote, noteAtShow.get());
-        assertNull(revisionsAtShow.get());
+        assertSame(newNote, noteAtShow.get())
+        assertNull(revisionsAtShow.get())
     }
 
     @Test
-    public void lateOlderRequestCannotReplaceCurrentRevisions() {
-        Note currentNote = mock(Note.class);
-        Note olderRevision = mock(Note.class);
-        Note currentRevision = mock(Note.class);
-        ReflectionHelpers.setField(mSheet, "note", currentNote);
-        long olderGeneration = mSheet.beginRevisionsRequest();
-        long currentGeneration = mSheet.beginRevisionsRequest();
+    fun lateOlderRequestCannotReplaceCurrentRevisions() {
+        val currentNote = mock(Note::class.java)
+        val olderRevision = mock(Note::class.java)
+        val currentRevision = mock(Note::class.java)
+        ReflectionHelpers.setField(sheet, "note", currentNote)
+        val olderGeneration = sheet.beginRevisionsRequest()
+        val currentGeneration = sheet.beginRevisionsRequest()
 
-        mSheet.onRevisionsResult(currentGeneration, revisionsResult(currentRevision));
-        mSheet.onRevisionsResult(olderGeneration, revisionsResult(olderRevision));
+        sheet.onRevisionsResult(currentGeneration, revisionsResult(currentRevision))
+        sheet.onRevisionsResult(olderGeneration, revisionsResult(olderRevision))
 
-        ArrayList<Note> revisions = ReflectionHelpers.getField(mSheet, "noteRevisionsList");
-        assertSame(currentRevision, revisions.get(0));
+        val revisions = ReflectionHelpers.getField<ArrayList<Note>>(sheet, "noteRevisionsList")
+        assertSame(currentRevision, revisions[0])
     }
 
     @Test
-    public void completionQueuedBeforeNewRequestCannotApplyAfterIt() {
-        Note currentNote = mock(Note.class);
-        Note olderRevision = mock(Note.class);
-        ArrayList<Runnable> deliveries = new ArrayList<>();
-        ReflectionHelpers.setField(mSheet, "note", currentNote);
-        long olderGeneration = mSheet.beginRevisionsRequest();
-        RevisionsResult olderResult = revisionsResult(olderRevision);
+    fun completionQueuedBeforeNewRequestCannotApplyAfterIt() {
+        val currentNote = mock(Note::class.java)
+        val olderRevision = mock(Note::class.java)
+        val deliveries = ArrayList<Runnable>()
+        ReflectionHelpers.setField(sheet, "note", currentNote)
+        val olderGeneration = sheet.beginRevisionsRequest()
+        val olderResult = revisionsResult(olderRevision)
 
-        deliveries.add(() -> mSheet.onRevisionsResult(olderGeneration, olderResult));
-        mSheet.beginRevisionsRequest();
-        deliveries.get(0).run();
+        deliveries.add(Runnable { sheet.onRevisionsResult(olderGeneration, olderResult) })
+        sheet.beginRevisionsRequest()
+        deliveries[0].run()
 
-        assertNull(ReflectionHelpers.getField(mSheet, "noteRevisionsList"));
+        assertNull(ReflectionHelpers.getField<ArrayList<Note>?>(sheet, "noteRevisionsList"))
     }
 
     @Test
-    public void errorWithoutDialogDoesNotTouchDestroyedViews() {
-        mSheet.onRevisionsResult(mSheet.beginRevisionsRequest(), RevisionsResult.Failure.INSTANCE);
+    fun errorWithoutDialogDoesNotTouchDestroyedViews() {
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Failure)
     }
 
     @Test
-    public void currentVisibleErrorReplacesLoadingState() {
-        Dialog dialog = mock(Dialog.class);
-        View progress = mock(View.class);
-        View error = mock(View.class);
-        when(dialog.isShowing()).thenReturn(true);
-        ReflectionHelpers.setField(mSheet, "mDialog", dialog);
-        ReflectionHelpers.setField(mSheet, "progressBar", progress);
-        ReflectionHelpers.setField(mSheet, "errorText", error);
+    fun currentVisibleErrorReplacesLoadingState() {
+        val dialog = mock(Dialog::class.java)
+        val progress = mock(View::class.java)
+        val error = mock(View::class.java)
+        `when`(dialog.isShowing).thenReturn(true)
+        ReflectionHelpers.setField(sheet, "mDialog", dialog)
+        ReflectionHelpers.setField(sheet, "progressBar", progress)
+        ReflectionHelpers.setField(sheet, "errorText", error)
 
-        mSheet.onRevisionsResult(mSheet.beginRevisionsRequest(), RevisionsResult.Failure.INSTANCE);
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Failure)
 
-        verify(progress).setVisibility(View.GONE);
-        verify(error).setVisibility(View.VISIBLE);
+        verify(progress).visibility = View.GONE
+        verify(error).visibility = View.VISIBLE
     }
 
-    private RevisionsResult revisionsResult(Note revision) {
-        return new RevisionsResult.Success(Collections.singletonList(revision));
-    }
+    private fun revisionsResult(revision: Note): RevisionsResult = RevisionsResult.Success(listOf(revision))
 }

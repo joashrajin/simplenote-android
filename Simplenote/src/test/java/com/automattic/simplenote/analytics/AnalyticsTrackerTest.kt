@@ -1,349 +1,330 @@
-package com.automattic.simplenote.analytics;
+package com.automattic.simplenote.analytics
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
-import static org.mockito.Mockito.mockStatic;
+import com.automattic.simplenote.Simplenote
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.mockito.MockedStatic
+import org.mockito.Mockito.mockStatic
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
-import com.automattic.simplenote.Simplenote;
-import com.automattic.simplenote.analytics.AnalyticsTracker.Stat;
-
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-import org.mockito.MockedStatic;
-
-import java.lang.reflect.Field;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-
-public class AnalyticsTrackerTest {
-    private AtomicBoolean mAnalyticsEnabled;
-    private MockedStatic<Simplenote> mSimplenoteMock;
+class AnalyticsTrackerTest {
+    private lateinit var analyticsEnabled: AtomicBoolean
+    private var simplenoteMock: MockedStatic<Simplenote>? = null
 
     @Before
-    public void setUp() throws Exception {
-        resetTrackerState();
-        mAnalyticsEnabled = new AtomicBoolean(true);
-        mSimplenoteMock = mockStatic(Simplenote.class);
-        mSimplenoteMock.when(Simplenote::analyticsIsEnabled).thenAnswer(invocation -> mAnalyticsEnabled.get());
+    fun setUp() {
+        resetTrackerState()
+        analyticsEnabled = AtomicBoolean(true)
+        simplenoteMock = mockStatic(Simplenote::class.java).also { mock ->
+            mock.`when`<Boolean> { Simplenote.analyticsIsEnabled() }.thenAnswer { analyticsEnabled.get() }
+        }
     }
 
     @After
-    public void tearDown() throws Exception {
+    fun tearDown() {
         try {
-            if (mSimplenoteMock != null) {
-                mSimplenoteMock.close();
-            }
+            simplenoteMock?.close()
         } finally {
-            resetTrackerState();
+            resetTrackerState()
         }
     }
 
     @Test
-    public void appliesDeferredMetadataBeforeEveryTrackOverload() throws Exception {
+    fun appliesDeferredMetadataBeforeEveryTrackOverload() {
         assertDeferredMetadata(
-                () -> AnalyticsTracker.track(Stat.APPLICATION_OPENED),
-                "track3:APPLICATION_OPENED:null:null"
-        );
+            { AnalyticsTracker.track(Stat.APPLICATION_OPENED) },
+            "track3:APPLICATION_OPENED:null:null",
+        )
         assertDeferredMetadata(
-                () -> AnalyticsTracker.track(Stat.APPLICATION_CLOSED, Collections.singletonMap("key", "value")),
-                "track4:APPLICATION_CLOSED:null:null:{key=value}"
-        );
+            { AnalyticsTracker.track(Stat.APPLICATION_CLOSED, mapOf("key" to "value")) },
+            "track4:APPLICATION_CLOSED:null:null:{key=value}",
+        )
         assertDeferredMetadata(
-                () -> AnalyticsTracker.track(Stat.USER_SIGNED_IN, "user", "label"),
-                "track4:USER_SIGNED_IN:user:label:null"
-        );
+            { AnalyticsTracker.track(Stat.USER_SIGNED_IN, "user", "label") },
+            "track4:USER_SIGNED_IN:user:label:null",
+        )
         assertDeferredMetadata(
-                () -> AnalyticsTracker.track(
-                        Stat.USER_SIGNED_OUT,
-                        "user",
-                        "label",
-                        Collections.singletonMap("key", "value")
-                ),
-                "track4:USER_SIGNED_OUT:user:label:{key=value}"
-        );
+            {
+                AnalyticsTracker.track(
+                    Stat.USER_SIGNED_OUT,
+                    "user",
+                    "label",
+                    mapOf("key" to "value"),
+                )
+            },
+            "track4:USER_SIGNED_OUT:user:label:{key=value}",
+        )
     }
 
     @Test
-    public void disabledOperationsStaySilentAndLatestMetadataWins() {
-        RecordingTracker tracker = new RecordingTracker();
-        AnalyticsTracker.registerTracker(tracker);
-        mAnalyticsEnabled.set(false);
+    fun disabledOperationsStaySilentAndLatestMetadataWins() {
+        val tracker = RecordingTracker()
+        AnalyticsTracker.registerTracker(tracker)
+        analyticsEnabled.set(false)
 
-        AnalyticsTracker.refreshMetadata("first@example.com");
-        AnalyticsTracker.refreshMetadata("second@example.com");
-        AnalyticsTracker.refreshMetadata(null);
-        AnalyticsTracker.track(Stat.APPLICATION_OPENED);
-        AnalyticsTracker.track(Stat.APPLICATION_CLOSED, Collections.emptyMap());
-        AnalyticsTracker.track(Stat.USER_SIGNED_IN, "user", "label");
-        AnalyticsTracker.track(Stat.USER_SIGNED_OUT, "user", "label", Collections.emptyMap());
-        AnalyticsTracker.flush();
+        AnalyticsTracker.refreshMetadata("first@example.com")
+        AnalyticsTracker.refreshMetadata("second@example.com")
+        AnalyticsTracker.refreshMetadata(null)
+        AnalyticsTracker.track(Stat.APPLICATION_OPENED)
+        AnalyticsTracker.track(Stat.APPLICATION_CLOSED, emptyMap<String, Any>())
+        AnalyticsTracker.track(Stat.USER_SIGNED_IN, "user", "label")
+        AnalyticsTracker.track(Stat.USER_SIGNED_OUT, "user", "label", emptyMap<String, Any>())
+        AnalyticsTracker.flush()
 
-        assertTrue(tracker.getCalls().isEmpty());
+        assertTrue(tracker.calls.isEmpty())
 
-        mAnalyticsEnabled.set(true);
-        AnalyticsTracker.flush();
-        AnalyticsTracker.track(Stat.EDITOR_NOTE_CREATED);
+        analyticsEnabled.set(true)
+        AnalyticsTracker.flush()
+        AnalyticsTracker.track(Stat.EDITOR_NOTE_CREATED)
 
         assertEquals(
-                Arrays.asList(
-                        "flush",
-                        "metadata:null",
-                        "track3:EDITOR_NOTE_CREATED:null:null"
-                ),
-                tracker.getCalls()
-        );
+            listOf(
+                "flush",
+                "metadata:null",
+                "track3:EDITOR_NOTE_CREATED:null:null",
+            ),
+            tracker.calls,
+        )
     }
 
     @Test
-    public void enabledRefreshReplacesPendingMetadataWithoutRepeatingIt() {
-        RecordingTracker tracker = new RecordingTracker();
-        AnalyticsTracker.registerTracker(tracker);
-        mAnalyticsEnabled.set(false);
-        AnalyticsTracker.refreshMetadata("stale@example.com");
+    fun enabledRefreshReplacesPendingMetadataWithoutRepeatingIt() {
+        val tracker = RecordingTracker()
+        AnalyticsTracker.registerTracker(tracker)
+        analyticsEnabled.set(false)
+        AnalyticsTracker.refreshMetadata("stale@example.com")
 
-        mAnalyticsEnabled.set(true);
-        AnalyticsTracker.refreshMetadata("current@example.com");
-        AnalyticsTracker.track(Stat.APPLICATION_OPENED);
+        analyticsEnabled.set(true)
+        AnalyticsTracker.refreshMetadata("current@example.com")
+        AnalyticsTracker.track(Stat.APPLICATION_OPENED)
 
         assertEquals(
-                Arrays.asList(
-                        "metadata:current@example.com",
-                        "track3:APPLICATION_OPENED:null:null"
-                ),
-                tracker.getCalls()
-        );
+            listOf(
+                "metadata:current@example.com",
+                "track3:APPLICATION_OPENED:null:null",
+            ),
+            tracker.calls,
+        )
     }
 
     @Test
-    public void retainsMetadataUntilATrackerIsRegistered() {
-        AnalyticsTracker.refreshMetadata("current@example.com");
-        RecordingTracker tracker = new RecordingTracker();
+    fun retainsMetadataUntilATrackerIsRegistered() {
+        AnalyticsTracker.refreshMetadata("current@example.com")
+        val tracker = RecordingTracker()
 
-        AnalyticsTracker.registerTracker(tracker);
-        assertTrue(tracker.getCalls().isEmpty());
-        AnalyticsTracker.track(Stat.APPLICATION_OPENED);
+        AnalyticsTracker.registerTracker(tracker)
+        assertTrue(tracker.calls.isEmpty())
+        AnalyticsTracker.track(Stat.APPLICATION_OPENED)
 
         assertEquals(
-                Arrays.asList("metadata:current@example.com", "track3:APPLICATION_OPENED:null:null"),
-                tracker.getCalls()
-        );
+            listOf("metadata:current@example.com", "track3:APPLICATION_OPENED:null:null"),
+            tracker.calls,
+        )
     }
 
     @Test
-    public void retriesMetadataAfterTrackerFailure() {
-        FailingTracker tracker = new FailingTracker();
-        AnalyticsTracker.registerTracker(tracker);
-        mAnalyticsEnabled.set(false);
-        AnalyticsTracker.refreshMetadata("current@example.com");
-        mAnalyticsEnabled.set(true);
+    fun retriesMetadataAfterTrackerFailure() {
+        val tracker = FailingTracker()
+        AnalyticsTracker.registerTracker(tracker)
+        analyticsEnabled.set(false)
+        AnalyticsTracker.refreshMetadata("current@example.com")
+        analyticsEnabled.set(true)
 
         try {
-            AnalyticsTracker.track(Stat.APPLICATION_OPENED);
-            fail("Expected the first metadata refresh to fail");
-        } catch (IllegalStateException ignored) {
+            AnalyticsTracker.track(Stat.APPLICATION_OPENED)
+            fail("Expected the first metadata refresh to fail")
+        } catch (_: IllegalStateException) {
         }
 
-        AnalyticsTracker.track(Stat.APPLICATION_CLOSED);
+        AnalyticsTracker.track(Stat.APPLICATION_CLOSED)
 
         assertEquals(
-                Arrays.asList(
-                        "metadata:failed:current@example.com",
-                        "metadata:current@example.com",
-                        "track3:APPLICATION_CLOSED:null:null"
-                ),
-                tracker.getCalls()
-        );
+            listOf(
+                "metadata:failed:current@example.com",
+                "metadata:current@example.com",
+                "track3:APPLICATION_CLOSED:null:null",
+            ),
+            tracker.calls,
+        )
     }
 
     @Test
-    public void serializesDeferredMetadataBeforeConcurrentEvents() throws Exception {
-        BlockingTracker tracker = new BlockingTracker();
-        AnalyticsTracker.registerTracker(tracker);
-        mAnalyticsEnabled.set(false);
-        AnalyticsTracker.refreshMetadata("current@example.com");
-        mAnalyticsEnabled.set(true);
+    fun serializesDeferredMetadataBeforeConcurrentEvents() {
+        val tracker = BlockingTracker()
+        AnalyticsTracker.registerTracker(tracker)
+        analyticsEnabled.set(false)
+        AnalyticsTracker.refreshMetadata("current@example.com")
+        analyticsEnabled.set(true)
 
-        ExecutorService executor = Executors.newFixedThreadPool(2);
-        CountDownLatch secondStarted = new CountDownLatch(1);
-        CountDownLatch secondCompleted = new CountDownLatch(1);
-        Future<?> first = submitEnabledTrack(executor, Stat.APPLICATION_OPENED);
+        val executor = Executors.newFixedThreadPool(2)
+        val secondStarted = CountDownLatch(1)
+        val secondCompleted = CountDownLatch(1)
+        val first = submitEnabledTrack(executor, Stat.APPLICATION_OPENED)
 
         try {
-            assertTrue(tracker.mMetadataStarted.await(2, TimeUnit.SECONDS));
-            Future<?> second = executor.submit(() -> {
-                try (MockedStatic<Simplenote> mock = mockStatic(Simplenote.class)) {
-                    mock.when(Simplenote::analyticsIsEnabled).thenReturn(true);
-                    secondStarted.countDown();
-                    AnalyticsTracker.track(Stat.APPLICATION_CLOSED);
+            assertTrue(tracker.metadataStarted.await(2, TimeUnit.SECONDS))
+            val second = executor.submit {
+                try {
+                    mockStatic(Simplenote::class.java).use { mock ->
+                        mock.`when`<Boolean> { Simplenote.analyticsIsEnabled() }.thenReturn(true)
+                        secondStarted.countDown()
+                        AnalyticsTracker.track(Stat.APPLICATION_CLOSED)
+                    }
                 } finally {
-                    secondCompleted.countDown();
+                    secondCompleted.countDown()
                 }
-            });
+            }
 
-            assertTrue(secondStarted.await(2, TimeUnit.SECONDS));
-            assertFalse(secondCompleted.await(200, TimeUnit.MILLISECONDS));
-            tracker.mContinueMetadata.countDown();
-            assertTrue(tracker.mFirstEventStarted.await(2, TimeUnit.SECONDS));
-            assertFalse(secondCompleted.await(200, TimeUnit.MILLISECONDS));
-            tracker.mContinueFirstEvent.countDown();
-            first.get(2, TimeUnit.SECONDS);
-            second.get(2, TimeUnit.SECONDS);
+            assertTrue(secondStarted.await(2, TimeUnit.SECONDS))
+            assertFalse(secondCompleted.await(200, TimeUnit.MILLISECONDS))
+            tracker.continueMetadata.countDown()
+            assertTrue(tracker.firstEventStarted.await(2, TimeUnit.SECONDS))
+            assertFalse(secondCompleted.await(200, TimeUnit.MILLISECONDS))
+            tracker.continueFirstEvent.countDown()
+            first.get(2, TimeUnit.SECONDS)
+            second.get(2, TimeUnit.SECONDS)
 
             assertEquals(
-                    Arrays.asList(
-                            "metadata:start:current@example.com",
-                            "metadata:end:current@example.com",
-                            "track3:start:" + Stat.APPLICATION_OPENED,
-                            "track3:end:" + Stat.APPLICATION_OPENED,
-                            "track3:APPLICATION_CLOSED:null:null"
-                    ),
-                    tracker.getCalls()
-            );
+                listOf(
+                    "metadata:start:current@example.com",
+                    "metadata:end:current@example.com",
+                    "track3:start:${Stat.APPLICATION_OPENED}",
+                    "track3:end:${Stat.APPLICATION_OPENED}",
+                    "track3:APPLICATION_CLOSED:null:null",
+                ),
+                tracker.calls,
+            )
         } finally {
-            tracker.mContinueMetadata.countDown();
-            tracker.mContinueFirstEvent.countDown();
-            executor.shutdownNow();
-            assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS));
+            tracker.continueMetadata.countDown()
+            tracker.continueFirstEvent.countDown()
+            executor.shutdownNow()
+            assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS))
         }
     }
 
-    private void assertDeferredMetadata(TrackCall trackCall, String expectedEvent) throws Exception {
-        resetTrackerState();
-        RecordingTracker tracker = new RecordingTracker();
-        AnalyticsTracker.registerTracker(tracker);
-        mAnalyticsEnabled.set(false);
-        AnalyticsTracker.refreshMetadata("current@example.com");
+    private fun assertDeferredMetadata(trackCall: () -> Unit, expectedEvent: String) {
+        resetTrackerState()
+        val tracker = RecordingTracker()
+        AnalyticsTracker.registerTracker(tracker)
+        analyticsEnabled.set(false)
+        AnalyticsTracker.refreshMetadata("current@example.com")
 
-        assertTrue(tracker.getCalls().isEmpty());
+        assertTrue(tracker.calls.isEmpty())
 
-        mAnalyticsEnabled.set(true);
-        trackCall.run();
+        analyticsEnabled.set(true)
+        trackCall()
 
         assertEquals(
-                Arrays.asList("metadata:current@example.com", expectedEvent),
-                tracker.getCalls()
-        );
+            listOf("metadata:current@example.com", expectedEvent),
+            tracker.calls,
+        )
     }
 
-    private static Future<?> submitEnabledTrack(ExecutorService executor, Stat stat) {
-        return executor.submit(() -> {
-            try (MockedStatic<Simplenote> mock = mockStatic(Simplenote.class)) {
-                mock.when(Simplenote::analyticsIsEnabled).thenReturn(true);
-                AnalyticsTracker.track(stat);
-            }
-        });
-    }
+    private open class RecordingTracker : AnalyticsTracker.Tracker {
+        val calls: MutableList<String> = Collections.synchronizedList(ArrayList())
 
-    private static void resetTrackerState() throws Exception {
-        Field trackersField = AnalyticsTracker.class.getDeclaredField("TRACKERS");
-        trackersField.setAccessible(true);
-        ((List<?>) trackersField.get(null)).clear();
-        setOptionalField("pendingUsername", null);
-        setOptionalField("hasPendingMetadata", false);
-    }
+        override fun track(stat: Stat, category: String?, label: String?) {
+            calls.add("track3:$stat:$category:$label")
+        }
 
-    private static void setOptionalField(String name, Object value) throws Exception {
-        try {
-            Field field = AnalyticsTracker.class.getDeclaredField(name);
-            field.setAccessible(true);
-            field.set(null, value);
-        } catch (NoSuchFieldException ignored) {
+        override fun track(stat: Stat, category: String?, label: String?, properties: Map<String, *>?) {
+            calls.add("track4:$stat:$category:$label:$properties")
+        }
+
+        override fun refreshMetadata(username: String?) {
+            calls.add("metadata:$username")
+        }
+
+        override fun flush() {
+            calls.add("flush")
         }
     }
 
-    private interface TrackCall {
-        void run();
-    }
+    private class BlockingTracker : RecordingTracker() {
+        val metadataStarted = CountDownLatch(1)
+        val continueMetadata = CountDownLatch(1)
+        val firstEventStarted = CountDownLatch(1)
+        val continueFirstEvent = CountDownLatch(1)
 
-    private static class RecordingTracker implements AnalyticsTracker.Tracker {
-        private final List<String> mCalls = Collections.synchronizedList(new ArrayList<>());
-
-        @Override
-        public void track(Stat stat, String category, String label) {
-            mCalls.add("track3:" + stat + ":" + category + ":" + label);
-        }
-
-        @Override
-        public void track(Stat stat, String category, String label, Map<String, ?> properties) {
-            mCalls.add("track4:" + stat + ":" + category + ":" + label + ":" + properties);
-        }
-
-        @Override
-        public void refreshMetadata(String username) {
-            mCalls.add("metadata:" + username);
-        }
-
-        @Override
-        public void flush() {
-            mCalls.add("flush");
-        }
-
-        List<String> getCalls() {
-            return mCalls;
-        }
-    }
-
-    private static class BlockingTracker extends RecordingTracker {
-        private final CountDownLatch mMetadataStarted = new CountDownLatch(1);
-        private final CountDownLatch mContinueMetadata = new CountDownLatch(1);
-        private final CountDownLatch mFirstEventStarted = new CountDownLatch(1);
-        private final CountDownLatch mContinueFirstEvent = new CountDownLatch(1);
-
-        @Override
-        public void track(Stat stat, String category, String label) {
+        override fun track(stat: Stat, category: String?, label: String?) {
             if (stat != Stat.APPLICATION_OPENED) {
-                super.track(stat, category, label);
-                return;
+                super.track(stat, category, label)
+                return
             }
 
-            getCalls().add("track3:start:" + stat);
-            mFirstEventStarted.countDown();
-            await(mContinueFirstEvent);
-            getCalls().add("track3:end:" + stat);
+            calls.add("track3:start:$stat")
+            firstEventStarted.countDown()
+            await(continueFirstEvent)
+            calls.add("track3:end:$stat")
         }
 
-        @Override
-        public void refreshMetadata(String username) {
-            getCalls().add("metadata:start:" + username);
-            mMetadataStarted.countDown();
-            await(mContinueMetadata);
-            getCalls().add("metadata:end:" + username);
+        override fun refreshMetadata(username: String?) {
+            calls.add("metadata:start:$username")
+            metadataStarted.countDown()
+            await(continueMetadata)
+            calls.add("metadata:end:$username")
         }
 
-        private static void await(CountDownLatch latch) {
+        private fun await(latch: CountDownLatch) {
             try {
-                assertTrue(latch.await(5, TimeUnit.SECONDS));
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
-                throw new AssertionError(exception);
+                assertTrue(latch.await(5, TimeUnit.SECONDS))
+            } catch (exception: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw AssertionError(exception)
             }
         }
     }
 
-    private static class FailingTracker extends RecordingTracker {
-        private boolean mShouldFail = true;
+    private class FailingTracker : RecordingTracker() {
+        private var shouldFail = true
 
-        @Override
-        public void refreshMetadata(String username) {
-            if (mShouldFail) {
-                mShouldFail = false;
-                getCalls().add("metadata:failed:" + username);
-                throw new IllegalStateException("metadata failure");
+        override fun refreshMetadata(username: String?) {
+            if (shouldFail) {
+                shouldFail = false
+                calls.add("metadata:failed:$username")
+                throw IllegalStateException("metadata failure")
             }
 
-            super.refreshMetadata(username);
+            super.refreshMetadata(username)
+        }
+    }
+
+    private companion object {
+        fun submitEnabledTrack(executor: ExecutorService, stat: Stat): Future<*> =
+            executor.submit {
+                mockStatic(Simplenote::class.java).use { mock ->
+                    mock.`when`<Boolean> { Simplenote.analyticsIsEnabled() }.thenReturn(true)
+                    AnalyticsTracker.track(stat)
+                }
+            }
+
+        fun resetTrackerState() {
+            val trackersField = AnalyticsTracker::class.java.getDeclaredField("TRACKERS")
+            trackersField.isAccessible = true
+            (trackersField.get(null) as MutableList<*>).clear()
+            setOptionalField("pendingUsername", null)
+            setOptionalField("hasPendingMetadata", false)
+        }
+
+        fun setOptionalField(name: String, value: Any?) {
+            try {
+                val field = AnalyticsTracker::class.java.getDeclaredField(name)
+                field.isAccessible = true
+                field.set(null, value)
+            } catch (_: NoSuchFieldException) {
+            }
         }
     }
 }

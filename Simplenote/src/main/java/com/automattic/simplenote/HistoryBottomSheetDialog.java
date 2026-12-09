@@ -1,5 +1,6 @@
 package com.automattic.simplenote;
 
+import android.app.Dialog;
 import android.content.DialogInterface;
 import android.os.Bundle;
 import android.view.LayoutInflater;
@@ -17,6 +18,7 @@ import androidx.fragment.app.FragmentManager;
 import com.automattic.simplenote.models.Note;
 import com.automattic.simplenote.repositories.RevisionsResult;
 import com.automattic.simplenote.utils.DateTimeUtils;
+import com.automattic.simplenote.utils.HapticFeedbackUtils;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 
@@ -38,6 +40,7 @@ public class HistoryBottomSheetDialog extends BottomSheetDialogBase {
     private View mProgressBar;
     private View mSliderView;
     private boolean mDidTapButton;
+    private long mRevisionsRequestGeneration;
 
     public HistoryBottomSheetDialog(@NonNull final Fragment fragment, @NonNull final HistorySheetListener historySheetListener) {
         mFragment = fragment;
@@ -64,6 +67,10 @@ public class HistoryBottomSheetDialog extends BottomSheetDialogBase {
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 if (mNoteRevisionsList == null || getDialog() != null && !getDialog().isShowing()) {
                     return;
+                }
+
+                if (fromUser) {
+                    HapticFeedbackUtils.performClockTick(seekBar);
                 }
 
                 Calendar noteDate = null;
@@ -109,6 +116,7 @@ public class HistoryBottomSheetDialog extends BottomSheetDialogBase {
         mButtonRestore.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                HapticFeedbackUtils.performConfirm(v);
                 mDidTapButton = true;
                 mListener.onHistoryRestoreClicked();
             }
@@ -118,8 +126,10 @@ public class HistoryBottomSheetDialog extends BottomSheetDialogBase {
             getDialog().setOnDismissListener(new DialogInterface.OnDismissListener() {
                 @Override
                 public void onDismiss(DialogInterface dialog) {
-                    mListener.onHistoryDismissed();
+                    mRevisionsRequestGeneration++;
+                    mNoteRevisionsList = null;
                     mNote = null;
+                    mListener.onHistoryDismissed();
                 }
             });
 
@@ -142,9 +152,10 @@ public class HistoryBottomSheetDialog extends BottomSheetDialogBase {
 
     public void show(FragmentManager manager, Note note) {
         if (mFragment.isAdded()) {
-            showNow(manager, TAG);
             mNote = note;
+            mNoteRevisionsList = null;
             mDidTapButton = false;
+            showNow(manager, TAG);
             setProgressBar();
         }
     }
@@ -159,7 +170,16 @@ public class HistoryBottomSheetDialog extends BottomSheetDialogBase {
         }
     }
 
-    public void onRevisionsResult(RevisionsResult result) {
+    public long beginRevisionsRequest() {
+        mNoteRevisionsList = null;
+        return ++mRevisionsRequestGeneration;
+    }
+
+    public void onRevisionsResult(long requestGeneration, RevisionsResult result) {
+        if (requestGeneration != mRevisionsRequestGeneration) {
+            return;
+        }
+
         if (result instanceof RevisionsResult.Success) {
             if (!mFragment.isAdded() || mNote == null) {
                 return;
@@ -169,7 +189,12 @@ public class HistoryBottomSheetDialog extends BottomSheetDialogBase {
             mNoteRevisionsList = new ArrayList<>(((RevisionsResult.Success) result).getRevisions());
             updateProgressBar();
         } else {
-            if (!mFragment.isAdded() || getDialog() != null && !getDialog().isShowing()) {
+            if (!mFragment.isAdded()) {
+                return;
+            }
+
+            Dialog dialog = getDialog();
+            if (dialog == null || !dialog.isShowing() || mProgressBar == null || mErrorText == null) {
                 return;
             }
 

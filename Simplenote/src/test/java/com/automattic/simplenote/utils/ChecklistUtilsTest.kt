@@ -13,6 +13,7 @@ import android.text.SpannableStringBuilder
 import android.text.style.DynamicDrawableSpan
 import androidx.annotation.ColorRes
 import androidx.annotation.DrawableRes
+import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
 import com.automattic.simplenote.widgets.CenteredImageSpan
@@ -259,6 +260,17 @@ class ChecklistUtilsTest {
         assertCheckableOnly(result, 4, checked = true)
     }
 
+    @Test
+    fun unicodeSpansSupportCustomRegexFallback() {
+        val result = ChecklistUtils.addChecklistUnicodeSpansForRegex(
+            SpannableStringBuilder("  * [x] item"),
+            "^(\\s+)?(\\*[ \\t]+\\[[xX\\s]?\\])"
+        )
+
+        assertEquals("  \u2611 item", result.toString())
+        assertCheckableOnly(result, 2, checked = true)
+    }
+
     private fun addSpans(editable: Editable, regex: String, isList: Boolean = true): Editable =
         ChecklistUtils.addChecklistSpansForRegexAndColor(context, editable, regex, R.color.blue_50, isList)
 
@@ -297,7 +309,7 @@ class ChecklistUtilsTest {
     }
 
     private fun tinted(@DrawableRes drawable: Int, @ColorRes color: Int): Drawable =
-        DrawableUtils.tintDrawableWithResource(context, drawable, color)!!
+        DrawableUtils.tintDrawableWithResource(context, ContextCompat.getDrawable(context, drawable), color)!!
 
     private fun render(drawable: Drawable): Bitmap {
         val bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)

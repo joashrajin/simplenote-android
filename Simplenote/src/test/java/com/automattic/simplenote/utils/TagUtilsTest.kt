@@ -4,6 +4,9 @@ import com.automattic.simplenote.models.Tag
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.kotlin.any
@@ -88,6 +91,92 @@ class TagUtilsTest {
 
         verify(bucket, never()).query()
         verify(bucket, never()).newObject(any())
+    }
+
+    @Test
+    fun hashTagLowercasesAndEncodes() {
+        assertEquals("alpha", TagUtils.hashTag("AlPhA"))
+    }
+
+    @Test
+    fun hashTagEncodesSpacesAsPercent20() {
+        assertEquals("hello%20world", TagUtils.hashTag("hello world"))
+    }
+
+    @Test
+    fun hashTagKeepsEncodedPlusAsPercent2B() {
+        assertEquals("a%2Bb", TagUtils.hashTag("a+b"))
+    }
+
+    @Test
+    fun hashTagReplacesReservedUnescapedCharacters() {
+        assertEquals("%2Aa%2Db%2Ec%5Fd", TagUtils.hashTag("*a-b.c_d"))
+    }
+
+    @Test
+    fun hashTagNormalizesUnicodeToNfc() {
+        assertEquals("caf%C3%A9", TagUtils.hashTag("caf\u00E9"))
+        assertEquals(TagUtils.hashTag("caf\u00E9"), TagUtils.hashTag("cafe\u0301"))
+    }
+
+    @Test
+    fun hashTagReturnsEmptyStringForEmptyInput() {
+        assertEquals("", TagUtils.hashTag(""))
+    }
+
+    @Test
+    fun hashTagValidReturnsTrueWhenEncodedHashWithinMaximumLength() {
+        assertTrue(TagUtils.hashTagValid("alpha"))
+        assertTrue(TagUtils.hashTagValid("\u00E9".repeat(42)))
+    }
+
+    @Test
+    fun hashTagValidReturnsFalseWhenEncodedHashExceedsMaximumLength() {
+        assertFalse(TagUtils.hashTagValid("\u00E9".repeat(43)))
+    }
+
+    @Test
+    fun findTagsMatchReturnsTagsWithSameCanonicalHash() {
+        val tags = listOf("Alpha", "beta", "ALPHA")
+        assertEquals(listOf("Alpha", "ALPHA"), TagUtils.findTagsMatch(tags, "alpha"))
+    }
+
+    @Test
+    fun findTagsMatchMatchesAcrossUnicodeNormalizations() {
+        val tags = listOf("caf\u00E9")
+        assertEquals(listOf("caf\u00E9"), TagUtils.findTagsMatch(tags, "cafe\u0301"))
+    }
+
+    @Test
+    fun findTagsMatchReturnsEmptyListWhenNothingMatches() {
+        assertTrue(TagUtils.findTagsMatch(listOf("alpha", "beta"), "gamma").isEmpty())
+    }
+
+    @Test
+    fun getCanonicalFromLexicalReturnsNameWhenCanonicalExists() {
+        val canonical: Tag = mock()
+        whenever(canonical.name).thenReturn("Canonical")
+        doReturn(canonical).whenever(bucket).getObject(TagUtils.hashTag("alpha"))
+
+        assertEquals("Canonical", TagUtils.getCanonicalFromLexical(bucket, "ALPHA"))
+    }
+
+    @Test
+    fun getCanonicalFromLexicalReturnsLexicalWhenCanonicalMissing() {
+        assertEquals("alpha", TagUtils.getCanonicalFromLexical(bucket, "alpha"))
+    }
+
+    @Test
+    fun hasCanonicalOfLexicalReturnsTrueWhenCanonicalExists() {
+        val existingTag: Tag = mock()
+        doReturn(existingTag).whenever(bucket).getObject(TagUtils.hashTag("alpha"))
+
+        assertTrue(TagUtils.hasCanonicalOfLexical(bucket, "ALPHA"))
+    }
+
+    @Test
+    fun hasCanonicalOfLexicalReturnsFalseWhenCanonicalMissing() {
+        assertFalse(TagUtils.hasCanonicalOfLexical(bucket, "alpha"))
     }
 
     companion object {

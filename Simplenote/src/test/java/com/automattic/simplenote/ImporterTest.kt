@@ -73,19 +73,30 @@ class ImporterTest {
 
         inOrder(notesRepository, trashed) {
             verify(notesRepository, times(3)).noteForImport(any<JSONObject>())
-            verify(trashed).setDeleted(true)
+            verify(trashed).isDeleted = true
             verify(notesRepository).saveImportedNote(active1)
             verify(notesRepository).saveImportedNote(active2)
             verify(notesRepository).saveImportedNote(trashed)
         }
-        verify(active1, never()).setDeleted(any())
-        verify(active2, never()).setDeleted(any())
+        verify(active1, never()).isDeleted = any()
+        verify(active2, never()).isDeleted = any()
     }
 
     @Test
     fun jsonImportWithNeitherNotesArrayThrowsParseError() {
         val exception = assertThrows(Importer.ImportException::class.java) {
             importer.dispatchFileImport("json", "{}")
+        }
+
+        assertEquals(Importer.FailureReason.ParseError, exception.reason)
+        verifyNoInteractions(notesRepository)
+        verifyNoInteractions(tagsRepository)
+    }
+
+    @Test
+    fun jsonImportWithActiveNotesNotArrayThrowsParseError() {
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importer.dispatchFileImport("json", """{"activeNotes":"not an array"}""")
         }
 
         assertEquals(Importer.FailureReason.ParseError, exception.reason)
@@ -107,6 +118,17 @@ class ImporterTest {
 
         assertEquals(Importer.FailureReason.ParseError, exception.reason)
         verify(notesRepository, never()).saveImportedNote(any())
+        verifyNoInteractions(tagsRepository)
+    }
+
+    @Test
+    fun jsonImportWithTrashedNotesNotArrayThrowsParseError() {
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importer.dispatchFileImport("json", """{"trashedNotes":123}""")
+        }
+
+        assertEquals(Importer.FailureReason.ParseError, exception.reason)
+        verifyNoInteractions(notesRepository)
         verifyNoInteractions(tagsRepository)
     }
 
@@ -144,7 +166,7 @@ class ImporterTest {
 
         importer.dispatchFileImport("json", """{"trashedNotes":[{"content":"a"}]}""")
 
-        verify(trashed).setDeleted(true)
+        verify(trashed).isDeleted = true
         verify(notesRepository).saveImportedNote(trashed)
     }
 
@@ -170,6 +192,16 @@ class ImporterTest {
     fun anUnknownExportTypeThrowsWithoutTouchingTheRepositories() {
         val exception = assertThrows(Importer.ImportException::class.java) {
             importer.dispatchFileImport("pdf", "whatever")
+        }
+
+        assertEquals(Importer.FailureReason.UnknownExportType, exception.reason)
+        verifyNoInteractions(notesRepository, tagsRepository)
+    }
+
+    @Test
+    fun aMissingFileTypeIsAnUnknownExportType() {
+        val exception = assertThrows(Importer.ImportException::class.java) {
+            importer.dispatchFileImport(null, "whatever")
         }
 
         assertEquals(Importer.FailureReason.UnknownExportType, exception.reason)

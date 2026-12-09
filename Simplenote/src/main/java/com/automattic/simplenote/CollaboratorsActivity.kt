@@ -14,6 +14,7 @@ import com.automattic.simplenote.compose.AddCollaboratorDialog
 import com.automattic.simplenote.compose.CollaboratorsScreen
 import com.automattic.simplenote.compose.RemoveCollaboratorDialog
 import com.automattic.simplenote.compose.SimplenoteTheme
+import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.toast
 import com.automattic.simplenote.viewmodels.AddCollaboratorViewModel
@@ -91,6 +92,7 @@ class CollaboratorsActivity : ThemedAppCompatActivity() {
                 collaboratorToRemove?.let { collaborator ->
                     RemoveCollaboratorDialog(
                         onConfirm = {
+                            HapticFeedbackUtils.performConfirm(window.decorView)
                             collaboratorToRemove = null
                             viewModel.removeCollaborator(collaborator)
                         },
@@ -142,7 +144,12 @@ class CollaboratorsActivity : ThemedAppCompatActivity() {
 
         addCollaboratorViewModel.event.observe(this) { event ->
             when (event) {
-                AddCollaboratorViewModel.Event.CollaboratorAdded,
+                AddCollaboratorViewModel.Event.CollaboratorAdded -> {
+                    if (addCollaboratorDialog?.submitting == true) {
+                        HapticFeedbackUtils.performConfirm(window.decorView)
+                        addCollaboratorDialog = null
+                    }
+                }
                 AddCollaboratorViewModel.Event.Close,
                 AddCollaboratorViewModel.Event.NoteDeleted, // The uiState observer handles the note.
                 AddCollaboratorViewModel.Event.NoteInTrash -> {
@@ -161,6 +168,7 @@ class CollaboratorsActivity : ThemedAppCompatActivity() {
     }
 
     private fun setAddCollaboratorError(@StringRes errorRes: Int) {
+        HapticFeedbackUtils.performReject(window.decorView)
         addCollaboratorDialog = addCollaboratorDialog?.copy(errorRes = errorRes, submitting = false)
     }
 

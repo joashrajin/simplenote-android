@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.view.View
 import android.widget.TextView
 import androidx.fragment.app.Fragment
@@ -29,6 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowToast
 
 /**
@@ -56,6 +58,10 @@ class ShareBottomSheetDialogTest {
         scenario.onActivity { activity = it }
         host = Fragment()
         activity.supportFragmentManager.beginTransaction().add(host, "share-host").commitNow()
+        // NetworkUtils reads NetworkCapabilities, and Robolectric's default network has none.
+        val online = ShadowNetworkCapabilities.newInstance()
+        shadowOf(online).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        shadowOf(connectivity()).setNetworkCapabilities(connectivity().activeNetwork, online)
     }
 
     @After
@@ -121,6 +127,13 @@ class ShareBottomSheetDialogTest {
 
     @Test
     fun publishAndUnpublishReachTheirCallbacksWhenOnline() {
+        val connectivity = ApplicationProvider.getApplicationContext<Context>()
+            .getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val capabilities = ShadowNetworkCapabilities.newInstance().apply {
+            shadowOf(this).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+        shadowOf(connectivity).setNetworkCapabilities(connectivity.activeNetwork, capabilities)
+
         val sheet = show(note(published = false))
 
         sheet.button(R.id.share_publish_button).performClick()
@@ -135,9 +148,7 @@ class ShareBottomSheetDialogTest {
     @Test
     fun publishAndUnpublishToastInsteadWhenOffline() {
         val sheet = show(note(published = false))
-        val connectivity = ApplicationProvider.getApplicationContext<Context>()
-            .getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        shadowOf(connectivity).setActiveNetworkInfo(null)
+        shadowOf(connectivity()).setNetworkCapabilities(connectivity().activeNetwork, null)
 
         sheet.button(R.id.share_publish_button).performClick()
         assertEquals(activity.getString(R.string.error_network_required), ShadowToast.getTextOfLatestToast())
@@ -198,6 +209,43 @@ class ShareBottomSheetDialogTest {
         assertEquals(View.VISIBLE, sheet.button(R.id.share_unpublish_button).visibility)
     }
 
+    private fun connectivity(): ConnectivityManager = ApplicationProvider.getApplicationContext<Context>()
+        .getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+
+    @Test
+    fun showsNothingWhenNoteIsNull() {
+        val sheet = ShareBottomSheetDialog(host, listener)
+
+        sheet.show(activity.supportFragmentManager, null as Note?)
+        ScreenshotHarness.settle()
+
+        assertNull(activity.supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG))
+        assertFalse(sheet.isAdded)
+    }
+
+    @Test
+    fun showsNothingWhenFragmentManagerStateIsSaved() {
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        val sheet = ShareBottomSheetDialog(host, listener)
+
+        sheet.show(activity.supportFragmentManager, note(published = false))
+        ScreenshotHarness.settle()
+
+        assertNull(activity.supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG))
+        assertFalse(sheet.isAdded)
+    }
+
+    @Test
+    fun duplicateShowWhileAlreadyAddedDoesNotCrash() {
+        val sheet = show(note(published = false))
+
+        sheet.show(activity.supportFragmentManager, note(published = true))
+        ScreenshotHarness.settle()
+
+        assertTrue(sheet.isAdded)
+        assertTrue(sheet.dialog!!.isShowing)
+    }
+
     private fun show(note: Note): ShareBottomSheetDialog {
         val sheet = ShareBottomSheetDialog(host, listener)
         sheet.show(activity.supportFragmentManager, note)
@@ -211,7 +259,7 @@ class ShareBottomSheetDialogTest {
         content = "Shared note"
         if (published) {
             setProperty(Note.PUBLISH_URL_PROPERTY, "abc123")
-            setPublished(true)
+            isPublished = true
         }
     }
 

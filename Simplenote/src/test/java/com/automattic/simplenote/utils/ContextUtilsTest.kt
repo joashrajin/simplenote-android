@@ -1,95 +1,85 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNull;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import android.content.Context
+import android.content.res.AssetManager
+import android.content.res.Resources
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
+import java.io.IOException
+import java.io.InputStream
+import java.nio.charset.StandardCharsets
 
-import android.content.Context;
-import android.content.res.AssetManager;
-import android.content.res.Resources;
-
-import org.junit.Test;
-
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-
-public class ContextUtilsTest {
-    private static final String CSS_FILE = "style.css";
-
+class ContextUtilsTest {
     @Test
-    public void readCssFilePreservesContentAndClosesTheAssetOnce() throws IOException {
-        TrackingInputStream stream = new TrackingInputStream("first\nsecond", null, null);
+    fun readCssFilePreservesContentAndClosesTheAssetOnce() {
+        val stream = TrackingInputStream("first\nsecond")
 
-        String css = ContextUtils.readCssFile(contextWith(stream), CSS_FILE);
+        val css = ContextUtils.readCssFile(contextWith(stream), CSS_FILE)
 
-        assertEquals("first\nsecond\n", css);
-        assertEquals(1, stream.closeCount);
+        assertEquals("first\nsecond\n", css)
+        assertEquals(1, stream.closeCount)
     }
 
     @Test
-    public void readCssFileClosesTheAssetOnceWhenReadingFails() throws IOException {
-        IOException readFailure = new IOException("read failed");
-        TrackingInputStream stream = new TrackingInputStream("", readFailure, null);
+    fun readCssFileClosesTheAssetOnceWhenReadingFails() {
+        val readFailure = IOException("read failed")
+        val stream = TrackingInputStream("", readFailure = readFailure)
 
-        String css = ContextUtils.readCssFile(contextWith(stream), CSS_FILE);
+        val css = ContextUtils.readCssFile(contextWith(stream), CSS_FILE)
 
-        assertNull(css);
-        assertEquals(1, stream.closeCount);
+        assertNull(css)
+        assertEquals(1, stream.closeCount)
     }
 
     @Test
-    public void readCssFileKeepsSuccessfulContentWhenTheSingleCloseFails() throws IOException {
-        IOException closeFailure = new IOException("close failed");
-        TrackingInputStream stream = new TrackingInputStream("body", null, closeFailure);
+    fun readCssFileKeepsSuccessfulContentWhenTheSingleCloseFails() {
+        val closeFailure = IOException("close failed")
+        val stream = TrackingInputStream("body", closeFailure = closeFailure)
 
-        String css = ContextUtils.readCssFile(contextWith(stream), CSS_FILE);
+        val css = ContextUtils.readCssFile(contextWith(stream), CSS_FILE)
 
-        assertEquals("body\n", css);
-        assertEquals(1, stream.closeCount);
+        assertEquals("body\n", css)
+        assertEquals(1, stream.closeCount)
     }
 
-    private Context contextWith(InputStream stream) throws IOException {
-        Context context = mock(Context.class);
-        Resources resources = mock(Resources.class);
-        AssetManager assets = mock(AssetManager.class);
-        when(context.getResources()).thenReturn(resources);
-        when(resources.getAssets()).thenReturn(assets);
-        when(assets.open(CSS_FILE)).thenReturn(stream);
-        return context;
+    private fun contextWith(stream: InputStream): Context {
+        val context = mock(Context::class.java)
+        val resources = mock(Resources::class.java)
+        val assets = mock(AssetManager::class.java)
+        `when`(context.resources).thenReturn(resources)
+        `when`(resources.assets).thenReturn(assets)
+        `when`(assets.open(CSS_FILE)).thenReturn(stream)
+        return context
     }
 
-    private static class TrackingInputStream extends InputStream {
-        private final byte[] content;
-        private final IOException readFailure;
-        private final IOException closeFailure;
-        private int position;
-        private int closeCount;
+    private class TrackingInputStream(
+        content: String,
+        private val readFailure: IOException? = null,
+        private val closeFailure: IOException? = null
+    ) : InputStream() {
+        private val bytes = content.toByteArray(StandardCharsets.US_ASCII)
+        private var position = 0
+        var closeCount = 0
+            private set
 
-        TrackingInputStream(String content, IOException readFailure, IOException closeFailure) {
-            this.content = content.getBytes(StandardCharsets.US_ASCII);
-            this.readFailure = readFailure;
-            this.closeFailure = closeFailure;
+        override fun read(): Int {
+            readFailure?.let { throw it }
+            if (position >= bytes.size) {
+                return -1
+            }
+            return bytes[position++].toInt() and 0xff
         }
 
-        @Override
-        public int read() throws IOException {
-            if (readFailure != null) {
-                throw readFailure;
-            }
-            if (position >= content.length) {
-                return -1;
-            }
-            return content[position++] & 0xff;
+        override fun close() {
+            closeCount++
+            closeFailure?.let { throw it }
         }
+    }
 
-        @Override
-        public void close() throws IOException {
-            closeCount++;
-            if (closeFailure != null) {
-                throw closeFailure;
-            }
-        }
+    private companion object {
+        const val CSS_FILE = "style.css"
     }
 }

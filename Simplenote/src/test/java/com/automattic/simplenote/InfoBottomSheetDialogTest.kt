@@ -87,7 +87,7 @@ class InfoBottomSheetDialogTest {
                 val view = dialog.requireView()
                 val referencesLayout = view.findViewById<View>(R.id.references_layout)
                 val referencesList = view.findViewById<RecyclerView>(R.id.references)
-                val requestId = ReflectionHelpers.getField<Long>(dialog, "mReferenceRequest")
+                val requestId = ReflectionHelpers.getField<Long>(dialog, "referenceRequest")
 
                 val viewModel = ViewModelProvider(activity)[InfoBottomSheetViewModel::class.java]
                 val liveData = ReflectionHelpers.getField<androidx.lifecycle.MutableLiveData<ReferenceState>>(
@@ -119,7 +119,7 @@ class InfoBottomSheetDialogTest {
                 assertNull(referencesList.adapter)
 
                 dialog.dismissNow()
-                assertNull(ReflectionHelpers.getField<String?>(dialog, "mNoteKey"))
+                assertNull(ReflectionHelpers.getField<String?>(dialog, "noteKey"))
             }
         }
     }

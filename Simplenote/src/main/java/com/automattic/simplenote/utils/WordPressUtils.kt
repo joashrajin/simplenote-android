@@ -106,7 +106,7 @@ object WordPressUtils {
     // Saves tokens and authorizes the local Simperium user if requested
     @JvmStatic
     fun processAuthResponse(
-        app: Simplenote,
+        app: Simplenote?,
         authResponse: AuthorizationResponse,
         authState: String?,
         shouldAuthSimperiumUser: Boolean,
@@ -116,7 +116,7 @@ object WordPressUtils {
         val wpToken = authResponse.additionalParameters["wp_token"]
 
         // Sanity checks
-        if (userEmail == null || spToken == null ||
+        if (app == null || userEmail == null || spToken == null ||
             TextUtils.isEmpty(authState) || TextUtils.isEmpty(authResponse.state) ||
             !StrUtils.isSameStr(authResponse.state, authState)
         ) {

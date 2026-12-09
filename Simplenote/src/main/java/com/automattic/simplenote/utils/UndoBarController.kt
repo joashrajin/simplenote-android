@@ -14,50 +14,32 @@
  * limitations under the License.
  */
 
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import android.view.View;
+import android.view.View
+import com.automattic.simplenote.R
+import com.google.android.material.snackbar.Snackbar
 
-import com.automattic.simplenote.R;
-import com.google.android.material.snackbar.Snackbar;
+class UndoBarController(private val undoListener: UndoListener?) {
+    var deletedNoteIds: List<String>? = null
 
-import java.util.ArrayList;
-import java.util.List;
+    fun showUndoBar(view: View?, message: CharSequence) {
+        if (view == null) return
 
-public class UndoBarController {
-    private UndoListener mUndoListener;
-
-    private List<String> mDeletedNoteIds;
-
-    public UndoBarController(UndoListener undoListener) {
-        mUndoListener = undoListener;
-    }
-
-    public void showUndoBar(View view, CharSequence message) {
-        if (view == null) return;
-
-        List<String> deletedNoteIds = mDeletedNoteIds == null ? null : new ArrayList<>(mDeletedNoteIds);
+        val snapshotIds = deletedNoteIds?.toList()
 
         Snackbar
-                .make(view, message, Snackbar.LENGTH_LONG)
-                .setAction(R.string.undo, v -> {
-                    if (mUndoListener != null) {
-                        mDeletedNoteIds = deletedNoteIds;
-                        mUndoListener.onUndo();
-                    }
-                })
-                .show();
+            .make(view, message, Snackbar.LENGTH_LONG)
+            .setAction(R.string.undo) {
+                if (undoListener != null) {
+                    deletedNoteIds = snapshotIds
+                    undoListener.onUndo()
+                }
+            }
+            .show()
     }
 
-    public List<String> getDeletedNoteIds() {
-        return mDeletedNoteIds;
-    }
-
-    public void setDeletedNoteIds(List<String> noteIds) {
-        mDeletedNoteIds = noteIds;
-    }
-
-    public interface UndoListener {
-        void onUndo();
+    fun interface UndoListener {
+        fun onUndo()
     }
 }

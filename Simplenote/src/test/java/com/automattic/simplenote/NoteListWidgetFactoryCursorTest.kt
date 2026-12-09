@@ -1,61 +1,57 @@
-package com.automattic.simplenote;
+package com.automattic.simplenote
 
-import static org.junit.Assert.assertEquals;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import android.content.Context
+import android.content.Intent
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NoteQueryResult
+import com.automattic.simplenote.repositories.NotesRepository
+import com.simperium.client.Bucket
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.mockStatic
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when`
+import org.mockito.kotlin.anyOrNull
 
-import android.content.Context;
-import android.content.Intent;
-
-import com.automattic.simplenote.models.Note;
-import com.automattic.simplenote.repositories.NoteQueryResult;
-import com.automattic.simplenote.repositories.NotesRepository;
-import com.simperium.client.Bucket;
-
-import org.junit.Test;
-import org.mockito.MockedStatic;
-
-public class NoteListWidgetFactoryCursorTest {
+class NoteListWidgetFactoryCursorTest {
     @Test
-    @SuppressWarnings("unchecked")
-    public void failedRefreshKeepsLastGoodCursorUntilLaterSuccess() {
-        Context context = mock(Context.class);
-        Intent intent = mock(Intent.class);
-        NotesRepository repository = mock(NotesRepository.class);
-        Bucket.ObjectCursor<Note> initialCursor = mock(Bucket.ObjectCursor.class);
-        Bucket.ObjectCursor<Note> replacementCursor = mock(Bucket.ObjectCursor.class);
+    @Suppress("UNCHECKED_CAST")
+    fun failedRefreshKeepsLastGoodCursorUntilLaterSuccess() {
+        val context = mock(Context::class.java)
+        val intent = mock(Intent::class.java)
+        val repository = mock(NotesRepository::class.java)
+        val initialCursor = mock(Bucket.ObjectCursor::class.java) as Bucket.ObjectCursor<Note>
+        val replacementCursor = mock(Bucket.ObjectCursor::class.java) as Bucket.ObjectCursor<Note>
 
-        when(initialCursor.getCount()).thenReturn(2);
-        when(replacementCursor.getCount()).thenReturn(4);
+        `when`(initialCursor.count).thenReturn(2)
+        `when`(replacementCursor.count).thenReturn(4)
 
-        try (MockedStatic<WidgetStreams> streams = mockStatic(WidgetStreams.class)) {
-            streams.when(() -> WidgetStreams.notesRepository(context)).thenReturn(repository);
-            streams.when(() -> WidgetStreams.searchBlocking(any(), any()))
-                .thenReturn(new NoteQueryResult.Notes(initialCursor, null))
-                .thenReturn(NoteQueryResult.InvalidQuery.INSTANCE)
-                .thenReturn(new NoteQueryResult.Notes(replacementCursor, null));
+        mockStatic(WidgetStreams::class.java).use { streams ->
+            streams.`when`<NotesRepository> { WidgetStreams.notesRepository(context) }.thenReturn(repository)
+            streams.`when`<NoteQueryResult> { WidgetStreams.searchBlocking(anyOrNull(), anyOrNull()) }
+                .thenReturn(NoteQueryResult.Notes(initialCursor, null))
+                .thenReturn(NoteQueryResult.InvalidQuery)
+                .thenReturn(NoteQueryResult.Notes(replacementCursor, null))
 
-            NoteListWidgetFactory factory = new NoteListWidgetFactory(context, intent);
+            val factory = NoteListWidgetFactory(context, intent)
 
-            factory.onDataSetChanged();
-            assertEquals(2, factory.getCount());
+            factory.onDataSetChanged()
+            assertEquals(2, factory.count)
 
-            factory.onDataSetChanged();
-            assertEquals(2, factory.getCount());
-            verify(initialCursor, never()).close();
+            factory.onDataSetChanged()
+            assertEquals(2, factory.count)
+            verify(initialCursor, never()).close()
 
-            factory.onDataSetChanged();
-            assertEquals(4, factory.getCount());
-            verify(initialCursor).close();
-            verify(replacementCursor, never()).close();
+            factory.onDataSetChanged()
+            assertEquals(4, factory.count)
+            verify(initialCursor).close()
+            verify(replacementCursor, never()).close()
 
-            factory.onDestroy();
-            assertEquals(0, factory.getCount());
-            verify(replacementCursor).close();
+            factory.onDestroy()
+            assertEquals(0, factory.count)
+            verify(replacementCursor).close()
         }
     }
 }

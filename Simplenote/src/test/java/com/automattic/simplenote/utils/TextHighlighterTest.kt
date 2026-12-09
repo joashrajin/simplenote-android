@@ -1,111 +1,106 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertSame;
-import static org.junit.Assert.assertThrows;
-import static org.junit.Assert.assertTrue;
-import static org.mockito.AdditionalMatchers.aryEq;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import android.content.Context
+import android.content.res.TypedArray
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.mockito.AdditionalMatchers.aryEq
+import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when`
 
-import android.content.Context;
-import android.content.res.TypedArray;
-import android.text.style.BackgroundColorSpan;
-import android.text.style.ForegroundColorSpan;
-
-import org.junit.Test;
-
-public class TextHighlighterTest {
-    private static final int FOREGROUND_ATTRIBUTE = 1;
-    private static final int BACKGROUND_ATTRIBUTE = 2;
-    private static final int FOREGROUND_COLOR = 0xFF123456;
-    private static final int BACKGROUND_COLOR = 0xFF654321;
-
+class TextHighlighterTest {
     @Test
-    public void constructorRecyclesAttributesWhenColorResolutionFails() {
-        Context context = mock(Context.class);
-        TypedArray colors = mock(TypedArray.class);
-        UnsupportedOperationException failure = new UnsupportedOperationException("not a color");
-        when(context.obtainStyledAttributes(aryEq(attributes()))).thenReturn(colors);
-        when(colors.getColor(0, 0xFFFF0000)).thenReturn(FOREGROUND_COLOR);
-        when(colors.getColor(1, 0xFF00FFFF)).thenThrow(failure);
+    fun constructorRecyclesAttributesWhenColorResolutionFails() {
+        val context = mock(Context::class.java)
+        val colors = mock(TypedArray::class.java)
+        val failure = UnsupportedOperationException("not a color")
+        `when`(context.obtainStyledAttributes(aryEq(attributes()))).thenReturn(colors)
+        `when`(colors.getColor(0, 0xFFFF0000.toInt())).thenReturn(FOREGROUND_COLOR)
+        `when`(colors.getColor(1, 0xFF00FFFF.toInt())).thenThrow(failure)
 
-        UnsupportedOperationException thrown = assertThrows(
-                UnsupportedOperationException.class,
-                () -> new TextHighlighter(context, FOREGROUND_ATTRIBUTE, BACKGROUND_ATTRIBUTE)
-        );
+        val thrown = assertThrows(UnsupportedOperationException::class.java) {
+            TextHighlighter(context, FOREGROUND_ATTRIBUTE, BACKGROUND_ATTRIBUTE)
+        }
 
-        assertSame(failure, thrown);
-        verify(colors).recycle();
+        assertSame(failure, thrown)
+        verify(colors).recycle()
     }
 
     @Test
-    public void constructorPreservesColorFailureWhenRecycleAlsoFails() {
-        Context context = mock(Context.class);
-        TypedArray colors = mock(TypedArray.class);
-        UnsupportedOperationException colorFailure = new UnsupportedOperationException("not a color");
-        IllegalStateException recycleFailure = new IllegalStateException("recycle failed");
-        when(context.obtainStyledAttributes(aryEq(attributes()))).thenReturn(colors);
-        when(colors.getColor(0, 0xFFFF0000)).thenReturn(FOREGROUND_COLOR);
-        when(colors.getColor(1, 0xFF00FFFF)).thenThrow(colorFailure);
-        doThrow(recycleFailure).when(colors).recycle();
+    fun constructorPreservesColorFailureWhenRecycleAlsoFails() {
+        val context = mock(Context::class.java)
+        val colors = mock(TypedArray::class.java)
+        val colorFailure = UnsupportedOperationException("not a color")
+        val recycleFailure = IllegalStateException("recycle failed")
+        `when`(context.obtainStyledAttributes(aryEq(attributes()))).thenReturn(colors)
+        `when`(colors.getColor(0, 0xFFFF0000.toInt())).thenReturn(FOREGROUND_COLOR)
+        `when`(colors.getColor(1, 0xFF00FFFF.toInt())).thenThrow(colorFailure)
+        doThrow(recycleFailure).`when`(colors).recycle()
 
-        UnsupportedOperationException thrown = assertThrows(
-                UnsupportedOperationException.class,
-                () -> new TextHighlighter(context, FOREGROUND_ATTRIBUTE, BACKGROUND_ATTRIBUTE)
-        );
+        val thrown = assertThrows(UnsupportedOperationException::class.java) {
+            TextHighlighter(context, FOREGROUND_ATTRIBUTE, BACKGROUND_ATTRIBUTE)
+        }
 
-        assertSame(colorFailure, thrown);
-        assertEquals(1, thrown.getSuppressed().length);
-        assertSame(recycleFailure, thrown.getSuppressed()[0]);
-        verify(colors).recycle();
+        assertSame(colorFailure, thrown)
+        assertEquals(1, thrown.suppressed.size)
+        assertSame(recycleFailure, thrown.suppressed[0])
+        verify(colors).recycle()
     }
 
     @Test
-    public void constructorPropagatesRecycleFailureAfterSuccessfulReads() {
-        Context context = mock(Context.class);
-        TypedArray colors = mock(TypedArray.class);
-        IllegalStateException recycleFailure = new IllegalStateException("recycle failed");
-        when(context.obtainStyledAttributes(aryEq(attributes()))).thenReturn(colors);
-        when(colors.getColor(0, 0xFFFF0000)).thenReturn(FOREGROUND_COLOR);
-        when(colors.getColor(1, 0xFF00FFFF)).thenReturn(BACKGROUND_COLOR);
-        doThrow(recycleFailure).when(colors).recycle();
+    fun constructorPropagatesRecycleFailureAfterSuccessfulReads() {
+        val context = mock(Context::class.java)
+        val colors = mock(TypedArray::class.java)
+        val recycleFailure = IllegalStateException("recycle failed")
+        `when`(context.obtainStyledAttributes(aryEq(attributes()))).thenReturn(colors)
+        `when`(colors.getColor(0, 0xFFFF0000.toInt())).thenReturn(FOREGROUND_COLOR)
+        `when`(colors.getColor(1, 0xFF00FFFF.toInt())).thenReturn(BACKGROUND_COLOR)
+        doThrow(recycleFailure).`when`(colors).recycle()
 
-        IllegalStateException thrown = assertThrows(
-                IllegalStateException.class,
-                () -> new TextHighlighter(context, FOREGROUND_ATTRIBUTE, BACKGROUND_ATTRIBUTE)
-        );
+        val thrown = assertThrows(IllegalStateException::class.java) {
+            TextHighlighter(context, FOREGROUND_ATTRIBUTE, BACKGROUND_ATTRIBUTE)
+        }
 
-        assertSame(recycleFailure, thrown);
-        verify(colors).recycle();
+        assertSame(recycleFailure, thrown)
+        verify(colors).recycle()
     }
 
     @Test
-    public void constructorStoresResolvedColorsAndBuildsExpectedSpanTypes() {
-        Context context = mock(Context.class);
-        TypedArray colors = mock(TypedArray.class);
-        when(context.obtainStyledAttributes(aryEq(attributes()))).thenReturn(colors);
-        when(colors.getColor(0, 0xFFFF0000)).thenReturn(FOREGROUND_COLOR);
-        when(colors.getColor(1, 0xFF00FFFF)).thenReturn(BACKGROUND_COLOR);
+    fun constructorStoresResolvedColorsAndBuildsExpectedSpanTypes() {
+        val context = mock(Context::class.java)
+        val colors = mock(TypedArray::class.java)
+        `when`(context.obtainStyledAttributes(aryEq(attributes()))).thenReturn(colors)
+        `when`(colors.getColor(0, 0xFFFF0000.toInt())).thenReturn(FOREGROUND_COLOR)
+        `when`(colors.getColor(1, 0xFF00FFFF.toInt())).thenReturn(BACKGROUND_COLOR)
 
-        TextHighlighter highlighter = new TextHighlighter(
-                context,
-                FOREGROUND_ATTRIBUTE,
-                BACKGROUND_ATTRIBUTE
-        );
-        Object[] spans = highlighter.buildSpans();
+        val highlighter = TextHighlighter(
+            context,
+            FOREGROUND_ATTRIBUTE,
+            BACKGROUND_ATTRIBUTE
+        )
+        val spans = highlighter.buildSpans()
 
-        assertEquals(FOREGROUND_COLOR, highlighter.mForegroundColor);
-        assertEquals(BACKGROUND_COLOR, highlighter.mBackgroundColor);
-        assertEquals(2, spans.length);
-        assertTrue(spans[0] instanceof ForegroundColorSpan);
-        assertTrue(spans[1] instanceof BackgroundColorSpan);
-        verify(colors).recycle();
+        assertEquals(FOREGROUND_COLOR, highlighter.foregroundColor)
+        assertEquals(BACKGROUND_COLOR, highlighter.backgroundColor)
+        assertEquals(2, spans.size)
+        assertTrue(spans[0] is ForegroundColorSpan)
+        assertTrue(spans[1] is BackgroundColorSpan)
+        verify(colors).recycle()
     }
 
-    private static int[] attributes() {
-        return new int[]{FOREGROUND_ATTRIBUTE, BACKGROUND_ATTRIBUTE};
+    private companion object {
+        const val FOREGROUND_ATTRIBUTE = 1
+        const val BACKGROUND_ATTRIBUTE = 2
+        const val FOREGROUND_COLOR = 0xFF123456.toInt()
+        const val BACKGROUND_COLOR = 0xFF654321.toInt()
+
+        fun attributes(): IntArray = intArrayOf(FOREGROUND_ATTRIBUTE, BACKGROUND_ATTRIBUTE)
     }
 }

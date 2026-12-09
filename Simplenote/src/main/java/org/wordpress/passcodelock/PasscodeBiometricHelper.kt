@@ -1,37 +1,34 @@
 package org.wordpress.passcodelock
 
 import android.content.Context
-import android.os.Build
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 
+internal enum class PasscodeBiometricAvailability {
+    AVAILABLE,
+    NONE_ENROLLED,
+    UNAVAILABLE,
+}
+
 internal object PasscodeBiometricConfig {
-    fun allowedAuthenticators(sdkInt: Int = Build.VERSION.SDK_INT): Int =
-        if (sdkInt >= Build.VERSION_CODES.R) {
-            BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        } else {
-            BiometricManager.Authenticators.BIOMETRIC_STRONG
-        }
+    fun allowedAuthenticators(): Int = BiometricManager.Authenticators.BIOMETRIC_STRONG
 
     fun buildPromptInfo(
         title: CharSequence,
         negativeButtonText: CharSequence,
-        sdkInt: Int = Build.VERSION.SDK_INT,
-    ): BiometricPrompt.PromptInfo {
-        val builder = BiometricPrompt.PromptInfo.Builder()
+    ): BiometricPrompt.PromptInfo =
+        BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)
-            .setAllowedAuthenticators(allowedAuthenticators(sdkInt))
-        if (sdkInt < Build.VERSION_CODES.R) {
-            builder.setNegativeButtonText(negativeButtonText)
-        }
-        return builder.build()
-    }
+            .setAllowedAuthenticators(allowedAuthenticators())
+            .setNegativeButtonText(negativeButtonText)
+            .build()
 }
 
 internal interface PasscodeBiometricGateway {
+    fun availability(context: Context): PasscodeBiometricAvailability
+
     fun canAuthenticate(context: Context): Boolean
 
     fun authenticate(
@@ -42,9 +39,15 @@ internal interface PasscodeBiometricGateway {
 }
 
 internal object DefaultPasscodeBiometricGateway : PasscodeBiometricGateway {
+    override fun availability(context: Context): PasscodeBiometricAvailability =
+        when (BiometricManager.from(context).canAuthenticate(PasscodeBiometricConfig.allowedAuthenticators())) {
+            BiometricManager.BIOMETRIC_SUCCESS -> PasscodeBiometricAvailability.AVAILABLE
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> PasscodeBiometricAvailability.NONE_ENROLLED
+            else -> PasscodeBiometricAvailability.UNAVAILABLE
+        }
+
     override fun canAuthenticate(context: Context): Boolean =
-        BiometricManager.from(context).canAuthenticate(PasscodeBiometricConfig.allowedAuthenticators()) ==
-            BiometricManager.BIOMETRIC_SUCCESS
+        availability(context) == PasscodeBiometricAvailability.AVAILABLE
 
     override fun authenticate(
         activity: FragmentActivity,

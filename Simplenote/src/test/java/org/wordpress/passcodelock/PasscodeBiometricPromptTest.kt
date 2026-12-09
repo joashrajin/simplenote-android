@@ -56,17 +56,17 @@ class PasscodeBiometricPromptApi30Test {
     }
 
     @Test
-    fun api30PromptUsesBiometricStrongAndDeviceCredentialWithoutNegativeButton() {
+    fun api30PromptUsesBiometricStrongOnlyWithUsePinNegativeButton() {
         val promptInfo = PasscodeBiometricConfig.buildPromptInfo(
             title = "Unlock Simplenote",
-            negativeButtonText = "Use PIN",
+            negativeButtonText = application.getString(R.string.passcode_use_pin),
         )
 
+        assertEquals(Authenticators.BIOMETRIC_STRONG, promptInfo.allowedAuthenticators)
         assertEquals(
-            Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL,
-            promptInfo.allowedAuthenticators,
+            application.getString(R.string.passcode_use_pin),
+            promptInfo.negativeButtonText.toString(),
         )
-        assertTrue(promptInfo.negativeButtonText.isEmpty())
     }
 
     @Test
@@ -78,11 +78,11 @@ class PasscodeBiometricPromptApi30Test {
         assertEquals(View.VISIBLE, biometricButton.visibility)
         assertTrue(biometricButton.isClickable)
         assertEquals(1, fakeGateway.promptCount)
+        assertEquals(Authenticators.BIOMETRIC_STRONG, fakeGateway.lastPromptInfo?.allowedAuthenticators)
         assertEquals(
-            Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL,
-            fakeGateway.lastPromptInfo?.allowedAuthenticators,
+            application.getString(R.string.passcode_use_pin),
+            fakeGateway.lastPromptInfo?.negativeButtonText?.toString(),
         )
-        assertTrue(fakeGateway.lastPromptInfo!!.negativeButtonText.isEmpty())
 
         // Dismissing/cancelling keeps keypad open without re-prompting in a loop.
         fakeGateway.lastCallback!!.onAuthenticationError(BiometricPrompt.ERROR_USER_CANCELED, "Cancelled")
@@ -135,6 +135,23 @@ class PasscodeBiometricPromptApi30Test {
         val hostActivity = Robolectric.buildActivity(Activity::class.java).create().get()
         appLock.onActivityResumed(hostActivity)
         assertNotNull(shadowOf(application).nextStartedActivity)
+    }
+
+    @Test
+    fun fingerprintDisabledDoesNotPromptAndHidesFingerprintIconAndPinUnlocks() {
+        assertTrue(appLock.disableFingerprint())
+        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
+
+        assertEquals(0, fakeGateway.promptCount)
+        assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.image_fingerprint).visibility)
+
+        activity.findViewById<View>(R.id.button1).performClick()
+        activity.findViewById<View>(R.id.button2).performClick()
+        activity.findViewById<View>(R.id.button3).performClick()
+        activity.findViewById<View>(R.id.button4).performClick()
+
+        assertTrue(activity.isFinishing)
+        assertEquals(Activity.RESULT_OK, shadowOf(activity).resultCode)
     }
 
     private companion object {
@@ -201,8 +218,12 @@ class PasscodeBiometricPromptApi29Test {
 }
 
 internal class FakeBiometricGateway(
-    private val available: Boolean,
+    private val availabilityResult: PasscodeBiometricAvailability = PasscodeBiometricAvailability.AVAILABLE,
 ) : PasscodeBiometricGateway {
+    constructor(available: Boolean) : this(
+        if (available) PasscodeBiometricAvailability.AVAILABLE else PasscodeBiometricAvailability.UNAVAILABLE,
+    )
+
     var promptCount: Int = 0
         private set
     var lastPromptInfo: BiometricPrompt.PromptInfo? = null
@@ -210,7 +231,10 @@ internal class FakeBiometricGateway(
     var lastCallback: BiometricPrompt.AuthenticationCallback? = null
         private set
 
-    override fun canAuthenticate(context: Context): Boolean = available
+    override fun availability(context: Context): PasscodeBiometricAvailability = availabilityResult
+
+    override fun canAuthenticate(context: Context): Boolean =
+        availability(context) == PasscodeBiometricAvailability.AVAILABLE
 
     override fun authenticate(
         activity: FragmentActivity,

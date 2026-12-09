@@ -250,8 +250,8 @@ public class AnalyticsTrackerTest {
         Field trackersField = AnalyticsTracker.class.getDeclaredField("TRACKERS");
         trackersField.setAccessible(true);
         ((List<?>) trackersField.get(null)).clear();
-        setOptionalField("sPendingUsername", null);
-        setOptionalField("sHasPendingMetadata", false);
+        setOptionalField("pendingUsername", null);
+        setOptionalField("hasPendingMetadata", false);
     }
 
     private static void setOptionalField(String name, Object value) throws Exception {

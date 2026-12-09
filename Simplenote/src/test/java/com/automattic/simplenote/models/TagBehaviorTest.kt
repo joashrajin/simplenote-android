@@ -25,10 +25,10 @@ class TagBehaviorTest {
     @Test
     fun nameFallsBackToSimperiumKeyUntilSet() {
         val tag = Tag("tag-key")
-        assertEquals("tag-key", tag.getName())
+        assertEquals("tag-key", tag.name)
 
-        tag.setName("Custom Name")
-        assertEquals("Custom Name", tag.getName())
+        tag.name = "Custom Name"
+        assertEquals("Custom Name", tag.name)
     }
 
     @Test
@@ -66,7 +66,7 @@ class TagBehaviorTest {
 
         val oldTag = Tag(TagUtils.hashTag("oldtag")).apply {
             setBucket(tagsBucket)
-            setName("oldtag")
+            name = "oldtag"
         }
 
         oldTag.renameTo("oldtag", "newtag", 3, notesBucket)
@@ -85,9 +85,9 @@ class TagBehaviorTest {
 
         val built = schema.build("k1", JSONObject().put(Tag.NAME_PROPERTY, "Built"))
         assertEquals("k1", built.simperiumKey)
-        assertEquals("Built", built.getName())
+        assertEquals("Built", built.name)
 
         schema.update(built, JSONObject().put(Tag.NAME_PROPERTY, "Updated"))
-        assertEquals("Updated", built.getName())
+        assertEquals("Updated", built.name)
     }
 }

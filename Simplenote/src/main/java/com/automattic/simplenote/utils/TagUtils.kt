@@ -28,7 +28,7 @@ object TagUtils {
     fun createTag(bucket: Bucket<Tag>, name: String, index: Int) {
         try {
             val tag = bucket.newObject(hashTag(name))
-            tag.setName(name)
+            tag.name = name
             tag.setIndex(index)
             tag.save()
         } catch (e: BucketObjectNameInvalid) {

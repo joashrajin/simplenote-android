@@ -113,8 +113,8 @@ class TagsAdapter private constructor(
         internal constructor(id: Int, tag: Tag) : this(
             id.toLong(),
             tag.getSimperiumKey(),
-            tag.getName(),
-            NoteFilter.InTag(tag.getName())
+            tag.name,
+            NoteFilter.InTag(tag.name)
         )
 
         internal constructor(id: Int, resourceId: Int, filter: NoteFilter) : this(

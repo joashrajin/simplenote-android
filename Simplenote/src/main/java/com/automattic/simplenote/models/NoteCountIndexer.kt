@@ -7,7 +7,7 @@ import com.simperium.client.BucketSchema.Indexer
 class NoteCountIndexer(private val notesBucket: Bucket<Note>) : Indexer<Tag> {
 
     override fun index(tag: Tag): List<Index> {
-        val count = Note.allInTag(notesBucket, tag.getName()).count()
+        val count = Note.allInTag(notesBucket, tag.name).count()
         return listOf(Index(Tag.NOTE_COUNT_INDEX_NAME, count))
     }
 }

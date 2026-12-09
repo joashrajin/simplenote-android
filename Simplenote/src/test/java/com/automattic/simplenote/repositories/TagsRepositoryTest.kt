@@ -70,7 +70,7 @@ class TagsRepositoryTest {
         assertTrue(repository.saveTag("work"))
 
         inOrder(tag) {
-            verify(tag).setName("work")
+            verify(tag).name = "work"
             verify(tag).setIndex(4)
             verify(tag).save()
         }

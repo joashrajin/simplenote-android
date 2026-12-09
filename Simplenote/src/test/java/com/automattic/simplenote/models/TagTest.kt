@@ -36,7 +36,7 @@ class TagTest {
 
         tag = Tag(TagUtils.hashTag(NEW_TAG)).apply {
             setBucket(tagsBucket)
-            setName(OLD_TAG)
+            name = OLD_TAG
         }
     }
 
@@ -77,7 +77,7 @@ class TagTest {
         verify(note).tags = listOf(NEW_TAG)
         verify(note).save()
         verify(cursor).close()
-        assertEquals(NEW_TAG, tag.getName())
+        assertEquals(NEW_TAG, tag.name)
     }
 
     private companion object {

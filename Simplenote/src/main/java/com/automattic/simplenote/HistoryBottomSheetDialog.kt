@@ -1,227 +1,203 @@
-package com.automattic.simplenote;
+package com.automattic.simplenote
 
-import android.app.Dialog;
-import android.content.DialogInterface;
-import android.os.Bundle;
-import android.view.LayoutInflater;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.FrameLayout;
-import android.widget.SeekBar;
-import android.widget.TextView;
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.RevisionsResult
+import com.automattic.simplenote.utils.DateTimeUtils
+import com.automattic.simplenote.utils.HapticFeedbackUtils
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import java.util.Calendar
 
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-import androidx.fragment.app.Fragment;
-import androidx.fragment.app.FragmentManager;
+class HistoryBottomSheetDialog(
+    private val fragment: Fragment,
+    private val listener: HistorySheetListener,
+) : BottomSheetDialogBase() {
+    private var noteRevisionsList: ArrayList<Note>? = null
+    private var note: Note? = null
+    private var historySeekBar: SeekBar? = null
+    private var historyDate: TextView? = null
+    private var buttonRestore: View? = null
+    private var errorText: View? = null
+    private var loadingView: View? = null
+    private var progressBar: View? = null
+    private var sliderView: View? = null
+    private var didTapButton: Boolean = false
+    private var revisionsRequestGeneration: Long = 0L
 
-import com.automattic.simplenote.models.Note;
-import com.automattic.simplenote.repositories.RevisionsResult;
-import com.automattic.simplenote.utils.DateTimeUtils;
-import com.automattic.simplenote.utils.HapticFeedbackUtils;
-import com.google.android.material.bottomsheet.BottomSheetBehavior;
-import com.google.android.material.bottomsheet.BottomSheetDialog;
+    val isHistoryLoaded: Boolean
+        get() = dialog?.isShowing == true && sliderView?.visibility == View.VISIBLE
 
-import java.util.ArrayList;
-import java.util.Calendar;
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View? {
+        val history = LayoutInflater.from(fragment.requireContext()).inflate(R.layout.bottom_sheet_history, null, false)
+        historyDate = history.findViewById(R.id.history_date)
+        historySeekBar = history.findViewById(R.id.seek_bar)
+        progressBar = history.findViewById(R.id.history_progress_bar)
+        errorText = history.findViewById(R.id.history_error_text)
+        loadingView = history.findViewById(R.id.history_loading_view)
+        sliderView = history.findViewById(R.id.history_slider_view)
 
-public class HistoryBottomSheetDialog extends BottomSheetDialogBase {
-    public static final String TAG = HistoryBottomSheetDialog.class.getSimpleName();
-
-    private ArrayList<Note> mNoteRevisionsList;
-    private Fragment mFragment;
-    private HistorySheetListener mListener;
-    private Note mNote;
-    private SeekBar mHistorySeekBar;
-    private TextView mHistoryDate;
-    private View mButtonRestore;
-    private View mErrorText;
-    private View mLoadingView;
-    private View mProgressBar;
-    private View mSliderView;
-    private boolean mDidTapButton;
-    private long mRevisionsRequestGeneration;
-
-    public HistoryBottomSheetDialog(@NonNull final Fragment fragment, @NonNull final HistorySheetListener historySheetListener) {
-        mFragment = fragment;
-        mListener = historySheetListener;
-    }
-
-    public boolean isHistoryLoaded() {
-        return getDialog() != null && getDialog().isShowing() && mSliderView.getVisibility() == View.VISIBLE;
-    }
-
-    @Nullable
-    @Override
-    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
-        View history = LayoutInflater.from(mFragment.requireContext()).inflate(R.layout.bottom_sheet_history, null, false);
-        mHistoryDate = history.findViewById(R.id.history_date);
-        mHistorySeekBar = history.findViewById(R.id.seek_bar);
-        mProgressBar = history.findViewById(R.id.history_progress_bar);
-        mErrorText = history.findViewById(R.id.history_error_text);
-        mLoadingView = history.findViewById(R.id.history_loading_view);
-        mSliderView = history.findViewById(R.id.history_slider_view);
-
-        mHistorySeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (mNoteRevisionsList == null || getDialog() != null && !getDialog().isShowing()) {
-                    return;
+        historySeekBar?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                val revisions = noteRevisionsList
+                if (revisions == null || dialog?.isShowing == false) {
+                    return
                 }
 
                 if (fromUser) {
-                    HapticFeedbackUtils.performClockTick(seekBar);
+                    HapticFeedbackUtils.performClockTick(seekBar)
                 }
 
-                Calendar noteDate = null;
-
-                if (progress == mNoteRevisionsList.size() && mNote != null) {
-                    mListener.onHistoryUpdateNote(mNote.getContent());
-                    noteDate = mNote.getModificationDate();
-                    mButtonRestore.setEnabled(false);
-                } else if (progress < mNoteRevisionsList.size() && mNoteRevisionsList.get(progress) != null) {
-                    Note revisedNote = mNoteRevisionsList.get(progress);
-                    noteDate = revisedNote.getModificationDate();
-                    mListener.onHistoryUpdateNote(revisedNote.getContent());
-                    mButtonRestore.setEnabled(true);
+                var noteDate: Calendar? = null
+                val currentNote = note
+                if (progress == revisions.size && currentNote != null) {
+                    listener.onHistoryUpdateNote(currentNote.content)
+                    noteDate = currentNote.modificationDate
+                    buttonRestore?.isEnabled = false
+                } else if (progress < revisions.size) {
+                    val revisedNote = revisions[progress]
+                    noteDate = revisedNote.modificationDate
+                    listener.onHistoryUpdateNote(revisedNote.content)
+                    buttonRestore?.isEnabled = true
                 }
 
                 if (noteDate != null) {
-                    mHistoryDate.setText(DateTimeUtils.getDateTextString(requireContext(), noteDate));
-                    mHistoryDate.setVisibility(View.VISIBLE);
+                    historyDate?.text = DateTimeUtils.getDateTextString(requireContext(), noteDate)
+                    historyDate?.visibility = View.VISIBLE
                 } else {
-                    mHistoryDate.setVisibility(View.GONE);
+                    historyDate?.visibility = View.GONE
                 }
             }
 
-            @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {
-            }
+            override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
 
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {
-            }
-        });
+            override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
+        })
 
-        View cancelHistoryButton = history.findViewById(R.id.cancel_history_button);
-        cancelHistoryButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                mDidTapButton = true;
-                mListener.onHistoryCancelClicked();
-            }
-        });
+        history.findViewById<View>(R.id.cancel_history_button).setOnClickListener {
+            didTapButton = true
+            listener.onHistoryCancelClicked()
+        }
 
-        mButtonRestore = history.findViewById(R.id.restore_history_button);
-        mButtonRestore.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                HapticFeedbackUtils.performConfirm(v);
-                mDidTapButton = true;
-                mListener.onHistoryRestoreClicked();
+        buttonRestore = history.findViewById<View>(R.id.restore_history_button).apply {
+            setOnClickListener { v ->
+                HapticFeedbackUtils.performConfirm(v)
+                didTapButton = true
+                listener.onHistoryRestoreClicked()
             }
-        });
+        }
 
-        if (getDialog() != null) {
-            getDialog().setOnDismissListener(new DialogInterface.OnDismissListener() {
-                @Override
-                public void onDismiss(DialogInterface dialog) {
-                    mRevisionsRequestGeneration++;
-                    mNoteRevisionsList = null;
-                    mNote = null;
-                    mListener.onHistoryDismissed();
-                }
-            });
+        dialog?.let { currentDialog ->
+            currentDialog.setOnDismissListener {
+                revisionsRequestGeneration++
+                noteRevisionsList = null
+                note = null
+                listener.onHistoryDismissed()
+            }
 
             // Set peek height to full height of view (i.e. set STATE_EXPANDED) to avoid buttons
             // being off screen when bottom sheet is shown.
-            getDialog().setOnShowListener(new DialogInterface.OnShowListener() {
-                @Override
-                public void onShow(DialogInterface dialogInterface) {
-                    BottomSheetBehavior<FrameLayout> behavior = ((BottomSheetDialog) dialogInterface).getBehavior();
-                    behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
-                    behavior.setSkipCollapsed(true);
-                }
-            });
+            currentDialog.setOnShowListener { dialogInterface ->
+                val behavior: BottomSheetBehavior<FrameLayout> = (dialogInterface as BottomSheetDialog).behavior
+                behavior.state = BottomSheetBehavior.STATE_EXPANDED
+                behavior.skipCollapsed = true
+            }
 
-            getDialog().setContentView(history);
+            currentDialog.setContentView(history)
         }
 
-        return super.onCreateView(inflater, container, savedInstanceState);
+        return super.onCreateView(inflater, container, savedInstanceState)
     }
 
-    public void show(FragmentManager manager, Note note) {
-        if (mFragment.isAdded()) {
-            mNote = note;
-            mNoteRevisionsList = null;
-            mDidTapButton = false;
-            showNow(manager, TAG);
-            setProgressBar();
+    fun show(manager: FragmentManager, note: Note) {
+        if (fragment.isAdded) {
+            this.note = note
+            noteRevisionsList = null
+            didTapButton = false
+            showNow(manager, TAG)
+            setProgressBar()
         }
     }
 
-    public boolean didTapOnButton() {
-        return mDidTapButton;
-    }
+    fun didTapOnButton(): Boolean = didTapButton
 
-    public void updateProgressBar() {
-        if (getDialog() != null && getDialog().isShowing()) {
-            setProgressBar();
+    fun updateProgressBar() {
+        if (dialog?.isShowing == true) {
+            setProgressBar()
         }
     }
 
-    public long beginRevisionsRequest() {
-        mNoteRevisionsList = null;
-        return ++mRevisionsRequestGeneration;
+    fun beginRevisionsRequest(): Long {
+        noteRevisionsList = null
+        return ++revisionsRequestGeneration
     }
 
-    public void onRevisionsResult(long requestGeneration, RevisionsResult result) {
-        if (requestGeneration != mRevisionsRequestGeneration) {
-            return;
+    fun onRevisionsResult(requestGeneration: Long, result: RevisionsResult) {
+        if (requestGeneration != revisionsRequestGeneration) {
+            return
         }
 
-        if (result instanceof RevisionsResult.Success) {
-            if (!mFragment.isAdded() || mNote == null) {
-                return;
+        if (result is RevisionsResult.Success) {
+            if (!fragment.isAdded || note == null) {
+                return
             }
 
             // Copy into an array list, to work better with the 0-index based seekbar
-            mNoteRevisionsList = new ArrayList<>(((RevisionsResult.Success) result).getRevisions());
-            updateProgressBar();
+            noteRevisionsList = ArrayList(result.revisions)
+            updateProgressBar()
         } else {
-            if (!mFragment.isAdded()) {
-                return;
+            if (!fragment.isAdded) {
+                return
             }
 
-            Dialog dialog = getDialog();
-            if (dialog == null || !dialog.isShowing() || mProgressBar == null || mErrorText == null) {
-                return;
+            val currentDialog = dialog
+            val progress = progressBar
+            val error = errorText
+            if (currentDialog == null || !currentDialog.isShowing || progress == null || error == null) {
+                return
             }
 
-            mProgressBar.setVisibility(View.GONE);
-            mErrorText.setVisibility(View.VISIBLE);
+            progress.visibility = View.GONE
+            error.visibility = View.VISIBLE
         }
     }
 
-    private void setProgressBar() {
-        int totalRevs = mNoteRevisionsList == null ? 0 : mNoteRevisionsList.size();
+    private fun setProgressBar() {
+        val totalRevs = noteRevisionsList?.size ?: 0
 
         if (totalRevs > 0) {
-            mHistorySeekBar.setMax(totalRevs);
-            mHistorySeekBar.setProgress(totalRevs);
-            mHistoryDate.setText(DateTimeUtils.getDateTextString(requireContext(), mNote.getModificationDate()));
-            mLoadingView.setVisibility(View.GONE);
-            mSliderView.setVisibility(View.VISIBLE);
+            historySeekBar?.max = totalRevs
+            historySeekBar?.progress = totalRevs
+            historyDate?.text = DateTimeUtils.getDateTextString(requireContext(), note?.modificationDate)
+            loadingView?.visibility = View.GONE
+            sliderView?.visibility = View.VISIBLE
         } else {
-            mLoadingView.setVisibility(View.VISIBLE);
-            mSliderView.setVisibility(View.INVISIBLE);
+            loadingView?.visibility = View.VISIBLE
+            sliderView?.visibility = View.INVISIBLE
         }
     }
 
-    public interface HistorySheetListener {
-        void onHistoryCancelClicked();
-        void onHistoryDismissed();
-        void onHistoryRestoreClicked();
-        void onHistoryUpdateNote(String content);
+    interface HistorySheetListener {
+        fun onHistoryCancelClicked()
+        fun onHistoryDismissed()
+        fun onHistoryRestoreClicked()
+        fun onHistoryUpdateNote(content: String)
+    }
+
+    companion object {
+        @JvmField
+        val TAG: String = HistoryBottomSheetDialog::class.java.simpleName
     }
 }

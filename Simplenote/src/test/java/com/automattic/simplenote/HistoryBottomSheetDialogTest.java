@@ -48,17 +48,17 @@ public class HistoryBottomSheetDialogTest {
         Note newNote = mock(Note.class);
         ArrayList<Note> oldRevisions = new ArrayList<>();
         oldRevisions.add(mock(Note.class));
-        ReflectionHelpers.setField(sheet, "mNote", oldNote);
-        ReflectionHelpers.setField(sheet, "mNoteRevisionsList", oldRevisions);
-        ReflectionHelpers.setField(sheet, "mLoadingView", mock(View.class));
-        ReflectionHelpers.setField(sheet, "mSliderView", mock(View.class));
+        ReflectionHelpers.setField(sheet, "note", oldNote);
+        ReflectionHelpers.setField(sheet, "noteRevisionsList", oldRevisions);
+        ReflectionHelpers.setField(sheet, "loadingView", mock(View.class));
+        ReflectionHelpers.setField(sheet, "sliderView", mock(View.class));
 
         AtomicReference<Note> noteAtShow = new AtomicReference<>();
         AtomicReference<ArrayList<Note>> revisionsAtShow = new AtomicReference<>();
         doAnswer(invocation -> {
-            noteAtShow.set(ReflectionHelpers.getField(sheet, "mNote"));
-            revisionsAtShow.set(ReflectionHelpers.getField(sheet, "mNoteRevisionsList"));
-            ReflectionHelpers.setField(sheet, "mNoteRevisionsList", null);
+            noteAtShow.set(ReflectionHelpers.getField(sheet, "note"));
+            revisionsAtShow.set(ReflectionHelpers.getField(sheet, "noteRevisionsList"));
+            ReflectionHelpers.setField(sheet, "noteRevisionsList", null);
             return null;
         }).when(sheet).showNow(any(FragmentManager.class), eq(HistoryBottomSheetDialog.TAG));
 
@@ -73,14 +73,14 @@ public class HistoryBottomSheetDialogTest {
         Note currentNote = mock(Note.class);
         Note olderRevision = mock(Note.class);
         Note currentRevision = mock(Note.class);
-        ReflectionHelpers.setField(mSheet, "mNote", currentNote);
+        ReflectionHelpers.setField(mSheet, "note", currentNote);
         long olderGeneration = mSheet.beginRevisionsRequest();
         long currentGeneration = mSheet.beginRevisionsRequest();
 
         mSheet.onRevisionsResult(currentGeneration, revisionsResult(currentRevision));
         mSheet.onRevisionsResult(olderGeneration, revisionsResult(olderRevision));
 
-        ArrayList<Note> revisions = ReflectionHelpers.getField(mSheet, "mNoteRevisionsList");
+        ArrayList<Note> revisions = ReflectionHelpers.getField(mSheet, "noteRevisionsList");
         assertSame(currentRevision, revisions.get(0));
     }
 
@@ -89,7 +89,7 @@ public class HistoryBottomSheetDialogTest {
         Note currentNote = mock(Note.class);
         Note olderRevision = mock(Note.class);
         ArrayList<Runnable> deliveries = new ArrayList<>();
-        ReflectionHelpers.setField(mSheet, "mNote", currentNote);
+        ReflectionHelpers.setField(mSheet, "note", currentNote);
         long olderGeneration = mSheet.beginRevisionsRequest();
         RevisionsResult olderResult = revisionsResult(olderRevision);
 
@@ -97,7 +97,7 @@ public class HistoryBottomSheetDialogTest {
         mSheet.beginRevisionsRequest();
         deliveries.get(0).run();
 
-        assertNull(ReflectionHelpers.getField(mSheet, "mNoteRevisionsList"));
+        assertNull(ReflectionHelpers.getField(mSheet, "noteRevisionsList"));
     }
 
     @Test
@@ -112,8 +112,8 @@ public class HistoryBottomSheetDialogTest {
         View error = mock(View.class);
         when(dialog.isShowing()).thenReturn(true);
         ReflectionHelpers.setField(mSheet, "mDialog", dialog);
-        ReflectionHelpers.setField(mSheet, "mProgressBar", progress);
-        ReflectionHelpers.setField(mSheet, "mErrorText", error);
+        ReflectionHelpers.setField(mSheet, "progressBar", progress);
+        ReflectionHelpers.setField(mSheet, "errorText", error);
 
         mSheet.onRevisionsResult(mSheet.beginRevisionsRequest(), RevisionsResult.Failure.INSTANCE);
 

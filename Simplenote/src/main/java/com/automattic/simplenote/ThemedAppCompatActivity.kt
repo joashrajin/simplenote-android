@@ -1,0 +1,116 @@
+package com.automattic.simplenote
+
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.os.Bundle
+import android.util.TypedValue
+import androidx.annotation.StyleRes
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.res.ResourcesCompat
+import androidx.lifecycle.Lifecycle
+import androidx.preference.PreferenceManager
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.StyleOverlayUtils
+import com.automattic.simplenote.utils.SystemBarUtils
+import com.automattic.simplenote.utils.ThemeUtils
+
+/**
+ * Abstract class to apply theme based on [PrefUtils.PREF_STYLE_INDEX]
+ * to any [AppCompatActivity] that extends it.
+ */
+abstract class ThemedAppCompatActivity :
+    AppCompatActivity(),
+    SharedPreferences.OnSharedPreferenceChangeListener {
+
+    @StyleRes
+    private var styleOverlay: Int = 0
+    private var themeChanged: Boolean = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        ThemeUtils.setTheme(this)
+        super.onCreate(savedInstanceState)
+        setTheme(R.style.Theme_Simplestyle)
+        styleOverlay = StyleOverlayUtils.getStyleOverlay(this)
+        applyStyleOverlay()
+        SystemBarUtils.applyEdgeToEdge(this)
+        PreferenceManager.getDefaultSharedPreferences(this).registerOnSharedPreferenceChangeListener(this)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        applyStyleOverlay()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyStyleOverlay()
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+        if (themeChanged) {
+            recreate()
+            themeChanged = false
+        }
+    }
+
+    override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
+        if (key == PrefUtils.PREF_THEME || key == PrefUtils.PREF_STYLE_INDEX) {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                recreate()
+            } else {
+                themeChanged = true
+            }
+        }
+    }
+
+    override fun recreate() {
+        val intent = Intent(this, javaClass).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            this@ThemedAppCompatActivity.intent.extras?.let { putExtras(it) }
+        }
+        startActivity(intent)
+        @Suppress("DEPRECATION")
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        finish()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        PreferenceManager.getDefaultSharedPreferences(this).unregisterOnSharedPreferenceChangeListener(this)
+    }
+
+    private fun applyStyleOverlay() {
+        if (styleOverlay == 0) {
+            return
+        }
+
+        val activityTheme = theme
+        activityTheme.applyStyle(styleOverlay, true)
+
+        val decorTheme = window.decorView.context.theme
+        if (decorTheme !== activityTheme) {
+            decorTheme.applyStyle(styleOverlay, true)
+        }
+
+        val backgroundValue = TypedValue()
+        if (!activityTheme.resolveAttribute(android.R.attr.windowBackground, backgroundValue, true)) {
+            return
+        }
+
+        val background: Drawable? = when {
+            backgroundValue.resourceId != 0 ->
+                ResourcesCompat.getDrawable(resources, backgroundValue.resourceId, activityTheme)
+            backgroundValue.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT ->
+                ColorDrawable(backgroundValue.data)
+            else -> null
+        }
+
+        if (background != null) {
+            window.setBackgroundDrawable(background)
+        }
+    }
+}

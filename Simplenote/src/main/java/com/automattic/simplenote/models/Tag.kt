@@ -12,12 +12,12 @@ import com.simperium.client.Query.ComparisonType
 import org.json.JSONObject
 import java.util.Locale
 
-class Tag : BucketObject {
+open class Tag : BucketObject {
     constructor(key: String?) : super(key, JSONObject())
 
     constructor(key: String?, properties: JSONObject?) : super(key, properties)
 
-    var name: String
+    open var name: String
         get() = (getProperty(NAME_PROPERTY) as? String) ?: simperiumKey
         set(value) {
             setProperty(NAME_PROPERTY, value)

@@ -1,46 +1,42 @@
-package com.automattic.simplenote.models;
+package com.automattic.simplenote.models
 
-import static org.junit.Assert.assertEquals;
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Test
 
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-import org.junit.Test;
-
-import java.util.Arrays;
-
-public class PreferencesTest {
+class PreferencesTest {
     @Test
-    public void nonStringRecentSearchEntriesAreIgnored() throws JSONException {
-        JSONArray recents = new JSONArray()
-                .put("alpha")
-                .put(7)
-                .put("7")
-                .put(true)
-                .put(new JSONObject().put("key", "value"))
-                .put(JSONObject.NULL)
-                .put("")
-                .put("beta");
-        Preferences preferences = preferences(recents);
+    fun nonStringRecentSearchEntriesAreIgnored() {
+        val recents = JSONArray()
+            .put("alpha")
+            .put(7)
+            .put("7")
+            .put(true)
+            .put(JSONObject().put("key", "value"))
+            .put(JSONObject.NULL)
+            .put("")
+            .put("beta")
+        val preferences = preferences(recents)
 
-        assertEquals(Arrays.asList("alpha", "7", "beta"), preferences.getRecentSearches());
+        assertEquals(listOf("alpha", "7", "beta"), preferences.recentSearches)
     }
 
     @Test
-    public void stringRecentSearchEntriesPreserveValuesAndOrder() throws JSONException {
-        JSONArray recents = new JSONArray()
-                .put(" first ")
-                .put("repeat")
-                .put("")
-                .put("repeat")
-                .put("7");
-        Preferences preferences = preferences(recents);
+    fun stringRecentSearchEntriesPreserveValuesAndOrder() {
+        val recents = JSONArray()
+            .put(" first ")
+            .put("repeat")
+            .put("")
+            .put("repeat")
+            .put("7")
+        val preferences = preferences(recents)
 
-        assertEquals(Arrays.asList(" first ", "repeat", "repeat", "7"), preferences.getRecentSearches());
+        assertEquals(listOf(" first ", "repeat", "repeat", "7"), preferences.recentSearches)
     }
 
-    private Preferences preferences(JSONArray recents) throws JSONException {
-        JSONObject properties = new JSONObject().put("recent_searches", recents);
-        return new Preferences.Schema().build(Preferences.PREFERENCES_OBJECT_KEY, properties);
+    private fun preferences(recents: JSONArray): Preferences {
+        val properties = JSONObject().put("recent_searches", recents)
+        return Preferences.Schema().build(Preferences.PREFERENCES_OBJECT_KEY, properties)
     }
 }

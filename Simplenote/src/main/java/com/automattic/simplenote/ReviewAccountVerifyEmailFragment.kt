@@ -1,215 +1,226 @@
-package com.automattic.simplenote;
+package com.automattic.simplenote
 
-import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.text.Html;
-import android.view.LayoutInflater;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.ImageView;
-import android.widget.TextView;
-import android.widget.Toast;
-
-import androidx.annotation.NonNull;
-import androidx.annotation.StringRes;
-import androidx.appcompat.widget.AppCompatButton;
-import androidx.fragment.app.Fragment;
-import androidx.lifecycle.LifecycleOwnerKt;
-
-import com.automattic.simplenote.FullScreenDialogFragment.FullScreenDialogContent;
-import com.automattic.simplenote.FullScreenDialogFragment.FullScreenDialogController;
-import com.automattic.simplenote.analytics.AnalyticsTracker;
-import com.automattic.simplenote.repositories.AccountStatus;
-import com.automattic.simplenote.utils.AccountNetworkUtils;
-import com.automattic.simplenote.utils.AccountVerificationEmailHandler;
-import com.automattic.simplenote.utils.AppLog;
-import com.automattic.simplenote.utils.BrowserUtils;
-import com.automattic.simplenote.utils.NetworkUtils;
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.annotation.StringRes
+import androidx.appcompat.widget.AppCompatButton
+import androidx.core.text.HtmlCompat
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.automattic.simplenote.FullScreenDialogFragment.FullScreenDialogContent
+import com.automattic.simplenote.FullScreenDialogFragment.FullScreenDialogController
+import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.repositories.AccountStatus
+import com.automattic.simplenote.utils.AccountNetworkUtils
+import com.automattic.simplenote.utils.AccountVerificationEmailHandler
+import com.automattic.simplenote.utils.AppLog
+import com.automattic.simplenote.utils.BrowserUtils
+import com.automattic.simplenote.utils.NetworkUtils
 
 /**
- * A {@link FullScreenDialogFragment} for reviewing an account and verifying an email address.  When
+ * A [FullScreenDialogFragment] for reviewing an account and verifying an email address. When
  * an account has not been confirmed through a verification email link, the review account interface
- * is shown.  If a verification email has been sent, the verify email interface is shown.
+ * is shown. If a verification email has been sent, the verify email interface is shown.
  */
-public class ReviewAccountVerifyEmailFragment extends Fragment implements FullScreenDialogContent {
-    public static final String EXTRA_SENT_EMAIL = "EXTRA_SENT_EMAIL";
+class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
+    private var buttonPrimary: AppCompatButton? = null
+    private var buttonSecondary: AppCompatButton? = null
+    private var dialogController: FullScreenDialogController? = null
+    private var imageIcon: ImageView? = null
+    private var email: String? = null
+    private var textSubtitle: TextView? = null
+    private var textTitle: TextView? = null
+    private var hasSentEmail: Boolean = false
 
-    private static final String URL_SETTINGS_REDIRECT = "https://app.simplenote.com/settings/";
-    private static final String URL_VERIFY_EMAIL = "https://app.simplenote.com/account/verify-email/";
-    private static final int TIMEOUT_SECONDS = 30;
+    override fun onConfirmClicked(controller: FullScreenDialogController): Boolean = handleConfirm()
 
-    private AppCompatButton mButtonPrimary;
-    private AppCompatButton mButtonSecondary;
-    private FullScreenDialogController mDialogController;
-    private ImageView mImageIcon;
-    private String mEmail;
-    private TextView mTextSubtitle;
-    private TextView mTextTitle;
-    private boolean mHasSentEmail;
-
-    @Override
-    public boolean onConfirmClicked(FullScreenDialogController controller) {
-        if (!NetworkUtils.isNetworkAvailable(requireContext())) {
-            Toast.makeText(requireContext(), R.string.error_network_required, Toast.LENGTH_LONG).show();
-            return false;
+    private fun handleConfirm(): Boolean {
+        val context = requireContext()
+        if (!NetworkUtils.isNetworkAvailable(context)) {
+            Toast.makeText(context, R.string.error_network_required, Toast.LENGTH_LONG).show()
+            return false
         }
 
-        if (mHasSentEmail) {
-            Toast.makeText(requireContext(), R.string.toast_email_sent, Toast.LENGTH_SHORT).show();
+        if (hasSentEmail) {
+            Toast.makeText(context, R.string.toast_email_sent, Toast.LENGTH_SHORT).show()
         } else {
-            showVerifyEmail();
+            showVerifyEmail()
         }
 
-        sendVerificationEmail();
-        return false;
+        sendVerificationEmail()
+        return false
     }
 
-    @Override
-    public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
-        View layout = inflater.inflate(R.layout.fragment_review_account_verify_email, container, false);
-        mHasSentEmail = getArguments() != null && getArguments().getBoolean(EXTRA_SENT_EMAIL);
-        mEmail = AccountStreams.accountRepository(requireContext()).userEmail();
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View? {
+        val layout = inflater.inflate(R.layout.fragment_review_account_verify_email, container, false)
+        hasSentEmail = arguments?.getBoolean(EXTRA_SENT_EMAIL) == true
+        email = AccountStreams.accountRepository(requireContext()).userEmail()
 
-        mImageIcon = layout.findViewById(R.id.image);
-        mImageIcon.setImageResource(mHasSentEmail ? R.drawable.ic_mail_24dp : R.drawable.ic_warning_24dp);
-        mImageIcon.setContentDescription(getString(mHasSentEmail ? R.string.description_mail : R.string.description_warning));
+        imageIcon = layout.findViewById<ImageView>(R.id.image).apply {
+            setImageResource(if (hasSentEmail) R.drawable.ic_mail_24dp else R.drawable.ic_warning_24dp)
+            contentDescription = getString(
+                if (hasSentEmail) R.string.description_mail else R.string.description_warning,
+            )
+        }
 
-        @StringRes int title = mHasSentEmail ? R.string.fullscreen_verify_email_title : R.string.fullscreen_review_account_title;
-        mTextTitle = layout.findViewById(R.id.text_title);
-        mTextTitle.setText(title);
+        @StringRes val title = if (hasSentEmail) {
+            R.string.fullscreen_verify_email_title
+        } else {
+            R.string.fullscreen_review_account_title
+        }
+        textTitle = layout.findViewById<TextView>(R.id.text_title).apply {
+            setText(title)
+        }
 
-        @StringRes int subtitle = mHasSentEmail ? R.string.fullscreen_verify_email_subtitle : R.string.fullscreen_review_account_subtitle;
-        mTextSubtitle = layout.findViewById(R.id.text_subtitle);
-        mTextSubtitle.setText(Html.fromHtml(String.format(getResources().getString(subtitle), mEmail)));
+        @StringRes val subtitle = if (hasSentEmail) {
+            R.string.fullscreen_verify_email_subtitle
+        } else {
+            R.string.fullscreen_review_account_subtitle
+        }
+        textSubtitle = layout.findViewById<TextView>(R.id.text_subtitle).apply {
+            text = HtmlCompat.fromHtml(
+                String.format(resources.getString(subtitle), email),
+                HtmlCompat.FROM_HTML_MODE_LEGACY,
+            )
+        }
 
-        mButtonPrimary = layout.findViewById(R.id.button_primary);
-        mButtonPrimary.setOnClickListener(
-            new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
+        buttonPrimary = layout.findViewById<AppCompatButton>(R.id.button_primary).apply {
+            setOnClickListener {
+                AnalyticsTracker.track(
+                    AnalyticsTracker.Stat.VERIFICATION_CONFIRM_BUTTON_TAPPED,
+                    AnalyticsTracker.CATEGORY_USER,
+                    "verification_confirm",
+                )
+                handleConfirm()
+            }
+            visibility = if (hasSentEmail) View.GONE else View.VISIBLE
+        }
+
+        buttonSecondary = layout.findViewById<AppCompatButton>(R.id.button_secondary).apply {
+            setOnClickListener {
+                if (hasSentEmail) {
                     AnalyticsTracker.track(
-                        AnalyticsTracker.Stat.VERIFICATION_CONFIRM_BUTTON_TAPPED,
+                        AnalyticsTracker.Stat.VERIFICATION_RESEND_EMAIL_BUTTON_TAPPED,
                         AnalyticsTracker.CATEGORY_USER,
-                        "verification_confirm"
-                    );
-                    onConfirmClicked(mDialogController);
+                        "verification_resend_email",
+                    )
+                    handleConfirm()
+                } else {
+                    AnalyticsTracker.track(
+                        AnalyticsTracker.Stat.VERIFICATION_CHANGE_EMAIL_BUTTON_TAPPED,
+                        AnalyticsTracker.CATEGORY_USER,
+                        "verification_change_email",
+                    )
+                    BrowserUtils.launchBrowserOrShowError(requireContext(), URL_SETTINGS_REDIRECT)
                 }
             }
-        );
-        mButtonPrimary.setVisibility(mHasSentEmail ? View.GONE : View.VISIBLE);
+            setText(
+                if (hasSentEmail) {
+                    R.string.fullscreen_verify_email_button_secondary
+                } else {
+                    R.string.fullscreen_review_account_button_secondary
+                },
+            )
+        }
 
-        mButtonSecondary = layout.findViewById(R.id.button_secondary);
-        mButtonSecondary.setOnClickListener(
-            new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (mHasSentEmail) {
-                        AnalyticsTracker.track(
-                            AnalyticsTracker.Stat.VERIFICATION_RESEND_EMAIL_BUTTON_TAPPED,
-                            AnalyticsTracker.CATEGORY_USER,
-                            "verification_resend_email"
-                        );
-                        onConfirmClicked(mDialogController);
-                    } else {
-                        AnalyticsTracker.track(
-                            AnalyticsTracker.Stat.VERIFICATION_CHANGE_EMAIL_BUTTON_TAPPED,
-                            AnalyticsTracker.CATEGORY_USER,
-                            "verification_change_email"
-                        );
-                        BrowserUtils.launchBrowserOrShowError(requireContext(), URL_SETTINGS_REDIRECT);
-                    }
-                }
-            }
-        );
-        mButtonSecondary.setText(mHasSentEmail ? R.string.fullscreen_verify_email_button_secondary : R.string.fullscreen_review_account_button_secondary);
-
-        return layout;
+        return layout
     }
 
-    @Override
-    public void onDestroyView() {
-        super.onDestroyView();
+    override fun onDestroyView() {
+        buttonPrimary = null
+        buttonSecondary = null
+        imageIcon = null
+        textSubtitle = null
+        textTitle = null
+        super.onDestroyView()
     }
 
-    @Override
-    public boolean onDismissClicked(FullScreenDialogController controller) {
+    override fun onDismissClicked(controller: FullScreenDialogController): Boolean {
         AnalyticsTracker.track(
             AnalyticsTracker.Stat.VERIFICATION_DISMISSED,
             AnalyticsTracker.CATEGORY_USER,
-            "verification_dismissed"
-        );
-        return false;
+            "verification_dismissed",
+        )
+        return false
     }
 
-    @Override
-    public void onResume() {
-        super.onResume();
-
-        new Handler(Looper.getMainLooper()).post(
-            new Runnable() {
-                @Override
-                public void run() {
-                    dismissIfVerified();
-                }
-            }
-        );
+    override fun onResume() {
+        super.onResume()
+        Handler(Looper.getMainLooper()).post { dismissIfVerified() }
     }
 
-    @Override
-    public void onViewCreated(FullScreenDialogController controller) {
-        mDialogController = controller;
+    override fun onViewCreated(controller: FullScreenDialogController) {
+        dialogController = controller
     }
 
-    private void dismissIfVerified() {
-        if (isDetached() || isRemoving()) {
-            return;
+    private fun dismissIfVerified() {
+        if (isDetached || isRemoving) {
+            return
         }
 
         // The lifecycle scope drops the result once the fragment dies; the guard re-runs at
         // delivery because the verification read now completes asynchronously.
         AccountStreams.verificationStatus(
-            LifecycleOwnerKt.getLifecycleScope(this),
+            lifecycleScope,
             AccountStreams.accountRepository(requireContext()),
-            status -> {
-                if (isDetached() || isRemoving()) {
-                    return;
+        ) { status ->
+            if (isDetached || isRemoving) {
+                return@verificationStatus
+            }
+
+            if (status is AccountStatus.Verified) {
+                dialogController?.dismiss()
+            }
+        }
+    }
+
+    private fun sendVerificationEmail() {
+        AccountNetworkUtils.makeSendVerificationEmailRequest(
+            email.orEmpty(),
+            object : AccountVerificationEmailHandler {
+                override fun onSuccess(url: String) {
+                    AppLog.add(AppLog.Type.AUTH, "Email sent (200 - $url)")
                 }
 
-                if (status instanceof AccountStatus.Verified) {
-                    mDialogController.dismiss();
+                override fun onFailure(e: Exception, url: String) {
+                    AppLog.add(AppLog.Type.AUTH, "Verification email error (${e.message} - $url)")
                 }
-            }
-        );
+            },
+        )
+        hasSentEmail = true
     }
 
-    public static Bundle newBundle(boolean hasSentEmail) {
-        Bundle bundle = new Bundle();
-        bundle.putBoolean(EXTRA_SENT_EMAIL, hasSentEmail);
-        return bundle;
+    private fun showVerifyEmail() {
+        imageIcon?.setImageResource(R.drawable.ic_mail_24dp)
+        textTitle?.setText(R.string.fullscreen_verify_email_title)
+        textSubtitle?.text = HtmlCompat.fromHtml(
+            String.format(resources.getString(R.string.fullscreen_verify_email_subtitle), email),
+            HtmlCompat.FROM_HTML_MODE_LEGACY,
+        )
+        buttonPrimary?.visibility = View.GONE
+        buttonSecondary?.setText(R.string.fullscreen_verify_email_button_secondary)
     }
 
-    private void sendVerificationEmail() {
-        AccountNetworkUtils.makeSendVerificationEmailRequest(mEmail, new AccountVerificationEmailHandler() {
-            @Override
-            public void onSuccess(@NonNull String url) {
-                AppLog.add(AppLog.Type.AUTH, "Email sent (200 - " + url + ")");
+    companion object {
+        const val EXTRA_SENT_EMAIL = "EXTRA_SENT_EMAIL"
+
+        private const val URL_SETTINGS_REDIRECT = "https://app.simplenote.com/settings/"
+
+        @JvmStatic
+        fun newBundle(hasSentEmail: Boolean): Bundle =
+            Bundle().apply {
+                putBoolean(EXTRA_SENT_EMAIL, hasSentEmail)
             }
-
-            @Override
-            public void onFailure(@NonNull Exception e, @NonNull String url) {
-                AppLog.add(AppLog.Type.AUTH, "Verification email error (" + e.getMessage() + " - " + url + ")");
-            }
-        });
-
-        mHasSentEmail = true;
-    }
-
-    private void showVerifyEmail() {
-        mImageIcon.setImageResource(R.drawable.ic_mail_24dp);
-        mTextTitle.setText(R.string.fullscreen_verify_email_title);
-        mTextSubtitle.setText(Html.fromHtml(String.format(getResources().getString(R.string.fullscreen_verify_email_subtitle), mEmail)));
-        mButtonPrimary.setVisibility(View.GONE);
-        mButtonSecondary.setText(R.string.fullscreen_verify_email_button_secondary);
     }
 }

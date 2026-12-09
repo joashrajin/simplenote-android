@@ -39,7 +39,7 @@ class TagDialogFragmentTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
 
-    private val tag = Tag(TAG_KEY).apply { setName("Recipes") }
+    private val tag = Tag(TAG_KEY).apply { name = "Recipes" }
     private var tagInBucket = true
     private lateinit var scenario: ActivityScenario<TagsActivity>
 

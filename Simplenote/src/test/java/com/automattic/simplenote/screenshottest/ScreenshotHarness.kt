@@ -122,5 +122,5 @@ object ScreenshotHarness {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
     }
 
-    private fun tag(key: String, name: String): Tag = Tag(key).apply { setName(name) }
+    private fun tag(key: String, name: String): Tag = Tag(key).apply { this.name = name }
 }

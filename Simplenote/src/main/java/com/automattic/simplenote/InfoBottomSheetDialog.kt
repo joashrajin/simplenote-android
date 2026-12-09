@@ -1,0 +1,247 @@
+package com.automattic.simplenote
+
+import android.app.Dialog
+import android.content.DialogInterface
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.Observer
+import androidx.lifecycle.ViewModelProvider
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NoteReference
+import com.automattic.simplenote.utils.DateTimeUtils
+import com.automattic.simplenote.utils.DisplayUtils
+import com.automattic.simplenote.utils.NoteUtils
+import com.automattic.simplenote.utils.SimplenoteLinkify
+import com.automattic.simplenote.viewmodels.InfoBottomSheetViewModel
+import com.automattic.simplenote.viewmodels.ReferenceState
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import dagger.hilt.android.AndroidEntryPoint
+import java.util.Calendar
+import javax.inject.Inject
+
+@AndroidEntryPoint
+class InfoBottomSheetDialog : BottomSheetDialogBase() {
+    @Inject
+    lateinit var noteSyncTimes: SyncTimes<Note>
+
+    private val referenceObserver = Observer<ReferenceState> { state -> onReferenceStateChanged(state) }
+
+    private var dateTimeSyncedLayout: LinearLayout? = null
+    private var referencesLayout: LinearLayout? = null
+    private var references: RecyclerView? = null
+    private var countCharacters: TextView? = null
+    private var countWords: TextView? = null
+    private var dateTimeCreated: TextView? = null
+    private var dateTimeModified: TextView? = null
+    private var dateTimeSynced: TextView? = null
+    private var viewModel: InfoBottomSheetViewModel? = null
+    private var noteKey: String? = null
+    private var referenceRequest: Long = NO_REQUEST
+
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        val dialog = super.onCreateDialog(savedInstanceState)
+        @Suppress("DEPRECATION")
+        retainInstance = false
+        return dialog
+    }
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
+        val infoView = inflater.inflate(R.layout.bottom_sheet_info, null, false)
+        countCharacters = infoView.findViewById(R.id.count_characters)
+        countWords = infoView.findViewById(R.id.count_words)
+        dateTimeCreated = infoView.findViewById(R.id.date_time_created)
+        dateTimeModified = infoView.findViewById(R.id.date_time_modified)
+        dateTimeSynced = infoView.findViewById(R.id.date_time_synced)
+        dateTimeSyncedLayout = infoView.findViewById(R.id.date_time_synced_layout)
+        referencesLayout = infoView.findViewById(R.id.references_layout)
+        references = infoView.findViewById<RecyclerView>(R.id.references).apply {
+            layoutManager = LinearLayoutManager(requireContext())
+        }
+
+        dialog?.setOnShowListener { dialogInterface ->
+            val behavior: BottomSheetBehavior<FrameLayout> = (dialogInterface as BottomSheetDialog).behavior
+            behavior.peekHeight = DisplayUtils.getDisplayPixelSize(requireContext()).y / 2
+            behavior.state = BottomSheetBehavior.STATE_COLLAPSED
+            behavior.skipCollapsed = true
+        }
+
+        return infoView
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        val arguments = requireArguments()
+        val key = arguments.getString(ARG_NOTE_KEY).orEmpty()
+        noteKey = key
+        countCharacters?.text = arguments.getString(ARG_CHARACTER_COUNT)
+        countWords?.text = arguments.getString(ARG_WORD_COUNT)
+        dateTimeCreated?.text = DateTimeUtils.getDateTextString(
+            requireContext(),
+            calendarFromMillis(arguments.getLong(ARG_CREATED)),
+        )
+        dateTimeModified?.text = DateTimeUtils.getDateTextString(
+            requireContext(),
+            calendarFromMillis(arguments.getLong(ARG_MODIFIED)),
+        )
+
+        val sync = noteSyncTimes.getLastSyncTime(key)
+        if (sync != null) {
+            dateTimeSynced?.text = DateTimeUtils.getDateTextString(requireContext(), sync)
+            dateTimeSyncedLayout?.visibility = View.VISIBLE
+        } else {
+            dateTimeSyncedLayout?.visibility = View.GONE
+        }
+
+        val vm = ViewModelProvider(requireActivity())[InfoBottomSheetViewModel::class.java]
+        viewModel = vm
+        referenceRequest = vm.loadReferences(key)
+        vm.referenceState.observe(viewLifecycleOwner, referenceObserver)
+    }
+
+    fun show(manager: FragmentManager, note: Note) {
+        val arguments = Bundle().apply {
+            putString(ARG_NOTE_KEY, note.simperiumKey)
+            putString(ARG_CHARACTER_COUNT, NoteUtils.getCharactersCount(note.content))
+            putString(ARG_WORD_COUNT, NoteUtils.getWordCount(note.content))
+            putLong(ARG_CREATED, note.creationDate.timeInMillis)
+            putLong(ARG_MODIFIED, note.modificationDate.timeInMillis)
+        }
+        setArguments(arguments)
+        showNow(manager, TAG)
+    }
+
+    override fun onDismiss(dialog: DialogInterface) {
+        stopReferenceLoad()
+        super.onDismiss(dialog)
+    }
+
+    override fun onDestroyView() {
+        stopReferenceLoad()
+        dateTimeSyncedLayout = null
+        referencesLayout = null
+        references = null
+        countCharacters = null
+        countWords = null
+        dateTimeCreated = null
+        dateTimeModified = null
+        dateTimeSynced = null
+        super.onDestroyView()
+    }
+
+    private fun onReferenceStateChanged(state: ReferenceState) {
+        when (state) {
+            is ReferenceState.Loaded -> {
+                if (isCurrentRequest(state.requestId, state.noteKey)) {
+                    showReferences(state.references)
+                }
+            }
+            is ReferenceState.Loading -> {
+                if (isCurrentRequest(state.requestId, state.noteKey)) {
+                    hideReferences()
+                }
+            }
+            is ReferenceState.Error -> {
+                if (isCurrentRequest(state.requestId, state.noteKey)) {
+                    hideReferences()
+                }
+            }
+            ReferenceState.Idle -> Unit
+        }
+    }
+
+    private fun showReferences(referenceList: List<NoteReference>) {
+        if (referenceList.isNotEmpty()) {
+            referencesLayout?.visibility = View.VISIBLE
+            references?.adapter = ReferenceAdapter(referenceList)
+        } else {
+            hideReferences()
+        }
+    }
+
+    private fun hideReferences() {
+        referencesLayout?.visibility = View.GONE
+        references?.adapter = null
+    }
+
+    private fun stopReferenceLoad() {
+        viewModel?.let { vm ->
+            vm.referenceState.removeObserver(referenceObserver)
+            if (referenceRequest != NO_REQUEST) {
+                vm.cancelReferences(referenceRequest)
+            }
+        }
+        referenceRequest = NO_REQUEST
+        noteKey = null
+    }
+
+    private fun isCurrentRequest(requestId: Long, noteKey: String): Boolean =
+        requestId == referenceRequest && noteKey == this.noteKey
+
+    private fun calendarFromMillis(millis: Long): Calendar =
+        Calendar.getInstance().apply {
+            timeInMillis = millis
+        }
+
+    private inner class ReferenceAdapter(
+        references: List<NoteReference>,
+    ) : RecyclerView.Adapter<ReferenceAdapter.ViewHolder>() {
+        private val items: List<NoteReference> = ArrayList(references)
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+            val reference = items[position]
+            holder.title.text = reference.title
+            holder.subtitle.text = resources.getQuantityString(
+                R.plurals.references_count,
+                reference.count,
+                reference.count,
+                DateTimeUtils.getDateTextNumeric(reference.date),
+            )
+            holder.itemView.setOnClickListener {
+                AnalyticsTracker.track(
+                    AnalyticsTracker.Stat.INTERNOTE_LINK_TAPPED,
+                    AnalyticsTracker.CATEGORY_LINK,
+                    "internote_link_tapped_info",
+                )
+                SimplenoteLinkify.openNote(requireActivity(), reference.key)
+            }
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder =
+            ViewHolder(
+                LayoutInflater.from(requireContext()).inflate(R.layout.reference_list_row, parent, false),
+            )
+
+        private inner class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+            val title: TextView = itemView.findViewById(R.id.reference_title)
+            val subtitle: TextView = itemView.findViewById(R.id.reference_subtitle)
+        }
+    }
+
+    companion object {
+        @JvmField
+        val TAG: String = InfoBottomSheetDialog::class.java.simpleName
+
+        private const val ARG_CHARACTER_COUNT = "character_count"
+        private const val ARG_CREATED = "created"
+        private const val ARG_MODIFIED = "modified"
+        private const val ARG_NOTE_KEY = "note_key"
+        private const val ARG_WORD_COUNT = "word_count"
+        private const val NO_REQUEST = 0L
+    }
+}

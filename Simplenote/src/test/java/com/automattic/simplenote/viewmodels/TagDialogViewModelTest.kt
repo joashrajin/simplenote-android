@@ -37,7 +37,7 @@ class TagDialogViewModelTest {
     private val tagName = "tag1"
     private val tag = Tag(tagName).apply {
         name = tagName
-        index = 0
+        setIndex(0)
     }
 
     @Before

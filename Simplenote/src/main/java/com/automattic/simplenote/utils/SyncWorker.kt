@@ -80,7 +80,7 @@ class SyncWorker(
                 stopBuckets("startWork")
                 completer.set(Result.success())
             }
-            handler.postDelayed(completion, TEN_SECONDS_MILLIS)
+            handler.postDelayed(completion, TEN_SECONDS_MILLIS.toLong())
             completer.addCancellationListener(
                 { handler.removeCallbacks(completion) },
                 Runnable::run,

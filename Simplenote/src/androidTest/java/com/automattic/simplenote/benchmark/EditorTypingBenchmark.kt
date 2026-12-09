@@ -32,8 +32,9 @@ private val NOTE_SIZES = listOf(5_000, 50_000)
 
 /**
  * Measures typing in the middle of a long note: wall time per keystroke (key dispatch plus everything the editor
- * does on the main thread before it goes idle) and the frame stats Android records while typing. It is a
- * measurement, not a check, so it only runs when asked for:
+ * does on the main thread before it goes idle) and the frame stats Android records while typing. Each size is run
+ * with plain prose and with mixed content (checklists, bullets and links), because checklist spans are what make
+ * typing slow. It is a measurement, not a check, so it only runs when asked for:
  *
  * ```
  * adb shell am instrument -w -e class com.automattic.simplenote.benchmark.EditorTypingBenchmark \
@@ -57,15 +58,15 @@ class EditorTypingBenchmark {
         assumeTrue("Needs the production Simplenote application", app is Simplenote)
         val bucket = notesBucket(app)
 
-        NOTE_SIZES.forEach { size -> measure(bucket, size) }
+        NOTE_SIZES.forEach { size -> listOf(false, true).forEach { mixed -> measure(bucket, size, mixed) } }
     }
 
     private fun notesBucket(app: android.app.Application): Bucket<Note> =
         EntryPointAccessors.fromApplication(app, AppEntryPoint::class.java).notesBucket()
 
-    private fun measure(bucket: Bucket<Note>, size: Int) {
+    private fun measure(bucket: Bucket<Note>, size: Int, mixed: Boolean) {
         val note = bucket.newObject("typing-benchmark-$size-" + System.nanoTime())
-        note.content = longNote(size)
+        note.content = longNote(size, mixed)
         note.save()
 
         val scenario = ActivityScenario.launch<NoteEditorActivity>(
@@ -87,7 +88,7 @@ class EditorTypingBenchmark {
             val perKeyMillis = type(MEASURED_KEYS).sorted()
             val gfx = device.executeShellCommand("dumpsys gfxinfo $packageName")
 
-            report(size, perKeyMillis, gfx)
+            report(size, mixed, perKeyMillis, gfx)
         } finally {
             scenario.close()
             note.delete()
@@ -110,13 +111,13 @@ class EditorTypingBenchmark {
         (System.nanoTime() - start) / 1_000_000.0
     }
 
-    private fun report(size: Int, sorted: List<Double>, gfx: String) {
+    private fun report(size: Int, mixed: Boolean, sorted: List<Double>, gfx: String) {
         fun percentile(p: Int) = sorted[((sorted.size - 1) * p) / 100]
         fun gfxLine(label: String) =
             gfx.lineSequence().map { it.trim() }.firstOrNull { it.startsWith(label) } ?: "$label n/a"
 
         val lines = listOf(
-            "chars=$size keys=${sorted.size}",
+            "chars=$size content=${if (mixed) "mixed" else "plain"} keys=${sorted.size}",
             "perKeyMs p50=%.1f p90=%.1f p99=%.1f max=%.1f mean=%.1f".format(
                 percentile(50), percentile(90), percentile(99), sorted.last(), sorted.average()
             ),
@@ -130,12 +131,12 @@ class EditorTypingBenchmark {
         instrumentation.sendStatus(0, Bundle().apply { putString("stream", stream) })
     }
 
-    private fun longNote(size: Int): String {
+    private fun longNote(size: Int, mixed: Boolean): String {
         val text = StringBuilder("Typing benchmark\n\n")
         var line = 0
         while (text.length < size) {
             text.append(
-                when (line % 5) {
+                when (if (mixed) line % 5 else 0) {
                     0 -> "Paragraph $line with ordinary prose about plans, errands and ideas worth keeping.\n"
                     1 -> "- Bullet point $line for the list\n"
                     2 -> "- [ ] Checklist item $line\n"

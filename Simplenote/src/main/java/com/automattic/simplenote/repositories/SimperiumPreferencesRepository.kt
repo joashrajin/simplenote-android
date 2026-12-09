@@ -5,8 +5,8 @@ import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Preferences
-import com.automattic.simplenote.models.Preferences.MAX_RECENT_SEARCHES
-import com.automattic.simplenote.models.Preferences.PREFERENCES_OBJECT_KEY
+import com.automattic.simplenote.models.Preferences.Companion.MAX_RECENT_SEARCHES
+import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.StrUtils

@@ -1,102 +1,102 @@
-package com.automattic.simplenote.analytics;
+package com.automattic.simplenote.analytics
 
-import com.automattic.simplenote.Simplenote;
+import com.automattic.simplenote.Simplenote
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
+object AnalyticsTracker {
+    private val LOCK = Any()
+    private val TRACKERS = ArrayList<Tracker>()
+    private var pendingUsername: String? = null
+    private var hasPendingMetadata: Boolean = false
 
-public final class AnalyticsTracker {
-    private static final Object LOCK = new Object();
-    private static final List<Tracker> TRACKERS = new ArrayList<>();
-    private static String sPendingUsername;
-    private static boolean sHasPendingMetadata;
-    public static String CATEGORY_NOTE = "note";
-    public static String CATEGORY_LINK = "link";
-    public static String CATEGORY_SEARCH = "search";
-    public static String CATEGORY_SETTING = "setting";
-    public static String CATEGORY_TAG = "tag";
-    public static String CATEGORY_USER = "user";
-    public static String CATEGORY_WIDGET = "widget";
+    const val CATEGORY_NOTE = "note"
+    const val CATEGORY_LINK = "link"
+    const val CATEGORY_SEARCH = "search"
+    const val CATEGORY_SETTING = "setting"
+    const val CATEGORY_TAG = "tag"
+    const val CATEGORY_USER = "user"
+    const val CATEGORY_WIDGET = "widget"
 
-    private AnalyticsTracker() {
-    }
-
-    public static void registerTracker(Tracker tracker) {
-        synchronized (LOCK) {
+    @JvmStatic
+    fun registerTracker(tracker: Tracker?) {
+        synchronized(LOCK) {
             if (tracker != null) {
-                TRACKERS.add(tracker);
+                TRACKERS.add(tracker)
             }
         }
     }
 
-    public static void track(Stat stat, String category, String label) {
-        trackIfEnabled(tracker -> tracker.track(stat, category, label, null));
+    @JvmStatic
+    fun track(stat: Stat, category: String?, label: String?) {
+        trackIfEnabled { tracker -> tracker.track(stat, category, label, null) }
     }
 
-    public static void track(Stat stat, String category, String label, Map<String, ?> properties) {
-        trackIfEnabled(tracker -> tracker.track(stat, category, label, properties));
+    @JvmStatic
+    fun track(stat: Stat, category: String?, label: String?, properties: Map<String, *>?) {
+        trackIfEnabled { tracker -> tracker.track(stat, category, label, properties) }
     }
 
-    public static void refreshMetadata(String username) {
-        synchronized (LOCK) {
-            sPendingUsername = username;
-            sHasPendingMetadata = true;
+    @JvmStatic
+    fun refreshMetadata(username: String?) {
+        synchronized(LOCK) {
+            pendingUsername = username
+            hasPendingMetadata = true
 
             if (Simplenote.analyticsIsEnabled()) {
-                applyPendingMetadataLocked();
+                applyPendingMetadataLocked()
             }
         }
     }
 
-    public static void flush() {
-        synchronized (LOCK) {
+    @JvmStatic
+    fun flush() {
+        synchronized(LOCK) {
             if (!Simplenote.analyticsIsEnabled()) {
-                return;
+                return
             }
 
-            for (Tracker tracker : TRACKERS) {
-                tracker.flush();
+            for (tracker in TRACKERS) {
+                tracker.flush()
             }
         }
     }
 
-    public static void track(Stat stat) {
-        trackIfEnabled(tracker -> tracker.track(stat, null, null));
+    @JvmStatic
+    fun track(stat: Stat) {
+        trackIfEnabled { tracker -> tracker.track(stat, null, null) }
     }
 
-    public static void track(Stat stat, Map<String, ?> properties) {
-        trackIfEnabled(tracker -> tracker.track(stat, null, null, properties));
+    @JvmStatic
+    fun track(stat: Stat, properties: Map<String, *>?) {
+        trackIfEnabled { tracker -> tracker.track(stat, null, null, properties) }
     }
 
-    private static void trackIfEnabled(TrackAction action) {
-        synchronized (LOCK) {
+    private fun trackIfEnabled(action: (Tracker) -> Unit) {
+        synchronized(LOCK) {
             if (!Simplenote.analyticsIsEnabled()) {
-                return;
+                return
             }
 
-            applyPendingMetadataLocked();
-            for (Tracker tracker : TRACKERS) {
-                action.track(tracker);
+            applyPendingMetadataLocked()
+            for (tracker in TRACKERS) {
+                action(tracker)
             }
         }
     }
 
-    private static void applyPendingMetadataLocked() {
-        if (!sHasPendingMetadata || TRACKERS.isEmpty()) {
-            return;
+    private fun applyPendingMetadataLocked() {
+        if (!hasPendingMetadata || TRACKERS.isEmpty()) {
+            return
         }
 
-        for (Tracker tracker : TRACKERS) {
-            tracker.refreshMetadata(sPendingUsername);
+        for (tracker in TRACKERS) {
+            tracker.refreshMetadata(pendingUsername)
         }
 
-        sPendingUsername = null;
-        sHasPendingMetadata = false;
+        pendingUsername = null
+        hasPendingMetadata = false
     }
 
-    @SuppressWarnings("unused")
-    public enum Stat {
+    enum class Stat {
         EDITOR_NOTE_CREATED,
         EDITOR_NOTE_DELETED,
         EDITOR_NOTE_RESTORED,
@@ -187,17 +187,13 @@ public final class AnalyticsTracker {
         USER_CONFIRMED_LOGIN_LINK,
     }
 
-    public interface Tracker {
-        void track(Stat stat, String category, String label);
+    interface Tracker {
+        fun track(stat: Stat, category: String?, label: String?)
 
-        void track(Stat stat, String category, String label, Map<String, ?> properties);
+        fun track(stat: Stat, category: String?, label: String?, properties: Map<String, *>?)
 
-        void refreshMetadata(String username);
+        fun refreshMetadata(username: String?)
 
-        void flush();
-    }
-
-    private interface TrackAction {
-        void track(Tracker tracker);
+        fun flush()
     }
 }

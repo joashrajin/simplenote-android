@@ -3,8 +3,8 @@ package com.automattic.simplenote.repositories
 import android.content.SharedPreferences
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Preferences
-import com.automattic.simplenote.models.Preferences.MAX_RECENT_SEARCHES
-import com.automattic.simplenote.models.Preferences.PREFERENCES_OBJECT_KEY
+import com.automattic.simplenote.models.Preferences.Companion.MAX_RECENT_SEARCHES
+import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.PrefUtils
 import com.simperium.client.Bucket

@@ -1,40 +1,40 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import android.content.Context;
+import android.content.Context
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStream
+import java.io.InputStreamReader
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
+object ContextUtils {
+    @JvmStatic
+    fun readCssFile(context: Context, css: String): String? {
+        var stream: InputStream? = null
+        var reader: BufferedReader? = null
+        val builder = StringBuilder()
 
-@SuppressWarnings("TryFinallyCanBeTryWithResources") // Preserve successful reads when cleanup fails.
-public class ContextUtils {
-    public static String readCssFile(Context context, String css) {
-        InputStream stream = null;
-        BufferedReader reader = null;
-        StringBuilder builder = new StringBuilder();
-        String line;
+        return try {
+            stream = context.resources.assets.open(css)
+            reader = BufferedReader(InputStreamReader(stream))
 
-        try {
-            stream = context.getResources().getAssets().open(css);
-            reader = new BufferedReader(new InputStreamReader(stream));
-
-            while ((line = reader.readLine()) != null) {
-                builder.append(line);
-                builder.append('\n');
+            var line: String?
+            while (reader.readLine().also { line = it } != null) {
+                builder.append(line)
+                builder.append('\n')
             }
 
-            return builder.toString();
-        } catch (IOException ex) {
-            return null;
+            builder.toString()
+        } catch (_: IOException) {
+            null
         } finally {
+            // Preserve successful reads when cleanup fails.
             try {
                 if (reader != null) {
-                    reader.close();
-                } else if (stream != null) {
-                    stream.close();
+                    reader.close()
+                } else {
+                    stream?.close()
                 }
-            } catch (IOException ignored) {
+            } catch (_: IOException) {
             }
         }
     }

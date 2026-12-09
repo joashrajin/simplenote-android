@@ -1,126 +1,116 @@
-package com.automattic.simplenote;
+package com.automattic.simplenote
 
-import android.content.Intent;
-import android.content.SharedPreferences;
-import android.content.res.Configuration;
-import android.content.res.Resources;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.Drawable;
-import android.os.Bundle;
-import android.util.TypedValue;
-
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-import androidx.annotation.StyleRes;
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.res.ResourcesCompat;
-import androidx.lifecycle.Lifecycle;
-import androidx.preference.PreferenceManager;
-
-import com.automattic.simplenote.utils.PrefUtils;
-import com.automattic.simplenote.utils.StyleOverlayUtils;
-import com.automattic.simplenote.utils.SystemBarUtils;
-import com.automattic.simplenote.utils.ThemeUtils;
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.os.Bundle
+import android.util.TypedValue
+import androidx.annotation.StyleRes
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.res.ResourcesCompat
+import androidx.lifecycle.Lifecycle
+import androidx.preference.PreferenceManager
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.StyleOverlayUtils
+import com.automattic.simplenote.utils.SystemBarUtils
+import com.automattic.simplenote.utils.ThemeUtils
 
 /**
- * Abstract class to apply theme based on {@link PrefUtils#PREF_STYLE_INDEX}
- * to any {@link AppCompatActivity} that extends it.
+ * Abstract class to apply theme based on [PrefUtils.PREF_STYLE_INDEX]
+ * to any [AppCompatActivity] that extends it.
  */
-abstract public class ThemedAppCompatActivity extends AppCompatActivity
-        implements SharedPreferences.OnSharedPreferenceChangeListener {
+abstract class ThemedAppCompatActivity :
+    AppCompatActivity(),
+    SharedPreferences.OnSharedPreferenceChangeListener {
+
     @StyleRes
-    private int mStyleOverlay;
-    private Boolean mThemeChanged = false;
+    private var styleOverlay: Int = 0
+    private var themeChanged: Boolean = false
 
-    @Override
-    protected void onCreate(@Nullable Bundle savedInstanceState) {
-        ThemeUtils.setTheme(this);
-        super.onCreate(savedInstanceState);
-        setTheme(R.style.Theme_Simplestyle);
-        mStyleOverlay = StyleOverlayUtils.getStyleOverlay(this);
-        applyStyleOverlay();
-        SystemBarUtils.applyEdgeToEdge(this);
-        PreferenceManager.getDefaultSharedPreferences(this).registerOnSharedPreferenceChangeListener(this);
+    override fun onCreate(savedInstanceState: Bundle?) {
+        ThemeUtils.setTheme(this)
+        super.onCreate(savedInstanceState)
+        setTheme(R.style.Theme_Simplestyle)
+        styleOverlay = StyleOverlayUtils.getStyleOverlay(this)
+        applyStyleOverlay()
+        SystemBarUtils.applyEdgeToEdge(this)
+        PreferenceManager.getDefaultSharedPreferences(this).registerOnSharedPreferenceChangeListener(this)
     }
 
-    @Override
-    protected void onStart() {
-        super.onStart();
-        applyStyleOverlay();
+    override fun onStart() {
+        super.onStart()
+        applyStyleOverlay()
     }
 
-    @Override
-    public void onConfigurationChanged(@NonNull Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
-        applyStyleOverlay();
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyStyleOverlay()
     }
 
-    @Override
-    protected void onRestart() {
-        super.onRestart();
-        if (mThemeChanged) {
-            recreate();
-            mThemeChanged = false;
+    override fun onRestart() {
+        super.onRestart()
+        if (themeChanged) {
+            recreate()
+            themeChanged = false
         }
     }
 
-    @Override
-    public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key) {
-        if (PrefUtils.PREF_THEME.equals(key) || PrefUtils.PREF_STYLE_INDEX.equals(key)) {
-            if (getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) {
-                recreate();
+    override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
+        if (key == PrefUtils.PREF_THEME || key == PrefUtils.PREF_STYLE_INDEX) {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                recreate()
             } else {
-                mThemeChanged = true;
+                themeChanged = true
             }
         }
     }
 
-    @Override
-    public void recreate() {
-        Intent intent = new Intent(this, getClass());
-        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        if (getIntent().getExtras() != null) {
-            intent.putExtras(getIntent().getExtras());
+    override fun recreate() {
+        val intent = Intent(this, javaClass).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            this@ThemedAppCompatActivity.intent.extras?.let { putExtras(it) }
         }
-        startActivity(intent);
-        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
-        finish();
+        startActivity(intent)
+        @Suppress("DEPRECATION")
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        finish()
     }
 
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        PreferenceManager.getDefaultSharedPreferences(this).unregisterOnSharedPreferenceChangeListener(this);
+    override fun onDestroy() {
+        super.onDestroy()
+        PreferenceManager.getDefaultSharedPreferences(this).unregisterOnSharedPreferenceChangeListener(this)
     }
 
-    private void applyStyleOverlay() {
-        if (mStyleOverlay == 0) {
-            return;
+    private fun applyStyleOverlay() {
+        if (styleOverlay == 0) {
+            return
         }
 
-        Resources.Theme activityTheme = getTheme();
-        activityTheme.applyStyle(mStyleOverlay, true);
+        val activityTheme = theme
+        activityTheme.applyStyle(styleOverlay, true)
 
-        Resources.Theme decorTheme = getWindow().getDecorView().getContext().getTheme();
-        if (decorTheme != activityTheme) {
-            decorTheme.applyStyle(mStyleOverlay, true);
+        val decorTheme = window.decorView.context.theme
+        if (decorTheme !== activityTheme) {
+            decorTheme.applyStyle(styleOverlay, true)
         }
 
-        TypedValue backgroundValue = new TypedValue();
+        val backgroundValue = TypedValue()
         if (!activityTheme.resolveAttribute(android.R.attr.windowBackground, backgroundValue, true)) {
-            return;
+            return
         }
 
-        Drawable background = null;
-        if (backgroundValue.resourceId != 0) {
-            background = ResourcesCompat.getDrawable(getResources(), backgroundValue.resourceId, activityTheme);
-        } else if (backgroundValue.type >= TypedValue.TYPE_FIRST_COLOR_INT &&
-                backgroundValue.type <= TypedValue.TYPE_LAST_COLOR_INT) {
-            background = new ColorDrawable(backgroundValue.data);
+        val background: Drawable? = when {
+            backgroundValue.resourceId != 0 ->
+                ResourcesCompat.getDrawable(resources, backgroundValue.resourceId, activityTheme)
+            backgroundValue.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT ->
+                ColorDrawable(backgroundValue.data)
+            else -> null
         }
 
         if (background != null) {
-            getWindow().setBackgroundDrawable(background);
+            window.setBackgroundDrawable(background)
         }
     }
 }

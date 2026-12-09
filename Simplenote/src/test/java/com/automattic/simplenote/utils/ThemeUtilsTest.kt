@@ -1,114 +1,109 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertSame;
-import static org.junit.Assert.assertThrows;
-import static org.mockito.AdditionalMatchers.aryEq;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import android.content.Context
+import android.content.res.TypedArray
+import com.automattic.simplenote.R
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Test
+import org.mockito.AdditionalMatchers.aryEq
+import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when`
 
-import android.content.Context;
-import android.content.res.TypedArray;
-
-import com.automattic.simplenote.R;
-
-import org.junit.Test;
-
-public class ThemeUtilsTest {
-    private static final int COLOR_ATTRIBUTE = 1;
-    private static final int COLOR_RESOURCE = 2;
-
+class ThemeUtilsTest {
     @Test
-    public void themeTextColorKeepsTheNullContextFallback() {
-        assertEquals(0, ThemeUtils.getThemeTextColorId(null));
+    fun themeTextColorKeepsTheNullContextFallback() {
+        assertEquals(0, ThemeUtils.getThemeTextColorId(null))
     }
 
     @Test
-    public void themeTextColorRecyclesAttributesWhenLookupFails() {
-        Context context = mock(Context.class);
-        TypedArray attributes = mock(TypedArray.class);
-        UnsupportedOperationException failure = new UnsupportedOperationException("not a resource");
-        when(context.obtainStyledAttributes(aryEq(new int[]{R.attr.colorOnSurface})))
-                .thenReturn(attributes);
-        when(attributes.getResourceId(0, android.R.color.black)).thenThrow(failure);
+    fun themeTextColorRecyclesAttributesWhenLookupFails() {
+        val context = mock(Context::class.java)
+        val attributes = mock(TypedArray::class.java)
+        val failure = UnsupportedOperationException("not a resource")
+        `when`(context.obtainStyledAttributes(aryEq(intArrayOf(R.attr.colorOnSurface))))
+            .thenReturn(attributes)
+        `when`(attributes.getResourceId(0, android.R.color.black)).thenThrow(failure)
 
-        UnsupportedOperationException thrown = assertThrows(
-                UnsupportedOperationException.class,
-                () -> ThemeUtils.getThemeTextColorId(context)
-        );
+        val thrown = assertThrows(UnsupportedOperationException::class.java) {
+            ThemeUtils.getThemeTextColorId(context)
+        }
 
-        assertSame(failure, thrown);
-        verify(attributes).recycle();
+        assertSame(failure, thrown)
+        verify(attributes).recycle()
     }
 
     @Test
-    public void colorResourceRecyclesAttributesWhenLookupFails() {
-        Context context = mock(Context.class);
-        TypedArray attributes = mock(TypedArray.class);
-        UnsupportedOperationException failure = new UnsupportedOperationException("not a resource");
-        when(context.obtainStyledAttributes(aryEq(new int[]{COLOR_ATTRIBUTE}))).thenReturn(attributes);
-        when(attributes.getResourceId(0, android.R.color.black)).thenThrow(failure);
+    fun colorResourceRecyclesAttributesWhenLookupFails() {
+        val context = mock(Context::class.java)
+        val attributes = mock(TypedArray::class.java)
+        val failure = UnsupportedOperationException("not a resource")
+        `when`(context.obtainStyledAttributes(aryEq(intArrayOf(COLOR_ATTRIBUTE)))).thenReturn(attributes)
+        `when`(attributes.getResourceId(0, android.R.color.black)).thenThrow(failure)
 
-        UnsupportedOperationException thrown = assertThrows(
-                UnsupportedOperationException.class,
-                () -> ThemeUtils.getColorResourceFromAttribute(context, COLOR_ATTRIBUTE)
-        );
+        val thrown = assertThrows(UnsupportedOperationException::class.java) {
+            ThemeUtils.getColorResourceFromAttribute(context, COLOR_ATTRIBUTE)
+        }
 
-        assertSame(failure, thrown);
-        verify(attributes).recycle();
+        assertSame(failure, thrown)
+        verify(attributes).recycle()
     }
 
     @Test
-    public void colorResourcePreservesLookupFailureWhenRecycleAlsoFails() {
-        Context context = mock(Context.class);
-        TypedArray attributes = mock(TypedArray.class);
-        UnsupportedOperationException lookupFailure = new UnsupportedOperationException("not a resource");
-        IllegalStateException recycleFailure = new IllegalStateException("recycle failed");
-        when(context.obtainStyledAttributes(aryEq(new int[]{COLOR_ATTRIBUTE}))).thenReturn(attributes);
-        when(attributes.getResourceId(0, android.R.color.black)).thenThrow(lookupFailure);
-        doThrow(recycleFailure).when(attributes).recycle();
+    fun colorResourcePreservesLookupFailureWhenRecycleAlsoFails() {
+        val context = mock(Context::class.java)
+        val attributes = mock(TypedArray::class.java)
+        val lookupFailure = UnsupportedOperationException("not a resource")
+        val recycleFailure = IllegalStateException("recycle failed")
+        `when`(context.obtainStyledAttributes(aryEq(intArrayOf(COLOR_ATTRIBUTE)))).thenReturn(attributes)
+        `when`(attributes.getResourceId(0, android.R.color.black)).thenThrow(lookupFailure)
+        doThrow(recycleFailure).`when`(attributes).recycle()
 
-        UnsupportedOperationException thrown = assertThrows(
-                UnsupportedOperationException.class,
-                () -> ThemeUtils.getColorResourceFromAttribute(context, COLOR_ATTRIBUTE)
-        );
+        val thrown = assertThrows(UnsupportedOperationException::class.java) {
+            ThemeUtils.getColorResourceFromAttribute(context, COLOR_ATTRIBUTE)
+        }
 
-        assertSame(lookupFailure, thrown);
-        assertEquals(1, thrown.getSuppressed().length);
-        assertSame(recycleFailure, thrown.getSuppressed()[0]);
-        verify(attributes).recycle();
+        assertSame(lookupFailure, thrown)
+        assertEquals(1, thrown.suppressed.size)
+        assertSame(recycleFailure, thrown.suppressed[0])
+        verify(attributes).recycle()
     }
 
     @Test
-    public void colorResourcePropagatesRecycleFailureAfterSuccessfulLookup() {
-        Context context = mock(Context.class);
-        TypedArray attributes = mock(TypedArray.class);
-        IllegalStateException recycleFailure = new IllegalStateException("recycle failed");
-        when(context.obtainStyledAttributes(aryEq(new int[]{COLOR_ATTRIBUTE}))).thenReturn(attributes);
-        when(attributes.getResourceId(0, android.R.color.black)).thenReturn(COLOR_RESOURCE);
-        doThrow(recycleFailure).when(attributes).recycle();
+    fun colorResourcePropagatesRecycleFailureAfterSuccessfulLookup() {
+        val context = mock(Context::class.java)
+        val attributes = mock(TypedArray::class.java)
+        val recycleFailure = IllegalStateException("recycle failed")
+        `when`(context.obtainStyledAttributes(aryEq(intArrayOf(COLOR_ATTRIBUTE)))).thenReturn(attributes)
+        `when`(attributes.getResourceId(0, android.R.color.black)).thenReturn(COLOR_RESOURCE)
+        doThrow(recycleFailure).`when`(attributes).recycle()
 
-        IllegalStateException thrown = assertThrows(
-                IllegalStateException.class,
-                () -> ThemeUtils.getColorResourceFromAttribute(context, COLOR_ATTRIBUTE)
-        );
+        val thrown = assertThrows(IllegalStateException::class.java) {
+            ThemeUtils.getColorResourceFromAttribute(context, COLOR_ATTRIBUTE)
+        }
 
-        assertSame(recycleFailure, thrown);
-        verify(attributes).recycle();
+        assertSame(recycleFailure, thrown)
+        verify(attributes).recycle()
     }
 
     @Test
-    public void colorResourceReturnsResolvedResourceAndRecyclesAttributes() {
-        Context context = mock(Context.class);
-        TypedArray attributes = mock(TypedArray.class);
-        when(context.obtainStyledAttributes(aryEq(new int[]{COLOR_ATTRIBUTE}))).thenReturn(attributes);
-        when(attributes.getResourceId(0, android.R.color.black)).thenReturn(COLOR_RESOURCE);
+    fun colorResourceReturnsResolvedResourceAndRecyclesAttributes() {
+        val context = mock(Context::class.java)
+        val attributes = mock(TypedArray::class.java)
+        `when`(context.obtainStyledAttributes(aryEq(intArrayOf(COLOR_ATTRIBUTE)))).thenReturn(attributes)
+        `when`(attributes.getResourceId(0, android.R.color.black)).thenReturn(COLOR_RESOURCE)
 
-        int colorResource = ThemeUtils.getColorResourceFromAttribute(context, COLOR_ATTRIBUTE);
+        val colorResource = ThemeUtils.getColorResourceFromAttribute(context, COLOR_ATTRIBUTE)
 
-        assertEquals(COLOR_RESOURCE, colorResource);
-        verify(attributes).recycle();
+        assertEquals(COLOR_RESOURCE, colorResource)
+        verify(attributes).recycle()
+    }
+
+    private companion object {
+        const val COLOR_ATTRIBUTE = 1
+        const val COLOR_RESOURCE = 2
     }
 }

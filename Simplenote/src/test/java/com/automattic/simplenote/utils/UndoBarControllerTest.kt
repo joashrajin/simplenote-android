@@ -1,87 +1,85 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import android.view.View;
+import android.view.View
+import com.automattic.simplenote.R
+import com.google.android.material.snackbar.Snackbar
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.mockito.ArgumentCaptor
+import org.mockito.ArgumentMatchers.eq
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.mockStatic
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when`
 
-import com.automattic.simplenote.R;
-import com.google.android.material.snackbar.Snackbar;
-
-import org.junit.Test;
-import org.mockito.ArgumentCaptor;
-import org.mockito.MockedStatic;
-
-import java.util.ArrayList;
-import java.util.List;
-
-import static org.junit.Assert.assertEquals;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
-public class UndoBarControllerTest {
+class UndoBarControllerTest {
     @Test
-    public void eachUndoActionUsesTheIdsCapturedWhenShown() {
-        View view = mock(View.class);
-        Snackbar firstSnackbar = mock(Snackbar.class);
-        Snackbar secondSnackbar = mock(Snackbar.class);
-        ArgumentCaptor<View.OnClickListener> firstAction = ArgumentCaptor.forClass(View.OnClickListener.class);
-        ArgumentCaptor<View.OnClickListener> secondAction = ArgumentCaptor.forClass(View.OnClickListener.class);
-        RecordingUndoListener listener = new RecordingUndoListener();
-        UndoBarController controller = new UndoBarController(listener);
-        listener.controller = controller;
+    fun eachUndoActionUsesTheIdsCapturedWhenShown() {
+        val view = mock(View::class.java)
+        val firstSnackbar = mock(Snackbar::class.java)
+        val secondSnackbar = mock(Snackbar::class.java)
+        val firstAction = ArgumentCaptor.forClass(View.OnClickListener::class.java)
+        val secondAction = ArgumentCaptor.forClass(View.OnClickListener::class.java)
+        val listener = RecordingUndoListener()
+        val controller = UndoBarController(listener)
+        listener.controller = controller
 
-        try (MockedStatic<Snackbar> snackbar = mockStatic(Snackbar.class)) {
-            snackbar.when(() -> Snackbar.make(view, "first", Snackbar.LENGTH_LONG)).thenReturn(firstSnackbar);
-            snackbar.when(() -> Snackbar.make(view, "second", Snackbar.LENGTH_LONG)).thenReturn(secondSnackbar);
-            when(firstSnackbar.setAction(eq(R.string.undo), firstAction.capture())).thenReturn(firstSnackbar);
-            when(secondSnackbar.setAction(eq(R.string.undo), secondAction.capture())).thenReturn(secondSnackbar);
+        mockStatic(Snackbar::class.java).use { snackbar ->
+            snackbar.`when`<Snackbar> {
+                Snackbar.make(view, "first", Snackbar.LENGTH_LONG)
+            }.thenReturn(firstSnackbar)
+            snackbar.`when`<Snackbar> {
+                Snackbar.make(view, "second", Snackbar.LENGTH_LONG)
+            }.thenReturn(secondSnackbar)
+            `when`(firstSnackbar.setAction(eq(R.string.undo), firstAction.capture())).thenReturn(firstSnackbar)
+            `when`(secondSnackbar.setAction(eq(R.string.undo), secondAction.capture())).thenReturn(secondSnackbar)
 
-            controller.setDeletedNoteIds(new ArrayList<>(List.of("note-a")));
-            controller.showUndoBar(view, "first");
-            controller.setDeletedNoteIds(new ArrayList<>(List.of("note-b")));
-            controller.showUndoBar(view, "second");
+            controller.deletedNoteIds = mutableListOf("note-a")
+            controller.showUndoBar(view, "first")
+            controller.deletedNoteIds = mutableListOf("note-b")
+            controller.showUndoBar(view, "second")
 
-            firstAction.getValue().onClick(view);
-            secondAction.getValue().onClick(view);
+            firstAction.value.onClick(view)
+            secondAction.value.onClick(view)
 
-            assertEquals(List.of(List.of("note-a"), List.of("note-b")), listener.undoCalls);
-            verify(firstSnackbar).show();
-            verify(secondSnackbar).show();
+            assertEquals(listOf(listOf("note-a"), listOf("note-b")), listener.undoCalls)
+            verify(firstSnackbar).show()
+            verify(secondSnackbar).show()
         }
     }
 
     @Test
-    public void undoActionSnapshotsSourceListWhenShown() {
-        View view = mock(View.class);
-        Snackbar snackbarMock = mock(Snackbar.class);
-        ArgumentCaptor<View.OnClickListener> action = ArgumentCaptor.forClass(View.OnClickListener.class);
-        RecordingUndoListener listener = new RecordingUndoListener();
-        UndoBarController controller = new UndoBarController(listener);
-        listener.controller = controller;
-        List<String> deletedNoteIds = new ArrayList<>(List.of("note-a"));
+    fun undoActionSnapshotsSourceListWhenShown() {
+        val view = mock(View::class.java)
+        val snackbarMock = mock(Snackbar::class.java)
+        val action = ArgumentCaptor.forClass(View.OnClickListener::class.java)
+        val listener = RecordingUndoListener()
+        val controller = UndoBarController(listener)
+        listener.controller = controller
+        val deletedNoteIds = mutableListOf("note-a")
 
-        try (MockedStatic<Snackbar> snackbar = mockStatic(Snackbar.class)) {
-            snackbar.when(() -> Snackbar.make(view, "deleted", Snackbar.LENGTH_LONG)).thenReturn(snackbarMock);
-            when(snackbarMock.setAction(eq(R.string.undo), action.capture())).thenReturn(snackbarMock);
+        mockStatic(Snackbar::class.java).use { snackbar ->
+            snackbar.`when`<Snackbar> {
+                Snackbar.make(view, "deleted", Snackbar.LENGTH_LONG)
+            }.thenReturn(snackbarMock)
+            `when`(snackbarMock.setAction(eq(R.string.undo), action.capture())).thenReturn(snackbarMock)
 
-            controller.setDeletedNoteIds(deletedNoteIds);
-            deletedNoteIds.add("note-b");
-            controller.showUndoBar(view, "deleted");
-            deletedNoteIds.add("note-c");
-            action.getValue().onClick(view);
+            controller.deletedNoteIds = deletedNoteIds
+            deletedNoteIds.add("note-b")
+            controller.showUndoBar(view, "deleted")
+            deletedNoteIds.add("note-c")
+            action.value.onClick(view)
 
-            assertEquals(List.of(List.of("note-a", "note-b")), listener.undoCalls);
+            assertEquals(listOf(listOf("note-a", "note-b")), listener.undoCalls)
         }
     }
 
-    private static class RecordingUndoListener implements UndoBarController.UndoListener {
-        private final List<List<String>> undoCalls = new ArrayList<>();
-        private UndoBarController controller;
+    private class RecordingUndoListener : UndoBarController.UndoListener {
+        val undoCalls = mutableListOf<List<String>>()
+        lateinit var controller: UndoBarController
 
-        @Override
-        public void onUndo() {
-            undoCalls.add(new ArrayList<>(controller.getDeletedNoteIds()));
+        override fun onUndo() {
+            undoCalls.add(requireNotNull(controller.deletedNoteIds).toList())
         }
     }
 }

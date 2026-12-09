@@ -1,53 +1,45 @@
-package com.automattic.simplenote.utils;
+package com.automattic.simplenote.utils
 
-import android.annotation.SuppressLint;
-import android.content.Context;
-import android.content.res.TypedArray;
-import android.text.style.BackgroundColorSpan;
-import android.text.style.ForegroundColorSpan;
+import android.annotation.SuppressLint
+import android.content.Context
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 
-public class TextHighlighter
-        implements MatchOffsetHighlighter.SpanFactory, SearchSnippetFormatter.SpanFactory {
+@SuppressLint("ResourceType")
+class TextHighlighter(
+    context: Context,
+    foregroundResId: Int,
+    backgroundResId: Int
+) : MatchOffsetHighlighter.SpanFactory, SearchSnippetFormatter.SpanFactory {
+    internal val foregroundColor: Int
+    internal val backgroundColor: Int
 
-
-    int mForegroundColor;
-    int mBackgroundColor;
-
-    @SuppressLint("ResourceType")
-    public TextHighlighter(Context context, int foregroundResId, int backgroundResId) {
-        TypedArray colors = context.obtainStyledAttributes(new int[]{foregroundResId, backgroundResId});
-        Throwable failure = null;
+    init {
+        val colors = context.obtainStyledAttributes(intArrayOf(foregroundResId, backgroundResId))
+        var failure: Throwable? = null
         try {
-            mForegroundColor = colors.getColor(0, 0xFFFF0000);
-            mBackgroundColor = colors.getColor(1, 0xFF00FFFF);
-        } catch (RuntimeException | Error exception) {
-            failure = exception;
-            throw exception;
+            foregroundColor = colors.getColor(0, 0xFFFF0000.toInt())
+            backgroundColor = colors.getColor(1, 0xFF00FFFF.toInt())
+        } catch (exception: Throwable) {
+            failure = exception
+            throw exception
         } finally {
             try {
-                colors.recycle();
-            } catch (RuntimeException | Error recycleFailure) {
+                colors.recycle()
+            } catch (recycleFailure: Throwable) {
                 if (failure != null) {
-                    failure.addSuppressed(recycleFailure);
+                    failure.addSuppressed(recycleFailure)
                 } else {
-                    throw recycleFailure;
+                    throw recycleFailure
                 }
             }
         }
     }
 
-    @Override
-    public Object[] buildSpans() {
-        return buildSpans(null);
-    }
+    override fun buildSpans(): Array<Any> = buildSpans(null)
 
-    @Override
-    public Object[] buildSpans(String content) {
-        return new Object[]{
-                new ForegroundColorSpan(mForegroundColor),
-                new BackgroundColorSpan(mBackgroundColor)
-        };
-    }
-
-
+    override fun buildSpans(content: String?): Array<Any> = arrayOf(
+        ForegroundColorSpan(foregroundColor),
+        BackgroundColorSpan(backgroundColor)
+    )
 }

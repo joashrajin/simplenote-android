@@ -22,7 +22,7 @@ class NoteCountIndexerTest {
         whenever(query.count()).thenReturn(4)
 
         val tag = object : Tag("work%2Dnotes") {
-            override fun getName(): String = "Work-Notes"
+            override var name: String = "Work-Notes"
         }
 
         val indexes = NoteCountIndexer(notesBucket).index(tag)

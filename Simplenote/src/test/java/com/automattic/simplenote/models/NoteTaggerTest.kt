@@ -1,242 +1,237 @@
-package com.automattic.simplenote.models;
+package com.automattic.simplenote.models
 
-import static org.junit.Assert.assertNull;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+import org.mockito.ArgumentMatchers.anyString
+import org.mockito.Mockito.clearInvocations
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.`when`
 
-import com.simperium.client.Bucket;
-import com.simperium.client.BucketObjectMissingException;
-
-import org.junit.Before;
-import org.junit.Test;
-import org.json.JSONArray;
-import org.json.JSONObject;
-
-import java.util.Arrays;
-
-public class NoteTaggerTest {
-    private static final String NOTE_KEY = "note-key";
-
-    private Bucket<Note> mNotesBucket;
-    private Bucket<Tag> mTagsBucket;
-    private NoteTagger mNoteTagger;
+class NoteTaggerTest {
+    private lateinit var notesBucket: Bucket<Note>
+    private lateinit var tagsBucket: Bucket<Tag>
+    private lateinit var noteTagger: NoteTagger
 
     @Before
-    @SuppressWarnings("unchecked")
-    public void setUp() {
-        mNotesBucket = mock(Bucket.class);
-        mTagsBucket = mock(Bucket.class);
-        mNoteTagger = new NoteTagger(mTagsBucket);
+    @Suppress("UNCHECKED_CAST")
+    fun setUp() {
+        notesBucket = mock(Bucket::class.java) as Bucket<Note>
+        tagsBucket = mock(Bucket::class.java) as Bucket<Tag>
+        noteTagger = NoteTagger(tagsBucket)
     }
 
     @Test
-    public void remoteTagAdditionRefreshesTagObservers() throws Exception {
-        Note note = new Note(NOTE_KEY);
-        when(mNotesBucket.getObject(NOTE_KEY)).thenReturn(note);
-        mNoteTagger.onBeforeUpdateObject(mNotesBucket, note);
+    fun remoteTagAdditionRefreshesTagObservers() {
+        val note = Note(NOTE_KEY)
+        `when`(notesBucket.getObject(NOTE_KEY)).thenReturn(note)
+        noteTagger.onBeforeUpdateObject(notesBucket, note)
 
-        assertNull(note.getProperty(Note.TAGS_PROPERTY));
-        replaceTags(note, "alpha");
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY);
+        assertNull(note.getProperty(Note.TAGS_PROPERTY))
+        replaceTags(note, "alpha")
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY)
 
-        verifyTagObserversRefreshed();
+        verifyTagObserversRefreshed()
     }
 
     @Test
-    public void sameSizeTagReplacementRefreshesTagObservers() throws Exception {
-        Note note = noteWithTags("alpha");
+    fun sameSizeTagReplacementRefreshesTagObservers() {
+        val note = noteWithTags("alpha")
 
-        applyRemoteModification(note, "beta");
+        applyRemoteModification(note, "beta")
 
-        verifyTagObserversRefreshed();
-        clearInvocations(mNotesBucket, mTagsBucket);
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY);
-        verifyNoInteractions(mNotesBucket, mTagsBucket);
+        verifyTagObserversRefreshed()
+        clearInvocations(notesBucket, tagsBucket)
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY)
+        verifyNoInteractions(notesBucket, tagsBucket)
     }
 
     @Test
-    public void remoteTagRemovalRefreshesTagObservers() throws Exception {
-        Note note = noteWithTags("alpha", "beta");
+    fun remoteTagRemovalRefreshesTagObservers() {
+        val note = noteWithTags("alpha", "beta")
 
-        applyRemoteModification(note, "alpha");
+        applyRemoteModification(note, "alpha")
 
-        verifyTagObserversRefreshed();
+        verifyTagObserversRefreshed()
     }
 
     @Test
-    public void remoteTaggedInsertRefreshesTagObservers() throws Exception {
-        Note note = noteWithTags("alpha");
-        when(mNotesBucket.getObject(NOTE_KEY)).thenReturn(note);
+    fun remoteTaggedInsertRefreshesTagObservers() {
+        val note = noteWithTags("alpha")
+        `when`(notesBucket.getObject(NOTE_KEY)).thenReturn(note)
 
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.INSERT, NOTE_KEY);
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.INSERT, NOTE_KEY)
 
-        verifyTagObserversRefreshed();
+        verifyTagObserversRefreshed()
     }
 
     @Test
-    public void tagOrderAndDuplicatesDoNotRefreshTagObservers() throws Exception {
-        Note note = noteWithTags("alpha", "", "beta", "alpha");
+    fun tagOrderAndDuplicatesDoNotRefreshTagObservers() {
+        val note = noteWithTags("alpha", "", "beta", "alpha")
 
-        applyRemoteModification(note, "beta", "alpha");
+        applyRemoteModification(note, "beta", "alpha")
 
-        verifyNoInteractions(mTagsBucket);
+        verifyNoInteractions(tagsBucket)
     }
 
     @Test
-    public void contentOnlyChangeDoesNotRefreshTagObservers() throws Exception {
-        Note note = noteWithTags("alpha");
-        when(mNotesBucket.getObject(NOTE_KEY)).thenReturn(note);
-        mNoteTagger.onBeforeUpdateObject(mNotesBucket, note);
-        note.setContent("Updated content");
+    fun contentOnlyChangeDoesNotRefreshTagObservers() {
+        val note = noteWithTags("alpha")
+        `when`(notesBucket.getObject(NOTE_KEY)).thenReturn(note)
+        noteTagger.onBeforeUpdateObject(notesBucket, note)
+        note.content = "Updated content"
 
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY);
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY)
 
-        verifyNoInteractions(mTagsBucket);
+        verifyNoInteractions(tagsBucket)
     }
 
     @Test
-    public void missingTagPropertyIsNotMutatedOrRefreshed() throws Exception {
-        Note note = new Note(NOTE_KEY);
-        when(mNotesBucket.getObject(NOTE_KEY)).thenReturn(note);
+    fun missingTagPropertyIsNotMutatedOrRefreshed() {
+        val note = Note(NOTE_KEY)
+        `when`(notesBucket.getObject(NOTE_KEY)).thenReturn(note)
 
-        mNoteTagger.onBeforeUpdateObject(mNotesBucket, note);
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY);
+        noteTagger.onBeforeUpdateObject(notesBucket, note)
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY)
 
-        assertNull(note.getProperty(Note.TAGS_PROPERTY));
-        verifyNoInteractions(mTagsBucket);
+        assertNull(note.getProperty(Note.TAGS_PROPERTY))
+        verifyNoInteractions(tagsBucket)
     }
 
     @Test
-    public void untaggedInsertDoesNotRefreshTagObservers() throws Exception {
-        Note note = noteWithTags();
-        when(mNotesBucket.getObject(NOTE_KEY)).thenReturn(note);
+    fun untaggedInsertDoesNotRefreshTagObservers() {
+        val note = noteWithTags()
+        `when`(notesBucket.getObject(NOTE_KEY)).thenReturn(note)
 
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.INSERT, NOTE_KEY);
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.INSERT, NOTE_KEY)
 
-        verifyNoInteractions(mTagsBucket);
+        verifyNoInteractions(tagsBucket)
     }
 
     @Test
-    public void malformedEmptyTagPropertyCanTransitionToTagged() throws Exception {
-        Note note = new Note(NOTE_KEY);
-        note.setProperty(Note.TAGS_PROPERTY, "");
-        when(mNotesBucket.getObject(NOTE_KEY)).thenReturn(note);
-        mNoteTagger.onBeforeUpdateObject(mNotesBucket, note);
-        replaceTags(note, "alpha");
+    fun malformedEmptyTagPropertyCanTransitionToTagged() {
+        val note = Note(NOTE_KEY)
+        note.setProperty(Note.TAGS_PROPERTY, "")
+        `when`(notesBucket.getObject(NOTE_KEY)).thenReturn(note)
+        noteTagger.onBeforeUpdateObject(notesBucket, note)
+        replaceTags(note, "alpha")
 
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY);
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY)
 
-        verifyTagObserversRefreshed();
+        verifyTagObserversRefreshed()
     }
 
     @Test
-    public void remoteNoteRemovalRefreshesTagObservers() throws Exception {
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.REMOVE, NOTE_KEY);
+    fun remoteNoteRemovalRefreshesTagObservers() {
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.REMOVE, NOTE_KEY)
 
-        verifyTagObserversRefreshed();
+        verifyTagObserversRefreshed()
     }
 
     @Test
-    public void removalDiscardsPendingSnapshot() throws Exception {
-        Note note = noteWithTags("alpha");
-        mNoteTagger.onBeforeUpdateObject(mNotesBucket, note);
-        replaceTags(note, "beta");
+    fun removalDiscardsPendingSnapshot() {
+        val note = noteWithTags("alpha")
+        noteTagger.onBeforeUpdateObject(notesBucket, note)
+        replaceTags(note, "beta")
 
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.REMOVE, NOTE_KEY);
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY);
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.REMOVE, NOTE_KEY)
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY)
 
-        verify(mNotesBucket, never()).getObject(anyString());
-        verify(mTagsBucket, times(1)).notifyOnNetworkChangeListeners(Bucket.ChangeType.INDEX);
+        verify(notesBucket, never()).getObject(anyString())
+        verify(tagsBucket, times(1)).notifyOnNetworkChangeListeners(Bucket.ChangeType.INDEX)
     }
 
     @Test
-    public void keylessResetDiscardsPendingSnapshots() throws Exception {
-        Note note = noteWithTags("alpha");
-        mNoteTagger.onBeforeUpdateObject(mNotesBucket, note);
-        replaceTags(note, "beta");
+    fun keylessResetDiscardsPendingSnapshots() {
+        val note = noteWithTags("alpha")
+        noteTagger.onBeforeUpdateObject(notesBucket, note)
+        replaceTags(note, "beta")
 
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.RESET, null);
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY);
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.RESET, null)
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY)
 
-        verifyNoInteractions(mNotesBucket, mTagsBucket);
+        verifyNoInteractions(notesBucket, tagsBucket)
     }
 
     @Test
-    public void keylessIndexPreservesPendingSnapshot() throws Exception {
-        Note note = noteWithTags("alpha");
-        when(mNotesBucket.getObject(NOTE_KEY)).thenReturn(note);
-        mNoteTagger.onBeforeUpdateObject(mNotesBucket, note);
-        replaceTags(note, "beta");
+    fun keylessIndexPreservesPendingSnapshot() {
+        val note = noteWithTags("alpha")
+        `when`(notesBucket.getObject(NOTE_KEY)).thenReturn(note)
+        noteTagger.onBeforeUpdateObject(notesBucket, note)
+        replaceTags(note, "beta")
 
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.INDEX, null);
-        verifyNoInteractions(mNotesBucket, mTagsBucket);
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.INDEX, null)
+        verifyNoInteractions(notesBucket, tagsBucket)
 
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY);
-        verifyTagObserversRefreshed();
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY)
+        verifyTagObserversRefreshed()
     }
 
     @Test
-    public void interleavedUpdatesKeepSeparateSnapshots() throws Exception {
-        Note firstNote = noteWithKeyAndTags("first-key", "alpha");
-        Note secondNote = noteWithKeyAndTags("second-key", "beta");
-        when(mNotesBucket.getObject("first-key")).thenReturn(firstNote);
-        when(mNotesBucket.getObject("second-key")).thenReturn(secondNote);
-        mNoteTagger.onBeforeUpdateObject(mNotesBucket, firstNote);
-        mNoteTagger.onBeforeUpdateObject(mNotesBucket, secondNote);
-        replaceTags(firstNote, "gamma");
-        replaceTags(secondNote, "delta");
+    fun interleavedUpdatesKeepSeparateSnapshots() {
+        val firstNote = noteWithKeyAndTags("first-key", "alpha")
+        val secondNote = noteWithKeyAndTags("second-key", "beta")
+        `when`(notesBucket.getObject("first-key")).thenReturn(firstNote)
+        `when`(notesBucket.getObject("second-key")).thenReturn(secondNote)
+        noteTagger.onBeforeUpdateObject(notesBucket, firstNote)
+        noteTagger.onBeforeUpdateObject(notesBucket, secondNote)
+        replaceTags(firstNote, "gamma")
+        replaceTags(secondNote, "delta")
 
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, "second-key");
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, "first-key");
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.MODIFY, "second-key")
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.MODIFY, "first-key")
 
-        verify(mTagsBucket, times(2)).notifyOnNetworkChangeListeners(Bucket.ChangeType.INDEX);
+        verify(tagsBucket, times(2)).notifyOnNetworkChangeListeners(Bucket.ChangeType.INDEX)
     }
 
     @Test
-    public void missingPostStoreNoteDoesNotLeavePendingSnapshot() throws Exception {
-        Note note = noteWithTags("alpha");
-        when(mNotesBucket.getObject(NOTE_KEY)).thenThrow(new BucketObjectMissingException());
-        mNoteTagger.onBeforeUpdateObject(mNotesBucket, note);
-        replaceTags(note, "beta");
+    fun missingPostStoreNoteDoesNotLeavePendingSnapshot() {
+        val note = noteWithTags("alpha")
+        `when`(notesBucket.getObject(NOTE_KEY)).thenThrow(BucketObjectMissingException())
+        noteTagger.onBeforeUpdateObject(notesBucket, note)
+        replaceTags(note, "beta")
 
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY);
-        clearInvocations(mNotesBucket);
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY);
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY)
+        clearInvocations(notesBucket)
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY)
 
-        verify(mNotesBucket, never()).getObject(anyString());
-        verifyNoInteractions(mTagsBucket);
+        verify(notesBucket, never()).getObject(anyString())
+        verifyNoInteractions(tagsBucket)
     }
 
-    private void applyRemoteModification(Note note, String... updatedTags) throws Exception {
-        when(mNotesBucket.getObject(NOTE_KEY)).thenReturn(note);
-        mNoteTagger.onBeforeUpdateObject(mNotesBucket, note);
-        replaceTags(note, updatedTags);
-        mNoteTagger.onNetworkChange(mNotesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY);
+    private fun applyRemoteModification(note: Note, vararg updatedTags: String) {
+        `when`(notesBucket.getObject(NOTE_KEY)).thenReturn(note)
+        noteTagger.onBeforeUpdateObject(notesBucket, note)
+        replaceTags(note, *updatedTags)
+        noteTagger.onNetworkChange(notesBucket, Bucket.ChangeType.MODIFY, NOTE_KEY)
     }
 
-    private void replaceTags(Note note, String... tags) throws Exception {
-        JSONObject properties = new JSONObject(note.getProperties().toString());
-        properties.put(Note.TAGS_PROPERTY, new JSONArray(Arrays.asList(tags)));
-        note.setProperties(properties);
+    private fun replaceTags(note: Note, vararg tags: String) {
+        val properties = JSONObject(note.properties.toString())
+        properties.put(Note.TAGS_PROPERTY, JSONArray(tags.asList()))
+        note.properties = properties
     }
 
-    private Note noteWithTags(String... tags) {
-        return noteWithKeyAndTags(NOTE_KEY, tags);
+    private fun noteWithTags(vararg tags: String): Note = noteWithKeyAndTags(NOTE_KEY, *tags)
+
+    private fun noteWithKeyAndTags(key: String, vararg tags: String): Note =
+        Note(key).apply {
+            this.tags = tags.asList()
+        }
+
+    private fun verifyTagObserversRefreshed() {
+        verify(tagsBucket).notifyOnNetworkChangeListeners(Bucket.ChangeType.INDEX)
     }
 
-    private Note noteWithKeyAndTags(String key, String... tags) {
-        Note note = new Note(key);
-        note.setTags(Arrays.asList(tags));
-        return note;
-    }
-
-    private void verifyTagObserversRefreshed() {
-        verify(mTagsBucket).notifyOnNetworkChangeListeners(Bucket.ChangeType.INDEX);
+    private companion object {
+        const val NOTE_KEY = "note-key"
     }
 }

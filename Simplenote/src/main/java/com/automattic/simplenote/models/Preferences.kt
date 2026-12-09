@@ -1,205 +1,165 @@
-package com.automattic.simplenote.models;
+package com.automattic.simplenote.models
 
-import com.simperium.client.BucketObject;
-import com.simperium.client.BucketSchema;
+import com.simperium.client.BucketObject
+import com.simperium.client.BucketSchema
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-
-import java.util.ArrayList;
-import java.util.List;
-
-public class Preferences extends BucketObject {
-    public static final String BUCKET_NAME = "preferences";
-    public static final String PREFERENCES_OBJECT_KEY = "preferences-key";
-    public static final int MAX_RECENT_SEARCHES = 5;
-    private static final String ANALYTICS_ENABLED_KEY = "analytics_enabled";
-    private static final String RECENT_SEARCHES_KEY = "recent_searches";
-    private static final String SUBSCRIPTION_LEVEL_KEY = "subscription_level";
-    private static final String SUBSCRIPTION_PLATFORM_KEY = "subscription_platform";
-    private static final String SUBSCRIPTION_DATE_KEY = "subscription_date";
-    private static final String WAS_SUSTAINER_KEY = "was_sustainer";
-
-    private Preferences(String key, JSONObject properties) {
-        super(key, properties);
-    }
-
-    public boolean getAnalyticsEnabled() {
-        Object isEnabled = getProperty(ANALYTICS_ENABLED_KEY);
-        if (isEnabled == null) {
-            return true;
-        }
-
-        if (isEnabled instanceof Boolean) {
-            return (Boolean) isEnabled;
-        } else {
-            // Simperium-iOS sets booleans as integer values (0 or 1)
-            return isEnabled instanceof Integer && ((Integer) isEnabled) > 0;
-        }
-    }
-
-    public ArrayList<String> getRecentSearches() {
-        Object object = getProperty(RECENT_SEARCHES_KEY);
-
-        if (object instanceof JSONArray) {
-            JSONArray recents = (JSONArray) object;
-            ArrayList<String> recentsList = new ArrayList<>(recents.length());
-
-            for (int i = 0; i < recents.length(); i++) {
-                Object recent = recents.opt(i);
-
-                if (recent instanceof String && !((String) recent).isEmpty()) {
-                    recentsList.add((String) recent);
-                }
+class Preferences private constructor(key: String?, properties: JSONObject?) : BucketObject(key, properties) {
+    var analyticsEnabled: Boolean
+        get() {
+            val isEnabled = getProperty(ANALYTICS_ENABLED_KEY) ?: return true
+            return if (isEnabled is Boolean) {
+                isEnabled
+            } else {
+                // Simperium-iOS sets booleans as integer values (0 or 1)
+                isEnabled is Int && isEnabled > 0
             }
-
-            return recentsList;
-        } else {
-            return new ArrayList<>();
         }
-    }
-
-    public void setAnalyticsEnabled(boolean enabled) {
-        try {
-            getProperties().put(ANALYTICS_ENABLED_KEY, enabled);
-        } catch (JSONException e) {
-            e.printStackTrace();
-        }
-    }
-
-    public void setRecentSearches(List<String> recents) {
-        if (recents == null) {
-            recents = new ArrayList<>();
+        set(enabled) {
+            try {
+                properties.put(ANALYTICS_ENABLED_KEY, enabled)
+            } catch (e: JSONException) {
+                e.printStackTrace()
+            }
         }
 
-        setProperty(RECENT_SEARCHES_KEY, new JSONArray(recents));
+    val recentSearches: ArrayList<String>
+        get() {
+            val value = getProperty(RECENT_SEARCHES_KEY)
+            if (value is JSONArray) {
+                val recentsList = ArrayList<String>(value.length())
+                for (i in 0 until value.length()) {
+                    val recent = value.opt(i)
+                    if (recent is String && recent.isNotEmpty()) {
+                        recentsList.add(recent)
+                    }
+                }
+                return recentsList
+            }
+            return ArrayList()
+        }
+
+    fun setRecentSearches(recents: List<String>?) {
+        setProperty(RECENT_SEARCHES_KEY, JSONArray(recents ?: emptyList<String>()))
     }
 
     // These are legacy "Simplenote sustainer" methods. Keeping around for testing purposes.
-    public void setActiveSubscription(long purchaseTime){
-        setSubscriptionPlatform(Preferences.SubscriptionPlatform.ANDROID);
-        setSubscriptionLevel(Preferences.SubscriptionLevel.SUSTAINER);
-        setSubscriptionDate(purchaseTime);
-        save();
+    fun setActiveSubscription(purchaseTime: Long) {
+        setSubscriptionPlatform(SubscriptionPlatform.ANDROID)
+        setSubscriptionLevel(SubscriptionLevel.SUSTAINER)
+        setSubscriptionDate(purchaseTime)
+        save()
     }
 
-    public void removeActiveSubscription(){
-        setSubscriptionPlatform(SubscriptionPlatform.NONE);
-        setSubscriptionLevel(SubscriptionLevel.NONE);
-        setSubscriptionDate(null);
-        save();
+    fun removeActiveSubscription() {
+        setSubscriptionPlatform(SubscriptionPlatform.NONE)
+        setSubscriptionLevel(SubscriptionLevel.NONE)
+        setSubscriptionDate(null)
+        save()
     }
 
-    public SubscriptionPlatform getCurrentSubscriptionPlatform() {
-        Object subscriptionPlatform = getProperty(SUBSCRIPTION_PLATFORM_KEY);
-        if (subscriptionPlatform == null) {
-            return null;
+    val currentSubscriptionPlatform: SubscriptionPlatform?
+        get() {
+            val subscriptionPlatform = getProperty(SUBSCRIPTION_PLATFORM_KEY) ?: return null
+            return if (subscriptionPlatform is String) {
+                SubscriptionPlatform.fromString(subscriptionPlatform)
+            } else {
+                null
+            }
         }
 
-        if (subscriptionPlatform instanceof String) {
-            return SubscriptionPlatform.fromString((String) subscriptionPlatform);
-        } else {
-            return null;
-        }
+    fun setSubscriptionDate(subscriptionDate: Long?) {
+        setProperty(SUBSCRIPTION_DATE_KEY, subscriptionDate)
     }
 
-    public void setSubscriptionDate(Long subscriptionDate) {
-        setProperty(SUBSCRIPTION_DATE_KEY, subscriptionDate);
+    fun setSubscriptionPlatform(subscriptionPlatform: SubscriptionPlatform) {
+        setProperty(SUBSCRIPTION_PLATFORM_KEY, subscriptionPlatform.getName())
     }
 
-    public void setSubscriptionPlatform(SubscriptionPlatform subscriptionPlatform) {
-        setProperty(SUBSCRIPTION_PLATFORM_KEY, subscriptionPlatform.platformName);
+    fun setSubscriptionLevel(subscriptionLevel: SubscriptionLevel) {
+        setProperty(SUBSCRIPTION_LEVEL_KEY, subscriptionLevel.getName())
     }
 
-    public void setSubscriptionLevel(SubscriptionLevel subscriptionLevel) {
-        setProperty(SUBSCRIPTION_LEVEL_KEY, subscriptionLevel.getName());
-    }
-
-    public boolean getWasSustainer() {
-        Object wasSustainer = getProperty(WAS_SUSTAINER_KEY);
-        if (wasSustainer == null) {
-            return false;
+    val wasSustainer: Boolean
+        get() {
+            val stored = getProperty(WAS_SUSTAINER_KEY) ?: return false
+            return if (stored is Boolean) {
+                stored
+            } else {
+                stored is Int && stored > 0
+            }
         }
 
-        if (wasSustainer instanceof Boolean) {
-            return (Boolean) wasSustainer;
-        } else {
-            return wasSustainer instanceof Integer && ((Integer) wasSustainer) > 0;
-        }
-    }
-
-    public static class Schema extends BucketSchema<Preferences> {
-
-        public Schema() {
-            autoIndex();
+    class Schema : BucketSchema<Preferences>() {
+        init {
+            autoIndex()
         }
 
-        public String getRemoteName() {
-            return BUCKET_NAME;
-        }
+        override fun getRemoteName(): String = BUCKET_NAME
 
-        public Preferences build(String key, JSONObject properties) {
-            return new Preferences(key, properties);
-        }
+        override fun build(key: String?, properties: JSONObject?): Preferences = Preferences(key, properties)
 
-        public void update(Preferences prefs, JSONObject properties) {
-            prefs.setProperties(properties);
+        override fun update(prefs: Preferences, properties: JSONObject) {
+            prefs.properties = properties
         }
     }
 
-    public enum SubscriptionPlatform {
+    enum class SubscriptionPlatform(private val platformName: String?) {
         ANDROID("android"),
         IOS("iOS"),
         WEB("WEB"),
         NONE(null);
 
-        private final String platformName;
+        fun getName(): String? = platformName
 
-        SubscriptionPlatform(final String platform) {
-            this.platformName = platform;
-        }
-
-        public String getName() {
-            return platformName;
-        }
-
-        public static SubscriptionPlatform fromString(String platformName) {
-            if (platformName != null) {
-                for (SubscriptionPlatform platform : SubscriptionPlatform.values()) {
-                    if (platformName.equalsIgnoreCase(platform.getName())) {
-                        return platform;
+        companion object {
+            @JvmStatic
+            fun fromString(platformName: String?): SubscriptionPlatform? {
+                if (platformName != null) {
+                    for (platform in entries) {
+                        if (platformName.equals(platform.getName(), ignoreCase = true)) {
+                            return platform
+                        }
                     }
                 }
+                return null
             }
-            return null;
         }
-
     }
 
-    public enum SubscriptionLevel {
+    enum class SubscriptionLevel(private val subscriptionLevel: String?) {
         SUSTAINER("sustainer"),
         NONE(null);
 
-        private final String subscriptionLevel;
+        fun getName(): String? = subscriptionLevel
 
-        SubscriptionLevel(final String level) {
-            this.subscriptionLevel = level;
-        }
-
-        public String getName() {
-            return subscriptionLevel;
-        }
-
-        public static SubscriptionLevel fromString(String level) {
-            if (level != null) {
-                for (SubscriptionLevel subscriptionLevel : SubscriptionLevel.values()) {
-                    if (level.equalsIgnoreCase(subscriptionLevel.getName())) {
-                        return subscriptionLevel;
+        companion object {
+            @JvmStatic
+            fun fromString(level: String?): SubscriptionLevel? {
+                if (level != null) {
+                    for (item in entries) {
+                        if (level.equals(item.getName(), ignoreCase = true)) {
+                            return item
+                        }
                     }
                 }
+                return null
             }
-            return null;
         }
+    }
+
+    companion object {
+        const val BUCKET_NAME = "preferences"
+        const val PREFERENCES_OBJECT_KEY = "preferences-key"
+        const val MAX_RECENT_SEARCHES = 5
+
+        private const val ANALYTICS_ENABLED_KEY = "analytics_enabled"
+        private const val RECENT_SEARCHES_KEY = "recent_searches"
+        private const val SUBSCRIPTION_LEVEL_KEY = "subscription_level"
+        private const val SUBSCRIPTION_PLATFORM_KEY = "subscription_platform"
+        private const val SUBSCRIPTION_DATE_KEY = "subscription_date"
+        private const val WAS_SUSTAINER_KEY = "was_sustainer"
     }
 }

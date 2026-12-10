@@ -20,15 +20,12 @@ Language: nl
     <string name="magic_link_complete_login_expired_code_error_message">Link is niet meer geldig</string>
     <string name="magic_link_complete_login_loading_message">Inloggen</string>
     <string name="magic_link_error_too_many_requests_enter_password_message">Inloggen met e-mail is mislukt. Vul je wachtwoord in.</string>
-    <string name="magic_link_error_too_many_requests_message">Te veel verzoeken. Probeer het later nog eens.</string>
     <string name="magic_link_request_error_message">Fout bij aanvragen van magische link</string>
     <string name="magic_link_request_login_loading_message">Inloglink wordt aangevraagd</string>
     <string name="magic_link_general_error">We ondervinden wat problemen. Probeer het later opnieuw.</string>
-    <string name="login_with_password">Inloggen met wachtwoord</string>
     <string name="login_screen_title">Inloggen</string>
     <string name="magic_link_login">Inloggen met e-mail</string>
     <string name="magic_link_request_login_dialog">Als er een account bestaat, hebben we een e-mail naar %1$s gestuurd met een link waarmee je kan inloggen.</string>
-    <string name="magic_link_request_login_dialog_title">Controleer je e-mail</string>
     <string name="sustainer_app_icon">Sustainer-app-pictogram</string>
     <string name="simperium_too_many_attempts">Te veel aanmeldpogingen. Probeer het later nog eens.</string>
     <string name="simperium_change_password">Wijzig wachtwoord</string>
@@ -46,7 +43,6 @@ Language: nl
     <string name="remove">Verwijderen</string>
     <string name="collaborators">Samenwerkers</string>
     <string name="remove_collaborator">Samenwerker verwijderen</string>
-    <string name="loading_collaborators">Laden…</string>
     <string name="add_email_collaborator_message">Voeg een e-mailadres toe om deze notitie met iemand te delen. Dan kunnen jullie deze beide wijzigen. Als je een samenwerker toevoegt, ontvangen ze een bericht per mail.</string>
     <string name="add_collaborator">Samenwerker toevoegen</string>
     <string name="note_shared">Notitie gedeeld</string>
@@ -55,7 +51,6 @@ Language: nl
     <string name="tag_added_as_collaborator">%1$s toegevoegd als samenwerker.</string>
     <string name="invalid_tag">Ongeldige tag</string>
     <string name="simperium_okay">Oké</string>
-    <string name="simperium_account_verification_url">https://app.simplenote.com/account/verify-email/%1$s</string>
     <string name="simperium_account_verification_message">Je moet je e-mailadres verifiëren voordat je je aanmeldt bij je account.</string>
     <string name="simperium_account_verification">Accountverificatie vereist</string>
     <string name="import_setting">Gegevens importeren</string>
@@ -85,7 +80,6 @@ Language: nl
     <string name="sort_newest_created">Aangemaakt op: Nieuwste</string>
     <string name="sort_oldest_modified">Aangepast op: Oudste</string>
     <string name="sort_newest_modified">Aangepast op: Nieuwste</string>
-    <string name="sort_by">Sorteren op</string>
     <string name="toast_email_sent">E-mail verzonden</string>
     <string name="fullscreen_verify_email_button_secondary">E-mail opnieuw verzenden</string>
     <string name="fullscreen_verify_email_title">Verifieer je e-mail</string>
@@ -157,9 +151,6 @@ Language: nl
     <string name="export_file">simplenote.json</string>
     <string name="rename_tag_message_length">De tag is te lang. Probeer het opnieuw met een kortere naam. Neem contact met ons op via %1$s%2$s%3$s%4$s%5$s voor hulp als het probleem niet is opgelost.</string>
     <string name="rename_tag_message">Fout opgetreden bij het hernoemen van de tag. Probeer het opnieuw. Neem contact met ons op via %1$s%2$s%3$s%4$s%5$s voor hulp als het probleem niet is opgelost.</string>
-    <string name="rename_tag_error_spaces">Tags mogen geen spaties bevatten</string>
-    <string name="rename_tag_error_length">Tag te lang</string>
-    <string name="rename_tag_error_empty">Tags mogen niet leeg zijn</string>
     <string name="simperium_url">http://simplenote.com</string>
     <string name="simperium_error_browser_copy_success">URL gekopieerd naar klembord</string>
     <string name="simperium_error_browser_copy_failure">URL kon niet gekopieerd worden naar klembord</string>
@@ -233,15 +224,11 @@ Language: nl
     <string name="empty_notes_tag">Geen notities met de tag \'%1$s\'</string>
     <string name="empty_notes_search">Geen notities gevonden</string>
     <string name="empty_notes_all">Voeg je eerste notitie toe</string>
-    <string name="description_up">Omhoog</string>
-    <string name="description_sort">Sorteren</string>
-    <string name="description_down">Omlaag</string>
     <string name="description_delete_item">Item verwijderen</string>
     <string name="welcome_note">Welkom bij Simplenote voor Android!\nOpen deze notitie voor instructies.\n\nOm een nieuwe notitie te maken, tik je op de knop \'Nieuwe notitie\' met het plus-pictogram.\n\nAls je wil zoeken in je notities, tik je op de knop \'Zoeken\' met het vergrootglaspictogram en voer je tekst in. Simplenote geeft recente zoekopdrachten weer wanneer je erop klikt en aanbevolen zoekopdrachten zodra je begint te typen. Notities die overeenkomen met de ingevoerde tekst worden weergegeven zodra de zoekopdracht is gestart.\n\nHeb je een zeer belangrijke notitie? Maak hem dan vast bovenaan de notitielijst. Je kan een notitie op twee manieren vastmaken. Houd de notitie in de lijst ingedrukt en tik op de knop \'Vastmaken aan bovenzijde\' met het punaisepictogram. Tik op de knop \'Meer opties\' met het pictogram met de drie verticale puntjes terwijl je de notitie bekijkt en vink het vakje \'Vastmaken\' aan.\n\nGebruik tags om je notities te ordenen. Maak een tag ofwel via het scherm \'Tags bewerken\' met de knop \'Tag toevoegen\' of via het veld \'Tag toevoegen…\' onderaan een notitie. Je kan ook een e-mailadres toevoegen als tag om een notitie met iemand te delen.\n\nDeel notities eenvoudig met andere Android-apps door in het menu \'Meer opties\' op \'Delen\' te tikken terwijl je een notitie bekijkt.\n\nVerwijderde notities worden naar de prullenbak verplaatst. Je kan ze herstellen als je dat wilt, of de prullenbak leegmaken om ze voorgoed te verwijderen.\n\nJe kan je notities openen op internet en je andere apparaten. Ga naar http://simplenote.com om aan de slag te gaan.\n\nWe hopen dat je zult genieten van Simplenote!</string>
     <string name="search_hint">Notities of tags zoeken</string>
     <string name="log_out">Uitloggen</string>
     <string name="log_in">Inloggen</string>
-    <string name="simperium_subtitle">De eenvoudigste manier om notities bij te houden.</string>
     <string name="simperium_hint_password">Wachtwoord</string>
     <string name="simperium_hint_email">E-mail</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -259,7 +246,6 @@ Language: nl
     <string name="simperium_dialog_message_login">Kan niet inloggen met het opgegeven e-mailadres en wachtwoord.</string>
     <string name="simperium_button_signup">Registreren</string>
     <string name="simperium_button_login_other">Inloggen met WordPress.com</string>
-    <string name="simperium_button_login_email">Inloggen met e-mail</string>
     <string name="simperium_button_login">Inloggen</string>
     <string name="theme_system">Systeemstandaard</string>
     <string name="toggle_checklist">Checklist in-/uitschakelen</string>
@@ -288,7 +274,6 @@ Language: nl
     <string name="wordpress_post_draft">Status instellen op concept</string>
     <string name="send_post">Bericht</string>
     <string name="wordpress_post">WordPress-bericht</string>
-    <string name="theme_auto">Alleen \'s nachts donker</string>
     <string name="notes">Notities</string>
     <string name="share_analytics_summary">Help ons Simplenote te verbeteren door gebruiksgegevens te delen met onze analysetool. %1$sMeer informatie%2$s</string>
     <string name="share_analytics">Analyses delen</string>
@@ -353,8 +338,6 @@ Language: nl
     <string name="undo">Ongedaan maken</string>
     <string name="trash">Prullenbak</string>
     <string name="sort_order">Sorteervolgorde</string>
-    <string name="word">Woord</string>
-    <string name="character">Teken</string>
     <string name="no">Nee</string>
     <string name="yes">Ja</string>
     <string name="empty_trash">Prullenbak leegmaken</string>

@@ -20,15 +20,12 @@ Language: ar
     <string name="magic_link_complete_login_expired_code_error_message">الرابط ليس صالحًا بعد الآن</string>
     <string name="magic_link_complete_login_loading_message">تسجيل الدخول</string>
     <string name="magic_link_error_too_many_requests_enter_password_message">فشل تسجل الدخول باستخدام البريد الإلكتروني، يرجى إدخال كلمة مرورك.</string>
-    <string name="magic_link_error_too_many_requests_message">توجد طلبات كثيرة للغاية. حاول مرة أخرى لاحقًا.</string>
     <string name="magic_link_request_error_message">خطأ في أثناء طلب رابط سحري</string>
     <string name="magic_link_request_login_loading_message">طلب رابط تسجيل الدخول</string>
     <string name="magic_link_general_error">لدينا مشكلات. ترجى المحاولة مرة أخرى لاحقًا.</string>
-    <string name="login_with_password">تسجيل الدخول باستخدام كلمة المرور</string>
     <string name="login_screen_title">تسجيل الدخول</string>
     <string name="magic_link_login">تسجيل الدخول باستخدام البريد الإلكتروني</string>
     <string name="magic_link_request_login_dialog">في حال وجود حساب، نرسل رسالة عبر البريد الإلكتروني إلى ⁦%1$s⁩ تحتوي على رابط سيؤدي إلى تسجيل دخولك.</string>
-    <string name="magic_link_request_login_dialog_title">التحقق من بريدك الإلكتروني</string>
     <string name="sustainer_app_icon">أيقونة تطبيق Sustainer</string>
     <string name="simperium_too_many_attempts">محاولات تسجيل دخول كثيرة للغاية. حاول مرة أخرى لاحقًا.</string>
     <string name="simperium_change_password">تغيير كلمة المرور</string>
@@ -46,7 +43,6 @@ Language: ar
     <string name="remove">إزالة</string>
     <string name="collaborators">المتعاونون</string>
     <string name="remove_collaborator">إزالة المتعاون</string>
-    <string name="loading_collaborators">جاري التحميل…</string>
     <string name="add_email_collaborator_message">أضف عنوان بريد إلكترونيًا لمشاركة هذه الملحوظة مع شخص ما، بعدها يمكنك إجراء تغييرات عليها. عند إضافة متعاون، سيتم إخطاره برسالة عبر البريد الإلكتروني.</string>
     <string name="add_collaborator">إضافة متعاون</string>
     <string name="note_shared">تمت مشاركة الملحوظة</string>
@@ -55,7 +51,6 @@ Language: ar
     <string name="tag_added_as_collaborator">تمت إضافة ⁦%1$s⁩ كمتعاون.</string>
     <string name="invalid_tag">وسم غير صالح</string>
     <string name="simperium_okay">حسنًا</string>
-    <string name="simperium_account_verification_url">https://app.simplenote.com/account/verify-email/%1$s</string>
     <string name="simperium_account_verification_message">يجب أن تتحقَّق من بريدك الإلكتروني قبل تسجيل الدخول إلى حسابك.</string>
     <string name="simperium_account_verification">يلزم التحقُّق من الحساب</string>
     <string name="import_setting">استيراد البيانات</string>
@@ -85,7 +80,6 @@ Language: ar
     <string name="sort_newest_created">تاريخ الإنشاء: الأحدث</string>
     <string name="sort_oldest_modified">تاريخ التعديل: الأقدم</string>
     <string name="sort_newest_modified">تاريخ التعديل: الأحدث</string>
-    <string name="sort_by">فرز حسب</string>
     <string name="toast_email_sent">تم إرسال رسالة عبر البريد الإلكتروني</string>
     <string name="fullscreen_verify_email_button_secondary">إعادة إرسال بريد إلكتروني</string>
     <string name="fullscreen_verify_email_title">التحقُّق من بريدك الإلكتروني</string>
@@ -157,9 +151,6 @@ Language: ar
     <string name="export_file">simplenote.json</string>
     <string name="rename_tag_message_length">الوسم طويل للغاية. يُرجى المحاولة مرة أخرى باسم أقصر. إذا استمرت المشكلة، فاتصل بنا على ⁦%1$s⁩%2$s%3$s%4$s⁦%5$s⁩ للحصول على المساعدة.</string>
     <string name="rename_tag_message">حدث خطأ في أثناء إعادة تسمية الوسم. يُرجى المحاولة مرة أخرى. إذا استمرت المشكلة، فاتصل بنا على ⁦%1$s⁩%2$s%3$s%4$s⁦%5$s⁩ للحصول على المساعدة.</string>
-    <string name="rename_tag_error_spaces">يتعذر أن تحتوي الوسوم على مسافات</string>
-    <string name="rename_tag_error_length">الوسم طويل للغاية.</string>
-    <string name="rename_tag_error_empty">يتعذر أن تكون الوسوم فارغة</string>
     <string name="simperium_url">http://simplenote.com</string>
     <string name="simperium_error_browser_copy_success">تم نسخ عنوان URL إلى الحافظة</string>
     <string name="simperium_error_browser_copy_failure">تعذر نسخ عنوان URL إلى الحافظة</string>
@@ -233,15 +224,11 @@ Language: ar
     <string name="empty_notes_tag">لا توجد ملحوظات موسومة \"%1$s\"</string>
     <string name="empty_notes_search">لم يتم العثور على ملحوظات</string>
     <string name="empty_notes_all">إنشاء ملحوظتك الأولى</string>
-    <string name="description_up">أعلى</string>
-    <string name="description_sort">فرز</string>
-    <string name="description_down">أسفل</string>
     <string name="description_delete_item">حذف العنصر</string>
     <string name="welcome_note">مرحبًا بك في Simplenote Android!\nافتح هذه الملحوظة للحصول على الإرشادات.\n\nلإنشاء ملاحظة جديدة، انقر على زر \"ملاحظة جديدة\" الذي يتضمن أيقونة زائد.\n\nللبحث عن ملحوظاتك، انقر على زر \"بحث\" مع أيقونة العدسة المكبِّرة وأدخل أي نص. سيعرض برنامج Simplenote مبدئيًا عمليات البحث الأخيرة وعمليات البحث المقترحة عند إدخال نص. ستظهر الملحوظات التي تتطابق مع النص الذي تم إدخاله بمجرد إرسال البحث.\n\nهل حصلتَ على ملحوظة مهمة بالفعل؟ قم بتثبيتها في الجزء العلوي من قائمة الملحوظات. يمكنك تثبيت الملحوظة بطريقتين. اضغط ضغطًا مطولاً على الملحوظة الموجودة في القائمة وانقر على زر \"تثبيت في الأعلى\" مع أيقونة التثبيت. اضغط على زر \"مزيد من الخيارات\" المتمثِّل في أيقونة النقاط الرأسية الثلاث في أثناء عرض ملحوظة، وحدِّد مربع \"التثبيت\".\n\nاستخدم الوسوم للمساعدة على تنظيم ملحوظاتك. يمكنك إنشاء وسم إما في شاشة \"تحرير الوسوم\" باستخدام زر \"إضافة وسم\" أو حقل \"إضافة وسم…\" الموجود في الجزء السفلي للملاحظة. يمكنك أيضًا إضافة عنوان بريد إلكتروني كوسم لمشاركة ملحوظة مع شخص ما.\n\nشارك الملحوظات بسهولة مع تطبيقات Android الأخرى عن طريق الضغط على \"مشاركة\" في قائمة \"مزيد من الخيارات\" في أثناء عرض الملحوظة.\n\nتظهر الملحوظات المحذوفة في سلة المهملات. يمكنك استعادتها إذا كنت ترغب في ذلك، أو إفراغ سلة المهملات للتخلص منها نهائيًا.\n\nيمكنك الوصول إلى ملحوظاتك على الويب وعلى أجهزتك الأخرى. انتقل إلى http://simplenote.com للبدء.\n\nنأمل أن تستمتع باستخدام Simplenote!</string>
     <string name="search_hint">البحث عن الملحوظات أو الوسوم</string>
     <string name="log_out">تسجيل الخروج</string>
     <string name="log_in">تسجيل الدخول</string>
-    <string name="simperium_subtitle">الطريقة الأسهل للاحتفاظ بالملحوظات.</string>
     <string name="simperium_hint_password">كلمة المرور</string>
     <string name="simperium_hint_email">البريد الإلكتروني</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/‎</string>
@@ -259,7 +246,6 @@ Language: ar
     <string name="simperium_dialog_message_login">يتعذر تسجيل الدخول باستخدام عنوان البريد الإلكتروني وكلمة المرور اللذين تم إدخالهما.</string>
     <string name="simperium_button_signup">التسجيل</string>
     <string name="simperium_button_login_other">تسجيل الدخول باستخدام وردبرس.كوم</string>
-    <string name="simperium_button_login_email">تسجيل الدخول باستخدام البريد الإلكتروني</string>
     <string name="simperium_button_login">تسجيل الدخول</string>
     <string name="theme_system">الإعداد الافتراضي للنظام</string>
     <string name="toggle_checklist">تبديل قائمة الاختيار</string>
@@ -288,7 +274,6 @@ Language: ar
     <string name="wordpress_post_draft">تعيين حالة للمسودة</string>
     <string name="send_post">المقالة</string>
     <string name="wordpress_post">مقالة وردبرس</string>
-    <string name="theme_auto">مظلم في الليل فقط</string>
     <string name="notes">ملاحظات</string>
     <string name="share_analytics_summary">ساعدنا على تحسين Simplenote عن طريق مشاركة بيانات الاستخدام مع أداة التحليلات الخاصة بنا. %1$sتعرّف على المزيد%2$s</string>
     <string name="share_analytics">مشاركة التحليلات</string>
@@ -353,8 +338,6 @@ Language: ar
     <string name="undo">تراجع</string>
     <string name="trash">سلة المهملات</string>
     <string name="sort_order">ترتيب الفرز</string>
-    <string name="word">الكلمة</string>
-    <string name="character">حرف</string>
     <string name="no">لا</string>
     <string name="yes">نعم</string>
     <string name="empty_trash">إفراغ سلة المهملات</string>

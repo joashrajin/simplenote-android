@@ -20,15 +20,12 @@ Language: ru
     <string name="magic_link_complete_login_expired_code_error_message">Ссылка недействительна</string>
     <string name="magic_link_complete_login_loading_message">Выполняется вход</string>
     <string name="magic_link_error_too_many_requests_enter_password_message">Не удалось войти с адресом эл. почты. Введите пароль.</string>
-    <string name="magic_link_error_too_many_requests_message">Слишком много запросов. Повторите попытку позже.</string>
     <string name="magic_link_request_error_message">Ошибка при запросе волшебной ссылки</string>
     <string name="magic_link_request_login_loading_message">Выполняется запрос ссылки на вход</string>
     <string name="magic_link_general_error">Произошла ошибка. Повторите попытку позже.</string>
-    <string name="login_with_password">Войти с помощью пароля</string>
     <string name="login_screen_title">Вход</string>
     <string name="magic_link_login">Войти с помощью эл. почты</string>
     <string name="magic_link_request_login_dialog">Если учётная запись существует, то на адрес %1$s будет отправлено письмо со ссылкой, по которой вы сможете войти.</string>
-    <string name="magic_link_request_login_dialog_title">Проверьте электронную почту</string>
     <string name="sustainer_app_icon">Значок приложения Sustainer</string>
     <string name="simperium_too_many_attempts">Вы пробовали войти слишком много раз. Повторите попытку позже.</string>
     <string name="simperium_change_password">Изменить пароль</string>
@@ -46,7 +43,6 @@ Language: ru
     <string name="remove">Удалить</string>
     <string name="collaborators">Соавторы</string>
     <string name="remove_collaborator">Удалить соавтора</string>
-    <string name="loading_collaborators">Загрузка…</string>
     <string name="add_email_collaborator_message">Введите адрес электронной почты, чтобы добавить соавтора заметки. Он тоже сможет её изменять. Соавтор получит уведомление.</string>
     <string name="add_collaborator">Добавить соавтора</string>
     <string name="note_shared">Добавлен соавтор заметки</string>
@@ -55,7 +51,6 @@ Language: ru
     <string name="tag_added_as_collaborator">Пользователь %1$s добавлен как соавтор.</string>
     <string name="invalid_tag">Недопустимый тег</string>
     <string name="simperium_okay">ОК</string>
-    <string name="simperium_account_verification_url">https://app.simplenote.com/account/verify-email/%1$s</string>
     <string name="simperium_account_verification_message">Подтвердите свой адрес электронной почты перед входом в учётную запись.</string>
     <string name="simperium_account_verification">Требуется подтверждение учётной записи</string>
     <string name="import_setting">Импорт данных</string>
@@ -85,7 +80,6 @@ Language: ru
     <string name="sort_newest_created">Дата создания: сначала новые</string>
     <string name="sort_oldest_modified">Дата изменения: сначала старые</string>
     <string name="sort_newest_modified">Дата изменения: сначала новые</string>
-    <string name="sort_by">Приоритет сортировки</string>
     <string name="toast_email_sent">Электронное письмо отправлено</string>
     <string name="fullscreen_verify_email_button_secondary">Отправить письмо ещё раз</string>
     <string name="fullscreen_verify_email_title">Проверить адрес электронной почты</string>
@@ -157,9 +151,6 @@ Language: ru
     <string name="export_file">simplenote.json</string>
     <string name="rename_tag_message_length">Слишком длинная метка. Выберите более короткое имя. Если это не поможет решить проблему, свяжитесь с нами: %1$s%2$s%3$s%4$s%5$s.</string>
     <string name="rename_tag_message">При переименовании метки произошла ошибка. Повторите попытку. Если это не поможет решить проблему, свяжитесь с нами: %1$s%2$s%3$s%4$s%5$s.</string>
-    <string name="rename_tag_error_spaces">Метки не могут содержать пробелы</string>
-    <string name="rename_tag_error_length">Слишком длинная метка</string>
-    <string name="rename_tag_error_empty">Метка не может быть пустой</string>
     <string name="simperium_url">http://simplenote.com</string>
     <string name="simperium_error_browser_copy_success">URL-адрес скопирован в буфер обмена</string>
     <string name="simperium_error_browser_copy_failure">Невозможно скопировать URL-адрес в буфер обмена</string>
@@ -233,15 +224,11 @@ Language: ru
     <string name="empty_notes_tag">Нет заметок с меткой \"%1$s\"</string>
     <string name="empty_notes_search">Заметок не найдено</string>
     <string name="empty_notes_all">Создание первой заметки</string>
-    <string name="description_up">Вверх</string>
-    <string name="description_sort">Сортировать</string>
-    <string name="description_down">Вниз</string>
     <string name="description_delete_item">Удалить элемент</string>
     <string name="welcome_note">Представляем приложение Simplenote для Android!\nОткройте инструкции в этой заметке.\n\nЧтобы создать новую заметку, нажмите кнопку \"Новая заметка\" со значком плюса.\n\nЧтобы выполнить поиск в заметках, нажмите кнопку \"Поиск\" со значком лупы и введите текст. Приложение Simplenote изначально показывает недавние запросы и предлагает варианты поисковых выражений по мере ввода текста. Заметки, совпадающие с введённым текстом, будут показаны после отправки поискового запроса.\n\nПоявилась заметка особой важности? Закрепите ее вверху списка заметок. Заметку можно закрепить двумя способами. Нажмите и удерживайте заметку в списке, затем нажмите кнопку \"Закрепить вверху\" со значком булавки. Нажмите кнопку \"Дополнительно\" с тремя вертикальными точками во время просмотра заметки и поставьте флажок \"Закрепить\".\n\nУпорядочьте заметки с помощью меток. Создайте метку на экране \"Изменить метки\", нажав кнопку \"Добавить метку\" или с помощью поля \"Добавить метку…\" в нижней части заметки. Чтобы поделиться заметкой, можно добавить в качестве метки адрес электронной почты.\n\nЧтобы отправить заметку в другое приложение Android, достаточно нажать \"Поделиться\" в меню \"Дополнительно\" при просмотре заметки.\n\nУдалённые заметки отправляются в корзину. Их можно восстановить оттуда или удалить окончательно, очистив корзину.\n\nЗаметки можно открывать в веб-браузере и на других устройствах. Чтобы начать работу, перейдите по адресу http://simplenote.com.\n\nНадеемся, что приложение Simplenote вам понравится!</string>
     <string name="search_hint">Поиск заметок или меток</string>
     <string name="log_out">Выйти</string>
     <string name="log_in">Войти</string>
-    <string name="simperium_subtitle">Простой способ хранить заметки.</string>
     <string name="simperium_hint_password">Пароль</string>
     <string name="simperium_hint_email">Электронная почта</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -259,7 +246,6 @@ Language: ru
     <string name="simperium_dialog_message_login">Не удалось войти с указанным адресом эл. почты и паролем.</string>
     <string name="simperium_button_signup">Регистрация</string>
     <string name="simperium_button_login_other">Войти через WordPress.com</string>
-    <string name="simperium_button_login_email">Войти через эл. почту</string>
     <string name="simperium_button_login">Вход</string>
     <string name="theme_system">Системные параметры по умолчанию</string>
     <string name="toggle_checklist">Сменить список проверки</string>
@@ -288,7 +274,6 @@ Language: ru
     <string name="wordpress_post_draft">Изменить статус на «Черновик»</string>
     <string name="send_post">Опубликовать</string>
     <string name="wordpress_post">Запись WordPress</string>
-    <string name="theme_auto">Тёмная только ночью</string>
     <string name="notes">Заметки</string>
     <string name="share_analytics_summary">Помогите нам улучшить приложение Simplenote — предоставьте данные о его использовании в нашем средстве аналитики. %1$sПодробнее%2$s</string>
     <string name="share_analytics">Поделиться аналитическими данными</string>
@@ -353,8 +338,6 @@ Language: ru
     <string name="undo">Отменить</string>
     <string name="trash">Корзина</string>
     <string name="sort_order">Порядок сортировки</string>
-    <string name="word">Слово</string>
-    <string name="character">Символ</string>
     <string name="no">Нет</string>
     <string name="yes">Да</string>
     <string name="empty_trash">Очистить корзину</string>

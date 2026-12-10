@@ -236,7 +236,8 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
         }
 
         if (intent.hasExtra(KEY_LIST_WIDGET_CLICK) && intent.getExtras() != null &&
-            BundleCompat.getSerializable(intent.getExtras(), KEY_LIST_WIDGET_CLICK, Stat.class) == NOTE_LIST_WIDGET_NOTE_TAPPED) {
+            BundleCompat.getSerializable(intent.getExtras(), KEY_LIST_WIDGET_CLICK, Stat.class)
+                    == NOTE_LIST_WIDGET_NOTE_TAPPED) {
             AnalyticsTracker.track(
                 NOTE_LIST_WIDGET_NOTE_TAPPED,
                 CATEGORY_WIDGET,

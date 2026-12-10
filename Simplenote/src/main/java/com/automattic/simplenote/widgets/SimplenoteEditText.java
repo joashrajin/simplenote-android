@@ -8,6 +8,7 @@ import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.Layout;
@@ -65,6 +66,8 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     private ChecklistIconWindow mChecklistIconWindow;
     private ViewTreeObserver mChecklistViewTreeObserver;
     private boolean mChecklistIconWindowUpdateQueued;
+    private final Handler mChecklistIconWindowHandler = new Handler(Looper.getMainLooper());
+    private Runnable mChecklistIconWindowUpdate;
     private final ViewTreeObserver.OnScrollChangedListener mChecklistScrollListener =
             this::scheduleChecklistIconWindowUpdate;
 
@@ -238,6 +241,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
 
     @Override
     protected void onDetachedFromWindow() {
+        cancelChecklistIconWindowUpdate();
         if (mChecklistViewTreeObserver != null) {
             mChecklistViewTreeObserver.removeOnScrollChangedListener(mChecklistScrollListener);
             mChecklistViewTreeObserver = null;
@@ -494,7 +498,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         int paraEnd = (nextNewline == -1) ? editable.length() : nextNewline;
 
         if (TextUtils.indexOf(editable, '[', paraStart, paraEnd) == -1) {
-            updateChecklistIconWindow();
+            scheduleChecklistIconWindowUpdate();
             return;
         }
 
@@ -523,7 +527,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         }
 
         discardLayoutIfOutOfSync();
-        updateChecklistIconWindow();
+        scheduleChecklistIconWindowUpdate();
         if (mChecklistAccessibilityHelper != null) {
             mChecklistAccessibilityHelper.invalidateRoot();
         }
@@ -532,16 +536,31 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     /**
      * Keeps a [CenteredImageSpan] checkbox only for the checklists around the visible area. Every other
      * [CenteredImageSpan] is an UpdateLayout span, so DynamicLayout reflows its paragraph twice per keystroke.
+     *
+     * <p>The update is posted rather than run inline because [processChecklists] is called from inside a text change,
+     * where adding or removing a span re-enters DynamicLayout's span watchers. Posting also coalesces the several
+     * updates a single keystroke can request into one.
      */
     private void scheduleChecklistIconWindowUpdate() {
         if (mChecklistIconWindowUpdateQueued) {
             return;
         }
         mChecklistIconWindowUpdateQueued = true;
-        post(() -> {
+        mChecklistIconWindowUpdate = () -> {
             mChecklistIconWindowUpdateQueued = false;
+            mChecklistIconWindowUpdate = null;
             updateChecklistIconWindow();
-        });
+        };
+        mChecklistIconWindowHandler.post(mChecklistIconWindowUpdate);
+    }
+
+    private void cancelChecklistIconWindowUpdate() {
+        if (mChecklistIconWindowUpdate == null) {
+            return;
+        }
+        mChecklistIconWindowHandler.removeCallbacks(mChecklistIconWindowUpdate);
+        mChecklistIconWindowUpdate = null;
+        mChecklistIconWindowUpdateQueued = false;
     }
 
     void updateChecklistIconWindow() {

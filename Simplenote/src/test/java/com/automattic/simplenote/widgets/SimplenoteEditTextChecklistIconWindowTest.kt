@@ -32,6 +32,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
     fun checklistsFarBelowTheViewportHaveNoIcon() {
         val (scroll, editor) = editorInScrollView()
         editor.processChecklists()
+        idleIconWindow()
 
         assertTrue("Expected a note taller than the viewport", editor.height > 4 * scroll.height)
         val text = requireNotNull(editor.text)
@@ -43,6 +44,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
     fun scrollingToTheBottomGivesEveryChecklistAnIconBack() {
         val (scroll, editor) = editorInScrollView()
         editor.processChecklists()
+        idleIconWindow()
 
         scroll.scrollTo(0, editor.height - scroll.height)
         editor.updateChecklistIconWindow()
@@ -55,6 +57,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
     fun movingTheIconWindowDoesNotChangeTheSavedMarkdown() {
         val (scroll, editor) = editorInScrollView()
         editor.processChecklists()
+        idleIconWindow()
         val atTop = editor.plainTextContent
 
         scroll.scrollTo(0, editor.height - scroll.height)
@@ -67,6 +70,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
     fun togglingAChecklistOutsideTheWindowStillUpdatesStateAndNotifies() {
         val (scroll, editor) = editorInScrollView()
         editor.processChecklists()
+        idleIconWindow()
         scroll.scrollTo(0, 0)
         editor.updateChecklistIconWindow()
 
@@ -97,6 +101,10 @@ class SimplenoteEditTextChecklistIconWindowTest {
         )
         scroll.layout(0, 0, WIDTH, HEIGHT)
         return scroll to editor
+    }
+
+    private fun idleIconWindow() {
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     private fun noteContent(): String =

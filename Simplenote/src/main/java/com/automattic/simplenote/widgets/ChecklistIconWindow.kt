@@ -14,15 +14,17 @@ import android.text.Spannable
 class ChecklistIconWindow(private val context: Context) {
 
     /**
-     * End offset of the line that sits [viewportHeightPx] below the bottom of the visible area, or [textLength] when
-     * there is no layout yet.
+     * End offset of the line that sits a quarter of [viewportHeightPx] below the bottom of the visible area, or
+     * [textLength] when there is no layout yet. The window only needs to reach just past the visible area: every
+     * [CenteredImageSpan] past the cursor is an UpdateLayout span that makes DynamicLayout reflow its paragraph per
+     * keystroke, so a smaller window keeps the per-keystroke cost down.
      */
     fun limitOffset(layout: Layout?, visibleBottomPx: Int, viewportHeightPx: Int, textLength: Int): Int {
         if (layout == null || textLength == 0) {
             return textLength
         }
 
-        val target = (visibleBottomPx + viewportHeightPx).coerceAtLeast(0)
+        val target = (visibleBottomPx + viewportHeightPx / 4).coerceAtLeast(0)
         val line = layout.getLineForVertical(target).coerceIn(0, layout.lineCount - 1)
         return layout.getLineEnd(line).coerceIn(0, textLength)
     }

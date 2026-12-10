@@ -108,13 +108,26 @@ class ChecklistIconWindowTest {
     }
 
     @Test
-    fun limitOffsetIsTheEndOfTheLineOneViewportBelowTheVisibleArea() {
+    fun limitOffsetIsTheEndOfTheLineContainingTheTargetOffset() {
         val text = "aa\nbb\ncc"
         val layout = layoutOf(text)
 
         assertEquals(6, window.limitOffset(layout, layout.getLineTop(1), 0, text.length))
         assertEquals(3, window.limitOffset(layout, -100, 100, text.length))
         assertEquals(text.length, window.limitOffset(layout, layout.height + 1_000, 0, text.length))
+    }
+
+    @Test
+    fun limitOffsetReachesOnlyAQuarterOfTheViewportPastTheVisibleArea() {
+        val text = "aa\nbb\ncc\ndd\neeff"
+        val layout = layoutOf(text)
+        val lineHeight = layout.getLineTop(1)
+
+        // The visible bottom is the top of line 1 and the viewport is four lines tall, so a quarter of a viewport past
+        // it still lands on line 2, whose end offset is 9. A full-viewport window would reach past the last line and
+        // hand back the whole text, so this pins the window down to a quarter of the viewport.
+        assertEquals(9, window.limitOffset(layout, lineHeight, 4 * lineHeight, text.length))
+        assertEquals(text.length, window.limitOffset(layout, lineHeight, 16 * lineHeight, text.length))
     }
 
     private fun checklists(vararg states: Boolean): SpannableStringBuilder {
@@ -141,7 +154,8 @@ class ChecklistIconWindowTest {
         return LabelledDrawable(if (checked) "checked" else "unchecked")
     }
 
-    private fun iconStarts(editable: SpannableStringBuilder): List<Int> = startsOf(editable, CenteredImageSpan::class.java)
+    private fun iconStarts(editable: SpannableStringBuilder): List<Int> =
+        startsOf(editable, CenteredImageSpan::class.java)
 
     private fun iconLabels(editable: SpannableStringBuilder): List<String> = iconStarts(editable).map { start ->
         val image = editable.getSpans(start, start + 1, CenteredImageSpan::class.java).single()

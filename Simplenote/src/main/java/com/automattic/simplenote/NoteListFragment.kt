@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import android.view.ActionMode
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -798,7 +799,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         note.save()
 
         if (DisplayUtils.isLargeScreenLandscape(notesActivity)) {
-            Handler().postDelayed({
+            Handler(Looper.getMainLooper()).postDelayed({
                 callbacks.onNoteSelected(
                     note.simperiumKey,
                     null,

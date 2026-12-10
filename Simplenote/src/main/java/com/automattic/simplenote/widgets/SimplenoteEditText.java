@@ -19,6 +19,8 @@ import android.util.AttributeSet;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.AdapterView;
@@ -26,6 +28,7 @@ import android.widget.AdapterView;
 import androidx.annotation.DrawableRes;
 import androidx.appcompat.widget.AppCompatMultiAutoCompleteTextView;
 import androidx.core.view.ViewCompat;
+import androidx.core.widget.NestedScrollView;
 
 import com.automattic.simplenote.R;
 import com.automattic.simplenote.analytics.AnalyticsTracker;
@@ -59,6 +62,11 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     private OnChecklistErrorListener mOnChecklistErrorListener;
     private boolean mHasReportedChecklistException;
     private boolean mHasReportedLayoutOutOfSync;
+    private ChecklistIconWindow mChecklistIconWindow;
+    private ViewTreeObserver mChecklistViewTreeObserver;
+    private boolean mChecklistIconWindowUpdateQueued;
+    private final ViewTreeObserver.OnScrollChangedListener mChecklistScrollListener =
+            this::scheduleChecklistIconWindowUpdate;
 
     @Override
     public boolean enoughToFilter() {
@@ -220,6 +228,23 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         }
     }
 
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        mChecklistViewTreeObserver = getViewTreeObserver();
+        mChecklistViewTreeObserver.addOnScrollChangedListener(mChecklistScrollListener);
+        scheduleChecklistIconWindowUpdate();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (mChecklistViewTreeObserver != null) {
+            mChecklistViewTreeObserver.removeOnScrollChangedListener(mChecklistScrollListener);
+            mChecklistViewTreeObserver = null;
+        }
+        super.onDetachedFromWindow();
+    }
+
     // Updates the ImageSpan drawable to the new checked state
     public void toggleCheckbox(final CheckableSpan checkableSpan) {
         setCursorVisible(false);
@@ -237,32 +262,45 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         final int selectionEnd = getSelectionEnd();
 
         final ImageSpan[] imageSpans = editable.getSpans(checkboxStart, checkboxEnd, ImageSpan.class);
-        if (imageSpans.length > 0) {
-            Context context = getContext();
-            // ImageSpans are static, so we need to remove the old one and replace :|
-            @DrawableRes int resDrawable = checkableSpan.isChecked() ? R.drawable.ic_checkbox_editor_checked_24dp : R.drawable.ic_checkbox_editor_unchecked_24dp;
-            Drawable iconDrawable = DrawableUtils.tintDrawableWithAttribute(context, resDrawable, checkableSpan.isChecked() ? R.attr.colorAccent : R.attr.colorOnSurfaceVariant);
-            int iconSize = DisplayUtils.getChecklistIconSize(context, false);
-            iconDrawable.setBounds(0, 0, iconSize, iconSize);
-            final CenteredImageSpan newImageSpan = new CenteredImageSpan(context, iconDrawable);
-            new Handler().post(() -> {
+        // A checklist outside the icon window has no ImageSpan yet, but its state still changed.
+        final CenteredImageSpan newImageSpan = imageSpans.length > 0
+                ? new CenteredImageSpan(getContext(), checkboxIconDrawable(checkableSpan.isChecked()))
+                : null;
+        new Handler().post(() -> {
+            if (newImageSpan != null) {
+                // ImageSpans are static, so we need to remove the old one and replace :|
                 editable.setSpan(newImageSpan, checkboxStart, checkboxEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 editable.removeSpan(imageSpans[0]);
                 fixLineSpacing();
+            }
 
-                // Restore the selection
-                if (selectionStart >= 0
-                        && selectionStart <= editable.length()
-                        && selectionEnd <= editable.length() && hasFocus()) {
-                    setSelection(selectionStart, selectionEnd);
-                    setCursorVisible(true);
-                }
+            // Restore the selection
+            if (selectionStart >= 0
+                    && selectionStart <= editable.length()
+                    && selectionEnd <= editable.length() && hasFocus()) {
+                setSelection(selectionStart, selectionEnd);
+                setCursorVisible(true);
+            }
 
-                if (mOnCheckboxToggledListener != null) {
-                    mOnCheckboxToggledListener.onCheckboxToggled();
-                }
-            });
-        }
+            if (mOnCheckboxToggledListener != null) {
+                mOnCheckboxToggledListener.onCheckboxToggled();
+            }
+        });
+    }
+
+    private Drawable checkboxIconDrawable(boolean checked) {
+        Context context = getContext();
+        @DrawableRes int resDrawable = checked
+                ? R.drawable.ic_checkbox_editor_checked_24dp
+                : R.drawable.ic_checkbox_editor_unchecked_24dp;
+        Drawable iconDrawable = DrawableUtils.tintDrawableWithAttribute(
+                context,
+                resDrawable,
+                checked ? R.attr.colorAccent : R.attr.colorOnSurfaceVariant
+        );
+        int iconSize = DisplayUtils.getChecklistIconSize(context, false);
+        iconDrawable.setBounds(0, 0, iconSize, iconSize);
+        return iconDrawable;
     }
 
     private int findStartOfLineOfSelection() {
@@ -456,6 +494,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         int paraEnd = (nextNewline == -1) ? editable.length() : nextNewline;
 
         if (TextUtils.indexOf(editable, '[', paraStart, paraEnd) == -1) {
+            updateChecklistIconWindow();
             return;
         }
 
@@ -484,9 +523,80 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         }
 
         discardLayoutIfOutOfSync();
+        updateChecklistIconWindow();
         if (mChecklistAccessibilityHelper != null) {
             mChecklistAccessibilityHelper.invalidateRoot();
         }
+    }
+
+    /**
+     * Keeps a [CenteredImageSpan] checkbox only for the checklists around the visible area. Every other
+     * [CenteredImageSpan] is an UpdateLayout span, so DynamicLayout reflows its paragraph twice per keystroke.
+     */
+    private void scheduleChecklistIconWindowUpdate() {
+        if (mChecklistIconWindowUpdateQueued) {
+            return;
+        }
+        mChecklistIconWindowUpdateQueued = true;
+        post(() -> {
+            mChecklistIconWindowUpdateQueued = false;
+            updateChecklistIconWindow();
+        });
+    }
+
+    void updateChecklistIconWindow() {
+        Editable editable = getText();
+        if (editable == null || editable.length() == 0) {
+            return;
+        }
+        if (mChecklistIconWindow == null) {
+            mChecklistIconWindow = new ChecklistIconWindow(getContext());
+        }
+
+        // Without a scrolling ancestor there is no viewport to window against, so every checklist keeps its icon.
+        NestedScrollView scrollView = findChecklistScrollView();
+        int limit = editable.length();
+        if (scrollView != null) {
+            int viewportHeight = scrollView.getHeight();
+            int visibleBottom = scrollView.getScrollY() - topWithin(scrollView) + viewportHeight;
+            limit = mChecklistIconWindow.limitOffset(getLayout(), visibleBottom, viewportHeight, editable.length());
+        }
+
+        if (mChecklistIconWindow.apply(editable, limit, this::checkboxIconDrawable)) {
+            fixLineSpacing();
+        }
+    }
+
+    /**
+     * The editor is wrapped in a NestedScrollView that is measured to its content and never scrolls, so the viewport
+     * is the outermost scrolling ancestor instead.
+     */
+    private NestedScrollView findChecklistScrollView() {
+        NestedScrollView scrollView = null;
+        ViewParent parent = getParent();
+        while (parent instanceof View) {
+            View view = (View) parent;
+            if (view instanceof NestedScrollView) {
+                scrollView = (NestedScrollView) view;
+            }
+            parent = view.getParent();
+        }
+        return scrollView;
+    }
+
+    private int topWithin(View ancestor) {
+        int top = 0;
+        View view = this;
+        ViewParent parent = getParent();
+        while (parent != null && parent != ancestor) {
+            top += view.getTop();
+            if (!(parent instanceof View)) {
+                break;
+            }
+            view = (View) parent;
+            parent = view.getParent();
+        }
+        return top;
     }
 
     /**

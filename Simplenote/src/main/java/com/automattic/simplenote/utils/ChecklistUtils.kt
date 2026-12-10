@@ -58,31 +58,7 @@ object ChecklistUtils {
             return SpannableStringBuilder("")
         }
 
-        val m = patternFor(regex).matcher(editable)
-        var positionAdjustment = 0
-
-        while (m.find()) {
-            var start = m.start() - positionAdjustment
-            val end = m.end() - positionAdjustment
-
-            // Safety first!
-            if (end > editable.length) {
-                continue
-            }
-
-            val leadingSpaces: String? = m.group(1)
-            val match: String? = m.group(2)
-
-            if (!leadingSpaces.isNullOrEmpty()) {
-                start += leadingSpaces.length
-            }
-
-            if (match == null) {
-                continue
-            }
-
-            val checkableSpan = CheckableSpan()
-            checkableSpan.isChecked = match.contains("x") || match.contains("X")
+        for ((start, end, checkableSpan) in collectChecklistMatches(editable, regex).asReversed()) {
             editable.replace(start, end, CHAR_NO_BREAK_SPACE.toString())
 
             var iconDrawable = ContextCompat.getDrawable(
@@ -101,7 +77,6 @@ object ChecklistUtils {
             val imageSpan = CenteredImageSpan(context, iconDrawable)
             editable.setSpan(imageSpan, start, start + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             editable.setSpan(checkableSpan, start, start + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-            positionAdjustment += (end - start) - 1
         }
 
         return editable
@@ -117,39 +92,52 @@ object ChecklistUtils {
             return SpannableStringBuilder("")
         }
 
-        val m = patternFor(regex).matcher(editable)
-
-        var positionAdjustment = 0
-        while (m.find()) {
-            var start = m.start() - positionAdjustment
-            val end = m.end() - positionAdjustment
-
-            // Safety first!
-            if (end > editable.length) {
-                continue
-            }
-
-            val leadingSpaces: String? = m.group(1)
-            if (!leadingSpaces.isNullOrEmpty()) {
-                start += leadingSpaces.length
-            }
-
-            val match: String? = m.group(2)
-            if (match == null) {
-                continue
-            }
-
-            val checkableSpan = CheckableSpan()
-            checkableSpan.isChecked = match.contains("x") || match.contains("X")
+        for ((start, end, checkableSpan) in collectChecklistMatches(editable, regex).asReversed()) {
             editable.replace(
                 start,
                 end,
                 if (checkableSpan.isChecked) CHAR_BALLOT_BOX_CHECK.toString() else CHAR_BALLOT_BOX.toString()
             )
             editable.setSpan(checkableSpan, start, start + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-            positionAdjustment += (end - start) - 1
         }
 
         return editable
     }
+
+    /**
+     * Reads every checklist of [editable] before any of them is replaced. The [java.util.regex.Matcher] keeps reading
+     * the buffer it was handed, so replacing a match while it iterates shrinks the text out from under it and the next
+     * [java.util.regex.Matcher.find] runs off the end. Collecting first also drops the positionAdjustment rebasing:
+     * applying the matches back to front leaves every earlier match at the offsets it was collected with.
+     */
+    private fun collectChecklistMatches(editable: CharSequence, regex: String): List<ChecklistMatch> {
+        val matches = mutableListOf<ChecklistMatch>()
+        val matcher = patternFor(regex).matcher(editable)
+
+        while (matcher.find()) {
+            val match: String? = matcher.group(2)
+            if (match == null) {
+                continue
+            }
+
+            var start = matcher.start()
+            val leadingSpaces: String? = matcher.group(1)
+            if (!leadingSpaces.isNullOrEmpty()) {
+                start += leadingSpaces.length
+            }
+
+            val end = matcher.end()
+            if (end > editable.length) {
+                continue
+            }
+
+            val checkableSpan = CheckableSpan()
+            checkableSpan.isChecked = match.contains("x") || match.contains("X")
+            matches.add(ChecklistMatch(start, end, checkableSpan))
+        }
+
+        return matches
+    }
+
+    private data class ChecklistMatch(val start: Int, val end: Int, val checkableSpan: CheckableSpan)
 }

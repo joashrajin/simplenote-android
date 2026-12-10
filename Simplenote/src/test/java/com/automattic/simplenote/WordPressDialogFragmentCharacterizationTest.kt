@@ -1,8 +1,16 @@
 package com.automattic.simplenote
 
 import android.app.Application
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ListView
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentFactory
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
@@ -12,7 +20,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONArray
+import org.json.JSONObject
 import org.mockito.kotlin.mock
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
@@ -127,6 +138,47 @@ class WordPressDialogFragmentCharacterizationTest {
         assertEquals(View.GONE, fixture.cancelButton.visibility)
         assertEquals(View.VISIBLE, fixture.postButton.visibility)
         assertEquals(context.getString(R.string.done), fixture.postButton.text.toString())
+    }
+
+    @Test
+    fun siteRowRendersSiteNameAndColoredUrl() {
+        val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
+        controller.get().setTheme(R.style.Theme_Simplestyle)
+        controller.create()
+        val activity = controller.get()
+
+        val fragment = WordPressDialogFragment()
+        fragment.showNow(activity.supportFragmentManager, WordPressDialogFragment.DIALOG_TAG)
+
+        val sites = JSONArray().put(
+            JSONObject().put("name", "My Site").put("URL", "https://example.com")
+        )
+        ReflectionHelpers.setField(fragment, "mSitesArray", sites)
+
+        val listView = ListView(activity)
+        listView.choiceMode = ListView.CHOICE_MODE_SINGLE
+        ReflectionHelpers.setField(fragment, "mListView", listView)
+
+        val adapterClass =
+            Class.forName("com.automattic.simplenote.WordPressDialogFragment\$SitesAdapter")
+        val adapter = adapterClass.declaredConstructors.single()
+            .newInstance(fragment, activity) as ArrayAdapter<*>
+        listView.adapter = adapter
+
+        val row = adapter.getView(0, null, FrameLayout(activity))
+        val text = row.findViewById<TextView>(android.R.id.text1).text as Spanned
+
+        assertEquals("My Site\nhttps://example.com", text.toString())
+
+        val urlStart = "My Site\n".length
+        val colorSpans = text.getSpans(0, text.length, ForegroundColorSpan::class.java)
+        assertEquals(1, colorSpans.size)
+        assertEquals(urlStart, text.getSpanStart(colorSpans[0]))
+        assertEquals(text.length, text.getSpanEnd(colorSpans[0]))
+        assertEquals(
+            ContextCompat.getColor(activity, R.color.sn_on_surface_variant),
+            colorSpans[0].foregroundColor
+        )
     }
 
     private inner class DialogStatusFixture {

@@ -30,7 +30,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
 
     @Test
     fun checklistsFarBelowTheViewportHaveNoIcon() {
-        val (scroll, editor) = editorInScrollView()
+        val (scroll, editor) = editorInScrollView(SimplenoteEditText(context))
         editor.processChecklists()
         idleIconWindow()
 
@@ -42,7 +42,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
 
     @Test
     fun scrollingToTheBottomGivesEveryChecklistAnIconBack() {
-        val (scroll, editor) = editorInScrollView()
+        val (scroll, editor) = editorInScrollView(SimplenoteEditText(context))
         editor.processChecklists()
         idleIconWindow()
 
@@ -55,7 +55,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
 
     @Test
     fun movingTheIconWindowDoesNotChangeTheSavedMarkdown() {
-        val (scroll, editor) = editorInScrollView()
+        val (scroll, editor) = editorInScrollView(SimplenoteEditText(context))
         editor.processChecklists()
         idleIconWindow()
         val atTop = editor.plainTextContent
@@ -68,7 +68,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
 
     @Test
     fun togglingAChecklistOutsideTheWindowStillUpdatesStateAndNotifies() {
-        val (scroll, editor) = editorInScrollView()
+        val (scroll, editor) = editorInScrollView(SimplenoteEditText(context))
         editor.processChecklists()
         idleIconWindow()
         scroll.scrollTo(0, 0)
@@ -90,9 +90,49 @@ class SimplenoteEditTextChecklistIconWindowTest {
         assertTrue(editor.plainTextContent.contains("- [x] item ${CHECKLIST_COUNT - 1}"))
     }
 
-    private fun editorInScrollView(): Pair<NestedScrollView, SimplenoteEditText> {
+    @Test
+    fun typingInsideTheWindowAddsNoRelayoutAndKeepsTheIconSet() {
+        val (_, editor) = editorInScrollView(CountingEditText(context))
+        editor.processChecklists()
+        idleIconWindow()
+
+        val text = requireNotNull(editor.text)
+        val iconsBefore = iconStarts(text).sorted()
+        val relayoutsBeforeTyping = editor.fixLineSpacingCount
+        val insertedAt = text.indexOf('\n', text.indexOf('\n') + 1)
+
+        text.insert(insertedAt, "x")
+        editor.processChecklists(insertedAt, 1)
+        idleIconWindow()
+
+        assertEquals(
+            "Expected no full relayout for an edit inside the icon window",
+            relayoutsBeforeTyping,
+            editor.fixLineSpacingCount
+        )
+        assertEquals(iconsBefore.map { if (it >= insertedAt) it + 1 else it }, iconStarts(text).sorted())
+    }
+
+    @Test
+    fun iconsAfterTheCursorAreExactlyTheChecklistsUpToTheWindowLimit() {
+        val (scroll, editor) = editorInScrollView(SimplenoteEditText(context))
+        editor.processChecklists()
+        idleIconWindow()
+
+        val text = requireNotNull(editor.text)
+        val checklists = checklistStarts(text)
+        val limit = iconWindowLimit(scroll, editor, text)
+        editor.setSelection(checklists[2])
+        editor.updateChecklistIconWindow()
+
+        val icons = iconStarts(text).sorted()
+        assertTrue("Expected the window to cut the note short", limit < checklists.last())
+        assertEquals(checklists.takeWhile { it <= limit }, icons)
+        assertEquals(checklists.filter { it in checklists[2]..limit }, icons.filter { it >= checklists[2] })
+    }
+
+    private fun <T : SimplenoteEditText> editorInScrollView(editor: T): Pair<NestedScrollView, T> {
         val scroll = NestedScrollView(context)
-        val editor = SimplenoteEditText(context)
         editor.setText(noteContent())
         scroll.addView(editor)
         scroll.measure(
@@ -101,6 +141,17 @@ class SimplenoteEditTextChecklistIconWindowTest {
         )
         scroll.layout(0, 0, WIDTH, HEIGHT)
         return scroll to editor
+    }
+
+    /**
+     * The editor is a direct child of the scroll view, so the offset of its top within the scroll view is zero and the
+     * visible bottom is the scroll position plus the viewport height.
+     */
+    private fun iconWindowLimit(scroll: NestedScrollView, editor: SimplenoteEditText, text: Editable): Int {
+        val viewportHeight = scroll.height
+        val visibleBottom = scroll.scrollY - editor.top + viewportHeight
+        return ChecklistIconWindow(editor.context)
+            .limitOffset(editor.layout, visibleBottom, viewportHeight, text.length)
     }
 
     private fun idleIconWindow() {
@@ -119,6 +170,16 @@ class SimplenoteEditTextChecklistIconWindowTest {
     private fun firstChecklistStart(text: Editable): Int = checklistStarts(text).first()
 
     private fun lastChecklistStart(text: Editable): Int = checklistStarts(text).last()
+
+    private class CountingEditText(context: Context) : SimplenoteEditText(context) {
+        var fixLineSpacingCount = 0
+            private set
+
+        override fun fixLineSpacing() {
+            fixLineSpacingCount++
+            super.fixLineSpacing()
+        }
+    }
 
     private companion object {
         const val WIDTH = 400

@@ -4,8 +4,12 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Insets
+import android.graphics.Rect
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.WindowMetrics
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
 import org.junit.Assert.assertEquals
@@ -14,6 +18,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -53,6 +59,24 @@ class DisplayUtilsTest {
         val size = DisplayUtils.getDisplayPixelSize(context)
         assertTrue(size.x > 0)
         assertTrue(size.y > 0)
+    }
+
+    @Test
+    fun getDisplayPixelSizeSubtractsNavigationBarAndCutoutInsets() {
+        val bounds = Rect(0, 0, 1080, 2400)
+        val windowInsets = WindowInsets.Builder()
+            .setInsetsIgnoringVisibility(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 120))
+            .setInsetsIgnoringVisibility(WindowInsets.Type.displayCutout(), Insets.of(0, 60, 0, 0))
+            .build()
+        val windowManager = mock(WindowManager::class.java)
+        `when`(windowManager.currentWindowMetrics).thenReturn(WindowMetrics(bounds, windowInsets, 1.0f))
+        val mockContext = mock(Context::class.java)
+        `when`(mockContext.getSystemService(Context.WINDOW_SERVICE)).thenReturn(windowManager)
+
+        val size = DisplayUtils.getDisplayPixelSize(mockContext)
+
+        assertEquals(1080, size.x)
+        assertEquals(2220, size.y)
     }
 
     @Test

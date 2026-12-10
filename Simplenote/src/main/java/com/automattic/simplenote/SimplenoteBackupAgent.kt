@@ -12,7 +12,7 @@ import java.io.IOException
 
 open class SimplenoteBackupAgent : BackupAgent() {
     override fun onBackup(
-        oldState: ParcelFileDescriptor,
+        oldState: ParcelFileDescriptor?,
         data: BackupDataOutput,
         newState: ParcelFileDescriptor
     ) {

@@ -343,7 +343,7 @@ Language: it
     <string name="view_map">Apri in mappa</string>
     <string name="email">Email</string>
     <string name="call">Chiama</string>
-    <string name="close_drawer">Chiudi menu</string>
+    <string name="menu_close_drawer">Chiudi menu</string>
     <string name="open_drawer">Apri menu</string>
     <string name="condensed_note_list">Formato lista note ridotta</string>
     <string name="rename_tag">Rinomina il tag</string>

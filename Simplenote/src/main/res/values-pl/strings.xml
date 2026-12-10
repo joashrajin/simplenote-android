@@ -38,7 +38,7 @@
     <string name="rename_tag">Edytuj tag</string>
     <string name="condensed_note_list">Zwarta lista notatek</string>
     <string name="open_drawer">Otwórz szufladę</string>
-    <string name="close_drawer">Zamknij szufladę</string>
+    <string name="menu_close_drawer">Zamknij szufladę</string>
     <string name="delete">Przenieś do kosza</string>
     <string name="new_note">Nowa notatka</string>
     <string name="sign_in">Zaloguje się</string>

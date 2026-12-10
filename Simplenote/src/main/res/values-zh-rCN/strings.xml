@@ -343,7 +343,7 @@ Language: zh_CN
     <string name="view_map">查看地图</string>
     <string name="email">电子邮件</string>
     <string name="call">呼叫</string>
-    <string name="close_drawer">关闭抽屉</string>
+    <string name="menu_close_drawer">关闭抽屉</string>
     <string name="open_drawer">打开抽屉</string>
     <string name="condensed_note_list">压缩的笔记列表</string>
     <string name="rename_tag">重命名标签</string>

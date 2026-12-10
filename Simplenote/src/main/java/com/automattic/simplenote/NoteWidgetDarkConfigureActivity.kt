@@ -19,6 +19,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.os.BundleCompat
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET
@@ -97,8 +98,9 @@ class NoteWidgetDarkConfigureActivity : AppCompatActivity() {
 
         showDialog()
 
-        if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.extras != null &&
-            intent.extras?.getSerializable(KEY_WIDGET_CLICK) == NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED
+        if (intent.hasExtra(KEY_WIDGET_CLICK) && extras != null &&
+            BundleCompat.getSerializable(extras, KEY_WIDGET_CLICK, AnalyticsTracker.Stat::class.java) ==
+            NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED
         ) {
             AnalyticsTracker.track(
                 NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED,

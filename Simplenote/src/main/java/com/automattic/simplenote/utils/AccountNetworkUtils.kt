@@ -9,7 +9,7 @@ import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONException
 import org.json.JSONObject
@@ -91,7 +91,7 @@ object AccountNetworkUtils {
         } catch (e: JSONException) {
             throw IllegalArgumentException("Cannot construct json with supplied email and token: $email, $token")
         }
-        val body = RequestBody.create(jsonMediaType, json.toString())
+        val body = json.toString().toRequestBody(jsonMediaType)
 
         return Request.Builder()
             .url(buildUrl(SIMPLENOTE_DELETE_ACCOUNT))

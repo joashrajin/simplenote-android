@@ -63,25 +63,6 @@ class FullScreenDialogFragment : DialogFragment() {
     private var elevation: Float = 0f
     @IdRes private var containerId: Int = 0
 
-    @Suppress("DEPRECATION")
-    override fun onActivityCreated(savedInstanceState: Bundle?) {
-        super.onActivityCreated(savedInstanceState)
-
-        // The view can be created again while the child fragment manager still holds the content.
-        if (childFragmentManager.findFragmentById(R.id.full_screen_dialog_fragment_content) == null) {
-            childFragmentManager
-                .beginTransaction()
-                .setCustomAnimations(
-                    R.anim.full_screen_dialog_fragment_none,
-                    0,
-                    0,
-                    R.anim.full_screen_dialog_fragment_none
-                )
-                .add(R.id.full_screen_dialog_fragment_content, requireNotNull(fragment))
-                .commitNow()
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         initBuilderArguments()
@@ -131,6 +112,20 @@ class FullScreenDialogFragment : DialogFragment() {
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        // The view can be created again while the child fragment manager still holds the content.
+        if (childFragmentManager.findFragmentById(R.id.full_screen_dialog_fragment_content) == null) {
+            childFragmentManager
+                .beginTransaction()
+                .setCustomAnimations(
+                    R.anim.full_screen_dialog_fragment_none,
+                    0,
+                    0,
+                    R.anim.full_screen_dialog_fragment_none
+                )
+                .add(R.id.full_screen_dialog_fragment_content, requireNotNull(fragment))
+                .commitNow()
+        }
+
         (content as FullScreenDialogContent).onViewCreated(controller)
     }
 

@@ -41,6 +41,21 @@ class DisplayUtilsTest {
     }
 
     @Test
+    fun getDisplayPixelSizeReturnsPositiveDimensions() {
+        val size = DisplayUtils.getDisplayPixelSize(context)
+        assertTrue(size.x > 0)
+        assertTrue(size.y > 0)
+    }
+
+    @Test
+    @Config(sdk = [23])
+    fun getDisplayPixelSizeReturnsPositiveDimensionsBelowApi30() {
+        val size = DisplayUtils.getDisplayPixelSize(context)
+        assertTrue(size.x > 0)
+        assertTrue(size.y > 0)
+    }
+
+    @Test
     fun dpToPxConvertsDpToPixels() {
         val px = DisplayUtils.dpToPx(context, 16)
         assertTrue(px >= 0)

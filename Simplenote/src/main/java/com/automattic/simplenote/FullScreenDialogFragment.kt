@@ -18,9 +18,9 @@ import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.core.content.res.ResourcesCompat
-import androidx.core.view.ViewCompat
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentFactory
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentTransaction
 import com.automattic.simplenote.utils.DrawableUtils
@@ -327,8 +327,7 @@ class FullScreenDialogFragment : DialogFragment() {
             view.setBackgroundColor(value.data)
         } else {
             try {
-                ViewCompat.setBackground(
-                    view,
+                view.setBackground(
                     ResourcesCompat.getDrawable(requireActivity().resources, value.resourceId, requireActivity().theme)
                 )
             } catch (ignore: Resources.NotFoundException) {
@@ -496,7 +495,12 @@ class FullScreenDialogFragment : DialogFragment() {
         internal fun newInstance(builder: Builder): FullScreenDialogFragment {
             val dialog = FullScreenDialogFragment()
             dialog.setArguments(setArguments(builder))
-            dialog.setContent(Fragment.instantiate(builder.context, builder.contentClass.name, builder.arguments))
+            val contentFragment = FragmentFactory().instantiate(builder.context.classLoader, builder.contentClass.name)
+            builder.arguments?.let { args ->
+                args.setClassLoader(contentFragment.javaClass.classLoader)
+                contentFragment.arguments = args
+            }
+            dialog.setContent(contentFragment)
             dialog.setOnConfirmListener(builder.onConfirmListener)
             dialog.setOnDismissListener(builder.onDismissListener)
             dialog.setHideActivityBar(builder.hideActivityBar)

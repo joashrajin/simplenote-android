@@ -1,6 +1,7 @@
 package com.automattic.simplenote.repositories
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.Simplenote.SCROLL_POSITION_PREFERENCES
 import com.automattic.simplenote.Simplenote.SYNC_TIME_PREFERENCES
@@ -73,10 +74,10 @@ class SimperiumAccountRepository @Inject constructor(
             user.status = User.Status.AUTHORIZED
 
             // Store the user data in Simperium shared preferences
-            AndroidClient.sharedPreferences(context).edit()
-                .putString(USER_ACCESS_TOKEN_PREFERENCE, user.accessToken)
-                .putString(USER_EMAIL_PREFERENCE, user.email)
-                .apply()
+            AndroidClient.sharedPreferences(context).edit {
+                putString(USER_ACCESS_TOKEN_PREFERENCE, user.accessToken)
+                putString(USER_EMAIL_PREFERENCE, user.email)
+            }
         }
 
     override suspend fun logout() = withContext(NonCancellable + mainDispatcher) {
@@ -101,15 +102,19 @@ class SimperiumAccountRepository @Inject constructor(
         }
 
         // Remove WordPress sites
-        PreferenceManager.getDefaultSharedPreferences(context).edit()
-            .remove(PrefUtils.PREF_WORDPRESS_SITES)
-            .apply()
+        PreferenceManager.getDefaultSharedPreferences(context).edit {
+            remove(PrefUtils.PREF_WORDPRESS_SITES)
+        }
 
         // Remove note scroll positions
-        context.getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE).edit {
+            clear()
+        }
 
         // Remove note last sync times
-        context.getSharedPreferences(SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences(SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE).edit {
+            clear()
+        }
     }
 
     override fun accountChanges(): Flow<AccountStatus> = callbackFlow {

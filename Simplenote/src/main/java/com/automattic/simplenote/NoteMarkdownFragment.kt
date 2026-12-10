@@ -17,6 +17,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.MenuCompat
+import androidx.core.view.MenuProvider
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -79,36 +80,119 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
     private var mMarkdown: WebView? = null
     private var mIsLoadingNote = false
 
-    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
-        inflater.inflate(R.menu.note_markdown, menu)
-        MenuCompat.setGroupDividerEnabled(menu, true)
+    private val menuProvider = object : MenuProvider {
+        override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
+            menuInflater.inflate(R.menu.note_markdown, menu)
+            MenuCompat.setGroupDividerEnabled(menu, true)
 
-        DrawableUtils.tintMenuWithAttribute(
-            requireContext(),
-            menu,
-            R.attr.toolbarIconColor
-        )
+            DrawableUtils.tintMenuWithAttribute(
+                requireContext(),
+                menu,
+                R.attr.toolbarIconColor
+            )
 
-        for (i in 0 until menu.size()) {
-            val item = menu.getItem(i)
-            DrawableUtils.setMenuItemAlpha(item, 0.3) // 0.3 is 30% opacity.
-        }
-
-        mNote?.let { note ->
-            val viewPublishedNoteItem = menu.findItem(R.id.menu_info)
-            viewPublishedNoteItem.isVisible = true
-            val trashItem = menu.findItem(R.id.menu_trash)
-
-            if (note.isDeleted) {
-                trashItem.setTitle(R.string.restore)
-            } else {
-                trashItem.setTitle(R.string.trash)
+            for (i in 0 until menu.size()) {
+                val item = menu.getItem(i)
+                DrawableUtils.setMenuItemAlpha(item, 0.3) // 0.3 is 30% opacity.
             }
 
-            DrawableUtils.tintMenuItemWithAttribute(activity, trashItem, R.attr.toolbarIconColor)
+            mNote?.let { note ->
+                val viewPublishedNoteItem = menu.findItem(R.id.menu_info)
+                viewPublishedNoteItem.isVisible = true
+                val trashItem = menu.findItem(R.id.menu_trash)
+
+                if (note.isDeleted) {
+                    trashItem.setTitle(R.string.restore)
+                } else {
+                    trashItem.setTitle(R.string.trash)
+                }
+
+                DrawableUtils.tintMenuItemWithAttribute(activity, trashItem, R.attr.toolbarIconColor)
+            }
         }
 
-        super.onCreateOptionsMenu(menu, inflater)
+        override fun onPrepareMenu(menu: Menu) {
+            // Show delete action only when note is in Trash.
+            menu.findItem(R.id.menu_delete).isVisible = mNote != null && mNote!!.isDeleted
+            // Disable trash action until note is loaded.
+            menu.findItem(R.id.menu_trash).isEnabled = !mIsLoadingNote
+
+            val pinItem = menu.findItem(R.id.menu_pin)
+            val publishItem = menu.findItem(R.id.menu_publish)
+            val copyLinkItem = menu.findItem(R.id.menu_copy)
+            val markdownItem = menu.findItem(R.id.menu_markdown)
+            val copyLinkInternalItem = menu.findItem(R.id.menu_copy_internal)
+
+            mNote?.let { note ->
+                pinItem.isChecked = note.isPinned
+                publishItem.isChecked = note.isPublished
+                markdownItem.isChecked = note.isMarkdownEnabled
+            }
+
+            pinItem.isEnabled = false
+            publishItem.isEnabled = false
+            copyLinkItem.isEnabled = false
+            markdownItem.isEnabled = false
+            copyLinkInternalItem.isEnabled = true
+        }
+
+        override fun onMenuItemSelected(item: MenuItem): Boolean {
+            return when (item.itemId) {
+                android.R.id.home -> {
+                    if (!isAdded) {
+                        return false
+                    }
+                    requireActivity().finish()
+                    true
+                }
+                R.id.menu_delete -> {
+                    mNote?.let { note ->
+                        NoteUtils.showDialogDeletePermanently(requireActivity(), note)
+                    }
+                    true
+                }
+                R.id.menu_collaborators -> {
+                    navigateToCollaborators()
+                    true
+                }
+                R.id.menu_trash -> {
+                    if (!isAdded) {
+                        return false
+                    }
+                    deleteNote()
+                    true
+                }
+                R.id.menu_copy_internal -> {
+                    AnalyticsTracker.track(
+                        AnalyticsTracker.Stat.INTERNOTE_LINK_COPIED,
+                        AnalyticsTracker.CATEGORY_LINK,
+                        "internote_link_copied_markdown"
+                    )
+
+                    if (!isAdded) {
+                        return false
+                    }
+
+                    mNote?.let { note ->
+                        if (BrowserUtils.copyToClipboard(
+                                requireContext(),
+                                SimplenoteLinkify.getNoteLinkWithTitle(note.title, note.simperiumKey)
+                            )
+                        ) {
+                            mMarkdown?.let { markdown ->
+                                Snackbar.make(markdown, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            mMarkdown?.let { markdown ->
+                                Snackbar.make(markdown, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
@@ -126,12 +210,12 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                 mNoteEditorStreams.loadNote(key) { note ->
                     mIsLoadingNote = false
                     mNote = note
-                    activity?.invalidateOptionsMenu()
+                    activity?.invalidateMenu()
                 }
             }
         }
 
-        setHasOptionsMenu(true)
+        requireActivity().addMenuProvider(menuProvider, viewLifecycleOwner)
         val layout: View
 
         if (BrowserUtils.isWebViewInstalled(requireContext())) {
@@ -186,64 +270,6 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         return layout
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
-            android.R.id.home -> {
-                if (!isAdded) {
-                    return false
-                }
-                requireActivity().finish()
-                true
-            }
-            R.id.menu_delete -> {
-                mNote?.let { note ->
-                    NoteUtils.showDialogDeletePermanently(requireActivity(), note)
-                }
-                true
-            }
-            R.id.menu_collaborators -> {
-                navigateToCollaborators()
-                true
-            }
-            R.id.menu_trash -> {
-                if (!isAdded) {
-                    return false
-                }
-                deleteNote()
-                true
-            }
-            R.id.menu_copy_internal -> {
-                AnalyticsTracker.track(
-                    AnalyticsTracker.Stat.INTERNOTE_LINK_COPIED,
-                    AnalyticsTracker.CATEGORY_LINK,
-                    "internote_link_copied_markdown"
-                )
-
-                if (!isAdded) {
-                    return false
-                }
-
-                mNote?.let { note ->
-                    if (BrowserUtils.copyToClipboard(
-                            requireContext(),
-                            SimplenoteLinkify.getNoteLinkWithTitle(note.title, note.simperiumKey)
-                        )
-                    ) {
-                        mMarkdown?.let { markdown ->
-                            Snackbar.make(markdown, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
-                        }
-                    } else {
-                        mMarkdown?.let { markdown ->
-                            Snackbar.make(markdown, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-                true
-            }
-            else -> super.onOptionsItemSelected(item)
-        }
-    }
-
     private fun navigateToCollaborators() {
         if (activity == null || mNote == null) {
             return
@@ -263,33 +289,6 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
     private fun deleteNote() {
         NoteUtils.deleteNote(mNote, activity)
         requireActivity().finish()
-    }
-
-    override fun onPrepareOptionsMenu(menu: Menu) {
-        // Show delete action only when note is in Trash.
-        menu.findItem(R.id.menu_delete).isVisible = mNote != null && mNote!!.isDeleted
-        // Disable trash action until note is loaded.
-        menu.findItem(R.id.menu_trash).isEnabled = !mIsLoadingNote
-
-        val pinItem = menu.findItem(R.id.menu_pin)
-        val publishItem = menu.findItem(R.id.menu_publish)
-        val copyLinkItem = menu.findItem(R.id.menu_copy)
-        val markdownItem = menu.findItem(R.id.menu_markdown)
-        val copyLinkInternalItem = menu.findItem(R.id.menu_copy_internal)
-
-        mNote?.let { note ->
-            pinItem.isChecked = note.isPinned
-            publishItem.isChecked = note.isPublished
-            markdownItem.isChecked = note.isMarkdownEnabled
-        }
-
-        pinItem.isEnabled = false
-        publishItem.isEnabled = false
-        copyLinkItem.isEnabled = false
-        markdownItem.isEnabled = false
-        copyLinkInternalItem.isEnabled = true
-
-        super.onPrepareOptionsMenu(menu)
     }
 
     override fun onDestroyView() {
@@ -327,13 +326,13 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
     override fun onNoteModifiedRemotely(refreshed: Note) {
         mNote = refreshed
         refreshed.content?.let { updateMarkdown(it) }
-        activity?.invalidateOptionsMenu()
+        activity?.invalidateMenu()
     }
 
     override fun onNoteSaved(note: Note) {
         if (note == mNote) {
             mNote = note
-            activity?.invalidateOptionsMenu()
+            activity?.invalidateMenu()
         }
 
         AppLog.add(

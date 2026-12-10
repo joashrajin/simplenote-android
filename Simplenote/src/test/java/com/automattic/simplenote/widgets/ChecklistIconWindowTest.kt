@@ -1,0 +1,167 @@
+package com.automattic.simplenote.widgets
+
+import android.app.Application
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
+import android.text.Layout
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.StaticLayout
+import android.text.TextPaint
+import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.utils.ChecklistUtils
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Pins the icon window policy: a checklist keeps its [CenteredImageSpan] only while its placeholder is at or before
+ * the limit, and image spans that belong to no checklist are never touched.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [35])
+class ChecklistIconWindowTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val window = ChecklistIconWindow(context)
+    private val requestedStates = mutableListOf<Boolean>()
+
+    @Test
+    fun iconsExistOnlyUpToTheLimit() {
+        val editable = checklists(false, true, false)
+        val limit = startsOf(editable, CheckableSpan::class.java)[1]
+
+        assertTrue(window.apply(editable, limit) { icon(it) })
+
+        assertEquals(listOf(startsOf(editable, CheckableSpan::class.java)[0], limit), iconStarts(editable))
+    }
+
+    @Test
+    fun movingTheLimitDownAddsIconsAndMovingItUpRemovesThem() {
+        val editable = checklists(false, true, false, true)
+        val checkboxes = startsOf(editable, CheckableSpan::class.java)
+
+        window.apply(editable, checkboxes[1]) { icon(it) }
+        assertEquals(checkboxes.take(2), iconStarts(editable))
+
+        window.apply(editable, checkboxes[3]) { icon(it) }
+        assertEquals(checkboxes, iconStarts(editable))
+
+        window.apply(editable, checkboxes[0]) { icon(it) }
+        assertEquals(checkboxes.take(1), iconStarts(editable))
+    }
+
+    @Test
+    fun onlyCheckboxImageSpansAreTouched() {
+        val editable = checklists(false, true)
+        val checkbox = startsOf(editable, CheckableSpan::class.java)[0]
+        val strayStart = editable.length + 1
+        editable.append("\nstray")
+        val stray = CenteredImageSpan(context, LabelledDrawable("stray"))
+        editable.setSpan(stray, strayStart, strayStart + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+        window.apply(editable, checkbox) { icon(it) }
+
+        assertEquals(listOf(checkbox, strayStart), iconStarts(editable))
+        assertSame(stray, editable.getSpans(strayStart, strayStart + 1, CenteredImageSpan::class.java).single())
+
+        window.apply(editable, editable.length) { icon(it) }
+
+        assertEquals(
+            listOf(checkbox, startsOf(editable, CheckableSpan::class.java)[1], strayStart),
+            iconStarts(editable)
+        )
+    }
+
+    @Test
+    fun iconFollowsTheCheckedState() {
+        val editable = checklists(false, true)
+
+        window.apply(editable, editable.length) { icon(it) }
+
+        assertEquals(listOf(false, true), requestedStates)
+        assertEquals(listOf("unchecked", "checked"), iconLabels(editable))
+    }
+
+    @Test
+    fun applyReturnsFalseWhenNothingChanges() {
+        val editable = checklists(false, true)
+        window.apply(editable, editable.length) { icon(it) }
+        requestedStates.clear()
+
+        assertFalse(window.apply(editable, editable.length) { icon(it) })
+        assertTrue(requestedStates.isEmpty())
+        assertFalse(window.apply(SpannableStringBuilder(), 0) { icon(it) })
+    }
+
+    @Test
+    fun limitOffsetWithoutALayoutIsTheWholeText() {
+        assertEquals(42, window.limitOffset(null, 10, 20, 42))
+        assertEquals(0, window.limitOffset(null, 10, 20, 0))
+    }
+
+    @Test
+    fun limitOffsetIsTheEndOfTheLineOneViewportBelowTheVisibleArea() {
+        val text = "aa\nbb\ncc"
+        val layout = layoutOf(text)
+
+        assertEquals(6, window.limitOffset(layout, layout.getLineTop(1), 0, text.length))
+        assertEquals(3, window.limitOffset(layout, -100, 100, text.length))
+        assertEquals(text.length, window.limitOffset(layout, layout.height + 1_000, 0, text.length))
+    }
+
+    private fun checklists(vararg states: Boolean): SpannableStringBuilder {
+        val builder = SpannableStringBuilder()
+        states.forEachIndexed { index, checked ->
+            if (index > 0) {
+                builder.append('\n')
+            }
+            val start = builder.length
+            builder.append(ChecklistUtils.CHAR_NO_BREAK_SPACE)
+            builder.setSpan(
+                CheckableSpan().apply { isChecked = checked },
+                start,
+                start + 1,
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            builder.append(" item $index")
+        }
+        return builder
+    }
+
+    private fun icon(checked: Boolean): Drawable {
+        requestedStates += checked
+        return LabelledDrawable(if (checked) "checked" else "unchecked")
+    }
+
+    private fun iconStarts(editable: SpannableStringBuilder): List<Int> = startsOf(editable, CenteredImageSpan::class.java)
+
+    private fun iconLabels(editable: SpannableStringBuilder): List<String> = iconStarts(editable).map { start ->
+        val image = editable.getSpans(start, start + 1, CenteredImageSpan::class.java).single()
+        (image.drawable as LabelledDrawable).label
+    }
+
+    private fun <T> startsOf(editable: SpannableStringBuilder, type: Class<T>): List<Int> =
+        editable.getSpans(0, editable.length, type).map { editable.getSpanStart(it) }.sorted()
+
+    private fun layoutOf(text: String): StaticLayout = StaticLayout.Builder
+        .obtain(text, 0, text.length, TextPaint(), 1_000)
+        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+        .build()
+
+    private class LabelledDrawable(val label: String) : Drawable() {
+        override fun draw(canvas: Canvas) = Unit
+        override fun setAlpha(alpha: Int) = Unit
+        override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+}

@@ -1,0 +1,71 @@
+package com.automattic.simplenote.widgets
+
+import android.content.Context
+import android.graphics.drawable.Drawable
+import android.text.Editable
+import android.text.Layout
+import android.text.Spannable
+
+/**
+ * Decides which checklists of the editor keep a [CenteredImageSpan] checkbox. Only the ones around the visible area
+ * do: every [CenteredImageSpan] after the cursor is an UpdateLayout span, so DynamicLayout reflows its paragraph
+ * twice per keystroke for each of them.
+ */
+class ChecklistIconWindow(private val context: Context) {
+
+    /**
+     * End offset of the line that sits [viewportHeightPx] below the bottom of the visible area, or [textLength] when
+     * there is no layout yet.
+     */
+    fun limitOffset(layout: Layout?, visibleBottomPx: Int, viewportHeightPx: Int, textLength: Int): Int {
+        if (layout == null || textLength == 0) {
+            return textLength
+        }
+
+        val target = (visibleBottomPx + viewportHeightPx).coerceAtLeast(0)
+        val line = layout.getLineForVertical(target).coerceIn(0, layout.lineCount - 1)
+        return layout.getLineEnd(line).coerceIn(0, textLength)
+    }
+
+    /**
+     * Gives every [CheckableSpan] that starts at or before [limit] and has no icon yet one built by [iconFor], takes
+     * the icons of the checklists past [limit] away, and reports whether anything changed. Image spans that do not
+     * belong to a checklist are left alone.
+     */
+    fun apply(editable: Editable, limit: Int, iconFor: (checked: Boolean) -> Drawable): Boolean {
+        val checkables = editable.getSpans(0, editable.length, CheckableSpan::class.java)
+            .filter { editable.getSpanStart(it) in 0..limit }
+            .sortedBy { editable.getSpanStart(it) }
+
+        var changed = false
+
+        for (image in editable.getSpans(0, editable.length, CenteredImageSpan::class.java)) {
+            val start = editable.getSpanStart(image)
+            val end = editable.getSpanEnd(image)
+            if (start > limit && hasCheckableAt(editable, start, end)) {
+                editable.removeSpan(image)
+                changed = true
+            }
+        }
+
+        for (checkable in checkables) {
+            val start = editable.getSpanStart(checkable)
+            val end = editable.getSpanEnd(checkable)
+            if (editable.getSpans(start, end, CenteredImageSpan::class.java).isEmpty()) {
+                editable.setSpan(
+                    CenteredImageSpan(context, iconFor(checkable.isChecked)),
+                    start,
+                    end,
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                changed = true
+            }
+        }
+
+        return changed
+    }
+
+    private fun hasCheckableAt(editable: Editable, start: Int, end: Int): Boolean =
+        editable.getSpans(start, end, CheckableSpan::class.java)
+            .any { editable.getSpanStart(it) == start && editable.getSpanEnd(it) == end }
+}

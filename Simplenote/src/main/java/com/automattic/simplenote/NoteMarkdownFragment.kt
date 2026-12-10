@@ -20,6 +20,7 @@ import androidx.core.view.MenuCompat
 import androidx.core.view.MenuProvider
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.automattic.simplenote.Simplenote.SCROLL_POSITION_PREFERENCES
 import com.automattic.simplenote.analytics.AnalyticsTracker
@@ -113,7 +114,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
 
         override fun onPrepareMenu(menu: Menu) {
             // Show delete action only when note is in Trash.
-            menu.findItem(R.id.menu_delete).isVisible = mNote != null && mNote!!.isDeleted
+            menu.findItem(R.id.menu_delete).isVisible = mNote?.isDeleted == true
             // Disable trash action until note is loaded.
             menu.findItem(R.id.menu_trash).isEnabled = !mIsLoadingNote
 
@@ -215,7 +216,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
             }
         }
 
-        requireActivity().addMenuProvider(menuProvider, viewLifecycleOwner)
+        requireActivity().addMenuProvider(menuProvider, viewLifecycleOwner, Lifecycle.State.RESUMED)
         val layout: View
 
         if (BrowserUtils.isWebViewInstalled(requireContext())) {

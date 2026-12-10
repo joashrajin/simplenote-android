@@ -8,6 +8,7 @@ import android.view.Menu
 import android.view.MenuItem
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
+import androidx.lifecycle.Lifecycle
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteChange
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -38,6 +39,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -126,7 +128,11 @@ class NoteMarkdownFragmentMenuTest {
         val activity = setupHost()
         addFragment(activity, "note1")
 
-        assertEquals("Restore", activity.getString(R.string.restore), item(activity, R.id.menu_trash)!!.title?.toString())
+        assertEquals(
+            "Restore",
+            activity.getString(R.string.restore),
+            item(activity, R.id.menu_trash)!!.title?.toString()
+        )
         assertTrue("Delete is shown for a note in Trash", item(activity, R.id.menu_delete)!!.isVisible)
         assertTrue("Info action is visible once a note is loaded", item(activity, R.id.menu_info)!!.isVisible)
     }
@@ -151,7 +157,10 @@ class NoteMarkdownFragmentMenuTest {
 
             val menu = menuOf(activity)
             assertTrue("Menu should be created even before the note loads", menu.size() > 0)
-            assertFalse("Trash is disabled until the note finishes loading", item(activity, R.id.menu_trash)!!.isEnabled)
+            assertFalse(
+                "Trash is disabled until the note finishes loading",
+                item(activity, R.id.menu_trash)!!.isEnabled
+            )
             assertFalse("Delete is hidden until the note is loaded", item(activity, R.id.menu_delete)!!.isVisible)
         } finally {
             Dispatchers.resetMain()
@@ -178,6 +187,41 @@ class NoteMarkdownFragmentMenuTest {
             ComponentName(activity, CollaboratorsActivity::class.java),
             started?.component
         )
+    }
+
+    @Test
+    fun `menu is only shown while the fragment is resumed`() = runTest {
+        val note = Note("note1").apply { content = "hello" }
+        repository.notes["note1"] = note
+
+        val activity = setupHost()
+        val fragment = NoteMarkdownFragment().apply {
+            arguments = Bundle().apply { putString(NoteMarkdownFragment.ARG_ITEM_ID, "note1") }
+        }
+        activity.supportFragmentManager.beginTransaction()
+            .add(android.R.id.content, fragment, "markdown_fragment")
+            .commitNow()
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNotNull("Markdown menu is shown while the fragment is resumed",
+            item(activity, R.id.menu_copy_internal))
+
+        activity.supportFragmentManager.beginTransaction()
+            .setMaxLifecycle(fragment, Lifecycle.State.STARTED)
+            .commitNow()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull("Markdown menu is hidden when the fragment is capped at STARTED",
+            item(activity, R.id.menu_copy_internal))
+
+        activity.supportFragmentManager.beginTransaction()
+            .setMaxLifecycle(fragment, Lifecycle.State.RESUMED)
+            .commitNow()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNotNull("Markdown menu is shown again once the fragment resumes",
+            item(activity, R.id.menu_copy_internal))
     }
 
     private fun setupHost(): AppCompatActivity {

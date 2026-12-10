@@ -243,19 +243,17 @@
             android:configChanges="orientation|keyboardHidden|screenSize"
             android:exported="false" />
 
-        <!--suppress AndroidDomInspection -->
         <activity
             android:name="org.wordpress.passcodelock.PasscodeUnlockActivity"
+            android:exported="false"
             android:theme="@style/Theme.Simplestyle.Passcode"
-            android:windowSoftInputMode="stateHidden">
-        </activity>
+            android:windowSoftInputMode="stateHidden" />
 
-        <!--suppress AndroidDomInspection -->
         <activity
             android:name="org.wordpress.passcodelock.PasscodeManagePasswordActivity"
+            android:exported="false"
             android:theme="@style/Theme.Simplestyle.Passcode"
-            android:windowSoftInputMode="stateHidden">
-        </activity>
+            android:windowSoftInputMode="stateHidden" />
 
         <meta-data
             android:name="com.sec.android.support.multiwindow"

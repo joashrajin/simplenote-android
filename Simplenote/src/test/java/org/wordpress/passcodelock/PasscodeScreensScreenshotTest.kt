@@ -6,6 +6,7 @@ import android.content.Intent
 import android.view.View
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.R
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.github.takahirom.roborazzi.captureRoboImage
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -38,7 +39,10 @@ class PasscodeScreensScreenshotTest {
     @Before
     fun setUp() {
         val application = ApplicationProvider.getApplicationContext<Application>()
-        AppLockManager.getInstance().setCurrentAppLock(DefaultAppLock(application))
+        // Robolectric's BiometricManager defaults to BIOMETRIC_SUCCESS on API 30+; match the
+        // golden's no-biometric baseline.
+        val appLock = DefaultAppLock(application).apply { disableFingerprint() }
+        AppLockManager.getInstance().setCurrentAppLock(appLock)
     }
 
     // AppLockManager is a process-wide singleton; disable and clear the lock so it can't leak into

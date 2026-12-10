@@ -119,7 +119,7 @@ object DisplayUtils {
     // Disable screenshots if app PIN lock is on
     @JvmStatic
     fun disableScreenshotsIfLocked(activity: Activity) {
-        if (AppLockManager.getInstance().appLock.isPasswordLocked) {
+        if (AppLockManager.getInstance().getAppLock()!!.isPasswordLocked()) {
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)

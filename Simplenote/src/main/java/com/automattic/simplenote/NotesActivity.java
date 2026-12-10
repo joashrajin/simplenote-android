@@ -212,7 +212,8 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             actionBar.setHomeButtonEnabled(true);
 
             // Add loading indicator to show when indexing
-            ProgressBar progressBar = (ProgressBar) getLayoutInflater().inflate(R.layout.progressbar_toolbar, toolbar, false);
+            ProgressBar progressBar = (ProgressBar) getLayoutInflater()
+                    .inflate(R.layout.progressbar_toolbar, toolbar, false);
             actionBar.setDisplayShowCustomEnabled(true);
             actionBar.setCustomView(progressBar);
             setToolbarProgressVisibility(false);

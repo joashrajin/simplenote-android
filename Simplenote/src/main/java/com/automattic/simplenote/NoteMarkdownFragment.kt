@@ -151,7 +151,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                     Handler(Looper.getMainLooper()).postDelayed({
                         mNote?.let { note ->
                             note.simperiumKey?.let { key ->
-                                (layout as NestedScrollView).smoothScrollTo(0, mPreferences?.getInt(key, 0) ?: 0)
+                                layout.smoothScrollTo(0, mPreferences?.getInt(key, 0) ?: 0)
                             }
                         }
                     }, delay)
@@ -326,7 +326,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
 
     override fun onNoteModifiedRemotely(refreshed: Note) {
         mNote = refreshed
-        refreshed.content?.let { updateMarkdown(it) }
+        updateMarkdown(refreshed.content)
         activity?.invalidateOptionsMenu()
     }
 

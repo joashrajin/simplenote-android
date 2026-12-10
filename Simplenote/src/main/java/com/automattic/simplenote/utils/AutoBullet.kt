@@ -1,5 +1,6 @@
 package com.automattic.simplenote.utils
 
+import android.annotation.SuppressLint
 import android.text.Editable
 import com.automattic.simplenote.utils.ChecklistUtils.CHAR_BULLET
 import com.automattic.simplenote.utils.ChecklistUtils.CHAR_NO_BREAK_SPACE
@@ -82,6 +83,7 @@ object AutoBullet {
     }
 
     // java.lang.String.trim(): Kotlin's trim() would also strip the no-break space that marks a checkbox.
+    @SuppressLint("TrimLambda")
     private fun String.javaTrim(): String = trim { it <= ' ' }
 
     private class BulletMetadata {

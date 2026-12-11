@@ -1354,6 +1354,13 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         // Clear account-specific data
         AuthUtils.logOut(this);
 
+        // A NOT_AUTHORIZED status can reach here through runOnUiThread after the activity is
+        // gone. The login launcher is unregistered once the activity is destroyed, and launching
+        // it then throws, so only the logout runs; the next NotesActivity re-checks auth in onResume.
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+
         Intent intent = new Intent(NotesActivity.this, SimplenoteAuthenticationActivity.class);
         mLoginLauncher.launch(intent);
     }

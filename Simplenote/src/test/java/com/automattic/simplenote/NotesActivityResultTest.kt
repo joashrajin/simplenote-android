@@ -24,6 +24,7 @@ import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.google.android.material.navigation.NavigationView
+import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -379,6 +380,22 @@ class NotesActivityResultTest {
         shadowOf(activity).receiveResult(succeeded.intent, Activity.RESULT_OK, Intent())
 
         assertEquals(listOf("metadata:null", SIGNED_IN, "metadata:null", SIGNED_IN), tracker.calls)
+    }
+
+    // Simperium can report NOT_AUTHORIZED after the activity is gone. The login launcher is
+    // unregistered by then, so launching it would throw IllegalStateException.
+    @Test
+    fun notAuthorizedAfterTheActivityIsDestroyedOpensNothingAndDoesNotThrow() {
+        val controller = launchController()
+        val activity = controller.get()
+        controller.pause().stop().destroy()
+        activityControllers -= controller
+
+        activity.onUserStatusChange(User.Status.NOT_AUTHORIZED)
+        idle()
+
+        assertTrue(activity.isDestroyed)
+        assertNull(shadowOf(activity).nextStartedActivityForResult)
     }
 
     @Test

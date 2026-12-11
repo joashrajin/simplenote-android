@@ -580,11 +580,10 @@ class NewCredentialsActivityCharacterizationTest {
 
         val started = shadowOf(activity).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, started.action)
-        val resetPrefix = "https://app.simplenote.com/reset/?redirect=simplenote://launch&email="
-        assertTrue(started.dataString!!.startsWith(resetPrefix))
-        // Pins current behaviour: the email is passed as a single Array vararg, so it is not substituted.
-        assertFalse(started.dataString!!.contains("me%40example.com"))
-        assertTrue(started.dataString!!.contains("Ljava.lang.Object"))
+        assertEquals(
+            "https://app.simplenote.com/reset/?redirect=simplenote://launch&email=me%40example.com",
+            started.dataString
+        )
         assertEquals("", passwordLayout(activity).editText!!.text.toString())
     }
 
@@ -621,8 +620,10 @@ class NewCredentialsActivityCharacterizationTest {
 
         val started = shadowOf(activity).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, started.action)
-        assertTrue(started.dataString!!.startsWith("https://app.simplenote.com/reset/?redirect=simplenote://launch"))
-        assertTrue(started.dataString!!.contains("Ljava.lang.Object"))
+        assertEquals(
+            "https://app.simplenote.com/reset/?redirect=simplenote://launch&email=me%40example.com",
+            started.dataString
+        )
         assertEquals("", passwordLayout(activity).editText!!.text.toString())
     }
 
@@ -692,10 +693,18 @@ class NewCredentialsActivityCharacterizationTest {
 
         val started = shadowOf(activity).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, started.action)
-        assertTrue(started.dataString!!.startsWith("https://app.simplenote.com/forgot/?email="))
-        // Pins current behaviour: the email is passed as a single Array vararg, so it is not substituted.
-        assertFalse(started.dataString!!.contains("me@example.com"))
-        assertTrue(started.dataString!!.contains("Ljava.lang.Object"))
+        assertEquals("https://app.simplenote.com/forgot/?email=me%40example.com", started.dataString)
+    }
+
+    @Test
+    fun footerClickInLoginModeUrlEncodesPlusAndSpecialCharactersInTheEmail() {
+        installBrowser()
+        val activity = launch(isLogin = true, email = "me+notes@example.com")
+
+        footer(activity).performClick()
+
+        val started = shadowOf(activity).nextStartedActivity
+        assertEquals("https://app.simplenote.com/forgot/?email=me%2Bnotes%40example.com", started.dataString)
     }
 
     @Test

@@ -57,6 +57,31 @@ class SimperiumPreferencesRepository @Inject constructor(
 
     override fun analyticsEnabledSnapshot(): Boolean = analyticsSnapshot.get()
 
+    override suspend fun ensureAnalyticsPreferences() = withContext(ioDispatcher) {
+        try {
+            preferencesBucket.get(PREFERENCES_OBJECT_KEY)
+        } catch (exception: BucketObjectMissingException) {
+            try {
+                preferencesBucket.newObject(PREFERENCES_OBJECT_KEY).apply {
+                    analyticsEnabled = true
+                    save()
+                }
+                analyticsSnapshot.set(true)
+            } catch (invalid: BucketObjectNameInvalid) {
+                Log.e(Simplenote.TAG, "Could not create preferences entity", invalid)
+            }
+        }
+        Unit
+    }
+
+    override suspend fun wasSustainer(): Boolean = withContext(ioDispatcher) {
+        try {
+            preferencesBucket.get(PREFERENCES_OBJECT_KEY).wasSustainer
+        } catch (exception: BucketObjectMissingException) {
+            false
+        }
+    }
+
     override suspend fun recentSearches(): List<String> = withContext(ioDispatcher) {
         getOrCreatePreferences()?.nonBlankRecentSearches() ?: emptyList()
     }

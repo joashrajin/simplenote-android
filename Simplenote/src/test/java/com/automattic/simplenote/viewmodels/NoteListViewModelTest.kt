@@ -716,6 +716,8 @@ class NoteListViewModelTest {
         override suspend fun isAnalyticsEnabled(): Boolean = true
         override suspend fun setAnalyticsEnabled(enabled: Boolean) = Unit
         override fun analyticsEnabledSnapshot(): Boolean = true
+        override suspend fun ensureAnalyticsPreferences() = Unit
+        override suspend fun wasSustainer(): Boolean = false
         override suspend fun recentSearches(): List<String> = recents
 
         override suspend fun addRecentSearch(query: String, index: Int) {

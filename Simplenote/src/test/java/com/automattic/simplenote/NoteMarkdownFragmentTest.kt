@@ -308,7 +308,7 @@ class NoteMarkdownFragmentTest {
                 .commitNow()
 
             val menu = androidx.appcompat.view.menu.MenuBuilder(activity)
-            fragment.onCreateOptionsMenu(menu, android.view.MenuInflater(activity))
+            activity.onCreatePanelMenu(android.view.Window.FEATURE_OPTIONS_PANEL, menu)
 
             val expectedAlpha = (0.3 * 255).toInt()
             assertEquals(expectedAlpha, menu.findItem(R.id.menu_checklist).icon?.alpha)

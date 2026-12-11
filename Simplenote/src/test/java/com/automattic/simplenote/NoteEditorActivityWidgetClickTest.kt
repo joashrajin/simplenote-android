@@ -14,8 +14,6 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.MockedStatic
-import org.mockito.Mockito.mockStatic
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -33,24 +31,18 @@ class NoteEditorActivityWidgetClickTest {
     val hiltRule = HiltAndroidRule(this)
 
     private val tracker = RecordingTracker()
-    private var simplenoteMock: MockedStatic<Simplenote>? = null
 
     @Before
     fun setUp() {
         resetTrackerState()
-        simplenoteMock = mockStatic(Simplenote::class.java).also { mock ->
-            mock.`when`<Boolean> { Simplenote.analyticsIsEnabled() }.thenReturn(true)
-        }
+        AnalyticsTracker.isAnalyticsEnabled = { true }
         AnalyticsTracker.registerTracker(tracker)
     }
 
     @After
     fun tearDown() {
-        try {
-            simplenoteMock?.close()
-        } finally {
-            resetTrackerState()
-        }
+        AnalyticsTracker.isAnalyticsEnabled = { Simplenote.analyticsIsEnabled() }
+        resetTrackerState()
     }
 
     @Test

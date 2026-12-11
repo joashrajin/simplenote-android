@@ -18,6 +18,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDialogFragment
 import androidx.appcompat.widget.AppCompatCheckedTextView
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
@@ -211,9 +212,9 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
     private fun saveSitesToPreferences() {
         val currentActivity = activity ?: return
 
-        val editor = PreferenceManager.getDefaultSharedPreferences(currentActivity).edit()
-        editor.putString(PrefUtils.PREF_WORDPRESS_SITES, mSitesArray.toString())
-        editor.apply()
+        PreferenceManager.getDefaultSharedPreferences(currentActivity).edit {
+            putString(PrefUtils.PREF_WORDPRESS_SITES, mSitesArray.toString())
+        }
     }
 
     private fun loadSitesFromPreferences(): Boolean {
@@ -518,10 +519,9 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
 
                         currentActivity.runOnUiThread {
                             // Remove WordPress sites
-                            val editor = PreferenceManager
-                                .getDefaultSharedPreferences(currentActivity).edit()
-                            editor.remove(PrefUtils.PREF_WORDPRESS_SITES)
-                            editor.apply()
+                            PreferenceManager.getDefaultSharedPreferences(currentActivity).edit {
+                                remove(PrefUtils.PREF_WORDPRESS_SITES)
+                            }
                             // Reset to connect state if we reached an error
                             setDialogStatus(DialogStatus.CONNECT)
                         }

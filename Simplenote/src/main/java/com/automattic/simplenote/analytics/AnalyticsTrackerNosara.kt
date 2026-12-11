@@ -1,6 +1,7 @@
 package com.automattic.simplenote.analytics
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.automattic.android.tracks.TracksClient
 import com.automattic.android.tracks.TracksClient.NosaraUserType
@@ -18,9 +19,9 @@ class AnalyticsTrackerNosara(private val context: Context) : AnalyticsTracker.Tr
         anonID = null
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
         if (preferences.contains(TRACKS_ANON_ID)) {
-            preferences.edit()
-                .remove(TRACKS_ANON_ID)
-                .apply()
+            preferences.edit {
+                remove(TRACKS_ANON_ID)
+            }
         }
     }
 
@@ -35,9 +36,9 @@ class AnalyticsTrackerNosara(private val context: Context) : AnalyticsTracker.Tr
     private fun generateNewAnonID(): String {
         val uuid = UUID.randomUUID().toString()
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
-        preferences.edit()
-            .putString(TRACKS_ANON_ID, uuid)
-            .apply()
+        preferences.edit {
+            putString(TRACKS_ANON_ID, uuid)
+        }
         anonID = uuid
         return uuid
     }

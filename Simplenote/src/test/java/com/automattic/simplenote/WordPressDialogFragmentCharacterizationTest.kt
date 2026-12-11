@@ -11,9 +11,13 @@ import android.widget.ListView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentFactory
+import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.utils.PrefUtils
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -73,6 +77,24 @@ class WordPressDialogFragmentCharacterizationTest {
         val fragment = WordPressDialogFragment()
 
         ReflectionHelpers.callInstanceMethod<Unit>(fragment, "saveSitesToPreferences")
+    }
+
+    @Test
+    fun saveSitesToPreferencesPersistsSitesUnderTheWordPressSitesKey() {
+        // The activity is only created, never started, so the fragment stays below onResume and
+        // the lateinit dialog views are never touched.
+        val activity = Robolectric.buildActivity(FragmentActivity::class.java).create().get()
+        val fragment = WordPressDialogFragment()
+        activity.supportFragmentManager.beginTransaction().add(fragment, "test").commitNow()
+
+        val sites = JSONArray().put("https://example.com")
+        ReflectionHelpers.setField(fragment, "mSitesArray", sites)
+
+        ReflectionHelpers.callInstanceMethod<Unit>(fragment, "saveSitesToPreferences")
+
+        val saved = PreferenceManager.getDefaultSharedPreferences(activity)
+            .getString(PrefUtils.PREF_WORDPRESS_SITES, null)
+        assertEquals(sites.toString(), saved)
     }
 
     @Test

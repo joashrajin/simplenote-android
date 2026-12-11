@@ -495,7 +495,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                                     URI(site.getString(API_FIELD_URL))
                                 } catch (e: URISyntaxException) {
                                     // Reset to connect state if we reach an error
-                                    setDialogStatus(DialogStatus.CONNECT)
+                                    currentActivity.runOnUiThread { setDialogStatus(DialogStatus.CONNECT) }
                                     return
                                 }
 

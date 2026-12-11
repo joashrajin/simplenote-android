@@ -15,6 +15,8 @@ import android.widget.CheckBox
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDialogFragment
 import androidx.appcompat.widget.AppCompatCheckedTextView
@@ -65,6 +67,9 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
     private var mSitesArray = JSONArray()
     private var mNote: Note? = null
     private var mAuthState: String? = null
+
+    // Registered as a property so it exists before the dialog is STARTED.
+    private val authorizationLauncher = registerForActivityResult(StartActivityForResult(), ::onAuthorizationResult)
 
     private enum class DialogStatus {
         CONNECT,
@@ -255,9 +260,11 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         }
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    // Like the request-code switch it replaces, this ignores the result code: AppAuth reports both outcomes in data.
+    private fun onAuthorizationResult(result: ActivityResult) {
+        val data = result.data
         val currentActivity = activity
-        if (requestCode != WordPressUtils.OAUTH_ACTIVITY_CODE || data == null || currentActivity == null) {
+        if (data == null || currentActivity == null) {
             return
         }
 
@@ -313,7 +320,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                 val request = authBuilder.build()
                 val authService = AuthorizationService(currentActivity)
                 val authIntent = authService.getAuthorizationRequestIntent(request)
-                startActivityForResult(authIntent, WordPressUtils.OAUTH_ACTIVITY_CODE)
+                authorizationLauncher.launch(authIntent)
                 return
             }
 

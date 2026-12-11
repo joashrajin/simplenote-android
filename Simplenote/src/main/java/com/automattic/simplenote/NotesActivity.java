@@ -136,7 +136,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     private NoteEditorFragment mNoteEditorFragment;
     private Note mCurrentNote;
     private MenuItem mEmptyTrashMenuItem;
-    private Handler mInvalidateOptionsMenuHandler = new Handler();
+    private Handler mInvalidateOptionsMenuHandler = new Handler(Looper.getMainLooper());
     private Runnable mInvalidateOptionsMenuRunnable = new Runnable() {
         @Override
         public void run() {
@@ -737,7 +737,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
     public void updateTrashMenuItem(boolean shouldWaitForAnimation) {
         if (shouldWaitForAnimation) {
-            new Handler().postDelayed(
+            new Handler(Looper.getMainLooper()).postDelayed(
                 new Runnable() {
                     @Override
                     public void run() {
@@ -1070,7 +1070,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
     private void setIconAfterAnimation(final MenuItem item, final @DrawableRes int drawable, final @StringRes int string) {
         DrawableUtils.startAnimatedVectorDrawable(item.getIcon());
-        new Handler().postDelayed(
+        new Handler(Looper.getMainLooper()).postDelayed(
             new Runnable() {
                 @Override
                 public void run() {
@@ -1189,7 +1189,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             }
         }
 
-        new Handler().postDelayed(
+        new Handler(Looper.getMainLooper()).postDelayed(
             new Runnable() {
                 @Override
                 public void run() {

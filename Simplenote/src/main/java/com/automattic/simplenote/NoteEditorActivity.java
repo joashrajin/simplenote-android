@@ -16,6 +16,7 @@ import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.KeyboardShortcutGroup;
@@ -503,7 +504,7 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
                     );
                     mSearchMatchIndex--;
                     mNoteEditorFragment.scrollToMatch(mSearchMatchIndexes[mSearchMatchIndex]);
-                    new Handler().postDelayed(
+                    new Handler(Looper.getMainLooper()).postDelayed(
                         new Runnable() {
                             @Override
                             public void run() {
@@ -538,7 +539,7 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
                     );
                     mSearchMatchIndex++;
                     mNoteEditorFragment.scrollToMatch(mSearchMatchIndexes[mSearchMatchIndex]);
-                    new Handler().postDelayed(
+                    new Handler(Looper.getMainLooper()).postDelayed(
                         new Runnable() {
                             @Override
                             public void run() {

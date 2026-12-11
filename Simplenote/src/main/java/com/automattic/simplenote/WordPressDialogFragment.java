@@ -492,8 +492,13 @@ public class WordPressDialogFragment extends AppCompatDialogFragment {
                             try {
                                 uri = new URI(site.getString(API_FIELD_URL));
                             } catch (URISyntaxException e) {
-                                // Reset to connect state if we reach an error
-                                setDialogStatus(DialogStatus.CONNECT);
+                                getActivity().runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        // Reset to connect state if we reach an error
+                                        setDialogStatus(DialogStatus.CONNECT);
+                                    }
+                                });
                                 return;
                             }
 

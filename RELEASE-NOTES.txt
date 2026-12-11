@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed a possible crash when the WordPress sites response contains a malformed site URL
 
 
 2.40

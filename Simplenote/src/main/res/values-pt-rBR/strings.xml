@@ -229,6 +229,7 @@ Language: pt_BR
     <string name="search_hint">Pesquisar anotações ou tags</string>
     <string name="log_out">Fazer logout</string>
     <string name="log_in">Fazer login</string>
+    <string name="simperium_subtitle">A melhor forma de manter notas.</string>
     <string name="simperium_hint_password">Senha</string>
     <string name="simperium_hint_email">E-mail</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: pt_BR
     <string name="simperium_dialog_message_login">Não foi possível fazer login com o endereço de e-mail e senha fornecidos.</string>
     <string name="simperium_button_signup">Registrar-se</string>
     <string name="simperium_button_login_other">Fazer login com o WordPress.com</string>
+    <string name="simperium_button_login_email">Fazer login com o e-mail</string>
     <string name="simperium_button_login">Fazer login</string>
     <string name="theme_system">Sistema padrão</string>
     <string name="toggle_checklist">Alternar lista de verificação</string>

@@ -40,6 +40,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowWebView
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -274,6 +275,45 @@ class NoteMarkdownFragmentTest {
             "New WebView must receive rendered content after re-attaching",
             (newShadowWebView.lastLoadDataWithBaseURL?.data ?: "").contains("Final content after attach")
         )
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun onCreateOptionsMenuDimsEveryMenuItemWithAnIcon() {
+        val activityController = Robolectric.buildActivity(TestNoteMarkdownHostActivity::class.java).setup()
+        try {
+            val activity = activityController.get()
+            activity.supportFragmentManager.registerFragmentLifecycleCallbacks(
+                object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                    override fun onFragmentAttached(
+                        fm: androidx.fragment.app.FragmentManager,
+                        f: androidx.fragment.app.Fragment,
+                        context: android.content.Context
+                    ) {
+                        if (f is NoteMarkdownFragment) {
+                            f.notesRepository = repository
+                        }
+                    }
+                },
+                false
+            )
+
+            val fragment = NoteMarkdownFragment()
+            activity.supportFragmentManager.beginTransaction()
+                .add(android.R.id.content, fragment, "markdown_fragment")
+                .commitNow()
+
+            val menu = androidx.appcompat.view.menu.MenuBuilder(activity)
+            fragment.onCreateOptionsMenu(menu, android.view.MenuInflater(activity))
+
+            val expectedAlpha = (0.3 * 255).toInt()
+            assertEquals(expectedAlpha, menu.findItem(R.id.menu_checklist).icon?.alpha)
+            assertEquals(expectedAlpha, menu.findItem(R.id.menu_info).icon?.alpha)
+        } finally {
+            // Tear the activity down: a RESUMED activity left behind leaks its window into the
+            // shared Robolectric sandbox and races the screenshot tests' ActivityScenario idling.
+            activityController.pause().stop().destroy()
+        }
     }
 
     class TestNoteMarkdownHostActivity :

@@ -17,6 +17,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.MenuCompat
+import androidx.core.view.get
+import androidx.core.view.size
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -89,8 +91,8 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
             R.attr.toolbarIconColor
         )
 
-        for (i in 0 until menu.size()) {
-            val item = menu.getItem(i)
+        for (i in 0 until menu.size) {
+            val item = menu[i]
             DrawableUtils.setMenuItemAlpha(item, 0.3) // 0.3 is 30% opacity.
         }
 

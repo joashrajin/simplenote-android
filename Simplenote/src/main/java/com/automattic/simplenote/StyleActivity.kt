@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import com.automattic.simplenote.compose.SimplenoteTheme
 import com.automattic.simplenote.compose.StyleOption
 import com.automattic.simplenote.compose.StyleScreen
+import com.automattic.simplenote.utils.ActivityTransitions
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.ThemeUtils.STYLE_ARRAY
 import com.automattic.simplenote.utils.ThemeUtils.STYLE_BLACK
@@ -67,13 +68,12 @@ class StyleActivity : ThemedAppCompatActivity() {
     /**
      *  Overrides recreate to allow restoring the scroll position
      */
-    @Suppress("DEPRECATION")
     override fun recreate() {
         val intent = Intent(this, StyleActivity::class.java)
         intent.putExtra(EXTRA_SCROLL, scrollPosition())
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
         startActivity(intent)
-        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        ActivityTransitions.overrideOpen(this, android.R.anim.fade_in, android.R.anim.fade_out)
         finish()
     }
 

@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
@@ -135,8 +136,11 @@ class StyleActivityTest {
         assertEquals(StyleActivity::class.java.name, relaunch.component?.className)
         assertEquals(Intent.FLAG_ACTIVITY_CLEAR_TOP, relaunch.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP)
         assertTrue(relaunch.hasExtra(EXTRA_SCROLL))
-        assertEquals(android.R.anim.fade_in, shadowOf(activity).pendingTransitionEnterAnimationResourceId)
-        assertEquals(android.R.anim.fade_out, shadowOf(activity).pendingTransitionExitAnimationResourceId)
+        val open = shadowOf(activity).getOverriddenActivityTransition(Activity.OVERRIDE_TRANSITION_OPEN)
+        assertNotNull("expected an OPEN activity transition on API 34+", open)
+        val recorded = open!!
+        assertEquals(android.R.anim.fade_in, recorded.enterAnim)
+        assertEquals(android.R.anim.fade_out, recorded.exitAnim)
     }
 
     @Test

@@ -77,6 +77,7 @@ import com.automattic.simplenote.models.Note;
 import com.automattic.simplenote.models.Tag;
 import com.automattic.simplenote.repositories.NotesRepository;
 import com.automattic.simplenote.usecases.GetTagsUseCase;
+import com.automattic.simplenote.utils.ActivityTransitions;
 import com.automattic.simplenote.utils.AppLog;
 import com.automattic.simplenote.utils.AppLog.Type;
 import com.automattic.simplenote.utils.AuthUtils;
@@ -1457,7 +1458,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             // Go to NoteEditorActivity if a note was selected and orientation was switched to portrait
             } else if (mCurrentNote != null) {
                 onNoteSelected(mCurrentNote.getSimperiumKey(), null, mCurrentNote.isMarkdownEnabled(), mCurrentNote.isPreviewEnabled());
-                overridePendingTransition(0, 0);
+                ActivityTransitions.overrideOpen(this, 0, 0);
             }
         } else {
             // Show list/sidebar when it was hidden while in landscape orientation.

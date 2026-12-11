@@ -12,6 +12,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
+import com.automattic.simplenote.utils.ActivityTransitions
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.StyleOverlayUtils
 import com.automattic.simplenote.utils.SystemBarUtils
@@ -73,8 +74,7 @@ abstract class ThemedAppCompatActivity :
             this@ThemedAppCompatActivity.intent.extras?.let { putExtras(it) }
         }
         startActivity(intent)
-        @Suppress("DEPRECATION")
-        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        ActivityTransitions.overrideOpen(this, android.R.anim.fade_in, android.R.anim.fade_out)
         finish()
     }
 

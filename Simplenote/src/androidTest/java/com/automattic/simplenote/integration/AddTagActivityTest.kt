@@ -27,7 +27,7 @@ class AddTagActivityTest : BaseUITest() {
 
     @Test
     fun addNewValidTag() {
-        assertEquals(tagsBucket.count(), 0)
+        assertEquals(0, tagsBucket.count())
 
         ActivityScenario.launch(AddTagActivity::class.java)
 
@@ -36,13 +36,13 @@ class AddTagActivityTest : BaseUITest() {
         onView(withId(R.id.button_positive)).check(matches(isEnabled()))
         onView(withId(R.id.button_positive)).perform(click())
 
-        assertEquals(tagsBucket.count(), 1)
+        assertEquals(1, tagsBucket.count())
     }
 
     @Test
     fun addTagAlreadyExists() {
         createTag("tag1")
-        assertEquals(tagsBucket.count(), 1)
+        assertEquals(1, tagsBucket.count())
 
         ActivityScenario.launch(AddTagActivity::class.java)
 
@@ -54,7 +54,7 @@ class AddTagActivityTest : BaseUITest() {
         val existsMessage = getResourceString(R.string.tag_error_exists)
         onView(withId(R.id.tag_layout)).check(matches(hasTextInputLayoutErrorText(existsMessage)))
 
-        assertEquals(tagsBucket.count(), 1)
+        assertEquals(1, tagsBucket.count())
     }
 
     @Test
@@ -70,12 +70,12 @@ class AddTagActivityTest : BaseUITest() {
         val tooLongMessage = getResourceString(R.string.tag_error_length)
         onView(withId(R.id.tag_layout)).check(matches(hasTextInputLayoutErrorText(tooLongMessage)))
 
-        assertEquals(tagsBucket.count(), 0)
+        assertEquals(0, tagsBucket.count())
     }
 
     @Test
     fun addTagWithSpace() {
-        assertEquals(tagsBucket.count(), 0)
+        assertEquals(0, tagsBucket.count())
 
         ActivityScenario.launchActivityForResult(AddTagActivity::class.java).use { activityScenario ->
             onView(withId(R.id.button_positive)).check(matches(not(isEnabled())))
@@ -89,12 +89,12 @@ class AddTagActivityTest : BaseUITest() {
             assertThat(activityScenario.result, hasResultCode(Activity.RESULT_CANCELED))
         }
 
-        assertEquals(tagsBucket.count(), 0)
+        assertEquals(0, tagsBucket.count())
     }
 
     @Test
     fun addTagEmpty() {
-        assertEquals(tagsBucket.count(), 0)
+        assertEquals(0, tagsBucket.count())
 
         ActivityScenario.launchActivityForResult(AddTagActivity::class.java).use { activityScenario ->
             onView(withId(R.id.button_positive)).check(matches(not(isEnabled())))
@@ -111,12 +111,12 @@ class AddTagActivityTest : BaseUITest() {
             assertThat(activityScenario.result, hasResultCode(Activity.RESULT_CANCELED))
         }
 
-        assertEquals(tagsBucket.count(), 0)
+        assertEquals(0, tagsBucket.count())
     }
 
     @Test
     fun addTagCancel() {
-        assertEquals(tagsBucket.count(), 0)
+        assertEquals(0, tagsBucket.count())
 
         ActivityScenario.launchActivityForResult(AddTagActivity::class.java).use { activityScenario ->
             onView(withId(R.id.button_positive)).check(matches(not(isEnabled())))
@@ -128,13 +128,13 @@ class AddTagActivityTest : BaseUITest() {
             assertThat(activityScenario.result, hasResultCode(Activity.RESULT_CANCELED))
         }
 
-        assertEquals(tagsBucket.count(), 0)
+        assertEquals(0, tagsBucket.count())
     }
 
     @Test
     fun addSecondValidTag() {
         createTag("tag5")
-        assertEquals(tagsBucket.count(), 1)
+        assertEquals(1, tagsBucket.count())
 
         ActivityScenario.launchActivityForResult(AddTagActivity::class.java).use { activityScenario ->
             onView(withId(R.id.button_positive)).check(matches(not(isEnabled())))
@@ -145,6 +145,6 @@ class AddTagActivityTest : BaseUITest() {
             assertThat(activityScenario.result, hasResultCode(Activity.RESULT_OK))
         }
 
-        assertEquals(tagsBucket.count(), 2)
+        assertEquals(2, tagsBucket.count())
     }
 }

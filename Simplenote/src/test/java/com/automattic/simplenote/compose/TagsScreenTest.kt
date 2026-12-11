@@ -1,23 +1,33 @@
 package com.automattic.simplenote.compose
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.assertCountEquals
 import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.TagItem
-import com.automattic.simplenote.viewmodels.TagsViewModel
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
+import com.automattic.simplenote.viewmodels.TagsViewModel
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -181,16 +191,78 @@ class TagsScreenTest {
     }
 
     @Test
+    fun emptyListWithBlankQueryStillShowsSearchEmptyView() {
+        state.value = TagsViewModel.UiState(emptyList(), searchQuery = "")
+        show()
+        composeRule.onNodeWithText("No tags found").assertIsDisplayed()
+        composeRule.onNodeWithText("No tags").assertDoesNotExist()
+    }
+
+    @Test
+    fun uiStateUpdateSwapsListForEmptyView() {
+        state.value = TagsViewModel.UiState(listOf(recipes))
+        show()
+        composeRule.onNodeWithText("Recipes").assertIsDisplayed()
+        composeRule.runOnIdle { state.value = TagsViewModel.UiState(emptyList()) }
+        composeRule.onNodeWithText("Recipes").assertDoesNotExist()
+        composeRule.onNodeWithText("No tags").assertIsDisplayed()
+    }
+
+    @Test
+    fun systemBackWhileSearchingCollapsesSearch() {
+        val dispatcher = OnBackPressedDispatcher()
+        val owner = object : OnBackPressedDispatcherOwner {
+            override val lifecycle = LifecycleRegistry.createUnsafe(this).apply {
+                currentState = Lifecycle.State.RESUMED
+            }
+            override val onBackPressedDispatcher = dispatcher
+        }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides owner) {
+                SimplenoteTheme { TagsScreen(viewModel) }
+            }
+        }
+        composeRule.onNodeWithContentDescription("Search Tags").performClick()
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        verify(viewModel).closeSearch()
+        verify(viewModel, never()).close()
+        composeRule.onNodeWithText("Edit Tags").assertIsDisplayed()
+    }
+
+    @Test
+    fun searchUpdateScrollsListBackToTop() {
+        val many = (0 until 40).map { TagItem(tag("k$it", "Tag %02d".format(it)), 1) }
+        state.value = TagsViewModel.UiState(many)
+        show()
+        composeRule.onNodeWithText("Tag 00").assertIsDisplayed()
+        composeRule.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(35)
+        composeRule.onNodeWithText("Tag 00").assertDoesNotExist()
+        composeRule.runOnIdle { state.value = TagsViewModel.UiState(many, searchUpdate = true) }
+        composeRule.onNodeWithText("Tag 00").assertIsDisplayed()
+    }
+
+    @Test
+    fun nonSearchUpdateKeepsScrollPosition() {
+        val many = (0 until 40).map { TagItem(tag("k$it", "Tag %02d".format(it)), 1) }
+        state.value = TagsViewModel.UiState(many)
+        show()
+        composeRule.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(35)
+        composeRule.runOnIdle { state.value = TagsViewModel.UiState(many, searchUpdate = false) }
+        composeRule.onNodeWithText("Tag 00").assertDoesNotExist()
+    }
+
+    @Test
     fun deleteDialogShowsStringsAndRoutesButtons() {
         var confirmed = 0
         var dismissed = 0
         composeRule.setContent {
             SimplenoteTheme { DeleteTagDialog(onConfirm = { confirmed++ }, onDismiss = { dismissed++ }) }
         }
+        composeRule.onNodeWithText("Delete Tag").assertIsDisplayed()
         composeRule.onNodeWithText("Are you sure you want to delete this tag?").assertIsDisplayed()
         composeRule.onNodeWithText("Yes").performClick()
         composeRule.onNodeWithText("No").performClick()
-        org.junit.Assert.assertEquals(1, confirmed)
-        org.junit.Assert.assertEquals(1, dismissed)
+        assertEquals(1, confirmed)
+        assertEquals(1, dismissed)
     }
 }

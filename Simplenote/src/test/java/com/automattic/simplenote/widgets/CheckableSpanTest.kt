@@ -2,9 +2,9 @@ package com.automattic.simplenote.widgets
 
 import android.app.Application
 import android.content.Context
-import android.graphics.Color
-import android.text.TextPaint
-import android.text.style.ClickableSpan
+import android.text.style.CharacterStyle
+import android.text.style.ParagraphStyle
+import android.text.style.UpdateAppearance
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -37,8 +37,12 @@ class CheckableSpanTest {
     }
 
     @Test
-    fun isAClickableSpan() {
-        assertTrue(CheckableSpan() is ClickableSpan)
+    fun isNotAStyleSpanSoShiftingItDoesNotRedrawTheText() {
+        val span: Any = CheckableSpan()
+
+        assertFalse(span is CharacterStyle)
+        assertFalse(span is UpdateAppearance)
+        assertFalse(span is ParagraphStyle)
     }
 
     @Test
@@ -87,19 +91,5 @@ class CheckableSpanTest {
         assertNotEquals(first, second)
         assertEquals(first, first)
         assertEquals(System.identityHashCode(first), first.hashCode())
-    }
-
-    @Test
-    fun updateDrawStateKeepsTheClickableSpanLinkStyle() {
-        val paint = TextPaint().apply {
-            color = Color.BLACK
-            linkColor = Color.MAGENTA
-            isUnderlineText = false
-        }
-
-        CheckableSpan().updateDrawState(paint)
-
-        assertEquals(Color.MAGENTA, paint.color)
-        assertTrue(paint.isUnderlineText)
     }
 }

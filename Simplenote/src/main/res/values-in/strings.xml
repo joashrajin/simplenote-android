@@ -328,7 +328,7 @@ Language: id
     <string name="view_map">Tampilkan peta</string>
     <string name="email">Email</string>
     <string name="call">Hubungi</string>
-    <string name="menu_close_drawer">Tutup laci</string>
+    <string name="close_drawer">Tutup laci</string>
     <string name="open_drawer">Buka laci</string>
     <string name="condensed_note_list">Daftar catatan ringkas</string>
     <string name="rename_tag">Ganti nama label</string>

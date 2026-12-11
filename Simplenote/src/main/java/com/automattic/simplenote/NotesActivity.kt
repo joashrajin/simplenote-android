@@ -440,7 +440,7 @@ class NotesActivity :
             mDrawerLayout!!,
             toolbar,
             R.string.open_drawer,
-            R.string.menu_close_drawer
+            R.string.close_drawer
         ) {
             @Suppress("DEPRECATION")
             override fun onDrawerClosed(view: View) {

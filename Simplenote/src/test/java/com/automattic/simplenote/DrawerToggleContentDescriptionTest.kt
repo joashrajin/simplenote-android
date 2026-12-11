@@ -29,7 +29,7 @@ class DrawerToggleContentDescriptionTest {
             drawerLayout,
             toolbar,
             R.string.open_drawer,
-            R.string.menu_close_drawer,
+            R.string.close_drawer,
         )
     }
 

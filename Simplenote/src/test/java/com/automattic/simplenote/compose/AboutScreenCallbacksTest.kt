@@ -1,6 +1,9 @@
 package com.automattic.simplenote.compose
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -124,14 +127,16 @@ class AboutScreenCallbacksTest {
     }
 
     @Test
-    fun holdingTheLogoToFullSpeedReportsMaximumSpeedOnceAndKeepsSpinning() {
+    fun holdingTheLogoToFullSpeedReportsMaximumSpeedOnce() {
         show()
         composeRule.mainClock.autoAdvance = false
 
         composeRule.onRoot().performTouchInput { down(Offset(centerX, LOGO_CENTER_Y.toPx())) }
         composeRule.mainClock.advanceTimeBy(999)
         assertEquals(0, maximumSpeed)
-        composeRule.mainClock.advanceTimeBy(1 + 850)
+        composeRule.mainClock.advanceTimeBy(1 + 700)
+        assertEquals(0, maximumSpeed)
+        composeRule.mainClock.advanceTimeBy(150)
         assertEquals(1, maximumSpeed)
         composeRule.mainClock.advanceTimeBy(2_000)
         assertEquals(1, maximumSpeed)
@@ -139,6 +144,30 @@ class AboutScreenCallbacksTest {
         composeRule.mainClock.advanceTimeBy(1_000)
 
         assertEquals(1, maximumSpeed)
+    }
+
+    @Test
+    fun maximumSpeedReportGoesToTheLatestCallbackNotTheOneFromWhenTheGestureStarted() {
+        var latestReports = 0
+        var callback by mutableStateOf<() -> Unit>({ maximumSpeed++ })
+        composeRule.setContent {
+            AboutScreen(
+                versionInfo = "Version 1.2.3",
+                year = 2026,
+                onClose = {},
+                onLinkClick = {},
+                onLogoMaximumSpeed = callback,
+            )
+        }
+        composeRule.mainClock.autoAdvance = false
+
+        composeRule.onRoot().performTouchInput { down(Offset(centerX, LOGO_CENTER_Y.toPx())) }
+        composeRule.mainClock.advanceTimeBy(500)
+        callback = { latestReports++ }
+        composeRule.mainClock.advanceTimeBy(1_500)
+
+        assertEquals(0, maximumSpeed)
+        assertEquals(1, latestReports)
     }
 
     @Test
@@ -162,6 +191,22 @@ class AboutScreenCallbacksTest {
         composeRule.onRoot().performTouchInput {
             down(Offset(centerX, LOGO_CENTER_Y.toPx()))
             moveTo(Offset(centerX, LOGO_CENTER_Y.toPx() + 400.dp.toPx()))
+        }
+        composeRule.mainClock.advanceTimeBy(3_000)
+        composeRule.onRoot().performTouchInput { up() }
+
+        assertEquals(0, maximumSpeed)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h400dp-xxhdpi")
+    fun scrollingTheScreenFromTheLogoCancelsTheSpin() {
+        show()
+        composeRule.mainClock.autoAdvance = false
+
+        composeRule.onRoot().performTouchInput {
+            down(Offset(centerX, LOGO_CENTER_Y.toPx()))
+            moveTo(Offset(centerX, LOGO_CENTER_Y.toPx() - 20.dp.toPx()))
         }
         composeRule.mainClock.advanceTimeBy(3_000)
         composeRule.onRoot().performTouchInput { up() }

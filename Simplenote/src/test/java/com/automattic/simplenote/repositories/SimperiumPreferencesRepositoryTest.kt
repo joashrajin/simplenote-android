@@ -367,12 +367,14 @@ class SimperiumPreferencesRepositoryTest {
 
     @Test
     fun ensureAnalyticsPreferencesCreatesTheObjectExactlyOnce() = runTest {
+        // Built first: the constructor reads the bucket to seed the analytics snapshot, which would
+        // use up the stubbed missing-object answer below.
+        val repository = repository()
         val created = preferencesObject()
         whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY))
             .thenThrow(BucketObjectMissingException())
             .thenReturn(created)
         whenever(preferencesBucket.newObject(PREFERENCES_OBJECT_KEY)).thenReturn(created)
-        val repository = repository()
 
         repository.ensureAnalyticsPreferences()
         repository.ensureAnalyticsPreferences()

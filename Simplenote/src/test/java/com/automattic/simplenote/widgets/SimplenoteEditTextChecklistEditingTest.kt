@@ -182,7 +182,7 @@ class SimplenoteEditTextChecklistEditingTest {
     }
 
     @Test
-    fun toggleCheckboxWithoutAnImageSpanIsANoOp() {
+    fun toggleCheckboxWithoutAnImageSpanOnlyNotifiesTheListener() {
         val editText = editText("plain")
         val checkableSpan = CheckableSpan()
         editText.text.setSpan(checkableSpan, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -195,7 +195,7 @@ class SimplenoteEditTextChecklistEditingTest {
         assertEquals("plain", editText.text.toString())
         assertEquals(0, imageSpans(editText).size)
         assertEquals(listOf(checkableSpan), checkableSpans(editText))
-        assertEquals(0, toggledCount)
+        assertEquals(1, toggledCount)
     }
 
     private fun editText(content: String) = SimplenoteEditText(context).also {

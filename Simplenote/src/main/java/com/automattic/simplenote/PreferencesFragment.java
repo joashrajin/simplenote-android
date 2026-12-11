@@ -30,9 +30,13 @@ import android.os.ParcelFileDescriptor;
 import android.widget.Switch;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResult;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.app.ShareCompat;
+import androidx.core.util.Consumer;
 import androidx.fragment.app.FragmentActivity;
 import androidx.lifecycle.LifecycleOwnerKt;
 import androidx.preference.ListPreference;
@@ -85,10 +89,6 @@ import kotlinx.coroutines.Job;
  */
 @AndroidEntryPoint
 public class PreferencesFragment extends PreferenceFragmentCompat implements User.StatusChangeListener, Simperium.OnUserCreatedListener {
-    private static final int REQUEST_EXPORT_DATA = 9001;
-    private static final int REQUEST_EXPORT_UNSYNCED = 9002;
-    private static final int REQUEST_IMPORT_DATA = 9003;
-
     @Inject protected Bucket<Preferences> mPreferencesBucket;
     @Inject protected Simperium mSimperium;
     private SwitchPreferenceCompat mAnalyticsSwitch;
@@ -97,6 +97,25 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
 
     @Inject NotesRepository notesRepository;
     @Inject TagsRepository tagsRepository;
+
+    // Registered as fields so they exist before the fragment is STARTED. The document intents are built by
+    // hand rather than through OpenDocument/CreateDocument, which would drop CATEGORY_OPENABLE.
+    private final ActivityResultLauncher<Intent> mLoginLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> { }
+    );
+    private final ActivityResultLauncher<Intent> mImportLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> onDocumentResult(result, this::importData)
+    );
+    private final ActivityResultLauncher<Intent> mExportLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> onDocumentResult(result, uri -> exportData(uri, false))
+    );
+    private final ActivityResultLauncher<Intent> mExportUnsyncedLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> onDocumentResult(result, uri -> exportData(uri, true))
+    );
 
     public PreferencesFragment() {
         // Required empty public constructor
@@ -131,7 +150,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
 
                 if (mSimperium.needsAuthorization()) {
                     Intent loginIntent = new Intent(getActivity(), SimplenoteAuthenticationActivity.class);
-                    startActivityForResult(loginIntent, Simperium.SIGNUP_SIGNIN_REQUEST);
+                    mLoginLauncher.launch(loginIntent);
                 } else {
                     mUnsyncedNotesCheck = PreferencesStreams.hasUnsyncedNotes(
                             LifecycleOwnerKt.getLifecycleScope(getViewLifecycleOwner()),
@@ -204,7 +223,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
                 intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/*", "application/json"});
-                startActivityForResult(intent, REQUEST_IMPORT_DATA);
+                mImportLauncher.launch(intent);
                 return true;
             }
         });
@@ -216,7 +235,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("application/json");
                 intent.putExtra(Intent.EXTRA_TITLE, getString(R.string.export_file));
-                startActivityForResult(intent, REQUEST_EXPORT_DATA);
+                mExportLauncher.launch(intent);
                 return true;
             }
         });
@@ -511,9 +530,9 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
         dialogDeleteAccountConfirmation.show();
     }
 
-    @Override
-    public void onActivityResult(int requestCode, int resultCode, Intent resultData) {
-        if (resultCode != RESULT_OK || resultData == null) {
+    private void onDocumentResult(ActivityResult result, Consumer<Uri> onDocument) {
+        Intent resultData = result.getData();
+        if (result.getResultCode() != RESULT_OK || resultData == null) {
             return;
         }
 
@@ -522,17 +541,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
             return;
         }
 
-        switch (requestCode) {
-            case REQUEST_EXPORT_DATA:
-                exportData(resultData.getData(), false);
-                break;
-            case REQUEST_EXPORT_UNSYNCED:
-                exportData(resultData.getData(), true);
-                break;
-            case REQUEST_IMPORT_DATA:
-                importData(resultData.getData());
-                break;
-        }
+        onDocument.accept(resultData.getData());
     }
 
     // LogOutTask's onPostExecute: the view lifecycle scope cancels this delivery when the view
@@ -559,7 +568,7 @@ public class PreferencesFragment extends PreferenceFragmentCompat implements Use
                             intent.addCategory(Intent.CATEGORY_OPENABLE);
                             intent.setType("application/json");
                             intent.putExtra(Intent.EXTRA_TITLE, getString(R.string.export_file));
-                            startActivityForResult(intent, REQUEST_EXPORT_UNSYNCED);
+                            mExportUnsyncedLauncher.launch(intent);
                         }
                     }
                 )

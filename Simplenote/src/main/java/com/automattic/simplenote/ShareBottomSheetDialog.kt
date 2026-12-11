@@ -8,6 +8,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
+import com.automattic.simplenote.databinding.BottomSheetShareBinding
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.NetworkUtils
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -33,11 +34,12 @@ class ShareBottomSheetDialog(
             }
 
             dialog.setContentView(R.layout.bottom_sheet_share)
-            val collaborateButton = dialog.findViewById<TextView>(R.id.share_collaborate_button)!!
-            val shareOtherButton = dialog.findViewById<TextView>(R.id.share_other_button)!!
-            publishButton = dialog.findViewById(R.id.share_publish_button)!!
-            unpublishButton = dialog.findViewById(R.id.share_unpublish_button)!!
-            wordPressButton = dialog.findViewById(R.id.share_wp_post)!!
+            val binding = BottomSheetShareBinding.bind(dialog.findViewById(R.id.share_custom_buttons))
+            val collaborateButton = binding.shareCollaborateButton
+            val shareOtherButton = binding.shareOtherButton
+            publishButton = binding.sharePublishButton
+            unpublishButton = binding.shareUnpublishButton
+            wordPressButton = binding.shareWpPost
 
             collaborateButton.setOnClickListener { listener.onShareCollaborateClicked() }
 

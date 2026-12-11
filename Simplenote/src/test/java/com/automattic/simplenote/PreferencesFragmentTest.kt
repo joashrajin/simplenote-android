@@ -81,7 +81,7 @@ import java.io.File
  * is created, which is when onActivityCreated reads them. Document results go through the activity, so these tests
  * hold whether the fragment uses startActivityForResult or the Activity Result API.
  *
- * Export file writing for openForOverwrite lives in PreferencesFragmentExportTest; the activity's own wiring lives in
+ * Export file writing for openForOverwrite lives in NotesExporterTest; the activity's own wiring lives in
  * PreferencesActivityTest.
  */
 @HiltAndroidTest

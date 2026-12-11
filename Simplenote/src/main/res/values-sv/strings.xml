@@ -343,7 +343,7 @@ Language: sv_SE
     <string name="view_map">Visa karta</string>
     <string name="email">E-post</string>
     <string name="call">Ring</string>
-    <string name="menu_close_drawer">Stäng låda</string>
+    <string name="close_drawer">Stäng låda</string>
     <string name="open_drawer">Öppna låda</string>
     <string name="condensed_note_list">Enkel lista</string>
     <string name="rename_tag">Döp om etikett</string>

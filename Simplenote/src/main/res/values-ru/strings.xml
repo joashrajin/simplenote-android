@@ -343,7 +343,7 @@ Language: ru
     <string name="view_map">Посмотреть карту</string>
     <string name="email">Отправить email</string>
     <string name="call">Позвонить</string>
-    <string name="menu_close_drawer">Закрыть боковую панель</string>
+    <string name="close_drawer">Закрыть боковую панель</string>
     <string name="open_drawer">Открыть боковую панель</string>
     <string name="condensed_note_list">Компактный вид</string>
     <string name="rename_tag">Переименовать метку</string>

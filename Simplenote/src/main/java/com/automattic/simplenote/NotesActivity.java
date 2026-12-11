@@ -449,7 +449,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         }
 
         mDrawerToggle = new ActionBarDrawerToggle(this, mDrawerLayout, toolbar, R.string.open_drawer,
-            R.string.menu_close_drawer) {
+            R.string.close_drawer) {
             public void onDrawerClosed(View view) {
                 mCloseDrawerOnBack.setEnabled(false);
                 supportInvalidateOptionsMenu();

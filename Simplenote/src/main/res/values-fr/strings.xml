@@ -343,7 +343,7 @@ Language: fr
     <string name="view_map">Voir la carte</string>
     <string name="email">Email</string>
     <string name="call">Appel</string>
-    <string name="menu_close_drawer">Fermer le tiroir</string>
+    <string name="close_drawer">Fermer le tiroir</string>
     <string name="open_drawer">Ouvrir le tiroir</string>
     <string name="condensed_note_list">Vue condensée</string>
     <string name="rename_tag">Renommer tag</string>

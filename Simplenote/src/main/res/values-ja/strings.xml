@@ -343,7 +343,7 @@ Language: ja_JP
     <string name="view_map">地図を表示</string>
     <string name="email">メールアドレス</string>
     <string name="call">通話</string>
-    <string name="menu_close_drawer">ドロワーを閉じる</string>
+    <string name="close_drawer">ドロワーを閉じる</string>
     <string name="open_drawer">ドロワーを開く</string>
     <string name="condensed_note_list">要約版ノート一覧</string>
     <string name="rename_tag">タグ名を変更</string>

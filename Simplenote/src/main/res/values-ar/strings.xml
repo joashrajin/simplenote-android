@@ -343,7 +343,7 @@ Language: ar
     <string name="view_map">عرض الخريطة</string>
     <string name="email">البريد الإلكتروني</string>
     <string name="call">اتصال</string>
-    <string name="menu_close_drawer">إغلاق ساحب القائمة</string>
+    <string name="close_drawer">إغلاق ساحب القائمة</string>
     <string name="open_drawer">فتح ساحب القائمة</string>
     <string name="condensed_note_list">قائمة الملاحظات الموجزة</string>
     <string name="rename_tag">إعادة تسمية الوسم</string>

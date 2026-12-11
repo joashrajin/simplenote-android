@@ -343,7 +343,7 @@ Language: he_IL
     <string name="view_map">לצפות במפה</string>
     <string name="email">לשלוח מייל</string>
     <string name="call">להתקשר</string>
-    <string name="menu_close_drawer">סגירת מגירה</string>
+    <string name="close_drawer">סגירת מגירה</string>
     <string name="open_drawer">פתיחת מגירה</string>
     <string name="condensed_note_list">רשימה מכווצת</string>
     <string name="rename_tag">שינוי שם תגית</string>

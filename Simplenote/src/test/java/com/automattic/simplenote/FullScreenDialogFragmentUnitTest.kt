@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.content.Context
+import android.graphics.drawable.LayerDrawable
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -317,6 +318,36 @@ class FullScreenDialogFragmentUnitTest {
     }
 
     @Test
+    fun contentFragmentReceivesTheArgumentsFromTheBuilder() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val contentArguments = Bundle().apply { putString(TestContentFragment.ARG_KEY, "The value") }
+        val dialog = FullScreenDialogFragment.Builder(context)
+            .setContent(TestContentFragment::class.java, contentArguments)
+            .build()
+        val content = dialog.content
+        assertNotNull(content)
+        assertEquals("The value", content!!.arguments?.getString(TestContentFragment.ARG_KEY))
+    }
+
+    // The Splash theme only keeps its drawable windowBackground below API 31, where the v31
+    // override empties it (Android 12+ draws its own splash screen).
+    @Test
+    @Config(sdk = [30])
+    fun themedBackgroundIsAppliedWhenWindowBackgroundIsADrawable() {
+        lateinit var dialog: FullScreenDialogFragment
+        scenario.onActivity { activity ->
+            activity.setTheme(R.style.Theme_Simplestyle_Splash)
+            dialog = newDialog(activity)
+            dialog.show(activity.supportFragmentManager, FullScreenDialogFragment.TAG)
+            activity.supportFragmentManager.executePendingTransactions()
+        }
+        ScreenshotHarness.settle()
+        val background = dialog.requireView().background
+        assertNotNull(background)
+        assertTrue("Unexpected background: $background", background is LayerDrawable)
+    }
+
+    @Test
     fun setSubtitleUpdatesTheVisibleToolbar() {
         val dialog = showDialog()
         dialog.setSubtitle("Updated")
@@ -374,6 +405,8 @@ class FullScreenDialogFragmentUnitTest {
         }
 
         companion object {
+            const val ARG_KEY = "ARG_KEY"
+
             var confirmConsumed = false
             var dismissConsumed = false
             var confirmClickCount = 0

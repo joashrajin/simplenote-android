@@ -42,6 +42,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker;
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat;
 import com.automattic.simplenote.models.Note;
 import com.automattic.simplenote.repositories.NotesRepository;
+import com.automattic.simplenote.utils.ActivityTransitions;
 import com.automattic.simplenote.utils.AppLog;
 import com.automattic.simplenote.utils.AppLog.Type;
 import com.automattic.simplenote.utils.DisplayUtils;
@@ -329,7 +330,7 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
                     getSupportFragmentManager().findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null);
             setResult(Activity.RESULT_OK, resultIntent);
             finish();
-            overridePendingTransition(0, 0);
+            ActivityTransitions.overrideClose(this, 0, 0);
         }
     }
 

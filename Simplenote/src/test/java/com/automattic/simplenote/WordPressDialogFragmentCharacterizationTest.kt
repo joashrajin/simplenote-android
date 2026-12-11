@@ -24,7 +24,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.json.JSONArray
 import org.json.JSONObject
 import org.mockito.kotlin.mock
 import org.robolectric.Robolectric

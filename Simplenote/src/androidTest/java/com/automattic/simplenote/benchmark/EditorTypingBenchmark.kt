@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.View
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -80,6 +81,7 @@ class EditorTypingBenchmark {
                 val editor = editor()
                 editor.requestFocus()
                 editor.setSelection(editor.length() / 2)
+                hideScrollBars(editor)
             }
             type(WARMUP_KEYS)
             SystemClock.sleep(SETTLE_MILLIS)
@@ -101,6 +103,19 @@ class EditorTypingBenchmark {
             .single()
         val fragment = activity.supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
         return fragment.requireView().findViewById(R.id.note_content)
+    }
+
+    /**
+     * A fading scroll bar redraws every frame for about 250 ms, and `waitForIdleSync` cannot return until it stops,
+     * so the whole fade would be charged to one keystroke. No frame is late while it fades.
+     */
+    private fun hideScrollBars(editor: View) {
+        var view: View? = editor
+        while (view != null) {
+            view.isVerticalScrollBarEnabled = false
+            view.isHorizontalScrollBarEnabled = false
+            view = view.parent as? View
+        }
     }
 
     private fun type(count: Int): List<Double> = List(count) { index ->

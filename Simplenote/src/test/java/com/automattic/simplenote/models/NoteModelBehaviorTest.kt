@@ -130,6 +130,13 @@ class NoteModelBehaviorTest {
     }
 
     @Test
+    fun previewCollapsesBlankLinesIntoSingleSpace() {
+        val note = Note("k")
+        note.content = "Title\nline one\n\nline two"
+        assertEquals("line one line two", note.contentPreview)
+    }
+
+    @Test
     fun titleIsLimitedToFirstLineAndTrimmed() {
         val note = Note("k")
         note.content = "   padded title   \nrest"

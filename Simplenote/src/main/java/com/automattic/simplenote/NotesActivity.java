@@ -976,47 +976,48 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             return true;
         }
 
-        switch (item.getItemId()) {
-            case R.id.menu_sidebar:
-                toggleSidebar(item);
-                return true;
-            case R.id.menu_markdown_preview:
-                togglePreview(item);
-                return true;
-            case R.id.menu_delete:
-                NoteUtils.showDialogDeletePermanently(NotesActivity.this, mCurrentNote);
-                return true;
-            case R.id.menu_trash:
-                if (mNoteEditorFragment != null && mCurrentNote != null) {
-                    trashNote(mCurrentNote);
+        final int itemId = item.getItemId();
+
+        if (itemId == R.id.menu_sidebar) {
+            toggleSidebar(item);
+            return true;
+        } else if (itemId == R.id.menu_markdown_preview) {
+            togglePreview(item);
+            return true;
+        } else if (itemId == R.id.menu_delete) {
+            NoteUtils.showDialogDeletePermanently(NotesActivity.this, mCurrentNote);
+            return true;
+        } else if (itemId == R.id.menu_trash) {
+            if (mNoteEditorFragment != null && mCurrentNote != null) {
+                trashNote(mCurrentNote);
+            }
+
+            return true;
+        } else if (itemId == R.id.menu_empty_trash) {
+            MaterialAlertDialogBuilder alert = new MaterialAlertDialogBuilder(this);
+
+            alert.setTitle(R.string.empty_trash);
+            alert.setMessage(R.string.confirm_empty_trash);
+            alert.setNegativeButton(R.string.cancel, null);
+            alert.setPositiveButton(R.string.empty, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int whichButton) {
+                    mNotesActivityStreams.emptyTrash(NotesActivity.this::showDetailPlaceholder);
+                    setIconAfterAnimation(item, R.drawable.ic_trash_disabled_24dp, R.string.empty_trash);
+                    AnalyticsTracker.track(
+                        LIST_TRASH_EMPTIED,
+                        CATEGORY_NOTE,
+                        "overflow_menu"
+                    );
                 }
-
-                return true;
-            case R.id.menu_empty_trash:
-                MaterialAlertDialogBuilder alert = new MaterialAlertDialogBuilder(this);
-
-                alert.setTitle(R.string.empty_trash);
-                alert.setMessage(R.string.confirm_empty_trash);
-                alert.setNegativeButton(R.string.cancel, null);
-                alert.setPositiveButton(R.string.empty, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int whichButton) {
-                        mNotesActivityStreams.emptyTrash(NotesActivity.this::showDetailPlaceholder);
-                        setIconAfterAnimation(item, R.drawable.ic_trash_disabled_24dp, R.string.empty_trash);
-                        AnalyticsTracker.track(
-                            LIST_TRASH_EMPTIED,
-                            CATEGORY_NOTE,
-                            "overflow_menu"
-                        );
-                    }
-                });
-                alert.show();
-                return true;
-            case android.R.id.home:
-                invalidateOptionsMenu();
-                return true;
-            default:
-                return super.onOptionsItemSelected(item);
+            });
+            alert.show();
+            return true;
+        } else if (itemId == android.R.id.home) {
+            invalidateOptionsMenu();
+            return true;
         }
+
+        return super.onOptionsItemSelected(item);
     }
 
     @Override

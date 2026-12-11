@@ -20,10 +20,10 @@ class OkHttpMagicLinkRepository @Inject constructor(private val simpleHttp: Simp
             "account/complete-login",
             mapOf(Pair("username", username), Pair("auth_code", authCode))
         ).use { response ->
-            val body = response.body?.string()
+            val body = response.body.string()
             if (response.isSuccessful) {
                 try {
-                    val json = JSONObject(body ?: "")
+                    val json = JSONObject(body)
                     val syncToken = json.getString("sync_token")
                     val user = json.getString("username")
                     return MagicLinkResponseResult.MagicLinkCompleteSuccess(user, syncToken)

@@ -1,7 +1,11 @@
 package com.automattic.simplenote
 
+import com.simperium.Simperium
+import com.simperium.client.Bucket
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
+import java.lang.reflect.Modifier
 
 /**
  * Guardrail test ensuring service-locator getters (getSimperium, getNotesBucket, getTagsBucket,
@@ -31,5 +35,18 @@ class SimplenoteServiceLocatorGuardrailTest {
                 methodNames.contains(forbidden)
             )
         }
+    }
+
+    // Kotlin turns injected properties into public getters; only internal (name-mangled) ones are allowed.
+    @Test
+    fun simplenoteApplicationClassExposesNoSyncGraphToJavaCallers() {
+        val syncTypes = setOf(Simperium::class.java, SimperiumBuckets::class.java, Bucket::class.java)
+
+        val exposed = Simplenote::class.java.declaredMethods
+            .filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name }
+            .filter { it.returnType in syncTypes }
+            .map { it.name }
+
+        assertEquals(emptyList<String>(), exposed)
     }
 }

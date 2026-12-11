@@ -17,22 +17,6 @@ import org.robolectric.annotation.Config
 class ActivityTransitionsTest {
 
     @Test
-    fun api34OverrideOpenRecordsAnOpenActivityTransition() {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-
-        ActivityTransitions.overrideOpen(activity, android.R.anim.fade_in, android.R.anim.fade_out)
-
-        val shadow = shadowOf(activity)
-        val open = shadow.getOverriddenActivityTransition(Activity.OVERRIDE_TRANSITION_OPEN)
-        assertNotNull("expected an OPEN activity transition on API 34+", open)
-        val recorded = open!!
-        assertEquals(android.R.anim.fade_in, recorded.enterAnim)
-        assertEquals(android.R.anim.fade_out, recorded.exitAnim)
-        val close = shadow.getOverriddenActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE)
-        assertNull("expected no CLOSE activity transition", close)
-    }
-
-    @Test
     fun api34OverrideCloseRecordsACloseActivityTransition() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
 
@@ -50,10 +34,10 @@ class ActivityTransitionsTest {
 
     @Test
     @Config(sdk = [33])
-    fun preApi34OverrideOpenFallsBackToOverridePendingTransition() {
+    fun preApi34OverrideCloseFallsBackToOverridePendingTransition() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
 
-        ActivityTransitions.overrideOpen(activity, android.R.anim.fade_in, android.R.anim.fade_out)
+        ActivityTransitions.overrideClose(activity, android.R.anim.fade_in, android.R.anim.fade_out)
 
         val shadow = shadowOf(activity)
         assertEquals(android.R.anim.fade_in, shadow.pendingTransitionEnterAnimationResourceId)

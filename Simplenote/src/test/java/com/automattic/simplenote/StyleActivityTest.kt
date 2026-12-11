@@ -1,6 +1,5 @@
 package com.automattic.simplenote
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
@@ -132,15 +131,14 @@ class StyleActivityTest {
         row(ThemeUtils.STYLE_DEFAULT).assertIsNotSelected()
         assertTrue(activity.isFinishing)
 
-        val relaunch = shadowOf(activity).nextStartedActivity
-        assertEquals(StyleActivity::class.java.name, relaunch.component?.className)
-        assertEquals(Intent.FLAG_ACTIVITY_CLEAR_TOP, relaunch.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        assertTrue(relaunch.hasExtra(EXTRA_SCROLL))
-        val open = shadowOf(activity).getOverriddenActivityTransition(Activity.OVERRIDE_TRANSITION_OPEN)
-        assertNotNull("expected an OPEN activity transition on API 34+", open)
-        val recorded = open!!
-        assertEquals(android.R.anim.fade_in, recorded.enterAnim)
-        assertEquals(android.R.anim.fade_out, recorded.exitAnim)
+        val relaunch = shadowOf(activity).peekNextStartedActivityForResult()
+        assertEquals(StyleActivity::class.java.name, relaunch.intent.component?.className)
+        assertEquals(Intent.FLAG_ACTIVITY_CLEAR_TOP, relaunch.intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        assertTrue(relaunch.intent.hasExtra(EXTRA_SCROLL))
+        val options = relaunch.options
+        assertNotNull("expected an ActivityOptions bundle on the relaunch intent", options)
+        assertEquals(android.R.anim.fade_in, options!!.getInt(KEY_ANIM_ENTER_RES_ID))
+        assertEquals(android.R.anim.fade_out, options.getInt(KEY_ANIM_EXIT_RES_ID))
     }
 
     @Test
@@ -290,6 +288,10 @@ class StyleActivityTest {
         const val SHORT = "w360dp-h640dp"
 
         private const val EXTRA_SCROLL = "EXTRA_SCROLL"
+
+        // ActivityOptions.KEY_ANIM_ENTER_RES_ID / KEY_ANIM_EXIT_RES_ID are @hide in the SDK stubs.
+        private const val KEY_ANIM_ENTER_RES_ID = "android:activity.animEnterRes"
+        private const val KEY_ANIM_EXIT_RES_ID = "android:activity.animExitRes"
 
         // ThemeUtils.THEME_LIGHT / THEME_DARK are private; PREF_THEME is read through getStringPref.
         private const val THEME_LIGHT = "0"

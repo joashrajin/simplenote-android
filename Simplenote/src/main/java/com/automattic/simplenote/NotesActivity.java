@@ -61,6 +61,7 @@ import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.ActionBarDrawerToggle;
 import androidx.appcompat.widget.SearchView;
 import androidx.appcompat.widget.Toolbar;
+import androidx.core.app.ActivityOptionsCompat;
 import androidx.core.view.GravityCompat;
 import androidx.core.view.MenuCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
@@ -77,7 +78,6 @@ import com.automattic.simplenote.models.Note;
 import com.automattic.simplenote.models.Tag;
 import com.automattic.simplenote.repositories.NotesRepository;
 import com.automattic.simplenote.usecases.GetTagsUseCase;
-import com.automattic.simplenote.utils.ActivityTransitions;
 import com.automattic.simplenote.utils.AppLog;
 import com.automattic.simplenote.utils.AppLog.Type;
 import com.automattic.simplenote.utils.AuthUtils;
@@ -1208,6 +1208,15 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
      */
     @Override
     public void onNoteSelected(String noteID, String matchOffsets, boolean isMarkdownEnabled, boolean isPreviewEnabled) {
+        onNoteSelected(noteID, matchOffsets, isMarkdownEnabled, isPreviewEnabled, null);
+    }
+
+    private void onNoteSelected(
+            String noteID,
+            String matchOffsets,
+            boolean isMarkdownEnabled,
+            boolean isPreviewEnabled,
+            @Nullable Bundle activityOptions) {
         if (!DisplayUtils.isLargeScreenLandscape(this)) {
             // Launch the editor activity
             Bundle arguments = new Bundle();
@@ -1222,7 +1231,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             Intent editNoteIntent = new Intent(this, NoteEditorActivity.class);
             editNoteIntent.putExtras(arguments);
 
-            startActivityForResult(editNoteIntent, Simplenote.INTENT_EDIT_NOTE);
+            startActivityForResult(editNoteIntent, Simplenote.INTENT_EDIT_NOTE, activityOptions);
         } else {
             mNoteEditorFragment.removeScrollListener();
             mNoteEditorFragment.setNote(noteID, matchOffsets);
@@ -1457,8 +1466,12 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
                 invalidateOptionsMenu();
             // Go to NoteEditorActivity if a note was selected and orientation was switched to portrait
             } else if (mCurrentNote != null) {
-                onNoteSelected(mCurrentNote.getSimperiumKey(), null, mCurrentNote.isMarkdownEnabled(), mCurrentNote.isPreviewEnabled());
-                ActivityTransitions.overrideOpen(this, 0, 0);
+                onNoteSelected(
+                        mCurrentNote.getSimperiumKey(),
+                        null,
+                        mCurrentNote.isMarkdownEnabled(),
+                        mCurrentNote.isPreviewEnabled(),
+                        ActivityOptionsCompat.makeCustomAnimation(this, 0, 0).toBundle());
             }
         } else {
             // Show list/sidebar when it was hidden while in landscape orientation.

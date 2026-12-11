@@ -9,10 +9,10 @@ import android.os.Bundle
 import android.util.TypedValue
 import androidx.annotation.StyleRes
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
-import com.automattic.simplenote.utils.ActivityTransitions
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.StyleOverlayUtils
 import com.automattic.simplenote.utils.SystemBarUtils
@@ -73,8 +73,12 @@ abstract class ThemedAppCompatActivity :
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             this@ThemedAppCompatActivity.intent.extras?.let { putExtras(it) }
         }
-        startActivity(intent)
-        ActivityTransitions.overrideOpen(this, android.R.anim.fade_in, android.R.anim.fade_out)
+        val options = ActivityOptionsCompat.makeCustomAnimation(
+            this,
+            android.R.anim.fade_in,
+            android.R.anim.fade_out,
+        ).toBundle()
+        startActivity(intent, options)
         finish()
     }
 

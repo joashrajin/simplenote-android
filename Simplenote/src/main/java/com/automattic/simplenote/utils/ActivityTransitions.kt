@@ -11,11 +11,6 @@ import android.os.Build
 object ActivityTransitions {
 
     @JvmStatic
-    fun overrideOpen(activity: Activity, enterAnim: Int, exitAnim: Int) {
-        apply(activity, Activity.OVERRIDE_TRANSITION_OPEN, enterAnim, exitAnim)
-    }
-
-    @JvmStatic
     fun overrideClose(activity: Activity, enterAnim: Int, exitAnim: Int) {
         apply(activity, Activity.OVERRIDE_TRANSITION_CLOSE, enterAnim, exitAnim)
     }

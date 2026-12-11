@@ -1,550 +1,515 @@
-package com.automattic.simplenote;
+package com.automattic.simplenote
 
-import static com.automattic.simplenote.search.SearchQueryBuilder.TAG_PREFIX;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_NOTE;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_TAG;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_USER;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_RESTORED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_NOTES_SEARCHED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_NOTE_CREATED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_NOTE_DELETED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_NOTE_OPENED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_TAG_VIEWED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_TRASH_EMPTIED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_TRASH_VIEWED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_BUTTON_TAPPED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_SIGN_IN_TAPPED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_TAPPED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_SIGN_IN_TAPPED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.USER_ACCOUNT_CREATED;
-import static com.automattic.simplenote.analytics.AnalyticsTracker.Stat.USER_SIGNED_IN;
-import static com.automattic.simplenote.utils.DisplayUtils.disableScreenshotsIfLocked;
-import static com.automattic.simplenote.utils.TagsAdapter.ALL_NOTES_ID;
-import static com.automattic.simplenote.utils.TagsAdapter.SETTINGS_ID;
-import static com.automattic.simplenote.utils.TagsAdapter.TAGS_ID;
-import static com.automattic.simplenote.utils.TagsAdapter.TRASH_ID;
-import static com.automattic.simplenote.utils.TagsAdapter.UNTAGGED_NOTES_ID;
-import static com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK;
-import static com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK;
-
-import android.app.Activity;
-import android.content.DialogInterface;
-import android.content.Intent;
-import android.content.SharedPreferences;
-import android.content.res.ColorStateList;
-import android.content.res.Configuration;
-import android.os.Build;
-import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.text.Spanned;
-import android.text.TextUtils;
-import android.view.KeyEvent;
-import android.view.KeyboardShortcutGroup;
-import android.view.Menu;
-import android.view.MenuInflater;
-import android.view.MenuItem;
-import android.view.View;
-import android.widget.LinearLayout;
-import android.widget.ProgressBar;
-import android.widget.Toast;
-
-import androidx.activity.OnBackPressedCallback;
-import androidx.activity.result.ActivityResult;
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult;
-import androidx.annotation.DrawableRes;
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-import androidx.annotation.RequiresApi;
-import androidx.annotation.StringRes;
-import androidx.appcompat.app.ActionBar;
-import androidx.appcompat.app.ActionBarDrawerToggle;
-import androidx.appcompat.widget.SearchView;
-import androidx.appcompat.widget.Toolbar;
-import androidx.core.app.ActivityOptionsCompat;
-import androidx.core.os.BundleCompat;
-import androidx.core.view.GravityCompat;
-import androidx.core.view.MenuCompat;
-import androidx.drawerlayout.widget.DrawerLayout;
-import androidx.fragment.app.FragmentManager;
-import androidx.fragment.app.FragmentTransaction;
-import androidx.lifecycle.Lifecycle;
-import androidx.lifecycle.LifecycleOwnerKt;
-import androidx.preference.PreferenceManager;
-import androidx.recyclerview.widget.RecyclerView;
-
-import com.automattic.simplenote.analytics.AnalyticsTracker;
-import com.automattic.simplenote.analytics.AnalyticsTracker.Stat;
-import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity;
-import com.automattic.simplenote.models.Note;
-import com.automattic.simplenote.models.Tag;
-import com.automattic.simplenote.repositories.NotesRepository;
-import com.automattic.simplenote.usecases.GetTagsUseCase;
-import com.automattic.simplenote.utils.AppLog;
-import com.automattic.simplenote.utils.AppLog.Type;
-import com.automattic.simplenote.utils.AuthUtils;
-import com.automattic.simplenote.utils.DisplayUtils;
-import com.automattic.simplenote.utils.DrawableUtils;
-import com.automattic.simplenote.utils.HtmlCompat;
-import com.automattic.simplenote.utils.NetworkUtils;
-import com.automattic.simplenote.utils.NoteUtils;
-import com.automattic.simplenote.utils.PrefUtils;
-import com.automattic.simplenote.utils.StrUtils;
-import com.automattic.simplenote.utils.TagsAdapter;
-import com.automattic.simplenote.utils.ThemeUtils;
-import com.automattic.simplenote.utils.UndoBarController;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.navigation.NavigationView;
-import com.simperium.Simperium;
-import com.simperium.client.Bucket;
-import com.simperium.client.User;
-
-import org.wordpress.passcodelock.AppLockManager;
-
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-
-import javax.inject.Inject;
-
-import dagger.hilt.android.AndroidEntryPoint;
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.annotation.DrawableRes
+import androidx.annotation.RequiresApi
+import androidx.annotation.StringRes
+import androidx.appcompat.app.ActionBarDrawerToggle
+import androidx.appcompat.widget.SearchView
+import androidx.appcompat.widget.Toolbar
+import androidx.core.app.ActivityOptionsCompat
+import androidx.core.os.BundleCompat
+import androidx.core.view.GravityCompat
+import androidx.core.view.MenuCompat
+import androidx.drawerlayout.widget.DrawerLayout
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.RecyclerView
+import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_NOTE
+import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_TAG
+import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_USER
+import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_RESTORED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_NOTES_SEARCHED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_NOTE_CREATED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_NOTE_DELETED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_NOTE_OPENED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_TAG_VIEWED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_TRASH_EMPTIED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.LIST_TRASH_VIEWED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_BUTTON_TAPPED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_SIGN_IN_TAPPED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_TAPPED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_SIGN_IN_TAPPED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.USER_ACCOUNT_CREATED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.USER_SIGNED_IN
+import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.search.SearchQueryBuilder.Companion.TAG_PREFIX
+import com.automattic.simplenote.usecases.GetTagsUseCase
+import com.automattic.simplenote.utils.AppLog
+import com.automattic.simplenote.utils.AppLog.Type
+import com.automattic.simplenote.utils.AuthUtils
+import com.automattic.simplenote.utils.DisplayUtils
+import com.automattic.simplenote.utils.DisplayUtils.disableScreenshotsIfLocked
+import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.HtmlCompat
+import com.automattic.simplenote.utils.NetworkUtils
+import com.automattic.simplenote.utils.NoteUtils
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.StrUtils
+import com.automattic.simplenote.utils.TagsAdapter
+import com.automattic.simplenote.utils.TagsAdapter.Companion.ALL_NOTES_ID
+import com.automattic.simplenote.utils.TagsAdapter.Companion.SETTINGS_ID
+import com.automattic.simplenote.utils.TagsAdapter.Companion.TAGS_ID
+import com.automattic.simplenote.utils.TagsAdapter.Companion.TRASH_ID
+import com.automattic.simplenote.utils.TagsAdapter.Companion.UNTAGGED_NOTES_ID
+import com.automattic.simplenote.utils.ThemeUtils
+import com.automattic.simplenote.utils.UndoBarController
+import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
+import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.navigation.NavigationView
+import com.simperium.Simperium
+import com.simperium.client.Bucket
+import com.simperium.client.User
+import dagger.hilt.android.AndroidEntryPoint
+import org.wordpress.passcodelock.AppLockManager
+import javax.inject.Inject
 
 @AndroidEntryPoint
-public class NotesActivity extends ThemedAppCompatActivity implements NoteListFragment.Callbacks,
-    User.StatusChangeListener, Simperium.OnUserCreatedListener, UndoBarController.UndoListener,
-    NotesActivityStreams.Listener, NavigationTagsStream.Listener {
-    public static String TAG_NOTE_LIST = "noteList";
-    public static String TAG_NOTE_EDITOR = "noteEditor";
+class NotesActivity :
+    ThemedAppCompatActivity(),
+    NoteListFragment.Callbacks,
+    User.StatusChangeListener,
+    Simperium.OnUserCreatedListener,
+    UndoBarController.UndoListener,
+    NotesActivityStreams.Listener,
+    NavigationTagsStream.Listener {
+    @Inject
+    lateinit var mNotesBucket: Bucket<Note>
 
-    public static final String KEY_ALREADY_LOGGED_IN = "KEY_ALREADY_LOGGED_IN";
+    @Inject
+    lateinit var mSimperium: Simperium
+    private var mHasTappedNoteListWidgetButton = false
+    private var mIsSettingsClicked = false
+    private var mIsShowingMarkdown = false
+    private var mIsTabletFullscreen = false
+    private var mShouldSelectNewNote = false
 
-    private static String STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED = "STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED";
-
-    @Inject protected Bucket<Note> mNotesBucket;
-    @Inject protected Simperium mSimperium;
-    private boolean mHasTappedNoteListWidgetButton;
-    private boolean mIsSettingsClicked;
-    private boolean mIsShowingMarkdown;
-    private boolean mIsTabletFullscreen;
-    private boolean mShouldSelectNewNote;
-
-    private Menu mMenu;
-    private String mTabletSearchQuery;
-    private UndoBarController mUndoBarController;
-    private View mFragmentsContainer;
-    private SearchView mSearchView;
-    private MenuItem mSearchMenuItem;
-    private NoteListFragment mNoteListFragment;
-    private NoteEditorFragment mNoteEditorFragment;
-    private Note mCurrentNote;
-    private MenuItem mEmptyTrashMenuItem;
-    private Handler mInvalidateOptionsMenuHandler = new Handler(Looper.getMainLooper());
-    private Runnable mInvalidateOptionsMenuRunnable = new Runnable() {
-        @Override
-        public void run() {
-            invalidateOptionsMenu();
-        }
-    };
+    private var mMenu: Menu? = null
+    private var mTabletSearchQuery: String? = null
+    private var mUndoBarController: UndoBarController? = null
+    private var mFragmentsContainer: View? = null
+    private var mSearchView: SearchView? = null
+    private var mSearchMenuItem: MenuItem? = null
+    private var mNoteListFragment: NoteListFragment? = null
+    private var mNoteEditorFragment: NoteEditorFragment? = null
+    private var mCurrentNote: Note? = null
+    private var mEmptyTrashMenuItem: MenuItem? = null
+    private var mInvalidateOptionsMenuHandler: Handler? = Handler(Looper.getMainLooper())
+    private val mInvalidateOptionsMenuRunnable = Runnable { invalidateOptionsMenu() }
 
     // Menu drawer
-    private static final int GROUP_PRIMARY = 100;
-    private static final int GROUP_SECONDARY = 101;
-    private static final int GROUP_TERTIARY = 102;
-    private DrawerLayout mDrawerLayout;
-    private Menu mNavigationMenu;
-    private ActionBarDrawerToggle mDrawerToggle;
-    private TagsAdapter mTagsAdapter;
-    private TagsAdapter.TagMenuItem mSelectedTag;
-    @Inject GetTagsUseCase getTagsUseCase;
-    @Inject NotesRepository notesRepository;
-    private NavigationTagsStream mNavigationTagsStream;
-    private NotesActivityStreams mNotesActivityStreams;
+    private var mDrawerLayout: DrawerLayout? = null
+    private var mNavigationMenu: Menu? = null
+    private var mDrawerToggle: ActionBarDrawerToggle? = null
+    private var mTagsAdapter: TagsAdapter? = null
+    private var mSelectedTag: TagsAdapter.TagMenuItem? = null
 
-    private final ActivityResultLauncher<Intent> mPreferencesLauncher =
-        registerForActivityResult(new StartActivityForResult(), result -> onPreferencesResult());
-    private final ActivityResultLauncher<Intent> mEditNoteLauncher =
-        registerForActivityResult(new StartActivityForResult(), this::onEditNoteResult);
-    private final ActivityResultLauncher<Intent> mLoginLauncher =
-        registerForActivityResult(new StartActivityForResult(), this::onLoginResult);
+    @Inject
+    lateinit var getTagsUseCase: GetTagsUseCase
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    @Inject
+    lateinit var notesRepository: NotesRepository
+    private var mNavigationTagsStream: NavigationTagsStream? = null
+    private var mNotesActivityStreams: NotesActivityStreams? = null
 
-        AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(NotesActivity.this));
-        AppLog.add(Type.SCREEN, "Created (NotesActivity)");
-        setContentView(R.layout.activity_notes);
+    private val mPreferencesLauncher: ActivityResultLauncher<Intent> =
+        registerForActivityResult(StartActivityForResult()) { onPreferencesResult() }
+    private val mEditNoteLauncher: ActivityResultLauncher<Intent> =
+        registerForActivityResult(StartActivityForResult()) { result -> onEditNoteResult(result) }
+    private val mLoginLauncher: ActivityResultLauncher<Intent> =
+        registerForActivityResult(StartActivityForResult()) { result -> onLoginResult(result) }
 
-        mFragmentsContainer = findViewById(R.id.note_fragment_container);
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
 
-        mNotesActivityStreams = new NotesActivityStreams(notesRepository, LifecycleOwnerKt.getLifecycleScope(this));
-        mNotesActivityStreams.start(getLifecycle(), this);
+        AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NotesActivity))
+        AppLog.add(Type.SCREEN, "Created (NotesActivity)")
+        setContentView(R.layout.activity_notes)
 
-        Toolbar toolbar = findViewById(R.id.toolbar);
-        setSupportActionBar(toolbar);
-        configureNavigationDrawer(toolbar);
-        mNavigationTagsStream = new NavigationTagsStream(
+        mFragmentsContainer = findViewById(R.id.note_fragment_container)
+
+        mNotesActivityStreams = NotesActivityStreams(notesRepository, lifecycleScope)
+        mNotesActivityStreams!!.start(lifecycle, this)
+
+        val toolbar = findViewById<Toolbar>(R.id.toolbar)
+        setSupportActionBar(toolbar)
+        configureNavigationDrawer(toolbar)
+        mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
-            LifecycleOwnerKt.getLifecycleScope(this)
-        );
-        mNavigationTagsStream.start(
-            getLifecycle(),
-            () -> PrefUtils.getBoolPref(this, PrefUtils.PREF_SORT_TAGS_ALPHA),
+            lifecycleScope
+        )
+        mNavigationTagsStream!!.start(
+            lifecycle,
+            { PrefUtils.getBoolPref(this, PrefUtils.PREF_SORT_TAGS_ALPHA) },
             this
-        );
+        )
 
         if (savedInstanceState == null) {
-            mNoteListFragment = new NoteListFragment();
-            FragmentTransaction fragmentTransaction = getSupportFragmentManager().beginTransaction();
-            fragmentTransaction.add(R.id.note_fragment_container, mNoteListFragment, TAG_NOTE_LIST);
-            fragmentTransaction.commit();
+            mNoteListFragment = NoteListFragment()
+            val fragmentTransaction = supportFragmentManager.beginTransaction()
+            fragmentTransaction.add(R.id.note_fragment_container, mNoteListFragment!!, TAG_NOTE_LIST)
+            fragmentTransaction.commit()
         } else {
-            mHasTappedNoteListWidgetButton = savedInstanceState.getBoolean(STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED);
-            mNoteListFragment = (NoteListFragment) getSupportFragmentManager().findFragmentByTag(TAG_NOTE_LIST);
+            mHasTappedNoteListWidgetButton = savedInstanceState.getBoolean(STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED)
+            mNoteListFragment = supportFragmentManager.findFragmentByTag(TAG_NOTE_LIST) as NoteListFragment?
         }
 
-        mIsTabletFullscreen = mNoteListFragment.isHidden();
+        mIsTabletFullscreen = mNoteListFragment!!.isHidden
 
         if (DisplayUtils.isLargeScreen(this)) {
-            if (getSupportFragmentManager().findFragmentByTag(TAG_NOTE_EDITOR) != null) {
-                mNoteEditorFragment = (NoteEditorFragment) getSupportFragmentManager().findFragmentByTag(TAG_NOTE_EDITOR);
+            if (supportFragmentManager.findFragmentByTag(TAG_NOTE_EDITOR) != null) {
+                mNoteEditorFragment =
+                    supportFragmentManager.findFragmentByTag(TAG_NOTE_EDITOR) as NoteEditorFragment?
             } else if (DisplayUtils.isLandscape(this)) {
-                addEditorFragment();
+                addEditorFragment()
             }
         }
 
         // enable ActionBar app icon to behave as action to toggle nav drawer
-        ActionBar actionBar = getSupportActionBar();
+        val actionBar = supportActionBar
         if (actionBar != null) {
-            actionBar.setDisplayHomeAsUpEnabled(true);
-            actionBar.setHomeButtonEnabled(true);
+            actionBar.setDisplayHomeAsUpEnabled(true)
+            actionBar.setHomeButtonEnabled(true)
 
             // Add loading indicator to show when indexing
-            ProgressBar progressBar = (ProgressBar) getLayoutInflater()
-                    .inflate(R.layout.progressbar_toolbar, toolbar, false);
-            actionBar.setDisplayShowCustomEnabled(true);
-            actionBar.setCustomView(progressBar);
-            setToolbarProgressVisibility(false);
+            val progressBar = layoutInflater
+                .inflate(R.layout.progressbar_toolbar, toolbar, false) as ProgressBar
+            actionBar.setDisplayShowCustomEnabled(true)
+            actionBar.setCustomView(progressBar)
+            setToolbarProgressVisibility(false)
         }
 
-        mUndoBarController = new UndoBarController(this);
+        mUndoBarController = UndoBarController(this)
 
         // Creates 'Welcome' note
-        checkForFirstLaunch();
+        checkForFirstLaunch()
 
         if (savedInstanceState == null) {
-            checkForSharedContent(getIntent());
+            checkForSharedContent(intent)
         }
 
-        mSimperium.setOnUserCreatedListener(this);
-        mSimperium.setUserStatusChangeListener(this);
+        mSimperium.setOnUserCreatedListener(this)
+        mSimperium.setUserStatusChangeListener(this)
     }
 
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        checkForSharedContent(intent);
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        checkForSharedContent(intent)
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        Intent intent = getIntent();
+    override fun onResume() {
+        super.onResume()
+        val intent = this.intent
 
         // Ensure user has valid authorization
         if (userAuthenticationIsInvalid()) {
-            startLoginActivity();
+            startLoginActivity()
 
-            if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.getExtras() != null &&
-                BundleCompat.getSerializable(intent.getExtras(), KEY_WIDGET_CLICK, Stat.class)
-                        == NOTE_WIDGET_SIGN_IN_TAPPED) {
+            if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.extras != null &&
+                BundleCompat.getSerializable(intent.extras!!, KEY_WIDGET_CLICK, Stat::class.java)
+                == NOTE_WIDGET_SIGN_IN_TAPPED
+            ) {
                 AnalyticsTracker.track(
                     NOTE_WIDGET_SIGN_IN_TAPPED,
                     CATEGORY_WIDGET,
                     "note_widget_sign_in_tapped"
-                );
+                )
             }
 
-            if (intent.hasExtra(KEY_LIST_WIDGET_CLICK) && intent.getExtras() != null &&
-                BundleCompat.getSerializable(intent.getExtras(), KEY_LIST_WIDGET_CLICK, Stat.class)
-                        == NOTE_LIST_WIDGET_SIGN_IN_TAPPED) {
+            if (intent.hasExtra(KEY_LIST_WIDGET_CLICK) && intent.extras != null &&
+                BundleCompat.getSerializable(intent.extras!!, KEY_LIST_WIDGET_CLICK, Stat::class.java)
+                == NOTE_LIST_WIDGET_SIGN_IN_TAPPED
+            ) {
                 AnalyticsTracker.track(
                     NOTE_LIST_WIDGET_SIGN_IN_TAPPED,
                     CATEGORY_WIDGET,
                     "note_list_widget_sign_in_tapped"
-                );
+                )
             }
         }
 
         if (intent.getBooleanExtra(KEY_ALREADY_LOGGED_IN, false)) {
-            intent.removeExtra(KEY_ALREADY_LOGGED_IN);
-            showAlreadyLoggedInDialog();
+            intent.removeExtra(KEY_ALREADY_LOGGED_IN)
+            showAlreadyLoggedInDialog()
         }
 
-        if (intent.hasExtra(KEY_LIST_WIDGET_CLICK) && intent.getExtras() != null) {
-            if (BundleCompat.getSerializable(intent.getExtras(), KEY_LIST_WIDGET_CLICK, Stat.class)
-                    == NOTE_LIST_WIDGET_TAPPED) {
+        if (intent.hasExtra(KEY_LIST_WIDGET_CLICK) && intent.extras != null) {
+            if (BundleCompat.getSerializable(intent.extras!!, KEY_LIST_WIDGET_CLICK, Stat::class.java)
+                == NOTE_LIST_WIDGET_TAPPED
+            ) {
                 AnalyticsTracker.track(
                     NOTE_LIST_WIDGET_TAPPED,
                     CATEGORY_WIDGET,
                     "note_list_widget_tapped"
-                );
-            } else if (BundleCompat.getSerializable(intent.getExtras(), KEY_LIST_WIDGET_CLICK, Stat.class)
-                    == NOTE_LIST_WIDGET_BUTTON_TAPPED && !mHasTappedNoteListWidgetButton) {
-                mHasTappedNoteListWidgetButton = true;
+                )
+            } else if (BundleCompat.getSerializable(intent.extras!!, KEY_LIST_WIDGET_CLICK, Stat::class.java)
+                == NOTE_LIST_WIDGET_BUTTON_TAPPED && !mHasTappedNoteListWidgetButton
+            ) {
+                mHasTappedNoteListWidgetButton = true
                 AnalyticsTracker.track(
                     NOTE_LIST_WIDGET_BUTTON_TAPPED,
                     CATEGORY_WIDGET,
                     "note_list_widget_button_tapped"
-                );
+                )
                 AnalyticsTracker.track(
                     LIST_NOTE_CREATED,
                     CATEGORY_NOTE,
                     "note_list_widget"
-                );
-                intent.removeExtra(KEY_LIST_WIDGET_CLICK);
-                getNoteListFragment().addNote("");
+                )
+                intent.removeExtra(KEY_LIST_WIDGET_CLICK)
+                getNoteListFragment().addNote("")
             }
         }
 
-        disableScreenshotsIfLocked(this);
+        disableScreenshotsIfLocked(this)
 
         // The legacy path re-added the note bucket listeners here; the change stream keeps
         // collecting, so lifting the addNote mute at the same point reproduces both the
         // suppression window and its in-resume expiry.
-        mNotesActivityStreams.unmute();
+        mNotesActivityStreams!!.unmute()
 
-        selectNewNoteIfNeeded();
+        selectNewNoteIfNeeded()
 
-        FragmentTransaction ft = getSupportFragmentManager().beginTransaction();
+        val ft = supportFragmentManager.beginTransaction()
         if (DisplayUtils.isLargeScreenLandscape(this)) {
             if (mIsTabletFullscreen) {
-                ft.hide(mNoteListFragment);
+                ft.hide(mNoteListFragment!!)
             } else {
-                ft.show(mNoteListFragment);
+                ft.show(mNoteListFragment!!)
             }
         } else {
-            ft.show(mNoteListFragment);
+            ft.show(mNoteListFragment!!)
         }
-        ft.commitNow();
+        ft.commitNow()
     }
 
-    private void showAlreadyLoggedInDialog() {
-        String email = mSimperium.getUser().getEmail();
-        Spanned alreadyLoggedInText = HtmlCompat.fromHtml(getString(
-            R.string.dialog_already_logged_in_message,
-            "<b>" + email + "</b>"
-        ));
-        new MaterialAlertDialogBuilder(this)
+    private fun showAlreadyLoggedInDialog() {
+        val email = mSimperium.user.email
+        val alreadyLoggedInText = HtmlCompat.fromHtml(
+            getString(
+                R.string.dialog_already_logged_in_message,
+                "<b>$email</b>"
+            )
+        )
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_already_logged_in_title)
             .setMessage(alreadyLoggedInText)
-            .setPositiveButton(R.string.log_out, new DialogInterface.OnClickListener() {
-                @Override
-                public void onClick(DialogInterface dialog, int which) {
-                    AuthUtils.logOut(NotesActivity.this);
-                    finish();
-                }
-            })
-            .setNegativeButton(R.string.cancel, null)
-            .show();
-    }
-
-    @Override
-    protected void onPause() {
-        super.onPause();  // Always call the superclass method first
-        AppLog.add(Type.SCREEN, "Paused (NotesActivity)");
-    }
-
-    @Override
-    protected void onSaveInstanceState(@NonNull Bundle outState) {
-        outState.putBoolean(STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED, mHasTappedNoteListWidgetButton);
-        super.onSaveInstanceState(outState);
-    }
-
-    @Override
-    public void setTitle(CharSequence title) {
-        if (getSupportActionBar() != null) {
-            getSupportActionBar().setTitle(title);
-        }
-    }
-
-    private final OnBackPressedCallback mCloseDrawerOnBack = new OnBackPressedCallback(false) {
-        @Override
-        public void handleOnBackPressed() {
-            mDrawerLayout.closeDrawer(GravityCompat.START);
-        }
-    };
-
-    @Override
-    public void onActionModeCreated() {
-        mDrawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
-    }
-
-    @Override
-    public void onActionModeDestroyed() {
-        if (mSearchMenuItem != null && !mSearchMenuItem.isActionViewExpanded()) {
-            mDrawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
-        }
-    }
-
-    private ColorStateList getIconSelector() {
-        int[][] states = new int[][] {
-            new int[] {android.R.attr.state_checked}, // checked
-            new int[] {-android.R.attr.state_checked}  // unchecked
-        };
-
-        int[] colors = new int[] {
-            ThemeUtils.getColorFromAttribute(NotesActivity.this, R.attr.colorAccent),
-            ThemeUtils.getColorFromAttribute(NotesActivity.this, R.attr.toolbarIconColor)
-        };
-
-        return new ColorStateList(states, colors);
-    }
-
-    private ColorStateList getTextSelector() {
-        int[][] states = new int[][] {
-            new int[] {-android.R.attr.state_enabled}, // disabled
-            new int[] {android.R.attr.state_checked}, // checked
-            new int[] {-android.R.attr.state_checked}  // unchecked
-        };
-
-        int[] colors = new int[] {
-            getResources().getColor(R.color.text_title_disabled, getTheme()),
-            ThemeUtils.getColorFromAttribute(NotesActivity.this, R.attr.colorAccent),
-            ThemeUtils.getColorFromAttribute(NotesActivity.this, R.attr.colorOnSurface)
-        };
-
-        return new ColorStateList(states, colors);
-    }
-
-    private void configureNavigationDrawer(Toolbar toolbar) {
-        ColorStateList iconSelector = getIconSelector();
-        ColorStateList textSelector = getTextSelector();
-        mDrawerLayout = findViewById(R.id.drawer_layout);
-        NavigationView navigationView = findViewById(R.id.navigation_view);
-        navigationView.getLayoutParams().width = ThemeUtils.getOptimalDrawerWidth(this);
-        navigationView.setItemIconTintList(iconSelector);
-        navigationView.setItemTextColor(textSelector);
-        navigationView.setNavigationItemSelectedListener(
-            new NavigationView.OnNavigationItemSelectedListener() {
-                @Override
-                public boolean onNavigationItemSelected(@NonNull MenuItem item) {
-                    mDrawerLayout.closeDrawer(GravityCompat.START);
-
-                    if (item.getItemId() == SETTINGS_ID) {
-                        AnalyticsTracker.track(
-                            LIST_TAG_VIEWED,
-                            CATEGORY_TAG,
-                            "selected_tag_in_navigation_drawer",
-                            new HashMap<String, String>(1) {{
-                                put("tag", "settings");
-                            }}
-                        );
-                        mIsSettingsClicked = true;
-                        return false;
-                    } else {
-                        mSelectedTag = mTagsAdapter.getTagFromItem(item);
-                        filterListBySelectedTag();
-                        return true;
-                    }
-                }
+            .setPositiveButton(R.string.log_out) { _, _ ->
+                AuthUtils.logOut(this@NotesActivity)
+                finish()
             }
-        );
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
 
-        mNavigationMenu = navigationView.getMenu();
-        mNavigationMenu.add(GROUP_PRIMARY, ALL_NOTES_ID, Menu.NONE, getString(R.string.all_notes)).setIcon(R.drawable.ic_notes_24dp).setCheckable(true);
-        mNavigationMenu.add(GROUP_PRIMARY, TRASH_ID, Menu.NONE, getString(R.string.trash)).setIcon(R.drawable.ic_trash_24dp).setCheckable(true);
-        mNavigationMenu.add(GROUP_PRIMARY, SETTINGS_ID, Menu.NONE, getString(R.string.settings)).setIcon(R.drawable.ic_settings_24dp).setCheckable(false);
-        mTagsAdapter = new TagsAdapter(this);
+    override fun onPause() {
+        super.onPause() // Always call the superclass method first
+        AppLog.add(Type.SCREEN, "Paused (NotesActivity)")
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED, mHasTappedNoteListWidgetButton)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun setTitle(title: CharSequence?) {
+        if (supportActionBar != null) {
+            supportActionBar!!.setTitle(title)
+        }
+    }
+
+    private val mCloseDrawerOnBack: OnBackPressedCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            mDrawerLayout!!.closeDrawer(GravityCompat.START)
+        }
+    }
+
+    override fun onActionModeCreated() {
+        mDrawerLayout!!.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
+    }
+
+    override fun onActionModeDestroyed() {
+        if (mSearchMenuItem != null && !mSearchMenuItem!!.isActionViewExpanded) {
+            mDrawerLayout!!.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED)
+        }
+    }
+
+    private fun getIconSelector(): ColorStateList {
+        val states = arrayOf(
+            intArrayOf(android.R.attr.state_checked), // checked
+            intArrayOf(-android.R.attr.state_checked) // unchecked
+        )
+
+        val colors = intArrayOf(
+            ThemeUtils.getColorFromAttribute(this@NotesActivity, R.attr.colorAccent),
+            ThemeUtils.getColorFromAttribute(this@NotesActivity, R.attr.toolbarIconColor)
+        )
+
+        return ColorStateList(states, colors)
+    }
+
+    private fun getTextSelector(): ColorStateList {
+        val states = arrayOf(
+            intArrayOf(-android.R.attr.state_enabled), // disabled
+            intArrayOf(android.R.attr.state_checked), // checked
+            intArrayOf(-android.R.attr.state_checked) // unchecked
+        )
+
+        val colors = intArrayOf(
+            resources.getColor(R.color.text_title_disabled, theme),
+            ThemeUtils.getColorFromAttribute(this@NotesActivity, R.attr.colorAccent),
+            ThemeUtils.getColorFromAttribute(this@NotesActivity, R.attr.colorOnSurface)
+        )
+
+        return ColorStateList(states, colors)
+    }
+
+    private fun configureNavigationDrawer(toolbar: Toolbar) {
+        val iconSelector = getIconSelector()
+        val textSelector = getTextSelector()
+        mDrawerLayout = findViewById(R.id.drawer_layout)
+        val navigationView = findViewById<NavigationView>(R.id.navigation_view)
+        navigationView.layoutParams.width = ThemeUtils.getOptimalDrawerWidth(this)
+        navigationView.setItemIconTintList(iconSelector)
+        navigationView.setItemTextColor(textSelector)
+        navigationView.setNavigationItemSelectedListener { item ->
+            mDrawerLayout!!.closeDrawer(GravityCompat.START)
+
+            if (item.itemId == SETTINGS_ID) {
+                AnalyticsTracker.track(
+                    LIST_TAG_VIEWED,
+                    CATEGORY_TAG,
+                    "selected_tag_in_navigation_drawer",
+                    HashMap<String, String>(1).apply {
+                        put("tag", "settings")
+                    }
+                )
+                mIsSettingsClicked = true
+                false
+            } else {
+                mSelectedTag = mTagsAdapter!!.getTagFromItem(item)
+                filterListBySelectedTag()
+                true
+            }
+        }
+
+        mNavigationMenu = navigationView.menu
+        mNavigationMenu!!.add(GROUP_PRIMARY, ALL_NOTES_ID, Menu.NONE, getString(R.string.all_notes))
+            .setIcon(R.drawable.ic_notes_24dp).setCheckable(true)
+        mNavigationMenu!!.add(GROUP_PRIMARY, TRASH_ID, Menu.NONE, getString(R.string.trash))
+            .setIcon(R.drawable.ic_trash_24dp).setCheckable(true)
+        mNavigationMenu!!.add(GROUP_PRIMARY, SETTINGS_ID, Menu.NONE, getString(R.string.settings))
+            .setIcon(R.drawable.ic_settings_24dp).setCheckable(false)
+        mTagsAdapter = TagsAdapter(this)
 
         if (mSelectedTag == null) {
-            mSelectedTag = mTagsAdapter.getDefaultItem();
+            mSelectedTag = mTagsAdapter!!.getDefaultItem()
         }
 
-        mDrawerToggle = new ActionBarDrawerToggle(this, mDrawerLayout, toolbar, R.string.open_drawer,
-            R.string.menu_close_drawer) {
-            public void onDrawerClosed(View view) {
-                mCloseDrawerOnBack.setEnabled(false);
-                supportInvalidateOptionsMenu();
+        mDrawerToggle = object : ActionBarDrawerToggle(
+            this,
+            mDrawerLayout!!,
+            toolbar,
+            R.string.open_drawer,
+            R.string.menu_close_drawer
+        ) {
+            @Suppress("DEPRECATION")
+            override fun onDrawerClosed(view: View) {
+                mCloseDrawerOnBack.isEnabled = false
+                supportInvalidateOptionsMenu()
 
                 if (mIsSettingsClicked) {
-                    Intent intent = new Intent(NotesActivity.this, PreferencesActivity.class);
-                    mPreferencesLauncher.launch(intent);
-                    mIsSettingsClicked = false;
+                    val intent = Intent(this@NotesActivity, PreferencesActivity::class.java)
+                    mPreferencesLauncher.launch(intent)
+                    mIsSettingsClicked = false
                 }
             }
 
-            public void onDrawerOpened(View drawerView) {
-                mCloseDrawerOnBack.setEnabled(true);
+            override fun onDrawerOpened(drawerView: View) {
+                mCloseDrawerOnBack.isEnabled = true
             }
 
-            @Override
-            public void onDrawerSlide(View drawerView, float slideOffset) {
-                super.onDrawerSlide(drawerView, 0f);
+            override fun onDrawerSlide(drawerView: View, slideOffset: Float) {
+                super.onDrawerSlide(drawerView, 0f)
             }
-        };
-
-        mDrawerLayout.addDrawerListener(mDrawerToggle);
-    }
-
-    private void filterListBySelectedTag() {
-        applySelectedTagFilter(true, true, true);
-    }
-
-    private void reconcileSelectedTagAfterResume() {
-        applySelectedTagFilter(true, false, true);
-    }
-
-    private void refreshSelectedTagAfterChange() {
-        applySelectedTagFilter(false, false, false);
-    }
-
-    private void applySelectedTagFilter(boolean trackSelection, boolean revealList, boolean fromNavSelect) {
-        mSelectedTag = mTagsAdapter.rebindSelection(mSelectedTag).item;
-        MenuItem selectedMenuItem = mNavigationMenu.findItem((int) mSelectedTag.id);
-
-        if (selectedMenuItem != null) {
-            mSelectedTag = mTagsAdapter.getTagFromItem(selectedMenuItem);
-        } else {
-            mSelectedTag = mTagsAdapter.getDefaultItem();
         }
 
-        checkEmptyListText(mSearchMenuItem != null && mSearchMenuItem.isActionViewExpanded());
+        mDrawerLayout!!.addDrawerListener(mDrawerToggle!!)
+    }
 
-        if (revealList && mNoteListFragment.isHidden()) {
-            FragmentTransaction fragmentTransaction = getSupportFragmentManager().beginTransaction();
-            fragmentTransaction.show(mNoteListFragment);
-            fragmentTransaction.commitNowAllowingStateLoss();
+    private fun filterListBySelectedTag() {
+        applySelectedTagFilter(trackSelection = true, revealList = true, fromNavSelect = true)
+    }
+
+    private fun reconcileSelectedTagAfterResume() {
+        applySelectedTagFilter(trackSelection = true, revealList = false, fromNavSelect = true)
+    }
+
+    private fun refreshSelectedTagAfterChange() {
+        applySelectedTagFilter(trackSelection = false, revealList = false, fromNavSelect = false)
+    }
+
+    private fun applySelectedTagFilter(trackSelection: Boolean, revealList: Boolean, fromNavSelect: Boolean) {
+        mSelectedTag = mTagsAdapter!!.rebindSelection(mSelectedTag).item
+        val selectedMenuItem = mNavigationMenu!!.findItem(mSelectedTag!!.id.toInt())
+
+        if (selectedMenuItem != null) {
+            mSelectedTag = mTagsAdapter!!.getTagFromItem(selectedMenuItem)
+        } else {
+            mSelectedTag = mTagsAdapter!!.getDefaultItem()
+        }
+
+        checkEmptyListText(mSearchMenuItem != null && mSearchMenuItem!!.isActionViewExpanded)
+
+        if (revealList && mNoteListFragment!!.isHidden) {
+            val fragmentTransaction = supportFragmentManager.beginTransaction()
+            fragmentTransaction.show(mNoteListFragment!!)
+            fragmentTransaction.commitNowAllowingStateLoss()
         }
 
         // Disable long press on notes when viewing Trash.
-        getNoteListFragment().setLongClickable(mSelectedTag.id != TRASH_ID);
+        getNoteListFragment().setLongClickable(mSelectedTag!!.id != TRASH_ID.toLong())
 
         if (fromNavSelect) {
-            getNoteListFragment().refreshListFromNavSelect();
+            getNoteListFragment().refreshListFromNavSelect()
         } else {
-            getNoteListFragment().refreshList();
+            getNoteListFragment().refreshList()
         }
 
-        Map<String, String> properties = new HashMap<>(1);
-
-        switch ((int) mSelectedTag.id) {
-            case ALL_NOTES_ID:
-                properties.put("tag", "all_notes");
-                break;
-            case TRASH_ID:
-                properties.put("tag", "trash");
-                break;
-            case UNTAGGED_NOTES_ID:
-                properties.put("tag", "untagged_notes");
-                break;
-            default:
-                properties = null;
-                break;
+        val properties: Map<String, String>? = when (mSelectedTag!!.id.toInt()) {
+            ALL_NOTES_ID -> hashMapOf("tag" to "all_notes")
+            TRASH_ID -> hashMapOf("tag" to "trash")
+            UNTAGGED_NOTES_ID -> hashMapOf("tag" to "untagged_notes")
+            else -> null
         }
 
         if (trackSelection) {
@@ -553,39 +518,39 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
                 CATEGORY_TAG,
                 "selected_tag_in_navigation_drawer",
                 properties
-            );
+            )
         }
 
-        setSelectedTagActive();
+        setSelectedTagActive()
     }
 
-    private void checkForFirstLaunch() {
+    private fun checkForFirstLaunch() {
         if (PrefUtils.getBoolPref(this, PrefUtils.PREF_FIRST_LAUNCH, true)) {
             // Create the welcome note
-            mNotesActivityStreams.createWelcomeNote(getString(R.string.welcome_note));
+            mNotesActivityStreams!!.createWelcomeNote(getString(R.string.welcome_note))
 
             // The flags are written before the asynchronous save lands so onResume still sees
             // PREF_ACCOUNT_REQUIRED with the timing the legacy synchronous creation guaranteed.
-            SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(this);
-            SharedPreferences.Editor editor = preferences.edit();
-            editor.putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false);
-            editor.putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, true);
-            editor.apply();
+            val preferences = PreferenceManager.getDefaultSharedPreferences(this)
+            val editor = preferences.edit()
+            editor.putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
+            editor.putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, true)
+            editor.apply()
         }
     }
 
-    private void checkForSharedContent(Intent intent) {
+    private fun checkForSharedContent(intent: Intent) {
         if (intent.hasExtra(Intent.EXTRA_TEXT)) {
             // Check share action
-            String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
-            String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+            var text = intent.getStringExtra(Intent.EXTRA_TEXT)
 
             // Don't add the 'Note to self' subject or open the note if this was shared from a voice search
-            String intentAction = StrUtils.notNullStr(intent.getAction());
-            boolean isVoiceShare = intentAction.equals("com.google.android.gm.action.AUTO_SEND");
+            val intentAction = StrUtils.notNullStr(intent.action)
+            val isVoiceShare = intentAction == "com.google.android.gm.action.AUTO_SEND"
             if (!TextUtils.isEmpty(text)) {
                 if (!TextUtils.isEmpty(subject) && !isVoiceShare) {
-                    text = subject + "\n\n" + text;
+                    text = "$subject\n\n$text"
                 }
 
                 // The exemption depends only on the intent, and the lock check runs at the
@@ -594,193 +559,185 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
                     // Disable the lock screen when sharing content and opening NoteEditorActivity
                     // Lock screen activities are enabled again in NoteEditorActivity.onPause()
                     if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
-                        AppLockManager.getInstance().getAppLock().setExemptActivities(
-                            new String[] {"com.automattic.simplenote.NotesActivity",
-                                "com.automattic.simplenote.NoteEditorActivity"});
-                        AppLockManager.getInstance().getAppLock().setOneTimeTimeout(0);
+                        AppLockManager.getInstance().getAppLock()!!.setExemptActivities(
+                            arrayOf(
+                                "com.automattic.simplenote.NotesActivity",
+                                "com.automattic.simplenote.NoteEditorActivity"
+                            )
+                        )
+                        AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
                     }
                 }
 
-                mNotesActivityStreams.createNoteFromShare(text, this::onSharedNoteCreated);
+                mNotesActivityStreams!!.createNoteFromShare(text!!) { note -> onSharedNoteCreated(note) }
             }
         }
     }
 
-    private void onSharedNoteCreated(Note note) {
-        setCurrentNote(note);
-        mShouldSelectNewNote = true;
+    private fun onSharedNoteCreated(note: Note) {
+        setCurrentNote(note)
+        mShouldSelectNewNote = true
 
         AnalyticsTracker.track(
             LIST_NOTE_CREATED,
             CATEGORY_NOTE,
             "external_share"
-        );
+        )
 
         // The legacy creation finished before onResume picked the selection flag up; when the
         // asynchronous save lands after onResume has already run, the selection happens here.
-        if (getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) {
-            selectNewNoteIfNeeded();
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            selectNewNoteIfNeeded()
         }
     }
 
-    private void selectNewNoteIfNeeded() {
-        if (mCurrentNote != null && mShouldSelectNewNote) {
-            onNoteSelected(mCurrentNote.getSimperiumKey(), null, mCurrentNote.isMarkdownEnabled(), mCurrentNote.isPreviewEnabled());
-            mShouldSelectNewNote = false;
+    private fun selectNewNoteIfNeeded() {
+        val currentNote = mCurrentNote
+        if (currentNote != null && mShouldSelectNewNote) {
+            onNoteSelected(
+                currentNote.simperiumKey,
+                null,
+                currentNote.isMarkdownEnabled,
+                currentNote.isPreviewEnabled
+            )
+            mShouldSelectNewNote = false
         }
     }
 
-    private TagsAdapter.SelectionUpdate updateNavigationDrawerItems(List<Tag> tags) {
-        mTagsAdapter.submitList(tags);
-        TagsAdapter.SelectionUpdate selectionUpdate = mTagsAdapter.rebindSelection(mSelectedTag);
-        mSelectedTag = selectionUpdate.item;
-        mNavigationMenu.removeGroup(GROUP_SECONDARY);
-        mNavigationMenu.removeGroup(GROUP_TERTIARY);
+    private fun updateNavigationDrawerItems(tags: List<Tag>): TagsAdapter.SelectionUpdate {
+        mTagsAdapter!!.submitList(tags)
+        val selectionUpdate = mTagsAdapter!!.rebindSelection(mSelectedTag)
+        mSelectedTag = selectionUpdate.item
+        mNavigationMenu!!.removeGroup(GROUP_SECONDARY)
+        mNavigationMenu!!.removeGroup(GROUP_TERTIARY)
 
-        View emptyTagsDivider = findViewById(R.id.empty_tags_hint_divider);
-        View emptyTagsHint = findViewById(R.id.empty_tags_hint_text);
+        val emptyTagsDivider = findViewById<View>(R.id.empty_tags_hint_divider)
+        val emptyTagsHint = findViewById<View>(R.id.empty_tags_hint_text)
 
-        if (mTagsAdapter.getCountCustom() > 0) {
-            MenuItem tagsHeader = mNavigationMenu.add(GROUP_SECONDARY, TAGS_ID, Menu.NONE, getString(R.string.tags)).setActionView(R.layout.drawer_action_edit).setEnabled(false);
-            tagsHeader.getActionView().findViewById(R.id.edit).setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        startActivity(new Intent(NotesActivity.this, TagsActivity.class));
-                    }
-                }
-            );
+        if (mTagsAdapter!!.getCountCustom() > 0) {
+            val tagsHeader = mNavigationMenu!!.add(GROUP_SECONDARY, TAGS_ID, Menu.NONE, getString(R.string.tags))
+                .setActionView(R.layout.drawer_action_edit).setEnabled(false)
+            tagsHeader.actionView!!.findViewById<View>(R.id.edit).setOnClickListener {
+                startActivity(Intent(this@NotesActivity, TagsActivity::class.java))
+            }
 
-            for (int i = 0; i < mTagsAdapter.getCount(); i++) {
-                String name = mTagsAdapter.getItem(i).name;
-                int id = (int) mTagsAdapter.getItem(i).id;
+            for (i in 0 until mTagsAdapter!!.getCount()) {
+                val name = mTagsAdapter!!.getItem(i).name
+                val id = mTagsAdapter!!.getItem(i).id.toInt()
 
                 if (id >= 0) { // Custom tags have a positive ID.
-                    mNavigationMenu.add(GROUP_SECONDARY, id, Menu.NONE, name).setCheckable(true);
+                    mNavigationMenu!!.add(GROUP_SECONDARY, id, Menu.NONE, name).setCheckable(true)
                 }
             }
 
-            mNavigationMenu.add(GROUP_TERTIARY, UNTAGGED_NOTES_ID, Menu.NONE, getString(R.string.untagged_notes)).setIcon(R.drawable.ic_untagged_24dp).setCheckable(true);
-            emptyTagsDivider.setVisibility(View.GONE);
-            emptyTagsHint.setVisibility(View.GONE);
+            mNavigationMenu!!.add(GROUP_TERTIARY, UNTAGGED_NOTES_ID, Menu.NONE, getString(R.string.untagged_notes))
+                .setIcon(R.drawable.ic_untagged_24dp).setCheckable(true)
+            emptyTagsDivider.visibility = View.GONE
+            emptyTagsHint.visibility = View.GONE
         } else {
-            emptyTagsDivider.setVisibility(View.VISIBLE);
-            emptyTagsHint.setVisibility(View.VISIBLE);
+            emptyTagsDivider.visibility = View.VISIBLE
+            emptyTagsHint.visibility = View.VISIBLE
         }
-        setSelectedTagActive();
-        return selectionUpdate;
+        setSelectedTagActive()
+        return selectionUpdate
     }
 
-    public void createNewNote(View view) {
+    @Suppress("UNUSED_PARAMETER")
+    fun createNewNote(view: View?) {
         AnalyticsTracker.track(
-            AnalyticsTracker.Stat.SEARCH_EMPTY_TAPPED,
+            Stat.SEARCH_EMPTY_TAPPED,
             AnalyticsTracker.CATEGORY_SEARCH,
             "search_empty_tapped_new_note"
-        );
+        )
         getNoteListFragment().createNewNote(
-            isSearchQueryNotNull() ? mSearchView.getQuery().toString() : "", "new_note_search"
-        );
+            if (isSearchQueryNotNull()) mSearchView!!.query.toString() else "",
+            "new_note_search"
+        )
     }
 
-    private boolean isSearchQueryNotNull() {
-        return mSearchView != null && mSearchView.getQuery() != null;
-    }
+    private fun isSearchQueryNotNull(): Boolean = mSearchView != null && mSearchView!!.query != null
 
-    private void setSelectedTagActive() {
+    private fun setSelectedTagActive() {
         if (mSelectedTag == null) {
-            mSelectedTag = mTagsAdapter.getDefaultItem();
+            mSelectedTag = mTagsAdapter!!.getDefaultItem()
         }
 
-        mSelectedTag = mTagsAdapter.rebindSelection(mSelectedTag).item;
-        MenuItem selectedMenuItem = mNavigationMenu.findItem((int) mSelectedTag.id);
+        mSelectedTag = mTagsAdapter!!.rebindSelection(mSelectedTag).item
+        val selectedMenuItem = mNavigationMenu!!.findItem(mSelectedTag!!.id.toInt())
 
         if (selectedMenuItem != null) {
-            selectedMenuItem.setChecked(true);
+            selectedMenuItem.setChecked(true)
         } else {
-            mNavigationMenu.findItem(ALL_NOTES_ID).setChecked(true);
+            mNavigationMenu!!.findItem(ALL_NOTES_ID).setChecked(true)
         }
 
-        setTitle(mSelectedTag.name);
+        setTitle(mSelectedTag!!.name)
     }
 
-    @Override
-    public void onNavigationTags(List<Tag> tags, boolean isInitial) {
-        TagsAdapter.SelectionUpdate selectionUpdate = updateNavigationDrawerItems(tags);
+    override fun onNavigationTags(tags: List<Tag>, isInitial: Boolean) {
+        val selectionUpdate = updateNavigationDrawerItems(tags)
 
-        switch (selectionUpdate.getFilterRefresh(isInitial)) {
-            case INITIAL:
-                reconcileSelectedTagAfterResume();
-                break;
-            case AUTOMATIC:
-                refreshSelectedTagAfterChange();
-                break;
-            case NONE:
-                break;
+        when (selectionUpdate.getFilterRefresh(isInitial)) {
+            TagsAdapter.FilterRefresh.INITIAL -> reconcileSelectedTagAfterResume()
+            TagsAdapter.FilterRefresh.AUTOMATIC -> refreshSelectedTagAfterChange()
+            TagsAdapter.FilterRefresh.NONE -> {}
         }
     }
 
-    public TagsAdapter.TagMenuItem getSelectedTag() {
-        if (mSelectedTag == null) {
-            mSelectedTag = mTagsAdapter.getDefaultItem();
-        }
+    val selectedTag: TagsAdapter.TagMenuItem
+        get() {
+            if (mSelectedTag == null) {
+                mSelectedTag = mTagsAdapter!!.getDefaultItem()
+            }
 
-        return mSelectedTag;
-    }
+            return mSelectedTag!!
+        }
 
     // Set trash action bar button enabled/disabled and icon based on deleted notes or not.
-    public void updateTrashMenuItem() {
+    fun updateTrashMenuItem() {
         if (mEmptyTrashMenuItem == null) {
-            return;
+            return
         }
 
         // The legacy count was synchronous; seed the disabled state so the menu never renders
         // an enabled trash action it has not verified.
-        mEmptyTrashMenuItem.setIcon(R.drawable.ic_trash_disabled_24dp);
-        mEmptyTrashMenuItem.setEnabled(false);
+        mEmptyTrashMenuItem!!.setIcon(R.drawable.ic_trash_disabled_24dp)
+        mEmptyTrashMenuItem!!.setEnabled(false)
 
-        mNotesActivityStreams.trashedNoteCount(count -> {
-            if (mEmptyTrashMenuItem == null) {
-                return;
-            }
+        mNotesActivityStreams!!.trashedNoteCount { count ->
+            val emptyTrashMenuItem = mEmptyTrashMenuItem ?: return@trashedNoteCount
 
             if (count == 0) {
-                mEmptyTrashMenuItem.setIcon(R.drawable.ic_trash_disabled_24dp);
-                mEmptyTrashMenuItem.setEnabled(false);
+                emptyTrashMenuItem.setIcon(R.drawable.ic_trash_disabled_24dp)
+                emptyTrashMenuItem.setEnabled(false)
             } else {
-                mEmptyTrashMenuItem.setIcon(R.drawable.av_trash_empty_24dp);
-                mEmptyTrashMenuItem.setEnabled(true);
+                emptyTrashMenuItem.setIcon(R.drawable.av_trash_empty_24dp)
+                emptyTrashMenuItem.setEnabled(true)
             }
-        });
-    }
-
-    public void updateTrashMenuItem(boolean shouldWaitForAnimation) {
-        if (shouldWaitForAnimation) {
-            new Handler(Looper.getMainLooper()).postDelayed(
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        updateTrashMenuItem();
-                    }
-                },
-                getResources().getInteger(R.integer.time_animation)
-            );
-        } else {
-            updateTrashMenuItem();
         }
     }
 
-    private void addEditorFragment() {
-        FragmentManager fm = getSupportFragmentManager();
-        FragmentTransaction ft = fm.beginTransaction();
-        mNoteEditorFragment = new NoteEditorFragment();
-        ft.add(R.id.note_fragment_container, mNoteEditorFragment, TAG_NOTE_EDITOR);
-        ft.commitAllowingStateLoss();
-        fm.executePendingTransactions();
+    fun updateTrashMenuItem(shouldWaitForAnimation: Boolean) {
+        if (shouldWaitForAnimation) {
+            Handler(Looper.getMainLooper()).postDelayed(
+                { updateTrashMenuItem() },
+                resources.getInteger(R.integer.time_animation).toLong()
+            )
+        } else {
+            updateTrashMenuItem()
+        }
     }
 
-    private boolean userAccountRequired() {
-        return PrefUtils.getBoolPref(this, PrefUtils.PREF_ACCOUNT_REQUIRED, false);
+    private fun addEditorFragment() {
+        val fm = supportFragmentManager
+        val ft = fm.beginTransaction()
+        mNoteEditorFragment = NoteEditorFragment()
+        ft.add(R.id.note_fragment_container, mNoteEditorFragment!!, TAG_NOTE_EDITOR)
+        ft.commitAllowingStateLoss()
+        fm.executePendingTransactions()
     }
+
+    private fun userAccountRequired(): Boolean = PrefUtils.getBoolPref(this, PrefUtils.PREF_ACCOUNT_REQUIRED, false)
 
     /**
      * Checks for a previously valid user that is now not authenticated
@@ -788,59 +745,54 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
      *
      * @return true if user has invalid authorization
      */
-    private boolean userAuthenticationIsInvalid() {
-        User user = mSimperium.getUser();
-        boolean isNotAuthorized = user.getStatus().equals(User.Status.NOT_AUTHORIZED);
+    private fun userAuthenticationIsInvalid(): Boolean {
+        val user = mSimperium.user
+        val isNotAuthorized = user.status == User.Status.NOT_AUTHORIZED
         if (user.hasAccessToken() && isNotAuthorized) {
-            AppLog.add(Type.ACCOUNT, "Access token not authorized");
-            return true;
+            AppLog.add(Type.ACCOUNT, "Access token not authorized")
+            return true
         }
         if (userAccountRequired() && isNotAuthorized) {
-            AppLog.add(Type.ACCOUNT, "Access token missing");
-            return true;
+            AppLog.add(Type.ACCOUNT, "Access token missing")
+            return true
         }
-        return false;
+        return false
     }
 
-    public boolean userIsUnauthorized() {
-        return mSimperium.getUser().getStatus() == User.Status.NOT_AUTHORIZED;
+    fun userIsUnauthorized(): Boolean = mSimperium.user.status == User.Status.NOT_AUTHORIZED
+
+    fun setCurrentNote(note: Note?) {
+        mCurrentNote = note
     }
 
-    public void setCurrentNote(Note note) {
-        mCurrentNote = note;
-    }
+    fun getNoteListFragment(): NoteListFragment = mNoteListFragment!!
 
-    public NoteListFragment getNoteListFragment() {
-        return mNoteListFragment;
-    }
-
-    @Override
-    public boolean onCreateOptionsMenu(final Menu menu) {
-        super.onCreateOptionsMenu(menu);
-        MenuInflater inflater = getMenuInflater();
-        inflater.inflate(R.menu.notes_list, menu);
-        MenuCompat.setGroupDividerEnabled(menu, true);
-        mMenu = menu;
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        super.onCreateOptionsMenu(menu)
+        val inflater = menuInflater
+        inflater.inflate(R.menu.notes_list, menu)
+        MenuCompat.setGroupDividerEnabled(menu, true)
+        mMenu = menu
 
         // restore the search query if on a landscape tablet
-        String searchQuery = null;
+        var searchQuery: String? = null
         if (DisplayUtils.isLargeScreenLandscape(this) && mSearchView != null) {
-            searchQuery = mSearchView.getQuery().toString();
+            searchQuery = mSearchView!!.query.toString()
         }
 
-        mSearchMenuItem = menu.findItem(R.id.menu_search);
-        mSearchView = (SearchView) mSearchMenuItem.getActionView();
-        LinearLayout searchEditFrame = mSearchView.findViewById(R.id.search_edit_frame);
-        ((LinearLayout.LayoutParams) searchEditFrame.getLayoutParams()).leftMargin = 0;
+        mSearchMenuItem = menu.findItem(R.id.menu_search)
+        mSearchView = mSearchMenuItem!!.actionView as SearchView?
+        val searchEditFrame = mSearchView!!.findViewById<LinearLayout>(R.id.search_edit_frame)
+        (searchEditFrame.layoutParams as LinearLayout.LayoutParams).leftMargin = 0
 
         if (!TextUtils.isEmpty(searchQuery)) {
-            mSearchView.setQuery(searchQuery, false);
-            mSearchMenuItem.expandActionView();
+            mSearchView!!.setQuery(searchQuery, false)
+            mSearchMenuItem!!.expandActionView()
         } else {
             // Workaround for setting the search placeholder text color
-            @SuppressWarnings("ResourceType")
-            String hintHexColor = getString(R.color.text_title_disabled).replace("ff", "");
-            mSearchView.setQueryHint(
+            @SuppressLint("ResourceType")
+            val hintHexColor = getString(R.color.text_title_disabled).replace("ff", "")
+            mSearchView!!.setQueryHint(
                 HtmlCompat.fromHtml(
                     String.format(
                         "<font color=\"%s\">%s</font>",
@@ -848,873 +800,892 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
                         getString(R.string.search_hint)
                     )
                 )
-            );
+            )
         }
 
-        mSearchView.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
-            @Override
-            public boolean onQueryTextChange(String newText) {
-                if (mSearchMenuItem.isActionViewExpanded()) {
-                    getNoteListFragment().searchNotes(newText, false);
+        mSearchView!!.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
+            override fun onQueryTextChange(newText: String): Boolean {
+                if (mSearchMenuItem!!.isActionViewExpanded) {
+                    getNoteListFragment().searchNotes(newText, false)
                 }
 
-                return true;
+                return true
             }
 
-            @Override
-            public boolean onQueryTextSubmit(String queryText) {
-                getNoteListFragment().searchNotes(queryText, true);
-                getNoteListFragment().addSearchItem(queryText, 0);
-                checkEmptyListText(true);
-                return true;
+            override fun onQueryTextSubmit(queryText: String): Boolean {
+                getNoteListFragment().searchNotes(queryText, true)
+                getNoteListFragment().addSearchItem(queryText, 0)
+                checkEmptyListText(true)
+                return true
             }
-        });
+        })
 
-        mSearchMenuItem.setOnActionExpandListener(new MenuItem.OnActionExpandListener() {
-            @Override
-            public boolean onMenuItemActionExpand(MenuItem menuItem) {
-                mDrawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
-                getNoteListFragment().searchNotes("", false);
+        mSearchMenuItem!!.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
+            override fun onMenuItemActionExpand(menuItem: MenuItem): Boolean {
+                mDrawerLayout!!.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
+                getNoteListFragment().searchNotes("", false)
 
-                if (DisplayUtils.isLargeScreenLandscape(NotesActivity.this)) {
-                    updateActionsForLargeLandscape(menu);
+                if (DisplayUtils.isLargeScreenLandscape(this@NotesActivity)) {
+                    updateActionsForLargeLandscape(menu)
                 }
 
-                checkEmptyListText(true);
+                checkEmptyListText(true)
 
                 // Hide floating action button and list bottom padding.
                 if (mNoteListFragment != null) {
-                    mNoteListFragment.setFloatingActionButtonVisible(false);
-                    mNoteListFragment.showListPadding(false);
+                    mNoteListFragment!!.setFloatingActionButtonVisible(false)
+                    mNoteListFragment!!.showListPadding(false)
                 }
 
                 AnalyticsTracker.track(
                     LIST_NOTES_SEARCHED,
                     CATEGORY_NOTE,
                     "action_bar_search_tap"
-                );
-                return true;
+                )
+                return true
             }
 
-            @Override
-            public boolean onMenuItemActionCollapse(MenuItem menuItem) {
-                mDrawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
+            override fun onMenuItemActionCollapse(menuItem: MenuItem): Boolean {
+                mDrawerLayout!!.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED)
 
-                if (DisplayUtils.isLargeScreenLandscape(NotesActivity.this)) {
-                    updateActionsForLargeLandscape(menu);
+                if (DisplayUtils.isLargeScreenLandscape(this@NotesActivity)) {
+                    updateActionsForLargeLandscape(menu)
                 }
 
                 // Show floating action button and list bottom padding.
                 if (mNoteListFragment != null) {
-                    mNoteListFragment.setFloatingActionButtonVisible(true);
-                    mNoteListFragment.showListPadding(true);
+                    mNoteListFragment!!.setFloatingActionButtonVisible(true)
+                    mNoteListFragment!!.showListPadding(true)
                 }
 
-                mTabletSearchQuery = "";
-                mSearchView.setQuery("", false);
-                checkEmptyListText(false);
-                getNoteListFragment().clearSearch();
-                return true;
+                mTabletSearchQuery = ""
+                mSearchView!!.setQuery("", false)
+                checkEmptyListText(false)
+                getNoteListFragment().clearSearch()
+                return true
             }
-        });
+        })
 
-        mSearchMenuItem.setOnMenuItemClickListener(new MenuItem.OnMenuItemClickListener() {
-            @Override
-            public boolean onMenuItemClick(MenuItem item) {
-                if (!mSearchMenuItem.isActionViewExpanded()) {
-                    showDetailPlaceholder();
-                }
-                return false;
+        mSearchMenuItem!!.setOnMenuItemClickListener {
+            if (!mSearchMenuItem!!.isActionViewExpanded) {
+                showDetailPlaceholder()
             }
-        });
+            false
+        }
 
-        MenuItem deleteItem = menu.findItem(R.id.menu_delete);
-        MenuItem trashItem = menu.findItem(R.id.menu_trash);
+        val deleteItem = menu.findItem(R.id.menu_delete)
+        val trashItem = menu.findItem(R.id.menu_trash)
 
         // Show delete action only when note is in Trash.
         // Change trash action to restore when note is in Trash.
-        if (mCurrentNote != null && mCurrentNote.isDeleted()) {
-            deleteItem.setVisible(true);
-            trashItem.setTitle(R.string.restore);
+        if (mCurrentNote != null && mCurrentNote!!.isDeleted) {
+            deleteItem.setVisible(true)
+            trashItem.setTitle(R.string.restore)
         } else {
-            deleteItem.setVisible(false);
-            trashItem.setTitle(R.string.trash);
+            deleteItem.setVisible(false)
+            trashItem.setTitle(R.string.trash)
         }
 
-        if (DisplayUtils.isLargeScreenLandscape(NotesActivity.this)) {
+        if (DisplayUtils.isLargeScreenLandscape(this@NotesActivity)) {
             // Restore the search query on landscape tablets
             if (!TextUtils.isEmpty(mTabletSearchQuery)) {
-                mSearchMenuItem.expandActionView();
-                mSearchView.setQuery(mTabletSearchQuery, true);
-                mSearchView.clearFocus();
+                mSearchMenuItem!!.expandActionView()
+                mSearchView!!.setQuery(mTabletSearchQuery, true)
+                mSearchView!!.clearFocus()
             }
 
-            updateActionsForLargeLandscape(menu);
+            updateActionsForLargeLandscape(menu)
         } else {
-            menu.findItem(R.id.menu_search).setVisible(true);
-            menu.findItem(R.id.menu_share).setVisible(false);
-            menu.findItem(R.id.menu_info).setVisible(false);
-            menu.findItem(R.id.menu_checklist).setVisible(false);
-            menu.findItem(R.id.menu_markdown_preview).setVisible(false);
-            menu.findItem(R.id.menu_collaborators).setVisible(false);
-            menu.findItem(R.id.menu_sidebar).setVisible(false);
-            trashItem.setVisible(false);
-            menu.findItem(R.id.menu_empty_trash).setVisible(false);
-            menu.setGroupVisible(R.id.group_1, false);
-            menu.setGroupVisible(R.id.group_2, false);
-            menu.setGroupVisible(R.id.group_3, false);
+            menu.findItem(R.id.menu_search).setVisible(true)
+            menu.findItem(R.id.menu_share).setVisible(false)
+            menu.findItem(R.id.menu_info).setVisible(false)
+            menu.findItem(R.id.menu_checklist).setVisible(false)
+            menu.findItem(R.id.menu_markdown_preview).setVisible(false)
+            menu.findItem(R.id.menu_collaborators).setVisible(false)
+            menu.findItem(R.id.menu_sidebar).setVisible(false)
+            trashItem.setVisible(false)
+            menu.findItem(R.id.menu_empty_trash).setVisible(false)
+            menu.setGroupVisible(R.id.group_1, false)
+            menu.setGroupVisible(R.id.group_2, false)
+            menu.setGroupVisible(R.id.group_3, false)
         }
 
-        if (mSelectedTag != null && mSelectedTag.id == TRASH_ID) {
-            mEmptyTrashMenuItem = menu.findItem(R.id.menu_empty_trash);
-            mEmptyTrashMenuItem.setVisible(true);
+        if (mSelectedTag != null && mSelectedTag!!.id == TRASH_ID.toLong()) {
+            mEmptyTrashMenuItem = menu.findItem(R.id.menu_empty_trash)
+            mEmptyTrashMenuItem!!.setVisible(true)
 
-            updateTrashMenuItem(false);
+            updateTrashMenuItem(false)
 
-            menu.findItem(R.id.menu_search).setVisible(false);
-            menu.findItem(R.id.menu_checklist).setVisible(false);
+            menu.findItem(R.id.menu_search).setVisible(false)
+            menu.findItem(R.id.menu_checklist).setVisible(false)
         }
 
-        DrawableUtils.tintMenuItemWithAttribute(this, menu.findItem(R.id.menu_search), R.attr.toolbarIconColor);
+        DrawableUtils.tintMenuItemWithAttribute(this, menu.findItem(R.id.menu_search), R.attr.toolbarIconColor)
 
         if (mDrawerLayout != null && mSearchMenuItem != null) {
-            mDrawerLayout.setDrawerLockMode(mSearchMenuItem.isActionViewExpanded() ?
-                DrawerLayout.LOCK_MODE_LOCKED_CLOSED :
-                DrawerLayout.LOCK_MODE_UNLOCKED
-            );
+            mDrawerLayout!!.setDrawerLockMode(
+                if (mSearchMenuItem!!.isActionViewExpanded) {
+                    DrawerLayout.LOCK_MODE_LOCKED_CLOSED
+                } else {
+                    DrawerLayout.LOCK_MODE_UNLOCKED
+                }
+            )
         }
 
-        return true;
+        return true
     }
 
-    @Override
-    public boolean onOptionsItemSelected(@NonNull final MenuItem item) {
-        if (mDrawerToggle.onOptionsItemSelected(item)) {
-            return true;
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (mDrawerToggle!!.onOptionsItemSelected(item)) {
+            return true
         }
 
-        final int itemId = item.getItemId();
+        val itemId = item.itemId
 
         if (itemId == R.id.menu_sidebar) {
-            toggleSidebar(item);
-            return true;
+            toggleSidebar(item)
+            return true
         } else if (itemId == R.id.menu_markdown_preview) {
-            togglePreview(item);
-            return true;
+            togglePreview(item)
+            return true
         } else if (itemId == R.id.menu_delete) {
-            NoteUtils.showDialogDeletePermanently(NotesActivity.this, mCurrentNote);
-            return true;
+            NoteUtils.showDialogDeletePermanently(this@NotesActivity, mCurrentNote)
+            return true
         } else if (itemId == R.id.menu_trash) {
             if (mNoteEditorFragment != null && mCurrentNote != null) {
-                trashNote(mCurrentNote);
+                trashNote(mCurrentNote)
             }
 
-            return true;
+            return true
         } else if (itemId == R.id.menu_empty_trash) {
-            MaterialAlertDialogBuilder alert = new MaterialAlertDialogBuilder(this);
+            val alert = MaterialAlertDialogBuilder(this)
 
-            alert.setTitle(R.string.empty_trash);
-            alert.setMessage(R.string.confirm_empty_trash);
-            alert.setNegativeButton(R.string.cancel, null);
-            alert.setPositiveButton(R.string.empty, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface dialog, int whichButton) {
-                    mNotesActivityStreams.emptyTrash(NotesActivity.this::showDetailPlaceholder);
-                    setIconAfterAnimation(item, R.drawable.ic_trash_disabled_24dp, R.string.empty_trash);
-                    AnalyticsTracker.track(
-                        LIST_TRASH_EMPTIED,
-                        CATEGORY_NOTE,
-                        "overflow_menu"
-                    );
-                }
-            });
-            alert.show();
-            return true;
+            alert.setTitle(R.string.empty_trash)
+            alert.setMessage(R.string.confirm_empty_trash)
+            alert.setNegativeButton(R.string.cancel, null)
+            alert.setPositiveButton(R.string.empty) { _, _ ->
+                mNotesActivityStreams!!.emptyTrash { showDetailPlaceholder() }
+                setIconAfterAnimation(item, R.drawable.ic_trash_disabled_24dp, R.string.empty_trash)
+                AnalyticsTracker.track(
+                    LIST_TRASH_EMPTIED,
+                    CATEGORY_NOTE,
+                    "overflow_menu"
+                )
+            }
+            alert.show()
+            return true
         } else if (itemId == android.R.id.home) {
-            invalidateOptionsMenu();
-            return true;
+            invalidateOptionsMenu()
+            return true
         }
 
-        return super.onOptionsItemSelected(item);
+        return super.onOptionsItemSelected(item)
     }
 
-    @Override
-    public boolean onPrepareOptionsMenu(Menu menu) {
-        if (DisplayUtils.isLargeScreenLandscape(NotesActivity.this)) {
-            updateActionsForLargeLandscape(menu);
+    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        if (DisplayUtils.isLargeScreenLandscape(this@NotesActivity)) {
+            updateActionsForLargeLandscape(menu)
         }
 
-        MenuItem pinItem = menu.findItem(R.id.menu_pin);
-        MenuItem shareItem = menu.findItem(R.id.menu_share);
-        MenuItem historyItem = menu.findItem(R.id.menu_history);
-        MenuItem publishItem = menu.findItem(R.id.menu_publish);
-        MenuItem copyLinkItem = menu.findItem(R.id.menu_copy);
-        MenuItem markdownItem = menu.findItem(R.id.menu_markdown);
-        MenuItem markdownPreviewItem = menu.findItem(R.id.menu_markdown_preview);
-        MenuItem collaboratorsItem = menu.findItem(R.id.menu_collaborators);
+        val pinItem = menu.findItem(R.id.menu_pin)
+        val shareItem = menu.findItem(R.id.menu_share)
+        val historyItem = menu.findItem(R.id.menu_history)
+        val publishItem = menu.findItem(R.id.menu_publish)
+        val copyLinkItem = menu.findItem(R.id.menu_copy)
+        val markdownItem = menu.findItem(R.id.menu_markdown)
+        val markdownPreviewItem = menu.findItem(R.id.menu_markdown_preview)
+        val collaboratorsItem = menu.findItem(R.id.menu_collaborators)
 
         if (mIsShowingMarkdown) {
-            markdownPreviewItem.setIcon(R.drawable.av_visibility_off_on_24dp);
-            markdownPreviewItem.setTitle(R.string.markdown_hide);
+            markdownPreviewItem.setIcon(R.drawable.av_visibility_off_on_24dp)
+            markdownPreviewItem.setTitle(R.string.markdown_hide)
         } else {
-            markdownPreviewItem.setIcon(R.drawable.av_visibility_on_off_24dp);
-            markdownPreviewItem.setTitle(R.string.markdown_show);
+            markdownPreviewItem.setIcon(R.drawable.av_visibility_on_off_24dp)
+            markdownPreviewItem.setTitle(R.string.markdown_show)
         }
 
-        if (mCurrentNote != null) {
-            pinItem.setChecked(mCurrentNote.isPinned());
-            publishItem.setChecked(mCurrentNote.isPublished());
-            markdownItem.setChecked(mCurrentNote.isMarkdownEnabled());
+        val currentNote = mCurrentNote
+        if (currentNote != null) {
+            pinItem.setChecked(currentNote.isPinned)
+            publishItem.setChecked(currentNote.isPublished)
+            markdownItem.setChecked(currentNote.isMarkdownEnabled)
 
-            if (mCurrentNote.isDeleted()) {
-                pinItem.setEnabled(false);
-                shareItem.setEnabled(false);
-                historyItem.setEnabled(false);
-                publishItem.setEnabled(false);
-                copyLinkItem.setEnabled(false);
-                markdownItem.setEnabled(false);
-                collaboratorsItem.setEnabled(false);
+            if (currentNote.isDeleted) {
+                pinItem.setEnabled(false)
+                shareItem.setEnabled(false)
+                historyItem.setEnabled(false)
+                publishItem.setEnabled(false)
+                copyLinkItem.setEnabled(false)
+                markdownItem.setEnabled(false)
+                collaboratorsItem.setEnabled(false)
             } else {
-                pinItem.setEnabled(true);
-                shareItem.setEnabled(true);
-                historyItem.setEnabled(true);
-                publishItem.setEnabled(true);
-                copyLinkItem.setEnabled(mCurrentNote.isPublished());
-                markdownItem.setEnabled(true);
-                collaboratorsItem.setEnabled(true);
+                pinItem.setEnabled(true)
+                shareItem.setEnabled(true)
+                historyItem.setEnabled(true)
+                publishItem.setEnabled(true)
+                copyLinkItem.setEnabled(currentNote.isPublished)
+                markdownItem.setEnabled(true)
+                collaboratorsItem.setEnabled(true)
             }
         }
 
-        return super.onPrepareOptionsMenu(menu);
+        return super.onPrepareOptionsMenu(menu)
     }
 
-    private void setIconAfterAnimation(final MenuItem item, final @DrawableRes int drawable, final @StringRes int string) {
-        DrawableUtils.startAnimatedVectorDrawable(item.getIcon());
-        new Handler(Looper.getMainLooper()).postDelayed(
-            new Runnable() {
-                @Override
-                public void run() {
-                    item.setIcon(drawable);
-                    item.setTitle(string);
+    private fun setIconAfterAnimation(item: MenuItem, @DrawableRes drawable: Int, @StringRes string: Int) {
+        DrawableUtils.startAnimatedVectorDrawable(item.icon)
+        Handler(Looper.getMainLooper()).postDelayed(
+            {
+                item.setIcon(drawable)
+                item.setTitle(string)
 
-                    if (item == mEmptyTrashMenuItem) {
-                        invalidateOptionsMenu();
-                    }
+                if (item === mEmptyTrashMenuItem) {
+                    invalidateOptionsMenu()
                 }
             },
-            getResources().getInteger(R.integer.time_animation)
-        );
+            resources.getInteger(R.integer.time_animation).toLong()
+        )
     }
 
-    public void submitSearch(String selection) {
+    fun submitSearch(selection: String) {
         if (mSearchView != null) {
-            String query = mSearchView.getQuery().toString();
+            val query = mSearchView!!.query.toString()
 
             if (query.endsWith(TAG_PREFIX)) {
-                mSearchView.setQuery(query.substring(0, query.lastIndexOf(TAG_PREFIX)) + selection, true);
+                mSearchView!!.setQuery(query.substring(0, query.lastIndexOf(TAG_PREFIX)) + selection, true)
             } else {
-                mSearchView.setQuery(selection, true);
+                mSearchView!!.setQuery(selection, true)
             }
         }
     }
 
-    private void updateActionsForLargeLandscape(Menu menu) {
-        if (mCurrentNote != null) {
-            menu.findItem(R.id.menu_checklist).setVisible(true);
-            menu.findItem(R.id.menu_markdown_preview).setVisible(mCurrentNote.isMarkdownEnabled());
-            menu.findItem(R.id.menu_sidebar).setVisible(true);
-            menu.findItem(R.id.menu_info).setVisible(true);
-            menu.setGroupVisible(R.id.group_1, true);
-            menu.setGroupVisible(R.id.group_2, true);
-            menu.setGroupVisible(R.id.group_3, true);
+    private fun updateActionsForLargeLandscape(menu: Menu) {
+        val currentNote = mCurrentNote
+        if (currentNote != null) {
+            menu.findItem(R.id.menu_checklist).setVisible(true)
+            menu.findItem(R.id.menu_markdown_preview).setVisible(currentNote.isMarkdownEnabled)
+            menu.findItem(R.id.menu_sidebar).setVisible(true)
+            menu.findItem(R.id.menu_info).setVisible(true)
+            menu.setGroupVisible(R.id.group_1, true)
+            menu.setGroupVisible(R.id.group_2, true)
+            menu.setGroupVisible(R.id.group_3, true)
         } else {
-            menu.findItem(R.id.menu_checklist).setVisible(false);
-            menu.findItem(R.id.menu_markdown_preview).setVisible(false);
-            menu.findItem(R.id.menu_sidebar).setVisible(false);
-            menu.findItem(R.id.menu_info).setVisible(false);
-            menu.setGroupVisible(R.id.group_1, false);
-            menu.setGroupVisible(R.id.group_2, false);
-            menu.setGroupVisible(R.id.group_3, false);
+            menu.findItem(R.id.menu_checklist).setVisible(false)
+            menu.findItem(R.id.menu_markdown_preview).setVisible(false)
+            menu.findItem(R.id.menu_sidebar).setVisible(false)
+            menu.findItem(R.id.menu_info).setVisible(false)
+            menu.setGroupVisible(R.id.group_1, false)
+            menu.setGroupVisible(R.id.group_2, false)
+            menu.setGroupVisible(R.id.group_3, false)
         }
 
-        menu.findItem(R.id.menu_empty_trash).setVisible(mSelectedTag != null && mSelectedTag.id == TRASH_ID);
+        menu.findItem(R.id.menu_empty_trash)
+            .setVisible(mSelectedTag != null && mSelectedTag!!.id == TRASH_ID.toLong())
     }
 
-    public void trashNote(Note note) {
+    fun trashNote(note: Note?) {
         if (note == null) {
-            return;
+            return
         }
 
-        trashNote(note.getSimperiumKey(), !note.isDeleted());
+        trashNote(note.simperiumKey, !note.isDeleted)
     }
 
-    public void trashNote(String key, boolean markTrashed) {
-        if (key == null || isFinishing()) {
-            return;
+    fun trashNote(key: String?, markTrashed: Boolean) {
+        if (key == null || isFinishing) {
+            return
         }
 
-        mNotesActivityStreams.trashNote(key, markTrashed, refreshed -> {
+        mNotesActivityStreams!!.trashNote(key, markTrashed) { refreshed ->
             // The legacy code mutated the caller's instance, which the current note aliased;
             // the repository writes a fresh one, so the reference is renewed here before the
             // delayed menu invalidation reads the trashed state.
-            if (refreshed != null && mCurrentNote != null && key.equals(mCurrentNote.getSimperiumKey())) {
-                mCurrentNote = refreshed;
+            if (refreshed != null && mCurrentNote != null && key == mCurrentNote!!.simperiumKey) {
+                mCurrentNote = refreshed
             }
 
             if (markTrashed) {
-                List<String> deletedNoteIds = new ArrayList<>();
-                deletedNoteIds.add(key);
-                mUndoBarController.setDeletedNoteIds(deletedNoteIds);
-                mUndoBarController.showUndoBar(getUndoView(), getString(R.string.note_deleted));
+                val deletedNoteIds: MutableList<String> = ArrayList()
+                deletedNoteIds.add(key)
+                mUndoBarController!!.deletedNoteIds = deletedNoteIds
+                mUndoBarController!!.showUndoBar(getUndoView(), getString(R.string.note_deleted))
                 AnalyticsTracker.track(
                     LIST_NOTE_DELETED,
                     CATEGORY_NOTE,
                     "overflow_menu"
-                );
+                )
             } else {
                 AnalyticsTracker.track(
                     EDITOR_NOTE_RESTORED,
                     CATEGORY_NOTE,
                     "overflow_menu"
-                );
+                )
             }
 
-            if (getNoteListFragment() != null) {
-                NoteListFragment fragment = getNoteListFragment();
+            val fragment = mNoteListFragment
+            if (fragment != null) {
                 if (DisplayUtils.isLargeScreenLandscape(this)) {
-                    fragment.updateSelectionAfterTrashAction(Collections.singletonList(key));
+                    fragment.updateSelectionAfterTrashAction(listOf(key))
                 }
-                fragment.getPrefs();
-                fragment.refreshList();
+                fragment.getPrefs()
+                fragment.refreshList()
             }
 
             if (mInvalidateOptionsMenuHandler != null) {
-                mInvalidateOptionsMenuHandler.removeCallbacks(mInvalidateOptionsMenuRunnable);
-                mInvalidateOptionsMenuHandler.postDelayed(
+                mInvalidateOptionsMenuHandler!!.removeCallbacks(mInvalidateOptionsMenuRunnable)
+                mInvalidateOptionsMenuHandler!!.postDelayed(
                     mInvalidateOptionsMenuRunnable,
-                    getResources().getInteger(android.R.integer.config_shortAnimTime)
-                );
+                    resources.getInteger(android.R.integer.config_shortAnimTime).toLong()
+                )
             }
-        });
+        }
     }
 
-    public void setMarkdownShowing(boolean isMarkdownShowing) {
-        mIsShowingMarkdown = isMarkdownShowing;
+    fun setMarkdownShowing(isMarkdownShowing: Boolean) {
+        mIsShowingMarkdown = isMarkdownShowing
 
         if (mNoteEditorFragment != null) {
             if (isMarkdownShowing) {
-                mNoteEditorFragment.showMarkdown();
+                mNoteEditorFragment!!.showMarkdown()
             } else {
-                mNoteEditorFragment.hideMarkdown();
+                mNoteEditorFragment!!.hideMarkdown()
             }
         }
 
-        new Handler(Looper.getMainLooper()).postDelayed(
-            new Runnable() {
-                @Override
-                public void run() {
-                    invalidateOptionsMenu();
-                }
-            },
-            getResources().getInteger(R.integer.time_animation)
-        );
+        Handler(Looper.getMainLooper()).postDelayed(
+            { invalidateOptionsMenu() },
+            resources.getInteger(R.integer.time_animation).toLong()
+        )
     }
 
     /**
-     * Callback method from {@link NoteListFragment.Callbacks} indicating that
+     * Callback method from [NoteListFragment.Callbacks] indicating that
      * the item with the given ID was selected. Used for tablets only.
      */
-    @Override
-    public void onNoteSelected(String noteID, String matchOffsets, boolean isMarkdownEnabled, boolean isPreviewEnabled) {
-        onNoteSelected(noteID, matchOffsets, isMarkdownEnabled, isPreviewEnabled, null);
+    override fun onNoteSelected(
+        noteID: String,
+        matchOffsets: String?,
+        isMarkdownEnabled: Boolean,
+        isPreviewEnabled: Boolean
+    ) {
+        onNoteSelected(noteID, matchOffsets, isMarkdownEnabled, isPreviewEnabled, null)
     }
 
-    private void onNoteSelected(
-            String noteID,
-            String matchOffsets,
-            boolean isMarkdownEnabled,
-            boolean isPreviewEnabled,
-            @Nullable ActivityOptionsCompat activityOptions) {
+    // The ID is nullable here because the editor result can carry a missing one, which the
+    // legacy code passed straight through to the editor.
+    private fun onNoteSelected(
+        noteID: String?,
+        matchOffsets: String?,
+        isMarkdownEnabled: Boolean,
+        isPreviewEnabled: Boolean,
+        activityOptions: ActivityOptionsCompat?
+    ) {
         if (!DisplayUtils.isLargeScreenLandscape(this)) {
             // Launch the editor activity
-            Bundle arguments = new Bundle();
-            arguments.putString(NoteEditorFragment.ARG_ITEM_ID, noteID);
-            arguments.putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, isMarkdownEnabled);
-            arguments.putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, isPreviewEnabled);
+            val arguments = Bundle()
+            arguments.putString(NoteEditorFragment.ARG_ITEM_ID, noteID)
+            arguments.putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, isMarkdownEnabled)
+            arguments.putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, isPreviewEnabled)
 
             if (matchOffsets != null) {
-                arguments.putString(NoteEditorFragment.ARG_MATCH_OFFSETS, matchOffsets);
+                arguments.putString(NoteEditorFragment.ARG_MATCH_OFFSETS, matchOffsets)
             }
 
-            Intent editNoteIntent = new Intent(this, NoteEditorActivity.class);
-            editNoteIntent.putExtras(arguments);
+            val editNoteIntent = Intent(this, NoteEditorActivity::class.java)
+            editNoteIntent.putExtras(arguments)
 
-            mEditNoteLauncher.launch(editNoteIntent, activityOptions);
+            mEditNoteLauncher.launch(editNoteIntent, activityOptions)
         } else {
-            mNoteEditorFragment.removeScrollListener();
-            mNoteEditorFragment.setNote(noteID, matchOffsets);
-            getNoteListFragment().setNoteSelected(noteID);
-            setMarkdownShowing(isPreviewEnabled && matchOffsets == null);
+            mNoteEditorFragment!!.removeScrollListener()
+            mNoteEditorFragment!!.setNote(noteID, matchOffsets)
+            getNoteListFragment().setNoteSelected(noteID)
+            setMarkdownShowing(isPreviewEnabled && matchOffsets == null)
 
             if (isSearchQueryNotNull()) {
-                mTabletSearchQuery = mSearchView.getQuery().toString();
+                mTabletSearchQuery = mSearchView!!.query.toString()
             }
 
-            mNoteEditorFragment.clearMarkdown();
+            mNoteEditorFragment!!.clearMarkdown()
 
             if (!isMarkdownEnabled && mIsShowingMarkdown) {
-                setMarkdownShowing(false);
+                setMarkdownShowing(false)
             }
 
-            invalidateOptionsMenu();
+            invalidateOptionsMenu()
         }
 
         AnalyticsTracker.track(
             LIST_NOTE_OPENED,
             CATEGORY_NOTE,
             "note_list_row_tap"
-        );
+        )
     }
 
-    @Override
-    public void onUserCreated(User user) {
+    override fun onUserCreated(user: User) {
         // New account created
         AnalyticsTracker.track(
             USER_ACCOUNT_CREATED,
             CATEGORY_USER,
             "account_created_from_login_activity"
-        );
+        )
     }
 
-    public void selectDefaultTag() {
-        mSelectedTag = mTagsAdapter.getDefaultItem();
-        MenuItem selectedMenuItem = mNavigationMenu.findItem((int) mSelectedTag.id);
+    fun selectDefaultTag() {
+        mSelectedTag = mTagsAdapter!!.getDefaultItem()
+        val selectedMenuItem = mNavigationMenu!!.findItem(mSelectedTag!!.id.toInt())
 
         if (selectedMenuItem != null) {
-            mSelectedTag = mTagsAdapter.getTagFromItem(selectedMenuItem);
+            mSelectedTag = mTagsAdapter!!.getTagFromItem(selectedMenuItem)
         } else {
-            mSelectedTag = mTagsAdapter.getDefaultItem();
+            mSelectedTag = mTagsAdapter!!.getDefaultItem()
         }
 
-        checkEmptyListText(mSearchMenuItem != null && mSearchMenuItem.isActionViewExpanded());
+        checkEmptyListText(mSearchMenuItem != null && mSearchMenuItem!!.isActionViewExpanded)
 
-        if (mNoteListFragment.isHidden()) {
-            FragmentTransaction fragmentTransaction = getSupportFragmentManager().beginTransaction();
-            fragmentTransaction.show(mNoteListFragment);
-            fragmentTransaction.commitNowAllowingStateLoss();
+        if (mNoteListFragment!!.isHidden) {
+            val fragmentTransaction = supportFragmentManager.beginTransaction()
+            fragmentTransaction.show(mNoteListFragment!!)
+            fragmentTransaction.commitNowAllowingStateLoss()
         }
 
-        getNoteListFragment().refreshList();
-        setSelectedTagActive();
+        getNoteListFragment().refreshList()
+        setSelectedTagActive()
     }
 
-    public void scrollToSelectedNote(String id) {
+    fun scrollToSelectedNote(id: String?) {
         if (mNoteListFragment != null) {
-            mNoteListFragment.scrollToNote(id);
+            mNoteListFragment!!.scrollToNote(id)
         }
     }
 
-    public void onUserStatusChange(User.Status status) {
-        switch (status) {
+    override fun onUserStatusChange(status: User.Status) {
+        when (status) {
             // successfully used access token to connect to simperium bucket
-            case AUTHORIZED:
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (!mNotesBucket.hasChangeVersion()) {
-                            setToolbarProgressVisibility(true);
-                        }
-                    }
-                });
-                break;
+            User.Status.AUTHORIZED -> runOnUiThread {
+                if (!mNotesBucket.hasChangeVersion()) {
+                    setToolbarProgressVisibility(true)
+                }
+            }
 
             // NOT_AUTHORIZED means we attempted to connect but the token was not valid
-            case NOT_AUTHORIZED:
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        AppLog.add(Type.ACCOUNT, "Access token not authorized");
-                        startLoginActivity();
-                    }
-                });
-                break;
+            User.Status.NOT_AUTHORIZED -> runOnUiThread {
+                AppLog.add(Type.ACCOUNT, "Access token not authorized")
+                startLoginActivity()
+            }
 
-            // Default starting state of User, don't do anything we allow use of app while not signed in so don't do anything
-            case UNKNOWN:
-                break;
+            // Default starting state of User, don't do anything we allow use of app while not signed in
+            // so don't do anything
+            User.Status.UNKNOWN -> {}
         }
     }
 
-    private void setToolbarProgressVisibility(boolean isVisible) {
-        if (getSupportActionBar() != null) {
-            getSupportActionBar().setDisplayShowCustomEnabled(isVisible);
+    private fun setToolbarProgressVisibility(isVisible: Boolean) {
+        if (supportActionBar != null) {
+            supportActionBar!!.setDisplayShowCustomEnabled(isVisible)
         }
     }
 
-    public void startLoginActivity() {
+    fun startLoginActivity() {
         // Clear account-specific data
-        AuthUtils.logOut(this);
+        AuthUtils.logOut(this)
 
         // A NOT_AUTHORIZED status can reach here through runOnUiThread after the activity is
         // gone. The login launcher is unregistered once the activity is destroyed, and launching
         // it then throws, so only the logout runs; the next NotesActivity re-checks auth in onResume.
-        if (isFinishing() || isDestroyed()) {
-            return;
+        if (isFinishing || isDestroyed) {
+            return
         }
 
-        Intent intent = new Intent(NotesActivity.this, SimplenoteAuthenticationActivity.class);
-        mLoginLauncher.launch(intent);
+        val intent = Intent(this@NotesActivity, SimplenoteAuthenticationActivity::class.java)
+        mLoginLauncher.launch(intent)
     }
 
     // The note list opens the editor through here so that the result comes back to this activity.
-    public void launchNoteEditor(Intent editNoteIntent) {
-        mEditNoteLauncher.launch(editNoteIntent);
+    fun launchNoteEditor(editNoteIntent: Intent) {
+        mEditNoteLauncher.launch(editNoteIntent)
     }
 
-    private void onPreferencesResult() {
+    private fun onPreferencesResult() {
         // nbradbury - refresh note list when user returns from preferences (in case they changed anything)
-        invalidateOptionsMenu();
-        NoteListFragment fragment = getNoteListFragment();
+        invalidateOptionsMenu()
+        val fragment = mNoteListFragment
         if (fragment != null) {
-            fragment.getPrefs();
-            fragment.refreshList();
+            fragment.getPrefs()
+            fragment.refreshList()
         }
     }
 
-    private void onEditNoteResult(ActivityResult result) {
-        Intent data = result.getData();
-        if (result.getResultCode() == RESULT_OK && data != null) {
+    private fun onEditNoteResult(result: ActivityResult) {
+        val data = result.data
+        if (result.resultCode == RESULT_OK && data != null) {
             if (data.hasExtra(Simplenote.DELETED_NOTE_ID)) {
-                String noteId = data.getStringExtra(Simplenote.DELETED_NOTE_ID);
+                val noteId = data.getStringExtra(Simplenote.DELETED_NOTE_ID)
                 if (noteId != null) {
-                    List<String> deletedNoteIds = new ArrayList<>();
-                    deletedNoteIds.add(noteId);
-                    mUndoBarController.setDeletedNoteIds(deletedNoteIds);
-                    mUndoBarController.showUndoBar(getUndoView(), getString(R.string.note_deleted));
+                    val deletedNoteIds: MutableList<String> = ArrayList()
+                    deletedNoteIds.add(noteId)
+                    mUndoBarController!!.deletedNoteIds = deletedNoteIds
+                    mUndoBarController!!.showUndoBar(getUndoView(), getString(R.string.note_deleted))
                 }
             } else if (DisplayUtils.isLargeScreenLandscape(this) && data.hasExtra(Simplenote.SELECTED_NOTE_ID)) {
-                String selectedNoteId = data.getStringExtra(Simplenote.SELECTED_NOTE_ID);
-                boolean isPreviewEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false);
-                boolean isMarkdownEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false);
-                onNoteSelected(selectedNoteId, null, isMarkdownEnabled, isPreviewEnabled);
+                val selectedNoteId = data.getStringExtra(Simplenote.SELECTED_NOTE_ID)
+                val isPreviewEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false)
+                val isMarkdownEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false)
+                onNoteSelected(selectedNoteId, null, isMarkdownEnabled, isPreviewEnabled, null)
 
                 // Relaunch shortcut dialog if it was showing in editor (Chrome OS).
                 if (data.getBooleanExtra(ShortcutDialogFragment.DIALOG_VISIBLE, false)) {
-                    ShortcutDialogFragment.showShortcuts(NotesActivity.this, false);
+                    ShortcutDialogFragment.showShortcuts(this@NotesActivity, false)
                 }
             }
         }
     }
 
-    private void onLoginResult(ActivityResult result) {
-        invalidateOptionsMenu();
+    private fun onLoginResult(result: ActivityResult) {
+        invalidateOptionsMenu()
 
-        AnalyticsTracker.refreshMetadata(mSimperium.getUser().getEmail());
+        AnalyticsTracker.refreshMetadata(mSimperium.user.email)
 
         AnalyticsTracker.track(
             USER_SIGNED_IN,
             CATEGORY_USER,
             "signed_in_from_login_activity"
-        );
+        )
 
-        if (result.getResultCode() == Activity.RESULT_CANCELED && userAuthenticationIsInvalid()) {
-            finish();
+        if (result.resultCode == Activity.RESULT_CANCELED && userAuthenticationIsInvalid()) {
+            finish()
         }
     }
 
-    @Override
-    public void onUndo() {
-        if (mUndoBarController == null) return;
+    override fun onUndo() {
+        if (mUndoBarController == null) return
 
-        List<String> deletedNoteIds = mUndoBarController.getDeletedNoteIds();
+        val deletedNoteIds = mUndoBarController!!.deletedNoteIds
         if (deletedNoteIds != null) {
             // A missing key is skipped and the rest still restore; the legacy loop aborted on
             // the first missing note, which could strand the remainder in the trash.
-            mNotesActivityStreams.restoreNotes(new ArrayList<>(deletedNoteIds), () -> {
-                NoteListFragment fragment = getNoteListFragment();
+            mNotesActivityStreams!!.restoreNotes(ArrayList(deletedNoteIds)) {
+                val fragment = mNoteListFragment
                 if (fragment != null) {
-                    fragment.getPrefs();
-                    fragment.refreshList();
+                    fragment.getPrefs()
+                    fragment.refreshList()
                 }
-            });
+            }
         }
     }
 
-    @Override
-    protected void onPostCreate(Bundle savedInstanceState) {
-        super.onPostCreate(savedInstanceState);
+    override fun onPostCreate(savedInstanceState: Bundle?) {
+        super.onPostCreate(savedInstanceState)
         // Sync the toggle state after onRestoreInstanceState has occurred.
-        mDrawerToggle.syncState();
+        mDrawerToggle!!.syncState()
         // onDrawerOpened() does not fire for a drawer restored as open, so sync the callback too.
-        mCloseDrawerOnBack.setEnabled(mDrawerLayout.isDrawerOpen(GravityCompat.START));
+        mCloseDrawerOnBack.isEnabled = mDrawerLayout!!.isDrawerOpen(GravityCompat.START)
         // Registered here, after the fragments are attached, so an open drawer still wins over any
         // back-stack callback they add. The dispatcher gives precedence to whatever is added last.
-        getOnBackPressedDispatcher().addCallback(this, mCloseDrawerOnBack);
+        onBackPressedDispatcher.addCallback(this, mCloseDrawerOnBack)
     }
 
-    @Override
-    public void onConfigurationChanged(@NonNull Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
-        mDrawerToggle.onConfigurationChanged(newConfig);
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        mDrawerToggle!!.onConfigurationChanged(newConfig)
 
         // Relaunch shortcut dialog when window is maximized or restored (Chrome OS).
-        if (getSupportFragmentManager().findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null) {
-            ShortcutDialogFragment.showShortcuts(NotesActivity.this, false);
+        if (supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null) {
+            ShortcutDialogFragment.showShortcuts(this@NotesActivity, false)
         }
 
         if (DisplayUtils.isLargeScreen(this)) {
-            mIsShowingMarkdown = false;
+            mIsShowingMarkdown = false
 
             if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
                 // Add the editor fragment
-                if (getSupportFragmentManager().findFragmentByTag(TAG_NOTE_EDITOR) != null) {
-                    mNoteEditorFragment = (NoteEditorFragment) getSupportFragmentManager().findFragmentByTag(TAG_NOTE_EDITOR);
+                if (supportFragmentManager.findFragmentByTag(TAG_NOTE_EDITOR) != null) {
+                    mNoteEditorFragment =
+                        supportFragmentManager.findFragmentByTag(TAG_NOTE_EDITOR) as NoteEditorFragment?
                 } else if (DisplayUtils.isLandscape(this)) {
-                    addEditorFragment();
+                    addEditorFragment()
                 }
 
                 if (mNoteListFragment != null) {
-                    mNoteListFragment.setActivateOnItemClick(true);
-                    mNoteListFragment.setDividerVisible(true);
+                    mNoteListFragment!!.setActivateOnItemClick(true)
+                    mNoteListFragment!!.setDividerVisible(true)
                 }
 
                 // Select the current note on a tablet
-                if (mCurrentNote != null) {
-                    onNoteSelected(mCurrentNote.getSimperiumKey(), null, mCurrentNote.isMarkdownEnabled(), mCurrentNote.isPreviewEnabled());
+                val currentNote = mCurrentNote
+                if (currentNote != null) {
+                    onNoteSelected(
+                        currentNote.simperiumKey,
+                        null,
+                        currentNote.isMarkdownEnabled,
+                        currentNote.isPreviewEnabled
+                    )
                 } else {
-                    mNoteEditorFragment.setPlaceholderVisible(true);
+                    mNoteEditorFragment!!.setPlaceholderVisible(true)
                     if (mNoteListFragment != null) {
-                        mNoteListFragment.clearActivatedNote();
+                        mNoteListFragment!!.clearActivatedNote()
                     }
                 }
 
-                invalidateOptionsMenu();
+                invalidateOptionsMenu()
             // Go to NoteEditorActivity if a note was selected and orientation was switched to portrait
             } else if (mCurrentNote != null) {
                 onNoteSelected(
-                        mCurrentNote.getSimperiumKey(),
-                        null,
-                        mCurrentNote.isMarkdownEnabled(),
-                        mCurrentNote.isPreviewEnabled(),
-                        ActivityOptionsCompat.makeCustomAnimation(this, 0, 0));
+                    mCurrentNote!!.simperiumKey,
+                    null,
+                    mCurrentNote!!.isMarkdownEnabled,
+                    mCurrentNote!!.isPreviewEnabled,
+                    ActivityOptionsCompat.makeCustomAnimation(this, 0, 0)
+                )
             }
         } else {
             // Show list/sidebar when it was hidden while in landscape orientation.
-            if (mNoteListFragment.isHidden()) {
-                FragmentTransaction fragmentTransaction = getSupportFragmentManager().beginTransaction();
-                fragmentTransaction.show(mNoteListFragment);
-                fragmentTransaction.commitNowAllowingStateLoss();
-                mIsTabletFullscreen = mNoteListFragment.isHidden();
+            if (mNoteListFragment!!.isHidden) {
+                val fragmentTransaction = supportFragmentManager.beginTransaction()
+                fragmentTransaction.show(mNoteListFragment!!)
+                fragmentTransaction.commitNowAllowingStateLoss()
+                mIsTabletFullscreen = mNoteListFragment!!.isHidden
             }
 
             // Dismiss all bottom sheet dialogs when going from editor to list view.
-            HistoryBottomSheetDialog dialogHistory = (HistoryBottomSheetDialog) getSupportFragmentManager().findFragmentByTag(HistoryBottomSheetDialog.TAG);
+            val dialogHistory =
+                supportFragmentManager.findFragmentByTag(HistoryBottomSheetDialog.TAG) as HistoryBottomSheetDialog?
 
             if (dialogHistory != null) {
-                dialogHistory.dismiss();
+                dialogHistory.dismiss()
             }
 
-            InfoBottomSheetDialog dialogInfo = (InfoBottomSheetDialog) getSupportFragmentManager().findFragmentByTag(InfoBottomSheetDialog.TAG);
+            val dialogInfo =
+                supportFragmentManager.findFragmentByTag(InfoBottomSheetDialog.TAG) as InfoBottomSheetDialog?
 
             if (dialogInfo != null) {
-                dialogInfo.dismiss();
+                dialogInfo.dismiss()
             }
 
-            ShareBottomSheetDialog dialogShare = (ShareBottomSheetDialog) getSupportFragmentManager().findFragmentByTag(ShareBottomSheetDialog.TAG);
+            val dialogShare =
+                supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog?
 
             if (dialogShare != null) {
-                dialogShare.dismiss();
+                dialogShare.dismiss()
             }
         }
 
         if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT && mNoteEditorFragment != null) {
             // Remove the editor fragment when rotating back to portrait
-            mCurrentNote = null;
+            mCurrentNote = null
             if (mNoteListFragment != null) {
-                mNoteListFragment.setActivateOnItemClick(false);
-                mNoteListFragment.setDividerVisible(false);
-                mNoteListFragment.setActivatedPosition(RecyclerView.NO_POSITION);
-                mNoteListFragment.refreshList();
+                mNoteListFragment!!.setActivateOnItemClick(false)
+                mNoteListFragment!!.setDividerVisible(false)
+                mNoteListFragment!!.setActivatedPosition(RecyclerView.NO_POSITION)
+                mNoteListFragment!!.refreshList()
             }
-            FragmentManager fm = getSupportFragmentManager();
-            FragmentTransaction ft = fm.beginTransaction();
-            ft.remove(mNoteEditorFragment);
-            mNoteEditorFragment = null;
-            ft.commitAllowingStateLoss();
-            fm.executePendingTransactions();
-            invalidateOptionsMenu();
+            val fm = supportFragmentManager
+            val ft = fm.beginTransaction()
+            ft.remove(mNoteEditorFragment!!)
+            mNoteEditorFragment = null
+            ft.commitAllowingStateLoss()
+            fm.executePendingTransactions()
+            invalidateOptionsMenu()
         }
     }
 
-    @Override
-    public boolean onKeyUp(int keyCode, KeyEvent event) {
-        switch (keyCode) {
-            case KeyEvent.KEYCODE_C:
-                if (event.isShiftPressed() && event.isCtrlPressed()) {
-                    if (isLargeLandscapeAndNoteSelected()) {
-                        if (mNoteEditorFragment != null) {
-                            mNoteEditorFragment.insertChecklist();
-                        }
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_C -> return if (event.isShiftPressed && event.isCtrlPressed) {
+                if (isLargeLandscapeAndNoteSelected()) {
+                    if (mNoteEditorFragment != null) {
+                        mNoteEditorFragment!!.insertChecklist()
+                    }
+                } else {
+                    Toast.makeText(
+                        this@NotesActivity,
+                        R.string.item_action_toggle_checklist_error,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+
+                true
+            } else {
+                super.onKeyUp(keyCode, event)
+            }
+
+            KeyEvent.KEYCODE_COMMA -> return if (event.isCtrlPressed) {
+                ShortcutDialogFragment.showShortcuts(this@NotesActivity, false)
+                true
+            } else {
+                super.onKeyUp(keyCode, event)
+            }
+
+            KeyEvent.KEYCODE_H -> return if (event.isCtrlPressed) {
+                if (isLargeLandscapeAndNoteSelected()) {
+                    if (mNoteEditorFragment != null) {
+                        mNoteEditorFragment!!.showHistory()
+                    }
+                } else {
+                    Toast.makeText(
+                        this@NotesActivity,
+                        R.string.item_action_show_history_error,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+
+                true
+            } else {
+                super.onKeyUp(keyCode, event)
+            }
+
+            KeyEvent.KEYCODE_I -> return if (event.isShiftPressed && event.isCtrlPressed) {
+                getNoteListFragment().createNewNote("", "keyboard_shortcut")
+                true
+            } else if (event.isCtrlPressed) {
+                if (isLargeLandscapeAndNoteSelected()) {
+                    if (mNoteEditorFragment != null) {
+                        mNoteEditorFragment!!.showInfo()
+                    }
+                } else {
+                    Toast.makeText(
+                        this@NotesActivity,
+                        R.string.item_action_show_information_error,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+
+                true
+            } else {
+                super.onKeyUp(keyCode, event)
+            }
+
+            KeyEvent.KEYCODE_L -> return if (event.isShiftPressed && event.isCtrlPressed) {
+                if (isLargeLandscapeAndNoteSelected()) {
+                    toggleSidebar(mMenu!!.findItem(R.id.menu_sidebar))
+                } else {
+                    Toast.makeText(
+                        this@NotesActivity,
+                        R.string.item_action_toggle_list_error,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+
+                true
+            } else {
+                super.onKeyUp(keyCode, event)
+            }
+
+            KeyEvent.KEYCODE_P -> return if (event.isShiftPressed && event.isCtrlPressed) {
+                if (isLargeLandscapeAndNoteSelected()) {
+                    if (mCurrentNote != null && mCurrentNote!!.isMarkdownEnabled) {
+                        togglePreview(mMenu!!.findItem(R.id.menu_markdown_preview))
                     } else {
-                        Toast.makeText(NotesActivity.this, R.string.item_action_toggle_checklist_error, Toast.LENGTH_SHORT).show();
+                        Toast.makeText(
+                            this@NotesActivity,
+                            R.string.item_action_toggle_preview_enable_error,
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
+                } else {
+                    Toast.makeText(
+                        this@NotesActivity,
+                        R.string.item_action_toggle_preview_error,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
 
-                    return true;
-                } else {
-                    return super.onKeyUp(keyCode, event);
+                true
+            } else {
+                super.onKeyUp(keyCode, event)
+            }
+
+            KeyEvent.KEYCODE_S -> return if (event.isShiftPressed && event.isCtrlPressed) {
+                if (mSearchMenuItem != null && mSearchView != null) {
+                    mSearchMenuItem!!.expandActionView()
+                    mSearchView!!.requestFocus()
                 }
-            case KeyEvent.KEYCODE_COMMA:
-                if (event.isCtrlPressed()) {
-                    ShortcutDialogFragment.showShortcuts(NotesActivity.this, false);
-                    return true;
-                } else {
-                    return super.onKeyUp(keyCode, event);
-                }
-            case KeyEvent.KEYCODE_H:
-                if (event.isCtrlPressed()) {
-                    if (isLargeLandscapeAndNoteSelected()) {
-                        if (mNoteEditorFragment != null) {
-                            mNoteEditorFragment.showHistory();
-                        }
-                    } else {
-                        Toast.makeText(NotesActivity.this, R.string.item_action_show_history_error, Toast.LENGTH_SHORT).show();
+
+                true
+            } else if (event.isCtrlPressed) {
+                if (isLargeLandscapeAndNoteSelected()) {
+                    if (mNoteEditorFragment != null) {
+                        mNoteEditorFragment!!.shareNote()
                     }
-
-                    return true;
                 } else {
-                    return super.onKeyUp(keyCode, event);
+                    Toast.makeText(
+                        this@NotesActivity,
+                        R.string.item_action_show_share_error,
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
-            case KeyEvent.KEYCODE_I:
-                if (event.isShiftPressed() && event.isCtrlPressed()) {
-                    getNoteListFragment().createNewNote("", "keyboard_shortcut");
-                    return true;
-                } else if (event.isCtrlPressed()) {
-                    if (isLargeLandscapeAndNoteSelected()) {
-                        if (mNoteEditorFragment != null) {
-                            mNoteEditorFragment.showInfo();
-                        }
-                    } else {
-                        Toast.makeText(NotesActivity.this, R.string.item_action_show_information_error, Toast.LENGTH_SHORT).show();
-                    }
 
-                    return true;
-                } else {
-                    return super.onKeyUp(keyCode, event);
-                }
-            case KeyEvent.KEYCODE_L:
-                if (event.isShiftPressed() && event.isCtrlPressed()) {
-                    if (isLargeLandscapeAndNoteSelected()) {
-                        toggleSidebar(mMenu.findItem(R.id.menu_sidebar));
-                    } else {
-                        Toast.makeText(NotesActivity.this, R.string.item_action_toggle_list_error, Toast.LENGTH_SHORT).show();
-                    }
+                true
+            } else {
+                super.onKeyUp(keyCode, event)
+            }
 
-                    return true;
-                } else {
-                    return super.onKeyUp(keyCode, event);
-                }
-            case KeyEvent.KEYCODE_P:
-                if (event.isShiftPressed() && event.isCtrlPressed()) {
-                    if (isLargeLandscapeAndNoteSelected()) {
-                        if (mCurrentNote != null && mCurrentNote.isMarkdownEnabled()) {
-                            togglePreview(mMenu.findItem(R.id.menu_markdown_preview));
-                        } else {
-                            Toast.makeText(NotesActivity.this, R.string.item_action_toggle_preview_enable_error, Toast.LENGTH_SHORT).show();
-                        }
-                    } else {
-                        Toast.makeText(NotesActivity.this, R.string.item_action_toggle_preview_error, Toast.LENGTH_SHORT).show();
-                    }
-
-                    return true;
-                } else {
-                    return super.onKeyUp(keyCode, event);
-                }
-            case KeyEvent.KEYCODE_S:
-                if (event.isShiftPressed() && event.isCtrlPressed()) {
-                    if (mSearchMenuItem != null && mSearchView != null) {
-                        mSearchMenuItem.expandActionView();
-                        mSearchView.requestFocus();
-                    }
-
-                    return true;
-                } else if (event.isCtrlPressed()) {
-                    if (isLargeLandscapeAndNoteSelected()) {
-                        if (mNoteEditorFragment != null) {
-                            mNoteEditorFragment.shareNote();
-                        }
-                    } else {
-                        Toast.makeText(NotesActivity.this, R.string.item_action_show_share_error, Toast.LENGTH_SHORT).show();
-                    }
-
-                    return true;
-                } else {
-                    return super.onKeyUp(keyCode, event);
-                }
-            default:
-                return super.onKeyUp(keyCode, event);
+            else -> return super.onKeyUp(keyCode, event)
         }
     }
 
     @RequiresApi(Build.VERSION_CODES.N)
-    @Override
-    public void onProvideKeyboardShortcuts(
-            List<KeyboardShortcutGroup> data,
-            @Nullable Menu menu,
-            int deviceId
+    override fun onProvideKeyboardShortcuts(
+        data: MutableList<KeyboardShortcutGroup>?,
+        menu: Menu?,
+        deviceId: Int
     ) {
-        super.onProvideKeyboardShortcuts(data, menu, deviceId);
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
         if (data != null) {
-            data.add(ShortcutDialogFragment.buildKeyboardShortcutGroup(this, false, false));
+            data.add(ShortcutDialogFragment.buildKeyboardShortcutGroup(this, false, false))
         }
     }
 
-    private boolean isLargeLandscapeAndNoteSelected() {
-        return DisplayUtils.isLargeScreenLandscape(NotesActivity.this) && mNoteEditorFragment != null && !mNoteEditorFragment.isPlaceholderVisible();
-    }
+    private fun isLargeLandscapeAndNoteSelected(): Boolean =
+        DisplayUtils.isLargeScreenLandscape(this@NotesActivity) &&
+            mNoteEditorFragment != null &&
+            !mNoteEditorFragment!!.isPlaceholderVisible()
 
-    public void checkEmptyListText(boolean isSearch) {
+    fun checkEmptyListText(isSearch: Boolean) {
         if (isSearch) {
             getNoteListFragment().setEmptyListButton(
-                isSearchQueryNotNull() ?
-                    getString(R.string.empty_notes_search_button, mSearchView.getQuery().toString()) :
+                if (isSearchQueryNotNull()) {
+                    getString(R.string.empty_notes_search_button, mSearchView!!.query.toString())
+                } else {
                     getString(R.string.empty_notes_search_button_default)
-            );
-            getNoteListFragment().setEmptyListImage(-1);
-            getNoteListFragment().setEmptyListMessage(getString(R.string.empty_notes_search));
+                }
+            )
+            getNoteListFragment().setEmptyListImage(-1)
+            getNoteListFragment().setEmptyListMessage(getString(R.string.empty_notes_search))
         } else if (mSelectedTag != null) {
-            getNoteListFragment().setEmptyListButton("");
+            getNoteListFragment().setEmptyListButton("")
 
-            if (mSelectedTag.id == ALL_NOTES_ID) {
-                getNoteListFragment().setEmptyListImage(R.drawable.ic_notes_24dp);
-                getNoteListFragment().setEmptyListMessage(getString(R.string.empty_notes_all));
-            } else if (mSelectedTag.id == TRASH_ID) {
-                getNoteListFragment().setEmptyListImage(R.drawable.ic_trash_24dp);
-                getNoteListFragment().setEmptyListMessage(getString(R.string.empty_notes_trash));
+            if (mSelectedTag!!.id == ALL_NOTES_ID.toLong()) {
+                getNoteListFragment().setEmptyListImage(R.drawable.ic_notes_24dp)
+                getNoteListFragment().setEmptyListMessage(getString(R.string.empty_notes_all))
+            } else if (mSelectedTag!!.id == TRASH_ID.toLong()) {
+                getNoteListFragment().setEmptyListImage(R.drawable.ic_trash_24dp)
+                getNoteListFragment().setEmptyListMessage(getString(R.string.empty_notes_trash))
                 AnalyticsTracker.track(
                     LIST_TRASH_VIEWED,
                     CATEGORY_NOTE,
                     "trash_filter_selected"
-                );
-            } else if (mSelectedTag.id == UNTAGGED_NOTES_ID) {
-                getNoteListFragment().setEmptyListImage(R.drawable.ic_untagged_24dp);
-                getNoteListFragment().setEmptyListMessage(getString(R.string.empty_notes_untagged));
+                )
+            } else if (mSelectedTag!!.id == UNTAGGED_NOTES_ID.toLong()) {
+                getNoteListFragment().setEmptyListImage(R.drawable.ic_untagged_24dp)
+                getNoteListFragment().setEmptyListMessage(getString(R.string.empty_notes_untagged))
             } else {
-                getNoteListFragment().setEmptyListImage(R.drawable.ic_tag_24dp);
-                getNoteListFragment().setEmptyListMessage(getString(R.string.empty_notes_tag, mSelectedTag.name));
+                getNoteListFragment().setEmptyListImage(R.drawable.ic_tag_24dp)
+                getNoteListFragment().setEmptyListMessage(getString(R.string.empty_notes_tag, mSelectedTag!!.name))
             }
         } else {
-            getNoteListFragment().setEmptyListButton("");
-            getNoteListFragment().setEmptyListImage(R.drawable.ic_notes_24dp);
-            getNoteListFragment().setEmptyListMessage(getString(R.string.empty_notes_all));
+            getNoteListFragment().setEmptyListButton("")
+            getNoteListFragment().setEmptyListImage(R.drawable.ic_notes_24dp)
+            getNoteListFragment().setEmptyListMessage(getString(R.string.empty_notes_all))
         }
     }
 
-    public void showDetailPlaceholder() {
+    fun showDetailPlaceholder() {
         if (DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment != null) {
-            mCurrentNote = null;
-            mNoteEditorFragment.setPlaceholderVisible(true);
-            mNoteEditorFragment.clearMarkdown();
-            mNoteEditorFragment.hideMarkdown();
-            mIsShowingMarkdown = false;
+            mCurrentNote = null
+            mNoteEditorFragment!!.setPlaceholderVisible(true)
+            mNoteEditorFragment!!.clearMarkdown()
+            mNoteEditorFragment!!.hideMarkdown()
+            mIsShowingMarkdown = false
         }
     }
 
@@ -1722,98 +1693,106 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
      * Drop note change events until the next onResume. Replaces stopListeningToNotesBucket,
      * which removed the bucket listeners outright for the same window.
      */
-    public void muteNoteChanges() {
-        mNotesActivityStreams.mute();
+    fun muteNoteChanges() {
+        mNotesActivityStreams!!.mute()
     }
 
     // Returns the appropriate view to show the undo bar within
-    private View getUndoView() {
-        View undoView = mFragmentsContainer;
+    private fun getUndoView(): View? {
+        var undoView = mFragmentsContainer
+        val fragment = mNoteListFragment
         if (!DisplayUtils.isLargeScreenLandscape(this) &&
-            getNoteListFragment() != null &&
-            getNoteListFragment().getRootView() != null) {
-            undoView = getNoteListFragment().getRootView();
+            fragment != null &&
+            fragment.rootView != null
+        ) {
+            undoView = fragment.rootView
         }
 
-        return undoView;
+        return undoView
     }
 
-    public void showUndoBarWithNoteIds(List<String> noteIds) {
+    fun showUndoBarWithNoteIds(noteIds: List<String>) {
         if (mUndoBarController != null) {
-            mUndoBarController.setDeletedNoteIds(noteIds);
-            mUndoBarController.showUndoBar(
+            mUndoBarController!!.deletedNoteIds = noteIds
+            mUndoBarController!!.showUndoBar(
                 getUndoView(),
-                getResources().getQuantityString(R.plurals.trashed_notes, noteIds.size(), noteIds.size())
-            );
+                resources.getQuantityString(R.plurals.trashed_notes, noteIds.size, noteIds.size)
+            )
         }
     }
 
-    private void togglePreview(MenuItem item) {
-        boolean previewEnabled;
+    private fun togglePreview(item: MenuItem) {
+        val previewEnabled: Boolean
         if (mIsShowingMarkdown) {
-            setIconAfterAnimation(item, R.drawable.av_visibility_on_off_24dp, R.string.markdown_show);
-            setMarkdownShowing(false);
-            previewEnabled = false;
+            setIconAfterAnimation(item, R.drawable.av_visibility_on_off_24dp, R.string.markdown_show)
+            setMarkdownShowing(false)
+            previewEnabled = false
         } else {
-            setIconAfterAnimation(item, R.drawable.av_visibility_off_on_24dp, R.string.markdown_hide);
-            setMarkdownShowing(true);
-            previewEnabled = true;
+            setIconAfterAnimation(item, R.drawable.av_visibility_off_on_24dp, R.string.markdown_hide)
+            setMarkdownShowing(true)
+            previewEnabled = true
         }
 
-        mCurrentNote.setPreviewEnabled(previewEnabled);
-        mNotesActivityStreams.setPreviewEnabled(mCurrentNote.getSimperiumKey(), previewEnabled);
+        mCurrentNote!!.isPreviewEnabled = previewEnabled
+        mNotesActivityStreams!!.setPreviewEnabled(mCurrentNote!!.simperiumKey, previewEnabled)
     }
 
-    private void toggleSidebar(MenuItem item) {
-        FragmentTransaction ft = getSupportFragmentManager().beginTransaction();
+    private fun toggleSidebar(item: MenuItem) {
+        val ft = supportFragmentManager.beginTransaction()
 
-        if (mNoteListFragment.isHidden()) {
-            ft.show(mNoteListFragment);
-            setIconAfterAnimation(item, R.drawable.av_list_hide_show_24dp, R.string.list_hide);
+        if (mNoteListFragment!!.isHidden) {
+            ft.show(mNoteListFragment!!)
+            setIconAfterAnimation(item, R.drawable.av_list_hide_show_24dp, R.string.list_hide)
         } else {
-            ft.hide(mNoteListFragment);
-            setIconAfterAnimation(item, R.drawable.av_list_show_hide_24dp, R.string.list_show);
+            ft.hide(mNoteListFragment!!)
+            setIconAfterAnimation(item, R.drawable.av_list_show_hide_24dp, R.string.list_show)
         }
 
-        ft.commitNowAllowingStateLoss();
-        mIsTabletFullscreen = mNoteListFragment.isHidden();
+        ft.commitNowAllowingStateLoss()
+        mIsTabletFullscreen = mNoteListFragment!!.isHidden
     }
 
     /* Note change stream, collected on Main by NotesActivityStreams */
     // the initial network index finished downloading
-    @Override
-    public void onIndexingComplete() {
-        setToolbarProgressVisibility(false);
+    override fun onIndexingComplete() {
+        setToolbarProgressVisibility(false)
     }
 
     // a note changed somewhere, refresh the list
-    @Override
-    public void onNotesChanged() {
-        mNoteListFragment.refreshList();
+    override fun onNotesChanged() {
+        mNoteListFragment!!.refreshList()
     }
 
-    @Override
-    public void onNoteSaved(@NonNull Note note) {
-        if (mCurrentNote != null && note.getSimperiumKey().equals(mCurrentNote.getSimperiumKey())) {
-            mCurrentNote = note;
+    override fun onNoteSaved(note: Note) {
+        if (mCurrentNote != null && note.simperiumKey == mCurrentNote!!.simperiumKey) {
+            mCurrentNote = note
 
-            new Handler(Looper.getMainLooper()).postDelayed(
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        invalidateOptionsMenu();
-                    }
-                },
-                getResources().getInteger(R.integer.time_animation)
-            );
+            Handler(Looper.getMainLooper()).postDelayed(
+                { invalidateOptionsMenu() },
+                resources.getInteger(R.integer.time_animation).toLong()
+            )
         }
 
         AppLog.add(
             Type.SYNC,
-            "Saved note callback in NotesActivity (ID: " + note.getSimperiumKey() +
-                " / Title: " + note.getTitle() +
-                " / Characters: " + NoteUtils.getCharactersCount(note.getContent()) +
-                " / Words: " + NoteUtils.getWordCount(note.getContent()) + ")"
-        );
+            "Saved note callback in NotesActivity (ID: " + note.simperiumKey +
+                " / Title: " + note.title +
+                " / Characters: " + NoteUtils.getCharactersCount(note.content) +
+                " / Words: " + NoteUtils.getWordCount(note.content) + ")"
+        )
+    }
+
+    companion object {
+        const val TAG_NOTE_LIST = "noteList"
+        const val TAG_NOTE_EDITOR = "noteEditor"
+
+        const val KEY_ALREADY_LOGGED_IN = "KEY_ALREADY_LOGGED_IN"
+
+        private const val STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED = "STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED"
+
+        // Menu drawer
+        private const val GROUP_PRIMARY = 100
+        private const val GROUP_SECONDARY = 101
+        private const val GROUP_TERTIARY = 102
     }
 }

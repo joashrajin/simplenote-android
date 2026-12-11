@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.IdRes
+import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
@@ -74,6 +75,14 @@ class Simplenote : Application(), HeartbeatListener {
 
     override fun onCreate() {
         super.onCreate()
+        initializeAfterInjection()
+    }
+
+    // Everything onCreate does once Hilt has injected the fields. Split out so unit tests can run it without
+    // Hilt_Simplenote.onCreate, whose injection builds the real Simperium client.
+    @VisibleForTesting
+    @JvmName("initializeAfterInjection")
+    internal fun initializeAfterInjection() {
         sInstance = this
 
         val appLock = SimplenoteAppLock(this)

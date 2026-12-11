@@ -1,7 +1,6 @@
 package com.automattic.simplenote
 
 import android.app.Application
-import android.content.Context
 import android.os.Looper
 import androidx.appcompat.app.AppCompatDelegate
 import com.automattic.simplenote.analytics.AnalyticsTracker
@@ -36,13 +35,12 @@ import java.util.concurrent.TimeUnit
 /**
  * Characterization tests for the [Simplenote] application class. They pin the public static
  * contract (constants, [Simplenote.analyticsIsEnabled]), the observable instance helpers, and the
- * initialization order of [Simplenote.onCreate] without modifying production code.
+ * initialization order of [Simplenote.onCreate].
  *
  * [Simplenote] is bytecode-transformed by the Hilt Gradle plugin to extend the generated
  * `Hilt_Simplenote`, whose `onCreate()` runs field injection. These tests attach a manually built
- * instance and set the generated `injected` flag so `super.onCreate()` skips Dagger injection;
- * [hiltStillGeneratesTheInjectionGuard] fails first, and says why, if Hilt stops generating it.
- * The collaborators `onCreate()` touches are replaced with mocks.
+ * instance and call [Simplenote.initializeAfterInjection], the part of `onCreate()` that follows
+ * injection, so Dagger never runs. The collaborators it touches are replaced with mocks.
  *
  * Every piece of process-wide state the tests or `onCreate()` change is snapshotted and restored:
  * the analytics trackers and pending metadata, the app lock, the AppLog headers and entries, the
@@ -98,13 +96,6 @@ class SimplenoteCharacterizationTest {
     }
 
     @Test
-    fun hiltStillGeneratesTheInjectionGuard() {
-        val generated = checkNotNull(Simplenote::class.java.superclass)
-        assertEquals("Hilt_Simplenote", generated.simpleName)
-        assertEquals(Boolean::class.javaPrimitiveType, generated.getDeclaredField("injected").type)
-    }
-
-    @Test
     fun publicStaticConstants_haveExpectedValuesAndModifiers() {
         assertEquals("deletedNoteId", Simplenote.DELETED_NOTE_ID)
         assertEquals("selectedNoteId", Simplenote.SELECTED_NOTE_ID)
@@ -150,7 +141,7 @@ class SimplenoteCharacterizationTest {
     }
 
     @Test
-    fun onCreate_initializesApplicationStateInOrder() {
+    fun initializeAfterInjection_initializesApplicationStateInOrder() {
         val app = newAttachedApp()
         val simperium = mock<Simperium>()
         val user = mock<User>()
@@ -167,7 +158,7 @@ class SimplenoteCharacterizationTest {
 
         Mockito.mockStatic(AccountStreams::class.java).use {
             Mockito.mockConstruction(AnalyticsTrackerNosara::class.java).use { constructions ->
-                app.onCreate()
+                app.initializeAfterInjection()
 
                 // sInstance is assigned before the heartbeat listener is registered.
                 assertSame(app, sInstanceAtHeartbeat)
@@ -199,7 +190,7 @@ class SimplenoteCharacterizationTest {
 
         Mockito.mockStatic(AccountStreams::class.java).use {
             Mockito.mockConstruction(AnalyticsTrackerNosara::class.java).use {
-                app.onCreate()
+                app.initializeAfterInjection()
             }
         }
         val timeout = WebSocketManager.HEARTBEAT_INTERVAL * 2L
@@ -216,14 +207,7 @@ class SimplenoteCharacterizationTest {
 
     private fun newAttachedApp(): Simplenote {
         val app = Simplenote()
-        val base = RuntimeEnvironment.getApplication().baseContext
-        Application::class.java.getDeclaredMethod("attach", Context::class.java)
-            .apply { isAccessible = true }
-            .invoke(app, base)
-        // See hiltStillGeneratesTheInjectionGuard: Hilt_Simplenote.onCreate injects unless this is set.
-        checkNotNull(Simplenote::class.java.superclass).getDeclaredField("injected")
-            .apply { isAccessible = true }
-            .setBoolean(app, true)
+        shadowOf(app).callAttach(RuntimeEnvironment.getApplication().baseContext)
         return app
     }
 

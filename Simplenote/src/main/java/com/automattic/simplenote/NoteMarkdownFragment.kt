@@ -23,7 +23,7 @@ import androidx.core.view.size
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import com.automattic.simplenote.Simplenote.SCROLL_POSITION_PREFERENCES
+import com.automattic.simplenote.Simplenote.Companion.SCROLL_POSITION_PREFERENCES
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_NOTE
 import com.automattic.simplenote.databinding.FragmentNoteErrorBinding

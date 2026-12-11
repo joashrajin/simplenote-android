@@ -8,6 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +36,11 @@ class PasscodePreferenceStoreStateTest {
         dedicated.edit().clear().commit()
         legacy.edit().clear().commit()
         keystoreClears = 0
+        PasscodePreferenceStore.resetPendingCleanupForTesting()
+    }
+
+    @After
+    fun tearDown() {
         PasscodePreferenceStore.resetPendingCleanupForTesting()
     }
 
@@ -364,6 +370,68 @@ class PasscodePreferenceStoreStateTest {
         assertTrue(dedicated.contains(PasscodePreferenceStore.HMAC_PASSWORD_KEY))
     }
 
+    @Test
+    fun legacyMd5TakesPrecedenceOverPlainPasswordKey() {
+        markMigrated()
+        dedicated.edit()
+            .putString(PasscodePreferenceStore.OLD_PASSWORD_KEY, "md5")
+            .putInt(PasscodePreferenceStore.PASSWORD_KEY, 1)
+            .commit()
+
+        assertEquals(PasscodePreferenceStore.StoredPassword.LegacyMd5("md5"), store().getPassword())
+    }
+
+    @Test
+    fun failedMigrationCommitStillServesLegacyValuesAndKeepsThemInLegacyStore() {
+        legacy.edit().putString(PasscodePreferenceStore.HMAC_PASSWORD_KEY, "legacy-hmac").commit()
+        val failing = FailingCommits(dedicated)
+        failing.failing = true
+
+        val result = store(dedicatedPrefs = failing.prefs).getPassword()
+
+        assertEquals(PasscodePreferenceStore.StoredPassword.HmacV1("legacy-hmac"), result)
+        assertTrue(legacy.contains(PasscodePreferenceStore.HMAC_PASSWORD_KEY))
+        assertFalse(dedicated.contains(PasscodePreferenceStore.HMAC_PASSWORD_KEY))
+        assertFalse(dedicated.contains(PasscodePreferenceStore.MIGRATION_COMPLETE_KEY))
+    }
+
+    @Test
+    fun setFingerprintEnabledReturnsFalseAndWritesNothingWhenStoredTypesAreInvalid() {
+        markMigrated()
+        dedicated.edit().putInt(PasscodePreferenceStore.HMAC_PASSWORD_KEY, 5).commit()
+
+        assertFalse(store().setFingerprintEnabled(false))
+        assertFalse(dedicated.contains(PasscodePreferenceStore.FINGERPRINT_KEY))
+        assertEquals(5, dedicated.getInt(PasscodePreferenceStore.HMAC_PASSWORD_KEY, -1))
+    }
+
+    @Test
+    fun clearPasscodeWithRetrySucceedsWhenOnlyFirstAttemptFails() {
+        markMigrated()
+        dedicated.edit().putString(PasscodePreferenceStore.HMAC_PASSWORD_KEY, "hmac").commit()
+        val failing = FailingCommits(dedicated)
+        failing.failuresRemaining = 1
+
+        assertTrue(store(dedicatedPrefs = failing.prefs).clearPasscodeWithRetry())
+
+        assertEquals(2, failing.commitAttempts)
+        assertEquals(1, keystoreClears)
+        assertFalse(dedicated.contains(PasscodePreferenceStore.HMAC_PASSWORD_KEY))
+    }
+
+    @Test
+    fun clearPasscodeWithRetrySkipsKeystoreWhenLegacyRemovalFails() {
+        markMigrated()
+        legacy.edit().putInt(PasscodePreferenceStore.PASSWORD_KEY, 3).commit()
+        val failing = FailingCommits(legacy)
+        failing.failing = true
+
+        assertFalse(store(legacyPrefs = failing.prefs).clearPasscodeWithRetry())
+
+        assertEquals(0, keystoreClears)
+        assertTrue(legacy.contains(PasscodePreferenceStore.PASSWORD_KEY))
+    }
+
     private fun desEncrypt(clearText: String): String {
         val key = SecretKeyFactory.getInstance("DES")
             .generateSecret(DESKeySpec(DES_SECRET.toByteArray(StandardCharsets.UTF_8)))
@@ -375,6 +443,7 @@ class PasscodePreferenceStoreStateTest {
     private class FailingCommits(private val delegate: SharedPreferences) {
         @Volatile
         var failing = false
+        var failuresRemaining = 0
         var commitAttempts = 0
 
         val prefs: SharedPreferences = Proxy.newProxyInstance(
@@ -393,7 +462,12 @@ class PasscodePreferenceStoreStateTest {
             ) { _, method, args ->
                 if (method.name == "commit") {
                     commitAttempts++
-                    if (failing) false else invoke(method, editor, args)
+                    if (failing || failuresRemaining > 0) {
+                        if (failuresRemaining > 0) failuresRemaining--
+                        false
+                    } else {
+                        invoke(method, editor, args)
+                    }
                 } else {
                     val result = invoke(method, editor, args)
                     if (result === editor) proxy else result

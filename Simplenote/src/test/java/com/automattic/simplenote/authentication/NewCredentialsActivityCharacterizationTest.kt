@@ -13,7 +13,6 @@ import android.os.Bundle
 import android.os.Looper
 import android.view.MenuItem
 import android.view.View
-import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.AppCompatButton
@@ -38,14 +37,15 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mockStatic
 import org.mockito.MockedStatic
 import org.mockito.kotlin.any
-import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -141,6 +141,8 @@ class NewCredentialsActivityCharacterizationTest {
 
     @Test
     fun debugLoginPrefillsEmailAndPasswordFromBuildConfigWhenNoExtrasGiven() {
+        // BuildConfig.LOGIN_* are blank without decrypted secrets, which would make this assertion vacuous.
+        assumeTrue(BuildConfig.DEBUG && BuildConfig.LOGIN_EMAIL.isNotEmpty())
         val activity = launch(isLogin = true)
 
         assertEquals(BuildConfig.LOGIN_EMAIL, emailLayout(activity).editText!!.text.toString())
@@ -189,6 +191,15 @@ class NewCredentialsActivityCharacterizationTest {
     }
 
     @Test
+    fun validEmailWithoutHideFlagKeepsEmailInputAndHidesPasswordPrompt() {
+        val activity = launch(isLogin = true, email = "me@example.com")
+
+        val message = activity.findViewById<TextView>(R.id.login_with_password_email_message)
+        assertEquals(View.GONE, message.visibility)
+        assertEquals(View.VISIBLE, emailLayout(activity).visibility)
+    }
+
+    @Test
     fun savedStateRestoresEmailAndPassword() {
         val saved = Bundle().apply {
             putString("STATE_EMAIL", "saved@example.com")
@@ -220,7 +231,9 @@ class NewCredentialsActivityCharacterizationTest {
         setNetworkAvailable(true)
         val activity = launch(isLogin = true, email = "me@example.com", password = "hunter22", automate = true)
 
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(700))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        verify(simperium, never()).authorizeUser(any(), any(), any())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
 
         verify(simperium).authorizeUser(eq("me@example.com"), eq("hunter22"), any())
         assertNotNull(progressDialog(activity))
@@ -267,6 +280,7 @@ class NewCredentialsActivityCharacterizationTest {
         val activity = launch(email = "bad")
         val editText = emailLayout(activity).editText!!
         editText.onFocusChangeListener.onFocusChange(editText, false)
+        assertNotNull(emailLayout(activity).error)
 
         editText.setText("good@example.com")
         editText.onFocusChangeListener.onFocusChange(editText, false)
@@ -279,6 +293,7 @@ class NewCredentialsActivityCharacterizationTest {
         val activity = launch(email = "bad")
         val editText = emailLayout(activity).editText!!
         editText.onFocusChangeListener.onFocusChange(editText, false)
+        assertNotNull(emailLayout(activity).error)
 
         editText.onFocusChangeListener.onFocusChange(editText, true)
 
@@ -300,6 +315,7 @@ class NewCredentialsActivityCharacterizationTest {
         val activity = launch(password = "short")
         val editText = passwordLayout(activity).editText!!
         editText.onFocusChangeListener.onFocusChange(editText, false)
+        assertNotNull(passwordLayout(activity).error)
 
         editText.onFocusChangeListener.onFocusChange(editText, true)
         assertNull(passwordLayout(activity).error)
@@ -566,6 +582,9 @@ class NewCredentialsActivityCharacterizationTest {
         assertEquals(Intent.ACTION_VIEW, started.action)
         val resetPrefix = "https://app.simplenote.com/reset/?redirect=simplenote://launch&email="
         assertTrue(started.dataString!!.startsWith(resetPrefix))
+        // Pins current behaviour: the email is passed as a single Array vararg, so it is not substituted.
+        assertFalse(started.dataString!!.contains("me%40example.com"))
+        assertTrue(started.dataString!!.contains("Ljava.lang.Object"))
         assertEquals("", passwordLayout(activity).editText!!.text.toString())
     }
 
@@ -602,6 +621,8 @@ class NewCredentialsActivityCharacterizationTest {
 
         val started = shadowOf(activity).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, started.action)
+        assertTrue(started.dataString!!.startsWith("https://app.simplenote.com/reset/?redirect=simplenote://launch"))
+        assertTrue(started.dataString!!.contains("Ljava.lang.Object"))
         assertEquals("", passwordLayout(activity).editText!!.text.toString())
     }
 

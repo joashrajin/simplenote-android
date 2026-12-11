@@ -20,7 +20,7 @@ import androidx.core.view.MenuCompat
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
-import com.automattic.simplenote.Simplenote.SCROLL_POSITION_PREFERENCES
+import com.automattic.simplenote.Simplenote.Companion.SCROLL_POSITION_PREFERENCES
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_NOTE
 import com.automattic.simplenote.models.Note

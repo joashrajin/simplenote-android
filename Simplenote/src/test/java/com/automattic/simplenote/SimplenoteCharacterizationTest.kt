@@ -2,15 +2,17 @@ package com.automattic.simplenote
 
 import android.app.Application
 import android.content.Context
+import android.os.Looper
+import androidx.appcompat.app.AppCompatDelegate
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTrackerNosara
 import com.automattic.simplenote.utils.AppLog
 import com.simperium.Simperium
+import com.simperium.android.WebSocketManager
 import com.simperium.client.User
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -23,11 +25,13 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
+import java.util.concurrent.TimeUnit
 
 /**
  * Characterization tests for the [Simplenote] application class. They pin the public static
@@ -36,8 +40,13 @@ import java.lang.reflect.Modifier
  *
  * [Simplenote] is bytecode-transformed by the Hilt Gradle plugin to extend the generated
  * `Hilt_Simplenote`, whose `onCreate()` runs field injection. These tests attach a manually built
- * instance and flip the generated `injected` flag so `super.onCreate()` skips Dagger injection;
- * the collaborators `onCreate()` touches are replaced with mocks.
+ * instance and set the generated `injected` flag so `super.onCreate()` skips Dagger injection;
+ * [hiltStillGeneratesTheInjectionGuard] fails first, and says why, if Hilt stops generating it.
+ * The collaborators `onCreate()` touches are replaced with mocks.
+ *
+ * Every piece of process-wide state the tests or `onCreate()` change is snapshotted and restored:
+ * the analytics trackers and pending metadata, the app lock, the AppLog headers and entries, the
+ * AppCompat vector flag, and the static instance.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
@@ -46,6 +55,9 @@ class SimplenoteCharacterizationTest {
     private var pendingUsernameSnapshot: String? = null
     private var hasPendingMetadataSnapshot: Boolean = false
     private var appLockSnapshot: AbstractAppLock? = null
+    private var vectorsFromResourcesSnapshot: Boolean = false
+    private lateinit var appLogHeadersSnapshot: Map<Any?, Any?>
+    private lateinit var appLogEntriesSnapshot: List<Any?>
 
     @Before
     @Suppress("UNCHECKED_CAST")
@@ -54,8 +66,12 @@ class SimplenoteCharacterizationTest {
         pendingUsernameSnapshot = analyticsField("pendingUsername").get(null) as String?
         hasPendingMetadataSnapshot = analyticsField("hasPendingMetadata").get(null) as Boolean
         appLockSnapshot = AppLockManager.getInstance().getAppLock()
+        vectorsFromResourcesSnapshot = AppCompatDelegate.isCompatVectorFromResourcesEnabled()
+        synchronized(appLogLock()) {
+            appLogHeadersSnapshot = LinkedHashMap(appLogHeaders())
+            appLogEntriesSnapshot = appLogEntries().toList()
+        }
         setSInstance(null)
-        AppLog.clearForTesting()
     }
 
     @After
@@ -67,8 +83,25 @@ class SimplenoteCharacterizationTest {
         analyticsField("pendingUsername").set(null, pendingUsernameSnapshot)
         analyticsField("hasPendingMetadata").set(null, hasPendingMetadataSnapshot)
         AppLockManager.getInstance().setCurrentAppLock(appLockSnapshot)
-        AppLog.clearForTesting()
+        AppCompatDelegate.setCompatVectorFromResourcesEnabled(vectorsFromResourcesSnapshot)
+        synchronized(appLogLock()) {
+            appLogHeaders().apply {
+                clear()
+                putAll(appLogHeadersSnapshot)
+            }
+            appLogEntries().apply {
+                clear()
+                addAll(appLogEntriesSnapshot)
+            }
+        }
         setSInstance(null)
+    }
+
+    @Test
+    fun hiltStillGeneratesTheInjectionGuard() {
+        val generated = checkNotNull(Simplenote::class.java.superclass)
+        assertEquals("Hilt_Simplenote", generated.simpleName)
+        assertEquals(Boolean::class.javaPrimitiveType, generated.getDeclaredField("injected").type)
     }
 
     @Test
@@ -152,10 +185,33 @@ class SimplenoteCharacterizationTest {
 
                 assertFalse(app.bucketsAreInitialized())
                 assertTrue(app.isInBackground)
-                assertNotNull(simplenoteField("mHeartbeatHandler").get(app))
-                assertNotNull(simplenoteField("mHeartbeatRunnable").get(app))
+                assertTrue(AppCompatDelegate.isCompatVectorFromResourcesEnabled())
             }
         }
+    }
+
+    @Test
+    fun missedHeartbeatIsLoggedOneTimeoutAfterTheLastBeat() {
+        val app = newAttachedApp()
+        val simperium = mock<Simperium>()
+        whenever(simperium.getUser()).thenReturn(mock<User>())
+        app.mSimperium = simperium
+
+        Mockito.mockStatic(AccountStreams::class.java).use {
+            Mockito.mockConstruction(AnalyticsTrackerNosara::class.java).use {
+                app.onCreate()
+            }
+        }
+        val timeout = WebSocketManager.HEARTBEAT_INTERVAL * 2L
+        val mainLooper = shadowOf(Looper.getMainLooper())
+
+        app.onBeat()
+        assertTrue(AppLog.get().contains("Heartbeat received"))
+        mainLooper.idleFor(timeout - 1, TimeUnit.MILLISECONDS)
+        assertFalse(AppLog.get().contains("Heartbeat stopped"))
+
+        mainLooper.idleFor(1, TimeUnit.MILLISECONDS)
+        assertTrue(AppLog.get().contains("Heartbeat stopped"))
     }
 
     private fun newAttachedApp(): Simplenote {
@@ -164,7 +220,8 @@ class SimplenoteCharacterizationTest {
         Application::class.java.getDeclaredMethod("attach", Context::class.java)
             .apply { isAccessible = true }
             .invoke(app, base)
-        checkNotNull(app.javaClass.superclass).getDeclaredField("injected")
+        // See hiltStillGeneratesTheInjectionGuard: Hilt_Simplenote.onCreate injects unless this is set.
+        checkNotNull(Simplenote::class.java.superclass).getDeclaredField("injected")
             .apply { isAccessible = true }
             .setBoolean(app, true)
         return app
@@ -173,6 +230,17 @@ class SimplenoteCharacterizationTest {
     private fun setSInstance(value: Simplenote?) {
         simplenoteField("sInstance").set(null, value)
     }
+
+    private fun appLogField(name: String): Field =
+        AppLog::class.java.getDeclaredField(name).apply { isAccessible = true }
+
+    private fun appLogLock(): Any = appLogField("LOCK").get(AppLog)!!
+
+    @Suppress("UNCHECKED_CAST")
+    private fun appLogHeaders(): MutableMap<Any?, Any?> = appLogField("mHeaders").get(AppLog) as MutableMap<Any?, Any?>
+
+    @Suppress("UNCHECKED_CAST")
+    private fun appLogEntries(): MutableCollection<Any?> = appLogField("mQueue").get(AppLog) as MutableCollection<Any?>
 
     private fun analyticsField(name: String): Field {
         return AnalyticsTracker::class.java.getDeclaredField(name).apply { isAccessible = true }

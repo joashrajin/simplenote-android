@@ -484,7 +484,7 @@ class NoteEditorFragment :
 
             if (BrowserUtils.isWebViewInstalled(requireContext())) {
                 (rootView.findViewById<View>(R.id.stub_webview) as ViewStub).inflate()
-                mMarkdown = rootView.findViewById(R.id.markdown)
+                mMarkdown = mRootView!!.findViewById(R.id.markdown)
                 mMarkdown!!.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, url: String) {
                         super.onPageFinished(view, url)
@@ -523,8 +523,8 @@ class NoteEditorFragment :
                 mCss = ContextUtils.readCssFile(requireContext(), ThemeUtils.getCssFromStyle(requireContext()))
             } else {
                 (rootView.findViewById<View>(R.id.stub_error) as ViewStub).inflate()
-                mError = rootView.findViewById(R.id.error)
-                rootView.findViewById<View>(R.id.button).setOnClickListener {
+                mError = mRootView!!.findViewById(R.id.error)
+                mRootView!!.findViewById<View>(R.id.button).setOnClickListener {
                     BrowserUtils.launchBrowserOrShowError(requireContext(), BrowserUtils.URL_WEB_VIEW)
                 }
             }

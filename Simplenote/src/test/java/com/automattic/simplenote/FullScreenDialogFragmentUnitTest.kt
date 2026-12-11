@@ -293,6 +293,22 @@ class FullScreenDialogFragmentUnitTest {
     }
 
     @Test
+    fun recreatingTheActivityRestoresTheContentFragmentExactlyOnce() {
+        showDialog()
+        scenario.recreate()
+        ScreenshotHarness.settle()
+        scenario.onActivity { activity ->
+            val restored = activity.supportFragmentManager.findFragmentByTag(FullScreenDialogFragment.TAG)
+            assertTrue(restored is FullScreenDialogFragment)
+            val dialog = restored as FullScreenDialogFragment
+            val content = dialog.childFragmentManager.findFragmentById(R.id.full_screen_dialog_fragment_content)
+            assertNotNull(content)
+            assertSame(content, dialog.content)
+            assertEquals(1, dialog.childFragmentManager.fragments.size)
+        }
+    }
+
+    @Test
     fun getContentReturnsTheChildContentFragment() {
         val dialog = showDialog()
         val content = dialog.childFragmentManager.findFragmentById(R.id.full_screen_dialog_fragment_content)

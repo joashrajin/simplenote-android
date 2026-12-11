@@ -8,6 +8,7 @@ import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.PrefUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.BucketObjectNameInvalid
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -26,6 +27,7 @@ import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
@@ -346,5 +348,87 @@ class SimperiumPreferencesRepositoryTest {
         assertFalse(created.analyticsEnabled)
         assertFalse(repository.analyticsEnabledSnapshot())
         verify(preferencesBucket, atLeastOnce()).sync(created)
+    }
+
+    @Test
+    fun ensureAnalyticsPreferencesCreatesTheMissingObjectWithAnalyticsEnabled() = runTest {
+        whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY)).thenThrow(BucketObjectMissingException())
+        val created = preferencesObject()
+        whenever(preferencesBucket.newObject(PREFERENCES_OBJECT_KEY)).thenReturn(created)
+        val repository = repository()
+
+        repository.ensureAnalyticsPreferences()
+
+        verify(preferencesBucket).newObject(PREFERENCES_OBJECT_KEY)
+        assertEquals(true, created.properties.get("analytics_enabled"))
+        verify(preferencesBucket).sync(created)
+        assertTrue(repository.analyticsEnabledSnapshot())
+    }
+
+    @Test
+    fun ensureAnalyticsPreferencesCreatesTheObjectExactlyOnce() = runTest {
+        val created = preferencesObject()
+        whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY))
+            .thenThrow(BucketObjectMissingException())
+            .thenReturn(created)
+        whenever(preferencesBucket.newObject(PREFERENCES_OBJECT_KEY)).thenReturn(created)
+        val repository = repository()
+
+        repository.ensureAnalyticsPreferences()
+        repository.ensureAnalyticsPreferences()
+
+        verify(preferencesBucket, times(1)).newObject(PREFERENCES_OBJECT_KEY)
+        verify(preferencesBucket, times(1)).sync(created)
+    }
+
+    @Test
+    fun ensureAnalyticsPreferencesLeavesAnExistingObjectUntouched() = runTest {
+        val preferences = storedPreferences()
+        preferences.analyticsEnabled = false
+        val repository = repository()
+
+        repository.ensureAnalyticsPreferences()
+
+        verify(preferencesBucket, never()).newObject(any())
+        verify(preferencesBucket, never()).sync(preferences)
+        assertFalse(preferences.analyticsEnabled)
+        assertFalse(repository.analyticsEnabledSnapshot())
+    }
+
+    @Test
+    fun ensureAnalyticsPreferencesSwallowsAnInvalidObjectName() = runTest {
+        whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY)).thenThrow(BucketObjectMissingException())
+        whenever(preferencesBucket.newObject(PREFERENCES_OBJECT_KEY)).thenThrow(BucketObjectNameInvalid("invalid"))
+        val repository = repository()
+
+        repository.ensureAnalyticsPreferences()
+
+        verify(preferencesBucket).newObject(PREFERENCES_OBJECT_KEY)
+        verify(preferencesBucket, never()).sync(any())
+        assertTrue(repository.analyticsEnabledSnapshot())
+    }
+
+    @Test
+    fun wasSustainerReadsTheStoredFlag() = runTest {
+        val preferences = storedPreferences()
+        val repository = repository()
+        assertFalse(repository.wasSustainer())
+
+        preferences.properties.put("was_sustainer", true)
+        assertTrue(repository.wasSustainer())
+
+        preferences.properties.put("was_sustainer", 1)
+        assertTrue(repository.wasSustainer())
+
+        preferences.properties.put("was_sustainer", 0)
+        assertFalse(repository.wasSustainer())
+    }
+
+    @Test
+    fun wasSustainerIsFalseAndCreatesNothingWhenTheObjectIsMissing() = runTest {
+        whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY)).thenThrow(BucketObjectMissingException())
+
+        assertFalse(repository().wasSustainer())
+        verify(preferencesBucket, never()).newObject(any())
     }
 }

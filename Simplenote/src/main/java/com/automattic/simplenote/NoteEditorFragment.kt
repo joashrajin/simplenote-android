@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -215,7 +216,7 @@ class NoteEditorFragment :
                 mode.title = getString(R.string.link)
                 mode.setTitleOptionalHint(false)
 
-                DrawableUtils.tintMenuWithAttribute(activity!!, menu, R.attr.toolbarIconColor)
+                DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.toolbarIconColor)
             }
 
             return true
@@ -329,7 +330,7 @@ class NoteEditorFragment :
 
         mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
 
-        val iconContext = activity!!
+        val iconContext = requireActivity()
         mCallIcon = DrawableUtils.tintDrawableWithAttribute(
             iconContext,
             R.drawable.ic_call_white_24dp,
@@ -477,7 +478,7 @@ class NoteEditorFragment :
         mPlaceholderView = rootView.findViewById(R.id.placeholder)
         trackKeyboardVisibility()
 
-        if (DisplayUtils.isLargeScreenLandscape(activity!!) && mNote == null) {
+        if (DisplayUtils.isLargeScreenLandscape(requireActivity()) && mNote == null) {
             mPlaceholderView!!.visibility = View.VISIBLE
             requireActivity().invalidateOptionsMenu()
 
@@ -548,7 +549,7 @@ class NoteEditorFragment :
             }
 
             loadNote(key)
-        } else if (DisplayUtils.isLargeScreenLandscape(activity!!) && savedInstanceState != null) {
+        } else if (DisplayUtils.isLargeScreenLandscape(requireActivity()) && savedInstanceState != null) {
             // Restore selected note when in dual pane mode
             val noteId = savedInstanceState.getString(STATE_NOTE_ID)
 
@@ -561,6 +562,8 @@ class NoteEditorFragment :
         return mRootView
     }
 
+    // The Java version observed with the fragment as the lifecycle owner, and this keeps it that way.
+    @SuppressLint("FragmentLiveDataObserve")
     private fun setObservers() {
         viewModel!!.uiState.observe(this) { uiState -> updateTagList(uiState.tags) }
 
@@ -824,7 +827,7 @@ class NoteEditorFragment :
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
 
-        if (DisplayUtils.isLargeScreenLandscape(activity!!) && mNote != null) {
+        if (DisplayUtils.isLargeScreenLandscape(requireActivity()) && mNote != null) {
             outState.putString(STATE_NOTE_ID, mNote!!.simperiumKey)
         }
 
@@ -842,7 +845,7 @@ class NoteEditorFragment :
         super.onCreateOptionsMenu(menu, inflater)
 
         if (!isAdded ||
-            (!mIsFromWidget && DisplayUtils.isLargeScreenLandscape(activity!!) && mNoteMarkdownFragment == null)
+            (!mIsFromWidget && DisplayUtils.isLargeScreenLandscape(requireActivity()) && mNoteMarkdownFragment == null)
         ) {
             return
         }
@@ -1021,7 +1024,7 @@ class NoteEditorFragment :
             }
         }
 
-        DrawableUtils.tintMenuWithAttribute(activity!!, menu, R.attr.toolbarIconColor)
+        DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.toolbarIconColor)
         super.onPrepareOptionsMenu(menu)
     }
 

@@ -1,844 +1,647 @@
-package com.automattic.simplenote;
+package com.automattic.simplenote
 
-import static android.app.Activity.RESULT_OK;
-import static com.automattic.simplenote.models.Preferences.PREFERENCES_OBJECT_KEY;
-import static com.automattic.simplenote.utils.PrefUtils.ALPHABETICAL_ASCENDING;
-import static com.automattic.simplenote.utils.PrefUtils.ALPHABETICAL_ASCENDING_LABEL;
-import static com.automattic.simplenote.utils.PrefUtils.ALPHABETICAL_DESCENDING;
-import static com.automattic.simplenote.utils.PrefUtils.ALPHABETICAL_DESCENDING_LABEL;
-import static com.automattic.simplenote.utils.PrefUtils.DATE_CREATED_ASCENDING;
-import static com.automattic.simplenote.utils.PrefUtils.DATE_CREATED_ASCENDING_LABEL;
-import static com.automattic.simplenote.utils.PrefUtils.DATE_CREATED_DESCENDING;
-import static com.automattic.simplenote.utils.PrefUtils.DATE_CREATED_DESCENDING_LABEL;
-import static com.automattic.simplenote.utils.PrefUtils.DATE_MODIFIED_ASCENDING;
-import static com.automattic.simplenote.utils.PrefUtils.DATE_MODIFIED_ASCENDING_LABEL;
-import static com.automattic.simplenote.utils.PrefUtils.DATE_MODIFIED_DESCENDING;
-import static com.automattic.simplenote.utils.PrefUtils.DATE_MODIFIED_DESCENDING_LABEL;
+import android.app.Activity.RESULT_OK
+import android.content.ComponentName
+import android.content.ContentResolver
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.widget.Toast
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.annotation.StringRes
+import androidx.annotation.VisibleForTesting
+import androidx.core.app.ShareCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.preference.ListPreference
+import androidx.preference.Preference
+import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SwitchPreferenceCompat
+import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Preferences
+import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
+import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.TagsRepository
+import com.automattic.simplenote.utils.AccountNetworkUtils
+import com.automattic.simplenote.utils.AppLog
+import com.automattic.simplenote.utils.AuthUtils
+import com.automattic.simplenote.utils.BrowserUtils
+import com.automattic.simplenote.utils.DeleteAccountRequestHandler
+import com.automattic.simplenote.utils.DialogUtils
+import com.automattic.simplenote.utils.HtmlCompat
+import com.automattic.simplenote.utils.NetworkUtils
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
+import com.automattic.simplenote.utils.locale.AppLanguage
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.simperium.Simperium
+import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.BucketObjectNameInvalid
+import com.simperium.client.User
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.FileNotFoundException
+import java.io.FileOutputStream
+import java.lang.ref.WeakReference
+import javax.inject.Inject
 
-import android.app.Activity;
-import android.app.Fragment;
-import android.content.ComponentName;
-import android.content.ContentResolver;
-import android.content.Context;
-import android.content.DialogInterface;
-import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.net.Uri;
-import android.os.Build;
-import android.os.Bundle;
-import android.os.ParcelFileDescriptor;
-import android.widget.Switch;
-import android.widget.Toast;
-
-import androidx.activity.result.ActivityResult;
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
-import androidx.annotation.VisibleForTesting;
-import androidx.appcompat.app.AlertDialog;
-import androidx.core.app.ShareCompat;
-import androidx.core.util.Consumer;
-import androidx.fragment.app.FragmentActivity;
-import androidx.lifecycle.LifecycleOwnerKt;
-import androidx.preference.ListPreference;
-import androidx.preference.Preference;
-import androidx.preference.PreferenceFragmentCompat;
-import androidx.preference.SwitchPreferenceCompat;
-
-import com.automattic.simplenote.analytics.AnalyticsTracker;
-import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity;
-import com.automattic.simplenote.models.Note;
-import com.automattic.simplenote.models.Preferences;
-import com.automattic.simplenote.repositories.NotesRepository;
-import com.automattic.simplenote.repositories.TagsRepository;
-import com.automattic.simplenote.utils.AccountNetworkUtils;
-import com.automattic.simplenote.utils.AppLog;
-import com.automattic.simplenote.utils.AppLog.Type;
-import com.automattic.simplenote.utils.AuthUtils;
-import com.automattic.simplenote.utils.BrowserUtils;
-import com.automattic.simplenote.utils.DeleteAccountRequestHandler;
-import com.automattic.simplenote.utils.DialogUtils;
-import com.automattic.simplenote.utils.HtmlCompat;
-import com.automattic.simplenote.utils.NetworkUtils;
-import com.automattic.simplenote.utils.PrefUtils;
-import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment;
-import com.automattic.simplenote.utils.locale.AppLanguage;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.simperium.Simperium;
-import com.simperium.client.Bucket;
-import com.simperium.client.BucketObjectMissingException;
-import com.simperium.client.BucketObjectNameInvalid;
-import com.simperium.client.User;
-
-import org.json.JSONArray;
-import org.json.JSONObject;
-
-import java.io.FileNotFoundException;
-import java.io.FileOutputStream;
-import java.lang.ref.WeakReference;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.List;
-
-import javax.inject.Inject;
-
-import dagger.hilt.android.AndroidEntryPoint;
-import kotlinx.coroutines.Job;
-
-/**
- * A simple {@link Fragment} subclass.
- */
 @AndroidEntryPoint
-public class PreferencesFragment extends PreferenceFragmentCompat implements User.StatusChangeListener, Simperium.OnUserCreatedListener {
-    @Inject protected Bucket<Preferences> mPreferencesBucket;
-    @Inject protected Simperium mSimperium;
-    private SwitchPreferenceCompat mAnalyticsSwitch;
-    private SimplenoteProgressDialogFragment mProgressDialogFragment;
-    private Job mUnsyncedNotesCheck;
+class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListener, Simperium.OnUserCreatedListener {
+    @Inject
+    internal lateinit var mPreferencesBucket: Bucket<Preferences>
 
-    @Inject NotesRepository notesRepository;
-    @Inject TagsRepository tagsRepository;
+    @Inject
+    internal lateinit var mSimperium: Simperium
 
-    // Registered as fields so they exist before the fragment is STARTED. The document intents are built by
+    @Inject
+    internal lateinit var notesRepository: NotesRepository
+
+    @Inject
+    internal lateinit var tagsRepository: TagsRepository
+
+    private lateinit var analyticsSwitch: SwitchPreferenceCompat
+    private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
+    private var unsyncedNotesCheck: Job? = null
+
+    // Registered as properties so they exist before the fragment is STARTED. The document intents are built by
     // hand rather than through OpenDocument/CreateDocument, which would drop CATEGORY_OPENABLE.
-    private final ActivityResultLauncher<Intent> mLoginLauncher = registerForActivityResult(
-            new ActivityResultContracts.StartActivityForResult(),
-            result -> { }
-    );
-    private final ActivityResultLauncher<Intent> mImportLauncher = registerForActivityResult(
-            new ActivityResultContracts.StartActivityForResult(),
-            result -> onDocumentResult(result, this::importData)
-    );
-    private final ActivityResultLauncher<Intent> mExportLauncher = registerForActivityResult(
-            new ActivityResultContracts.StartActivityForResult(),
-            result -> onDocumentResult(result, uri -> exportData(uri, false))
-    );
-    private final ActivityResultLauncher<Intent> mExportUnsyncedLauncher = registerForActivityResult(
-            new ActivityResultContracts.StartActivityForResult(),
-            result -> onDocumentResult(result, uri -> exportData(uri, true))
-    );
-
-    public PreferencesFragment() {
-        // Required empty public constructor
+    private val loginLauncher = registerForActivityResult(StartActivityForResult()) { }
+    private val importLauncher = registerForActivityResult(StartActivityForResult()) { result ->
+        onDocumentResult(result) { uri -> importData(uri) }
+    }
+    private val exportLauncher = registerForActivityResult(StartActivityForResult()) { result ->
+        onDocumentResult(result) { uri -> exportData(uri, isUnsyncedNotes = false) }
+    }
+    private val exportUnsyncedLauncher = registerForActivityResult(StartActivityForResult()) { result ->
+        onDocumentResult(result) { uri -> exportData(uri, isUnsyncedNotes = true) }
     }
 
-    @Override
-    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
-        addPreferencesFromResource(R.xml.preferences);
+    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+        addPreferencesFromResource(R.xml.preferences)
     }
 
-    @Override
-    public void onActivityCreated(Bundle savedInstanceState) {
-        super.onActivityCreated(savedInstanceState);
+    @Deprecated("Deprecated in Java")
+    override fun onActivityCreated(savedInstanceState: Bundle?) {
+        @Suppress("DEPRECATION")
+        super.onActivityCreated(savedInstanceState)
 
-        Preference authenticatePreference = findPreference("pref_key_authenticate");
-        mSimperium.setUserStatusChangeListener(this);
-        mSimperium.setOnUserCreatedListener(this);
+        val authenticatePreference = requirePreference<Preference>("pref_key_authenticate")
+        mSimperium.setUserStatusChangeListener(this)
+        mSimperium.setOnUserCreatedListener(this)
 
-        authenticatePreference.setSummary(mSimperium.getUser().getEmail());
-        if (mSimperium.needsAuthorization()) {
-            authenticatePreference.setTitle(R.string.log_in);
-        } else {
-            authenticatePreference.setTitle(R.string.log_out);
+        authenticatePreference.summary = mSimperium.user.email
+        authenticatePreference.setTitle(if (mSimperium.needsAuthorization()) R.string.log_in else R.string.log_out)
+
+        authenticatePreference.setOnPreferenceClickListener {
+            if (!isAdded) {
+                return@setOnPreferenceClickListener false
+            }
+
+            if (mSimperium.needsAuthorization()) {
+                loginLauncher.launch(Intent(activity, SimplenoteAuthenticationActivity::class.java))
+            } else {
+                unsyncedNotesCheck = PreferencesStreams.hasUnsyncedNotes(
+                    viewLifecycleOwner.lifecycleScope,
+                    notesRepository,
+                    unsyncedNotesCheck,
+                    ::onUnsyncedNotesChecked
+                )
+            }
+            true
         }
 
-        authenticatePreference.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-            @Override
-            public boolean onPreferenceClick(Preference preference) {
-                if (!isAdded()) {
-                    return false;
-                }
+        requirePreference<Preference>("pref_key_delete_account").setOnPreferenceClickListener {
+            AnalyticsTracker.track(
+                AnalyticsTracker.Stat.USER_ACCOUNT_DELETE_REQUESTED,
+                AnalyticsTracker.CATEGORY_USER,
+                "preferences_delete_account_button"
+            )
 
-                if (mSimperium.needsAuthorization()) {
-                    Intent loginIntent = new Intent(getActivity(), SimplenoteAuthenticationActivity.class);
-                    mLoginLauncher.launch(loginIntent);
-                } else {
-                    mUnsyncedNotesCheck = PreferencesStreams.hasUnsyncedNotes(
-                            LifecycleOwnerKt.getLifecycleScope(getViewLifecycleOwner()),
-                            notesRepository,
-                            mUnsyncedNotesCheck,
-                            PreferencesFragment.this::onUnsyncedNotesChecked
-                    );
-                }
-                return true;
-            }
-        });
+            showDeleteAccountDialog()
+            true
+        }
 
-        Preference deleteAppPreference = findPreference("pref_key_delete_account");
-        deleteAppPreference.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-            @Override
-            public boolean onPreferenceClick(Preference preference) {
-                AnalyticsTracker.track(
-                        AnalyticsTracker.Stat.USER_ACCOUNT_DELETE_REQUESTED,
-                        AnalyticsTracker.CATEGORY_USER,
-                        "preferences_delete_account_button"
-                );
+        requirePreference<Preference>("pref_key_help").setOnPreferenceClickListener {
+            openInBrowser("https://simplenote.com/help")
+            true
+        }
 
-                showDeleteAccountDialog();
-                return true;
-            }
-        });
+        requirePreference<Preference>("pref_key_website").setOnPreferenceClickListener {
+            openInBrowser("http://simplenote.com")
+            true
+        }
 
-        findPreference("pref_key_help").setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-            @Override
-            public boolean onPreferenceClick(Preference preference) {
-                try {
-                    BrowserUtils.launchBrowserOrShowError(requireContext(), "https://simplenote.com/help");
-                } catch (Exception e) {
-                    toast(R.string.no_browser_available, Toast.LENGTH_LONG);
-                }
-                return true;
-            }
-        });
+        requirePreference<Preference>("pref_key_about").setOnPreferenceClickListener {
+            startActivity(Intent(activity, AboutActivity::class.java))
+            true
+        }
 
-        findPreference("pref_key_website").setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-            @Override
-            public boolean onPreferenceClick(Preference preference) {
-                try {
-                    BrowserUtils.launchBrowserOrShowError(requireContext(), "http://simplenote.com");
-                } catch (Exception e) {
-                    toast(R.string.no_browser_available, Toast.LENGTH_LONG);
-                }
-                return true;
-            }
-        });
+        requirePreference<Preference>("pref_key_import").setOnPreferenceClickListener {
+            AnalyticsTracker.track(
+                AnalyticsTracker.Stat.SETTINGS_IMPORT_NOTES,
+                AnalyticsTracker.CATEGORY_NOTE,
+                "preferences_import_data_button"
+            )
 
-        findPreference("pref_key_about").setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-            @Override
-            public boolean onPreferenceClick(Preference preference) {
-                startActivity(new Intent(getActivity(), AboutActivity.class));
-                return true;
-            }
-        });
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/json"))
+            importLauncher.launch(intent)
+            true
+        }
 
-        findPreference("pref_key_import").setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-            @Override
-            public boolean onPreferenceClick(Preference preference) {
-                AnalyticsTracker.track(
-                        AnalyticsTracker.Stat.SETTINGS_IMPORT_NOTES,
-                        AnalyticsTracker.CATEGORY_NOTE,
-                        "preferences_import_data_button"
-                );
+        requirePreference<Preference>("pref_key_export").setOnPreferenceClickListener {
+            exportLauncher.launch(createExportDocumentIntent())
+            true
+        }
 
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("*/*");
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/*", "application/json"});
-                mImportLauncher.launch(intent);
-                return true;
-            }
-        });
+        requirePreference<ListPreference>(PrefUtils.PREF_THEME).setOnPreferenceChangeListener { _, _ ->
+            AnalyticsTracker.track(
+                AnalyticsTracker.Stat.SETTINGS_THEME_UPDATED,
+                AnalyticsTracker.CATEGORY_USER,
+                "theme_preference"
+            )
+            true
+        }
 
-        findPreference("pref_key_export").setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-            @Override
-            public boolean onPreferenceClick(Preference preference) {
-                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("application/json");
-                intent.putExtra(Intent.EXTRA_TITLE, getString(R.string.export_file));
-                mExportLauncher.launch(intent);
-                return true;
-            }
-        });
+        val stylePreference = requirePreference<Preference>("pref_key_style")
+        stylePreference.summary = PrefUtils.getStyleNameFromIndexSelected(requireContext())
+        stylePreference.setOnPreferenceClickListener {
+            startActivity(Intent(requireContext(), StyleActivity::class.java))
+            true
+        }
 
-        final ListPreference themePreference = findPreference(PrefUtils.PREF_THEME);
-        themePreference.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
-            @Override
-            public boolean onPreferenceChange(Preference preference, Object newValue) {
-                updateTheme(requireActivity(), Integer.parseInt(newValue.toString()));
-                return true;
-            }
+        AppLanguage.bind(requirePreference("pref_key_app_language"), requireActivity())
 
-            private void updateTheme(Activity activity, int index) {
-                AnalyticsTracker.track(
-                        AnalyticsTracker.Stat.SETTINGS_THEME_UPDATED,
-                        AnalyticsTracker.CATEGORY_USER,
-                        "theme_preference"
-                );
-            }
-        });
-
-        final Preference stylePreference = findPreference("pref_key_style");
-        stylePreference.setSummary(PrefUtils.getStyleNameFromIndexSelected(requireContext()));
-        stylePreference.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-            @Override
-            public boolean onPreferenceClick(Preference preference) {
-                startActivity(new Intent(requireContext(), StyleActivity.class));
-                return true;
-            }
-        });
-
-        AppLanguage.bind(findPreference("pref_key_app_language"), requireActivity());
-
-        final SwitchPreferenceCompat sustainerIconPreference = findPreference("pref_key_sustainer_icon");
+        val sustainerIconPreference = requirePreference<SwitchPreferenceCompat>("pref_key_sustainer_icon")
         try {
-            boolean wasSustainer = mPreferencesBucket.get(PREFERENCES_OBJECT_KEY).getWasSustainer();
+            val wasSustainer = mPreferencesBucket.get(PREFERENCES_OBJECT_KEY).wasSustainer
             if (wasSustainer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                sustainerIconPreference.setVisible(true);
-                sustainerIconPreference.setOnPreferenceChangeListener((preference, newValue) -> {
-                    toggleSustainerAppIcon((boolean) newValue);
-
-                    return true;
-                });
+                sustainerIconPreference.isVisible = true
+                sustainerIconPreference.setOnPreferenceChangeListener { _, newValue ->
+                    toggleSustainerAppIcon(newValue as Boolean)
+                    true
+                }
             }
-        } catch (BucketObjectMissingException e) {
-            sustainerIconPreference.setVisible(false);
+        } catch (e: BucketObjectMissingException) {
+            sustainerIconPreference.isVisible = false
         }
 
-        final ListPreference sortPreference = findPreference(PrefUtils.PREF_SORT_ORDER);
-        sortPreference.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
-            @Override
-            public boolean onPreferenceChange(Preference preference, Object newValue) {
-                int index = Integer.parseInt(newValue.toString());
-                CharSequence[] entries = sortPreference.getEntries();
-                sortPreference.setSummary(entries[index]);
+        val sortPreference = requirePreference<ListPreference>(PrefUtils.PREF_SORT_ORDER)
+        sortPreference.setOnPreferenceChangeListener { _, newValue ->
+            val index = newValue.toString().toInt()
+            sortPreference.summary = sortPreference.entries[index]
 
-                if (!sortPreference.getValue().equals(newValue)) {
-                    switch (index) {
-                        case ALPHABETICAL_ASCENDING:
-                            trackSortOrder(ALPHABETICAL_ASCENDING_LABEL);
-                            break;
-                        case ALPHABETICAL_DESCENDING:
-                            trackSortOrder(ALPHABETICAL_DESCENDING_LABEL);
-                            break;
-                        case DATE_CREATED_ASCENDING:
-                            trackSortOrder(DATE_CREATED_ASCENDING_LABEL);
-                            break;
-                        case DATE_CREATED_DESCENDING:
-                            trackSortOrder(DATE_CREATED_DESCENDING_LABEL);
-                            break;
-                        case DATE_MODIFIED_ASCENDING:
-                            trackSortOrder(DATE_MODIFIED_ASCENDING_LABEL);
-                            break;
-                        case DATE_MODIFIED_DESCENDING:
-                            trackSortOrder(DATE_MODIFIED_DESCENDING_LABEL);
-                            break;
-                    }
-                }
-
-                return true;
+            if (sortPreference.value != newValue) {
+                sortOrderLabel(index)?.let(::trackSortOrder)
             }
-        });
+            true
+        }
 
-        SwitchPreferenceCompat switchPreference = findPreference("pref_key_condensed_note_list");
-        switchPreference.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
-            @Override
-            public boolean onPreferenceChange(Preference preference, Object o) {
-                if (((SwitchPreferenceCompat) preference).isChecked()) {
+        requirePreference<SwitchPreferenceCompat>("pref_key_condensed_note_list")
+            .setOnPreferenceChangeListener { preference, _ ->
+                if ((preference as SwitchPreferenceCompat).isChecked) {
                     AnalyticsTracker.track(
-                            AnalyticsTracker.Stat.SETTINGS_LIST_CONDENSED_ENABLED,
-                            AnalyticsTracker.CATEGORY_USER,
-                            "condensed_list_preference"
-                    );
+                        AnalyticsTracker.Stat.SETTINGS_LIST_CONDENSED_ENABLED,
+                        AnalyticsTracker.CATEGORY_USER,
+                        "condensed_list_preference"
+                    )
                 }
-
-                return true;
+                true
             }
-        });
 
         // Add the hyperlink to the analytics summary
-        Preference analyticsSummaryPreference = findPreference("pref_key_analytics_enabled_summary");
-        String formattedSummary = String.format(
-                getString(R.string.share_analytics_summary),
-                "<a href=\"https://automattic.com/cookies\">",
-                "</a>"
-        );
-        analyticsSummaryPreference.setSummary(HtmlCompat.fromHtml(formattedSummary));
+        val formattedSummary = String.format(
+            getString(R.string.share_analytics_summary),
+            "<a href=\"https://automattic.com/cookies\">",
+            "</a>"
+        )
+        requirePreference<Preference>("pref_key_analytics_enabled_summary").summary =
+            HtmlCompat.fromHtml(formattedSummary)
 
-        mAnalyticsSwitch = findPreference("pref_key_analytics_switch");
-        mAnalyticsSwitch.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
-            @Override
-            public boolean onPreferenceChange(Preference preference, Object newValue) {
-                try {
-                    boolean isChecked = (boolean)newValue;
-                    Preferences prefs = mPreferencesBucket.get(PREFERENCES_OBJECT_KEY);
-                    prefs.setAnalyticsEnabled(isChecked);
-                    prefs.save();
-                } catch (BucketObjectMissingException e) {
-                    e.printStackTrace();
+        analyticsSwitch = requirePreference("pref_key_analytics_switch")
+        analyticsSwitch.setOnPreferenceChangeListener { _, newValue ->
+            try {
+                val prefs = mPreferencesBucket.get(PREFERENCES_OBJECT_KEY)
+                prefs.analyticsEnabled = newValue as Boolean
+                prefs.save()
+            } catch (e: BucketObjectMissingException) {
+                e.printStackTrace()
+            }
+            true
+        }
+
+        updateAnalyticsSwitchState()
+
+        requirePreference<Preference>("pref_key_logs").setOnPreferenceClickListener {
+            startActivity(
+                ShareCompat.IntentBuilder(requireActivity())
+                    .setText(AppLog.get())
+                    .setType("text/plain")
+                    .createChooserIntent()
+            )
+            true
+        }
+    }
+
+    private fun <T : Preference> requirePreference(key: String): T = findPreference(key)!!
+
+    private fun openInBrowser(url: String) {
+        try {
+            BrowserUtils.launchBrowserOrShowError(requireContext(), url)
+        } catch (e: Exception) {
+            toast(R.string.no_browser_available, Toast.LENGTH_LONG)
+        }
+    }
+
+    private fun createExportDocumentIntent(): Intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("application/json")
+        .putExtra(Intent.EXTRA_TITLE, getString(R.string.export_file))
+
+    private fun toggleSustainerAppIcon(enabled: Boolean) {
+        val packageManager = context?.packageManager ?: return
+        val componentPackage = if (BuildConfig.DEBUG) "com.automattic.simplenote.debug" else "com.automattic.simplenote"
+
+        val enabledState = PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        val disabledState = PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+
+        packageManager.setComponentEnabledSetting(
+            ComponentName(componentPackage, "com.automattic.simplenote.NotesActivity"),
+            if (enabled) disabledState else enabledState,
+            PackageManager.DONT_KILL_APP
+        )
+
+        packageManager.setComponentEnabledSetting(
+            ComponentName(componentPackage, "com.automattic.simplenote.NotesActivitySustainerAlias"),
+            if (enabled) enabledState else disabledState,
+            PackageManager.DONT_KILL_APP
+        )
+    }
+
+    private fun showProgressDialogDeleteAccount() {
+        val activity = activity ?: return
+
+        progressDialogFragment = SimplenoteProgressDialogFragment.newInstance(getString(R.string.requesting_message))
+            .also { it.show(activity.supportFragmentManager, SimplenoteProgressDialogFragment.TAG) }
+    }
+
+    private fun closeProgressDialogDeleteAccount() {
+        val dialog = progressDialogFragment
+        if (dialog != null && !dialog.isHidden) {
+            dialog.dismiss()
+            progressDialogFragment = null
+        }
+    }
+
+    private fun showDeleteAccountDialog() {
+        val context = context ?: return
+
+        val deleteAccountHandler: DeleteAccountRequestHandler = DeleteAccountRequestHandlerImpl(this)
+
+        val userEmail = mSimperium.user.email
+        MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
+            .setTitle(R.string.delete_account)
+            .setMessage(getString(R.string.delete_account_email_message, userEmail))
+            .setPositiveButton(R.string.delete_account) { _, _ ->
+                if (activity == null) {
+                    return@setPositiveButton
                 }
 
-                return true;
-            }
-        });
+                showProgressDialogDeleteAccount()
 
-        updateAnalyticsSwitchState();
-
-        findPreference("pref_key_logs").setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
-            @Override
-            public boolean onPreferenceClick(Preference preference) {
-                startActivity(
-                    ShareCompat.IntentBuilder.from(requireActivity())
-                        .setText(AppLog.get())
-                        .setType("text/plain")
-                        .createChooserIntent()
-                );
-                return true;
-            }
-        });
-    }
-
-    private void toggleSustainerAppIcon(boolean enabled) {
-        Context context = getContext();
-        if (context == null) {
-            return;
-        }
-
-        PackageManager packageManager = context.getPackageManager();
-        String componentPackage = BuildConfig.DEBUG ? "com.automattic.simplenote.debug" : "com.automattic.simplenote";
-
-        ComponentName mainComponent = new ComponentName(componentPackage, "com.automattic.simplenote.NotesActivity");
-        packageManager.setComponentEnabledSetting(
-                mainComponent,
-                enabled ? PackageManager.COMPONENT_ENABLED_STATE_DISABLED : PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                PackageManager.DONT_KILL_APP
-        );
-
-        ComponentName sustainerComponent = new ComponentName(componentPackage, "com.automattic.simplenote.NotesActivitySustainerAlias");
-        packageManager.setComponentEnabledSetting(
-                sustainerComponent,
-                enabled ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                PackageManager.DONT_KILL_APP
-        );
-    }
-
-    private void showProgressDialogDeleteAccount() {
-        FragmentActivity activity = getActivity();
-        if (activity == null) {
-            return;
-        }
-
-        mProgressDialogFragment = SimplenoteProgressDialogFragment.newInstance(getString(R.string.requesting_message));
-        mProgressDialogFragment.show(activity.getSupportFragmentManager(), SimplenoteProgressDialogFragment.TAG);
-    }
-
-    private void closeProgressDialogDeleteAccount() {
-        if (mProgressDialogFragment != null && !mProgressDialogFragment.isHidden()) {
-            mProgressDialogFragment.dismiss();
-            mProgressDialogFragment = null;
-        }
-    }
-
-    private void showDeleteAccountDialog() {
-        Context context = getContext();
-        if (context == null) {
-            return;
-        }
-
-        final DeleteAccountRequestHandler deleteAccountHandler = new DeleteAccountRequestHandlerImpl(this);
-
-        String userEmail = mSimperium.getUser().getEmail();
-        final AlertDialog dialogDeleteAccount =
-                new MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
-                .setTitle(R.string.delete_account)
-                .setMessage(getString(R.string.delete_account_email_message, userEmail))
-                .setPositiveButton(R.string.delete_account, new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface dialogInterface, int i) {
-                            FragmentActivity activity = getActivity();
-                            if (activity == null) {
-                                return;
-                            }
-
-                            showProgressDialogDeleteAccount();
-
-                            // makeDeleteAccountRequest can throw an exception when it cannot build
-                            // the JSON object. In those cases, we show the error dialog since
-                            // it can be related to memory constraints or something else that is
-                            // just a transient fault
-                            try {
-                                if (NetworkUtils.isNetworkAvailable(requireContext())) {
-                                    AppLog.add(Type.ACCOUNT, "Making request to delete account");
-                                    String userToken = mSimperium.getUser().getAccessToken();
-                                    AccountNetworkUtils.makeDeleteAccountRequest(
-                                            userEmail,
-                                            userToken,
-                                            deleteAccountHandler);
-                                } else {
-                                    AppLog.add(Type.ACCOUNT, "No connectivity to make request to delete account");
-                                    closeProgressDialogDeleteAccount();
-                                    showDialogDeleteAccountNoConnectivity();
-                                }
-
-                            } catch (IllegalArgumentException exception) {
-                                AppLog.add(Type.ACCOUNT, "Error trying to make request " +
-                                        "to delete account. Error: " + exception.getMessage());
-                                closeProgressDialogDeleteAccount();
-                                showDialogDeleteAccountError();
-                            }
-                        }
+                // makeDeleteAccountRequest can throw an exception when it cannot build
+                // the JSON object. In those cases, we show the error dialog since
+                // it can be related to memory constraints or something else that is
+                // just a transient fault
+                try {
+                    if (NetworkUtils.isNetworkAvailable(requireContext())) {
+                        AppLog.add(AppLog.Type.ACCOUNT, "Making request to delete account")
+                        val userToken = mSimperium.user.accessToken
+                        AccountNetworkUtils.makeDeleteAccountRequest(userEmail, userToken, deleteAccountHandler)
+                    } else {
+                        AppLog.add(AppLog.Type.ACCOUNT, "No connectivity to make request to delete account")
+                        closeProgressDialogDeleteAccount()
+                        showDialogDeleteAccountNoConnectivity()
                     }
-                )
-                .setNegativeButton(R.string.cancel, null)
-                .create();
-
-        dialogDeleteAccount.show();
+                } catch (exception: IllegalArgumentException) {
+                    AppLog.add(
+                        AppLog.Type.ACCOUNT,
+                        "Error trying to make request to delete account. Error: " + exception.message
+                    )
+                    closeProgressDialogDeleteAccount()
+                    showDialogDeleteAccountError()
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+            .show()
     }
 
-    private void showDialogDeleteAccountNoConnectivity() {
-        FragmentActivity activity = getActivity();
-        if (activity == null) {
-            return;
-        }
+    private fun showDialogDeleteAccountNoConnectivity() {
+        val activity = activity ?: return
 
-        AlertDialog dialogDeleteAccountConfirmation = new MaterialAlertDialogBuilder(activity)
-                .setTitle(R.string.error)
-                .setMessage(R.string.simperium_dialog_message_network)
-                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialogInterface, int i) {
-                                dialogInterface.dismiss();
-                            }
-                        }
-                )
-                .create();
-
-        dialogDeleteAccountConfirmation.show();
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.error)
+            .setMessage(R.string.simperium_dialog_message_network)
+            .setPositiveButton(android.R.string.ok) { dialogInterface, _ -> dialogInterface.dismiss() }
+            .create()
+            .show()
     }
 
-    private void showDialogDeleteAccountError() {
-        Context context = getContext();
-        if (context == null) {
-            return;
-        }
+    private fun showDialogDeleteAccountError() {
+        val context = context ?: return
 
-        DialogUtils.showDialogWithEmail(
-                context,
-                getString(R.string.error_ocurred_message)
-        );
+        DialogUtils.showDialogWithEmail(context, getString(R.string.error_ocurred_message))
     }
 
-    private void showDeleteAccountConfirmationDialog() {
-        FragmentActivity activity = getActivity();
-        if (activity == null) {
-            return;
-        }
+    private fun showDeleteAccountConfirmationDialog() {
+        val activity = activity ?: return
 
-        String userEmail = mSimperium.getUser().getEmail();
+        val userEmail = mSimperium.user.email
 
-        AlertDialog dialogDeleteAccountConfirmation = new MaterialAlertDialogBuilder(activity)
-                .setTitle(R.string.request_received)
-                .setMessage(getString(R.string.account_deletion_message, userEmail))
-                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialogInterface, int i) {
-                                dialogInterface.dismiss();
-                            }
-                        }
-                )
-                .create();
-
-        dialogDeleteAccountConfirmation.show();
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.request_received)
+            .setMessage(getString(R.string.account_deletion_message, userEmail))
+            .setPositiveButton(android.R.string.ok) { dialogInterface, _ -> dialogInterface.dismiss() }
+            .create()
+            .show()
     }
 
-    private void onDocumentResult(ActivityResult result, Consumer<Uri> onDocument) {
-        Intent resultData = result.getData();
-        if (result.getResultCode() != RESULT_OK || resultData == null) {
-            return;
+    private fun onDocumentResult(result: ActivityResult, onDocument: (Uri) -> Unit) {
+        val resultData = result.data
+        if (result.resultCode != RESULT_OK || resultData == null) {
+            return
         }
 
-        if (resultData.getData() == null) {
-            toast(R.string.export_message_failure);
-            return;
+        val uri = resultData.data
+        if (uri == null) {
+            toast(R.string.export_message_failure)
+            return
         }
 
-        onDocument.accept(resultData.getData());
+        onDocument(uri)
     }
 
     // LogOutTask's onPostExecute: the view lifecycle scope cancels this delivery when the view
     // dies, which is when the legacy WeakReference guard returned early.
-    private void onUnsyncedNotesChecked(Boolean hasUnsyncedNotes) {
+    private fun onUnsyncedNotesChecked(hasUnsyncedNotes: Boolean) {
         // Safety first! Check if any notes are unsynced and warn the user if so.
-        if (hasUnsyncedNotes) {
-            new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.unsynced_notes)
-                .setMessage(R.string.unsynced_notes_message)
-                .setPositiveButton(R.string.log_out_anyway,
-                    new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface dialogInterface, int i) {
-                            logOut();
-                        }
-                    }
-                )
-                .setNeutralButton(R.string.export_unsynced_notes,
-                    new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface dialogInterface, int i) {
-                            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                            intent.addCategory(Intent.CATEGORY_OPENABLE);
-                            intent.setType("application/json");
-                            intent.putExtra(Intent.EXTRA_TITLE, getString(R.string.export_file));
-                            mExportUnsyncedLauncher.launch(intent);
-                        }
-                    }
-                )
-                .setNegativeButton(R.string.cancel, null)
-                .show();
-        } else {
-            logOut();
+        if (!hasUnsyncedNotes) {
+            logOut()
+            return
         }
+
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.unsynced_notes)
+            .setMessage(R.string.unsynced_notes_message)
+            .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOut() }
+            .setNeutralButton(R.string.export_unsynced_notes) { _, _ ->
+                exportUnsyncedLauncher.launch(createExportDocumentIntent())
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
-    private void logOut() {
-        AppLog.add(Type.ACTION, "Tapped logout button (PreferencesFragment)");
+    private fun logOut() {
+        AppLog.add(AppLog.Type.ACTION, "Tapped logout button (PreferencesFragment)")
         AnalyticsTracker.track(
-                AnalyticsTracker.Stat.USER_SIGNED_OUT,
-                AnalyticsTracker.CATEGORY_USER,
-                "preferences_sign_out_button"
-        );
+            AnalyticsTracker.Stat.USER_SIGNED_OUT,
+            AnalyticsTracker.CATEGORY_USER,
+            "preferences_sign_out_button"
+        )
 
-        AuthUtils.logOut(requireContext());
+        AuthUtils.logOut(requireContext())
 
-        getActivity().finish();
+        requireActivity().finish()
     }
 
-    @Override
-    public void onUserStatusChange(User.Status status) {
-        if (isAdded() && status == User.Status.AUTHORIZED) {
+    override fun onUserStatusChange(status: User.Status) {
+        if (isAdded && status == User.Status.AUTHORIZED) {
             // User signed in
-            getActivity().runOnUiThread(new Runnable() {
-                public void run() {
-                    Preference authenticatePreference = findPreference("pref_key_authenticate");
-                    authenticatePreference.setTitle(R.string.log_out);
-                }
-            });
+            requireActivity().runOnUiThread {
+                requirePreference<Preference>("pref_key_authenticate").setTitle(R.string.log_out)
+            }
 
-            AnalyticsTracker.refreshMetadata(mSimperium.getUser().getEmail());
+            AnalyticsTracker.refreshMetadata(mSimperium.user.email)
 
             AnalyticsTracker.track(
-                    AnalyticsTracker.Stat.USER_SIGNED_IN,
-                    AnalyticsTracker.CATEGORY_USER,
-                    "signed_in_from_preferences_activity"
-            );
+                AnalyticsTracker.Stat.USER_SIGNED_IN,
+                AnalyticsTracker.CATEGORY_USER,
+                "signed_in_from_preferences_activity"
+            )
         }
     }
 
-    @Override
-    public void onUserCreated(User user) {
+    override fun onUserCreated(user: User) {
         AnalyticsTracker.track(
-                AnalyticsTracker.Stat.USER_ACCOUNT_CREATED,
-                AnalyticsTracker.CATEGORY_USER,
-                "account_created_from_preferences_activity"
-        );
+            AnalyticsTracker.Stat.USER_ACCOUNT_CREATED,
+            AnalyticsTracker.CATEGORY_USER,
+            "account_created_from_preferences_activity"
+        )
     }
 
-    private void exportData(Uri uri, boolean isUnsyncedNotes) {
+    private fun exportData(uri: Uri, isUnsyncedNotes: Boolean) {
         // The resolver is captured while the fragment is attached; the write itself must not
         // touch fragment lifecycle, since it completes even when the fragment dies mid-export.
-        final ContentResolver resolver = requireContext().getContentResolver();
+        val resolver = requireContext().contentResolver
         PreferencesStreams.exportNotes(
-                LifecycleOwnerKt.getLifecycleScope(this),
-                notesRepository,
-                notes -> writeExportedNotes(resolver, uri, isUnsyncedNotes, notes),
-                success -> toast(success ? R.string.export_message_success : R.string.export_message_failure)
-        );
+            lifecycleScope,
+            notesRepository,
+            { notes -> writeExportedNotes(resolver, uri, isUnsyncedNotes, notes) },
+            { success -> toast(if (success) R.string.export_message_success else R.string.export_message_failure) }
+        )
     }
 
-    private boolean writeExportedNotes(ContentResolver resolver, Uri uri, boolean isUnsyncedNotes, List<Note> notes) {
-        JSONObject account = new JSONObject();
+    private fun writeExportedNotes(
+        resolver: ContentResolver,
+        uri: Uri,
+        isUnsyncedNotes: Boolean,
+        notes: List<Note>
+    ): Boolean {
+        return try {
+            val activeNotes = JSONArray()
+            val trashedNotes = JSONArray()
 
-        try {
-            JSONArray activeNotes = new JSONArray();
-            JSONArray trashedNotes = new JSONArray();
-            Comparator<String> comparator = new Comparator<String>() {
-                @Override
-                public int compare(String text1, String text2) {
-                    return text1.compareToIgnoreCase(text2);
-                }
-            };
-
-            for (Note note : notes) {
-                if (isUnsyncedNotes && !note.isNew() && !note.isModified()) {
-                    continue;
+            for (note in notes) {
+                if (isUnsyncedNotes && !note.isNew && !note.isModified) {
+                    continue
                 }
 
-                JSONObject noteJson = new JSONObject();
+                val noteJson = JSONObject()
+                noteJson.put("id", note.simperiumKey)
+                noteJson.put("content", note.content)
+                noteJson.put("creationDate", note.creationDateString)
+                noteJson.put("lastModified", note.modificationDateString)
 
-                noteJson.put("id", note.getSimperiumKey());
-                noteJson.put("content", note.getContent());
-                noteJson.put("creationDate", note.getCreationDateString());
-                noteJson.put("lastModified", note.getModificationDateString());
-
-                if (note.isPinned()) {
-                    noteJson.put("pinned", note.isPinned());
+                if (note.isPinned) {
+                    noteJson.put("pinned", true)
                 }
 
-                if (note.isMarkdownEnabled()) {
-                    noteJson.put("markdown", note.isMarkdownEnabled());
+                if (note.isMarkdownEnabled) {
+                    noteJson.put("markdown", true)
                 }
 
-                if (note.getTags().size() > 0) {
-                    List<String> tags = note.getTags();
-                    Collections.sort(tags, comparator);
-                    noteJson.put("tags", new JSONArray(tags));
+                val tags = note.tags
+                if (tags.isNotEmpty()) {
+                    noteJson.put("tags", JSONArray(tags.sortedWith(String.CASE_INSENSITIVE_ORDER)))
                 }
 
-                if (!note.getPublishedUrl().isEmpty()) {
-                    noteJson.put("publicURL", note.getPublishedUrl());
+                if (note.publishedUrl.isNotEmpty()) {
+                    noteJson.put("publicURL", note.publishedUrl)
                 }
 
-                if (note.isDeleted()) {
-                    trashedNotes.put(noteJson);
+                if (note.isDeleted) {
+                    trashedNotes.put(noteJson)
                 } else {
-                    activeNotes.put(noteJson);
+                    activeNotes.put(noteJson)
                 }
             }
 
-            account.put("activeNotes", activeNotes);
-            account.put("trashedNotes", trashedNotes);
+            val account = JSONObject()
+            account.put("activeNotes", activeNotes)
+            account.put("trashedNotes", trashedNotes)
 
-            try (ParcelFileDescriptor parcelFileDescriptor = openForOverwrite(resolver, uri)) {
-                if (parcelFileDescriptor == null) {
-                    return false;
-                }
-
-                FileOutputStream fileOutputStream = new FileOutputStream(parcelFileDescriptor.getFileDescriptor());
-                fileOutputStream.write(account.toString(2).replace("\\/","/").getBytes());
-                return true;
-            }
-        } catch (Exception e) {
-            return false;
+            openForOverwrite(resolver, uri)?.use { parcelFileDescriptor ->
+                FileOutputStream(parcelFileDescriptor.fileDescriptor)
+                    .write(account.toString(2).replace("\\/", "/").toByteArray())
+                true
+            } ?: false
+        } catch (e: Exception) {
+            false
         }
     }
 
-    // "wt" truncates a larger existing file; some providers reject it, and "w" is still better than failing.
-    @VisibleForTesting
-    static ParcelFileDescriptor openForOverwrite(ContentResolver resolver, Uri uri) throws FileNotFoundException {
+    private fun importData(uri: Uri) {
         try {
-            return resolver.openFileDescriptor(uri, "wt");
-        } catch (FileNotFoundException | IllegalArgumentException | UnsupportedOperationException e) {
-            return resolver.openFileDescriptor(uri, "w");
-        }
-    }
+            AppLog.add(AppLog.Type.IMPORT, "Importing notes from $uri.")
 
-    private void importData(Uri uri) {
-        try {
-            AppLog.add(Type.IMPORT, "Importing notes from " + uri + ".");
-
-            FragmentActivity activity = getActivity();
+            val activity = activity
             if (activity == null) {
-                AppLog.add(Type.IMPORT, "Could not import notes since activity is null");
-                return;
+                AppLog.add(AppLog.Type.IMPORT, "Could not import notes since activity is null")
+                return
             }
 
-            Importer.fromUri(activity, uri, notesRepository, tagsRepository);
-            toast(R.string.import_message_success);
+            Importer.fromUri(activity, uri, notesRepository, tagsRepository)
+            toast(R.string.import_message_success)
 
-            AppLog.add(Type.IMPORT, "Notes imported correctly!");
-        } catch (Importer.ImportException e) {
-            switch (e.getReason()) {
-                case FileError:
-                    AppLog.add(Type.IMPORT, "File error while importing note. Exception: " + e.getMessage());
-
-                    toast(R.string.import_error_file);
-                    break;
-                case ParseError:
-                    AppLog.add(Type.IMPORT, "Parse error while importing note. Exception: " + e.getMessage());
-
-                    toast(R.string.import_error_parse);
-                    break;
-                case UnknownExportType:
-                    AppLog.add(Type.IMPORT, "Unknown error while importing note. Exception: " + e.getMessage());
-
-                    toast(R.string.import_unknown);
-                    break;
+            AppLog.add(AppLog.Type.IMPORT, "Notes imported correctly!")
+        } catch (e: Importer.ImportException) {
+            when (e.reason) {
+                Importer.FailureReason.FileError -> {
+                    AppLog.add(AppLog.Type.IMPORT, "File error while importing note. Exception: " + e.message)
+                    toast(R.string.import_error_file)
+                }
+                Importer.FailureReason.ParseError -> {
+                    AppLog.add(AppLog.Type.IMPORT, "Parse error while importing note. Exception: " + e.message)
+                    toast(R.string.import_error_parse)
+                }
+                Importer.FailureReason.UnknownExportType -> {
+                    AppLog.add(AppLog.Type.IMPORT, "Unknown error while importing note. Exception: " + e.message)
+                    toast(R.string.import_unknown)
+                }
             }
         }
     }
 
-    private void trackSortOrder(String label) {
+    private fun sortOrderLabel(index: Int): String? = when (index) {
+        PrefUtils.ALPHABETICAL_ASCENDING -> PrefUtils.ALPHABETICAL_ASCENDING_LABEL
+        PrefUtils.ALPHABETICAL_DESCENDING -> PrefUtils.ALPHABETICAL_DESCENDING_LABEL
+        PrefUtils.DATE_CREATED_ASCENDING -> PrefUtils.DATE_CREATED_ASCENDING_LABEL
+        PrefUtils.DATE_CREATED_DESCENDING -> PrefUtils.DATE_CREATED_DESCENDING_LABEL
+        PrefUtils.DATE_MODIFIED_ASCENDING -> PrefUtils.DATE_MODIFIED_ASCENDING_LABEL
+        PrefUtils.DATE_MODIFIED_DESCENDING -> PrefUtils.DATE_MODIFIED_DESCENDING_LABEL
+        else -> null
+    }
+
+    private fun trackSortOrder(label: String) {
         AnalyticsTracker.track(
             AnalyticsTracker.Stat.SETTINGS_SEARCH_SORT_MODE,
             AnalyticsTracker.CATEGORY_SETTING,
             label
-        );
+        )
     }
 
-    private void updateAnalyticsSwitchState() {
+    private fun updateAnalyticsSwitchState() {
         try {
-            Preferences prefs = mPreferencesBucket.get(PREFERENCES_OBJECT_KEY);
-            mAnalyticsSwitch.setChecked(prefs.getAnalyticsEnabled());
-        } catch (BucketObjectMissingException e) {
+            analyticsSwitch.isChecked = mPreferencesBucket.get(PREFERENCES_OBJECT_KEY).analyticsEnabled
+        } catch (e: BucketObjectMissingException) {
             // The preferences object doesn't exist for this user yet, create it
             try {
-                Preferences prefs = mPreferencesBucket.newObject(PREFERENCES_OBJECT_KEY);
-                prefs.setAnalyticsEnabled(true);
-                prefs.save();
-            } catch (BucketObjectNameInvalid bucketObjectNameInvalid) {
-                bucketObjectNameInvalid.printStackTrace();
+                val prefs = mPreferencesBucket.newObject(PREFERENCES_OBJECT_KEY)
+                prefs.analyticsEnabled = true
+                prefs.save()
+            } catch (bucketObjectNameInvalid: BucketObjectNameInvalid) {
+                bucketObjectNameInvalid.printStackTrace()
             }
         }
     }
 
-    private void toast(int stringId) {
-        toast(stringId, Toast.LENGTH_SHORT);
+    private fun toast(@StringRes stringId: Int, length: Int = Toast.LENGTH_SHORT) {
+        Toast.makeText(requireContext(), getString(stringId), length).show()
     }
 
-    private void toast(int stringId, int length) {
-        Toast.makeText(requireContext(), getString(stringId), length).show();
-    }
+    internal class DeleteAccountRequestHandlerImpl(fragment: PreferencesFragment) : DeleteAccountRequestHandler {
+        private val preferencesFragment = WeakReference(fragment)
 
-    static class DeleteAccountRequestHandlerImpl implements DeleteAccountRequestHandler {
-        final WeakReference<PreferencesFragment> preferencesFragment;
+        override fun onSuccess() {
+            val fragment = preferencesFragment.get() ?: return
+            val activity = fragment.activity ?: return
 
-        DeleteAccountRequestHandlerImpl(PreferencesFragment fragment) {
-            this.preferencesFragment = new WeakReference<>(fragment);
-        }
-
-        @Override
-        public void onSuccess() {
-            final PreferencesFragment fragment = preferencesFragment.get();
-            if (fragment == null) {
-                return;
-            }
-
-            FragmentActivity activity = fragment.getActivity();
-            if (activity == null) {
-                return;
-            }
-
-            AppLog.add(Type.ACCOUNT, "Request to delete account was successful");
+            AppLog.add(AppLog.Type.ACCOUNT, "Request to delete account was successful")
             AnalyticsTracker.track(
-                    AnalyticsTracker.Stat.USER_ACCOUNT_DELETE_REQUESTED,
-                    AnalyticsTracker.CATEGORY_USER,
-                    "delete_account_request_success"
-            );
+                AnalyticsTracker.Stat.USER_ACCOUNT_DELETE_REQUESTED,
+                AnalyticsTracker.CATEGORY_USER,
+                "delete_account_request_success"
+            )
 
-            activity.runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    fragment.closeProgressDialogDeleteAccount();
-                    fragment.showDeleteAccountConfirmationDialog();
-                }
-            });
+            activity.runOnUiThread {
+                fragment.closeProgressDialogDeleteAccount()
+                fragment.showDeleteAccountConfirmationDialog()
+            }
         }
 
-        @Override
-        public void onFailure() {
-            final PreferencesFragment fragment = preferencesFragment.get();
-            if (fragment == null) {
-                return;
-            }
+        override fun onFailure() {
+            val fragment = preferencesFragment.get() ?: return
+            val activity = fragment.activity ?: return
 
-            FragmentActivity activity = fragment.getActivity();
-            if (activity == null) {
-                return;
-            }
-
-            AppLog.add(Type.ACCOUNT, "Failure while calling server to delete account");
+            AppLog.add(AppLog.Type.ACCOUNT, "Failure while calling server to delete account")
             AnalyticsTracker.track(
-                    AnalyticsTracker.Stat.USER_ACCOUNT_DELETE_REQUESTED,
-                    AnalyticsTracker.CATEGORY_USER,
-                    "delete_account_request_failure"
-            );
+                AnalyticsTracker.Stat.USER_ACCOUNT_DELETE_REQUESTED,
+                AnalyticsTracker.CATEGORY_USER,
+                "delete_account_request_failure"
+            )
 
-            activity.runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    fragment.closeProgressDialogDeleteAccount();
-                    fragment.showDialogDeleteAccountError();
-                }
-            });
+            activity.runOnUiThread {
+                fragment.closeProgressDialogDeleteAccount()
+                fragment.showDialogDeleteAccountError()
+            }
         }
+    }
+
+    companion object {
+        // "wt" truncates a larger existing file; some providers reject it, and "w" is still better than failing.
+        @VisibleForTesting
+        @JvmStatic
+        @Throws(FileNotFoundException::class)
+        internal fun openForOverwrite(resolver: ContentResolver, uri: Uri): ParcelFileDescriptor? =
+            try {
+                resolver.openFileDescriptor(uri, "wt")
+            } catch (e: FileNotFoundException) {
+                resolver.openFileDescriptor(uri, "w")
+            } catch (e: IllegalArgumentException) {
+                resolver.openFileDescriptor(uri, "w")
+            } catch (e: UnsupportedOperationException) {
+                resolver.openFileDescriptor(uri, "w")
+            }
     }
 }

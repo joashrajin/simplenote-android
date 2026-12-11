@@ -57,7 +57,7 @@ Language: cy_GB
     <string name="rename_tag">Ailenwi tag</string>
     <string name="condensed_note_list">Rhestr gryno o nodiadau</string>
     <string name="open_drawer">Agor y ddrôr</string>
-    <string name="close_drawer">Cau\'r ddrôr</string>
+    <string name="menu_close_drawer">Cau\'r ddrôr</string>
     <string name="confirm_delete_tag">Ydych chi\'n siŵr eich bod am ddileu\'r tag hwn?</string>
     <string name="new_note_list">Nodyn newydd…</string>
     <string name="tag_hint">Ychwanegu tag…</string>

@@ -816,7 +816,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             val editNoteIntent = Intent(notesActivity, NoteEditorActivity::class.java)
             editNoteIntent.putExtras(arguments)
 
-            requireActivity().startActivityForResult(editNoteIntent, Simplenote.INTENT_EDIT_NOTE)
+            notesActivity.launchNoteEditor(editNoteIntent)
         }
     }
 

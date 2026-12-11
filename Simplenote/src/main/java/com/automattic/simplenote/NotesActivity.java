@@ -51,6 +51,9 @@ import android.widget.ProgressBar;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResult;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -160,6 +163,13 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     @Inject NotesRepository notesRepository;
     private NavigationTagsStream mNavigationTagsStream;
     private NotesActivityStreams mNotesActivityStreams;
+
+    private final ActivityResultLauncher<Intent> mPreferencesLauncher =
+        registerForActivityResult(new StartActivityForResult(), result -> onPreferencesResult());
+    private final ActivityResultLauncher<Intent> mEditNoteLauncher =
+        registerForActivityResult(new StartActivityForResult(), this::onEditNoteResult);
+    private final ActivityResultLauncher<Intent> mLoginLauncher =
+        registerForActivityResult(new StartActivityForResult(), this::onLoginResult);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -463,7 +473,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
                 if (mIsSettingsClicked) {
                     Intent intent = new Intent(NotesActivity.this, PreferencesActivity.class);
-                    startActivityForResult(intent, Simplenote.INTENT_PREFERENCES);
+                    mPreferencesLauncher.launch(intent);
                     mIsSettingsClicked = false;
                 }
             }
@@ -1223,7 +1233,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             String matchOffsets,
             boolean isMarkdownEnabled,
             boolean isPreviewEnabled,
-            @Nullable Bundle activityOptions) {
+            @Nullable ActivityOptionsCompat activityOptions) {
         if (!DisplayUtils.isLargeScreenLandscape(this)) {
             // Launch the editor activity
             Bundle arguments = new Bundle();
@@ -1238,7 +1248,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             Intent editNoteIntent = new Intent(this, NoteEditorActivity.class);
             editNoteIntent.putExtras(arguments);
 
-            startActivityForResult(editNoteIntent, Simplenote.INTENT_EDIT_NOTE, activityOptions);
+            mEditNoteLauncher.launch(editNoteIntent, activityOptions);
         } else {
             mNoteEditorFragment.removeScrollListener();
             mNoteEditorFragment.setNote(noteID, matchOffsets);
@@ -1345,62 +1355,62 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         AuthUtils.logOut(this);
 
         Intent intent = new Intent(NotesActivity.this, SimplenoteAuthenticationActivity.class);
-        startActivityForResult(intent, Simperium.SIGNUP_SIGNIN_REQUEST);
+        mLoginLauncher.launch(intent);
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        switch (requestCode) {
-            case Simplenote.INTENT_PREFERENCES:
-                // nbradbury - refresh note list when user returns from preferences (in case they changed anything)
-                invalidateOptionsMenu();
-                NoteListFragment fragment = getNoteListFragment();
-                if (fragment != null) {
-                    fragment.getPrefs();
-                    fragment.refreshList();
+    // The note list opens the editor through here so that the result comes back to this activity.
+    public void launchNoteEditor(Intent editNoteIntent) {
+        mEditNoteLauncher.launch(editNoteIntent);
+    }
+
+    private void onPreferencesResult() {
+        // nbradbury - refresh note list when user returns from preferences (in case they changed anything)
+        invalidateOptionsMenu();
+        NoteListFragment fragment = getNoteListFragment();
+        if (fragment != null) {
+            fragment.getPrefs();
+            fragment.refreshList();
+        }
+    }
+
+    private void onEditNoteResult(ActivityResult result) {
+        Intent data = result.getData();
+        if (result.getResultCode() == RESULT_OK && data != null) {
+            if (data.hasExtra(Simplenote.DELETED_NOTE_ID)) {
+                String noteId = data.getStringExtra(Simplenote.DELETED_NOTE_ID);
+                if (noteId != null) {
+                    List<String> deletedNoteIds = new ArrayList<>();
+                    deletedNoteIds.add(noteId);
+                    mUndoBarController.setDeletedNoteIds(deletedNoteIds);
+                    mUndoBarController.showUndoBar(getUndoView(), getString(R.string.note_deleted));
                 }
+            } else if (DisplayUtils.isLargeScreenLandscape(this) && data.hasExtra(Simplenote.SELECTED_NOTE_ID)) {
+                String selectedNoteId = data.getStringExtra(Simplenote.SELECTED_NOTE_ID);
+                boolean isPreviewEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false);
+                boolean isMarkdownEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false);
+                onNoteSelected(selectedNoteId, null, isMarkdownEnabled, isPreviewEnabled);
 
-                break;
-            case Simplenote.INTENT_EDIT_NOTE:
-                if (resultCode == RESULT_OK && data != null) {
-                    if (data.hasExtra(Simplenote.DELETED_NOTE_ID)) {
-                        String noteId = data.getStringExtra(Simplenote.DELETED_NOTE_ID);
-                        if (noteId != null) {
-                            List<String> deletedNoteIds = new ArrayList<>();
-                            deletedNoteIds.add(noteId);
-                            mUndoBarController.setDeletedNoteIds(deletedNoteIds);
-                            mUndoBarController.showUndoBar(getUndoView(), getString(R.string.note_deleted));
-                        }
-                    } else if (DisplayUtils.isLargeScreenLandscape(this) && data.hasExtra(Simplenote.SELECTED_NOTE_ID)) {
-                        String selectedNoteId = data.getStringExtra(Simplenote.SELECTED_NOTE_ID);
-                        boolean isPreviewEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false);
-                        boolean isMarkdownEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false);
-                        onNoteSelected(selectedNoteId, null, isMarkdownEnabled, isPreviewEnabled);
-
-                        // Relaunch shortcut dialog if it was showing in editor (Chrome OS).
-                        if (data.getBooleanExtra(ShortcutDialogFragment.DIALOG_VISIBLE, false)) {
-                            ShortcutDialogFragment.showShortcuts(NotesActivity.this, false);
-                        }
-                    }
+                // Relaunch shortcut dialog if it was showing in editor (Chrome OS).
+                if (data.getBooleanExtra(ShortcutDialogFragment.DIALOG_VISIBLE, false)) {
+                    ShortcutDialogFragment.showShortcuts(NotesActivity.this, false);
                 }
-                break;
-            case Simperium.SIGNUP_SIGNIN_REQUEST:
-                invalidateOptionsMenu();
+            }
+        }
+    }
 
-                AnalyticsTracker.refreshMetadata(mSimperium.getUser().getEmail());
+    private void onLoginResult(ActivityResult result) {
+        invalidateOptionsMenu();
 
-                AnalyticsTracker.track(
-                    USER_SIGNED_IN,
-                    CATEGORY_USER,
-                    "signed_in_from_login_activity"
-                );
+        AnalyticsTracker.refreshMetadata(mSimperium.getUser().getEmail());
 
-                if (resultCode == Activity.RESULT_CANCELED && userAuthenticationIsInvalid()) {
-                    finish();
-                }
+        AnalyticsTracker.track(
+            USER_SIGNED_IN,
+            CATEGORY_USER,
+            "signed_in_from_login_activity"
+        );
 
-                break;
+        if (result.getResultCode() == Activity.RESULT_CANCELED && userAuthenticationIsInvalid()) {
+            finish();
         }
     }
 
@@ -1478,7 +1488,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
                         null,
                         mCurrentNote.isMarkdownEnabled(),
                         mCurrentNote.isPreviewEnabled(),
-                        ActivityOptionsCompat.makeCustomAnimation(this, 0, 0).toBundle());
+                        ActivityOptionsCompat.makeCustomAnimation(this, 0, 0));
             }
         } else {
             // Show list/sidebar when it was hidden while in landscape orientation.

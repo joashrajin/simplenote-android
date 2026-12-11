@@ -90,7 +90,8 @@ class SettingsComponentsTest {
         setRows()
         val minimum = minimumTarget()
         for (tag in listOf(ACTION, VALUE, SWITCH, DESTRUCTIVE)) {
-            val height = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot().height
+            val bounds = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            val height = bounds.bottom - bounds.top
             assertTrue("$tag is $height tall, below the $minimum minimum", height >= minimum)
         }
     }

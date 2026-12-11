@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed the forgot-password and reset-password links on the login screen so they include your email address
 
 
 2.40

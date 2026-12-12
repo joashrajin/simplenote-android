@@ -1,6 +1,7 @@
 2.41
 -----
 * Fixed recent searches showing numbers, true/false or other non-text values synced from another app as searches
+* Fixed blank searches being saved as recent searches. A search of only spaces now lists all notes
 
 
 2.40

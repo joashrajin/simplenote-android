@@ -55,6 +55,7 @@ import android.widget.Toast;
 
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
+import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.fragment.app.ListFragment;
 import androidx.recyclerview.widget.DiffUtil;
@@ -617,7 +618,7 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
         if (hasSearchQuery()) {
             searchString = queryTags(query, mSearchString);
         }
-        if (!TextUtils.isEmpty(searchString)) {
+        if (!isBlank(searchString)) {
             query.where(new Query.FullTextMatch(new SearchTokenizer(searchString)));
             query.include(new Query.FullTextOffsets("match_offsets"));
             query.include(new Query.FullTextSnippet(Note.MATCHED_TITLE_INDEX_NAME, Note.TITLE_INDEX_NAME));
@@ -644,7 +645,7 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
             searchString = queryTags(query, mSearchString);
         }
 
-        if (!TextUtils.isEmpty(searchString)) {
+        if (!isBlank(searchString)) {
             query.where(new Query.FullTextMatch(new SearchTokenizer(searchString)));
             query.include(new Query.FullTextOffsets("match_offsets"));
             query.include(new Query.FullTextSnippet(Note.MATCHED_TITLE_INDEX_NAME, Note.TITLE_INDEX_NAME));
@@ -774,14 +775,14 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
     }
 
     public void addSearchItem(String item, int index) {
+        if (isBlank(item)) {
+            return;
+        }
+
         Preferences preferences = getPreferences();
 
         if (preferences != null) {
-            List<String> recents = preferences.getRecentSearches();
-            recents.remove(item);
-            recents.add(index, item);
-            // Trim recent searches to MAX_RECENT_SEARCHES (currently 5) if size is greater than MAX_RECENT_SEARCHES.
-            preferences.setRecentSearches(recents.subList(0, recents.size() > MAX_RECENT_SEARCHES ? MAX_RECENT_SEARCHES : recents.size()));
+            preferences.setRecentSearches(withRecentSearch(preferences.getRecentSearches(), item, index));
             preferences.save();
         } else {
             Log.e("addSearchItem", "Could not get preferences entity");
@@ -792,7 +793,7 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
         Preferences preferences = getPreferences();
 
         if (preferences != null) {
-            List<String> recents = preferences.getRecentSearches();
+            List<String> recents = nonBlankRecentSearches(preferences.getRecentSearches());
             mDeletedItemIndex = recents.indexOf(item);
             recents.remove(item);
             preferences.setRecentSearches(recents);
@@ -800,6 +801,51 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
         } else {
             Log.e("deleteSearchItem", "Could not get preferences entity");
         }
+    }
+
+    /**
+     * Returns the recent searches with item moved or added at index, ignoring blank entries
+     * and keeping at most MAX_RECENT_SEARCHES. An index outside the list is clamped to it.
+     */
+    @VisibleForTesting
+    static List<String> withRecentSearch(List<String> recents, String item, int index) {
+        List<String> updated = nonBlankRecentSearches(recents);
+        updated.remove(item);
+        updated.add(Math.max(0, Math.min(index, updated.size())), item);
+        return new ArrayList<>(updated.subList(0, Math.min(updated.size(), MAX_RECENT_SEARCHES)));
+    }
+
+    @VisibleForTesting
+    static List<String> nonBlankRecentSearches(List<String> recents) {
+        List<String> nonBlank = new ArrayList<>(recents.size());
+
+        for (String recent : recents) {
+            if (!isBlank(recent)) {
+                nonBlank.add(recent);
+            }
+        }
+
+        return nonBlank;
+    }
+
+    /**
+     * True when value is null or made only of whitespace, including no-break and other Unicode spaces.
+     */
+    @VisibleForTesting
+    static boolean isBlank(String value) {
+        if (value == null) {
+            return true;
+        }
+
+        for (int i = 0; i < value.length(); i++) {
+            char character = value.charAt(i);
+
+            if (!Character.isWhitespace(character) && !Character.isSpaceChar(character)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private Preferences getPreferences() {
@@ -823,7 +869,7 @@ public class NoteListFragment extends ListFragment implements AdapterView.OnItem
         if (preferences != null) {
             ArrayList<Suggestion> suggestions = new ArrayList<>();
 
-            for (String recent : preferences.getRecentSearches()) {
+            for (String recent : nonBlankRecentSearches(preferences.getRecentSearches())) {
                 suggestions.add(new Suggestion(recent, HISTORY));
             }
 

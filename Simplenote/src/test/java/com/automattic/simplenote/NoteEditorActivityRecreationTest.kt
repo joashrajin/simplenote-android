@@ -10,9 +10,11 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import org.junit.After
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -29,6 +31,8 @@ import java.time.Duration
  * must reach the editor the pager shows, not a new one that is never attached. The production
  * Simplenote application runs, because the editor loads its note from the application's notes
  * bucket. Native graphics lay out the note's text with real line heights, so the editor can scroll.
+ * Robolectric's Bouncy Castle refuses version 1 BKS key stores unless told otherwise, and the
+ * Simperium client loads one for its pinned certificates when the application starts.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -147,9 +151,22 @@ class NoteEditorActivityRecreationTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
     }
 
-    private companion object {
-        const val NOTE_KEY = "recreation-test-note"
-        const val LINE_COUNT = 200
-        const val FAR_LINE = 150
+    companion object {
+        private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
+        private const val NOTE_KEY = "recreation-test-note"
+        private const val LINE_COUNT = 200
+        private const val FAR_LINE = 150
+
+        @JvmStatic
+        @BeforeClass
+        fun allowSimperiumTrustStore() {
+            System.setProperty(BKS_V1_PROPERTY, "true")
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun restoreTrustStoreDefault() {
+            System.clearProperty(BKS_V1_PROPERTY)
+        }
     }
 }

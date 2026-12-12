@@ -10,6 +10,8 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModelProvider
@@ -82,6 +84,21 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
         }
 
         return infoView
+    }
+
+    override fun onStart() {
+        super.onStart()
+
+        // The sheet window is edge to edge, so the half-height peek would run under the navigation bar.
+        // Ending the sheet area above the bar, and consuming that inset, keeps every visible row clear.
+        dialog?.findViewById<View>(com.google.android.material.R.id.container)?.let { container ->
+            ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
+                val navigationBar = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, navigationBar)
+                windowInsets.inset(0, 0, 0, navigationBar)
+            }
+            ViewCompat.requestApplyInsets(container)
+        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {

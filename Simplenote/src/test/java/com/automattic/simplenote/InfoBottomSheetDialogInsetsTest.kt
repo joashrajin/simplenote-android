@@ -1,0 +1,70 @@
+package com.automattic.simplenote
+
+import android.os.Looper
+import android.view.View
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.screenshottest.AppStyle
+import com.automattic.simplenote.screenshottest.ScreenshotHarness
+import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.boundsIn
+import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.dp
+import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.layOut
+import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.systemInsets
+import dagger.hilt.android.testing.HiltAndroidRule
+import dagger.hilt.android.testing.HiltAndroidTest
+import dagger.hilt.android.testing.HiltTestApplication
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/**
+ * The info sheet opens at half height in an edge-to-edge window. Its visible part must end above
+ * the navigation bar, as it did when the sheet window still fitted the system bars, and the inset
+ * must not also pad the bottom of the sheet itself.
+ */
+@HiltAndroidTest
+@RunWith(RobolectricTestRunner::class)
+@Config(application = HiltTestApplication::class, sdk = [35])
+class InfoBottomSheetDialogInsetsTest {
+    @get:Rule
+    val hiltRule = HiltAndroidRule(this)
+
+    @Test
+    fun halfHeightSheetEndsAboveNavigationBar() {
+        ScreenshotHarness.launchSettled(TagsActivity::class.java, AppStyle.DEFAULT, darkMode = false).use { scenario ->
+            scenario.onActivity { activity ->
+                val sheetDialog = InfoBottomSheetDialog()
+                sheetDialog.show(activity.supportFragmentManager, Note("info-note-1").apply { content = "Hello" })
+                activity.supportFragmentManager.executePendingTransactions()
+                shadowOf(Looper.getMainLooper()).idle()
+                val decor = requireNotNull(sheetDialog.dialog?.window).decorView
+                val navigationBar = activity.dp(48)
+
+                ViewCompat.dispatchApplyWindowInsets(
+                    decor,
+                    systemInsets(activity.dp(24), navigationBars = Insets.of(0, 0, 0, navigationBar))
+                )
+                layOut(decor, WIDTH, HEIGHT)
+
+                val coordinator = decor.findViewById<View>(com.google.android.material.R.id.coordinator)
+                assertTrue(
+                    "sheet area ends at ${coordinator.boundsIn(decor).bottom}, under the navigation bar",
+                    coordinator.boundsIn(decor).bottom <= HEIGHT - navigationBar
+                )
+                val sheet = decor.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+                assertEquals(0, sheet.paddingBottom)
+            }
+        }
+    }
+
+    private companion object {
+        const val WIDTH = 1080
+        const val HEIGHT = 2280
+    }
+}

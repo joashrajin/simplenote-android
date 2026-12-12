@@ -27,6 +27,7 @@ import android.view.inputmethod.InputConnection;
 import android.widget.AdapterView;
 
 import androidx.annotation.DrawableRes;
+import androidx.annotation.RequiresApi;
 import androidx.appcompat.widget.AppCompatMultiAutoCompleteTextView;
 import androidx.core.view.ViewCompat;
 import androidx.core.widget.NestedScrollView;
@@ -64,6 +65,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     private OnCheckboxToggledListener mOnCheckboxToggledListener;
     private OnChecklistErrorListener mOnChecklistErrorListener;
     private boolean mHasReportedChecklistException;
+    private boolean mIsConvertingChecklists;
     private boolean mHasReportedLayoutOutOfSync;
     private ChecklistIconWindow mChecklistIconWindow;
     private ViewTreeObserver mChecklistViewTreeObserver;
@@ -454,6 +456,17 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         return false;
     }
 
+    /**
+     * TextView reports the whole text to the autofill service after every change. A conversion makes one change per
+     * checklist, and that many reports can overflow the Binder buffer: one then throws out of replace(), which stops
+     * the conversion and leaves that line to be saved without its marker.
+     */
+    @Override
+    @RequiresApi(Build.VERSION_CODES.O)
+    public int getAutofillType() {
+        return mIsConvertingChecklists ? AUTOFILL_TYPE_NONE : super.getAutofillType();
+    }
+
     public void fixLineSpacing() {
         // Prevents line heights from compacting
         // https://issuetracker.google.com/issues/37009353
@@ -541,6 +554,8 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
 
         sortSpans(editable);
 
+        boolean wasConverting = mIsConvertingChecklists;
+        mIsConvertingChecklists = true;
         try {
             ChecklistUtils.addChecklistSpansForRegexAndColor(
                 getContext(),
@@ -561,6 +576,8 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
                 mHasReportedChecklistException = true;
                 reportChecklistError(e);
             }
+        } finally {
+            mIsConvertingChecklists = wasConverting;
         }
 
         discardLayoutIfOutOfSync();

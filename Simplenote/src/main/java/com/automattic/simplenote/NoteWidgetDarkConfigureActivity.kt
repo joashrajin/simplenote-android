@@ -19,6 +19,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET
@@ -199,10 +200,9 @@ class NoteWidgetDarkConfigureActivity : AppCompatActivity() {
 
                 // Store link between note and widget in SharedPreferences
                 val preferences = PreferenceManager.getDefaultSharedPreferences(context)
-                preferences.edit().putString(
-                    PrefUtils.PREF_NOTE_WIDGET_NOTE + mAppWidgetId,
-                    note.simperiumKey
-                ).apply()
+                preferences.edit {
+                    putString(PrefUtils.PREF_NOTE_WIDGET_NOTE + mAppWidgetId, note.simperiumKey)
+                }
 
                 // Prepare bundle for NoteEditorActivity
                 val arguments = Bundle().apply {

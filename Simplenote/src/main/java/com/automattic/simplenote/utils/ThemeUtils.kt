@@ -6,6 +6,7 @@ import android.content.res.Configuration.UI_MODE_NIGHT_MASK
 import android.content.res.Configuration.UI_MODE_NIGHT_YES
 import androidx.annotation.AttrRes
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.R
 import kotlin.math.min
@@ -47,9 +48,9 @@ object ThemeUtils {
             if (segments.isNotEmpty() && segments[0] == URI_SEGMENT_THEME) {
                 // activate the theme preference
                 val preferences = PreferenceManager.getDefaultSharedPreferences(activity)
-                preferences.edit()
-                    .putBoolean(PrefUtils.PREF_THEME_MODIFIED, true)
-                    .apply()
+                preferences.edit {
+                    putBoolean(PrefUtils.PREF_THEME_MODIFIED, true)
+                }
             }
         }
 

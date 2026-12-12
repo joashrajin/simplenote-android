@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed recent searches showing numbers, true/false or other non-text values synced from another app as searches
 
 
 2.40

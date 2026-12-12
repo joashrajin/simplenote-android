@@ -1,0 +1,76 @@
+name: Merge rehearsal CI
+
+# Scratch workflow for the merge rehearsal only. It lives on joashrajin/rehearsal/* branches,
+# never on integration-stack or trunk.
+on:
+  push:
+    branches:
+      - 'joashrajin/rehearsal/**'
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    name: Rehearsal checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Cache Robolectric jars
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-
+
+      - name: assembleDebug
+        id: assemble
+        continue-on-error: true
+        run: ./gradlew --stacktrace assembleDebug 2>&1 | tee assemble.log; exit ${PIPESTATUS[0]}
+
+      - name: testDebugUnitTest
+        id: unit
+        continue-on-error: true
+        run: ./gradlew --stacktrace --continue testDebugUnitTest 2>&1 | tee unit.log; exit ${PIPESTATUS[0]}
+
+      - name: lintDebug
+        id: lint
+        continue-on-error: true
+        run: ./gradlew --stacktrace --continue lintDebug 2>&1 | tee lint.log; exit ${PIPESTATUS[0]}
+
+      - name: verifyRoborazziDebug
+        id: roborazzi
+        continue-on-error: true
+        run: ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug 2>&1 | tee roborazzi.log; exit ${PIPESTATUS[0]}
+
+      - name: Coverage report
+        id: coverage
+        if: ${{ hashFiles('.rehearsal-coverage') != '' }}
+        continue-on-error: true
+        run: ./gradlew --stacktrace :Simplenote:createDebugUnitTestCoverageReport 2>&1 | tee coverage.log; exit ${PIPESTATUS[0]}
+
+      - name: Summarise
+        if: ${{ !cancelled() }}
+        env:
+          R_ASSEMBLE: ${{ steps.assemble.outcome }}
+          R_UNIT: ${{ steps.unit.outcome }}
+          R_LINT: ${{ steps.lint.outcome }}
+          R_ROBORAZZI: ${{ steps.roborazzi.outcome }}
+          R_COVERAGE: ${{ steps.coverage.outcome }}
+        run: python3 -I .github/rehearsal_summary.py
+
+      - name: Fail if any check failed
+        if: ${{ !cancelled() }}
+        run: |
+          for o in "${{ steps.assemble.outcome }}" "${{ steps.unit.outcome }}" "${{ steps.lint.outcome }}" "${{ steps.roborazzi.outcome }}"; do
+            [ "$o" = success ] || exit 1
+          done

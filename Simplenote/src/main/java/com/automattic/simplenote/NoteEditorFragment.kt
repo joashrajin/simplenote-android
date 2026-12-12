@@ -667,13 +667,12 @@ class NoteEditorFragment :
             }
 
             // Calculate how far to scroll to bring the match into view
-            val layout = mContentEditText!!.layout
-            if (layout != null) {
-                val lineTop = layout.getLineTop(layout.getLineForOffset(matchLocation))
-                (mRootView as NestedScrollView).smoothScrollTo(0, lineTop)
+            if (mContentEditText!!.layout != null) {
+                mContentEditText!!.scrollViewportToOffset(mRootView as NestedScrollView, matchLocation, true)
             }
         } else if (mNote != null && mNote!!.simperiumKey != null) {
-            (mRootView as NestedScrollView).scrollTo(0, mPreferences!!.getInt(mNote!!.simperiumKey, 0))
+            val savedScroll = mPreferences!!.getInt(mNote!!.simperiumKey, 0)
+            mContentEditText!!.scrollViewportTo(mRootView as NestedScrollView, savedScroll)
             mRootView!!.setOnScrollChangeListener { _, _, scrollY, _, _ ->
                 if (mNote != null) {
                     mPreferences!!.edit().putInt(mNote!!.simperiumKey, scrollY).apply()
@@ -689,10 +688,11 @@ class NoteEditorFragment :
     fun scrollToMatch(location: Int) {
         if (isAdded && view != null && mMatchOffsets != null) {
             // Calculate how far to scroll to bring the match into view
-            val layout = mContentEditText!!.layout ?: return
+            if (mContentEditText!!.layout == null) {
+                return
+            }
             val characterLocation = getSearchMatchCharacterLocation(location)
-            val lineTop = layout.getLineTop(layout.getLineForOffset(characterLocation))
-            (mRootView as NestedScrollView).smoothScrollTo(0, lineTop)
+            mContentEditText!!.scrollViewportToOffset(mRootView as NestedScrollView, characterLocation, true)
         }
     }
 

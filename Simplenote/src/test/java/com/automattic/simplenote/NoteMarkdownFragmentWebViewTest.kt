@@ -42,9 +42,9 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -155,18 +155,19 @@ class NoteMarkdownFragmentWebViewTest {
         assertTrue("The restore must not throw once it runs", mainLooper.isIdle)
     }
 
-    // The saved-note callback only swaps in the saved note and refreshes the menu; it does not re-render the preview.
+    // The saved-note callback swaps in the saved note and re-renders the preview with its content.
     @Test
-    fun savedNoteDoesNotReRenderThePreview() {
+    fun savedNoteReRendersThePreview() {
         val note = Note("note1").apply { content = "# Original" }
         val (_, fragment) = launch(note)
         fragment.updateMarkdown("# Original")
-        val rendered = shadowOf(webView(fragment)).lastLoadDataWithBaseURL
 
-        fragment.onNoteSaved(note.apply { content = "# Saved" })
+        fragment.onNoteSaved(Note("note1").apply { content = "# Saved" })
         idle()
 
-        assertSame(rendered, shadowOf(webView(fragment)).lastLoadDataWithBaseURL)
+        val rendered = shadowOf(webView(fragment)).lastLoadDataWithBaseURL?.data ?: ""
+        assertTrue(rendered.contains("<h1>Saved</h1>"))
+        assertFalse(rendered.contains("<h1>Original</h1>"))
         assertEquals("note1", fragment.currentNoteKey())
     }
 

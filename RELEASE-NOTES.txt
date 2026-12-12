@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed Add Tag turning off Save and reopening the keyboard after the screen rotates or the app is restored
 
 
 2.40

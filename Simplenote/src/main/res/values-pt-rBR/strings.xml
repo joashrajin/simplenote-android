@@ -20,15 +20,12 @@ Language: pt_BR
     <string name="magic_link_complete_login_expired_code_error_message">O link não é mais válido</string>
     <string name="magic_link_complete_login_loading_message">Fazendo login</string>
     <string name="magic_link_error_too_many_requests_enter_password_message">Falha no login com o e-mail. Insira sua senha.</string>
-    <string name="magic_link_error_too_many_requests_message">Excesso de solicitações. Tente novamente mais tarde.</string>
     <string name="magic_link_request_error_message">Erro ao solicitar o link mágico</string>
     <string name="magic_link_request_login_loading_message">Solicitando link de login</string>
     <string name="magic_link_general_error">Estamos com problemas. Tente novamente em alguns instantes.</string>
-    <string name="login_with_password">Login com senha</string>
     <string name="login_screen_title">Fazer login</string>
     <string name="magic_link_login">Login com e-mail</string>
     <string name="magic_link_request_login_dialog">Um e-mail foi enviado para %1$s com um link de login se esse endereço está associado a uma conta.</string>
-    <string name="magic_link_request_login_dialog_title">Verifique seu e-mail</string>
     <string name="sustainer_app_icon">Ícone do aplicativo Sustainer</string>
     <string name="simperium_too_many_attempts">Muitas tentativas de login. Tente novamente mais tarde.</string>
     <string name="simperium_change_password">Alterar senha</string>
@@ -46,7 +43,6 @@ Language: pt_BR
     <string name="remove">Remover</string>
     <string name="collaborators">Colaboradores</string>
     <string name="remove_collaborator">Remover colaborador</string>
-    <string name="loading_collaborators">Carregando…</string>
     <string name="add_email_collaborator_message">Adicione um endereço de e-mail para compartilhar esta anotação com alguém. Assim, ambos poderão fazer alterações. Quando você adiciona um colaborador, ele é notificado por e-mail.</string>
     <string name="add_collaborator">Adicionar colaborador</string>
     <string name="note_shared">Anotação compartilhada</string>
@@ -55,7 +51,6 @@ Language: pt_BR
     <string name="tag_added_as_collaborator">%1$s agora tem a função de colaborador.</string>
     <string name="invalid_tag">Tag inválida</string>
     <string name="simperium_okay">OK</string>
-    <string name="simperium_account_verification_url">https://app.simplenote.com/account/verify-email/%1$s</string>
     <string name="simperium_account_verification_message">Confirme seu e-mail antes de fazer login na sua conta.</string>
     <string name="simperium_account_verification">Verificação de conta necessária</string>
     <string name="import_setting">Importar dados</string>
@@ -85,7 +80,6 @@ Language: pt_BR
     <string name="sort_newest_created">Criação: mais recente</string>
     <string name="sort_oldest_modified">Modificação: mais antiga</string>
     <string name="sort_newest_modified">Modificação: mais recente</string>
-    <string name="sort_by">Ordenar por</string>
     <string name="toast_email_sent">E-mail enviado</string>
     <string name="fullscreen_verify_email_button_secondary">Reenviar e-mail</string>
     <string name="fullscreen_verify_email_title">Verificar seu e-mail</string>
@@ -157,9 +151,6 @@ Language: pt_BR
     <string name="export_file">simplenote.json</string>
     <string name="rename_tag_message_length">O comprimento da tag é muito longo. Tente novamente com um nome mais curto. Se o problema continuar, entre em contato conosco em %1$s%2$s%3$s%4$s%5$s para ajuda.</string>
     <string name="rename_tag_message">Houve um erro ao renomear a tag. Tente novamente. Se o problema continuar, entre em contato conosco em %1$s%2$s%3$s%4$s%5$s para ajuda.</string>
-    <string name="rename_tag_error_spaces">Tags não podem ter espaços</string>
-    <string name="rename_tag_error_length">Comprimento da tag é muito longo</string>
-    <string name="rename_tag_error_empty">Tags não podem estar vazias</string>
     <string name="simperium_url">http://simplenote.com</string>
     <string name="simperium_error_browser_copy_success">URL copiado para a área de transferência</string>
     <string name="simperium_error_browser_copy_failure">Não foi possível copiar o URL para a área de transferência</string>
@@ -233,9 +224,6 @@ Language: pt_BR
     <string name="empty_notes_tag">Nenhuma anotação com a tag \"%1$s\"</string>
     <string name="empty_notes_search">Nenhuma anotação encontrada</string>
     <string name="empty_notes_all">Crie a sua primeira anotação</string>
-    <string name="description_up">Para cima</string>
-    <string name="description_sort">Ordenar</string>
-    <string name="description_down">Para baixo</string>
     <string name="description_delete_item">Excluir o item</string>
     <string name="welcome_note">Boas-vindas ao Simplenote para Android!\nAbra esta anotação para ver as instruções.\n\nPara criar uma anotação, toque no botão \"Nova anotação\" com o ícone de adição.\n\nPara pesquisar suas anotações, toque no botão \"Pesquisar\" com o ícone de lupa e insira algum texto. O Simplenote mostra inicialmente pesquisas recentes e pesquisas sugeridas enquanto você digita. As anotações correspondentes ao texto inserido serão mostradas após o envio da pesquisa.\n\nRecebeu uma anotação muito importante? Fixe-a no topo da lista de anotações. Há duas maneiras de fixar as anotações: pressione e segure a anotação na lista e toque no botão \"Fixar no topo\" com o ícone de alfinete ou toque no botão \"Mais opções\" com o ícone de três pontos verticais ao visualizar uma anotação e marque a caixa \"Fixar\".\n\nUse tags para ajudar a organizar suas anotações. Crie uma tag na tela \"Editar tags\" usando o botão \"Adicionar tag\" ou no campo \"Adicionar tag…\" na parte inferior de uma anotação. Você também pode incluir um endereço de e-mail como tag para compartilhar uma anotação com alguém.\n\nÉ muito fácil compartilhar anotações com outros aplicativos Android. Basta tocar em \"Compartilhar\" no menu \"Mais opções\" ao visualizar uma anotação.\n\nAs anotações excluídas vão para a lixeira. Você pode restaurá-las, se desejar, ou esvaziar a lixeira para eliminá-las permanentemente.\n\nVocê pode acessar suas anotações na Web e em outros dispositivos. Acesse http://simplenote.com para começar.\n\nEsperamos que você goste de usar o Simplenote!</string>
     <string name="search_hint">Pesquisar anotações ou tags</string>
@@ -288,7 +276,6 @@ Language: pt_BR
     <string name="wordpress_post_draft">Definir status como rascunho</string>
     <string name="send_post">Publicar</string>
     <string name="wordpress_post">Post do WordPress</string>
-    <string name="theme_auto">Escuro apenas à noite</string>
     <string name="notes">Anotações</string>
     <string name="share_analytics_summary">Ajude-nos a aprimorar o Simplenote compartilhando o uso de dados com nossa ferramenta de dados analíticos. %1$sSaiba mais%2$s</string>
     <string name="share_analytics">Compartilhar dados analíticos</string>
@@ -353,8 +340,6 @@ Language: pt_BR
     <string name="undo">Desfazer</string>
     <string name="trash">Lixeira</string>
     <string name="sort_order">Organizar</string>
-    <string name="word">Palavras</string>
-    <string name="character">Caractere</string>
     <string name="no">Não</string>
     <string name="yes">Sim</string>
     <string name="empty_trash">Esvaziar lixeira</string>

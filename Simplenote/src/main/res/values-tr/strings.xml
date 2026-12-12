@@ -20,15 +20,12 @@ Language: tr
     <string name="magic_link_complete_login_expired_code_error_message">Bağlantı artık geçerli değil</string>
     <string name="magic_link_complete_login_loading_message">Oturum Açılıyor</string>
     <string name="magic_link_error_too_many_requests_enter_password_message">E-postayla oturum açma başarısız oldu, lütfen şifrenizi girin.</string>
-    <string name="magic_link_error_too_many_requests_message">Çok fazla istek var. Daha sonra yeniden deneyin.</string>
     <string name="magic_link_request_error_message">Sihirli Bağlantı istenirken hata oluştu</string>
     <string name="magic_link_request_login_loading_message">Oturum açma bağlantısı isteniyor</string>
     <string name="magic_link_general_error">Sorun yaşanıyor. Lütfen kısa bir süre sonra tekrar deneyin.</string>
-    <string name="login_with_password">Şifreyle Oturum Aç</string>
     <string name="login_screen_title">Oturum Aç</string>
     <string name="magic_link_login">E-postayla oturum aç</string>
     <string name="magic_link_request_login_dialog">Bir hesap varsa oturumunuzu açacak bir bağlantı içeren %1$s adresine bir e-posta gönderildi.</string>
-    <string name="magic_link_request_login_dialog_title">E-postanızı kontrol edin</string>
     <string name="sustainer_app_icon">Sustainer uygulaması simgesi</string>
     <string name="simperium_too_many_attempts">Çok fazla oturum açma denemesi. Daha sonra yeniden deneyin.</string>
     <string name="simperium_change_password">Parola değiştir</string>
@@ -46,7 +43,6 @@ Language: tr
     <string name="remove">Kaldır</string>
     <string name="collaborators">Çalışma Arkadaşları</string>
     <string name="remove_collaborator">Çalışma Arkadaşını Kaldır</string>
-    <string name="loading_collaborators">Yükleniyor…</string>
     <string name="add_email_collaborator_message">Bu notu birisiyle paylaşmak için bir e-posta adresi ekleyin, ardından ikiniz de not üzerinde değişiklik yapabilirsiniz. Bir çalışma arkadaşı eklediğinizde, kendisi e-posta ile bilgilendirilecektir.</string>
     <string name="add_collaborator">Çalışma Arkadaşı Ekle </string>
     <string name="note_shared">Not Paylaşıldı</string>
@@ -55,7 +51,6 @@ Language: tr
     <string name="tag_added_as_collaborator">%1$s çalışma arkadaşı olarak eklendi.</string>
     <string name="invalid_tag">Geçersiz Etiket</string>
     <string name="simperium_okay">Tamam</string>
-    <string name="simperium_account_verification_url">https://app.simplenote.com/account/verify-email/%1$s</string>
     <string name="simperium_account_verification_message">Hesabınızda oturum açmadan önce e-postanızı doğrulamanız gerekir.</string>
     <string name="simperium_account_verification">Hesap Doğrulaması Gerekli</string>
     <string name="import_setting">Verileri içe aktar</string>
@@ -85,7 +80,6 @@ Language: tr
     <string name="sort_newest_created">Oluşturma Tarihi: En yeni</string>
     <string name="sort_oldest_modified">Değiştirme Tarihi: Eski</string>
     <string name="sort_newest_modified">Değiştirme Tarihi: En yeni</string>
-    <string name="sort_by">Sırala</string>
     <string name="toast_email_sent">E-posta gönderildi</string>
     <string name="fullscreen_verify_email_button_secondary">E-postayı tekrar gönder</string>
     <string name="fullscreen_verify_email_title">E-posta Adresinizi Doğrulayın</string>
@@ -157,9 +151,6 @@ Language: tr
     <string name="export_file">simplenote.json</string>
     <string name="rename_tag_message_length">Etiket uzunluğu çok fazla. Lütfen daha kısa bir ad kullanarak tekrar deneyin. Sorun devam ederse yardım için %1$s%2$s%3$s%4$s%5$s adresinden bize ulaşın.</string>
     <string name="rename_tag_message">Etiketi yeniden adlandırırken bir hata oluştu. Lütfen tekrar deneyin. Sorun devam ederse yardım için %1$s%2$s%3$s%4$s%5$s adresinden bize ulaşın.</string>
-    <string name="rename_tag_error_spaces">Etiketler boşluk içeremez</string>
-    <string name="rename_tag_error_length">Etiket uzunluğu çok fazla</string>
-    <string name="rename_tag_error_empty">Etiketler boş olamaz</string>
     <string name="simperium_url">http://simplenote.com</string>
     <string name="simperium_error_browser_copy_success">Adres panoya kopyalandı</string>
     <string name="simperium_error_browser_copy_failure">URL panoya kopyalanamadı</string>
@@ -233,9 +224,6 @@ Language: tr
     <string name="empty_notes_tag">Etiketli not yok \"%1$s\"</string>
     <string name="empty_notes_search">Not bulunamadı</string>
     <string name="empty_notes_all">İlk notunuzu oluşturun</string>
-    <string name="description_up">Yukarı</string>
-    <string name="description_sort">Sırala</string>
-    <string name="description_down">Aşağı</string>
     <string name="description_delete_item">Ögeyi sil</string>
     <string name="welcome_note">Simplenote Android\'e Hoş Geldiniz!\nYönergeler için bun notu açın.\n\nYeni not oluşturmak için artı simgeli \"Yeni Not\" düğmesine dokunun.\n\nNotlarınızı aramak için, büyüteç simgesine sahip \"Ara\" düğmesine dokunun ve bir metin girin. Simplenote ilk olarak son aramaları ve ardından metin girerken önerilen aramaları gösterecektir. Girilen metinle eşleşen notlar, arama gönderildikten sonra gösterilecektir.\n\nGerçekten önemli bir notunuz mu var? Not listesinin en üstüne sabitleyin. Bir notu iki şekilde sabitleyebilirsiniz. Listedeki nota uzun basın ve ataş ikonuna sahip \"Üste Sabitle\" düğmesine basın. Bir notu görüntülerken üç dikey nokta simgesiyle gösterilen \"Diğer Seçenekler\" düğmesine dokunun ve \"Sabitle\" kutusunu işaretleyin.\n\nNotlarınızı organize etmek için etiketleri kullanın. Etiket oluşturmak için \"Etiketleri Düzenle\" ekranında \"Etiket Ekle\" düğmesini veya bir notun altındaki \"Etiket ekle…\" alanını kullanın. Ayrıca, bir kişiyle not paylaşmak için etiket olarak e-posta adresi de ekleyebilirsiniz.\n\nBir notu görüntülerken \"Diğer Seçenekler\" menüsündeki \"Paylaş\"a dokunarak notları diğer Android uygulamalarıyla kolayca paylaşın.\n\nSilinen notlar çöp kutusuna gider. İsterseniz bunları geri yükleyebilir veya notlardan sonsuza kadar kurtulmak için çöp kutusunu boşaltabilirsiniz.\n\nNotlarınıza web\'den ve diğer cihazlarınızdan erişebilirsiniz. Başlamak için http://simplenote.com sitesine gidin.\n\nUmarız Simplenote\'u kullanmak hoşunuza gider!</string>
     <string name="search_hint">Not ve etiket ara</string>
@@ -288,7 +276,6 @@ Language: tr
     <string name="wordpress_post_draft">Durumu taslak olarak ayarla</string>
     <string name="send_post">Gönder</string>
     <string name="wordpress_post">WordPress Yazısı</string>
-    <string name="theme_auto">Sadece gece vakti karanlık</string>
     <string name="notes">Notlar</string>
     <string name="share_analytics_summary">Analiz aracımızla kullanım verilerini paylaşarak Simplenote\'u iyileştirmemize yardımcı olun. %1$sDaha fazlasını öğrenin%2$s</string>
     <string name="share_analytics">Analizleri paylaş</string>
@@ -353,8 +340,6 @@ Language: tr
     <string name="undo">Geri al</string>
     <string name="trash">Çöp Kutusu</string>
     <string name="sort_order">Sıralama</string>
-    <string name="word">Sözcük</string>
-    <string name="character">Karakter</string>
     <string name="no">Hayır</string>
     <string name="yes">Evet</string>
     <string name="empty_trash">Çöpü boşalt</string>

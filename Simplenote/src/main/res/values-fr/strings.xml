@@ -20,15 +20,12 @@ Language: fr
     <string name="magic_link_complete_login_expired_code_error_message">Le lien n’est plus valide</string>
     <string name="magic_link_complete_login_loading_message">Connexion</string>
     <string name="magic_link_error_too_many_requests_enter_password_message">Échec de la connexion avec l’adresse e-mail, saisissez votre mot de passe.</string>
-    <string name="magic_link_error_too_many_requests_message">Trop de requêtes. Réessayez plus tard.</string>
     <string name="magic_link_request_error_message">Erreur lors de la demande de Magic Link</string>
     <string name="magic_link_request_login_loading_message">Demander un lien de connexion</string>
     <string name="magic_link_general_error">Nous rencontrons des problèmes. Veuillez réessayer un peu plus tard.</string>
-    <string name="login_with_password">Se connecter avec le mot de passe</string>
     <string name="login_screen_title">Se connecter</string>
     <string name="magic_link_login">Se connecter avec une adresse e-mail</string>
     <string name="magic_link_request_login_dialog">Si un compte existe, un e-mail a été envoyé à %1$s et il contient un lien de connexion.</string>
-    <string name="magic_link_request_login_dialog_title">Vérifier votre adresse e-mail</string>
     <string name="sustainer_app_icon">Icône de l’application Sustainer</string>
     <string name="simperium_too_many_attempts">Nombre excessif de tentatives de connexion. Réessayez plus tard.</string>
     <string name="simperium_change_password">Changer le mot de passe</string>
@@ -46,7 +43,6 @@ Language: fr
     <string name="remove">Supprimer</string>
     <string name="collaborators">Collaborateurs</string>
     <string name="remove_collaborator">Supprimer le collaborateur</string>
-    <string name="loading_collaborators">Chargement…</string>
     <string name="add_email_collaborator_message">Ajoutez une adresse e-mail pour partager cette note avec quelqu’un et pouvoir la modifier tous les deux. Lorsque vous ajoutez un collaborateur, il reçoit une notification par e-mail.</string>
     <string name="add_collaborator">Ajouter un collaborateur</string>
     <string name="note_shared">Note partagée</string>
@@ -55,7 +51,6 @@ Language: fr
     <string name="tag_added_as_collaborator">%1$s a été ajouté comme collaborateur.</string>
     <string name="invalid_tag">Étiquette non valide</string>
     <string name="simperium_okay">D’accord</string>
-    <string name="simperium_account_verification_url">https://app.simplenote.com/account/verify-email/%1$s</string>
     <string name="simperium_account_verification_message">Vous devez vérifier votre adresse e-mail avant de vous connecter à votre compte.</string>
     <string name="simperium_account_verification">Vérification de compte requise</string>
     <string name="import_setting">Importer des données</string>
@@ -85,7 +80,6 @@ Language: fr
     <string name="sort_newest_created">Création : Plus récentes</string>
     <string name="sort_oldest_modified">Modification : Plus anciennes</string>
     <string name="sort_newest_modified">Modification : Plus récentes</string>
-    <string name="sort_by">Trier par</string>
     <string name="toast_email_sent">E-mail envoyé</string>
     <string name="fullscreen_verify_email_button_secondary">Renvoyer l’e-mail</string>
     <string name="fullscreen_verify_email_title">Vérifiez votre messagerie</string>
@@ -157,9 +151,6 @@ Language: fr
     <string name="export_file">simplenote.json</string>
     <string name="rename_tag_message_length">L’étiquette est trop longue. Réessayez avec un nom plus court. Si le problème persiste, contactez-nous au %1$s%2$s%3$s%4$s%5$s pour obtenir de l’aide.</string>
     <string name="rename_tag_message">Une erreur s’est produite lors du changement de nom de l’étiquette. Veuillez réessayer. Si le problème persiste, contactez-nous au %1$s%2$s%3$s%4$s%5$s pour obtenir de l’aide.</string>
-    <string name="rename_tag_error_spaces">Les étiquettes ne peuvent pas contenir d’espace</string>
-    <string name="rename_tag_error_length">L’étiquette est trop longue.</string>
-    <string name="rename_tag_error_empty">Les étiquettes ne peuvent pas être vides.</string>
     <string name="simperium_url">http://simplenote.com</string>
     <string name="simperium_error_browser_copy_success">URL copiée dans le presse-papiers.</string>
     <string name="simperium_error_browser_copy_failure">L’URL n’a pas pu être copiée dans le presse-papiers.</string>
@@ -233,9 +224,6 @@ Language: fr
     <string name="empty_notes_tag">Aucune note avec l\'étiquette « %1$s »</string>
     <string name="empty_notes_search">Note introuvable</string>
     <string name="empty_notes_all">Créer votre première note</string>
-    <string name="description_up">Haut</string>
-    <string name="description_sort">Trier</string>
-    <string name="description_down">Bas</string>
     <string name="description_delete_item">Supprimer l\'élément</string>
     <string name="welcome_note">Bienvenue sur Simplenote Android !\nOuvrez cette note pour obtenir des instructions.\n\nPour créer une nouvelle note, appuyez sur le bouton « Nouvelle note » avec l’icône plus.\n\nPour rechercher dans vos notes, appuyez sur le bouton de recherche avec l’icône en forme de loupe et saisissez n’importe quel texte. Simplenote affichera initialement vos recherches récentes et des recherches suggérées lorsque vous saisissez du texte. Les notes correspondant au texte saisi apparaissent une fois la recherche envoyée.\n\nVous avez une note vraiment importante ? Épinglez-la en haut de la liste des notes. Vous pouvez épingler une note de deux manières. Appuyez longuement sur la note dans la liste et appuyez sur le bouton « Épingler en haut » avec l’icône en forme d’épingle. Appuyez sur le bouton « Plus d’options » avec l’icône affichant trois points verticaux lorsque la note est ouverte et cochez la case « Épingler ».\n\nUtilisez des étiquettes pour faciliter l’organisation de vos notes. Créez une étiquette sur l’écran « Modifier les étiquettes » à l’aide du bouton « Ajouter une étiquette » ou avec le champ « Ajouter une étiquette… » en bas d’une note. Vous pouvez également ajouter une adresse e-mail sous forme d’étiquette pour partager une note avec un tiers.\n\nPartagez facilement les notes avec d’autres applications Android en appuyant sur « Partager » dans le menu « Plus d’options » lorsque la note est ouverte.\n\nLes notes supprimées sont envoyées dans la corbeille. Vous pouvez les restaurer au besoin ou vider la corbeille pour les supprimer définitivement.\n\nVous pouvez accéder à vos notes sur le Web et sur vos autres appareils. Accédez à http://simplenote.com pour commencer.\n\nNous espérons que vous appréciez Simplenote !</string>
     <string name="search_hint">Rechercher dans les notes ou les étiquettes</string>
@@ -288,7 +276,6 @@ Language: fr
     <string name="wordpress_post_draft">Définir l\'état sur brouillon</string>
     <string name="send_post">Article</string>
     <string name="wordpress_post">Article WordPress</string>
-    <string name="theme_auto">Sombre la nuit uniquement</string>
     <string name="notes">Notes</string>
     <string name="share_analytics_summary">Aidez-nous à améliorer Simplenote en partageant les données d\'utilisation avec notre outil d\'analyse. %1$sEn savoir plus%2$s</string>
     <string name="share_analytics">Partager les données d\'utilisation</string>
@@ -353,8 +340,6 @@ Language: fr
     <string name="undo">Défaire</string>
     <string name="trash">Corbeille</string>
     <string name="sort_order">Trier par</string>
-    <string name="word">Mot</string>
-    <string name="character">Caractère</string>
     <string name="no">Non</string>
     <string name="yes">Oui</string>
     <string name="empty_trash">Vider la corbeille</string>

@@ -20,15 +20,12 @@ Language: it
     <string name="magic_link_complete_login_expired_code_error_message">Link non più valido</string>
     <string name="magic_link_complete_login_loading_message">Accesso in corso</string>
     <string name="magic_link_error_too_many_requests_enter_password_message">Accesso con e-mail non riuscito, inserisci la tua password.</string>
-    <string name="magic_link_error_too_many_requests_message">Troppe richieste. Riprova più tardi.</string>
     <string name="magic_link_request_error_message">Errore nella richiesta del link magico</string>
     <string name="magic_link_request_login_loading_message">Richiesta del link di accesso</string>
     <string name="magic_link_general_error">Stiamo riscontrando dei problemi. Riprova tra poco.</string>
-    <string name="login_with_password">Accedi con la password</string>
     <string name="login_screen_title">Accedi</string>
     <string name="magic_link_login">Accedi con l\'e-mail</string>
     <string name="magic_link_request_login_dialog">Se un account esiste, abbiamo mandato un\'e-mail a %1$s contenente un link che permetterà l\'accesso.</string>
-    <string name="magic_link_request_login_dialog_title">Controlla la tua e-mail</string>
     <string name="sustainer_app_icon">Icona app sostenitore</string>
     <string name="simperium_too_many_attempts">Troppi tentativi di accesso. Riprova più tardi.</string>
     <string name="simperium_change_password">Modifica la password</string>
@@ -46,7 +43,6 @@ Language: it
     <string name="remove">Rimuovi</string>
     <string name="collaborators">Collaboratori</string>
     <string name="remove_collaborator">Rimuovi collaboratore</string>
-    <string name="loading_collaborators">Caricamento in corso…</string>
     <string name="add_email_collaborator_message">Aggiungi un indirizzo e-mail per condividere questa nota con qualcuno. Entrambi potrete così effettuare modifiche. Quando aggiungi un collaboratore, questo riceverà una notifica tramite e-mail.</string>
     <string name="add_collaborator">Aggiungi collaboratore</string>
     <string name="note_shared">Nota condivisa</string>
@@ -55,7 +51,6 @@ Language: it
     <string name="tag_added_as_collaborator">%1$s aggiunto come collaboratore.</string>
     <string name="invalid_tag">Tag non valido</string>
     <string name="simperium_okay">Ok</string>
-    <string name="simperium_account_verification_url">https://app.simplenote.com/account/verify-email/%1$s</string>
     <string name="simperium_account_verification_message">Devi verificare l\'e-mail prima di accedere al tuo account.</string>
     <string name="simperium_account_verification">Verifica dell\'account richiesta</string>
     <string name="import_setting">Importa dati</string>
@@ -85,7 +80,6 @@ Language: it
     <string name="sort_newest_created">Data di creazione: più recente</string>
     <string name="sort_oldest_modified">Data di modifica: meno recente</string>
     <string name="sort_newest_modified">Data di modifica: più recente</string>
-    <string name="sort_by">Ordina per</string>
     <string name="toast_email_sent">E-mail inviata</string>
     <string name="fullscreen_verify_email_button_secondary">Invia di nuovo l\'e-mail</string>
     <string name="fullscreen_verify_email_title">Verifica la tua e-mail</string>
@@ -157,9 +151,6 @@ Language: it
     <string name="export_file">simplenote.json</string>
     <string name="rename_tag_message_length">Il tag è troppo lungo. Riprova con un nome più corto. Se il problema persiste, contattaci all\'indirizzo %1$s%2$s%3$s%4$s%5$s per ricevere supporto.</string>
     <string name="rename_tag_message">Si è verificato un errore durante la ridenominazione del tag. Riprova. Se il problema persiste, contattaci all\'indirizzo %1$s%2$s%3$s%4$s%5$s per ricevere supporto.</string>
-    <string name="rename_tag_error_spaces">I tag non possono contenere spazi</string>
-    <string name="rename_tag_error_length">Tag troppo lungo</string>
-    <string name="rename_tag_error_empty">I tag non possono essere vuoti</string>
     <string name="simperium_url">http://simplenote.com</string>
     <string name="simperium_error_browser_copy_success">URL copiato negli appunti</string>
     <string name="simperium_error_browser_copy_failure">Impossibile copiare l\'URL negli appunti</string>
@@ -233,9 +224,6 @@ Language: it
     <string name="empty_notes_tag">Nessuna nota con tag \"%1$s\"</string>
     <string name="empty_notes_search">Nessuna nota trovata</string>
     <string name="empty_notes_all">Crea la tua prima nota</string>
-    <string name="description_up">Su</string>
-    <string name="description_sort">Ordina</string>
-    <string name="description_down">Giù</string>
     <string name="description_delete_item">Elimina elemento</string>
     <string name="welcome_note">Benvenuto in Simplenote Android!\nApri questa nota per leggere le istruzioni.\n\nPer creare una nuova nota, tocca il pulsante \"Nuova nota\" con l\'icona del segno più.\n\nPer cercare nelle tue note, tocca il pulsante \"Cerca\" con l\'icona della lente d\'ingrandimento e inserisci un testo qualsiasi. All\'inizio Simplenote ti mostrerà le ricerche recenti e, durante la digitazione, i suggerimenti di ricerca. Dopo l\'invio della ricerca, verranno visualizzate le note che corrispondono al testo inserito.\n\nHai una nota molto importante? Agganciala in cima all\'elenco delle note. Puoi agganciare una nota in due modi. Tieni premuta la nota nell\'elenco e tocca il pulsante \"Aggancia in alto\" con l\'icona a forma di puntina. Oppure, durante la visualizzazione di una nota, tocca il pulsante \"Altre opzioni\" con l\'icona dei tre punti verticali e seleziona la casella \"Aggancia\".\n\nUsa i tag per organizzare le tue note. Crea un tag nella schermata \"Modifica i tag\" con il pulsante \"Aggiungi tag\" oppure nel campo \"Aggiungi tag…\" nella parte inferiore di una nota. Puoi anche aggiungere un indirizzo e-mail come tag per condividere una nota con qualcuno.\n\nCondividi facilmente le note con altre app Android: durante la visualizzazione di una nota, tocca \"Condividi\" nel menu \"Altre opzioni\".\n\nLe note eliminate finiscono nel cestino. Se lo desideri, puoi ripristinarle o svuotare il cestino per cancellarle definitivamente.\n\nPuoi accedere alle note sul sito web e da altri dispositivi. Vai su http://simplenote.com per iniziare.\n\nCi auguriamo che l\'utilizzo di Simplenote sia di tuo gradimento!</string>
     <string name="search_hint">Cerca note o tag</string>
@@ -288,7 +276,6 @@ Language: it
     <string name="wordpress_post_draft">Imposta stato su bozza</string>
     <string name="send_post">Articolo</string>
     <string name="wordpress_post">Articolo di WordPress</string>
-    <string name="theme_auto">Scuro solo di notte</string>
     <string name="notes">Note</string>
     <string name="share_analytics_summary">Aiutaci a migliorare Simplenote condividendo i dato di utilizzo con il nostro strumento di analisi. %1$sPer saperne di più%2$s</string>
     <string name="share_analytics">Condividi analisi</string>
@@ -353,8 +340,6 @@ Language: it
     <string name="undo">Annulla</string>
     <string name="trash">Cestino</string>
     <string name="sort_order">Ordina per</string>
-    <string name="word">Parole</string>
-    <string name="character">Carattere</string>
     <string name="no">No</string>
     <string name="yes">Si</string>
     <string name="empty_trash">Svuota cestino</string>

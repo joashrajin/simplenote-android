@@ -650,20 +650,26 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
      * scroll, so a position computed first, such as a search match, would land on other content once they arrive.
      * The checklists up to the target get their icons right away instead, and the scroll waits for the layout pass
      * that makes room for them: the scroll view clamps a scroll to the height it has laid out.
+     *
+     * <p>The line is read after that pass too: an icon can wrap a line above the target differently, and up to Android
+     * 8.1 only a fresh layout has all its line spacing.
      */
     public void scrollViewportToOffset(NestedScrollView viewport, int offset, boolean animate) {
         Editable editable = getText();
-        Layout layout = getLayout();
-        if (editable == null || layout == null || editable.length() == 0) {
+        Layout current = getLayout();
+        if (editable == null || current == null || editable.length() == 0) {
             return;
         }
 
         int target = Math.max(0, Math.min(offset, editable.length()));
-        holdChecklistIcons(layout.getLineEnd(layout.getLineForOffset(target)));
-        // The icons added by the hold can wrap the lines above differently, so the line is looked up again. A rebuild
-        // leaves no layout until the next pass, but the old one was reflowed as the icons were added.
-        Layout held = getLayout() != null ? getLayout() : layout;
-        scrollAfterLayout(viewport, held.getLineTop(held.getLineForOffset(target)), animate);
+        holdChecklistIcons(current.getLineEnd(current.getLineForOffset(target)));
+        viewport.post(() -> {
+            Layout layout = getLayout();
+            if (layout != null) {
+                int line = layout.getLineForOffset(Math.min(target, layout.getText().length()));
+                scrollViewport(viewport, layout.getLineTop(line), animate);
+            }
+        });
     }
 
     /** Scrolls {@code viewport} to the saved position {@code scrollY}, with the icons above it in place first. */
@@ -672,17 +678,15 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         if (editable != null && editable.length() > 0 && getLayout() != null && findChecklistScrollView() != null) {
             holdChecklistIcons(checklistIconLimitAt(findChecklistScrollView(), scrollY, editable.length()));
         }
-        scrollAfterLayout(viewport, scrollY, false);
+        viewport.post(() -> scrollViewport(viewport, scrollY, false));
     }
 
-    private void scrollAfterLayout(NestedScrollView viewport, int y, boolean animate) {
-        viewport.post(() -> {
-            if (animate) {
-                viewport.smoothScrollTo(0, y);
-            } else {
-                viewport.scrollTo(0, y);
-            }
-        });
+    private static void scrollViewport(NestedScrollView viewport, int y, boolean animate) {
+        if (animate) {
+            viewport.smoothScrollTo(0, y);
+        } else {
+            viewport.scrollTo(0, y);
+        }
     }
 
     /**

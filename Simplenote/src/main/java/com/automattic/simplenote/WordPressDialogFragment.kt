@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.text.Html
 import android.text.TextUtils
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +22,7 @@ import androidx.preference.PreferenceManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.WordPressUtils
@@ -183,7 +183,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                 val colorHex = Integer.toHexString(
                     DrawableUtils.getColor(requireContext(), R.attr.colorOnSurfaceVariant) and 0xffffff
                 )
-                val rowText = Html.fromHtml(
+                val rowText = HtmlCompat.fromHtml(
                     String.format(
                         Locale.ENGLISH,
                         "%s<br/><small><span style=\"color:#$colorHex\">%s</span></small>",

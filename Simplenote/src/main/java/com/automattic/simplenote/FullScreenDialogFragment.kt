@@ -24,6 +24,7 @@ import androidx.fragment.app.FragmentFactory
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentTransaction
 import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.SystemBarUtils
 import java.util.UUID
 
 /**
@@ -105,6 +106,9 @@ class FullScreenDialogFragment : DialogFragment() {
         val view = inflater.inflate(R.layout.fragment_full_screen_dialog, container, false) as ViewGroup
         initToolbar(view)
         setThemeBackground(view)
+        // Added to android.R.id.content over the editor, so nothing else keeps it clear of the system bars.
+        // Under the notes drawer the DrawerLayout consumes the insets first, so they are not applied twice.
+        SystemBarUtils.applyInsets(view, toolbar, view.findViewById(R.id.full_screen_dialog_fragment_content))
         view.isFocusableInTouchMode = true
         view.requestFocus()
 

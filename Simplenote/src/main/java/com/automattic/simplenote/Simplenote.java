@@ -8,6 +8,7 @@ import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.IdRes;
@@ -105,7 +106,7 @@ public class Simplenote extends Application implements HeartbeatListener {
 
         mSimperium.addHeartbeatListener(this);
 
-        mHeartbeatHandler = new Handler();
+        mHeartbeatHandler = new Handler(Looper.getMainLooper());
         mHeartbeatRunnable = new Runnable() {
             @Override
             public void run() {
@@ -251,7 +252,7 @@ public class Simplenote extends Application implements HeartbeatListener {
                 mIsInBackground = true;
 
                 // Give the buckets some time to finish sync, then stop them
-                new Handler().postDelayed(new Runnable() {
+                new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                     @Override
                     public void run() {
                         if (!mIsInBackground) {

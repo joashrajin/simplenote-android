@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed a possible crash and out-of-date results on the collaborators screen when searching quickly or opening it again
 
 
 2.40

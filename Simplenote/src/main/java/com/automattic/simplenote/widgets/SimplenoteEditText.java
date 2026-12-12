@@ -658,9 +658,12 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
             return;
         }
 
-        int line = layout.getLineForOffset(Math.max(0, Math.min(offset, editable.length())));
-        holdChecklistIcons(layout.getLineEnd(line));
-        scrollAfterLayout(viewport, layout.getLineTop(line), animate);
+        int target = Math.max(0, Math.min(offset, editable.length()));
+        holdChecklistIcons(layout.getLineEnd(layout.getLineForOffset(target)));
+        // The icons added by the hold can wrap the lines above differently, so the line is looked up again. A rebuild
+        // leaves no layout until the next pass, but the old one was reflowed as the icons were added.
+        Layout held = getLayout() != null ? getLayout() : layout;
+        scrollAfterLayout(viewport, held.getLineTop(held.getLineForOffset(target)), animate);
     }
 
     /** Scrolls {@code viewport} to the saved position {@code scrollY}, with the icons above it in place first. */

@@ -167,11 +167,11 @@ open class DefaultAppLock internal constructor(
         BigInteger(1, digest).toString(16).padStart(32, '0')
     }.getOrNull()
 
-    private fun verifyLegacyDes(password: String, ciphertext: String): Boolean {
-        val storedPin = decryptLegacyDes(ciphertext) ?: return false
+    private fun verifyLegacyDes(password: String, storedValue: String): Boolean {
+        val storedPin = legacyDesPin(storedValue) ?: return false
         return MessageDigest.isEqual(
-            storedPin.toByteArray(StandardCharsets.UTF_8),
-            password.toByteArray(StandardCharsets.UTF_8),
+            storedPin.lowercase(Locale.US).toByteArray(StandardCharsets.UTF_8),
+            password.lowercase(Locale.US).toByteArray(StandardCharsets.UTF_8),
         )
     }
 
@@ -181,36 +181,35 @@ open class DefaultAppLock internal constructor(
         // Read-only legacy constants from the 2014 PasscodeLock format, retained solely to
         // decrypt and migrate pre-2015 stored PINs to Keystore HMAC on first unlock.
         private const val LEGACY_DES_SECRET = "5-maggio-2002-Karel-Poborsky"
-        private const val LEGACY_DES_SALT = "71a6d8bd-e860-4bf8-9970-eb2d904f6bc7"
         private const val LEGACY_DES_TRANSFORMATION = "DES/ECB/PKCS5Padding"
+        private const val LEGACY_PIN_LENGTH = 4
 
         @JvmStatic
         fun isSupportedApi(): Boolean = true
 
-        // Read-only decryption for the legacy 2014 DES/ECB format; never used for encryption.
-        @SuppressLint("GetInstance")
-        internal fun decryptLegacyDes(ciphertext: String): String? {
-            if (ciphertext.isEmpty()) return null
-            return runCatching {
-                val keySpec = DESKeySpec(LEGACY_DES_SECRET.toByteArray(StandardCharsets.UTF_8))
-                val key = SecretKeyFactory.getInstance("DES").generateSecret(keySpec)
-                val encryptedBytes = Base64.decode(ciphertext, Base64.DEFAULT)
-                val cipher = Cipher.getInstance(LEGACY_DES_TRANSFORMATION)
-                cipher.init(Cipher.DECRYPT_MODE, key)
-                val plainText = String(cipher.doFinal(encryptedBytes), StandardCharsets.UTF_8)
-                stripLegacyDesSalt(plainText)
-            }.getOrNull()
+        /**
+         * Reads the PIN out of a 2014-format value the way upstream PasscodeLock (Simplenote 2.40)
+         * does: DES-decrypt it, or use the value as-is if it doesn't decrypt (the old writer's
+         * fallback), then take the middle four characters. Any salt that wraps the PIN
+         * symmetrically therefore works, since the app's own salt was a private build value.
+         */
+        internal fun legacyDesPin(storedValue: String): String? {
+            if (storedValue.isEmpty()) return null
+            val plainText = decryptLegacyDes(storedValue) ?: storedValue
+            if (plainText.length < LEGACY_PIN_LENGTH) return null
+            val middle = plainText.length / 2
+            return plainText.substring(middle - LEGACY_PIN_LENGTH / 2, middle + LEGACY_PIN_LENGTH / 2)
         }
 
-        private fun stripLegacyDesSalt(decrypted: String): String? {
-            val saltLength = LEGACY_DES_SALT.length
-            if (decrypted.length <= saltLength * 2 ||
-                !decrypted.startsWith(LEGACY_DES_SALT) ||
-                !decrypted.endsWith(LEGACY_DES_SALT)
-            ) {
-                return null
-            }
-            return decrypted.substring(saltLength, decrypted.length - saltLength)
-        }
+        // Read-only decryption for the legacy 2014 DES/ECB format; never used for encryption.
+        @SuppressLint("GetInstance")
+        private fun decryptLegacyDes(ciphertext: String): String? = runCatching {
+            val keySpec = DESKeySpec(LEGACY_DES_SECRET.toByteArray(StandardCharsets.UTF_8))
+            val key = SecretKeyFactory.getInstance("DES").generateSecret(keySpec)
+            val encryptedBytes = Base64.decode(ciphertext, Base64.DEFAULT)
+            val cipher = Cipher.getInstance(LEGACY_DES_TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key)
+            String(cipher.doFinal(encryptedBytes), StandardCharsets.UTF_8)
+        }.getOrNull()
     }
 }

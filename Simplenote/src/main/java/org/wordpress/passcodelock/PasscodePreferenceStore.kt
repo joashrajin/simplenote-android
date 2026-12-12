@@ -68,6 +68,27 @@ class PasscodePreferenceStore internal constructor(
         cleared
     }
 
+    /**
+     * Runs after Android restores a backup. The fork's own Keystore-bound PIN is never in a backup,
+     * but one made by upstream Simplenote (2.40 and earlier) carries the PIN in the default prefs.
+     * Moves such a PIN into this store so the restored app stays locked and accepts the old PIN,
+     * which is re-saved as an HMAC on the first unlock. Anything else is cleared as before.
+     */
+    fun restoreFromBackup(): Boolean = synchronized(PASSCODE_LOCK) {
+        val restored = readSnapshot(legacyPreferences).state.withoutHmac()
+        if (!restored.hasUpstreamPassword() || !restored.hasValidTypes()) {
+            return clearPasscodeWithRetry()
+        }
+
+        val migrated = (commitState(restored) && removeLegacyState()) ||
+            (commitState(restored) && removeLegacyState())
+        if (migrated) {
+            // Any HMAC verifier on this device belonged to the replaced state.
+            onClearKeystore()
+        }
+        migrated
+    }
+
     private fun getEffectiveStateLocked(): PasscodeState {
         val dedicated = readSnapshot(preferences)
         val legacy = readSnapshot(legacyPreferences)
@@ -210,6 +231,12 @@ class PasscodePreferenceStore internal constructor(
             fingerprintEnabled = enabled,
         )
 
+        fun withoutHmac(): PasscodeState = copy(hmacPasswordPresent = false, hmacPassword = null)
+
+        fun hasUpstreamPassword(): Boolean =
+            (passwordPresent && (password is Int || password is String)) ||
+                (oldPasswordPresent && oldPassword is String)
+
         fun hasPasscodeValues(): Boolean =
             hmacPasswordPresent || oldPasswordPresent || passwordPresent || fingerprintPresent
 
@@ -233,11 +260,8 @@ class PasscodePreferenceStore internal constructor(
             }
             return when (val value = password) {
                 is Int -> StoredPassword.LegacyHashCode(value)
-                is String -> if (DefaultAppLock.decryptLegacyDes(value) != null) {
-                    StoredPassword.LegacyDes(value)
-                } else {
-                    StoredPassword.Invalid
-                }
+                // Upstream 2.40 accepted any string here; DefaultAppLock reads it the same way.
+                is String -> StoredPassword.LegacyDes(value)
                 else -> StoredPassword.Invalid
             }
         }

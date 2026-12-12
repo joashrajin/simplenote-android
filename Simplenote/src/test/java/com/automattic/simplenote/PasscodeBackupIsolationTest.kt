@@ -115,30 +115,62 @@ class PasscodeBackupIsolationTest {
     }
 
     @Test
-    fun backupAgentOnFullBackupFailsClosedOnMalformedPasscodeAndRestoreClearsBothStores() {
+    fun backupAgentRestoreClearsTokenAndDevicePasscodeWhenBackupHasNoPin() {
         defaultPrefs.edit()
             .putString(com.automattic.simplenote.utils.PrefUtils.PREF_WP_TOKEN, "wp-token")
-            .putString(PasscodePreferenceStore.OLD_PASSWORD_KEY, "legacy-md5")
             .commit()
         dedicatedPrefs.edit()
             .putString(PasscodePreferenceStore.HMAC_PASSWORD_KEY, "v1:salt:mac")
             .commit()
 
-        val agent = TestBackupAgent(application)
-        agent.onRestoreFinished()
+        TestBackupAgent(application).onRestoreFinished()
 
         assertTrue(WordPressTokenStore.from(application).getToken().isEmpty())
         assertFalse(defaultPrefs.contains(com.automattic.simplenote.utils.PrefUtils.PREF_WP_TOKEN))
-        assertFalse(defaultPrefs.contains(PasscodePreferenceStore.OLD_PASSWORD_KEY))
         assertFalse(dedicatedPrefs.contains(PasscodePreferenceStore.HMAC_PASSWORD_KEY))
+    }
 
+    @Test
+    fun backupAgentRestoreMovesUpstreamPinIntoDedicatedStoreInsteadOfDeletingIt() {
+        // A backup made by upstream Simplenote carries its PIN in the default prefs.
+        defaultPrefs.edit()
+            .putString(PasscodePreferenceStore.OLD_PASSWORD_KEY, "legacy-md5")
+            .putBoolean(PasscodePreferenceStore.FINGERPRINT_KEY, false)
+            .commit()
+        dedicatedPrefs.edit()
+            .putString(PasscodePreferenceStore.HMAC_PASSWORD_KEY, "v1:salt:mac")
+            .commit()
+
+        TestBackupAgent(application).onRestoreFinished()
+
+        assertFalse(defaultPrefs.contains(PasscodePreferenceStore.OLD_PASSWORD_KEY))
+        assertFalse(defaultPrefs.contains(PasscodePreferenceStore.FINGERPRINT_KEY))
+        assertFalse(dedicatedPrefs.contains(PasscodePreferenceStore.HMAC_PASSWORD_KEY))
+        assertEquals("legacy-md5", dedicatedPrefs.getString(PasscodePreferenceStore.OLD_PASSWORD_KEY, null))
+        assertFalse(dedicatedPrefs.getBoolean(PasscodePreferenceStore.FINGERPRINT_KEY, true))
+    }
+
+    @Test
+    fun forkPinIsNeverInTheDefaultPrefsThatGetBackedUp() {
+        val appLock = SimplenoteAppLock(application)
+        assertTrue(appLock.setPassword("1234"))
+
+        assertTrue(PasscodePreferenceStore.from(application).prepareForBackup())
+
+        for (key in PASSCODE_KEYS) {
+            assertFalse(key, defaultPrefs.contains(key))
+        }
+        assertTrue(dedicatedPrefs.contains(PasscodePreferenceStore.HMAC_PASSWORD_KEY))
+    }
+
+    @Test
+    fun backupAgentOnFullBackupFailsClosedOnMalformedPasscode() {
         // Pre-migration malformed legacy passcode type causes onFullBackup to throw IOException.
-        dedicatedPrefs.edit().clear().commit()
         defaultPrefs.edit()
             .putLong(PasscodePreferenceStore.OLD_PASSWORD_KEY, 42L)
             .commit()
         try {
-            agent.onFullBackup(null)
+            TestBackupAgent(application).onFullBackup(null)
             fail("Expected IOException when passcode preferences cannot be scrubbed cleanly")
         } catch (expected: IOException) {
             assertTrue(expected.message!!.contains("scrub"))
@@ -206,5 +238,11 @@ class PasscodeBackupIsolationTest {
 
     private companion object {
         val PASSCODE_PREF_PATHS = listOf("passcode_lock.xml", "passcode_lock.xml.bak")
+        val PASSCODE_KEYS = listOf(
+            PasscodePreferenceStore.HMAC_PASSWORD_KEY,
+            PasscodePreferenceStore.PASSWORD_KEY,
+            PasscodePreferenceStore.OLD_PASSWORD_KEY,
+            PasscodePreferenceStore.FINGERPRINT_KEY,
+        )
     }
 }

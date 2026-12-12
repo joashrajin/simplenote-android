@@ -61,6 +61,7 @@ import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.ActionBarDrawerToggle;
 import androidx.appcompat.widget.SearchView;
 import androidx.appcompat.widget.Toolbar;
+import androidx.core.os.BundleCompat;
 import androidx.core.view.GravityCompat;
 import androidx.core.view.MenuCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
@@ -72,6 +73,7 @@ import androidx.preference.PreferenceManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.automattic.simplenote.analytics.AnalyticsTracker;
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat;
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity;
 import com.automattic.simplenote.models.Note;
 import com.automattic.simplenote.models.Tag;
@@ -247,7 +249,8 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             startLoginActivity();
 
             if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.getExtras() != null &&
-                intent.getExtras().getSerializable(KEY_WIDGET_CLICK) == NOTE_WIDGET_SIGN_IN_TAPPED) {
+                BundleCompat.getSerializable(intent.getExtras(), KEY_WIDGET_CLICK, Stat.class)
+                        == NOTE_WIDGET_SIGN_IN_TAPPED) {
                 AnalyticsTracker.track(
                     NOTE_WIDGET_SIGN_IN_TAPPED,
                     CATEGORY_WIDGET,
@@ -256,7 +259,8 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             }
 
             if (intent.hasExtra(KEY_LIST_WIDGET_CLICK) && intent.getExtras() != null &&
-                intent.getExtras().getSerializable(KEY_LIST_WIDGET_CLICK) == NOTE_LIST_WIDGET_SIGN_IN_TAPPED) {
+                BundleCompat.getSerializable(intent.getExtras(), KEY_LIST_WIDGET_CLICK, Stat.class)
+                        == NOTE_LIST_WIDGET_SIGN_IN_TAPPED) {
                 AnalyticsTracker.track(
                     NOTE_LIST_WIDGET_SIGN_IN_TAPPED,
                     CATEGORY_WIDGET,
@@ -271,13 +275,15 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         }
 
         if (intent.hasExtra(KEY_LIST_WIDGET_CLICK) && intent.getExtras() != null) {
-            if (intent.getExtras().getSerializable(KEY_LIST_WIDGET_CLICK) == NOTE_LIST_WIDGET_TAPPED) {
+            if (BundleCompat.getSerializable(intent.getExtras(), KEY_LIST_WIDGET_CLICK, Stat.class)
+                    == NOTE_LIST_WIDGET_TAPPED) {
                 AnalyticsTracker.track(
                     NOTE_LIST_WIDGET_TAPPED,
                     CATEGORY_WIDGET,
                     "note_list_widget_tapped"
                 );
-            } else if (intent.getExtras().getSerializable(KEY_LIST_WIDGET_CLICK) == NOTE_LIST_WIDGET_BUTTON_TAPPED && !mHasTappedNoteListWidgetButton) {
+            } else if (BundleCompat.getSerializable(intent.getExtras(), KEY_LIST_WIDGET_CLICK, Stat.class)
+                    == NOTE_LIST_WIDGET_BUTTON_TAPPED && !mHasTappedNoteListWidgetButton) {
                 mHasTappedNoteListWidgetButton = true;
                 AnalyticsTracker.track(
                     NOTE_LIST_WIDGET_BUTTON_TAPPED,

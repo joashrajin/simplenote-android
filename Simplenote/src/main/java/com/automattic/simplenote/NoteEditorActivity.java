@@ -30,6 +30,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import androidx.appcompat.widget.Toolbar;
+import androidx.core.os.BundleCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentPagerAdapter;
@@ -37,6 +38,7 @@ import androidx.lifecycle.LifecycleOwnerKt;
 import androidx.viewpager.widget.PagerAdapter;
 
 import com.automattic.simplenote.analytics.AnalyticsTracker;
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat;
 import com.automattic.simplenote.models.Note;
 import com.automattic.simplenote.repositories.NotesRepository;
 import com.automattic.simplenote.utils.AppLog;
@@ -225,7 +227,7 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
         }
 
         if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.getExtras() != null &&
-            intent.getExtras().getSerializable(KEY_WIDGET_CLICK) == NOTE_WIDGET_NOTE_TAPPED) {
+            BundleCompat.getSerializable(intent.getExtras(), KEY_WIDGET_CLICK, Stat.class) == NOTE_WIDGET_NOTE_TAPPED) {
             AnalyticsTracker.track(
                 NOTE_WIDGET_NOTE_TAPPED,
                 CATEGORY_WIDGET,
@@ -234,7 +236,8 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
         }
 
         if (intent.hasExtra(KEY_LIST_WIDGET_CLICK) && intent.getExtras() != null &&
-            intent.getExtras().getSerializable(KEY_LIST_WIDGET_CLICK) == NOTE_LIST_WIDGET_NOTE_TAPPED) {
+            BundleCompat.getSerializable(intent.getExtras(), KEY_LIST_WIDGET_CLICK, Stat.class)
+                    == NOTE_LIST_WIDGET_NOTE_TAPPED) {
             AnalyticsTracker.track(
                 NOTE_LIST_WIDGET_NOTE_TAPPED,
                 CATEGORY_WIDGET,

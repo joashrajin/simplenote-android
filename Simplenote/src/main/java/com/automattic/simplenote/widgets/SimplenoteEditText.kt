@@ -621,10 +621,12 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         }
 
         if (mChecklistIconPinnedLimit >= 0) {
-            if (limit >= mChecklistIconPinnedLimit) {
-                mChecklistIconPinnedLimit = -1
-            } else {
+            if (limit < mChecklistIconPinnedLimit) {
                 limit = mChecklistIconPinnedLimit
+            } else if (layout != null) {
+                // Without a layout the limit is the end of the text, not a window that has reached the hold: every
+                // checklist keeps its icon and the hold stays for the scroll.
+                mChecklistIconPinnedLimit = -1
             }
         }
 
@@ -654,18 +656,19 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
      * The checklists up to the target get their icons right away instead, and the scroll waits for the layout pass
      * that makes room for them: the scroll view clamps a scroll to the height it has laid out.
      *
-     * <p>The line is read after that pass too: an icon can wrap a line above the target differently, and up to Android
-     * 8.1 only a fresh layout has all its line spacing.
+     * <p>The line is read after that pass too: an icon can wrap a line above the target differently, and a note that
+     * has only just loaded can be between layouts, where there is no line to read yet.
      */
     fun scrollViewportToOffset(viewport: NestedScrollView, offset: Int, animate: Boolean) {
         val editable: Editable? = text
-        val current = layout
-        if (editable == null || current == null || editable.length == 0) {
+        if (editable == null || editable.length == 0) {
             return
         }
 
         val target = Math.max(0, Math.min(offset, editable.length))
-        holdChecklistIcons(current.getLineEnd(current.getLineForOffset(target)))
+        // Up to the next paragraph: its icon keeps the content tall enough for a target near the end of the note.
+        val nextNewline = TextUtils.indexOf(editable, '\n', target)
+        holdChecklistIcons(if (nextNewline < 0) editable.length else nextNewline + 1)
         viewport.post {
             val layout = getLayout()
             if (layout != null) {

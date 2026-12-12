@@ -24,7 +24,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
-import android.text.Layout;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -676,11 +675,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
                 return;
             }
 
-            // Calculate how far to scroll to bring the match into view
-            Layout layout = mContentEditText.getLayout();
-            if (layout != null) {
-                mContentEditText.scrollViewportToOffset((NestedScrollView) mRootView, matchLocation, true);
-            }
+            mContentEditText.scrollViewportToOffset((NestedScrollView) mRootView, matchLocation, true);
         } else if (mNote != null && mNote.getSimperiumKey() != null) {
             int savedScroll = mPreferences.getInt(mNote.getSimperiumKey(), 0);
             mContentEditText.scrollViewportTo((NestedScrollView) mRootView, savedScroll);
@@ -701,11 +696,6 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
 
     public void scrollToMatch(int location) {
         if (isAdded() && getView() != null && mMatchOffsets != null) {
-            // Calculate how far to scroll to bring the match into view
-            Layout layout = mContentEditText.getLayout();
-            if (layout == null) {
-                return;
-            }
             int characterLocation = getSearchMatchCharacterLocation(location);
             mContentEditText.scrollViewportToOffset((NestedScrollView) mRootView, characterLocation, true);
         }

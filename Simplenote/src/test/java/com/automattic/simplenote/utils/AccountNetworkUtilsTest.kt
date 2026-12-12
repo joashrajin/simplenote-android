@@ -55,6 +55,7 @@ class AccountNetworkUtilsTest {
         val request = recorder.request!!
         assertEquals("POST", request.method)
         assertEquals("https://app.simplenote.com/account/request-delete", request.url.toString())
+        assertEquals("application/json; charset=utf-8", request.body!!.contentType().toString())
         val body = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
         val json = JSONObject(body)
         assertEquals(EMAIL, json.getString("username"))

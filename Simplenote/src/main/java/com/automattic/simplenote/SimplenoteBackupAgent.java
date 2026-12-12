@@ -50,8 +50,8 @@ public class SimplenoteBackupAgent extends BackupAgent {
         if (!WordPressTokenStore.from(this).clearTokenWithRetry()) {
             Log.e(TAG, "Unable to clear the restored WordPress token");
         }
-        if (!PasscodePreferenceStore.from(this).clearPasscodeWithRetry()) {
-            Log.e(TAG, "Unable to clear the restored passcode");
+        if (!PasscodePreferenceStore.from(this).restoreFromBackup()) {
+            Log.e(TAG, "Unable to migrate or clear the restored passcode");
         }
     }
 }

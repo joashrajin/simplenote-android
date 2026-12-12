@@ -11,7 +11,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -106,21 +105,39 @@ class UpstreamBackupRulesUpgradeTest {
         assertEquals(settings, settingsSnapshot())
     }
 
-    @Ignore(
-        "FINDING: an upstream backup restores the PIN into the default prefs and the fork's " +
-            "onRestoreFinished deletes it, so the restored app opens with no lock and no prompt to set one. " +
-            "PasscodeBackupIsolationTest pins that deletion on purpose. Decision for Joey.",
-    )
     @Test
-    fun restoringAnUpstreamBackupWithAPinIsNotSilentlyUnlocked() {
+    fun restoringAnUpstreamBackupWithAPinKeepsTheAppLocked() {
         Upstream240.seedSettings(application)
         Upstream240.defaultPrefs(application).edit()
             .putInt(Upstream240.PASSWORD_KEY, Upstream240.hashCodeVerifier(PIN))
+            .putBoolean(Upstream240.FINGERPRINT_KEY, false)
             .commit()
 
         TestBackupAgent(application).onRestoreFinished()
 
-        assertTrue(SimplenoteAppLock(application).isPasswordLocked())
+        val appLock = SimplenoteAppLock(application)
+        assertTrue(appLock.isPasswordLocked())
+        assertFalse(appLock.isFingerprintEnabled())
+        assertFalse(appLock.verifyPassword(WRONG_PIN))
+        assertTrue(appLock.verifyPassword(PIN))
+
+        // The restored PIN no longer sits in the default prefs that the next backup copies.
+        for (key in SECRET_KEYS) {
+            assertFalse(key, Upstream240.defaultPrefs(application).contains(key))
+        }
+    }
+
+    @Test
+    fun restoringAnUpstreamBackupWithAnMd5PinKeepsTheAppLocked() {
+        Upstream240.defaultPrefs(application).edit()
+            .putString(Upstream240.OLD_MD5_PASSWORD_KEY, Upstream240.md5Verifier(PIN))
+            .commit()
+
+        TestBackupAgent(application).onRestoreFinished()
+
+        val appLock = SimplenoteAppLock(application)
+        assertTrue(appLock.isPasswordLocked())
+        assertTrue(appLock.verifyPassword(PIN))
     }
 
     private fun settingsSnapshot(): Map<String, Any?> =
@@ -162,6 +179,7 @@ class UpstreamBackupRulesUpgradeTest {
 
     private companion object {
         const val PIN = "1234"
+        const val WRONG_PIN = "9876"
         const val TOKEN = "upstream-wp-token"
         val SECRET_KEYS = setOf(
             Upstream240.PASSWORD_KEY,

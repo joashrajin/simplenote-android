@@ -239,13 +239,17 @@ class PasscodeHmacAndMigrationTest {
     }
 
     @Test
-    fun unrecognizedLegacyStringOrMalformedTypeFailsClosed() {
+    fun unrecognizedLegacyStringStaysLockedAndRejectsPin() {
         defaultPrefs.edit()
             .putString(PasscodePreferenceStore.PASSWORD_KEY, "legacy-des-ciphertext==")
             .commit()
 
+        // Upstream 2.40 reads any string here, so it stays a legacy verifier rather than unlocking.
         val store = PasscodePreferenceStore(dedicatedPrefs, defaultPrefs)
-        assertEquals(PasscodePreferenceStore.StoredPassword.Invalid, store.getPassword())
+        assertEquals(
+            PasscodePreferenceStore.StoredPassword.LegacyDes("legacy-des-ciphertext=="),
+            store.getPassword(),
+        )
 
         val appLock = createAppLock()
         assertTrue(appLock.isPasswordLocked())
@@ -253,18 +257,17 @@ class PasscodeHmacAndMigrationTest {
     }
 
     @Test
-    fun desCiphertextWithoutExpectedSaltIsTreatedAsInvalid() {
+    fun desCiphertextWithoutSaltUnlocksLikeUpstream() {
         val unsaltedCiphertext = legacyDesEncryptRaw(PIN)
         defaultPrefs.edit()
             .putString(PasscodePreferenceStore.PASSWORD_KEY, unsaltedCiphertext)
             .commit()
 
-        val store = PasscodePreferenceStore(dedicatedPrefs, defaultPrefs)
-        assertEquals(PasscodePreferenceStore.StoredPassword.Invalid, store.getPassword())
-
         val appLock = createAppLock()
         assertTrue(appLock.isPasswordLocked())
-        assertFalse(appLock.verifyPassword(PIN))
+        assertFalse(appLock.verifyPassword(WRONG_PIN))
+        assertTrue(appLock.verifyPassword(PIN))
+        assertTrue(dedicatedPrefs.getString(PasscodePreferenceStore.HMAC_PASSWORD_KEY, null)!!.startsWith("v1:"))
     }
 
     @Test

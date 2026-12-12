@@ -12,7 +12,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -156,22 +155,39 @@ class UpstreamPasscodeUpgradeTest {
         assertUnlockScreenShownOnFirstActivity()
     }
 
-    @Ignore(
-        "FINDING: upstream 2.40 reads a 2014 DES PIN with any symmetric salt; the fork only accepts " +
-            "one hard-coded salt, so other DES PINs are locked out with no way to reset. Decision for Joey.",
-    )
     @Test
-    fun desPinFromThe2014LibraryStillUnlocks() {
-        // PasscodeLock-Android's published example salt; the app's real salt was a private build value.
-        Upstream240.defaultPrefs(application).edit()
-            .putString(Upstream240.PASSWORD_KEY, Upstream240.desVerifier(LIBRARY_EXAMPLE_SALT, PIN))
-            .commit()
+    fun desPinsWithAnySymmetricSaltUnlockAndAreResavedAfterUnlock() {
+        // Upstream 2.40 takes the middle four characters after decrypting, so the salt doesn't matter.
+        // The app's real salt was a private build value; these cover the library's published
+        // example, a UUID, a short salt, no salt and the old writer's unencrypted fallback.
+        val storedValues = listOf(
+            Upstream240.desVerifier("11-maggio-2014-osvaldo-al-49novesimo!", PIN),
+            Upstream240.desVerifier("71a6d8bd-e860-4bf8-9970-eb2d904f6bc7", PIN),
+            Upstream240.desVerifier("x", PIN),
+            Upstream240.desVerifier("", PIN),
+            "salt" + PIN + "salt",
+        )
+        for (stored in storedValues) {
+            clearAll()
+            Upstream240.defaultPrefs(application).edit().putString(Upstream240.PASSWORD_KEY, stored).commit()
 
-        val appLock = startApp()
+            val appLock = startApp()
+            assertUnlockScreenShownOnFirstActivity()
+            assertFalse(stored, appLock.verifyPassword(WRONG_PIN))
+            assertTrue(stored, appLock.verifyPassword(PIN))
 
-        assertUnlockScreenShownOnFirstActivity()
-        assertFalse(appLock.verifyPassword(WRONG_PIN))
-        assertTrue(appLock.verifyPassword(PIN))
+            // Re-saved in the fork's own scheme on that first unlock.
+            val dedicated = application.getSharedPreferences(PasscodePreferenceStore.PREFERENCES_NAME, Context.MODE_PRIVATE)
+            assertTrue(stored, dedicated.getString(PasscodePreferenceStore.HMAC_PASSWORD_KEY, "")!!.startsWith("v1:"))
+            assertFalse(stored, dedicated.contains(PasscodePreferenceStore.PASSWORD_KEY))
+            assertFalse(stored, Upstream240.defaultPrefs(application).contains(Upstream240.PASSWORD_KEY))
+
+            restartProcess()
+            val restarted = startApp()
+            assertFalse(stored, restarted.verifyPassword(WRONG_PIN))
+            assertTrue(stored, restarted.verifyPassword(PIN))
+            restartProcess()
+        }
     }
 
     /** Does what Simplenote.onCreate does with the app lock, on both upstream and the fork. */
@@ -213,6 +229,5 @@ class UpstreamPasscodeUpgradeTest {
     private companion object {
         const val PIN = "1234"
         const val WRONG_PIN = "9876"
-        const val LIBRARY_EXAMPLE_SALT = "11-maggio-2014-osvaldo-al-49novesimo!"
     }
 }

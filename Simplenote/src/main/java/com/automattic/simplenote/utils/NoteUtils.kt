@@ -70,7 +70,7 @@ object NoteUtils {
                     NoteEditorStreams.from(activity).permanentlyDelete(note.simperiumKey) {
                         // Show empty placeholder for large devices in landscape.
                         if (activity is NotesActivity) {
-                            val noteListFragment = activity.noteListFragment
+                            val noteListFragment = activity.getNoteListFragment()
                             if (noteListFragment != null) {
                                 noteListFragment.updateSelectionAfterTrashAction()
                             } else {

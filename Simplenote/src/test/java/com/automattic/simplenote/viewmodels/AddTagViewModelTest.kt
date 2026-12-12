@@ -1,8 +1,6 @@
 package com.automattic.simplenote.viewmodels
 
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
-import androidx.lifecycle.Observer
-import androidx.lifecycle.SavedStateHandle
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.R
 import com.automattic.simplenote.models.Note
@@ -34,8 +32,7 @@ class AddTagViewModelTest {
         coroutinesTestRule.testDispatcher
     )
     private val validateTagUseCase = ValidateTagUseCase(fakeTagsRepository, collaboratorsRepository)
-    private val savedStateHandle = SavedStateHandle()
-    private val viewModel = AddTagViewModel(fakeTagsRepository, validateTagUseCase, savedStateHandle)
+    private val viewModel = AddTagViewModel(fakeTagsRepository, validateTagUseCase)
 
     @Test
     fun startShouldSetupUiState() {
@@ -44,39 +41,6 @@ class AddTagViewModelTest {
         assertEquals(viewModel.event.value, AddTagViewModel.Event.START)
         assertNull(viewModel.uiState.value?.errorMsg)
         assertEquals(viewModel.uiState.value!!.tagName, "")
-    }
-
-    @Test
-    fun repeatedStartShouldPreserveUiStateAndNotReemitStartEvent() {
-        val tagName = "tag1"
-        `when`(fakeTagsRepository.isTagValid(tagName)).thenReturn(true)
-        `when`(fakeTagsRepository.isTagMissing(tagName)).thenReturn(true)
-
-        val events = mutableListOf<AddTagViewModel.Event>()
-        val observer = Observer<AddTagViewModel.Event> { events.add(it) }
-        viewModel.event.observeForever(observer)
-        try {
-            viewModel.start()
-            viewModel.updateUiState(tagName)
-            viewModel.start()
-
-            assertEquals(listOf(AddTagViewModel.Event.START), events)
-            assertEquals(tagName, viewModel.uiState.value?.tagName)
-            assertNull(viewModel.uiState.value?.errorMsg)
-        } finally {
-            viewModel.event.removeObserver(observer)
-        }
-    }
-
-    @Test
-    fun restoredStartShouldSkipInitialBlankUiStateAndStartEvent() {
-        val restoredHandle = SavedStateHandle(mapOf("started" to true))
-        val restoredViewModel = AddTagViewModel(fakeTagsRepository, validateTagUseCase, restoredHandle)
-
-        restoredViewModel.start()
-
-        assertNull(restoredViewModel.uiState.value)
-        assertNull(restoredViewModel.event.value)
     }
 
     @Test

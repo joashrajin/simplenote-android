@@ -8,4 +8,10 @@
     <issue id="MissingPrefix">
         <ignore regexp="Unexpected namespace prefix &quot;app&quot; found for tag `Image.*`" />
     </issue>
+
+    <!-- close_drawer keeps its key so its GlotPress translations stay intact; the base string carries
+         tools:override, and this covers the translated copies of that one string. -->
+    <issue id="PrivateResource">
+        <ignore regexp="Overriding `@string/close_drawer` which is marked as private" />
+    </issue>
 </lint>

@@ -2,8 +2,8 @@ package com.automattic.simplenote.repositories
 
 import android.content.Context
 import androidx.preference.PreferenceManager
-import com.automattic.simplenote.Simplenote.SCROLL_POSITION_PREFERENCES
-import com.automattic.simplenote.Simplenote.SYNC_TIME_PREFERENCES
+import com.automattic.simplenote.Simplenote.Companion.SCROLL_POSITION_PREFERENCES
+import com.automattic.simplenote.Simplenote.Companion.SYNC_TIME_PREFERENCES
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.di.MainDispatcher
 import com.automattic.simplenote.models.Account

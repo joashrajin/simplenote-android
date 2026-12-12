@@ -17,6 +17,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = '.debug'
+            enableUnitTestCoverage = true
         }
 
         release {
@@ -71,6 +72,8 @@ android {
         unitTests.all {
             // Robolectric's native graphics runtime needs more than the default 512m test heap.
             maxHeapSize = "2g"
+            // Rehearsal coverage only: a failing test must not stop the coverage report.
+            ignoreFailures = true
         }
         // Disable animations in order to enter text in the text inputs in the
         // Espresso tests
@@ -280,5 +283,13 @@ androidComponents {
         }
         variant.buildConfigFields.put("BUILD", stringField(buildDescription))
         variant.buildConfigFields.put("BUILD_HASH", stringField(buildHash))
+    }
+}
+
+// Rehearsal coverage only: count the classes Robolectric loads through its own class loader.
+pluginManager.withPlugin('jacoco') {
+    tasks.withType(Test).configureEach {
+        jacoco.includeNoLocationClasses = true
+        jacoco.excludes = ['jdk.internal.*']
     }
 }

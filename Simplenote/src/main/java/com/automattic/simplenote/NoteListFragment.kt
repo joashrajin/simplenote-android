@@ -398,7 +398,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
-    protected fun getPrefs() {
+    fun getPrefs() {
         isCondensedNoteList = PrefUtils.getBoolPref(getActivity(), PrefUtils.PREF_CONDENSED_LIST, false)
         titleFontSize = PrefUtils.getFontSize(getActivity())
         previewFontSize = titleFontSize - 2

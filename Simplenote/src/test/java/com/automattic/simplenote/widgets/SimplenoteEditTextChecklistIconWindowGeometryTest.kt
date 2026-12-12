@@ -95,17 +95,24 @@ class SimplenoteEditTextChecklistIconWindowGeometryTest {
     }
 
     @Test
-    fun scrollingToAnOffsetOnScreenKeepsEveryVisibleCheckboxWithoutALayout() {
-        val (scroll, editor) = attachedEditorWithADroppedLayoutAtTheTop()
+    fun scrollingBackToAnOffsetWithoutALayoutLandsOnItAndKeepsTheIconsOnScreen() {
+        val (scroll, editor) = attachedEditor()
+        editor.setLineSpacing(LINE_SPACING_EXTRA, 1f)
+        relayoutAndIdle()
+        scroll.scrollTo(0, requireNotNull(editor.layout).height)
+        editor.updateChecklistIconWindow()
+        relayoutAndIdle()
+        val text = requireNotNull(editor.text)
+        val onScreen = checklist(editor, CHECKLIST_COUNT - 1)
+        val target = checklist(editor, EARLY_TARGET)
+        editor.fixLineSpacing()
+        assertNull("Expected no layout", editor.layout)
 
-        editor.scrollViewportToOffset(scroll, checklist(editor, 1), false)
+        editor.scrollViewportToOffset(scroll, target, false)
+        assertTrue("Expected the icons on screen to stay until the scroll", iconStarts(text).contains(onScreen))
         relayoutAndIdle()
 
-        val text = requireNotNull(editor.text)
-        val layout = requireNotNull(editor.layout)
-        val visible = (0 until CHECKLIST_COUNT).map { checklist(editor, it) }
-            .filter { layout.getLineTop(layout.getLineForOffset(it)) < scroll.scrollY + scroll.height }
-        assertEquals(visible, iconStarts(text).sorted().filter { it in visible })
+        assertEquals(lineTop(editor, target), scroll.scrollY)
     }
 
     /** At the top of a long note, just after the window has taken the icons below it away and rebuilt the layout. */
@@ -307,6 +314,7 @@ class SimplenoteEditTextChecklistIconWindowGeometryTest {
         const val HEIGHT = 200
         const val CHECKLIST_COUNT = 100
         const val TARGET = 92
+        const val EARLY_TARGET = 10
         const val WRAPPING_WIDTH = 360
         const val VARIED_COUNT = 200
         const val NEAR_ITEM = 40

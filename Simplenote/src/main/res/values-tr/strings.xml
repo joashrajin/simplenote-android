@@ -328,7 +328,7 @@ Language: tr
     <string name="view_map">Haritayı görüntüle</string>
     <string name="email">E-posta</string>
     <string name="call">Telefon</string>
-    <string name="menu_close_drawer">Çekmeceyi kapat</string>
+    <string name="close_drawer">Çekmeceyi kapat</string>
     <string name="open_drawer">Çekmeceyi aç</string>
     <string name="condensed_note_list">Sıkıştırılmış not listesi</string>
     <string name="rename_tag">Etiketi yeniden adlandır</string>

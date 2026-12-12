@@ -16,6 +16,7 @@ import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,6 +76,58 @@ class SimplenoteEditTextChecklistIconWindowGeometryTest {
     @Test
     fun scrollingToAnOffsetLandsOnItWhenABulkOfIconsWrapsTheLinesAboveDifferently() {
         assertLandsOnAnItemBelowRewrappedLines(FAR_ITEM)
+    }
+
+    @Test
+    fun scrollingToAnOffsetLandsOnItWhenTheWindowHasJustDroppedTheLayout() {
+        val (scroll, editor) = attachedEditorWithADroppedLayoutAtTheTop()
+        val text = requireNotNull(editor.text)
+        val target = checklist(editor, TARGET)
+
+        editor.scrollViewportToOffset(scroll, target, false)
+        // A window update before the scroll gets there, as the scroll listener reports during a smooth scroll.
+        layOut(scroll)
+        editor.updateChecklistIconWindow()
+        assertTrue("Expected the hold to last until the scroll", iconStarts(text).contains(target))
+        relayoutAndIdle()
+
+        assertEquals(lineTop(editor, target), scroll.scrollY)
+    }
+
+    @Test
+    fun scrollingToAnOffsetOnScreenKeepsEveryVisibleCheckboxWithoutALayout() {
+        val (scroll, editor) = attachedEditorWithADroppedLayoutAtTheTop()
+
+        editor.scrollViewportToOffset(scroll, checklist(editor, 1), false)
+        relayoutAndIdle()
+
+        val text = requireNotNull(editor.text)
+        val layout = requireNotNull(editor.layout)
+        val visible = (0 until CHECKLIST_COUNT).map { checklist(editor, it) }
+            .filter { layout.getLineTop(layout.getLineForOffset(it)) < scroll.scrollY + scroll.height }
+        assertEquals(visible, iconStarts(text).sorted().filter { it in visible })
+    }
+
+    /** At the top of a long note, just after the window has taken the icons below it away and rebuilt the layout. */
+    private fun attachedEditorWithADroppedLayoutAtTheTop(): Pair<NestedScrollView, SimplenoteEditText> {
+        val (scroll, editor) = attachedEditor()
+        editor.setLineSpacing(LINE_SPACING_EXTRA, 1f)
+        relayoutAndIdle()
+        scroll.scrollTo(0, requireNotNull(editor.layout).height)
+        editor.updateChecklistIconWindow()
+        relayoutAndIdle()
+        scroll.scrollTo(0, 0)
+        editor.updateChecklistIconWindow()
+        assertNull("Expected the bulk change to have dropped the layout", editor.layout)
+        return scroll to editor
+    }
+
+    private fun layOut(scroll: NestedScrollView) {
+        scroll.measure(
+            View.MeasureSpec.makeMeasureSpec(scroll.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(scroll.height, View.MeasureSpec.EXACTLY)
+        )
+        scroll.layout(scroll.left, scroll.top, scroll.right, scroll.bottom)
     }
 
     @Test

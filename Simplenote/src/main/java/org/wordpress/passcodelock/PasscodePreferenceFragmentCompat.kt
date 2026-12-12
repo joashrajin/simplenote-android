@@ -1,6 +1,5 @@
 package org.wordpress.passcodelock
 
-import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.result.ActivityResultLauncher
@@ -10,6 +9,10 @@ import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreferenceCompat
 import com.automattic.simplenote.R
 
+/**
+ * Binds [PasscodeSettingsController] to the passcode preferences. Owns only what needs a fragment:
+ * the preference objects, the activity-result launcher and the resume refresh.
+ */
 class PasscodePreferenceFragmentCompat :
     PreferenceFragmentCompat(),
     Preference.OnPreferenceClickListener {
@@ -18,12 +21,11 @@ class PasscodePreferenceFragmentCompat :
     private var changePasscodePreference: Preference? = null
     private var fingerprintPreference: SwitchPreferenceCompat? = null
 
-    private val biometricGateway: PasscodeBiometricGateway
-        get() = AbstractPasscodeKeyboardActivity.biometricGatewayOverride ?: DefaultPasscodeBiometricGateway
+    private val controller = PasscodeSettingsController()
 
     private val managePasscodeLauncher: ActivityResultLauncher<Intent> =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == Activity.RESULT_OK) {
+            if (controller.shouldRefreshAfterManagePasscode(result.resultCode)) {
                 refreshPreferenceState()
             }
         }
@@ -45,15 +47,18 @@ class PasscodePreferenceFragmentCompat :
     }
 
     override fun onPreferenceClick(preference: Preference): Boolean {
-        if (!isAdded || activity == null) {
+        val hostActivity = activity
+        if (!isAdded || hostActivity == null) {
             return false
         }
 
-        return when (preference.key.orEmpty()) {
-            getString(R.string.pref_key_passcode_toggle) -> handlePasscodeToggleClick()
-            getString(R.string.pref_key_change_passcode) -> handleChangePasscodeClick()
-            else -> false
-        }
+        val intent = when (preference.key.orEmpty()) {
+            getString(R.string.pref_key_passcode_toggle) -> controller.togglePasscodeIntent(hostActivity)
+            getString(R.string.pref_key_change_passcode) -> controller.changePasscodeIntent(hostActivity)
+            else -> null
+        } ?: return false
+        managePasscodeLauncher.launch(intent)
+        return true
     }
 
     /**
@@ -71,75 +76,36 @@ class PasscodePreferenceFragmentCompat :
         refreshPreferenceState()
     }
 
-    private fun handlePasscodeToggleClick(): Boolean {
-        val hostActivity = activity ?: return false
-        val appLock = AppLockManager.getInstance().getAppLock() ?: return false
-
-        val type = if (appLock.isPasswordLocked()) DISABLE_PASSLOCK else ENABLE_PASSLOCK
-        val intent = Intent(hostActivity, PasscodeManagePasswordActivity::class.java).apply {
-            putExtra(PasscodeManagePasswordActivity.KEY_TYPE, type)
-        }
-        managePasscodeLauncher.launch(intent)
-        return true
-    }
-
-    private fun handleChangePasscodeClick(): Boolean {
-        val hostActivity = activity ?: return false
-
-        val intent = Intent(hostActivity, PasscodeManagePasswordActivity::class.java).apply {
-            putExtra(PasscodeManagePasswordActivity.KEY_TYPE, CHANGE_PASSWORD)
-            putExtra(
-                AbstractPasscodeKeyboardActivity.KEY_MESSAGE,
-                getString(R.string.passcode_enter_old_passcode),
-            )
-        }
-        managePasscodeLauncher.launch(intent)
-        return true
-    }
-
     private fun refreshPreferenceState() {
-        val appLock = AppLockManager.getInstance().getAppLock() ?: return
+        val passcodeEnabled = controller.isPasscodeEnabled() ?: return
         val toggle = togglePasscodePreference ?: return
         val change = changePasscodePreference ?: return
 
         toggle.onPreferenceClickListener = this
         change.onPreferenceClickListener = this
 
-        if (appLock.isPasswordLocked()) {
-            toggle.setTitle(R.string.passcode_turn_off)
-            change.isEnabled = true
-        } else {
-            toggle.setTitle(R.string.passcode_turn_on)
-            change.isEnabled = false
-        }
+        toggle.setTitle(PasscodeSettingsController.toggleTitleRes(passcodeEnabled))
+        change.isEnabled = passcodeEnabled
 
         val fingerprint = fingerprintPreference ?: return
         val context = context ?: return
         fingerprint.onPreferenceChangeListener = Preference.OnPreferenceChangeListener { _, newValue ->
-            if (newValue == true) {
-                appLock.enableFingerprint()
-            } else {
-                appLock.disableFingerprint()
-            }
+            controller.onFingerprintSwitchChanged(newValue == true)
         }
-        if (!appLock.isPasswordLocked()) {
-            fingerprint.isVisible = false
-            return
-        }
-        when (biometricGateway.availability(context)) {
-            PasscodeBiometricAvailability.AVAILABLE -> {
+        when (val row = controller.fingerprintRow(context) ?: return) {
+            is PasscodeSettingsController.FingerprintRow.Available -> {
                 fingerprint.isVisible = true
                 fingerprint.isEnabled = true
-                fingerprint.isChecked = appLock.isFingerprintEnabled()
+                fingerprint.isChecked = row.isChecked
                 fingerprint.summary = null
             }
-            PasscodeBiometricAvailability.NONE_ENROLLED -> {
+            PasscodeSettingsController.FingerprintRow.NoneEnrolled -> {
                 fingerprint.isVisible = true
                 fingerprint.isEnabled = false
                 fingerprint.isChecked = false
                 fingerprint.setSummary(R.string.passcode_fingerprint_none_enrolled)
             }
-            PasscodeBiometricAvailability.UNAVAILABLE -> {
+            PasscodeSettingsController.FingerprintRow.Hidden -> {
                 fingerprint.isVisible = false
             }
         }
@@ -147,8 +113,8 @@ class PasscodePreferenceFragmentCompat :
 
     companion object {
         const val KEY_SHOULD_INFLATE = "should-inflate"
-        const val ENABLE_PASSLOCK = 0
-        const val DISABLE_PASSLOCK = 1
-        const val CHANGE_PASSWORD = 2
+        const val ENABLE_PASSLOCK = PasscodeSettingsController.ENABLE_PASSLOCK
+        const val DISABLE_PASSLOCK = PasscodeSettingsController.DISABLE_PASSLOCK
+        const val CHANGE_PASSWORD = PasscodeSettingsController.CHANGE_PASSWORD
     }
 }

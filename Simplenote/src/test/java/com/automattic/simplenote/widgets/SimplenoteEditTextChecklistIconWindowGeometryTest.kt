@@ -68,6 +68,16 @@ class SimplenoteEditTextChecklistIconWindowGeometryTest {
     }
 
     @Test
+    fun scrollingToAnOffsetLandsOnItWhenAFewIconsWrapTheLinesAboveDifferently() {
+        assertLandsOnAnItemBelowRewrappedLines(NEAR_ITEM)
+    }
+
+    @Test
+    fun scrollingToAnOffsetLandsOnItWhenABulkOfIconsWrapsTheLinesAboveDifferently() {
+        assertLandsOnAnItemBelowRewrappedLines(FAR_ITEM)
+    }
+
+    @Test
     fun scrollingToASavedPositionLandsOnItEvenBeforeALayoutPass() {
         val (scroll, editor) = attachedEditor()
         val withEveryIcon = withEveryIcon()
@@ -166,16 +176,36 @@ class SimplenoteEditTextChecklistIconWindowGeometryTest {
         return lineTop(editor, checklist(editor, TARGET))
     }
 
-    private fun attachedEditor(): Pair<NestedScrollView, SimplenoteEditText> {
+    /** Some items of a note with many item lengths take one line more with their icon than without it. */
+    private fun assertLandsOnAnItemBelowRewrappedLines(item: Int) {
+        val (scroll, editor) = attachedEditor(variedNoteContent(), WRAPPING_WIDTH)
+        // As in the editor's layout: with extra line spacing a bulk change of icons drops the layout.
+        editor.setLineSpacing(LINE_SPACING_EXTRA, 1f)
+        relayoutAndIdle()
+        val target = checklist(editor, item)
+        val lineBefore = requireNotNull(editor.layout).getLineForOffset(target)
+
+        editor.scrollViewportToOffset(scroll, target, false)
+        relayoutAndIdle()
+
+        val lineAfter = requireNotNull(editor.layout).getLineForOffset(target)
+        assertNotEquals("Expected the icons to wrap the lines above the target differently", lineBefore, lineAfter)
+        assertEquals(lineTop(editor, target), scroll.scrollY)
+    }
+
+    private fun attachedEditor(
+        content: String = noteContent(),
+        width: Int = WIDTH
+    ): Pair<NestedScrollView, SimplenoteEditText> {
         val controller = Robolectric.buildActivity(Activity::class.java)
         val activity = controller.get()
         activity.setTheme(ThemeUtils.getStyle(app))
         controller.setup()
         val scroll = NestedScrollView(activity)
         val editor = SimplenoteEditText(activity)
-        editor.setText(noteContent())
+        editor.setText(content)
         scroll.addView(editor)
-        activity.setContentView(scroll, FrameLayout.LayoutParams(WIDTH, HEIGHT))
+        activity.setContentView(scroll, FrameLayout.LayoutParams(width, HEIGHT))
         editor.processChecklists()
         relayoutAndIdle()
         assertTrue("Expected the editor to be attached", editor.isAttachedToWindow)
@@ -187,6 +217,11 @@ class SimplenoteEditTextChecklistIconWindowGeometryTest {
     }
 
     private fun noteContent(): String = (0 until CHECKLIST_COUNT).joinToString("\n") { "- [ ] item $it" }
+
+    private fun variedNoteContent(): String = (0 until VARIED_COUNT).joinToString("\n") { item ->
+        val length = 3 + item * 7 % WORDS.size
+        "- [ ] " + (0 until length).joinToString(" ") { WORDS[(item + it * 5) % WORDS.size] }
+    }
 
     private fun checklist(editor: SimplenoteEditText, index: Int): Int {
         val text: Editable = requireNotNull(editor.text)
@@ -206,5 +241,11 @@ class SimplenoteEditTextChecklistIconWindowGeometryTest {
         const val HEIGHT = 200
         const val CHECKLIST_COUNT = 100
         const val TARGET = 92
+        const val WRAPPING_WIDTH = 360
+        const val VARIED_COUNT = 200
+        const val NEAR_ITEM = 40
+        const val FAR_ITEM = 150
+        const val LINE_SPACING_EXTRA = 2f
+        val WORDS = listOf("buy", "milk", "and", "call", "the", "plumber", "about", "a", "leak", "today", "please")
     }
 }

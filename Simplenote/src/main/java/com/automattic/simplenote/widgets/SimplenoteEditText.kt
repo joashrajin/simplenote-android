@@ -661,9 +661,12 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             return
         }
 
-        val line = textLayout.getLineForOffset(Math.max(0, Math.min(offset, editable.length)))
-        holdChecklistIcons(textLayout.getLineEnd(line))
-        scrollAfterLayout(viewport, textLayout.getLineTop(line), animate)
+        val target = Math.max(0, Math.min(offset, editable.length))
+        holdChecklistIcons(textLayout.getLineEnd(textLayout.getLineForOffset(target)))
+        // The icons added by the hold can wrap the lines above differently, so the line is looked up again. A rebuild
+        // leaves no layout until the next pass, but the old one was reflowed as the icons were added.
+        val held: Layout = if (getLayout() != null) getLayout() else textLayout
+        scrollAfterLayout(viewport, held.getLineTop(held.getLineForOffset(target)), animate)
     }
 
     /** Scrolls [viewport] to the saved position [scrollY], with the icons above it in place first. */

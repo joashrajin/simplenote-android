@@ -90,6 +90,7 @@ import com.automattic.simplenote.utils.StrUtils;
 import com.automattic.simplenote.utils.TagsAdapter;
 import com.automattic.simplenote.utils.ThemeUtils;
 import com.automattic.simplenote.utils.UndoBarController;
+import com.automattic.simplenote.utils.WidgetUtils;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.navigation.NavigationView;
 import com.simperium.Simperium;
@@ -161,6 +162,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        WidgetUtils.dropUnreadableWidgetClicks(getIntent());
         super.onCreate(savedInstanceState);
 
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(NotesActivity.this));
@@ -233,6 +235,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
     @Override
     protected void onNewIntent(Intent intent) {
+        WidgetUtils.dropUnreadableWidgetClicks(intent);
         super.onNewIntent(intent);
         checkForSharedContent(intent);
     }

@@ -5,6 +5,8 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.Bundle
 import androidx.annotation.VisibleForTesting
 import com.automattic.simplenote.NoteListWidgetDark
 import com.automattic.simplenote.NoteListWidgetLight
@@ -19,6 +21,36 @@ object WidgetUtils {
     const val MINIMUM_WIDTH_FOR_BUTTON = 300
     private const val ACTION_NOTE_LIST_WIDGET_LAYOUT = ".action.NOTE_LIST_WIDGET_LAYOUT"
     private const val ACTION_NOTE_LIST_WIDGET_BUTTON = ".action.NOTE_LIST_WIDGET_BUTTON"
+    private val WIDGET_CLICK_KEYS = arrayOf(KEY_WIDGET_CLICK, KEY_LIST_WIDGET_CLICK)
+
+    /**
+     * Must run before anything else reads [intent]'s extras. A widget's PendingIntent can carry a [Stat]
+     * serialized by another build; when this build can't deserialize it, API 23-32 throw on the first
+     * access to any extra (the whole bundle is unparcelled at once) and API 33+ on reading that value.
+     * An unreadable click is dropped, so callers see no extra instead of crashing.
+     *
+     * @return true when every extra had to go (API 23 only), so the caller lost its other extras too.
+     */
+    @JvmStatic
+    fun dropUnreadableWidgetClicks(intent: Intent): Boolean {
+        for (key in WIDGET_CLICK_KEYS) {
+            try {
+                if (intent.hasExtra(key)) {
+                    @Suppress("DEPRECATION")
+                    intent.getSerializableExtra(key)
+                }
+            } catch (e: RuntimeException) {
+                AppLog.add(AppLog.Type.ACTION, "Dropped unreadable widget extra $key: ${e.message}")
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                    // API 23 leaves the bundle half-read after the failure, so every later access would fail too.
+                    intent.replaceExtras(Bundle())
+                    return true
+                }
+                intent.removeExtra(key)
+            }
+        }
+        return false
+    }
 
     @JvmStatic
     fun getNoteListWidgetLayoutPendingIntent(context: Context, appWidgetId: Int, click: Stat): PendingIntent =

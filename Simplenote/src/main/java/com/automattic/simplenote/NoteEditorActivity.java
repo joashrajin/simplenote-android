@@ -93,7 +93,17 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        boolean lostExtras = WidgetUtils.dropUnreadableWidgetClicks(getIntent());
         super.onCreate(savedInstanceState);
+
+        if (lostExtras) {
+            // Without its note id the editor can't open anything, so show the note list instead.
+            Intent notesIntent = IntentUtils.maybeAliasedIntent(getApplicationContext());
+            notesIntent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            startActivity(notesIntent);
+            finish();
+            return;
+        }
 
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(NoteEditorActivity.this));
         AppLog.add(Type.SCREEN, "Created (NoteEditorActivity)");

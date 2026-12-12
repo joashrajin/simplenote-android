@@ -1,0 +1,797 @@
+package com.automattic.simplenote.widgets
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Rect
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.text.Editable
+import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextUtils
+import android.text.style.ImageSpan
+import android.util.AttributeSet
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewParent
+import android.view.ViewTreeObserver
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.widget.AdapterView
+import androidx.annotation.DrawableRes
+import androidx.appcompat.widget.AppCompatMultiAutoCompleteTextView
+import androidx.core.view.ViewCompat
+import androidx.core.widget.NestedScrollView
+import com.automattic.simplenote.R
+import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.utils.AppLog
+import com.automattic.simplenote.utils.ChecklistUtils
+import com.automattic.simplenote.utils.DisplayUtils
+import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.HapticFeedbackUtils
+import com.automattic.simplenote.utils.LinkTokenizer
+import com.automattic.simplenote.utils.SimplenoteLinkify
+import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_ID
+import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
+import com.automattic.simplenote.utils.ThemeUtils
+import com.simperium.client.Bucket
+import java.util.Locale
+import java.util.regex.Pattern
+
+open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.OnItemClickListener {
+    companion object {
+        private val INTERNOTE_LINK_PATTERN_EDIT: Pattern =
+            Pattern.compile("([^]]*)(]\\(" + SIMPLENOTE_LINK_PREFIX + SIMPLENOTE_LINK_ID + "\\))")
+        private val INTERNOTE_LINK_PATTERN_FULL: Pattern =
+            Pattern.compile("(?s)(.)*(\\[)" + INTERNOTE_LINK_PATTERN_EDIT)
+        private const val CHECKBOX_LENGTH = 2 // one ClickableSpan character + one space character
+        private const val MAX_SAFE_LINE_WINDOW = 2048
+        private const val CHECKLIST_ICON_HOLD_MILLIS = 1000L
+        private const val CHECKLIST_ICON_BULK_CHANGE = 64
+
+        /**
+         * After an insertion, SpannableStringBuilder does not sort its spans again until a span is added or removed.
+         * Until then, the replace() calls that convert checklists can miss the TextWatcher of the DynamicLayout, which
+         * then keeps line offsets beyond the end of the text and crashes the next draw (#1914). Adding and removing a
+         * span sorts the spans again. A span at the end of the text is added at the end of the span array, so only the
+         * spans that are out of order move.
+         */
+        @JvmStatic
+        private fun sortSpans(editable: Editable) {
+            val marker = Any()
+            editable.setSpan(marker, editable.length, editable.length, Spanned.SPAN_POINT_POINT)
+            editable.removeSpan(marker)
+        }
+    }
+
+    private var mTokenizer: LinkTokenizer? = null
+    private var mChecklistAccessibilityHelper: ChecklistAccessibilityHelper? = null
+
+    // Nullable because TextView's constructor calls onSelectionChanged before this field is assigned.
+    private val listeners: MutableList<OnSelectionChangedListener?>?
+    private var mOnCheckboxToggledListener: OnCheckboxToggledListener? = null
+    private var mOnChecklistErrorListener: OnChecklistErrorListener? = null
+    private var mHasReportedChecklistException = false
+    private var mHasReportedLayoutOutOfSync = false
+    private var mChecklistIconWindow: ChecklistIconWindow? = null
+    private var mChecklistViewTreeObserver: ViewTreeObserver? = null
+    private var mChecklistIconWindowUpdateQueued = false
+    private val mChecklistIconWindowHandler = Handler(Looper.getMainLooper())
+    private var mChecklistIconWindowUpdate: Runnable? = null
+    private val mChecklistScrollListener =
+        ViewTreeObserver.OnScrollChangedListener { scheduleChecklistIconWindowUpdate() }
+    private val mChecklistViewportListener =
+        View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (bottom - top != oldBottom - oldTop || right - left != oldRight - oldLeft) {
+                scheduleChecklistIconWindowUpdate()
+            }
+        }
+    private var mChecklistViewport: View? = null
+    private var mChecklistIconPinnedLimit = -1
+    private val mReleaseChecklistIconHold = Runnable {
+        mChecklistIconPinnedLimit = -1
+        scheduleChecklistIconWindowUpdate()
+    }
+
+    override fun enoughToFilter(): Boolean {
+        val text: Editable? = text
+        if (text == null || text.length == 0) {
+            return false
+        }
+
+        val end = selectionEnd
+        if (end < 0 || end > text.length) {
+            return false
+        }
+
+        val tokenizer = mTokenizer ?: return false
+
+        val nextNewline = TextUtils.indexOf(text, '\n', end)
+        val maxLineEnd = if (nextNewline >= 0) nextNewline else text.length
+        val windowEnd = Math.min(maxLineEnd, end + MAX_SAFE_LINE_WINDOW)
+        val substringCursor = text.subSequence(end, windowEnd)
+        val matcherEdit = INTERNOTE_LINK_PATTERN_EDIT.matcher(substringCursor)
+
+        // When an internote link title is being edited, don't show an autocomplete popup.
+        if (matcherEdit.lookingAt()) {
+            val substringEdit = substringCursor.subSequence(0, matcherEdit.end())
+            val matcherFull = INTERNOTE_LINK_PATTERN_FULL.matcher(substringEdit)
+
+            if (!matcherFull.lookingAt()) {
+                return false
+            }
+        }
+
+        val start = tokenizer.findTokenStart(text, end)
+        return start > 0 && end - start >= 1
+    }
+
+    fun interface OnCheckboxToggledListener {
+        fun onCheckboxToggled()
+    }
+
+    fun interface OnChecklistErrorListener {
+        fun onChecklistError(error: Throwable)
+    }
+
+    constructor(context: Context) : super(context) {
+        listeners = ArrayList()
+        setLinkTokenizer()
+    }
+
+    constructor(context: Context, attrs: AttributeSet?) : super(context, attrs) {
+        listeners = ArrayList()
+        setLinkTokenizer()
+    }
+
+    constructor(context: Context, attrs: AttributeSet?, defStyle: Int) : super(context, attrs, defStyle) {
+        listeners = ArrayList()
+        setLinkTokenizer()
+    }
+
+    open fun addOnSelectionChangedListener(o: OnSelectionChangedListener?) {
+        listeners!!.add(o)
+    }
+
+    private fun setLinkTokenizer() {
+        setEmojiCompatEnabled(false)
+        val tokenizer = LinkTokenizer()
+        mTokenizer = tokenizer
+        setOnItemClickListener(this)
+        setTokenizer(tokenizer)
+        setThreshold(1)
+        val helper = ChecklistAccessibilityHelper(this)
+        mChecklistAccessibilityHelper = helper
+        ViewCompat.setAccessibilityDelegate(this, helper)
+    }
+
+    private fun shouldOverridePredictiveTextBehavior(): Boolean {
+        val currentKeyboard: String? = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.DEFAULT_INPUT_METHOD
+        )
+
+        return "samsung" == Build.MANUFACTURER.lowercase(Locale.US) && Build.VERSION.SDK_INT >= 33 &&
+            (currentKeyboard != null && currentKeyboard.startsWith("com.samsung.android.honeyboard"))
+    }
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val baseInputConnection = super.onCreateInputConnection(outAttrs)
+
+        if (shouldOverridePredictiveTextBehavior()) {
+            AppLog.add(AppLog.Type.EDITOR, "Samsung keyboard detected, overriding predictive text behavior")
+            return SamsungInputConnection(this, baseInputConnection!!)
+        }
+
+        return baseInputConnection
+    }
+
+    override fun onItemClick(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+        AnalyticsTracker.track(
+            AnalyticsTracker.Stat.INTERNOTE_LINK_CREATED,
+            AnalyticsTracker.CATEGORY_LINK,
+            "internote_link_created"
+        )
+        @Suppress("UNCHECKED_CAST")
+        val cursor = parent!!.adapter.getItem(position) as Bucket.ObjectCursor<Note>?
+        val key = cursor!!.getString(cursor.getColumnIndexOrThrow(Note.KEY_PROPERTY)).replace("note", "")
+        val text = SimplenoteLinkify.getNoteLink(key)
+        val start = Math.max(selectionStart, 0)
+        val end = Math.max(selectionEnd, 0)
+        editableText.replace(Math.min(start, end), Math.max(start, end), text, 0, text.length)
+    }
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        if (listeners != null) {
+            for (l in listeners) {
+                l!!.onSelectionChanged(selStart, selEnd)
+            }
+        }
+    }
+
+    override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            clearFocus()
+        }
+
+        return super.onKeyPreIme(keyCode, event)
+    }
+
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        if (focused) {
+            isCursorVisible = true
+        }
+
+        super.onFocusChanged(focused, direction, previouslyFocusedRect)
+        mChecklistAccessibilityHelper?.onFocusChanged(focused, direction, previouslyFocusedRect)
+    }
+
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean {
+        val helper = mChecklistAccessibilityHelper
+        if (helper != null && helper.dispatchHoverEvent(event)) {
+            return true
+        }
+        return super.dispatchHoverEvent(event)
+    }
+
+    override fun onTextChanged(text: CharSequence?, start: Int, lengthBefore: Int, lengthAfter: Int) {
+        super.onTextChanged(text, start, lengthBefore, lengthAfter)
+        mChecklistIconPinnedLimit = -1
+        mChecklistAccessibilityHelper?.invalidateRoot()
+    }
+
+    override fun setTextSize(unit: Int, size: Float) {
+        super.setTextSize(unit, size)
+        scheduleChecklistIconWindowUpdate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        val observer = viewTreeObserver
+        mChecklistViewTreeObserver = observer
+        observer.addOnScrollChangedListener(mChecklistScrollListener)
+        // A taller viewport exposes checklists without any scroll event: rotation, the keyboard going away.
+        mChecklistViewport = findChecklistScrollView()
+        mChecklistViewport?.addOnLayoutChangeListener(mChecklistViewportListener)
+        scheduleChecklistIconWindowUpdate()
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelChecklistIconWindowUpdate()
+        mChecklistIconWindowHandler.removeCallbacks(mReleaseChecklistIconHold)
+        val observer = mChecklistViewTreeObserver
+        if (observer != null) {
+            observer.removeOnScrollChangedListener(mChecklistScrollListener)
+            mChecklistViewTreeObserver = null
+        }
+        mChecklistViewport?.removeOnLayoutChangeListener(mChecklistViewportListener)
+        mChecklistViewport = null
+        super.onDetachedFromWindow()
+    }
+
+    // Updates the ImageSpan drawable to the new checked state
+    open fun toggleCheckbox(checkableSpan: CheckableSpan?) {
+        val editable = text
+
+        val checkboxStart = editable.getSpanStart(checkableSpan)
+        val checkboxEnd = editable.getSpanEnd(checkableSpan)
+        if (checkboxStart < 0) {
+            // The checklist was removed while the tap was being handled, so there is no state left to report.
+            return
+        }
+
+        isCursorVisible = false
+        HapticFeedbackUtils.performClockTick(this)
+
+        mChecklistAccessibilityHelper?.invalidateVirtualView(checkboxStart)
+
+        val selectionStart = selectionStart
+        val selectionEnd = selectionEnd
+
+        val imageSpans = editable.getSpans(checkboxStart, checkboxEnd, ImageSpan::class.java)
+        // A checklist outside the icon window has no ImageSpan yet, but its state still changed.
+        val newImageSpan = if (imageSpans.size > 0) {
+            CenteredImageSpan(context, checkboxIconDrawable(checkableSpan!!.isChecked))
+        } else {
+            null
+        }
+        @Suppress("DEPRECATION")
+        Handler().post {
+            if (newImageSpan != null) {
+                // ImageSpans are static, so we need to remove the old one and replace :|
+                editable.setSpan(newImageSpan, checkboxStart, checkboxEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                editable.removeSpan(imageSpans[0])
+                fixLineSpacing()
+            }
+
+            // Restore the selection
+            if (selectionStart >= 0 &&
+                selectionStart <= editable.length &&
+                selectionEnd <= editable.length && hasFocus()
+            ) {
+                setSelection(selectionStart, selectionEnd)
+                isCursorVisible = true
+            }
+
+            mOnCheckboxToggledListener?.onCheckboxToggled()
+            scheduleChecklistIconWindowUpdate()
+        }
+    }
+
+    private fun checkboxIconDrawable(checked: Boolean): Drawable {
+        val context = context
+        @DrawableRes val resDrawable = if (checked) {
+            R.drawable.ic_checkbox_editor_checked_24dp
+        } else {
+            R.drawable.ic_checkbox_editor_unchecked_24dp
+        }
+        val iconDrawable = DrawableUtils.tintDrawableWithAttribute(
+            context,
+            resDrawable,
+            if (checked) R.attr.colorAccent else R.attr.colorOnSurfaceVariant
+        )
+        val iconSize = DisplayUtils.getChecklistIconSize(context, false)
+        iconDrawable!!.setBounds(0, 0, iconSize, iconSize)
+        return iconDrawable
+    }
+
+    private fun findStartOfLineOfSelection(): Int {
+        val position = selectionStart
+        // getSelectionStart may return -1 if there is no selection nor cursor
+        if (position == -1) {
+            return 0
+        }
+        val editable = text
+        for (i in position - 1 downTo 0) {
+            if (editable[i] == '\n') {
+                return i + 1
+            }
+        }
+        return 0
+    }
+
+    private fun findEndOfLineOfSelection(): Int {
+        // getSelectionEnd may return -1 if there is no selection nor cursor
+        // and as the minimum position is 0, use the max value between 0 and getSelectionEnd()
+        val position = Math.max(0, selectionEnd)
+        val editable = text
+        var i = position
+        while (i < editable.length) {
+            if (editable[i] == '\n') {
+                // We return the max here, because when the cursor is at an empty line,
+                // i-1 would point to the start of line
+                return Math.max(i - 1, position)
+            }
+            i++
+        }
+        return editable.length
+    }
+
+    // trim() is not equivalent: Java's String.trim() strips every character up to ' ' and nothing else.
+    @SuppressLint("TrimLambda")
+    open fun insertChecklist() {
+        val start = findStartOfLineOfSelection()
+        val end = findEndOfLineOfSelection()
+
+        val workingString = SpannableStringBuilder(text.subSequence(start, end))
+        val editable = text
+        if (editable.length < start || editable.length < end) {
+            return
+        }
+
+        val previousSelection = selectionStart
+        val checkableSpans = workingString.getSpans(0, workingString.length, CheckableSpan::class.java)
+        if (checkableSpans.size > 0) {
+            // Remove any CheckableSpans found
+            for (span in checkableSpans) {
+                workingString.replace(
+                    workingString.getSpanStart(span),
+                    workingString.getSpanEnd(span) + 1,
+                    ""
+                )
+                workingString.removeSpan(span)
+            }
+
+            editable.replace(start, end, workingString)
+
+            if (checkableSpans.size == 1) {
+                val newSelection = Math.max(previousSelection - CHECKBOX_LENGTH, 0)
+                if (editable.length >= newSelection) {
+                    setSelection(newSelection)
+                }
+            }
+        } else {
+            // Insert a checklist for each line
+            // Pattern.split drops trailing empty strings, like String.split in Java, which Kotlin's split does not.
+            val lines = Pattern.compile("(?<=\n)").split(workingString.toString())
+            val resultString = StringBuilder()
+
+            for (line in lines) {
+                var lineString = line
+                // Preserve the spaces before the text
+                val leadingSpaceCount: Int
+                // Java's String.trim() strips every character up to ' ', unlike Kotlin's trim().
+                if (lineString.trim { it <= ' ' }.length == 0) {
+                    // Only whitespace content, get count of spaces
+                    leadingSpaceCount = lineString.length - lineString.replace(" ", "").length
+                } else {
+                    // Get count of spaces up to first non-whitespace character
+                    leadingSpaceCount = lineString.indexOf(lineString.trim { it <= ' ' })
+                }
+
+                if (leadingSpaceCount > 0) {
+                    resultString.append(String(CharArray(leadingSpaceCount)).replace('\u0000', ' '))
+                    lineString = lineString.substring(leadingSpaceCount)
+                }
+
+                resultString
+                    .append(ChecklistUtils.UNCHECKED_MARKDOWN)
+                    .append(" ")
+                    .append(lineString)
+            }
+
+            editable.replace(start, end, resultString)
+
+            val newSelection = Math.max(previousSelection, 0) + (lines.size * CHECKBOX_LENGTH)
+            if (editable.length >= newSelection) {
+                setSelection(newSelection)
+            }
+        }
+    }
+
+    // Returns true if the current editor selection is on the same line
+    @Suppress("unused")
+    private fun selectionIsOnSameLine(): Boolean {
+        val selectionStart = selectionStart
+        val selectionEnd = selectionEnd
+        val layout = layout
+
+        if (selectionStart >= 0 && selectionEnd >= 0) {
+            return layout.getLineForOffset(selectionStart) == layout.getLineForOffset(selectionEnd)
+        }
+
+        return false
+    }
+
+    open fun fixLineSpacing() {
+        // Prevents line heights from compacting
+        // https://issuetracker.google.com/issues/37009353
+        val lineSpacingExtra = lineSpacingExtra
+        val lineSpacingMultiplier = lineSpacingMultiplier
+        setLineSpacing(0.0f, 1.0f)
+        setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
+    }
+
+    fun interface OnSelectionChangedListener {
+        fun onSelectionChanged(selStart: Int, selEnd: Int)
+    }
+
+    // Replaces any CheckableSpans with their markdown counterpart (e.g. '- [ ]')
+    open val plainTextContent: String
+        get() {
+            if (text == null) {
+                return ""
+            }
+
+            val content = SpannableStringBuilder(text)
+            val spans = content.getSpans(0, content.length, CheckableSpan::class.java)
+            for (span in spans) {
+                val start = content.getSpanStart(span)
+                val end = content.getSpanEnd(span)
+                content.replace(
+                    start,
+                    end,
+                    if (span.isChecked) ChecklistUtils.CHECKED_MARKDOWN else ChecklistUtils.UNCHECKED_MARKDOWN
+                )
+            }
+
+            return content.toString()
+        }
+
+    // Replaces any CheckableSpans with their markdown preview counterpart (e.g. '- [⨯]')
+    open val previewTextContent: String
+        get() {
+            if (text == null) {
+                return ""
+            }
+
+            val content = SpannableStringBuilder(text)
+            val spans = content.getSpans(0, content.length, CheckableSpan::class.java)
+            for (span in spans) {
+                val start = content.getSpanStart(span)
+                val end = content.getSpanEnd(span)
+                content.replace(
+                    start,
+                    end,
+                    if (span.isChecked) ChecklistUtils.CHECKED_MARKDOWN_PREVIEW else ChecklistUtils.UNCHECKED_MARKDOWN
+                )
+            }
+
+            return content.toString()
+        }
+
+    open fun processChecklists() {
+        if (text == null || text.length == 0 || context == null) {
+            return
+        }
+        processChecklists(0, text.length)
+    }
+
+    open fun processChecklists(start: Int, count: Int) {
+        if (text == null || text.length == 0 || context == null) {
+            return
+        }
+
+        val editable = text
+        val safeStart = Math.max(0, Math.min(start, editable.length))
+        val safeEnd = Math.max(safeStart, Math.min(start + Math.max(0, count), editable.length))
+
+        var paraStart = 0
+        for (i in safeStart - 1 downTo 0) {
+            if (editable[i] == '\n') {
+                paraStart = i + 1
+                break
+            }
+        }
+        val nextNewline = TextUtils.indexOf(editable, '\n', safeEnd)
+        val paraEnd = if (nextNewline == -1) editable.length else nextNewline
+
+        if (TextUtils.indexOf(editable, '[', paraStart, paraEnd) == -1) {
+            scheduleChecklistIconWindowUpdate()
+            return
+        }
+
+        sortSpans(editable)
+
+        try {
+            ChecklistUtils.addChecklistSpansForRegexAndColor(
+                context,
+                text,
+                ChecklistUtils.CHECKLIST_REGEX_LINES_CHECKED,
+                ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorAccent),
+                false
+            )
+            ChecklistUtils.addChecklistSpansForRegexAndColor(
+                context,
+                text,
+                ChecklistUtils.CHECKLIST_REGEX_LINES_UNCHECKED,
+                ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorOnSurfaceVariant),
+                false
+            )
+        } catch (e: Exception) {
+            if (!mHasReportedChecklistException) {
+                mHasReportedChecklistException = true
+                reportChecklistError(e)
+            }
+        }
+
+        discardLayoutIfOutOfSync()
+        scheduleChecklistIconWindowUpdate()
+        mChecklistAccessibilityHelper?.invalidateRoot()
+    }
+
+    /**
+     * Keeps a [CenteredImageSpan] checkbox only for the checklists around the visible area. Every other
+     * [CenteredImageSpan] is an UpdateLayout span, so DynamicLayout reflows its paragraph twice per keystroke.
+     *
+     * <p>The update is posted rather than run inline because [processChecklists] is called from inside a text change,
+     * where adding or removing a span re-enters DynamicLayout's span watchers. Posting also coalesces the several
+     * updates a single keystroke can request into one.
+     */
+    private fun scheduleChecklistIconWindowUpdate() {
+        if (mChecklistIconWindowUpdateQueued) {
+            return
+        }
+        mChecklistIconWindowUpdateQueued = true
+        val update = Runnable {
+            mChecklistIconWindowUpdateQueued = false
+            mChecklistIconWindowUpdate = null
+            updateChecklistIconWindow()
+        }
+        mChecklistIconWindowUpdate = update
+        mChecklistIconWindowHandler.post(update)
+    }
+
+    private fun cancelChecklistIconWindowUpdate() {
+        val update = mChecklistIconWindowUpdate ?: return
+        mChecklistIconWindowHandler.removeCallbacks(update)
+        mChecklistIconWindowUpdate = null
+        mChecklistIconWindowUpdateQueued = false
+    }
+
+    internal open fun updateChecklistIconWindow() {
+        val editable: Editable? = text
+        if (editable == null || editable.length == 0) {
+            return
+        }
+        val iconWindow = ensureChecklistIconWindow()
+
+        // Without a scrolling ancestor there is no viewport to window against, so every checklist keeps its icon.
+        val scrollView = findChecklistScrollView()
+        var limit = editable.length
+        if (scrollView != null) {
+            limit = checklistIconLimitAt(scrollView, scrollView.scrollY, editable.length)
+        }
+
+        if (mChecklistIconPinnedLimit >= 0) {
+            if (layout == null) {
+                // There is no window to compute, so icons are only added, up to the hold, until the layout is back.
+                // Adding all of them would have the scroll that follows take them away again.
+                limit = Math.max(mChecklistIconPinnedLimit, iconWindow.lastIconStart(editable))
+            } else if (limit >= mChecklistIconPinnedLimit) {
+                mChecklistIconPinnedLimit = -1
+            } else {
+                limit = mChecklistIconPinnedLimit
+            }
+        }
+
+        val changes = iconWindow.apply(editable, limit, ::checkboxIconDrawable)
+        // Up to Android 8.1 a reflow of part of the layout drops the line spacing of its last line. Later versions only
+        // gain from a fresh layout after a bulk change, such as the note opening: each reflow splits the layout into
+        // more blocks, which makes drawing the note while typing slower.
+        if (changes > 0 && (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || changes >= CHECKLIST_ICON_BULK_CHANGE)) {
+            fixLineSpacing()
+        }
+    }
+
+    private fun ensureChecklistIconWindow(): ChecklistIconWindow =
+        mChecklistIconWindow ?: ChecklistIconWindow(context).also { mChecklistIconWindow = it }
+
+    private fun checklistIconLimitAt(scrollView: NestedScrollView, scrollY: Int, textLength: Int): Int {
+        val iconWindow = ensureChecklistIconWindow()
+        val viewportHeight = scrollView.height
+        val visibleBottom = scrollY - topWithin(scrollView) + viewportHeight
+        return iconWindow.limitOffset(layout, visibleBottom, viewportHeight, textLength)
+    }
+
+    /**
+     * Scrolls [viewport] so that the line of [offset] is at its top. A checkbox icon is taller than the
+     * text line it replaces and the window gives the icons of the checklists above the viewport back only after a
+     * scroll, so a position computed first, such as a search match, would land on other content once they arrive.
+     * The checklists up to the target get their icons right away instead, and the scroll waits for the layout pass
+     * that makes room for them: the scroll view clamps a scroll to the height it has laid out.
+     *
+     * <p>The line is read after that pass too: an icon can wrap a line above the target differently, and a note that
+     * has only just loaded can be between layouts, where there is no line to read yet.
+     */
+    fun scrollViewportToOffset(viewport: NestedScrollView, offset: Int, animate: Boolean) {
+        val editable: Editable? = text
+        if (editable == null || editable.length == 0) {
+            return
+        }
+
+        val target = Math.max(0, Math.min(offset, editable.length))
+        // Up to the next paragraph's icon. A target in the last lines of a note can still stop short of the top,
+        // because what follows it gets no icons until the scroll has arrived.
+        val nextNewline = TextUtils.indexOf(editable, '\n', target)
+        holdChecklistIcons(if (nextNewline < 0) editable.length else nextNewline + 1)
+        viewport.post {
+            restartChecklistIconHold()
+            val layout = getLayout()
+            if (layout != null) {
+                val line = layout.getLineForOffset(Math.min(target, layout.text.length))
+                scrollViewport(viewport, layout.getLineTop(line), animate)
+            }
+        }
+    }
+
+    /** Scrolls [viewport] to the saved position [scrollY], with the icons above it in place first. */
+    fun scrollViewportTo(viewport: NestedScrollView, scrollY: Int) {
+        val editable: Editable? = text
+        val scrollView = findChecklistScrollView()
+        if (editable != null && editable.length > 0 && layout != null && scrollView != null) {
+            holdChecklistIcons(checklistIconLimitAt(scrollView, scrollY, editable.length))
+        }
+        viewport.post { scrollViewport(viewport, scrollY, false) }
+    }
+
+    private fun scrollViewport(viewport: NestedScrollView, y: Int, animate: Boolean) {
+        if (animate) {
+            viewport.smoothScrollTo(0, y)
+        } else {
+            viewport.scrollTo(0, y)
+        }
+    }
+
+    /**
+     * Keeps the icons of the checklists up to [limit] until the window gets there, the text changes, or a second
+     * has passed: the scroll the hold is for can be interrupted or clamped and never get there.
+     */
+    private fun holdChecklistIcons(limit: Int) {
+        mChecklistIconPinnedLimit = limit
+        // A queued update would run before the layout pass, find no layout and give every checklist its icon back.
+        cancelChecklistIconWindowUpdate()
+        updateChecklistIconWindow()
+        // Armed after the icons are added: that can take longer than the hold on a long note.
+        restartChecklistIconHold()
+    }
+
+    /**
+     * Gives the hold its full time from now. The layout passes before the scroll can take longer than the hold lasts,
+     * so it starts again with the scroll: ending while the scroll is on its way would leave it short of its target.
+     */
+    private fun restartChecklistIconHold() {
+        if (mChecklistIconPinnedLimit >= 0) {
+            mChecklistIconWindowHandler.removeCallbacks(mReleaseChecklistIconHold)
+            mChecklistIconWindowHandler.postDelayed(mReleaseChecklistIconHold, CHECKLIST_ICON_HOLD_MILLIS)
+        }
+    }
+
+    /**
+     * The editor is wrapped in a NestedScrollView that is measured to its content and never scrolls, so the viewport
+     * is the outermost scrolling ancestor instead.
+     */
+    private fun findChecklistScrollView(): NestedScrollView? {
+        var scrollView: NestedScrollView? = null
+        var parent: ViewParent? = getParent()
+        while (parent is View) {
+            val view: View = parent
+            if (view is NestedScrollView) {
+                scrollView = view
+            }
+            parent = view.parent
+        }
+        return scrollView
+    }
+
+    private fun topWithin(ancestor: View): Int {
+        var top = 0
+        var view: View = this
+        var parent: ViewParent? = getParent()
+        while (parent != null && parent !== ancestor) {
+            top += view.top
+            if (parent !is View) {
+                break
+            }
+            view = parent
+            parent = view.parent
+        }
+        return top
+    }
+
+    /**
+     * Fallback for #1914: if a checklist conversion still missed the layout, discard the layout so that the next
+     * draw does not read beyond the end of the text, and report it so that we know that sortSpans() is not enough.
+     */
+    private fun discardLayoutIfOutOfSync() {
+        val layout: Layout = getLayout() ?: return
+
+        val layoutEnd = layout.getLineEnd(layout.lineCount - 1)
+        val textLength = layout.text.length
+        if (layoutEnd == textLength) {
+            return
+        }
+
+        fixLineSpacing()
+
+        if (!mHasReportedLayoutOutOfSync) {
+            mHasReportedLayoutOutOfSync = true
+            reportChecklistError(
+                IllegalStateException(
+                    "Editor layout ends at $layoutEnd but the text length is $textLength"
+                )
+            )
+        }
+    }
+
+    private fun reportChecklistError(error: Throwable) {
+        AppLog.add(AppLog.Type.EDITOR, "Checklist conversion error: $error")
+
+        mOnChecklistErrorListener?.onChecklistError(error)
+    }
+
+    open fun setOnChecklistErrorListener(listener: OnChecklistErrorListener?) {
+        mOnChecklistErrorListener = listener
+    }
+
+    open fun setOnCheckboxToggledListener(listener: OnCheckboxToggledListener?) {
+        mOnCheckboxToggledListener = listener
+    }
+}

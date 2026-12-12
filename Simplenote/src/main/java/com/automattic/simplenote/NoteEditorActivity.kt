@@ -1,0 +1,631 @@
+package com.automattic.simplenote
+
+import android.app.Activity
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
+import android.view.View
+import android.widget.ImageButton
+import android.widget.RelativeLayout
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.annotation.RequiresApi
+import androidx.appcompat.widget.Toolbar
+import androidx.core.os.BundleCompat
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
+import androidx.fragment.app.FragmentPagerAdapter
+import androidx.fragment.app.FragmentStatePagerAdapter.BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT
+import androidx.lifecycle.lifecycleScope
+import androidx.viewpager.widget.PagerAdapter
+import androidx.viewpager.widget.ViewPager
+import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_NOTE_TAPPED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_TAPPED
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.utils.ActivityTransitions
+import com.automattic.simplenote.utils.AppLog
+import com.automattic.simplenote.utils.AppLog.Type
+import com.automattic.simplenote.utils.DisplayUtils
+import com.automattic.simplenote.utils.DisplayUtils.disableScreenshotsIfLocked
+import com.automattic.simplenote.utils.IntentUtils
+import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_COUNT
+import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_START
+import com.automattic.simplenote.utils.NetworkUtils
+import com.automattic.simplenote.utils.SystemBarUtils
+import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
+import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
+import com.automattic.simplenote.widgets.NoteEditorViewPager
+import com.automattic.simplenote.widgets.RobotoMediumTextView
+import com.google.android.material.tabs.TabLayout
+import dagger.hilt.android.AndroidEntryPoint
+import org.wordpress.passcodelock.AppLockManager
+import java.util.Arrays
+import java.util.LinkedHashSet
+import java.util.LinkedList
+import javax.inject.Inject
+
+@AndroidEntryPoint
+class NoteEditorActivity : ThemedAppCompatActivity() {
+    private var mButtonPrevious: ImageButton? = null
+    private var mButtonNext: ImageButton? = null
+    private var mNote: Note? = null
+    private var mNoteEditorFragment: NoteEditorFragment? = null
+    private var mNoteEditorFragmentPagerAdapter: NoteEditorFragmentPagerAdapter? = null
+    private var mViewPager: NoteEditorViewPager? = null
+    private var mSearchMatchBar: RelativeLayout? = null
+    private var mNumberPosition: RobotoMediumTextView? = null
+    private var mNumberTotal: RobotoMediumTextView? = null
+    private var mNoteId: String? = null
+    private var mTabLayout: TabLayout? = null
+    private var isMarkdownEnabled = false
+    private var isPreviewEnabled = false
+    private var isSearchMatch = false
+    private var mSearchMatchIndexes: IntArray? = null
+    private var mSearchMatchIndex = 0
+
+    @Inject lateinit var notesRepository: NotesRepository
+    private var mNoteEditorStreams: NoteEditorStreams? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NoteEditorActivity))
+        AppLog.add(Type.SCREEN, "Created (NoteEditorActivity)")
+        setContentView(R.layout.activity_note_editor)
+
+        // No title, please.
+        title = ""
+
+        val toolbar = findViewById<Toolbar>(R.id.toolbar)
+        setSupportActionBar(toolbar)
+        if (supportActionBar != null) {
+            supportActionBar!!.setDisplayHomeAsUpEnabled(true)
+            // Add a custom handler for back button click
+            toolbar.setNavigationOnClickListener {
+                AppLog.add(Type.ACTION, "Tapped back button in navigation bar (NoteEditorActivity)")
+                onBackPressedDispatcher.onBackPressed()
+            }
+        }
+
+        mNoteEditorFragment = NoteEditorFragment()
+        val noteMarkdownFragment: NoteMarkdownFragment
+
+        mNoteEditorFragmentPagerAdapter =
+            NoteEditorFragmentPagerAdapter(supportFragmentManager, BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT)
+        mViewPager = findViewById(R.id.pager)
+        mTabLayout = findViewById(R.id.tabs)
+
+        val intent = intent
+        mNoteId = intent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
+
+        mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
+
+        if (mNoteId != null) {
+            mNoteEditorStreams!!.loadNote(mNoteId!!) { note ->
+                if (note != null) {
+                    mNote = note
+                }
+            }
+        }
+
+        if (savedInstanceState == null) {
+            // Create the note editor fragment
+            val arguments = Bundle()
+            arguments.putString(NoteEditorFragment.ARG_ITEM_ID, mNoteId)
+            arguments.putBoolean(
+                NoteEditorFragment.ARG_IS_FROM_WIDGET,
+                intent.getBooleanExtra(NoteEditorFragment.ARG_IS_FROM_WIDGET, false)
+            )
+
+            val isNewNote = intent.getBooleanExtra(NoteEditorFragment.ARG_NEW_NOTE, false)
+            arguments.putBoolean(NoteEditorFragment.ARG_NEW_NOTE, isNewNote)
+            if (intent.hasExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)) {
+                arguments.putString(
+                    NoteEditorFragment.ARG_MATCH_OFFSETS,
+                    intent.getStringExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)
+                )
+            }
+
+            mNoteEditorFragment!!.arguments = arguments
+            noteMarkdownFragment = NoteMarkdownFragment()
+            noteMarkdownFragment.arguments = arguments
+
+            mNoteEditorFragmentPagerAdapter!!.addFragment(
+                mNoteEditorFragment,
+                getString(R.string.tab_edit)
+            )
+            mNoteEditorFragmentPagerAdapter!!.addFragment(
+                noteMarkdownFragment,
+                getString(R.string.tab_preview)
+            )
+            mViewPager!!.isPagingEnabled = false
+            mViewPager!!.addOnPageChangeListener(
+                object : ViewPager.OnPageChangeListener {
+                    override fun onPageSelected(position: Int) {
+                        if (position == INDEX_TAB_PREVIEW) {
+                            DisplayUtils.hideKeyboard(mViewPager)
+                        }
+
+                        if (mNoteId != null) {
+                            mNoteEditorStreams!!.setPreviewEnabled(mNoteId!!, position == INDEX_TAB_PREVIEW) { note ->
+                                if (note != null) {
+                                    mNote = note
+                                }
+                            }
+                        }
+                    }
+
+                    override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
+                    }
+
+                    override fun onPageScrollStateChanged(state: Int) {
+                    }
+                }
+            )
+
+            isMarkdownEnabled = intent.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false)
+            isPreviewEnabled = intent.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false)
+        } else {
+            mNoteEditorFragmentPagerAdapter!!.addFragment(
+                supportFragmentManager.getFragment(savedInstanceState, STATE_TAB_EDIT),
+                getString(R.string.tab_edit)
+            )
+            mNoteEditorFragmentPagerAdapter!!.addFragment(
+                supportFragmentManager.getFragment(savedInstanceState, STATE_TAB_PREVIEW),
+                getString(R.string.tab_preview)
+            )
+
+            isMarkdownEnabled = savedInstanceState.getBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED)
+            isPreviewEnabled = savedInstanceState.getBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED)
+            mSearchMatchIndex = savedInstanceState.getInt(STATE_MATCHES_INDEX, 0)
+            mSearchMatchIndexes = savedInstanceState.getIntArray(STATE_MATCHES_LOCATIONS)
+        }
+
+        if (intent.hasExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)) {
+            setUpSearchMatchBar(intent)
+            isSearchMatch = true
+        }
+
+        mViewPager!!.adapter = mNoteEditorFragmentPagerAdapter
+        mTabLayout!!.setupWithViewPager(mViewPager)
+
+        // Show tabs if markdown is enabled for the current note.
+        if (isMarkdownEnabled) {
+            showTabs()
+
+            if (isPreviewEnabled and !isSearchMatch) {
+                mViewPager!!.currentItem = mNoteEditorFragmentPagerAdapter!!.count - 1
+            }
+        }
+
+        if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.extras != null &&
+            BundleCompat.getSerializable(intent.extras!!, KEY_WIDGET_CLICK, Stat::class.java) ==
+            NOTE_WIDGET_NOTE_TAPPED
+        ) {
+            AnalyticsTracker.track(
+                NOTE_WIDGET_NOTE_TAPPED,
+                CATEGORY_WIDGET,
+                "note_widget_note_tapped"
+            )
+        }
+
+        if (intent.hasExtra(KEY_LIST_WIDGET_CLICK) && intent.extras != null &&
+            BundleCompat.getSerializable(intent.extras!!, KEY_LIST_WIDGET_CLICK, Stat::class.java) ==
+            NOTE_LIST_WIDGET_NOTE_TAPPED
+        ) {
+            AnalyticsTracker.track(
+                NOTE_LIST_WIDGET_NOTE_TAPPED,
+                CATEGORY_WIDGET,
+                "note_list_widget_note_tapped"
+            )
+        }
+
+        // Edge-to-edge comes from ThemedAppCompatActivity; wire this screen's insets.
+        SystemBarUtils.applyInsets(
+            findViewById(R.id.main_parent_view),
+            toolbar,
+            findViewById(R.id.pager)
+        )
+
+        mReturnToNoteListOnBack.isEnabled = isTaskRoot
+        onBackPressedDispatcher.addCallback(this, mReturnToNoteListOnBack)
+    }
+
+    // The editor can be the task root when it comes from an action on a widget. In these cases,
+    // instead of going to the home screen, the notes activity is started. Only enabled when the
+    // editor is the task root; otherwise the default back behaviour applies.
+    private val mReturnToNoteListOnBack: OnBackPressedCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            AppLog.add(Type.ACTION, "Returned to note list instead of home (NoteEditorActivity)")
+            val intent = IntentUtils.maybeAliasedIntent(applicationContext)
+            intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP
+            startActivity(intent)
+
+            finish()
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+
+        if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
+            AppLockManager.getInstance().getAppLock()!!.setExemptActivities(null)
+        }
+
+        AppLog.add(Type.SCREEN, "Paused (NoteEditorActivity)")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        disableScreenshotsIfLocked(this)
+        AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NoteEditorActivity))
+        AppLog.add(Type.SCREEN, "Resumed (NoteEditorActivity)")
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (mNoteEditorFragmentPagerAdapter!!.count > 0 &&
+            mNoteEditorFragmentPagerAdapter!!.getItem(INDEX_TAB_EDIT).isAdded
+        ) {
+            supportFragmentManager.putFragment(
+                outState,
+                STATE_TAB_EDIT,
+                mNoteEditorFragmentPagerAdapter!!.getItem(INDEX_TAB_EDIT)
+            )
+        }
+
+        if (mNoteEditorFragmentPagerAdapter!!.count > 1 &&
+            mNoteEditorFragmentPagerAdapter!!.getItem(INDEX_TAB_PREVIEW).isAdded
+        ) {
+            supportFragmentManager.putFragment(
+                outState,
+                STATE_TAB_PREVIEW,
+                mNoteEditorFragmentPagerAdapter!!.getItem(INDEX_TAB_PREVIEW)
+            )
+        }
+
+        outState.putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, isMarkdownEnabled)
+        outState.putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, isPreviewEnabled)
+        outState.putInt(STATE_MATCHES_INDEX, mSearchMatchIndex)
+        outState.putIntArray(STATE_MATCHES_LOCATIONS, mSearchMatchIndexes)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+
+        // Relaunch shortcut dialog when window is maximized or restored (Chrome OS).
+        if (supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null) {
+            ShortcutDialogFragment.showShortcuts(this@NoteEditorActivity, isPreviewTabSelected())
+        }
+
+        // If changing to large screen landscape, we finish the activity to go back to
+        // NotesActivity with the note selected in the multipane layout.
+        if (DisplayUtils.isLargeScreen(this) &&
+            newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE && mNoteId != null
+        ) {
+            val resultIntent = Intent()
+            resultIntent.putExtra(Simplenote.SELECTED_NOTE_ID, mNoteId)
+            resultIntent.putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, isPreviewEnabled)
+            resultIntent.putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, isMarkdownEnabled)
+            resultIntent.putExtra(
+                ShortcutDialogFragment.DIALOG_VISIBLE,
+                supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null
+            )
+            setResult(Activity.RESULT_OK, resultIntent)
+            finish()
+            ActivityTransitions.overrideClose(this, 0, 0)
+        }
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_C -> {
+                if (event.isShiftPressed && event.isCtrlPressed) {
+                    if (!isPreviewTabSelected()) {
+                        if (mNoteEditorFragment != null) {
+                            mNoteEditorFragment!!.insertChecklist()
+                        }
+                    } else {
+                        Toast.makeText(
+                            this@NoteEditorActivity,
+                            R.string.item_action_toggle_checklist_edit_error,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+
+                    return true
+                } else {
+                    return super.onKeyUp(keyCode, event)
+                }
+            }
+            KeyEvent.KEYCODE_COMMA -> {
+                if (event.isCtrlPressed) {
+                    ShortcutDialogFragment.showShortcuts(this@NoteEditorActivity, isPreviewTabSelected())
+                    return true
+                } else {
+                    return super.onKeyUp(keyCode, event)
+                }
+            }
+            KeyEvent.KEYCODE_H -> {
+                if (event.isCtrlPressed) {
+                    if (!isPreviewTabSelected()) {
+                        if (mNoteEditorFragment != null) {
+                            mNoteEditorFragment!!.showHistory()
+                        }
+                    } else {
+                        Toast.makeText(
+                            this@NoteEditorActivity,
+                            R.string.item_action_show_history_edit_error,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+
+                    return true
+                } else {
+                    return super.onKeyUp(keyCode, event)
+                }
+            }
+            KeyEvent.KEYCODE_I -> {
+                if (event.isCtrlPressed) {
+                    if (!isPreviewTabSelected()) {
+                        if (mNoteEditorFragment != null) {
+                            mNoteEditorFragment!!.showInfo()
+                        }
+                    } else {
+                        Toast.makeText(
+                            this@NoteEditorActivity,
+                            R.string.item_action_show_information_edit_error,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+
+                    return true
+                } else {
+                    return super.onKeyUp(keyCode, event)
+                }
+            }
+            KeyEvent.KEYCODE_P -> {
+                if (event.isShiftPressed && event.isCtrlPressed) {
+                    if (mNote != null && mNote!!.isMarkdownEnabled) {
+                        togglePreview()
+                    } else {
+                        Toast.makeText(
+                            this@NoteEditorActivity,
+                            R.string.item_action_toggle_preview_enable_error,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+
+                    return true
+                } else {
+                    return super.onKeyUp(keyCode, event)
+                }
+            }
+            KeyEvent.KEYCODE_S -> {
+                if (event.isCtrlPressed) {
+                    if (!isPreviewTabSelected()) {
+                        if (mNoteEditorFragment != null) {
+                            mNoteEditorFragment!!.shareNote()
+                        }
+                    } else {
+                        Toast.makeText(
+                            this@NoteEditorActivity,
+                            R.string.item_action_show_share_edit_error,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+
+                    return true
+                } else {
+                    return super.onKeyUp(keyCode, event)
+                }
+            }
+            else -> return super.onKeyUp(keyCode, event)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.N)
+    override fun onProvideKeyboardShortcuts(
+        data: MutableList<KeyboardShortcutGroup>?,
+        menu: Menu?,
+        deviceId: Int
+    ) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        data?.add(ShortcutDialogFragment.buildKeyboardShortcutGroup(this, true, isPreviewTabSelected()))
+    }
+
+    fun getNoteMarkdownFragment(): NoteMarkdownFragment {
+        return mNoteEditorFragmentPagerAdapter!!.getItem(1) as NoteMarkdownFragment
+    }
+
+    fun hideTabs() {
+        mTabLayout!!.visibility = View.GONE
+        mViewPager!!.isPagingEnabled = false
+    }
+
+    fun isPreviewTabSelected(): Boolean {
+        return mNote != null && mNote!!.isMarkdownEnabled && mViewPager != null &&
+            mViewPager!!.currentItem == INDEX_TAB_PREVIEW
+    }
+
+    fun showTabs() {
+        mTabLayout!!.visibility = View.VISIBLE
+        mViewPager!!.isPagingEnabled = true
+    }
+
+    // Keeps the saved flag in step with the tabs, so a restored editor shows the tabs the note has now.
+    fun setMarkdownEnabled(enabled: Boolean) {
+        isMarkdownEnabled = enabled
+        if (enabled) {
+            showTabs()
+        } else {
+            hideTabs()
+        }
+    }
+
+    fun setSearchMatchBarVisible(isVisible: Boolean) {
+        if (mSearchMatchBar != null) {
+            mSearchMatchBar!!.visibility = if (isVisible) View.VISIBLE else View.GONE
+        }
+    }
+
+    fun getCurrentSearchMatchIndexLocation(): Int {
+        return mSearchMatchIndexes!![mSearchMatchIndex]
+    }
+
+    private fun setUpSearchMatchBar(intent: Intent) {
+        if (mSearchMatchIndexes == null) {
+            val matchOffsets = intent.getStringExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)
+            val matches: Array<String> =
+                matchOffsets?.split("\\s+".toRegex())?.dropLastWhile { it.isEmpty() }?.toTypedArray()
+                    ?: arrayOf()
+            var matchesStart = arrayOfNulls<String>(matches.size / MATCH_INDEX_COUNT)
+
+            // Get "start" item from matches.  The format is four space-separated integers that
+            // represent the location of the match: "column token start length" ex: "1 3 3 7"
+            var i = MATCH_INDEX_START
+            var j = 0
+            while (i < matches.size) {
+                matchesStart[j] = matches[i]
+                i += MATCH_INDEX_COUNT
+                j++
+            }
+
+            // Remove duplicate items with linked hash set and linked list since full-text search
+            // may return the same position more than once when parsing both title and content.
+            matchesStart = LinkedHashSet(LinkedList(Arrays.asList(*matchesStart))).toTypedArray()
+            mSearchMatchIndexes = IntArray(matchesStart.size)
+
+            // Convert matches string array to integer array.
+            for (k in matchesStart.indices) {
+                mSearchMatchIndexes!![k] = Integer.parseInt(matchesStart[k])
+            }
+        }
+
+        mSearchMatchBar = findViewById(R.id.search_match_bar)
+        mNumberPosition = findViewById(R.id.text_position)
+        mNumberTotal = findViewById(R.id.text_total)
+        mButtonPrevious = findViewById(R.id.button_previous)
+        mButtonNext = findViewById(R.id.button_next)
+
+        mButtonPrevious!!.setOnClickListener {
+            if (mSearchMatchIndex > 0) {
+                AnalyticsTracker.track(
+                    AnalyticsTracker.Stat.SEARCH_MATCH_TAPPED,
+                    AnalyticsTracker.CATEGORY_SEARCH,
+                    "search_match_tapped_previous"
+                )
+                mSearchMatchIndex--
+                mNoteEditorFragment!!.scrollToMatch(mSearchMatchIndexes!![mSearchMatchIndex])
+                Handler(Looper.getMainLooper()).postDelayed(
+                    { updateSearchMatchBarStatus() },
+                    resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
+                )
+            }
+        }
+        mButtonPrevious!!.setOnLongClickListener { v ->
+            if (v.isHapticFeedbackEnabled) {
+                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            }
+
+            Toast.makeText(this@NoteEditorActivity, getString(R.string.previous), Toast.LENGTH_SHORT).show()
+            true
+        }
+
+        mButtonNext!!.setOnClickListener {
+            if (mSearchMatchIndex < mSearchMatchIndexes!!.size - 1) {
+                AnalyticsTracker.track(
+                    AnalyticsTracker.Stat.SEARCH_MATCH_TAPPED,
+                    AnalyticsTracker.CATEGORY_SEARCH,
+                    "search_match_tapped_next"
+                )
+                mSearchMatchIndex++
+                mNoteEditorFragment!!.scrollToMatch(mSearchMatchIndexes!![mSearchMatchIndex])
+                Handler(Looper.getMainLooper()).postDelayed(
+                    { updateSearchMatchBarStatus() },
+                    resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
+                )
+            }
+        }
+        mButtonNext!!.setOnLongClickListener { v ->
+            if (v.isHapticFeedbackEnabled) {
+                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            }
+
+            Toast.makeText(this@NoteEditorActivity, getString(R.string.next), Toast.LENGTH_SHORT).show()
+            true
+        }
+
+        mNoteEditorFragment!!.scrollToMatch(mSearchMatchIndexes!![mSearchMatchIndex])
+        setSearchMatchBarVisible(true)
+        updateSearchMatchBarStatus()
+    }
+
+    private fun togglePreview() {
+        val position = if (mNote!!.isPreviewEnabled) INDEX_TAB_EDIT else INDEX_TAB_PREVIEW
+        mViewPager!!.currentItem = position
+
+        if (mNoteId != null) {
+            mNoteEditorStreams!!.setPreviewEnabled(mNoteId!!, position == INDEX_TAB_PREVIEW) { note ->
+                if (note != null) {
+                    mNote = note
+                }
+            }
+        }
+    }
+
+    private fun updateSearchMatchBarStatus() {
+        mNumberPosition!!.text = (mSearchMatchIndex + 1).toString()
+        mNumberTotal!!.text = mSearchMatchIndexes!!.size.toString()
+        mButtonPrevious!!.isEnabled = mSearchMatchIndex > 0
+        mButtonNext!!.isEnabled = mSearchMatchIndex < mSearchMatchIndexes!!.size - 1
+    }
+
+    private class NoteEditorFragmentPagerAdapter(fm: FragmentManager, behavior: Int) :
+        FragmentPagerAdapter(fm, behavior) {
+        private val mFragments = ArrayList<Fragment?>()
+        private val mTitles = ArrayList<String>()
+
+        override fun getCount(): Int {
+            return mFragments.size
+        }
+
+        override fun getItem(position: Int): Fragment {
+            return mFragments[position]!!
+        }
+
+        override fun getItemPosition(`object`: Any): Int {
+            return PagerAdapter.POSITION_NONE
+        }
+
+        override fun getPageTitle(position: Int): CharSequence {
+            return mTitles[position]
+        }
+
+        fun addFragment(fragment: Fragment?, title: String) {
+            mFragments.add(fragment)
+            mTitles.add(title)
+            notifyDataSetChanged()
+        }
+    }
+
+    companion object {
+        private const val STATE_TAB_EDIT = "TAB_EDIT"
+        private const val STATE_TAB_PREVIEW = "TAB_PREVIEW"
+        private const val STATE_MATCHES_INDEX = "MATCHES_INDEX"
+        private const val STATE_MATCHES_LOCATIONS = "MATCHES_LOCATIONS"
+        private const val INDEX_TAB_EDIT = 0
+        private const val INDEX_TAB_PREVIEW = 1
+    }
+}

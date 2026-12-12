@@ -176,6 +176,19 @@ class SimplenoteEditTextChecklistIconWindowGeometryTest {
         return lineTop(editor, checklist(editor, TARGET))
     }
 
+    // Up to Android 8.1 a partial reflow drops the line spacing of its last line, so only a fresh layout can be read.
+    @Test
+    @Config(sdk = [27])
+    fun scrollingToAnOffsetLandsOnItAfterAFewIconsOnAndroid81() {
+        assertLandsOnAnItemBelowRewrappedLines(NEAR_ITEM)
+    }
+
+    @Test
+    @Config(sdk = [27])
+    fun scrollingToAnOffsetLandsOnItAfterABulkOfIconsOnAndroid81() {
+        assertLandsOnAnItemBelowRewrappedLines(FAR_ITEM)
+    }
+
     /** Some items of a note with many item lengths take one line more with their icon than without it. */
     private fun assertLandsOnAnItemBelowRewrappedLines(item: Int) {
         val (scroll, editor) = attachedEditor(variedNoteContent(), WRAPPING_WIDTH)

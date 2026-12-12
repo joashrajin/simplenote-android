@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed the Markdown preview showing old text after the open note was saved
 
 
 2.40

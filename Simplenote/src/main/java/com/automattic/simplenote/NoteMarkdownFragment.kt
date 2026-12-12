@@ -76,6 +76,7 @@ class NoteMarkdownFragment : Fragment(), Bucket.Listener<Note> {
     private var mPreferences: SharedPreferences? = null
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
+    private var mRenderedContent: String? = null
     private var mIsLoadingNote = false
 
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
@@ -312,6 +313,15 @@ class NoteMarkdownFragment : Fragment(), Bucket.Listener<Note> {
         if (note.equals(mNote)) {
             mNote = note
             requireActivity().invalidateOptionsMenu()
+
+            // Saves can arrive on a background thread, and WebView must be used on the main thread.
+            note.content?.let { content ->
+                mMarkdown?.post {
+                    if (content != mRenderedContent) {
+                        updateMarkdown(content)
+                    }
+                }
+            }
         }
 
         AppLog.add(
@@ -337,6 +347,7 @@ class NoteMarkdownFragment : Fragment(), Bucket.Listener<Note> {
         mMarkdown?.let { markdown ->
             mCss?.let { css ->
                 markdown.loadDataWithBaseURL(null, getMarkdownFormattedContent(css, text), "text/html", "utf-8", null)
+                mRenderedContent = text
             }
         }
     }

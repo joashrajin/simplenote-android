@@ -232,7 +232,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 val url: String =
                     if (isLogin) getString(
                         R.string.simperium_footer_login_url,
-                        arrayOf<Any>(getEditTextString(it))
+                        URLEncoder.encode(getEditTextString(it), "UTF-8")
                     ) else getString(R.string.simperium_footer_signup_url)
                 if (isBrowserInstalled()) {
                     startActivity(
@@ -416,12 +416,8 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 try {
                     val url: String =
                         getString(
-                            R.string.simperium_dialog_button_reset_url, arrayOf<Any>(
-                                URLEncoder.encode(
-                                    getEditTextString(inputEmail),
-                                    "UTF-8"
-                                )
-                            )
+                            R.string.simperium_dialog_button_reset_url,
+                            URLEncoder.encode(getEditTextString(inputEmail), "UTF-8")
                         )
                     if (isBrowserInstalled()) {
                         startActivity(Intent("android.intent.action.VIEW", Uri.parse(url)))
@@ -465,12 +461,8 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 try {
                     val url: String =
                         getString(
-                            R.string.simperium_dialog_button_reset_url, arrayOf<Any>(
-                                URLEncoder.encode(
-                                    getEditTextString(inputEmail),
-                                    "UTF-8"
-                                )
-                            )
+                            R.string.simperium_dialog_button_reset_url,
+                            URLEncoder.encode(getEditTextString(inputEmail), "UTF-8")
                         )
                     if (isBrowserInstalled()) {
                         startActivity(Intent("android.intent.action.VIEW", Uri.parse(url)))

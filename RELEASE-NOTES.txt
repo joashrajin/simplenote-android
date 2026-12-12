@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed tag names with tabs, line breaks or non-breaking spaces being accepted when adding or renaming a tag
 
 
 2.40

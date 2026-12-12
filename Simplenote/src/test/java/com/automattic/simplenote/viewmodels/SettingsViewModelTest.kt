@@ -12,7 +12,9 @@ import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.R
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
+import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SettingsPrefsStore
@@ -81,7 +83,7 @@ class SettingsViewModelTest {
 
     @Test
     fun openingWritesTheXmlDefaultOfEveryUnsetSettingsKey() {
-        val viewModel = SettingsViewModel(prefsStore, preferencesRepository, simperium)
+        val viewModel = newViewModel()
 
         assertEquals(false, prefs.all[PrefUtils.PREF_CONDENSED_LIST])
         assertEquals("0", prefs.all[PrefUtils.PREF_SORT_ORDER])
@@ -114,7 +116,7 @@ class SettingsViewModelTest {
             .putInt(PrefUtils.PREF_STYLE_INDEX, ThemeUtils.STYLE_SEPIA)
             .commit()
 
-        val viewModel = SettingsViewModel(prefsStore, preferencesRepository, simperium)
+        val viewModel = newViewModel()
 
         assertEquals("0", prefs.all[PrefUtils.PREF_THEME])
         assertEquals(false, prefs.all[PrefUtils.PREF_DETECT_LINKS])
@@ -129,11 +131,11 @@ class SettingsViewModelTest {
 
     @Test
     fun openingWritesDefaultsOnlyOnceAndTracksNothing() {
-        SettingsViewModel(prefsStore, preferencesRepository, simperium)
+        newViewModel()
         val firstOpenWrites = events.toList()
         events.clear()
 
-        SettingsViewModel(prefsStore, preferencesRepository, simperium)
+        newViewModel()
 
         assertEquals(7, firstOpenWrites.size)
         assertTrue(firstOpenWrites.all { it.startsWith("write ") })
@@ -145,7 +147,7 @@ class SettingsViewModelTest {
         preferencesRepository.analyticsEnabled = false
         preferencesRepository.wasSustainer = true
 
-        val viewModel = SettingsViewModel(prefsStore, preferencesRepository, simperium)
+        val viewModel = newViewModel()
 
         assertEquals(listOf("ensure", "isAnalyticsEnabled", "wasSustainer"), preferencesRepository.calls)
         assertFalse(viewModel.uiState.value.analyticsEnabled)
@@ -154,7 +156,7 @@ class SettingsViewModelTest {
 
     @Test
     fun sustainerIconRowIsHiddenForNonSustainers() {
-        val viewModel = SettingsViewModel(prefsStore, preferencesRepository, simperium)
+        val viewModel = newViewModel()
 
         assertFalse(viewModel.uiState.value.showSustainerIcon)
     }
@@ -164,17 +166,17 @@ class SettingsViewModelTest {
     fun sustainerIconRowIsHiddenBeforeAndroidP() {
         preferencesRepository.wasSustainer = true
 
-        val viewModel = SettingsViewModel(prefsStore, preferencesRepository, simperium)
+        val viewModel = newViewModel()
 
         assertFalse(viewModel.uiState.value.showSustainerIcon)
     }
 
     @Test
     fun accountStateIsReadWhenTheScreenOpens() {
-        val signedIn = SettingsViewModel(prefsStore, preferencesRepository, simperium).uiState.value
+        val signedIn = newViewModel().uiState.value
         simperium.stub { on { needsAuthorization() } doReturn true }
         user.stub { on { email } doReturn null }
-        val signedOut = SettingsViewModel(prefsStore, preferencesRepository, simperium).uiState.value
+        val signedOut = newViewModel().uiState.value
 
         assertTrue(signedIn.isSignedIn)
         assertEquals(EMAIL, signedIn.accountEmail)
@@ -302,7 +304,7 @@ class SettingsViewModelTest {
 
     @Test
     fun stateFollowsWritesMadeOutsideTheViewModel() {
-        val viewModel = SettingsViewModel(prefsStore, preferencesRepository, simperium)
+        val viewModel = newViewModel()
 
         prefs.edit().putString(PrefUtils.PREF_THEME, "1").commit()
         PrefUtils.setStyleIndex(context, ThemeUtils.STYLE_MONO)
@@ -390,14 +392,24 @@ class SettingsViewModelTest {
         }
     }
 
+    private fun newViewModel() = SettingsViewModel(
+        prefsStore,
+        preferencesRepository,
+        simperium,
+        mock<NotesRepository>(),
+        mock<TagsRepository>(),
+        ApplicationProvider.getApplicationContext(),
+        coroutineTestRule.testDispatcher,
+    )
+
     private fun openAndClearEvents(): SettingsViewModel =
-        SettingsViewModel(prefsStore, preferencesRepository, simperium).also { events.clear() }
+        newViewModel().also { events.clear() }
 
     private fun createIn(owner: ViewModelStore): SettingsViewModel {
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                SettingsViewModel(prefsStore, preferencesRepository, simperium) as T
+                newViewModel() as T
         }
         return ViewModelProvider(owner, factory)[SettingsViewModel::class.java]
     }

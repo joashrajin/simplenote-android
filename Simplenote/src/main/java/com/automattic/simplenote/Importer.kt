@@ -1,8 +1,8 @@
 package com.automattic.simplenote
 
+import android.content.Context
 import android.net.Uri
 import androidx.annotation.VisibleForTesting
-import androidx.fragment.app.FragmentActivity
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
@@ -112,16 +112,16 @@ class Importer(
         @JvmStatic
         @Throws(ImportException::class)
         fun fromUri(
-            activity: FragmentActivity,
+            context: Context,
             uri: Uri,
             notesRepository: NotesRepository,
             tagsRepository: TagsRepository,
         ) {
             try {
-                val fileType = FileUtils.getFileExtension(activity, uri)
+                val fileType = FileUtils.getFileExtension(context, uri)
                 Importer(notesRepository, tagsRepository).dispatchFileImport(
                     fileType,
-                    FileUtils.readFile(activity, uri),
+                    FileUtils.readFile(context, uri),
                 )
 
                 AnalyticsTracker.track(

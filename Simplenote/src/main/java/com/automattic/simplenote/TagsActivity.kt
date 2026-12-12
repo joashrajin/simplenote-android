@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
@@ -36,7 +37,7 @@ import dagger.hilt.android.AndroidEntryPoint
  *
  * The FAB -> AddTagActivity shared-element morph is dropped (the design's accepted
  * loss): a Compose FAB cannot anchor a View scene-transition, so the launch is a plain
- * startActivityForResult and AddTagActivity's faux-dialog window simply appears.
+ * launch for a result and AddTagActivity's faux-dialog window simply appears.
  *
  * Edge to edge is unchanged: ThemedAppCompatActivity.onCreate applies
  * SystemBarUtils.applyEdgeToEdge, and the Scaffold inside [TagsScreen] consumes
@@ -45,6 +46,12 @@ import dagger.hilt.android.AndroidEntryPoint
 @AndroidEntryPoint
 class TagsActivity : ThemedAppCompatActivity() {
     private val viewModel: TagsViewModel by viewModels()
+
+    private val addTagLauncher = registerForActivityResult(StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) {
+            viewModel.updateOnResult()
+        }
+    }
 
     // The delete-confirm dialog's visibility lives here so the SingleLiveEvent stream (whose
     // observers cannot be unregistered per-dialog) is observed exactly once, for the activity's
@@ -93,9 +100,8 @@ class TagsActivity : ThemedAppCompatActivity() {
         dialog.show(supportFragmentManager.beginTransaction(), TagDialogFragment.DIALOG_TAG)
     }
 
-    @Suppress("DEPRECATION")
     private fun startAddTagActivity() {
-        startActivityForResult(Intent(this, AddTagActivity::class.java), REQUEST_ADD_TAG)
+        addTagLauncher.launch(Intent(this, AddTagActivity::class.java))
     }
 
     private fun showLongPressToast(@StringRes message: Int) {
@@ -117,17 +123,5 @@ class TagsActivity : ThemedAppCompatActivity() {
     public override fun onPause() {
         super.onPause()
         viewModel.stopListeningTagChanges()
-    }
-
-    @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (resultCode == RESULT_OK && requestCode == REQUEST_ADD_TAG) {
-            viewModel.updateOnResult()
-        }
-        super.onActivityResult(requestCode, resultCode, data)
-    }
-
-    companion object {
-        private const val REQUEST_ADD_TAG = 9000
     }
 }

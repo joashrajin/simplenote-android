@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed tag note counts not updating after tags change on another device
 
 
 2.40

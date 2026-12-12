@@ -43,6 +43,11 @@ object SystemBarUtils {
             SystemBarStyle.dark(Color.TRANSPARENT)
         }
         activity.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+        // enableEdgeToEdge turns contrast enforcement off for explicit styles. The platform only draws its scrim
+        // behind three-button navigation, so gesture navigation keeps a transparent bar.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            activity.window.isNavigationBarContrastEnforced = true
+        }
     }
 
     /**

@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.conflate
  * index is an Int, the rest are Booleans. Reads never write, and a value of an unexpected type reads as its default.
  *
  * Defaults are the XML ones, so [detectLinks] defaults to true while the editor (PrefUtils.getBoolPref) still treats
- * an unwritten value as false until the settings screen has persisted it.
+ * an unwritten value as false until the settings screen has persisted it with [writeMissingDefaults].
  */
 class SettingsPrefsStore(
     private val preferences: SharedPreferences,
@@ -62,6 +62,36 @@ class SettingsPrefsStore(
     var detectLinks: Boolean
         get() = bool(PrefUtils.PREF_DETECT_LINKS, DEFAULT_DETECT_LINKS)
         set(value) = putBool(PrefUtils.PREF_DETECT_LINKS, value)
+
+    /**
+     * Writes the XML default of every settings key that has no stored value, as the androidx settings screen does the
+     * first time it shows its preferences: detect links becomes true, theme "2", sort order "0", font size the
+     * default_font_size integer, and the condensed list, tag sort and sustainer icon switches false. Stored values,
+     * including ones of an unexpected type, are kept. The style index has no XML default and is never written.
+     */
+    fun writeMissingDefaults() {
+        val missing = mapOf(
+            PrefUtils.PREF_CONDENSED_LIST to DEFAULT_CONDENSED_LIST,
+            PrefUtils.PREF_SORT_ORDER to DEFAULT_SORT_ORDER.toString(),
+            PrefUtils.PREF_SORT_TAGS_ALPHA to DEFAULT_SORT_TAGS_ALPHA,
+            PrefUtils.PREF_THEME to DEFAULT_THEME.toString(),
+            KEY_SUSTAINER_ICON to DEFAULT_SUSTAINER_ICON,
+            KEY_FONT_SIZE to defaultFontSize.toString(),
+            PrefUtils.PREF_DETECT_LINKS to DEFAULT_DETECT_LINKS,
+        ).filterKeys { !preferences.contains(it) }
+        if (missing.isEmpty()) {
+            return
+        }
+
+        val editor = preferences.edit()
+        missing.forEach { (key, value) ->
+            when (value) {
+                is Boolean -> editor.putBoolean(key, value)
+                else -> editor.putString(key, value.toString())
+            }
+        }
+        editor.apply()
+    }
 
     /** Emits after any of the settings keys is written, including by other code, and when the file is cleared. */
     val changes: Flow<Unit> = callbackFlow {

@@ -313,6 +313,64 @@ class SettingsPrefsStoreTest {
         assertTrue(emissions.isEmpty())
     }
 
+    @Test
+    fun writeMissingDefaultsWritesWhatPreferencesXmlPersists() {
+        PreferenceManager.setDefaultValues(context, R.xml.preferences, true)
+        val keys = stringBacked.map { it.key } + boolBacked.map { it.key }
+        val xmlValues = keys.associateWith { prefs.all[it] }
+        prefs.edit().clear().commit()
+
+        store.writeMissingDefaults()
+
+        assertEquals(keys.toSet(), prefs.all.keys)
+        keys.forEach { assertEquals(it, xmlValues[it], prefs.all[it]) }
+    }
+
+    @Test
+    fun writeMissingDefaultsKeepsStoredValues() {
+        prefs.edit()
+            .putString(PrefUtils.PREF_THEME, "0")
+            .putBoolean(PrefUtils.PREF_DETECT_LINKS, false)
+            .putInt(PrefUtils.PREF_STYLE_INDEX, ThemeUtils.STYLE_SEPIA)
+            .commit()
+
+        store.writeMissingDefaults()
+
+        assertEquals("0", prefs.all[PrefUtils.PREF_THEME])
+        assertEquals(false, prefs.all[PrefUtils.PREF_DETECT_LINKS])
+        assertEquals(ThemeUtils.STYLE_SEPIA, prefs.all[PrefUtils.PREF_STYLE_INDEX])
+        assertEquals("0", prefs.all[PrefUtils.PREF_SORT_ORDER])
+    }
+
+    @Test
+    fun writeMissingDefaultsLeavesWrongTypedValuesAlone() {
+        prefs.edit().putBoolean(PrefUtils.PREF_THEME, true).commit()
+
+        store.writeMissingDefaults()
+
+        assertEquals(true, prefs.all[PrefUtils.PREF_THEME])
+    }
+
+    @Test
+    fun writeMissingDefaultsMakesTheEditorSeeDetectLinksOn() {
+        assertFalse(PrefUtils.getBoolPref(context, PrefUtils.PREF_DETECT_LINKS))
+
+        store.writeMissingDefaults()
+
+        assertTrue(PrefUtils.getBoolPref(context, PrefUtils.PREF_DETECT_LINKS))
+    }
+
+    @Test
+    fun writeMissingDefaultsWritesNothingOnceEveryKeyIsSet() = runTest {
+        store.writeMissingDefaults()
+        val emissions = mutableListOf<Unit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { store.changes.collect { emissions += it } }
+
+        store.writeMissingDefaults()
+
+        assertTrue(emissions.isEmpty())
+    }
+
     private fun emptyPrefs(): SharedPreferences =
         context.getSharedPreferences("settings_prefs_store_empty", Context.MODE_PRIVATE)
 

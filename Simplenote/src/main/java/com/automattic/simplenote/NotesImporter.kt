@@ -1,8 +1,8 @@
 package com.automattic.simplenote
 
+import android.content.Context
 import android.net.Uri
 import androidx.annotation.StringRes
-import androidx.fragment.app.FragmentActivity
 import com.automattic.simplenote.Importer.FailureReason
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.TagsRepository
@@ -11,24 +11,24 @@ import com.automattic.simplenote.utils.AppLog
 /** Runs a notes import and maps its outcome to the message the settings screen shows. */
 object NotesImporter {
 
-    /** Returns the message to show, or null when there is no activity to read [uri] with. */
+    /** Returns the message to show, or null when there is no context to read [uri] with. */
     @StringRes
     @JvmStatic
     fun importNotes(
-        activity: FragmentActivity?,
+        context: Context?,
         uri: Uri,
         notesRepository: NotesRepository,
         tagsRepository: TagsRepository,
     ): Int? {
         AppLog.add(AppLog.Type.IMPORT, "Importing notes from $uri.")
 
-        if (activity == null) {
+        if (context == null) {
             AppLog.add(AppLog.Type.IMPORT, "Could not import notes since activity is null")
             return null
         }
 
         return try {
-            Importer.fromUri(activity, uri, notesRepository, tagsRepository)
+            Importer.fromUri(context, uri, notesRepository, tagsRepository)
             AppLog.add(AppLog.Type.IMPORT, "Notes imported correctly!")
             R.string.import_message_success
         } catch (e: Importer.ImportException) {

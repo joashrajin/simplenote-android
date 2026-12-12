@@ -77,6 +77,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
     private var mPreferences: SharedPreferences? = null
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
+    private var mRenderedContent: String? = null
     private var mIsLoadingNote = false
 
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
@@ -298,6 +299,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
             mNoteEditorStreams.stopChangeCollection()
         }
         mMarkdown = null
+        mRenderedContent = null
     }
 
     override fun onDestroy() {
@@ -331,8 +333,13 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
     }
 
     override fun onNoteSaved(note: Note) {
-        if (note == mNote) {
+        if (note.simperiumKey == mNote?.simperiumKey) {
             mNote = note
+            note.content?.let { content ->
+                if (content != mRenderedContent) {
+                    updateMarkdown(content)
+                }
+            }
             activity?.invalidateOptionsMenu()
         }
 
@@ -359,6 +366,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         mMarkdown?.let { markdown ->
             mCss?.let { css ->
                 markdown.loadDataWithBaseURL(null, getMarkdownFormattedContent(css, text), "text/html", "utf-8", null)
+                mRenderedContent = text
             }
         }
     }

@@ -77,15 +77,18 @@ class UpstreamWidgetUpgradeTest {
             assertThrows(key, RuntimeException::class.java) { unguarded.getSerializableExtra(key) }
 
             val intent = delivered(widgetTap(key, stat), loaderWithoutStat)
-            WidgetUtils.dropUnreadableWidgetClicks(intent)
+            val lostExtras = WidgetUtils.dropUnreadableWidgetClicks(intent)
 
             assertFalse(key, intent.hasExtra(Upstream240.KEY_WIDGET_CLICK))
             assertFalse(key, intent.hasExtra(Upstream240.KEY_LIST_WIDGET_CLICK))
             val noteKey = intent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 // API 33+ reads each Serializable lazily, so the rest of the widget's extras survive.
+                assertFalse(key, lostExtras)
                 assertEquals(key, NOTE_KEY, noteKey)
                 assertTrue(key, intent.getBooleanExtra(NoteEditorFragment.ARG_IS_FROM_WIDGET, false))
+            } else {
+                assertTrue(key, lostExtras)
             }
         }
     }
@@ -96,7 +99,7 @@ class UpstreamWidgetUpgradeTest {
     fun readableWidgetClickSurvivesTheGuard() {
         for ((key, stat) in WIDGET_TAPS) {
             val intent = delivered(widgetTap(key, stat), javaClass.classLoader)
-            WidgetUtils.dropUnreadableWidgetClicks(intent)
+            assertFalse(key, WidgetUtils.dropUnreadableWidgetClicks(intent))
 
             assertSame(key, AnalyticsTracker.Stat.valueOf(stat), intent.getSerializableExtra(key))
             assertEquals(key, NOTE_KEY, intent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID))

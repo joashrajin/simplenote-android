@@ -28,9 +28,11 @@ object WidgetUtils {
      * serialized by another build; when this build can't deserialize it, API 23-32 throw on the first
      * access to any extra (the whole bundle is unparcelled at once) and API 33+ on reading that value.
      * An unreadable click is dropped, so callers see no extra instead of crashing.
+     *
+     * @return true when every extra had to go (API 23 only), so the caller lost its other extras too.
      */
     @JvmStatic
-    fun dropUnreadableWidgetClicks(intent: Intent) {
+    fun dropUnreadableWidgetClicks(intent: Intent): Boolean {
         for (key in WIDGET_CLICK_KEYS) {
             try {
                 if (intent.hasExtra(key)) {
@@ -42,11 +44,12 @@ object WidgetUtils {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
                     // API 23 leaves the bundle half-read after the failure, so every later access would fail too.
                     intent.replaceExtras(Bundle())
-                    return
+                    return true
                 }
                 intent.removeExtra(key)
             }
         }
+        return false
     }
 
     @JvmStatic

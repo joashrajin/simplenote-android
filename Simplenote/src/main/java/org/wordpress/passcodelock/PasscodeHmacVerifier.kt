@@ -138,6 +138,9 @@ internal class PasscodeHmacVerifier(
         runCatching { keyProvider.deleteKey() }
     }
 
+    /** True only when the Keystore reports no key; a Keystore error is not treated as a lost key. */
+    fun isKeyMissing(): Boolean = runCatching { keyProvider.getKey() == null }.getOrDefault(false)
+
     private fun computeMac(key: SecretKey, salt: ByteArray, password: String): ByteArray {
         val mac = Mac.getInstance(HMAC_ALGORITHM)
         mac.init(key)

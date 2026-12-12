@@ -50,6 +50,12 @@ abstract class AbstractAppLock : Application.ActivityLifecycleCallbacks {
      */
     open fun unlockWithBiometric() {}
 
+    /** Whether the stored passcode can never verify again because its device-bound key is gone. */
+    open fun isPasscodeKeyLost(): Boolean = false
+
+    /** Clears the passcode and its key after [isPasscodeKeyLost]. Returns whether the passcode is gone. */
+    open fun clearPasscodeAfterKeyLoss(): Boolean = setPassword(null)
+
     abstract fun enable()
     abstract fun disable()
     abstract fun forcePasswordLock()

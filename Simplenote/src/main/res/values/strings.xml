@@ -362,6 +362,7 @@
     <string name="passcode_enter_old_passcode">Enter your old passcode</string>
     <string name="passcode_fingerprint_none_enrolled">Add a fingerprint in your device settings to use this.</string>
     <string name="passcode_fingerprint_unlock">Unlock with fingerprint</string>
+    <string name="passcode_key_lost_signed_out">This device can no longer check your passcode, so you\'ve been signed out. Sign in to get your notes back.</string>
     <string name="passcode_manage">Manage passcode</string>
     <string name="passcode_preference_title">Passcode Lock</string>
     <string name="passcode_re_enter_passcode">Confirm your passcode</string>

@@ -90,6 +90,18 @@ open class DefaultAppLock internal constructor(
         return true
     }
 
+    override fun isPasscodeKeyLost(): Boolean =
+        preferenceStore.getPassword() is StoredPassword.HmacV1 && hmacVerifier.isKeyMissing()
+
+    override fun clearPasscodeAfterKeyLoss(): Boolean {
+        val cleared = preferenceStore.clearPassword() || preferenceStore.clearPassword()
+        hmacVerifier.deleteKey()
+        if (cleared) {
+            disable()
+        }
+        return cleared
+    }
+
     override fun isFingerprintEnabled(): Boolean = preferenceStore.isFingerprintEnabled()
 
     override fun enableFingerprint(): Boolean = preferenceStore.setFingerprintEnabled(true)

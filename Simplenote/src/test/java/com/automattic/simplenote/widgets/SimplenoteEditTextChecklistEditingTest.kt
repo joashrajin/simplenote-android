@@ -193,7 +193,9 @@ class SimplenoteEditTextChecklistEditingTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals("plain", editText.text.toString())
-        assertEquals(0, imageSpans(editText).size)
+        // The toggle itself adds no ImageSpan; since #320 it then reschedules the icon window, which gives every
+        // checklist its icon when there is no scrolling ancestor.
+        assertEquals(1, imageSpans(editText).size)
         assertEquals(listOf(checkableSpan), checkableSpans(editText))
         assertEquals(1, toggledCount)
     }

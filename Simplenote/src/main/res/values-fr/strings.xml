@@ -229,6 +229,7 @@ Language: fr
     <string name="search_hint">Rechercher dans les notes ou les étiquettes</string>
     <string name="log_out">Déconnexion</string>
     <string name="log_in">Connexion</string>
+    <string name="simperium_subtitle">La manière la plus simple de conserver des notes.</string>
     <string name="simperium_hint_password">Mot de passe</string>
     <string name="simperium_hint_email">E-mail</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: fr
     <string name="simperium_dialog_message_login">Impossible de se connecter avec l\'adresse e-mail et le mot de passe fournis.</string>
     <string name="simperium_button_signup">S\'inscrire</string>
     <string name="simperium_button_login_other">Se connecter avec WordPress.com</string>
+    <string name="simperium_button_login_email">Se connecter avec l\'adresse e-mail</string>
     <string name="simperium_button_login">Connexion</string>
     <string name="theme_system">Paramètres par défaut du système</string>
     <string name="toggle_checklist">Basculer sur la liste de contrôle</string>

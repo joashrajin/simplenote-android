@@ -229,6 +229,7 @@ Language: tr
     <string name="search_hint">Not ve etiket ara</string>
     <string name="log_out">Oturumu kapat</string>
     <string name="log_in">Oturum aç</string>
+    <string name="simperium_subtitle">Not tutmanın en basit yolu.</string>
     <string name="simperium_hint_password">Parola</string>
     <string name="simperium_hint_email">E-posta</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: tr
     <string name="simperium_dialog_message_login">Verilen e-posta adresi ve parolayla oturum açılamadı.</string>
     <string name="simperium_button_signup">Kaydol</string>
     <string name="simperium_button_login_other">WordPress.com\'la Oturum Aç</string>
+    <string name="simperium_button_login_email">E-postayla Oturum Aç</string>
     <string name="simperium_button_login">Oturum Aç</string>
     <string name="theme_system">Sistem varsayılanı</string>
     <string name="toggle_checklist">Kontrol listesine geç</string>

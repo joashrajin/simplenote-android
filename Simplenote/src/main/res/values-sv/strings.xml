@@ -229,6 +229,7 @@ Language: sv_SE
     <string name="search_hint">Sök anteckningar eller etiketter</string>
     <string name="log_out">Logga ut</string>
     <string name="log_in">Logga in</string>
+    <string name="simperium_subtitle">Det enklaste sättet att anteckna på.</string>
     <string name="simperium_hint_password">Lösenord</string>
     <string name="simperium_hint_email">E-post</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: sv_SE
     <string name="simperium_dialog_message_login">Det gick inte att skapa kontot med den angivna e-postadressen eller lösenordet.</string>
     <string name="simperium_button_signup">Skapa konto</string>
     <string name="simperium_button_login_other">Logga in med WordPress.com</string>
+    <string name="simperium_button_login_email">Logga in med e-post</string>
     <string name="simperium_button_login">Logga in</string>
     <string name="theme_system">Systemstandard</string>
     <string name="toggle_checklist">Slå på/av checklista</string>

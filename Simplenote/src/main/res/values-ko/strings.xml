@@ -229,6 +229,7 @@ Language: ko_KR
     <string name="search_hint">메모 또는 태그 검색</string>
     <string name="log_out">로그아웃</string>
     <string name="log_in">로그인</string>
+    <string name="simperium_subtitle">메모를 보관하는 가장 간단한 방법입니다.</string>
     <string name="simperium_hint_password">비밀번호</string>
     <string name="simperium_hint_email">이메일</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: ko_KR
     <string name="simperium_dialog_message_login">입력하신 이메일 주소와 비밀번호로 로그인할 수 없습니다.</string>
     <string name="simperium_button_signup">가입</string>
     <string name="simperium_button_login_other">워드프레스닷컴으로 로그인</string>
+    <string name="simperium_button_login_email">이메일로 로그인</string>
     <string name="simperium_button_login">로그인</string>
     <string name="theme_system">시스템 기본값</string>
     <string name="toggle_checklist">체크리스트 전환</string>

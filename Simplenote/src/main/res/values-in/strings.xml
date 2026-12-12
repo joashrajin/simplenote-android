@@ -229,6 +229,7 @@ Language: id
     <string name="search_hint">Cari catatan atau tag</string>
     <string name="log_out">Logout</string>
     <string name="log_in">Login</string>
+    <string name="simperium_subtitle">Cara paling mudah menyimpan catatan.</string>
     <string name="simperium_hint_password">Kata Sandi</string>
     <string name="simperium_hint_email">Email</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: id
     <string name="simperium_dialog_message_login">Tidak dapat login dengan alamat email dan kata sandi yang diberikan.</string>
     <string name="simperium_button_signup">Mendaftar</string>
     <string name="simperium_button_login_other">Login dengan WordPress.com</string>
+    <string name="simperium_button_login_email">Login dengan Email</string>
     <string name="simperium_button_login">Login</string>
     <string name="theme_system">Pengaturan asal sistem</string>
     <string name="toggle_checklist">Alihkan daftar periksa</string>

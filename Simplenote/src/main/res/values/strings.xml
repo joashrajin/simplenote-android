@@ -405,7 +405,10 @@
     <string name="key_single_s" translatable="false">S</string>
 
     <!-- SIMPERIUM -->
+    <!-- simperium_title, simperium_subtitle and simperium_button_login_email override the Simperium library's strings,
+         which its sign-in layouts use, so they look unused to lint but are not. -->
     <string name="simperium_button_login">Log In</string>
+    <string name="simperium_button_login_email">Log In with Email</string>
     <string name="simperium_button_login_other">Log In with WordPress.com</string>
     <string name="simperium_button_login_reset">Reset</string>
     <string name="simperium_button_signup">Sign Up</string>
@@ -433,6 +436,8 @@
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
     <string name="simperium_hint_email">Email</string>
     <string name="simperium_hint_password">Password</string>
+    <string name="simperium_subtitle">The simplest way to keep notes.</string>
+    <string name="simperium_title" translatable="false">@string/app_name</string>
     <string name="simperium_url">http://simplenote.com</string>
     <string name="simperium_account_verification">Account Verification Required</string>
     <string name="simperium_account_verification_message">You must verify your email before logging in to your account.</string>

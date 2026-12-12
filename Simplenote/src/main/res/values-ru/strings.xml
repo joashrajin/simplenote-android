@@ -229,6 +229,7 @@ Language: ru
     <string name="search_hint">Поиск заметок или меток</string>
     <string name="log_out">Выйти</string>
     <string name="log_in">Войти</string>
+    <string name="simperium_subtitle">Простой способ хранить заметки.</string>
     <string name="simperium_hint_password">Пароль</string>
     <string name="simperium_hint_email">Электронная почта</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: ru
     <string name="simperium_dialog_message_login">Не удалось войти с указанным адресом эл. почты и паролем.</string>
     <string name="simperium_button_signup">Регистрация</string>
     <string name="simperium_button_login_other">Войти через WordPress.com</string>
+    <string name="simperium_button_login_email">Войти через эл. почту</string>
     <string name="simperium_button_login">Вход</string>
     <string name="theme_system">Системные параметры по умолчанию</string>
     <string name="toggle_checklist">Сменить список проверки</string>

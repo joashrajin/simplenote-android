@@ -229,6 +229,7 @@ Language: ja_JP
     <string name="search_hint">メモまたはタグを検索</string>
     <string name="log_out">ログアウト</string>
     <string name="log_in">ログイン</string>
+    <string name="simperium_subtitle">最も手軽にメモを残せる方法です。</string>
     <string name="simperium_hint_password">パスワード</string>
     <string name="simperium_hint_email">メール</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: ja_JP
     <string name="simperium_dialog_message_login">入力したメールアドレスとパスワードではログインできませんでした。</string>
     <string name="simperium_button_signup">登録</string>
     <string name="simperium_button_login_other">WordPress.com アカウントでログイン</string>
+    <string name="simperium_button_login_email">メールアドレスでログイン</string>
     <string name="simperium_button_login">ログイン</string>
     <string name="theme_system">システムの初期設定</string>
     <string name="toggle_checklist">チェックリストをトグル表示</string>

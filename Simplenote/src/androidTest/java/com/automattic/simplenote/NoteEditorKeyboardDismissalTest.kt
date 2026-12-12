@@ -150,6 +150,38 @@ class NoteEditorKeyboardDismissalTest {
     }
 
     @Test
+    fun leavingThroughRecentsWhileTypingShowsKeyboardAgainOnReturn() {
+        showKeyboard()
+        val editor = resumedEditor()
+
+        device.pressRecentApps()
+        assumeTrue("The Recents key did not open Recents on this device", waitUntil { resumedEditor() == null })
+        SystemClock.sleep(SETTLE_MILLIS)
+        device.pressRecentApps()
+        assumeTrue("Recents did not switch back to the editor", waitUntil { resumedEditor() === editor })
+
+        assertKeyboardCameBackAfterLeaving("Recents")
+    }
+
+    @Test
+    fun leavingThroughHomeWhileTypingShowsKeyboardAgainOnReturn() {
+        showKeyboard()
+        val editor = resumedEditor()
+
+        device.pressHome()
+        assumeTrue("Home did not leave the editor", waitUntil { resumedEditor() == null })
+        SystemClock.sleep(SETTLE_MILLIS)
+        val context = instrumentation.targetContext
+        context.startActivity(
+            Intent(context, NoteEditorActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        )
+        assumeTrue("The editor was not brought back", waitUntil { resumedEditor() === editor })
+
+        assertKeyboardCameBackAfterLeaving("Home")
+    }
+
+    @Test
     fun rotationWhileTypingIsNotADismissal() {
         showKeyboard()
 
@@ -210,6 +242,13 @@ class NoteEditorKeyboardDismissalTest {
             SystemClock.sleep(SETTLE_MILLIS)
             assertFalse("IME re-shown on resume $round", isImeVisible())
         }
+    }
+
+    private fun assertKeyboardCameBackAfterLeaving(through: String) {
+        SystemClock.sleep(SETTLE_MILLIS)
+        assertFalse("leaving through $through counted as a dismissal", editorFragment().isKeyboardDismissed())
+        assertTrue("IME did not come back after $through", waitUntil { isImeVisible() })
+        assertTrue("content lost focus after $through", contentHasFocus())
     }
 
     private fun assertKeyboardReturnsAfterPauseAndResume() {

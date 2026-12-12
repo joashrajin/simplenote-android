@@ -1,6 +1,7 @@
 2.41
 -----
 * Fixed the keyboard coming back in the note editor after it was dismissed, for example with the back gesture on Android 16 and later
+* Fixed the keyboard not coming back when returning to the note editor from Recents while typing
 
 
 2.40

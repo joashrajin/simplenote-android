@@ -24,12 +24,14 @@ import dagger.hilt.internal.GeneratedComponentManagerHolder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
@@ -275,6 +277,82 @@ class NoteMarkdownFragmentTest {
             (newShadowWebView.lastLoadDataWithBaseURL?.data ?: "").contains("Final content after attach")
         )
     }
+
+    @Test
+    fun localSaveOfOpenNoteReRendersThePreview() = runTest {
+        repository.notes["note1"] = Note("note1").apply { content = "# Original" }
+        val fragment = launchFragment("note1")
+        fragment.updateMarkdown("# Original")
+
+        repository.notes["note1"] = Note("note1").apply { content = "# Saved" }
+        repository.changes.emit(NoteChange.Saved("note1"))
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(renderedHtml(fragment).contains("<h1>Saved</h1>"))
+    }
+
+    @Test
+    fun localSaveOfAnotherNoteLeavesThePreviewAlone() = runTest {
+        repository.notes["note1"] = Note("note1").apply { content = "# Original" }
+        repository.notes["note2"] = Note("note2").apply { content = "# Other" }
+        val fragment = launchFragment("note1")
+        fragment.updateMarkdown("# Original")
+        val rendered = shadowOf(webView(fragment)).lastLoadDataWithBaseURL
+
+        repository.changes.emit(NoteChange.Saved("note2"))
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertSame(rendered, shadowOf(webView(fragment)).lastLoadDataWithBaseURL)
+    }
+
+    @Test
+    fun localSaveWithTheContentAlreadyShowingDoesNotReloadThePreview() = runTest {
+        repository.notes["note1"] = Note("note1").apply { content = "# Same" }
+        val fragment = launchFragment("note1")
+        fragment.updateMarkdown("# Same")
+        val rendered = shadowOf(webView(fragment)).lastLoadDataWithBaseURL
+
+        repository.changes.emit(NoteChange.Saved("note1"))
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertSame(rendered, shadowOf(webView(fragment)).lastLoadDataWithBaseURL)
+    }
+
+    private fun TestScope.launchFragment(key: String): NoteMarkdownFragment {
+        val activity = Robolectric.buildActivity(TestNoteMarkdownHostActivity::class.java).setup().get()
+        activity.supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentAttached(
+                    fm: androidx.fragment.app.FragmentManager,
+                    f: androidx.fragment.app.Fragment,
+                    context: android.content.Context
+                ) {
+                    if (f is NoteMarkdownFragment) {
+                        f.notesRepository = repository
+                    }
+                }
+            },
+            false
+        )
+        val fragment = NoteMarkdownFragment().apply {
+            arguments = Bundle().apply { putString(NoteMarkdownFragment.ARG_ITEM_ID, key) }
+        }
+        activity.supportFragmentManager.beginTransaction()
+            .add(android.R.id.content, fragment, "markdown_fragment")
+            .commitNow()
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(key, fragment.currentNoteKey())
+        return fragment
+    }
+
+    private fun webView(fragment: NoteMarkdownFragment): WebView = fragment.requireView().findViewById(R.id.markdown)
+
+    private fun renderedHtml(fragment: NoteMarkdownFragment): String =
+        shadowOf(webView(fragment)).lastLoadDataWithBaseURL?.data ?: ""
 
     class TestNoteMarkdownHostActivity :
         AppCompatActivity(),

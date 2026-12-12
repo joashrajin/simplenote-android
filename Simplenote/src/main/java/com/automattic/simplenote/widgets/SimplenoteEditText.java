@@ -690,6 +690,8 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         mChecklistIconPinnedLimit = limit;
         mChecklistIconWindowHandler.removeCallbacks(mReleaseChecklistIconHold);
         mChecklistIconWindowHandler.postDelayed(mReleaseChecklistIconHold, CHECKLIST_ICON_HOLD_MILLIS);
+        // A queued update would run before the layout pass, find no layout and give every checklist its icon back.
+        cancelChecklistIconWindowUpdate();
         updateChecklistIconWindow();
     }
 

@@ -3,8 +3,12 @@ package com.automattic.simplenote.widgets
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.SpanWatcher
+import android.text.Spannable
+import android.text.Spanned
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.View
@@ -23,6 +27,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 
 /**
  * The editor only keeps a [CenteredImageSpan] checkbox for the checklists around the visible area, so the icons of a
@@ -239,6 +244,18 @@ class SimplenoteEditTextChecklistIconWindowTest {
     }
 
     @Test
+    fun openingAtASavedPositionRebuildsTheLayoutOnceAndAddsNoIconBack() {
+        assertOpeningRebuildsTheLayoutOnceAndAddsNoIconBack { editor, scroll -> editor.scrollViewportTo(scroll, 0) }
+    }
+
+    @Test
+    fun openingAtASearchMatchRebuildsTheLayoutOnceAndAddsNoIconBack() {
+        assertOpeningRebuildsTheLayoutOnceAndAddsNoIconBack { editor, scroll ->
+            editor.scrollViewportToOffset(scroll, 0, false)
+        }
+    }
+
+    @Test
     fun growingTheViewportGivesTheNewlyVisibleChecklistsAnIcon() {
         val controller = Robolectric.buildActivity(Activity::class.java)
         val activity = controller.get()
@@ -281,6 +298,45 @@ class SimplenoteEditTextChecklistIconWindowTest {
         idleIconWindow()
 
         assertEquals(0, toggledCount)
+    }
+
+    /** The note editor posts its scroll before it converts the checklists, so the scroll runs ahead of the update. */
+    private fun assertOpeningRebuildsTheLayoutOnceAndAddsNoIconBack(
+        scrollOnOpen: (SimplenoteEditText, NestedScrollView) -> Unit
+    ) {
+        val (scroll, editor) = editorInScrollView(CountingEditText(context))
+        // Like the editor's layout. Without extra spacing fixLineSpacing() keeps the layout.
+        editor.setLineSpacing(LINE_SPACING_EXTRA, 1f)
+        relayout(scroll)
+        // Drop the update that building the editor queued: a note opens in an editor that is already idle.
+        idleIconWindow()
+        Handler(Looper.getMainLooper()).post { scrollOnOpen(editor, scroll) }
+        editor.processChecklists()
+        val text = requireNotNull(editor.text)
+        var iconsAdded = 0
+        text.setSpan(
+            object : SpanWatcher {
+                override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
+                    if (what is CenteredImageSpan) iconsAdded++
+                }
+
+                override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) = Unit
+
+                override fun onSpanChanged(text: Spannable, what: Any, os: Int, oe: Int, ns: Int, ne: Int) = Unit
+            },
+            0,
+            text.length,
+            Spanned.SPAN_INCLUSIVE_INCLUSIVE
+        )
+
+        idleIconWindow()
+        relayout(scroll)
+        // Long enough for the hold on the icons to end.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+
+        assertEquals("Icons added back after the scroll took them away", 0, iconsAdded)
+        assertEquals(1, editor.fixLineSpacingCount)
+        assertTrue("Expected the note to be cut short of its end", iconStarts(text).size < CHECKLIST_COUNT)
     }
 
     private fun relayout(scroll: NestedScrollView) {
@@ -346,5 +402,6 @@ class SimplenoteEditTextChecklistIconWindowTest {
         const val HEIGHT = 200
         const val CHECKLIST_COUNT = 100
         const val SMALL_MOVE = 300
+        const val LINE_SPACING_EXTRA = 4f
     }
 }

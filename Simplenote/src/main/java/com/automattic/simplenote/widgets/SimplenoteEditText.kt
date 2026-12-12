@@ -621,7 +621,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         }
 
         if (mChecklistIconPinnedLimit >= 0) {
-            if (limit >= mChecklistIconPinnedLimit) {
+            if (layout == null) {
+                // There is no window to compute, so icons are only added, up to the hold, until the layout is back.
+                // Adding all of them would have the scroll that follows take them away again.
+                limit = Math.max(mChecklistIconPinnedLimit, iconWindow.lastIconStart(editable))
+            } else if (limit >= mChecklistIconPinnedLimit) {
                 mChecklistIconPinnedLimit = -1
             } else {
                 limit = mChecklistIconPinnedLimit
@@ -653,17 +657,29 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
      * scroll, so a position computed first, such as a search match, would land on other content once they arrive.
      * The checklists up to the target get their icons right away instead, and the scroll waits for the layout pass
      * that makes room for them: the scroll view clamps a scroll to the height it has laid out.
+     *
+     * <p>The line is read after that pass too: an icon can wrap a line above the target differently, and a note that
+     * has only just loaded can be between layouts, where there is no line to read yet.
      */
     fun scrollViewportToOffset(viewport: NestedScrollView, offset: Int, animate: Boolean) {
         val editable: Editable? = text
-        val textLayout = layout
-        if (editable == null || textLayout == null || editable.length == 0) {
+        if (editable == null || editable.length == 0) {
             return
         }
 
-        val line = textLayout.getLineForOffset(Math.max(0, Math.min(offset, editable.length)))
-        holdChecklistIcons(textLayout.getLineEnd(line))
-        scrollAfterLayout(viewport, textLayout.getLineTop(line), animate)
+        val target = Math.max(0, Math.min(offset, editable.length))
+        // Up to the next paragraph's icon. A target in the last lines of a note can still stop short of the top,
+        // because what follows it gets no icons until the scroll has arrived.
+        val nextNewline = TextUtils.indexOf(editable, '\n', target)
+        holdChecklistIcons(if (nextNewline < 0) editable.length else nextNewline + 1)
+        viewport.post {
+            restartChecklistIconHold()
+            val layout = getLayout()
+            if (layout != null) {
+                val line = layout.getLineForOffset(Math.min(target, layout.text.length))
+                scrollViewport(viewport, layout.getLineTop(line), animate)
+            }
+        }
     }
 
     /** Scrolls [viewport] to the saved position [scrollY], with the icons above it in place first. */
@@ -673,16 +689,14 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         if (editable != null && editable.length > 0 && layout != null && scrollView != null) {
             holdChecklistIcons(checklistIconLimitAt(scrollView, scrollY, editable.length))
         }
-        scrollAfterLayout(viewport, scrollY, false)
+        viewport.post { scrollViewport(viewport, scrollY, false) }
     }
 
-    private fun scrollAfterLayout(viewport: NestedScrollView, y: Int, animate: Boolean) {
-        viewport.post {
-            if (animate) {
-                viewport.smoothScrollTo(0, y)
-            } else {
-                viewport.scrollTo(0, y)
-            }
+    private fun scrollViewport(viewport: NestedScrollView, y: Int, animate: Boolean) {
+        if (animate) {
+            viewport.smoothScrollTo(0, y)
+        } else {
+            viewport.scrollTo(0, y)
         }
     }
 
@@ -692,9 +706,22 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
      */
     private fun holdChecklistIcons(limit: Int) {
         mChecklistIconPinnedLimit = limit
-        mChecklistIconWindowHandler.removeCallbacks(mReleaseChecklistIconHold)
-        mChecklistIconWindowHandler.postDelayed(mReleaseChecklistIconHold, CHECKLIST_ICON_HOLD_MILLIS)
+        // A queued update would run before the layout pass, find no layout and give every checklist its icon back.
+        cancelChecklistIconWindowUpdate()
         updateChecklistIconWindow()
+        // Armed after the icons are added: that can take longer than the hold on a long note.
+        restartChecklistIconHold()
+    }
+
+    /**
+     * Gives the hold its full time from now. The layout passes before the scroll can take longer than the hold lasts,
+     * so it starts again with the scroll: ending while the scroll is on its way would leave it short of its target.
+     */
+    private fun restartChecklistIconHold() {
+        if (mChecklistIconPinnedLimit >= 0) {
+            mChecklistIconWindowHandler.removeCallbacks(mReleaseChecklistIconHold)
+            mChecklistIconWindowHandler.postDelayed(mReleaseChecklistIconHold, CHECKLIST_ICON_HOLD_MILLIS)
+        }
     }
 
     /**

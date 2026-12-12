@@ -221,8 +221,8 @@ class NoteWidgetDarkConfigureActivity : AppCompatActivity() {
                 val pendingIntent = createNoteClickPendingIntent(context, mAppWidgetId, intent)
 
                 // Body is everything after the title line; title text is never searched for
-                val noteTitle = note.title ?: ""
-                var content = note.contentAfterTitleLine ?: ""
+                val noteTitle = note.title
+                var content = note.contentAfterTitleLine
                 if (content.startsWith(Note.NEW_LINE)) {
                     content = content.substring(1)
                 }

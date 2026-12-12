@@ -665,10 +665,12 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         }
 
         int target = Math.max(0, Math.min(offset, editable.length()));
-        // Up to the next paragraph: its icon keeps the content tall enough for a target near the end of the note.
+        // Up to the next paragraph's icon. A target in the last lines of a note can still stop short of the top,
+        // because what follows it gets no icons until the scroll has arrived.
         int nextNewline = TextUtils.indexOf(editable, '\n', target);
         holdChecklistIcons(nextNewline < 0 ? editable.length() : nextNewline + 1);
         viewport.post(() -> {
+            restartChecklistIconHold();
             Layout layout = getLayout();
             if (layout != null) {
                 int line = layout.getLineForOffset(Math.min(target, layout.getText().length()));
@@ -700,11 +702,22 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
      */
     private void holdChecklistIcons(int limit) {
         mChecklistIconPinnedLimit = limit;
-        mChecklistIconWindowHandler.removeCallbacks(mReleaseChecklistIconHold);
-        mChecklistIconWindowHandler.postDelayed(mReleaseChecklistIconHold, CHECKLIST_ICON_HOLD_MILLIS);
         // A queued update would run before the layout pass, find no layout and give every checklist its icon back.
         cancelChecklistIconWindowUpdate();
         updateChecklistIconWindow();
+        // Armed after the icons are added: that can take longer than the hold on a long note.
+        restartChecklistIconHold();
+    }
+
+    /**
+     * Gives the hold its full time from now. The layout passes before the scroll can take longer than the hold lasts,
+     * so it starts again with the scroll: ending while the scroll is on its way would leave it short of its target.
+     */
+    private void restartChecklistIconHold() {
+        if (mChecklistIconPinnedLimit >= 0) {
+            mChecklistIconWindowHandler.removeCallbacks(mReleaseChecklistIconHold);
+            mChecklistIconWindowHandler.postDelayed(mReleaseChecklistIconHold, CHECKLIST_ICON_HOLD_MILLIS);
+        }
     }
 
     /**

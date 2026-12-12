@@ -184,8 +184,17 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
             isMarkdownEnabled = intent.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false);
             isPreviewEnabled = intent.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false);
         } else {
+            // Keep the editor the fragment manager restored. It is the one the pager shows, so
+            // search navigation and keyboard shortcuts have to reach it, not a new instance that
+            // is never attached. Fall back to the new instance only when nothing was restored.
+            Fragment restoredEditorFragment = getSupportFragmentManager().getFragment(savedInstanceState, STATE_TAB_EDIT);
+
+            if (restoredEditorFragment instanceof NoteEditorFragment) {
+                mNoteEditorFragment = (NoteEditorFragment) restoredEditorFragment;
+            }
+
             mNoteEditorFragmentPagerAdapter.addFragment(
-                    getSupportFragmentManager().getFragment(savedInstanceState, STATE_TAB_EDIT),
+                    mNoteEditorFragment,
                     getString(R.string.tab_edit)
             );
             mNoteEditorFragmentPagerAdapter.addFragment(

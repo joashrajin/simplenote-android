@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed search match navigation and the editor keyboard shortcuts not working, or closing the app, after the note editor is recreated, for example after switching between light and dark mode
 
 
 2.40

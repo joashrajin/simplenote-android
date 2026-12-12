@@ -656,7 +656,9 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
     }
 
     public void scrollToMatch(int location) {
-        if (isAdded()) {
+        // A restored editor is already added while its activity is still being created, before
+        // it has a view or a laid out text.
+        if (isAdded() && getView() != null && mContentEditText != null && mContentEditText.getLayout() != null) {
             // Calculate how far to scroll to bring the match into view
             Layout layout = mContentEditText.getLayout();
             int lineTop = layout.getLineTop(layout.getLineForOffset(location));

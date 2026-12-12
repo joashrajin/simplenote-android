@@ -1,5 +1,6 @@
 2.41
 -----
+* Fixed new tags appearing in the middle of a manually ordered tag list after a tag was deleted
 * Fixed tag names with tabs, line breaks or non-breaking spaces being accepted when adding or renaming a tag
 
 

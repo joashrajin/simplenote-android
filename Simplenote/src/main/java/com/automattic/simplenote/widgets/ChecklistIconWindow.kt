@@ -67,6 +67,11 @@ class ChecklistIconWindow(private val context: Context) {
         return changed
     }
 
+    /** Start of the last checkbox icon in [editable], or -1 when it has none. */
+    fun lastIconStart(editable: Editable): Int =
+        editable.getSpans(0, editable.length, CenteredImageSpan::class.java)
+            .maxOfOrNull { editable.getSpanStart(it) } ?: -1
+
     private fun hasCheckableAt(editable: Editable, start: Int, end: Int): Boolean =
         editable.getSpans(start, end, CheckableSpan::class.java)
             .any { editable.getSpanStart(it) == start && editable.getSpanEnd(it) == end }

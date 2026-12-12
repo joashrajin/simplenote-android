@@ -85,6 +85,8 @@ class SimplenoteEditTextChecklistIconWindowGeometryTest {
         val target = checklist(editor, TARGET)
 
         editor.scrollViewportToOffset(scroll, target, false)
+        val last = checklist(editor, CHECKLIST_COUNT - 1)
+        assertFalse("Expected no icon past the target, to be taken away again", iconStarts(text).contains(last))
         // A window update before the scroll gets there, as the scroll listener reports during a smooth scroll.
         layOut(scroll)
         editor.updateChecklistIconWindow()

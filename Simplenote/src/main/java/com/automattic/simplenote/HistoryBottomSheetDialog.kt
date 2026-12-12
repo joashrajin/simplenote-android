@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -41,6 +42,7 @@ class HistoryBottomSheetDialog(
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ): View? {
+        @SuppressLint("InflateParams")
         val history = LayoutInflater.from(fragment.requireContext()).inflate(R.layout.bottom_sheet_history, null, false)
         historyDate = history.findViewById(R.id.history_date)
         historySeekBar = history.findViewById(R.id.seek_bar)

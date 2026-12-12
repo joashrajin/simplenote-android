@@ -1,6 +1,6 @@
 2.41
 -----
-
+* Removed the unused Wear OS companion app
 
 2.40
 -----

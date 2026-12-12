@@ -253,9 +253,6 @@
     <string name="log_in_add_widget">Log in to add this widget</string>
     <string name="log_in_use_widget">Log in to use widget</string>
 
-    <!-- Android Wear strings, added here to make GlotPress translation easier -->
-    <!-- Note: These need to be manually copied to the Wear app strings -->
-    <string name="noted">Noted</string>
     <string name="error">Error</string>
     <string name="restore">Restore</string>
     <string name="history">History</string>

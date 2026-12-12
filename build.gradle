@@ -96,8 +96,8 @@ subprojects {
     }
 }
 
-// Matches requested tasks, not the task graph: `lintRelease` and `testReleaseUnitTest` reach
-// `:Wear:packageRelease` through `wearApp`, and those must keep working without secrets.
+// Matches requested tasks, not the task graph, so that `lintRelease` and `testReleaseUnitTest`
+// keep working without secrets.
 def requestsReleaseArtifact = gradle.startParameter.taskNames.any {
     it.tokenize(":").last() ==~ /(assemble|bundle).*Release/
 }

@@ -20,7 +20,6 @@ This file provides guidance to coding agents when working with code in this repo
 
 ```
 :Simplenote       — Main application (com.automattic.simplenote)
-:Wear             — Android Wear companion app
 :PasscodeLock     — Passcode lock library (org.wordpress.passcodelock)
 ```
 
@@ -85,7 +84,6 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Build individual modules
 ./gradlew :Simplenote:assembleDebug
-./gradlew :Wear:assembleDebug
 ./gradlew :PasscodeLock:assembleDebug
 
 # Install on device
@@ -96,7 +94,6 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Lint (individual modules)
 ./gradlew :Simplenote:lintDebug
-./gradlew :Wear:lintDebug
 
 # Unit tests (all modules)
 ./gradlew --stacktrace testDebugUnitTest

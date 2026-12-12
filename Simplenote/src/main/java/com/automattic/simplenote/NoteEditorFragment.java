@@ -53,6 +53,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.view.ActionMode;
 import androidx.core.app.ShareCompat;
@@ -127,6 +128,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
     // overflow binder for large notes), so we persist just the cursor position ourselves.
     private static final String STATE_CURSOR_POSITION = "state_cursor_position";
     private static final String STATE_CONTENT_HAS_FOCUS = "state_content_has_focus";
+    private static final String STATE_KEYBOARD_DISMISSED = "state_keyboard_dismissed";
     private static final int AUTOSAVE_DELAY_MILLIS = 2000;
     private static final int MAX_REVISIONS = 30;
     private static final int PUBLISH_TIMEOUT = 20000;
@@ -179,6 +181,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
     private WebView mMarkdown;
     private boolean mIsPaused;
     private boolean mIsKeyboardVisible;
+    private NoteEditorKeyboardState mKeyboardState = new NoteEditorKeyboardState(false);
     private boolean mIsFromWidget;
 
     private NoteEditorViewModel viewModel;
@@ -456,6 +459,8 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         if (savedInstanceState != null) {
             mRestoreCursorPosition = savedInstanceState.getInt(STATE_CURSOR_POSITION, -1);
             mRestoreContentFocus = savedInstanceState.getBoolean(STATE_CONTENT_HAS_FOCUS, false);
+            mKeyboardState = new NoteEditorKeyboardState(
+                    savedInstanceState.getBoolean(STATE_KEYBOARD_DISMISSED, false));
         }
         mContentEditText.addOnSelectionChangedListener(this);
         mContentEditText.setOnCheckboxToggledListener(this);
@@ -676,7 +681,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         if (mContentEditText != null) {
             mContentEditText.setTextSize(TypedValue.COMPLEX_UNIT_SP, PrefUtils.getFontSize(requireContext()));
 
-            if (mContentEditText.hasFocus()) {
+            if (mKeyboardState.shouldShowKeyboardOnResume(mContentEditText.hasFocus())) {
                 showSoftKeyboard();
             }
         }
@@ -753,6 +758,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
         if (mContentEditText != null) {
             outState.putInt(STATE_CURSOR_POSITION, mContentEditText.getSelectionStart());
             outState.putBoolean(STATE_CONTENT_HAS_FOCUS, mContentEditText.hasFocus());
+            outState.putBoolean(STATE_KEYBOARD_DISMISSED, mKeyboardState.isDismissed());
         }
     }
 
@@ -1305,13 +1311,14 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
     }
 
     /**
-     * Keeps the landscape editing chrome in step with the keyboard.
+     * Keeps the landscape editing chrome and the keyboard re-show on resume in step with the keyboard.
      *
      * The toolbar and the markdown tabs are hidden to make room for the keyboard, so keyboard
      * visibility is what they should follow. Focus alone is not enough: a predictive back gesture
      * hides the keyboard at the system level without sending a key event to the view hierarchy, so
      * SimplenoteEditText.onKeyPreIme() never runs, the content field keeps focus, and the chrome
-     * would stay hidden with no way to bring it back.
+     * would stay hidden with no way to bring it back. For the same reason onResume() asks
+     * mKeyboardState rather than the focus whether to show the keyboard again.
      */
     private void trackKeyboardVisibility() {
         mIsKeyboardVisible = false;
@@ -1321,11 +1328,18 @@ public class NoteEditorFragment extends Fragment implements Bucket.Listener<Note
 
             if (isKeyboardVisible != mIsKeyboardVisible) {
                 mIsKeyboardVisible = isKeyboardVisible;
+                mKeyboardState.onKeyboardVisibilityChanged(isKeyboardVisible, isResumed(),
+                        mContentEditText.hasWindowFocus());
                 hideToolbarForLandscapeEditing();
             }
 
             return windowInsets;
         });
+    }
+
+    @VisibleForTesting
+    boolean isKeyboardDismissed() {
+        return mKeyboardState.isDismissed();
     }
 
     void hideToolbarForLandscapeEditing() {

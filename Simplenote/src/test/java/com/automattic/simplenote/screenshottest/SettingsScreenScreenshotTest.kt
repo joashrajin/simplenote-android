@@ -8,9 +8,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import com.automattic.simplenote.StyleActivity
+import com.automattic.simplenote.compose.AccountSettingsSection
 import com.automattic.simplenote.compose.AppearanceSettingsSection
 import com.automattic.simplenote.compose.EditorSettingsSection
+import com.automattic.simplenote.compose.MoreSettingsSection
 import com.automattic.simplenote.compose.NotesSettingsSection
+import com.automattic.simplenote.compose.PasscodeSettingsSection
+import com.automattic.simplenote.compose.PrivacySettingsSection
+import com.automattic.simplenote.compose.SettingsFingerprintRow
+import com.automattic.simplenote.compose.SettingsPasscodeState
 import com.automattic.simplenote.compose.SettingsScreen
 import com.automattic.simplenote.compose.SimplenoteTheme
 import com.automattic.simplenote.compose.TagsSettingsSection
@@ -29,11 +35,13 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Goldens for the Compose settings screen, part 1: the whole screen as it opens, and each of the
- * Notes, Tags, Appearance and Editor sections on its own, so rows below the fold are pinned too.
+ * Goldens for the Compose settings screen: the whole screen as it opens, and each section on its
+ * own, so rows below the fold are pinned too. Sections with rows that change or hide with state get
+ * one golden per state: Appearance with and without the sustainer row, Passcode Lock off and on
+ * with each fingerprint row (available, none enrolled, hidden), and Account signed in and out.
  * Same harness as SettingsComponentsScreenshotTest. Matrix: {light, dark} x {Default, Black}.
  *
- * The screen golden hides the sustainer row, as most people see it; the Appearance golden shows it.
+ * The screen golden hides the sustainer row, as most people see it.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -62,6 +70,7 @@ class SettingsScreenScreenshotTest {
             "settings_screen_$suffix" to @Composable {
                 SettingsScreen(
                     uiState = SAMPLE_STATE.copy(showSustainerIcon = false),
+                    passcode = PASSCODE_OFF,
                     appLanguage = APP_LANGUAGE,
                     onEvent = {},
                     onAction = {},
@@ -73,7 +82,36 @@ class SettingsScreenScreenshotTest {
             "settings_screen_appearance_$suffix" to @Composable {
                 Section { AppearanceSettingsSection(SAMPLE_STATE, APP_LANGUAGE, {}, {}) }
             },
+            "settings_screen_appearance_no_sustainer_$suffix" to @Composable {
+                Section {
+                    AppearanceSettingsSection(SAMPLE_STATE.copy(showSustainerIcon = false), APP_LANGUAGE, {}, {})
+                }
+            },
             "settings_screen_editor_$suffix" to @Composable { Section { EditorSettingsSection(SAMPLE_STATE, {}, {}) } },
+            "settings_screen_passcode_off_$suffix" to @Composable {
+                Section { PasscodeSettingsSection(PASSCODE_OFF) {} }
+            },
+            "settings_screen_passcode_on_fingerprint_available_$suffix" to @Composable {
+                Section { PasscodeSettingsSection(PASSCODE_ON) {} }
+            },
+            "settings_screen_passcode_on_fingerprint_none_enrolled_$suffix" to @Composable {
+                Section {
+                    PasscodeSettingsSection(PASSCODE_ON.copy(fingerprint = SettingsFingerprintRow.NoneEnrolled)) {}
+                }
+            },
+            "settings_screen_passcode_on_fingerprint_hidden_$suffix" to @Composable {
+                Section { PasscodeSettingsSection(PASSCODE_ON.copy(fingerprint = SettingsFingerprintRow.Hidden)) {} }
+            },
+            "settings_screen_account_signed_in_$suffix" to @Composable {
+                Section { AccountSettingsSection(SAMPLE_STATE) {} }
+            },
+            "settings_screen_account_signed_out_$suffix" to @Composable {
+                Section { AccountSettingsSection(SAMPLE_STATE.copy(isSignedIn = false, accountEmail = null)) {} }
+            },
+            "settings_screen_privacy_$suffix" to @Composable {
+                Section { PrivacySettingsSection(SAMPLE_STATE, {}, {}) }
+            },
+            "settings_screen_more_$suffix" to @Composable { Section { MoreSettingsSection {} } },
         )
 
         ScreenshotHarness.launchSettled(StyleActivity::class.java, style, darkMode).use { scenario ->
@@ -95,6 +133,16 @@ class SettingsScreenScreenshotTest {
         const val APP_LANGUAGE = "System default"
 
         // Condensed list on and detect links on, so each section shows a switch in both states.
+        val PASSCODE_OFF = SettingsPasscodeState(
+            isPasscodeEnabled = false,
+            fingerprint = SettingsFingerprintRow.Hidden,
+        )
+
+        val PASSCODE_ON = SettingsPasscodeState(
+            isPasscodeEnabled = true,
+            fingerprint = SettingsFingerprintRow.Available(isChecked = true),
+        )
+
         val SAMPLE_STATE = SettingsUiState(
             condensedList = true,
             sortOrder = PrefUtils.DATE_MODIFIED_DESCENDING,

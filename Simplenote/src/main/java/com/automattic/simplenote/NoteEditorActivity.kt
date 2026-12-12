@@ -240,9 +240,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             )
         }
 
-        // Edge-to-edge comes from ThemedAppCompatActivity; wire this screen's insets.
+        // Edge-to-edge comes from ThemedAppCompatActivity; wire this screen's insets. The root is the
+        // coordinator so a side navigation bar insets the app bar as well as the content.
         SystemBarUtils.applyInsets(
-            findViewById(R.id.main_parent_view),
+            findViewById(R.id.note_editor_root),
             toolbar,
             findViewById(R.id.pager)
         )

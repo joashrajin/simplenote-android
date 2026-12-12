@@ -1,0 +1,85 @@
+package com.automattic.simplenote
+
+import android.content.Intent
+import android.view.View
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.boundsIn
+import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.dp
+import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.layOut
+import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.systemInsets
+import dagger.hilt.android.testing.HiltAndroidRule
+import dagger.hilt.android.testing.HiltAndroidTest
+import dagger.hilt.android.testing.HiltTestApplication
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Dispatches system-bar insets to the editor's root and checks that the toolbar is laid out clear of
+ * the navigation bar, wherever the bar sits.
+ */
+@HiltAndroidTest
+@RunWith(RobolectricTestRunner::class)
+@Config(application = HiltTestApplication::class, sdk = [35])
+class NoteEditorActivityInsetsTest {
+    @get:Rule
+    val hiltRule = HiltAndroidRule(this)
+
+    @Test
+    fun toolbarStaysClearOfRightNavigationBar() {
+        val activity = launch()
+        val root = activity.findViewById<View>(R.id.note_editor_root)
+        val navigationBar = activity.dp(48)
+
+        ViewCompat.dispatchApplyWindowInsets(
+            root,
+            systemInsets(activity.dp(24), navigationBars = Insets.of(0, 0, navigationBar, 0))
+        )
+        layOut(root, HEIGHT, WIDTH)
+
+        val toolbar = activity.findViewById<View>(R.id.toolbar).boundsIn(root)
+        assertTrue(
+            "toolbar right ${toolbar.right} is under the navigation bar",
+            toolbar.right <= HEIGHT - navigationBar
+        )
+        val content = activity.findViewById<View>(R.id.pager).boundsIn(root)
+        assertTrue(content.right <= HEIGHT - navigationBar)
+    }
+
+    @Test
+    fun toolbarStaysClearOfLeftNavigationBar() {
+        val activity = launch()
+        val root = activity.findViewById<View>(R.id.note_editor_root)
+        val navigationBar = activity.dp(48)
+
+        ViewCompat.dispatchApplyWindowInsets(
+            root,
+            systemInsets(activity.dp(24), navigationBars = Insets.of(navigationBar, 0, 0, 0))
+        )
+        layOut(root, HEIGHT, WIDTH)
+
+        val toolbar = activity.findViewById<View>(R.id.toolbar).boundsIn(root)
+        assertTrue("toolbar left ${toolbar.left} is under the navigation bar", toolbar.left >= navigationBar)
+        assertTrue(activity.findViewById<View>(R.id.pager).boundsIn(root).left >= navigationBar)
+    }
+
+    private fun launch(withSearchMatches: Boolean = false): NoteEditorActivity {
+        val intent = Intent(ApplicationProvider.getApplicationContext(), NoteEditorActivity::class.java)
+        if (withSearchMatches) {
+            intent.putExtra(NoteEditorFragment.ARG_MATCH_OFFSETS, "1 3 3 7 2 4 10 14")
+        }
+        return Robolectric.buildActivity(NoteEditorActivity::class.java, intent).create().get()
+    }
+
+    private companion object {
+        const val WIDTH = 1080
+        const val HEIGHT = 2280
+    }
+}

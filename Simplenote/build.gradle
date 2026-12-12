@@ -53,6 +53,13 @@ android {
 
     testOptions {
         unitTests.returnDefaultValues = true
+        // Lets Robolectric tests load the app's real resources. The plain JVM tests are unaffected:
+        // they keep using the stubbed android.jar and returnDefaultValues.
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            // Robolectric's Android runtime needs more than the default 512m test heap.
+            maxHeapSize = "2g"
+        }
         // Disable animations in order to enter text in the text inputs in the
         // Espresso tests
         animationsDisabled = true
@@ -114,6 +121,11 @@ dependencies {
 
     // Support for JsonObjects in unit tests since they are used by BucketObjects
     testImplementation 'org.json:json:20260719'
+
+    // Robolectric runs JVM unit tests against a real Android framework, for code that needs
+    // resources, views or spans.
+    testImplementation "org.robolectric:robolectric:$robolectricVersion"
+    testImplementation 'androidx.test:core:1.7.0'
 
     // Fastlane screengrab for screenshots automation
     androidTestImplementation "tools.fastlane:screengrab:$screengrabVersion"

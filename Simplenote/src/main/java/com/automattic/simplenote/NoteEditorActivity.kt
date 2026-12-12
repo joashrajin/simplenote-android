@@ -241,11 +241,12 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         }
 
         // Edge-to-edge comes from ThemedAppCompatActivity; wire this screen's insets. The root is the
-        // coordinator so a side navigation bar insets the app bar as well as the content.
+        // coordinator so a side navigation bar insets the app bar as well as the content, and the
+        // content is the pager's parent so the search match bar below the pager is inset too.
         SystemBarUtils.applyInsets(
             findViewById(R.id.note_editor_root),
             toolbar,
-            findViewById(R.id.pager)
+            findViewById(R.id.main_parent_view)
         )
 
         mReturnToNoteListOnBack.isEnabled = isTaskRoot

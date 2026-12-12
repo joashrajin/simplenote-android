@@ -13,6 +13,7 @@ import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.systemInsets
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -22,8 +23,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Dispatches system-bar insets to the editor's root and checks that the toolbar is laid out clear of
- * the navigation bar, wherever the bar sits.
+ * Dispatches system-bar and IME insets to the editor's root and checks that the toolbar and the
+ * search match bar are laid out clear of the navigation bar, wherever the bar sits.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -31,6 +32,45 @@ import org.robolectric.annotation.Config
 class NoteEditorActivityInsetsTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
+
+    @Test
+    fun searchMatchBarSitsAboveBottomNavigationBar() {
+        val activity = launch(withSearchMatches = true)
+        val root = activity.findViewById<View>(R.id.note_editor_root)
+        val navigationBar = activity.dp(48)
+
+        ViewCompat.dispatchApplyWindowInsets(
+            root,
+            systemInsets(activity.dp(24), navigationBars = Insets.of(0, 0, 0, navigationBar))
+        )
+        layOut(root, WIDTH, HEIGHT)
+
+        val bar = activity.findViewById<View>(R.id.search_match_bar).boundsIn(root)
+        assertTrue(
+            "match bar bottom ${bar.bottom} overlaps the navigation bar",
+            bar.bottom <= HEIGHT - navigationBar
+        )
+        assertTrue(bar.height() > 0)
+    }
+
+    @Test
+    fun keyboardPadsPagerAndMatchBarOnceByTheLargerInset() {
+        val activity = launch(withSearchMatches = true)
+        val root = activity.findViewById<View>(R.id.note_editor_root)
+        val navigationBar = activity.dp(48)
+        val keyboard = activity.dp(300)
+
+        ViewCompat.dispatchApplyWindowInsets(
+            root,
+            systemInsets(activity.dp(24), navigationBars = Insets.of(0, 0, 0, navigationBar), ime = keyboard)
+        )
+        layOut(root, WIDTH, HEIGHT)
+
+        assertEquals(keyboard, activity.findViewById<View>(R.id.main_parent_view).paddingBottom)
+        assertEquals(0, activity.findViewById<View>(R.id.pager).paddingBottom)
+        val bar = activity.findViewById<View>(R.id.search_match_bar).boundsIn(root)
+        assertTrue("match bar bottom ${bar.bottom} is under the keyboard", bar.bottom <= HEIGHT - keyboard)
+    }
 
     @Test
     fun toolbarStaysClearOfRightNavigationBar() {

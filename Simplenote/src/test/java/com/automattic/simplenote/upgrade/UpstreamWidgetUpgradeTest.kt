@@ -1,6 +1,9 @@
 package com.automattic.simplenote.upgrade
 
 import android.app.Application
+import android.content.Intent
+import android.os.Build
+import android.os.Parcel
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.NoteEditorFragment
 import com.automattic.simplenote.NoteListWidgetDark
@@ -13,7 +16,9 @@ import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -64,6 +69,41 @@ class UpstreamWidgetUpgradeTest {
     }
 
     @Test
+    @Config(sdk = [23, 35])
+    @Suppress("DEPRECATION")
+    fun widgetClickWhoseStatClassThisBuildLacksReadsAsNoExtra() {
+        for ((key, stat) in WIDGET_TAPS) {
+            val unguarded = delivered(widgetTap(key, stat), loaderWithoutStat)
+            assertThrows(key, RuntimeException::class.java) { unguarded.getSerializableExtra(key) }
+
+            val intent = delivered(widgetTap(key, stat), loaderWithoutStat)
+            WidgetUtils.dropUnreadableWidgetClicks(intent)
+
+            assertFalse(key, intent.hasExtra(Upstream240.KEY_WIDGET_CLICK))
+            assertFalse(key, intent.hasExtra(Upstream240.KEY_LIST_WIDGET_CLICK))
+            val noteKey = intent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                // API 33+ reads each Serializable lazily, so the rest of the widget's extras survive.
+                assertEquals(key, NOTE_KEY, noteKey)
+                assertTrue(key, intent.getBooleanExtra(NoteEditorFragment.ARG_IS_FROM_WIDGET, false))
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [23, 35])
+    @Suppress("DEPRECATION")
+    fun readableWidgetClickSurvivesTheGuard() {
+        for ((key, stat) in WIDGET_TAPS) {
+            val intent = delivered(widgetTap(key, stat), javaClass.classLoader)
+            WidgetUtils.dropUnreadableWidgetClicks(intent)
+
+            assertSame(key, AnalyticsTracker.Stat.valueOf(stat), intent.getSerializableExtra(key))
+            assertEquals(key, NOTE_KEY, intent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID))
+        }
+    }
+
+    @Test
     fun widgetExtraKeysAreUnchanged() {
         assertEquals(Upstream240.KEY_WIDGET_CLICK, WidgetUtils.KEY_WIDGET_CLICK)
         assertEquals(Upstream240.KEY_LIST_WIDGET_CLICK, WidgetUtils.KEY_LIST_WIDGET_CLICK)
@@ -103,6 +143,35 @@ class UpstreamWidgetUpgradeTest {
         assertTrue(hasAction(alias, "android.intent.action.MAIN"))
         assertTrue(hasCategory(alias, "android.intent.category.LAUNCHER"))
         assertTrue(hasCategory(components.getValue(PACKAGE + ".NotesActivity"), "android.intent.category.LAUNCHER"))
+    }
+
+    /** Upstream's widget PendingIntent for a tap, built with upstream's literal keys. */
+    private fun widgetTap(key: String, stat: String): Intent =
+        Intent().setClassName(PACKAGE, "$PACKAGE.NoteEditorActivity")
+            .putExtra("item_id", NOTE_KEY)
+            .putExtra("is_from_widget", true)
+            .putExtra(key, AnalyticsTracker.Stat.valueOf(stat))
+
+    /** The intent as the system hands it to the activity: parcelled, read with [loader]. */
+    private fun delivered(intent: Intent, loader: ClassLoader?): Intent {
+        val parcel = Parcel.obtain()
+        try {
+            intent.writeToParcel(parcel, 0)
+            parcel.setDataPosition(0)
+            return Intent.CREATOR.createFromParcel(parcel).apply { setExtrasClassLoader(loader) }
+        } finally {
+            parcel.recycle()
+        }
+    }
+
+    /** Stands in for a build that renamed or removed upstream's Stat enum. */
+    private val loaderWithoutStat = object : ClassLoader(UpstreamWidgetUpgradeTest::class.java.classLoader) {
+        override fun loadClass(name: String, resolve: Boolean): Class<*> {
+            if (name == Upstream240.STAT_CLASS_NAME) {
+                throw ClassNotFoundException(name)
+            }
+            return super.loadClass(name, resolve)
+        }
     }
 
     private fun readSerialized(bytes: ByteArray): Any {
@@ -148,6 +217,10 @@ class UpstreamWidgetUpgradeTest {
         const val NOTE_KEY = "f8a1c2d3e4b5"
         const val PACKAGE = "com.automattic.simplenote"
         const val SUSTAINER_ALIAS = "$PACKAGE.NotesActivitySustainerAlias"
+        val WIDGET_TAPS = listOf(
+            Upstream240.KEY_WIDGET_CLICK to "NOTE_WIDGET_NOTE_TAPPED",
+            Upstream240.KEY_LIST_WIDGET_CLICK to "NOTE_LIST_WIDGET_NOTE_TAPPED",
+        )
         val UPSTREAM_CONFIGURE_ACTIVITIES = listOf(
             "$PACKAGE.NoteWidgetDarkConfigureActivity",
             "$PACKAGE.NoteWidgetLightConfigureActivity",

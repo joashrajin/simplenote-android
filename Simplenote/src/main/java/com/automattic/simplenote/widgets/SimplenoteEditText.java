@@ -557,19 +557,11 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         boolean wasConverting = mIsConvertingChecklists;
         mIsConvertingChecklists = true;
         try {
-            ChecklistUtils.addChecklistSpansForRegexAndColor(
+            ChecklistUtils.addEditorChecklistSpans(
                 getContext(),
-                getText(),
-                ChecklistUtils.CHECKLIST_REGEX_LINES_CHECKED,
+                editable,
                 ThemeUtils.getColorResourceFromAttribute(getContext(), R.attr.colorAccent),
-                false
-            );
-            ChecklistUtils.addChecklistSpansForRegexAndColor(
-                getContext(),
-                getText(),
-                ChecklistUtils.CHECKLIST_REGEX_LINES_UNCHECKED,
-                ThemeUtils.getColorResourceFromAttribute(getContext(), R.attr.colorOnSurfaceVariant),
-                false
+                ThemeUtils.getColorResourceFromAttribute(getContext(), R.attr.colorOnSurfaceVariant)
             );
         } catch (Exception e) {
             if (!mHasReportedChecklistException) {

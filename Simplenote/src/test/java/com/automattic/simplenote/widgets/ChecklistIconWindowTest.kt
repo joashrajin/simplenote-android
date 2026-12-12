@@ -38,7 +38,7 @@ class ChecklistIconWindowTest {
         val editable = checklists(false, true, false)
         val limit = startsOf(editable, CheckableSpan::class.java)[1]
 
-        assertTrue(window.apply(editable, limit) { icon(it) })
+        assertEquals(2, window.apply(editable, limit) { icon(it) })
 
         assertEquals(listOf(startsOf(editable, CheckableSpan::class.java)[0], limit), iconStarts(editable))
     }
@@ -91,14 +91,14 @@ class ChecklistIconWindowTest {
     }
 
     @Test
-    fun applyReturnsFalseWhenNothingChanges() {
+    fun applyReturnsZeroWhenNothingChanges() {
         val editable = checklists(false, true)
         window.apply(editable, editable.length) { icon(it) }
         requestedStates.clear()
 
-        assertFalse(window.apply(editable, editable.length) { icon(it) })
+        assertEquals(0, window.apply(editable, editable.length) { icon(it) })
         assertTrue(requestedStates.isEmpty())
-        assertFalse(window.apply(SpannableStringBuilder(), 0) { icon(it) })
+        assertEquals(0, window.apply(SpannableStringBuilder(), 0) { icon(it) })
     }
 
     @Test

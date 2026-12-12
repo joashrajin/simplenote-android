@@ -52,6 +52,8 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             Pattern.compile("(?s)(.)*(\\[)" + INTERNOTE_LINK_PATTERN_EDIT)
         private const val CHECKBOX_LENGTH = 2 // one ClickableSpan character + one space character
         private const val MAX_SAFE_LINE_WINDOW = 2048
+        private const val CHECKLIST_ICON_HOLD_MILLIS = 1000L
+        private const val CHECKLIST_ICON_BULK_CHANGE = 64
 
         /**
          * After an insertion, SpannableStringBuilder does not sort its spans again until a span is added or removed.
@@ -84,6 +86,18 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     private var mChecklistIconWindowUpdate: Runnable? = null
     private val mChecklistScrollListener =
         ViewTreeObserver.OnScrollChangedListener { scheduleChecklistIconWindowUpdate() }
+    private val mChecklistViewportListener =
+        View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (bottom - top != oldBottom - oldTop || right - left != oldRight - oldLeft) {
+                scheduleChecklistIconWindowUpdate()
+            }
+        }
+    private var mChecklistViewport: View? = null
+    private var mChecklistIconPinnedLimit = -1
+    private val mReleaseChecklistIconHold = Runnable {
+        mChecklistIconPinnedLimit = -1
+        scheduleChecklistIconWindowUpdate()
+    }
 
     override fun enoughToFilter(): Boolean {
         val text: Editable? = text
@@ -229,7 +243,13 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
     override fun onTextChanged(text: CharSequence?, start: Int, lengthBefore: Int, lengthAfter: Int) {
         super.onTextChanged(text, start, lengthBefore, lengthAfter)
+        mChecklistIconPinnedLimit = -1
         mChecklistAccessibilityHelper?.invalidateRoot()
+    }
+
+    override fun setTextSize(unit: Int, size: Float) {
+        super.setTextSize(unit, size)
+        scheduleChecklistIconWindowUpdate()
     }
 
     override fun onAttachedToWindow() {
@@ -237,31 +257,40 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         val observer = viewTreeObserver
         mChecklistViewTreeObserver = observer
         observer.addOnScrollChangedListener(mChecklistScrollListener)
+        // A taller viewport exposes checklists without any scroll event: rotation, the keyboard going away.
+        mChecklistViewport = findChecklistScrollView()
+        mChecklistViewport?.addOnLayoutChangeListener(mChecklistViewportListener)
         scheduleChecklistIconWindowUpdate()
     }
 
     override fun onDetachedFromWindow() {
         cancelChecklistIconWindowUpdate()
+        mChecklistIconWindowHandler.removeCallbacks(mReleaseChecklistIconHold)
         val observer = mChecklistViewTreeObserver
         if (observer != null) {
             observer.removeOnScrollChangedListener(mChecklistScrollListener)
             mChecklistViewTreeObserver = null
         }
+        mChecklistViewport?.removeOnLayoutChangeListener(mChecklistViewportListener)
+        mChecklistViewport = null
         super.onDetachedFromWindow()
     }
 
     // Updates the ImageSpan drawable to the new checked state
     open fun toggleCheckbox(checkableSpan: CheckableSpan?) {
-        isCursorVisible = false
-        HapticFeedbackUtils.performClockTick(this)
-
         val editable = text
 
         val checkboxStart = editable.getSpanStart(checkableSpan)
         val checkboxEnd = editable.getSpanEnd(checkableSpan)
-        if (mChecklistAccessibilityHelper != null && checkboxStart >= 0) {
-            mChecklistAccessibilityHelper!!.invalidateVirtualView(checkboxStart)
+        if (checkboxStart < 0) {
+            // The checklist was removed while the tap was being handled, so there is no state left to report.
+            return
         }
+
+        isCursorVisible = false
+        HapticFeedbackUtils.performClockTick(this)
+
+        mChecklistAccessibilityHelper?.invalidateVirtualView(checkboxStart)
 
         val selectionStart = selectionStart
         val selectionEnd = selectionEnd
@@ -292,6 +321,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             }
 
             mOnCheckboxToggledListener?.onCheckboxToggled()
+            scheduleChecklistIconWindowUpdate()
         }
     }
 
@@ -581,20 +611,90 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         if (editable == null || editable.length == 0) {
             return
         }
-        val iconWindow = mChecklistIconWindow ?: ChecklistIconWindow(context).also { mChecklistIconWindow = it }
+        val iconWindow = ensureChecklistIconWindow()
 
         // Without a scrolling ancestor there is no viewport to window against, so every checklist keeps its icon.
         val scrollView = findChecklistScrollView()
         var limit = editable.length
         if (scrollView != null) {
-            val viewportHeight = scrollView.height
-            val visibleBottom = scrollView.scrollY - topWithin(scrollView) + viewportHeight
-            limit = iconWindow.limitOffset(layout, visibleBottom, viewportHeight, editable.length)
+            limit = checklistIconLimitAt(scrollView, scrollView.scrollY, editable.length)
         }
 
-        if (iconWindow.apply(editable, limit, ::checkboxIconDrawable)) {
+        if (mChecklistIconPinnedLimit >= 0) {
+            if (limit >= mChecklistIconPinnedLimit) {
+                mChecklistIconPinnedLimit = -1
+            } else {
+                limit = mChecklistIconPinnedLimit
+            }
+        }
+
+        val changes = iconWindow.apply(editable, limit, ::checkboxIconDrawable)
+        // Up to Android 8.1 a reflow of part of the layout drops the line spacing of its last line. Later versions only
+        // gain from a fresh layout after a bulk change, such as the note opening: each reflow splits the layout into
+        // more blocks, which makes drawing the note while typing slower.
+        if (changes > 0 && (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || changes >= CHECKLIST_ICON_BULK_CHANGE)) {
             fixLineSpacing()
         }
+    }
+
+    private fun ensureChecklistIconWindow(): ChecklistIconWindow =
+        mChecklistIconWindow ?: ChecklistIconWindow(context).also { mChecklistIconWindow = it }
+
+    private fun checklistIconLimitAt(scrollView: NestedScrollView, scrollY: Int, textLength: Int): Int {
+        val iconWindow = ensureChecklistIconWindow()
+        val viewportHeight = scrollView.height
+        val visibleBottom = scrollY - topWithin(scrollView) + viewportHeight
+        return iconWindow.limitOffset(layout, visibleBottom, viewportHeight, textLength)
+    }
+
+    /**
+     * Scrolls [viewport] so that the line of [offset] is at its top. A checkbox icon is taller than the
+     * text line it replaces and the window gives the icons of the checklists above the viewport back only after a
+     * scroll, so a position computed first, such as a search match, would land on other content once they arrive.
+     * The checklists up to the target get their icons right away instead, and the scroll waits for the layout pass
+     * that makes room for them: the scroll view clamps a scroll to the height it has laid out.
+     */
+    fun scrollViewportToOffset(viewport: NestedScrollView, offset: Int, animate: Boolean) {
+        val editable: Editable? = text
+        val textLayout = layout
+        if (editable == null || textLayout == null || editable.length == 0) {
+            return
+        }
+
+        val line = textLayout.getLineForOffset(Math.max(0, Math.min(offset, editable.length)))
+        holdChecklistIcons(textLayout.getLineEnd(line))
+        scrollAfterLayout(viewport, textLayout.getLineTop(line), animate)
+    }
+
+    /** Scrolls [viewport] to the saved position [scrollY], with the icons above it in place first. */
+    fun scrollViewportTo(viewport: NestedScrollView, scrollY: Int) {
+        val editable: Editable? = text
+        val scrollView = findChecklistScrollView()
+        if (editable != null && editable.length > 0 && layout != null && scrollView != null) {
+            holdChecklistIcons(checklistIconLimitAt(scrollView, scrollY, editable.length))
+        }
+        scrollAfterLayout(viewport, scrollY, false)
+    }
+
+    private fun scrollAfterLayout(viewport: NestedScrollView, y: Int, animate: Boolean) {
+        viewport.post {
+            if (animate) {
+                viewport.smoothScrollTo(0, y)
+            } else {
+                viewport.scrollTo(0, y)
+            }
+        }
+    }
+
+    /**
+     * Keeps the icons of the checklists up to [limit] until the window gets there, the text changes, or a second
+     * has passed: the scroll the hold is for can be interrupted or clamped and never get there.
+     */
+    private fun holdChecklistIcons(limit: Int) {
+        mChecklistIconPinnedLimit = limit
+        mChecklistIconWindowHandler.removeCallbacks(mReleaseChecklistIconHold)
+        mChecklistIconWindowHandler.postDelayed(mReleaseChecklistIconHold, CHECKLIST_ICON_HOLD_MILLIS)
+        updateChecklistIconWindow()
     }
 
     /**

@@ -4396,6 +4396,7 @@ HSPLcom/automattic/simplenote/Simplenote;->analyticsIsEnabled()Z
 HSPLcom/automattic/simplenote/Simplenote;->accountInfo()Ljava/lang/String;
 HSPLcom/automattic/simplenote/Simplenote;->deviceInfo()Ljava/lang/String;
 HSPLcom/automattic/simplenote/Simplenote;->onCreate()V
+HSPLcom/automattic/simplenote/Simplenote;->initializeAfterInjection()V
 Lcom/automattic/simplenote/Simplenote$Companion;
 HSPLcom/automattic/simplenote/Simplenote$Companion;->analyticsIsEnabled()Z
 Lcom/automattic/simplenote/Simplenote$heartbeatRunnable$1;

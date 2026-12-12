@@ -8,6 +8,7 @@ import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.Layout;
@@ -19,6 +20,8 @@ import android.util.AttributeSet;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.AdapterView;
@@ -26,6 +29,7 @@ import android.widget.AdapterView;
 import androidx.annotation.DrawableRes;
 import androidx.appcompat.widget.AppCompatMultiAutoCompleteTextView;
 import androidx.core.view.ViewCompat;
+import androidx.core.widget.NestedScrollView;
 
 import com.automattic.simplenote.R;
 import com.automattic.simplenote.analytics.AnalyticsTracker;
@@ -51,6 +55,8 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     private static final Pattern INTERNOTE_LINK_PATTERN_FULL = Pattern.compile("(?s)(.)*(\\[)" + INTERNOTE_LINK_PATTERN_EDIT);
     private static final int CHECKBOX_LENGTH = 2; // one ClickableSpan character + one space character
     private static final int MAX_SAFE_LINE_WINDOW = 2048;
+    private static final long CHECKLIST_ICON_HOLD_MILLIS = 1000;
+    private static final int CHECKLIST_ICON_BULK_CHANGE = 64;
 
     private LinkTokenizer mTokenizer;
     private ChecklistAccessibilityHelper mChecklistAccessibilityHelper;
@@ -59,6 +65,25 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     private OnChecklistErrorListener mOnChecklistErrorListener;
     private boolean mHasReportedChecklistException;
     private boolean mHasReportedLayoutOutOfSync;
+    private ChecklistIconWindow mChecklistIconWindow;
+    private ViewTreeObserver mChecklistViewTreeObserver;
+    private boolean mChecklistIconWindowUpdateQueued;
+    private final Handler mChecklistIconWindowHandler = new Handler(Looper.getMainLooper());
+    private Runnable mChecklistIconWindowUpdate;
+    private final ViewTreeObserver.OnScrollChangedListener mChecklistScrollListener =
+            this::scheduleChecklistIconWindowUpdate;
+    private final View.OnLayoutChangeListener mChecklistViewportListener = (view, left, top, right, bottom,
+            oldLeft, oldTop, oldRight, oldBottom) -> {
+        if (bottom - top != oldBottom - oldTop || right - left != oldRight - oldLeft) {
+            scheduleChecklistIconWindowUpdate();
+        }
+    };
+    private View mChecklistViewport;
+    private int mChecklistIconPinnedLimit = -1;
+    private final Runnable mReleaseChecklistIconHold = () -> {
+        mChecklistIconPinnedLimit = -1;
+        scheduleChecklistIconWindowUpdate();
+    };
 
     @Override
     public boolean enoughToFilter() {
@@ -215,21 +240,61 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     @Override
     protected void onTextChanged(CharSequence text, int start, int lengthBefore, int lengthAfter) {
         super.onTextChanged(text, start, lengthBefore, lengthAfter);
+        mChecklistIconPinnedLimit = -1;
         if (mChecklistAccessibilityHelper != null) {
             mChecklistAccessibilityHelper.invalidateRoot();
         }
     }
 
+    @Override
+    public void setTextSize(int unit, float size) {
+        super.setTextSize(unit, size);
+        scheduleChecklistIconWindowUpdate();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        mChecklistViewTreeObserver = getViewTreeObserver();
+        mChecklistViewTreeObserver.addOnScrollChangedListener(mChecklistScrollListener);
+        // A taller viewport exposes checklists without any scroll event: rotation, the keyboard going away.
+        mChecklistViewport = findChecklistScrollView();
+        if (mChecklistViewport != null) {
+            mChecklistViewport.addOnLayoutChangeListener(mChecklistViewportListener);
+        }
+        scheduleChecklistIconWindowUpdate();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        cancelChecklistIconWindowUpdate();
+        mChecklistIconWindowHandler.removeCallbacks(mReleaseChecklistIconHold);
+        if (mChecklistViewTreeObserver != null) {
+            mChecklistViewTreeObserver.removeOnScrollChangedListener(mChecklistScrollListener);
+            mChecklistViewTreeObserver = null;
+        }
+        if (mChecklistViewport != null) {
+            mChecklistViewport.removeOnLayoutChangeListener(mChecklistViewportListener);
+            mChecklistViewport = null;
+        }
+        super.onDetachedFromWindow();
+    }
+
     // Updates the ImageSpan drawable to the new checked state
     public void toggleCheckbox(final CheckableSpan checkableSpan) {
-        setCursorVisible(false);
-        HapticFeedbackUtils.performClockTick(this);
-
         final Editable editable = getText();
 
         final int checkboxStart = editable.getSpanStart(checkableSpan);
         final int checkboxEnd = editable.getSpanEnd(checkableSpan);
-        if (mChecklistAccessibilityHelper != null && checkboxStart >= 0) {
+        if (checkboxStart < 0) {
+            // The checklist was removed while the tap was being handled, so there is no state left to report.
+            return;
+        }
+
+        setCursorVisible(false);
+        HapticFeedbackUtils.performClockTick(this);
+
+        if (mChecklistAccessibilityHelper != null) {
             mChecklistAccessibilityHelper.invalidateVirtualView(checkboxStart);
         }
 
@@ -237,32 +302,46 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         final int selectionEnd = getSelectionEnd();
 
         final ImageSpan[] imageSpans = editable.getSpans(checkboxStart, checkboxEnd, ImageSpan.class);
-        if (imageSpans.length > 0) {
-            Context context = getContext();
-            // ImageSpans are static, so we need to remove the old one and replace :|
-            @DrawableRes int resDrawable = checkableSpan.isChecked() ? R.drawable.ic_checkbox_editor_checked_24dp : R.drawable.ic_checkbox_editor_unchecked_24dp;
-            Drawable iconDrawable = DrawableUtils.tintDrawableWithAttribute(context, resDrawable, checkableSpan.isChecked() ? R.attr.colorAccent : R.attr.colorOnSurfaceVariant);
-            int iconSize = DisplayUtils.getChecklistIconSize(context, false);
-            iconDrawable.setBounds(0, 0, iconSize, iconSize);
-            final CenteredImageSpan newImageSpan = new CenteredImageSpan(context, iconDrawable);
-            new Handler().post(() -> {
+        // A checklist outside the icon window has no ImageSpan yet, but its state still changed.
+        final CenteredImageSpan newImageSpan = imageSpans.length > 0
+                ? new CenteredImageSpan(getContext(), checkboxIconDrawable(checkableSpan.isChecked()))
+                : null;
+        new Handler().post(() -> {
+            if (newImageSpan != null) {
+                // ImageSpans are static, so we need to remove the old one and replace :|
                 editable.setSpan(newImageSpan, checkboxStart, checkboxEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 editable.removeSpan(imageSpans[0]);
                 fixLineSpacing();
+            }
 
-                // Restore the selection
-                if (selectionStart >= 0
-                        && selectionStart <= editable.length()
-                        && selectionEnd <= editable.length() && hasFocus()) {
-                    setSelection(selectionStart, selectionEnd);
-                    setCursorVisible(true);
-                }
+            // Restore the selection
+            if (selectionStart >= 0
+                    && selectionStart <= editable.length()
+                    && selectionEnd <= editable.length() && hasFocus()) {
+                setSelection(selectionStart, selectionEnd);
+                setCursorVisible(true);
+            }
 
-                if (mOnCheckboxToggledListener != null) {
-                    mOnCheckboxToggledListener.onCheckboxToggled();
-                }
-            });
-        }
+            if (mOnCheckboxToggledListener != null) {
+                mOnCheckboxToggledListener.onCheckboxToggled();
+            }
+            scheduleChecklistIconWindowUpdate();
+        });
+    }
+
+    private Drawable checkboxIconDrawable(boolean checked) {
+        Context context = getContext();
+        @DrawableRes int resDrawable = checked
+                ? R.drawable.ic_checkbox_editor_checked_24dp
+                : R.drawable.ic_checkbox_editor_unchecked_24dp;
+        Drawable iconDrawable = DrawableUtils.tintDrawableWithAttribute(
+                context,
+                resDrawable,
+                checked ? R.attr.colorAccent : R.attr.colorOnSurfaceVariant
+        );
+        int iconSize = DisplayUtils.getChecklistIconSize(context, false);
+        iconDrawable.setBounds(0, 0, iconSize, iconSize);
+        return iconDrawable;
     }
 
     private int findStartOfLineOfSelection() {
@@ -456,6 +535,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         int paraEnd = (nextNewline == -1) ? editable.length() : nextNewline;
 
         if (TextUtils.indexOf(editable, '[', paraStart, paraEnd) == -1) {
+            scheduleChecklistIconWindowUpdate();
             return;
         }
 
@@ -484,9 +564,192 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         }
 
         discardLayoutIfOutOfSync();
+        scheduleChecklistIconWindowUpdate();
         if (mChecklistAccessibilityHelper != null) {
             mChecklistAccessibilityHelper.invalidateRoot();
         }
+    }
+
+    /**
+     * Keeps a [CenteredImageSpan] checkbox only for the checklists around the visible area. Every other
+     * [CenteredImageSpan] is an UpdateLayout span, so DynamicLayout reflows its paragraph twice per keystroke.
+     *
+     * <p>The update is posted rather than run inline because [processChecklists] is called from inside a text change,
+     * where adding or removing a span re-enters DynamicLayout's span watchers. Posting also coalesces the several
+     * updates a single keystroke can request into one.
+     */
+    private void scheduleChecklistIconWindowUpdate() {
+        if (mChecklistIconWindowUpdateQueued) {
+            return;
+        }
+        mChecklistIconWindowUpdateQueued = true;
+        mChecklistIconWindowUpdate = () -> {
+            mChecklistIconWindowUpdateQueued = false;
+            mChecklistIconWindowUpdate = null;
+            updateChecklistIconWindow();
+        };
+        mChecklistIconWindowHandler.post(mChecklistIconWindowUpdate);
+    }
+
+    private void cancelChecklistIconWindowUpdate() {
+        if (mChecklistIconWindowUpdate == null) {
+            return;
+        }
+        mChecklistIconWindowHandler.removeCallbacks(mChecklistIconWindowUpdate);
+        mChecklistIconWindowUpdate = null;
+        mChecklistIconWindowUpdateQueued = false;
+    }
+
+    void updateChecklistIconWindow() {
+        Editable editable = getText();
+        if (editable == null || editable.length() == 0) {
+            return;
+        }
+        ensureChecklistIconWindow();
+
+        // Without a scrolling ancestor there is no viewport to window against, so every checklist keeps its icon.
+        NestedScrollView scrollView = findChecklistScrollView();
+        int limit = editable.length();
+        if (scrollView != null) {
+            limit = checklistIconLimitAt(scrollView, scrollView.getScrollY(), editable.length());
+        }
+
+        if (mChecklistIconPinnedLimit >= 0) {
+            if (getLayout() == null) {
+                // There is no window to compute, so icons are only added, up to the hold, until the layout is back.
+                // Adding all of them would have the scroll that follows take them away again.
+                limit = Math.max(mChecklistIconPinnedLimit, mChecklistIconWindow.lastIconStart(editable));
+            } else if (limit >= mChecklistIconPinnedLimit) {
+                mChecklistIconPinnedLimit = -1;
+            } else {
+                limit = mChecklistIconPinnedLimit;
+            }
+        }
+
+        int changes = mChecklistIconWindow.apply(editable, limit, this::checkboxIconDrawable);
+        // Up to Android 8.1 a reflow of part of the layout drops the line spacing of its last line. Later versions only
+        // gain from a fresh layout after a bulk change, such as the note opening: each reflow splits the layout into
+        // more blocks, which makes drawing the note while typing slower.
+        if (changes > 0 && (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || changes >= CHECKLIST_ICON_BULK_CHANGE)) {
+            fixLineSpacing();
+        }
+    }
+
+    private void ensureChecklistIconWindow() {
+        if (mChecklistIconWindow == null) {
+            mChecklistIconWindow = new ChecklistIconWindow(getContext());
+        }
+    }
+
+    private int checklistIconLimitAt(NestedScrollView scrollView, int scrollY, int textLength) {
+        ensureChecklistIconWindow();
+        int viewportHeight = scrollView.getHeight();
+        int visibleBottom = scrollY - topWithin(scrollView) + viewportHeight;
+        return mChecklistIconWindow.limitOffset(getLayout(), visibleBottom, viewportHeight, textLength);
+    }
+
+    /**
+     * Scrolls {@code viewport} so that the line of {@code offset} is at its top. A checkbox icon is taller than the
+     * text line it replaces and the window gives the icons of the checklists above the viewport back only after a
+     * scroll, so a position computed first, such as a search match, would land on other content once they arrive.
+     * The checklists up to the target get their icons right away instead, and the scroll waits for the layout pass
+     * that makes room for them: the scroll view clamps a scroll to the height it has laid out.
+     *
+     * <p>The line is read after that pass too: an icon can wrap a line above the target differently, and a note that
+     * has only just loaded can be between layouts, where there is no line to read yet.
+     */
+    public void scrollViewportToOffset(NestedScrollView viewport, int offset, boolean animate) {
+        Editable editable = getText();
+        if (editable == null || editable.length() == 0) {
+            return;
+        }
+
+        int target = Math.max(0, Math.min(offset, editable.length()));
+        // Up to the next paragraph's icon. A target in the last lines of a note can still stop short of the top,
+        // because what follows it gets no icons until the scroll has arrived.
+        int nextNewline = TextUtils.indexOf(editable, '\n', target);
+        holdChecklistIcons(nextNewline < 0 ? editable.length() : nextNewline + 1);
+        viewport.post(() -> {
+            restartChecklistIconHold();
+            Layout layout = getLayout();
+            if (layout != null) {
+                int line = layout.getLineForOffset(Math.min(target, layout.getText().length()));
+                scrollViewport(viewport, layout.getLineTop(line), animate);
+            }
+        });
+    }
+
+    /** Scrolls {@code viewport} to the saved position {@code scrollY}, with the icons above it in place first. */
+    public void scrollViewportTo(NestedScrollView viewport, int scrollY) {
+        Editable editable = getText();
+        if (editable != null && editable.length() > 0 && getLayout() != null && findChecklistScrollView() != null) {
+            holdChecklistIcons(checklistIconLimitAt(findChecklistScrollView(), scrollY, editable.length()));
+        }
+        viewport.post(() -> scrollViewport(viewport, scrollY, false));
+    }
+
+    private static void scrollViewport(NestedScrollView viewport, int y, boolean animate) {
+        if (animate) {
+            viewport.smoothScrollTo(0, y);
+        } else {
+            viewport.scrollTo(0, y);
+        }
+    }
+
+    /**
+     * Keeps the icons of the checklists up to {@code limit} until the window gets there, the text changes, or a second
+     * has passed: the scroll the hold is for can be interrupted or clamped and never get there.
+     */
+    private void holdChecklistIcons(int limit) {
+        mChecklistIconPinnedLimit = limit;
+        // A queued update would run before the layout pass, find no layout and give every checklist its icon back.
+        cancelChecklistIconWindowUpdate();
+        updateChecklistIconWindow();
+        // Armed after the icons are added: that can take longer than the hold on a long note.
+        restartChecklistIconHold();
+    }
+
+    /**
+     * Gives the hold its full time from now. The layout passes before the scroll can take longer than the hold lasts,
+     * so it starts again with the scroll: ending while the scroll is on its way would leave it short of its target.
+     */
+    private void restartChecklistIconHold() {
+        if (mChecklistIconPinnedLimit >= 0) {
+            mChecklistIconWindowHandler.removeCallbacks(mReleaseChecklistIconHold);
+            mChecklistIconWindowHandler.postDelayed(mReleaseChecklistIconHold, CHECKLIST_ICON_HOLD_MILLIS);
+        }
+    }
+
+    /**
+     * The editor is wrapped in a NestedScrollView that is measured to its content and never scrolls, so the viewport
+     * is the outermost scrolling ancestor instead.
+     */
+    private NestedScrollView findChecklistScrollView() {
+        NestedScrollView scrollView = null;
+        ViewParent parent = getParent();
+        while (parent instanceof View) {
+            View view = (View) parent;
+            if (view instanceof NestedScrollView) {
+                scrollView = (NestedScrollView) view;
+            }
+            parent = view.getParent();
+        }
+        return scrollView;
+    }
+
+    private int topWithin(View ancestor) {
+        int top = 0;
+        View view = this;
+        ViewParent parent = getParent();
+        while (parent != null && parent != ancestor) {
+            top += view.getTop();
+            if (!(parent instanceof View)) {
+                break;
+            }
+            view = (View) parent;
+            parent = view.getParent();
+        }
+        return top;
     }
 
     /**

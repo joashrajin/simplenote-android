@@ -24,7 +24,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
-import android.text.Layout;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -676,14 +675,10 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
                 return;
             }
 
-            // Calculate how far to scroll to bring the match into view
-            Layout layout = mContentEditText.getLayout();
-            if (layout != null) {
-                int lineTop = layout.getLineTop(layout.getLineForOffset(matchLocation));
-                ((NestedScrollView) mRootView).smoothScrollTo(0, lineTop);
-            }
+            mContentEditText.scrollViewportToOffset((NestedScrollView) mRootView, matchLocation, true);
         } else if (mNote != null && mNote.getSimperiumKey() != null) {
-            ((NestedScrollView) mRootView).scrollTo(0, mPreferences.getInt(mNote.getSimperiumKey(), 0));
+            int savedScroll = mPreferences.getInt(mNote.getSimperiumKey(), 0);
+            mContentEditText.scrollViewportTo((NestedScrollView) mRootView, savedScroll);
             mRootView.setOnScrollChangeListener(
                     (v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
                         if (mNote == null) {
@@ -701,14 +696,8 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
 
     public void scrollToMatch(int location) {
         if (isAdded() && getView() != null && mMatchOffsets != null) {
-            // Calculate how far to scroll to bring the match into view
-            Layout layout = mContentEditText.getLayout();
-            if (layout == null) {
-                return;
-            }
             int characterLocation = getSearchMatchCharacterLocation(location);
-            int lineTop = layout.getLineTop(layout.getLineForOffset(characterLocation));
-            ((NestedScrollView) mRootView).smoothScrollTo(0, lineTop);
+            mContentEditText.scrollViewportToOffset((NestedScrollView) mRootView, characterLocation, true);
         }
     }
 

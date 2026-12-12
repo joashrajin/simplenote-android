@@ -2,6 +2,7 @@ package com.automattic.simplenote.widgets
 
 import android.app.Application
 import android.content.Context
+import android.os.Looper
 import android.view.ContextThemeWrapper
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.utils.ThemeUtils
@@ -10,12 +11,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
  * Pins the range gate of processChecklists(start, count): it only bails out when the paragraphs touched by the edit
  * contain no '['; otherwise ChecklistUtils converts every checklist in the note. Each note here has at most one
  * checked and one unchecked marker so that each regex pass has a single match (see ChecklistUtilsTest).
+ *
+ * processChecklists posts its icon window update instead of running it inline, so every call is followed by an idle
+ * of the main looper before the CenteredImageSpans it manages are read.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
@@ -34,6 +39,7 @@ class SimplenoteEditTextProcessChecklistsTest {
         val editText = editText("Title\n- [ ] Task\nBody")
 
         editText.processChecklists(17, 4)
+        idleIconWindow()
 
         assertEquals("Title\n- [ ] Task\nBody", editText.text.toString())
         assertEquals(emptyList<Pair<Int, Boolean>>(), checkboxes(editText))
@@ -44,6 +50,7 @@ class SimplenoteEditTextProcessChecklistsTest {
         val editText = editText("Title\n- [ ] Task\nBody")
 
         editText.processChecklists(8, 0)
+        idleIconWindow()
 
         assertEquals("Title\n\u00a0 Task\nBody", editText.text.toString())
         assertEquals(listOf(6 to false), checkboxes(editText))
@@ -54,6 +61,7 @@ class SimplenoteEditTextProcessChecklistsTest {
         val editText = editText("- [x] Done\nSee [link]")
 
         editText.processChecklists(15, 1)
+        idleIconWindow()
 
         assertEquals("\u00a0 Done\nSee [link]", editText.text.toString())
         assertEquals(listOf(0 to true), checkboxes(editText))
@@ -64,6 +72,7 @@ class SimplenoteEditTextProcessChecklistsTest {
         val editText = editText("Intro\nMore\n- [ ] Task")
 
         editText.processChecklists(2, 10)
+        idleIconWindow()
 
         assertEquals("Intro\nMore\n\u00a0 Task", editText.text.toString())
         assertEquals(listOf(11 to false), checkboxes(editText))
@@ -76,6 +85,7 @@ class SimplenoteEditTextProcessChecklistsTest {
 
         val before = editText("- [x] Task")
         before.processChecklists(-3, 2)
+        idleIconWindow()
 
         assertEquals("\u00a0 Task", beyond.text.toString())
         assertEquals("\u00a0 Task", before.text.toString())
@@ -89,6 +99,7 @@ class SimplenoteEditTextProcessChecklistsTest {
 
         editText.processChecklists(0, 0)
         editText.processChecklists()
+        idleIconWindow()
 
         assertEquals("", editText.text.toString())
     }
@@ -98,6 +109,7 @@ class SimplenoteEditTextProcessChecklistsTest {
         val editText = editText("- [ ] Todo\n- [x] Done")
 
         editText.processChecklists()
+        idleIconWindow()
 
         assertEquals("\u00a0 Todo\n\u00a0 Done", editText.text.toString())
         assertEquals(listOf(0 to false, 7 to true), checkboxes(editText))
@@ -108,9 +120,14 @@ class SimplenoteEditTextProcessChecklistsTest {
         val editText = editText("- [] Empty")
 
         editText.processChecklists()
+        idleIconWindow()
 
         assertEquals("\u00a0 Empty", editText.text.toString())
         assertEquals(listOf(0 to false), checkboxes(editText))
+    }
+
+    private fun idleIconWindow() {
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     private fun editText(content: String) = SimplenoteEditText(context).also {

@@ -31,8 +31,8 @@ class ChecklistIconWindow(private val context: Context) {
 
     /**
      * Gives every [CheckableSpan] that starts at or before [limit] and has no icon yet one built by [iconFor], takes
-     * the icons of the checklists past [limit] away, and returns how many icons it added or took away. Image spans that do not
-     * belong to a checklist are left alone.
+     * the icons of the checklists past [limit] away, and returns how many icons it added or took away. Image spans that
+     * do not belong to a checklist are left alone.
      */
     fun apply(editable: Editable, limit: Int, iconFor: (checked: Boolean) -> Drawable): Int {
         val checkables = editable.getSpans(0, editable.length, CheckableSpan::class.java)

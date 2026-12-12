@@ -1,0 +1,210 @@
+package com.automattic.simplenote.widgets
+
+import android.app.Activity
+import android.app.Application
+import android.content.Context
+import android.os.Looper
+import android.text.Editable
+import android.view.ContextThemeWrapper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.core.widget.NestedScrollView
+import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.utils.ThemeUtils
+import java.time.Duration
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * A checkbox icon is taller than the text line it replaces. The icon window takes the icons of the checklists below the
+ * visible area away, so the layout of a note is the one a scroll position was measured in only while the checklists
+ * above that position have their icons. Scrolling to a position computed before the window caught up lands on other
+ * content, which is why the editor scrolls itself: it gives the checklists above the target their icons first.
+ *
+ * The editor sits in a window here, so the layout passes run when the main looper does, the way they do in the app.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = Application::class, sdk = [35])
+class SimplenoteEditTextChecklistIconWindowGeometryTest {
+    private val app: Context = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun withoutTheIconsAScrollTargetMeasuredAtTheTopMovesWhenTheyArrive() {
+        val (scroll, editor) = attachedEditor()
+        val target = checklist(editor, TARGET)
+
+        val before = lineTop(editor, target)
+        scroll.scrollTo(0, before)
+        editor.updateChecklistIconWindow()
+        relayoutAndIdle()
+
+        assertNotEquals("Expected the icons arriving above the target to move it", before, lineTop(editor, target))
+    }
+
+    @Test
+    fun scrollingToAnOffsetLandsOnTheLineItHasWithEveryIconEvenBeforeALayoutPass() {
+        val (scroll, editor) = attachedEditor()
+        val target = checklist(editor, TARGET)
+        val withEveryIcon = withEveryIcon()
+
+        editor.scrollViewportToOffset(scroll, target, false)
+        scroll.scrollTo(0, withEveryIcon)
+        assertTrue("Expected the scroll view to clamp what it has not laid out", scroll.scrollY < withEveryIcon)
+        relayoutAndIdle()
+
+        assertEquals(withEveryIcon, scroll.scrollY)
+        assertEquals(withEveryIcon, lineTop(editor, target))
+    }
+
+    @Test
+    fun scrollingToASavedPositionLandsOnItEvenBeforeALayoutPass() {
+        val (scroll, editor) = attachedEditor()
+        val withEveryIcon = withEveryIcon()
+
+        editor.scrollViewportTo(scroll, withEveryIcon)
+        relayoutAndIdle()
+
+        assertEquals(withEveryIcon, scroll.scrollY)
+        assertEquals(withEveryIcon, lineTop(editor, checklist(editor, TARGET)))
+    }
+
+    @Test
+    fun theHoldEndsWhenTheWindowGetsToTheTarget() {
+        val (scroll, editor) = attachedEditor()
+        val text = requireNotNull(editor.text)
+        val target = checklist(editor, TARGET)
+
+        editor.scrollViewportToOffset(scroll, target, false)
+        relayoutAndIdle(Duration.ofMillis(200))
+        assertEquals(lineTop(editor, target), scroll.scrollY)
+        editor.updateChecklistIconWindow() // the scroll listener, which a unit test window never reports
+        assertTrue(iconStarts(text).contains(target))
+        scroll.scrollTo(0, 0)
+        editor.updateChecklistIconWindow()
+
+        assertFalse("Expected the hold to end with the scroll", iconStarts(text).contains(target))
+    }
+
+    @Test
+    fun theHoldEndsAfterASecondWhenTheScrollIsInterrupted() {
+        val (scroll, editor) = attachedEditor()
+        val text = requireNotNull(editor.text)
+        val target = checklist(editor, TARGET)
+
+        editor.scrollViewportToOffset(scroll, target, false)
+        scrollBackToTheTopRightAfterTheScroll(scroll)
+        relayoutAndIdle(Duration.ofMillis(300))
+        assertEquals(0, scroll.scrollY)
+        assertTrue("Expected the hold to keep the icons", iconStarts(text).contains(target))
+        relayoutAndIdle(Duration.ofMillis(1_000))
+
+        assertFalse(iconStarts(text).contains(target))
+    }
+
+    @Test
+    fun aSavedPositionHoldEndsAfterASecondWhenTheWindowNeverReachesIt() {
+        val (scroll, editor) = attachedEditor()
+        val text = requireNotNull(editor.text)
+        val target = checklist(editor, TARGET)
+
+        editor.scrollViewportTo(scroll, withEveryIcon())
+        relayoutAndIdle(Duration.ofMillis(60))
+        scroll.scrollTo(0, 0)
+        relayoutAndIdle(Duration.ofMillis(300))
+        assertTrue("Expected the hold to keep the icons", iconStarts(text).contains(target))
+        relayoutAndIdle(Duration.ofMillis(1_000))
+
+        assertFalse(iconStarts(text).contains(target))
+    }
+
+    @Test
+    fun typingEndsTheHold() {
+        val (scroll, editor) = attachedEditor()
+        val text = requireNotNull(editor.text)
+        val target = checklist(editor, TARGET)
+        editor.scrollViewportToOffset(scroll, target, false)
+        scrollBackToTheTopRightAfterTheScroll(scroll)
+        relayoutAndIdle(Duration.ofMillis(100))
+        assertTrue(iconStarts(text).contains(target))
+
+        text.insert(0, "x")
+        editor.processChecklists(0, 1)
+        relayoutAndIdle(Duration.ofMillis(100))
+
+        assertFalse(iconStarts(text).contains(target + 1))
+    }
+
+    /** The user taking the scroll away before the window had a chance to see it arrive. */
+    private fun scrollBackToTheTopRightAfterTheScroll(scroll: NestedScrollView) {
+        scroll.post { scroll.scrollTo(0, 0) }
+    }
+
+    /** Without a scrolling ancestor every checklist keeps its icon, which is the layout a position is judged by. */
+    private fun withEveryIcon(): Int {
+        val context = ContextThemeWrapper(app, ThemeUtils.getStyle(app))
+        val editor = SimplenoteEditText(context)
+        editor.layoutParams = ViewGroup.LayoutParams(WIDTH, ViewGroup.LayoutParams.WRAP_CONTENT)
+        editor.setText(noteContent())
+        editor.measure(
+            View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        editor.layout(0, 0, WIDTH, editor.measuredHeight)
+        editor.processChecklists()
+        shadowOf(Looper.getMainLooper()).idle()
+        return lineTop(editor, checklist(editor, TARGET))
+    }
+
+    private fun attachedEditor(): Pair<NestedScrollView, SimplenoteEditText> {
+        val controller = Robolectric.buildActivity(Activity::class.java)
+        val activity = controller.get()
+        activity.setTheme(ThemeUtils.getStyle(app))
+        controller.setup()
+        val scroll = NestedScrollView(activity)
+        val editor = SimplenoteEditText(activity)
+        editor.setText(noteContent())
+        scroll.addView(editor)
+        activity.setContentView(scroll, FrameLayout.LayoutParams(WIDTH, HEIGHT))
+        editor.processChecklists()
+        relayoutAndIdle()
+        assertTrue("Expected the editor to be attached", editor.isAttachedToWindow)
+        return scroll to editor
+    }
+
+    private fun relayoutAndIdle(time: Duration = Duration.ofMillis(100)) {
+        shadowOf(Looper.getMainLooper()).idleFor(time)
+    }
+
+    private fun noteContent(): String = (0 until CHECKLIST_COUNT).joinToString("\n") { "- [ ] item $it" }
+
+    private fun checklist(editor: SimplenoteEditText, index: Int): Int {
+        val text: Editable = requireNotNull(editor.text)
+        return text.getSpans(0, text.length, CheckableSpan::class.java).map { text.getSpanStart(it) }.sorted()[index]
+    }
+
+    private fun lineTop(editor: SimplenoteEditText, offset: Int): Int {
+        val layout = requireNotNull(editor.layout)
+        return layout.getLineTop(layout.getLineForOffset(offset))
+    }
+
+    private fun iconStarts(text: Editable): List<Int> =
+        text.getSpans(0, text.length, CenteredImageSpan::class.java).map { text.getSpanStart(it) }
+
+    private companion object {
+        const val WIDTH = 300
+        const val HEIGHT = 200
+        const val CHECKLIST_COUNT = 100
+        const val TARGET = 92
+    }
+}

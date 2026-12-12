@@ -679,11 +679,11 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
             // Calculate how far to scroll to bring the match into view
             Layout layout = mContentEditText.getLayout();
             if (layout != null) {
-                int lineTop = layout.getLineTop(layout.getLineForOffset(matchLocation));
-                ((NestedScrollView) mRootView).smoothScrollTo(0, lineTop);
+                mContentEditText.scrollViewportToOffset((NestedScrollView) mRootView, matchLocation, true);
             }
         } else if (mNote != null && mNote.getSimperiumKey() != null) {
-            ((NestedScrollView) mRootView).scrollTo(0, mPreferences.getInt(mNote.getSimperiumKey(), 0));
+            int savedScroll = mPreferences.getInt(mNote.getSimperiumKey(), 0);
+            mContentEditText.scrollViewportTo((NestedScrollView) mRootView, savedScroll);
             mRootView.setOnScrollChangeListener(
                     (v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
                         if (mNote == null) {
@@ -707,8 +707,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
                 return;
             }
             int characterLocation = getSearchMatchCharacterLocation(location);
-            int lineTop = layout.getLineTop(layout.getLineForOffset(characterLocation));
-            ((NestedScrollView) mRootView).smoothScrollTo(0, lineTop);
+            mContentEditText.scrollViewportToOffset((NestedScrollView) mRootView, characterLocation, true);
         }
     }
 

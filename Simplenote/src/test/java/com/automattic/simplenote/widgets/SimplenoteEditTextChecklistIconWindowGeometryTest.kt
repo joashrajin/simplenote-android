@@ -5,6 +5,9 @@ import android.app.Application
 import android.content.Context
 import android.os.Looper
 import android.text.Editable
+import android.text.SpanWatcher
+import android.text.Spannable
+import android.text.Spanned
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
@@ -25,6 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 
 /**
  * A checkbox icon is taller than the text line it replaces. The icon window takes the icons of the checklists below the
@@ -198,6 +202,54 @@ class SimplenoteEditTextChecklistIconWindowGeometryTest {
         relayoutAndIdle(Duration.ofMillis(1_000))
 
         assertFalse(iconStarts(text).contains(target))
+    }
+
+    @Test
+    fun theHoldStillCoversAScrollThatStartsLaterThanTheHoldLasts() {
+        val (scroll, editor) = attachedEditor()
+        val text = requireNotNull(editor.text)
+        val target = checklist(editor, TARGET)
+
+        editor.scrollViewportToOffset(scroll, target, true)
+        // The main thread is busy for longer than the hold before the scroll gets its turn.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(1_500))
+        relayoutAndIdle()
+        assertEquals("A smooth scroll does not move on its own in a unit test", 0, scroll.scrollY)
+        editor.updateChecklistIconWindow()
+
+        assertTrue("Expected the hold to last while the scroll is on its way", iconStarts(text).contains(target))
+    }
+
+    @Test
+    fun theHoldStartsOnceItsIconsAreThereHoweverLongThatTakes() {
+        val (scroll, editor) = attachedEditor()
+        val text = requireNotNull(editor.text)
+        val target = checklist(editor, TARGET)
+        var slow = true
+        text.setSpan(
+            object : SpanWatcher {
+                override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
+                    if (slow && what is CenteredImageSpan) {
+                        slow = false
+                        ShadowSystemClock.advanceBy(Duration.ofMillis(1_500))
+                    }
+                }
+
+                override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) = Unit
+
+                override fun onSpanChanged(text: Spannable, what: Any, os: Int, oe: Int, ns: Int, ne: Int) = Unit
+            },
+            0,
+            text.length,
+            Spanned.SPAN_INCLUSIVE_INCLUSIVE
+        )
+
+        editor.scrollViewportToOffset(scroll, target, true)
+        assertFalse("Expected the hold to have added icons", slow)
+        relayoutAndIdle()
+        editor.updateChecklistIconWindow()
+
+        assertTrue("Expected the hold to last while the scroll is on its way", iconStarts(text).contains(target))
     }
 
     @Test

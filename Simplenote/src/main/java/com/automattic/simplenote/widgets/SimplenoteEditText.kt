@@ -621,12 +621,14 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         }
 
         if (mChecklistIconPinnedLimit >= 0) {
-            if (limit < mChecklistIconPinnedLimit) {
-                limit = mChecklistIconPinnedLimit
-            } else if (layout != null) {
-                // Without a layout the limit is the end of the text, not a window that has reached the hold: every
-                // checklist keeps its icon and the hold stays for the scroll.
+            if (layout == null) {
+                // There is no window to compute, so icons are only added, up to the hold, until the layout is back.
+                // Adding all of them would have the scroll that follows take them away again.
+                limit = Math.max(mChecklistIconPinnedLimit, iconWindow.lastIconStart(editable))
+            } else if (limit >= mChecklistIconPinnedLimit) {
                 mChecklistIconPinnedLimit = -1
+            } else {
+                limit = mChecklistIconPinnedLimit
             }
         }
 

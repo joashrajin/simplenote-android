@@ -245,6 +245,11 @@ object PrefUtils {
     }
 
     @JvmStatic
+    fun setFontSize(context: Context, size: Int) {
+        getPrefs(context).edit().putString(PREF_FONT_SIZE, size.toString()).apply()
+    }
+
+    @JvmStatic
     fun sortNoteQuery(query: Query<Note>, context: Context, includePinnedOrdering: Boolean) {
         if (includePinnedOrdering) {
             query.order(Note.PINNED_INDEX_NAME, Query.SortType.DESCENDING)

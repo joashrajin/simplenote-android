@@ -65,7 +65,7 @@ jobs:
 
   instrumented:
     name: Instrumented tests (API 34 emulator)
-    if: ${{ contains(github.ref_name, 'instrumented') || contains(github.ref_name, 'base-') }}
+    if: ${{ contains(github.ref_name, 'instrumented') || contains(github.ref_name, 'base-') || contains(github.ref_name, 'widget') }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:

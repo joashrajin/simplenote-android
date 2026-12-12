@@ -2,18 +2,15 @@ package com.automattic.simplenote
 
 import android.app.Activity.RESULT_OK
 import android.content.ComponentName
-import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.ParcelFileDescriptor
 import android.widget.Toast
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.annotation.StringRes
-import androidx.annotation.VisibleForTesting
 import androidx.core.app.ShareCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.ListPreference
@@ -22,7 +19,6 @@ import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreferenceCompat
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
-import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
 import com.automattic.simplenote.repositories.NotesRepository
@@ -46,10 +42,6 @@ import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.lang.ref.WeakReference
 import javax.inject.Inject
 
@@ -457,100 +449,13 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         PreferencesStreams.exportNotes(
             lifecycleScope,
             notesRepository,
-            { notes -> writeExportedNotes(resolver, uri, isUnsyncedNotes, notes) },
+            { notes -> NotesExporter.write(resolver, uri, notes, isUnsyncedNotes) },
             { success -> toast(if (success) R.string.export_message_success else R.string.export_message_failure) }
         )
     }
 
-    private fun writeExportedNotes(
-        resolver: ContentResolver,
-        uri: Uri,
-        isUnsyncedNotes: Boolean,
-        notes: List<Note>
-    ): Boolean {
-        return try {
-            val activeNotes = JSONArray()
-            val trashedNotes = JSONArray()
-
-            for (note in notes) {
-                if (isUnsyncedNotes && !note.isNew && !note.isModified) {
-                    continue
-                }
-
-                val noteJson = JSONObject()
-                noteJson.put("id", note.simperiumKey)
-                noteJson.put("content", note.content)
-                noteJson.put("creationDate", note.creationDateString)
-                noteJson.put("lastModified", note.modificationDateString)
-
-                if (note.isPinned) {
-                    noteJson.put("pinned", true)
-                }
-
-                if (note.isMarkdownEnabled) {
-                    noteJson.put("markdown", true)
-                }
-
-                val tags = note.tags
-                if (tags.isNotEmpty()) {
-                    noteJson.put("tags", JSONArray(tags.sortedWith(String.CASE_INSENSITIVE_ORDER)))
-                }
-
-                if (note.publishedUrl.isNotEmpty()) {
-                    noteJson.put("publicURL", note.publishedUrl)
-                }
-
-                if (note.isDeleted) {
-                    trashedNotes.put(noteJson)
-                } else {
-                    activeNotes.put(noteJson)
-                }
-            }
-
-            val account = JSONObject()
-            account.put("activeNotes", activeNotes)
-            account.put("trashedNotes", trashedNotes)
-
-            openForOverwrite(resolver, uri)?.use { parcelFileDescriptor ->
-                FileOutputStream(parcelFileDescriptor.fileDescriptor)
-                    .write(account.toString(2).replace("\\/", "/").toByteArray())
-                true
-            } ?: false
-        } catch (e: Exception) {
-            false
-        }
-    }
-
     private fun importData(uri: Uri) {
-        try {
-            AppLog.add(AppLog.Type.IMPORT, "Importing notes from $uri.")
-
-            val activity = activity
-            if (activity == null) {
-                AppLog.add(AppLog.Type.IMPORT, "Could not import notes since activity is null")
-                return
-            }
-
-            Importer.fromUri(activity, uri, notesRepository, tagsRepository)
-            toast(R.string.import_message_success)
-
-            AppLog.add(AppLog.Type.IMPORT, "Notes imported correctly!")
-        } catch (e: Importer.ImportException) {
-            when (e.reason) {
-                Importer.FailureReason.FileError -> {
-                    AppLog.add(AppLog.Type.IMPORT, "File error while importing note. Exception: " + e.message)
-                    toast(R.string.import_error_file)
-                }
-                Importer.FailureReason.ParseError -> {
-                    AppLog.add(AppLog.Type.IMPORT, "Parse error while importing note. Exception: " + e.message)
-                    toast(R.string.import_error_parse)
-                }
-                Importer.FailureReason.UnknownExportType -> {
-                    AppLog.add(AppLog.Type.IMPORT, "Unknown error while importing note. Exception: " + e.message)
-                    toast(R.string.import_unknown)
-                }
-            }
-        }
+        NotesImporter.importNotes(activity, uri, notesRepository, tagsRepository)?.let { message -> toast(message) }
     }
 
     private fun sortOrderLabel(index: Int): String? = when (index) {
@@ -626,22 +531,5 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
                 fragment.showDialogDeleteAccountError()
             }
         }
-    }
-
-    companion object {
-        // "wt" truncates a larger existing file; some providers reject it, and "w" is still better than failing.
-        @VisibleForTesting
-        @JvmStatic
-        @Throws(FileNotFoundException::class)
-        internal fun openForOverwrite(resolver: ContentResolver, uri: Uri): ParcelFileDescriptor? =
-            try {
-                resolver.openFileDescriptor(uri, "wt")
-            } catch (e: FileNotFoundException) {
-                resolver.openFileDescriptor(uri, "w")
-            } catch (e: IllegalArgumentException) {
-                resolver.openFileDescriptor(uri, "w")
-            } catch (e: UnsupportedOperationException) {
-                resolver.openFileDescriptor(uri, "w")
-            }
     }
 }

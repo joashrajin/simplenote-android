@@ -245,7 +245,8 @@ class SettingsViewModelDocumentsTest {
 
     @Test
     fun exportFinishingAfterTheScreenClosesIsWrittenWithoutAToast() {
-        notesRepository.stub { onBlocking { allNotesForExport() } doReturn listOf(note("a", "Alpha")) }
+        val notes = listOf(note("a", "Alpha"))
+        notesRepository.stub { onBlocking { allNotesForExport() } doReturn notes }
         val file = tempFolder.newFile("late.json")
         val io = StandardTestDispatcher(coroutineTestRule.testDispatcher.scheduler)
         val owner = ViewModelStore()

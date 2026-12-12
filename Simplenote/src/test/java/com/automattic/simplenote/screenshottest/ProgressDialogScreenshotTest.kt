@@ -2,6 +2,7 @@ package com.automattic.simplenote.screenshottest
 
 import com.automattic.simplenote.TagsActivity
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -18,6 +19,7 @@ import org.robolectric.annotation.GraphicsMode
  * MaterialAlertDialog), shown with a message over TagsActivity. Pinned so layout refactors of the
  * progress view are provably render-neutral. Proof matrix: {light, dark} x Default.
  */
+@OptIn(ExperimentalRoborazziApi::class)
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

@@ -17,12 +17,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.MenuCompat
-import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.automattic.simplenote.Simplenote.SCROLL_POSITION_PREFERENCES
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_NOTE
+import com.automattic.simplenote.databinding.FragmentNoteErrorBinding
+import com.automattic.simplenote.databinding.FragmentNoteMarkdownBinding
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.utils.AppLog
@@ -135,13 +136,14 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         val layout: View
 
         if (BrowserUtils.isWebViewInstalled(requireContext())) {
-            layout = inflater.inflate(R.layout.fragment_note_markdown, container, false)
-            (layout as NestedScrollView).setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            val markdownBinding = FragmentNoteMarkdownBinding.inflate(inflater, container, false)
+            layout = markdownBinding.root
+            markdownBinding.root.setOnScrollChangeListener { _, _, scrollY, _, _ ->
                 mNote?.let { note ->
                     mPreferences?.edit()?.putInt(note.simperiumKey, scrollY)?.apply()
                 }
             }
-            mMarkdown = layout.findViewById(R.id.markdown)
+            mMarkdown = markdownBinding.markdown
 
             val delay = requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
             mMarkdown?.webViewClient = object : WebViewClient() {
@@ -151,7 +153,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                     Handler(Looper.getMainLooper()).postDelayed({
                         mNote?.let { note ->
                             note.simperiumKey?.let { key ->
-                                (layout as NestedScrollView).smoothScrollTo(0, mPreferences?.getInt(key, 0) ?: 0)
+                                markdownBinding.root.smoothScrollTo(0, mPreferences?.getInt(key, 0) ?: 0)
                             }
                         }
                     }, delay)
@@ -176,9 +178,10 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
             }
             mCss = ContextUtils.readCssFile(requireContext(), ThemeUtils.getCssFromStyle(requireContext()))
         } else {
-            layout = inflater.inflate(R.layout.fragment_note_error, container, false)
-            layout.findViewById<View>(R.id.error).visibility = View.VISIBLE
-            layout.findViewById<View>(R.id.button).setOnClickListener {
+            val errorBinding = FragmentNoteErrorBinding.inflate(inflater, container, false)
+            layout = errorBinding.root
+            errorBinding.error.visibility = View.VISIBLE
+            errorBinding.button.setOnClickListener {
                 BrowserUtils.launchBrowserOrShowError(requireContext(), BrowserUtils.URL_WEB_VIEW)
             }
         }

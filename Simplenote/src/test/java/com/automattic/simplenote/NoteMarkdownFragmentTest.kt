@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.content.pm.PackageInfo
 import android.os.Bundle
 import android.os.Looper
+import android.view.View
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import com.automattic.simplenote.models.Note
@@ -30,6 +31,8 @@ import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
@@ -40,6 +43,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowWebView
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -274,6 +278,60 @@ class NoteMarkdownFragmentTest {
             "New WebView must receive rendered content after re-attaching",
             (newShadowWebView.lastLoadDataWithBaseURL?.data ?: "").contains("Final content after attach")
         )
+    }
+
+    @Test
+    fun missingWebViewShowsErrorStateWithWorkingRecoveryButton() = runTest {
+        ShadowWebView.setCurrentWebViewPackage(null)
+        BrowserUtils.resetIsWebViewInstalledForTesting()
+
+        val note = Note("note1").apply { content = "# Title" }
+        repository.notes["note1"] = note
+
+        val activity = Robolectric.buildActivity(TestNoteMarkdownHostActivity::class.java).setup().get()
+        activity.supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentAttached(
+                    fm: androidx.fragment.app.FragmentManager,
+                    f: androidx.fragment.app.Fragment,
+                    context: android.content.Context
+                ) {
+                    if (f is NoteMarkdownFragment) {
+                        f.notesRepository = repository
+                    }
+                }
+            },
+            false
+        )
+
+        val fragment = NoteMarkdownFragment().apply {
+            arguments = Bundle().apply { putString(NoteMarkdownFragment.ARG_ITEM_ID, "note1") }
+        }
+        activity.supportFragmentManager.beginTransaction()
+            .add(android.R.id.content, fragment, "markdown_fragment")
+            .commitNow()
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val view = fragment.requireView()
+        assertEquals(
+            "Error layout must be visible when the WebView is unavailable",
+            View.VISIBLE,
+            view.findViewById<View>(R.id.error).visibility
+        )
+        assertNull(
+            "Markdown WebView must not be inflated in the error state",
+            view.findViewById<WebView>(R.id.markdown)
+        )
+
+        view.findViewById<View>(R.id.button).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(
+            "Robolectric has no browser, so the recovery button must not start an activity",
+            shadowOf(activity).nextStartedActivity
+        )
+        assertNotNull("Recovery button must open the browser error dialog", ShadowDialog.getLatestDialog())
     }
 
     class TestNoteMarkdownHostActivity :

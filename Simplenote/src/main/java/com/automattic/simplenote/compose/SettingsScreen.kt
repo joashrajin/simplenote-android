@@ -1,5 +1,6 @@
 package com.automattic.simplenote.compose
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +28,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.PrefUtils
@@ -51,6 +59,54 @@ sealed interface SettingsAction {
     data object AppLanguageClicked : SettingsAction
 
     data object FontSizeClicked : SettingsAction
+
+    data object PasscodeToggleClicked : SettingsAction
+
+    data object ChangePasscodeClicked : SettingsAction
+
+    /** The host passes this to the app lock, which may veto it; the switch follows [SettingsPasscodeState]. */
+    data class FingerprintUnlockChanged(val enabled: Boolean) : SettingsAction
+
+    /** Log in or log out: the host checks Simperium when the row is clicked, as PreferencesFragment did. */
+    data object AuthenticateClicked : SettingsAction
+
+    data object ImportClicked : SettingsAction
+
+    data object ExportClicked : SettingsAction
+
+    data object DeleteAccountClicked : SettingsAction
+
+    /** The whole share analytics summary row, not only its link, opened the cookie policy. */
+    data object CookiePolicyClicked : SettingsAction {
+        const val URL = "https://automattic.com/cookies"
+    }
+
+    data object AboutClicked : SettingsAction
+
+    data object HelpClicked : SettingsAction
+
+    data object SendLogsClicked : SettingsAction
+
+    data object WebsiteClicked : SettingsAction
+}
+
+/**
+ * The passcode rows' state. The host reads it from the app lock (PasscodePreferenceFragmentCompat today) and reads it
+ * again after the passcode screen returns and after a fingerprint change, since none of it lives in SettingsUiState.
+ */
+data class SettingsPasscodeState(
+    val isPasscodeEnabled: Boolean,
+    val fingerprint: SettingsFingerprintRow,
+)
+
+sealed interface SettingsFingerprintRow {
+    /** No passcode, or no biometric hardware. */
+    data object Hidden : SettingsFingerprintRow
+
+    data class Available(val isChecked: Boolean) : SettingsFingerprintRow
+
+    /** Visible, disabled and unchecked, with the "none enrolled" summary. */
+    data object NoneEnrolled : SettingsFingerprintRow
 }
 
 /** Test tags, named after the preferences.xml keys the rows replace. */
@@ -65,14 +121,27 @@ internal object SettingsScreenTags {
     const val SUSTAINER_ICON = "pref_key_sustainer_icon"
     const val FONT_SIZE = "pref_key_font_size"
     const val DETECT_LINKS = "pref_key_detect_links"
+    const val PASSCODE_TOGGLE = "turn_passcode_on_off"
+    const val CHANGE_PASSCODE = "change_passcode"
+    const val FINGERPRINT_UNLOCK = "fingerprint_unlock"
+    const val AUTHENTICATE = "pref_key_authenticate"
+    const val IMPORT = "pref_key_import"
+    const val EXPORT = "pref_key_export"
+    const val DELETE_ACCOUNT = "pref_key_delete_account"
+    const val ANALYTICS = "pref_key_analytics_switch"
+    const val COOKIE_POLICY = "pref_key_analytics_enabled_summary"
+    const val ABOUT = "pref_key_about"
+    const val HELP = "pref_key_help"
+    const val SEND_LOGS = "pref_key_logs"
+    const val WEBSITE = "pref_key_website"
 }
 
 /**
- * Compose port of the settings screen, part 1: the Notes, Tags, Appearance and Editor sections in
- * preferences.xml order. It is stateless: it draws [uiState], sends value changes as
- * [SettingsEvent]s and row clicks as [SettingsAction]s. [appLanguage] is the App language summary
- * (AppLanguage.currentLanguageName), passed in because it lives in AppCompatDelegate, not in the
- * settings state.
+ * Compose port of the settings screen: the Notes, Tags, Appearance, Editor, Passcode Lock, Account,
+ * Privacy and More sections in preferences.xml order. It is stateless: it draws [uiState] and
+ * [passcode], sends value changes as [SettingsEvent]s and row clicks as [SettingsAction]s.
+ * [appLanguage] is the App language summary (AppLanguage.currentLanguageName), passed in because it
+ * lives in AppCompatDelegate, not in the settings state.
  *
  * Insets: the hosting activity goes edge to edge through ThemedAppCompatActivity; the Scaffold
  * consumes [WindowInsets.safeDrawing], as StyleScreen and TagsScreen do.
@@ -81,6 +150,7 @@ internal object SettingsScreenTags {
 @Composable
 fun SettingsScreen(
     uiState: SettingsUiState,
+    passcode: SettingsPasscodeState,
     appLanguage: String,
     onEvent: (SettingsEvent) -> Unit,
     onAction: (SettingsAction) -> Unit,
@@ -108,6 +178,10 @@ fun SettingsScreen(
             item(key = "tags") { TagsSettingsSection(uiState, onEvent) }
             item(key = "appearance") { AppearanceSettingsSection(uiState, appLanguage, onEvent, onAction) }
             item(key = "editor") { EditorSettingsSection(uiState, onEvent, onAction) }
+            item(key = "passcode") { PasscodeSettingsSection(passcode, onAction) }
+            item(key = "account") { AccountSettingsSection(uiState, onAction) }
+            item(key = "privacy") { PrivacySettingsSection(uiState, onEvent, onAction) }
+            item(key = "more") { MoreSettingsSection(onAction) }
         }
     }
 }
@@ -249,6 +323,159 @@ internal fun EditorSettingsSection(
         )
     }
 }
+
+@Composable
+internal fun PasscodeSettingsSection(passcode: SettingsPasscodeState, onAction: (SettingsAction) -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsCategoryHeader(title = stringResource(R.string.passcode_preference_title))
+        SettingsActionRow(
+            title = stringResource(
+                if (passcode.isPasscodeEnabled) R.string.passcode_turn_off else R.string.passcode_turn_on
+            ),
+            summary = stringResource(R.string.passcode_summary),
+            onClick = { onAction(SettingsAction.PasscodeToggleClicked) },
+            modifier = Modifier.testTag(SettingsScreenTags.PASSCODE_TOGGLE),
+        )
+        SettingsActionRow(
+            title = stringResource(R.string.passcode_change_passcode),
+            enabled = passcode.isPasscodeEnabled,
+            onClick = { onAction(SettingsAction.ChangePasscodeClicked) },
+            modifier = Modifier.testTag(SettingsScreenTags.CHANGE_PASSCODE),
+        )
+        val fingerprint = passcode.fingerprint
+        if (passcode.isPasscodeEnabled && fingerprint != SettingsFingerprintRow.Hidden) {
+            SettingsSwitchRow(
+                title = stringResource(R.string.passcode_fingerprint_unlock),
+                checked = fingerprint is SettingsFingerprintRow.Available && fingerprint.isChecked,
+                enabled = fingerprint is SettingsFingerprintRow.Available,
+                summary = if (fingerprint == SettingsFingerprintRow.NoneEnrolled) {
+                    stringResource(R.string.passcode_fingerprint_none_enrolled)
+                } else {
+                    null
+                },
+                onCheckedChange = { onAction(SettingsAction.FingerprintUnlockChanged(it)) },
+                modifier = Modifier.testTag(SettingsScreenTags.FINGERPRINT_UNLOCK),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun AccountSettingsSection(uiState: SettingsUiState, onAction: (SettingsAction) -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsCategoryHeader(title = stringResource(R.string.account))
+        SettingsActionRow(
+            title = stringResource(if (uiState.isSignedIn) R.string.log_out else R.string.log_in),
+            // androidx hid an empty summary.
+            summary = uiState.accountEmail?.takeIf { it.isNotEmpty() },
+            onClick = { onAction(SettingsAction.AuthenticateClicked) },
+            modifier = Modifier.testTag(SettingsScreenTags.AUTHENTICATE),
+        )
+        SettingsActionRow(
+            title = stringResource(R.string.import_setting),
+            onClick = { onAction(SettingsAction.ImportClicked) },
+            modifier = Modifier.testTag(SettingsScreenTags.IMPORT),
+        )
+        SettingsActionRow(
+            title = stringResource(R.string.export_setting),
+            onClick = { onAction(SettingsAction.ExportClicked) },
+            modifier = Modifier.testTag(SettingsScreenTags.EXPORT),
+        )
+        SettingsDestructiveRow(
+            title = stringResource(R.string.delete_account),
+            onClick = { onAction(SettingsAction.DeleteAccountClicked) },
+            modifier = Modifier.testTag(SettingsScreenTags.DELETE_ACCOUNT),
+        )
+    }
+}
+
+@Composable
+internal fun PrivacySettingsSection(
+    uiState: SettingsUiState,
+    onEvent: (SettingsEvent) -> Unit,
+    onAction: (SettingsAction) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsCategoryHeader(title = stringResource(R.string.privacy))
+        SettingsSwitchRow(
+            title = stringResource(R.string.share_analytics),
+            checked = uiState.analyticsEnabled,
+            onCheckedChange = { onEvent(SettingsEvent.AnalyticsChanged(it)) },
+            modifier = Modifier.testTag(SettingsScreenTags.ANALYTICS),
+        )
+        CookiePolicyRow(
+            onClick = { onAction(SettingsAction.CookiePolicyClicked) },
+            modifier = Modifier.testTag(SettingsScreenTags.COOKIE_POLICY),
+        )
+    }
+}
+
+@Composable
+internal fun MoreSettingsSection(onAction: (SettingsAction) -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsCategoryHeader(title = stringResource(R.string.more))
+        SettingsActionRow(
+            title = stringResource(R.string.about),
+            onClick = { onAction(SettingsAction.AboutClicked) },
+            modifier = Modifier.testTag(SettingsScreenTags.ABOUT),
+        )
+        SettingsActionRow(
+            title = stringResource(R.string.settings_item_get_help),
+            onClick = { onAction(SettingsAction.HelpClicked) },
+            modifier = Modifier.testTag(SettingsScreenTags.HELP),
+        )
+        SettingsActionRow(
+            title = stringResource(R.string.send_logs),
+            onClick = { onAction(SettingsAction.SendLogsClicked) },
+            modifier = Modifier.testTag(SettingsScreenTags.SEND_LOGS),
+        )
+        SettingsActionRow(
+            title = stringResource(R.string.website),
+            onClick = { onAction(SettingsAction.WebsiteClicked) },
+            modifier = Modifier.testTag(SettingsScreenTags.WEBSITE),
+        )
+    }
+}
+
+/**
+ * The share analytics summary: a title-less row whose "Learn more" was a link. The whole row opened the cookie policy
+ * through its preference intent, so the whole row is the button here and the link is only styled as one.
+ */
+@Composable
+private fun CookiePolicyRow(onClick: () -> Unit, modifier: Modifier) {
+    val linkColor = MaterialTheme.colorScheme.primary
+    val summary = cookiePolicySummary(
+        template = stringResource(R.string.share_analytics_summary),
+        linkStyle = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
+    )
+    Text(
+        text = summary,
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+}
+
+/** share_analytics_summary with its %1$s and %2$s link markers replaced by [linkStyle] around the link text. */
+internal fun cookiePolicySummary(template: String, linkStyle: SpanStyle): AnnotatedString {
+    val start = template.indexOf(LINK_START)
+    val end = template.indexOf(LINK_END)
+    if (start < 0 || end < start) {
+        return AnnotatedString(template.replace(LINK_START, "").replace(LINK_END, ""))
+    }
+    return buildAnnotatedString {
+        append(template.substring(0, start))
+        withStyle(linkStyle) { append(template.substring(start + LINK_START.length, end)) }
+        append(template.substring(end + LINK_END.length))
+    }
+}
+
+private const val LINK_START = "%1\$s"
+private const val LINK_END = "%2\$s"
 
 /**
  * A ListPreference row. A stored value with no entry had an empty summary, which androidx hides,

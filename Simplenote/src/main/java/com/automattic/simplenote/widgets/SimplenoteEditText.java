@@ -529,6 +529,11 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     }
 
     public void processChecklists(int start, int count) {
+        // Each replacement is reported to the text watchers, and one of them converts after a change. A conversion
+        // started from there would move the text under the offsets the running one is working through.
+        if (mIsConvertingChecklists) {
+            return;
+        }
         if (getText() == null || getText().length() == 0 || getContext() == null) {
             return;
         }
@@ -554,7 +559,6 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
 
         sortSpans(editable);
 
-        boolean wasConverting = mIsConvertingChecklists;
         mIsConvertingChecklists = true;
         try {
             ChecklistUtils.addEditorChecklistSpans(
@@ -569,7 +573,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
                 reportChecklistError(e);
             }
         } finally {
-            mIsConvertingChecklists = wasConverting;
+            mIsConvertingChecklists = false;
         }
 
         discardLayoutIfOutOfSync();

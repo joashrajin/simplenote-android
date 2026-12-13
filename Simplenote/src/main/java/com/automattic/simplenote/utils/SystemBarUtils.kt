@@ -71,9 +71,11 @@ object SystemBarUtils {
     ) {
         rootView?.let {
             ViewCompat.setOnApplyWindowInsetsListener(it) { view, windowInsets ->
-                val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+                val sides = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                )
                 // Horizontal insets only: the toolbar and content handle top and bottom.
-                view.setPadding(systemBars.left, 0, systemBars.right, 0)
+                view.setPadding(sides.left, 0, sides.right, 0)
                 windowInsets
             }
         }

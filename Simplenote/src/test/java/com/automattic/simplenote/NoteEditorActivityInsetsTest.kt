@@ -111,6 +111,23 @@ class NoteEditorActivityInsetsTest {
         assertTrue(activity.findViewById<View>(R.id.pager).boundsIn(root).left >= navigationBar)
     }
 
+    @Test
+    @Config(sdk = [35])
+    fun toolbarStaysClearOfSideCutoutUnderGestureNavigation() {
+        val activity = launch()
+        val root = activity.findViewById<View>(R.id.note_editor_root)
+        val cutout = activity.dp(32)
+        val insets = WindowInsetsCompat.Builder(systemInsets(0, navigationBars = Insets.of(0, 0, 0, 0)))
+            .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(cutout, 0, 0, 0))
+            .build()
+
+        ViewCompat.dispatchApplyWindowInsets(root, insets)
+        layOut(root, HEIGHT, WIDTH)
+
+        assertTrue(activity.findViewById<View>(R.id.toolbar).boundsIn(root).left >= cutout)
+        assertTrue(activity.findViewById<View>(R.id.pager).boundsIn(root).left >= cutout)
+    }
+
     private fun launch(withSearchMatches: Boolean = false): NoteEditorActivity {
         val intent = Intent(ApplicationProvider.getApplicationContext(), NoteEditorActivity::class.java)
         if (withSearchMatches) {

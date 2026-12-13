@@ -57,7 +57,7 @@ class NotesActivityMenuTest {
         val item = menuItem(R.id.menu_sidebar)
 
         assertTrue(activity.onOptionsItemSelected(item))
-        assertTrue(activity.noteListFragment.isHidden)
+        assertTrue(activity.getNoteListFragment().isHidden)
     }
 
     @Test

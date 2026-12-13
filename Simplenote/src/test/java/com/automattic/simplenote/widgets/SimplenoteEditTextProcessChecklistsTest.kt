@@ -1,5 +1,6 @@
 package com.automattic.simplenote.widgets
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.os.Looper
@@ -10,12 +11,14 @@ import android.text.Spanned
 import android.text.TextWatcher
 import android.view.ContextThemeWrapper
 import android.view.View
+import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.utils.ThemeUtils
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -216,6 +219,51 @@ class SimplenoteEditTextProcessChecklistsTest {
         assertEquals(listOf<Throwable>(failure), errors)
         assertEquals(View.AUTOFILL_TYPE_TEXT, editText.autofillType)
         errors.clear()
+    }
+
+    @Test
+    fun indentedMarkersAndMarkersAfterBlankLinesKeepTheirPlace() {
+        val content = "  - [ ] a\n\n\t- [x] b\n  - [ ] c\n\n\n    - [x] d"
+        val editText = editText(content)
+
+        editText.processChecklists()
+
+        assertEquals("  \u00a0 a\n\n\t\u00a0 b\n  \u00a0 c\n\n\n    \u00a0 d", editText.text.toString())
+        assertEquals(content, editText.plainTextContent)
+        assertEquals(listOf(2 to false, 8 to true, 14 to false, 24 to true), checkboxes(editText))
+    }
+
+    @Test
+    fun aMixedNoteReadsBackAsItWasWritten() {
+        val content = "Shopping\n\n- [ ] milk\n- [x] eggs\nAsk about [the sale]\n- a bullet\n  - [ ] bread\n" +
+            "- [x] jam\n\nLast line\n"
+        val editText = editText(content)
+
+        editText.processChecklists()
+
+        assertEquals(content, editText.plainTextContent)
+        assertEquals(4, checkboxes(editText).size)
+    }
+
+    @Test
+    fun hundredsOfChecklistsInALaidOutEditorAreConvertedWithoutShiftingAny() {
+        val content = (1..400).joinToString("\n") { "- [${if (it % 3 == 0) "x" else " "}] item $it" }
+        val controller = Robolectric.buildActivity(Activity::class.java)
+        val activity = controller.get()
+        activity.setTheme(ThemeUtils.getStyle(app))
+        controller.setup()
+        val editText = editText(content)
+        activity.setContentView(NestedScrollView(activity).apply { addView(editText) })
+        idleIconWindow()
+        requireNotNull(editText.layout)
+        val shifted = ShiftedSpans(editText.text!!)
+
+        editText.processChecklists()
+
+        assertEquals(0, shifted.icons)
+        assertEquals(0, shifted.checkables)
+        assertEquals(400, checkboxes(editText).size)
+        assertEquals(content, editText.plainTextContent)
     }
 
     @Test

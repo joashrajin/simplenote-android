@@ -94,14 +94,15 @@ object ChecklistUtils {
     }
 
     /**
-     * The unchecked checklists, matched in the text as it reads once the [checked] ones are boxes, since a box can
-     * count as the space before the marker that follows it. The offsets are those of [text] as it is now.
+     * The unchecked checklists, matched in the text as it reads once the [checked] ones are boxes, since a box counts
+     * as space before a marker that follows it. A plain space stands for the box: Android's \s matches the no-break
+     * space a box is made of, the JVM's does not. The offsets are those of [text] as it is now.
      */
     private fun uncheckedAfter(text: CharSequence, checked: List<ChecklistMatch>): List<ChecklistMatch> {
         val boxed = StringBuilder(text.length)
         var copied = 0
         for (match in checked) {
-            boxed.append(text, copied, match.start).append(CHAR_NO_BREAK_SPACE)
+            boxed.append(text, copied, match.start).append(' ')
             copied = match.end
         }
         boxed.append(text, copied, text.length)

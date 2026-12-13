@@ -234,6 +234,16 @@ class SimplenoteEditTextProcessChecklistsTest {
     }
 
     @Test
+    fun aMarkerAfterACheckedOneOnTheSameLineIsConvertedToo() {
+        val editText = editText("- [x] - [ ] b")
+
+        editText.processChecklists()
+
+        assertEquals(listOf(0 to true, 2 to false), checkboxes(editText))
+        assertEquals("- [x] - [ ] b", editText.plainTextContent)
+    }
+
+    @Test
     fun aMixedNoteReadsBackAsItWasWritten() {
         val content = "Shopping\n\n- [ ] milk\n- [x] eggs\nAsk about [the sale]\n- a bullet\n  - [ ] bread\n" +
             "- [x] jam\n\nLast line\n"

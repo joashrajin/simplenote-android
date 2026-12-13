@@ -48,7 +48,7 @@ class SimplenoteEditTextScrollPositionTest {
         assertEquals(scrolled, scroll.scrollY)
     }
 
-    /** The icons of a large checklist change on most scroll events, the first ones while the cursor is still in view. */
+    /** The icons of a large checklist change on most scroll events, the first while the cursor is still in view. */
     @Test
     fun aScrollThatStartsWithTheCursorInViewIsNotPulledBack() {
         val (scroll, editor) = focusedEditor()

@@ -35,7 +35,7 @@ class ChecklistUndoKeeperBenchmarkTest {
         val insert = medianNanos { keeper.typed(text, middle, removed = 0, inserted = 1) }
         val composing = medianNanos { keeper.typed(text, middle, removed = 4, inserted = 5) }
         val backspaceOnBox = medianNanos { keeper.typed(text, box, removed = 1, inserted = 0) }
-        val editorKeystroke = medianNanos {
+        val editorKeystroke = medianNanos(editorSampling) {
             text.insert(middle, "a")
             text.delete(middle, middle + 1)
         } / 2
@@ -81,7 +81,7 @@ class ChecklistUndoKeeperBenchmarkTest {
         }
         val text = editText.text!!
         val middle = text.length / 2
-        val keystroke = medianNanos {
+        val keystroke = medianNanos(editorSampling) {
             text.insert(middle, "a")
             text.delete(middle, middle + 1)
         } / 2
@@ -99,17 +99,26 @@ class ChecklistUndoKeeperBenchmarkTest {
         onTextChanged(text, at, removed, inserted)
     }
 
-    /** Median of [ROUNDS] rounds of [BATCH] calls, per call. The log fills up and trims itself along the way. */
-    private fun medianNanos(block: () -> Unit): Long {
-        repeat(WARM_UP) { block() }
-        val rounds = LongArray(ROUNDS) {
+    private class Sampling(val warmUp: Int, val rounds: Int, val batch: Int)
+
+    /**
+     * Median of rounds of calls, per call. The log fills up and trims itself along the way. A keystroke in the editor
+     * costs up to a millisecond on these notes, so it gets far fewer calls than the keeper alone, unless
+     * -Dsimplenote.fullBenchmark=true asks for the same sampling: CI runs the unit tests twice.
+     */
+    private fun medianNanos(sampling: Sampling = KEEPER_SAMPLING, block: () -> Unit): Long {
+        repeat(sampling.warmUp) { block() }
+        val rounds = LongArray(sampling.rounds) {
             val start = System.nanoTime()
-            repeat(BATCH) { block() }
-            (System.nanoTime() - start) / BATCH
+            repeat(sampling.batch) { block() }
+            (System.nanoTime() - start) / sampling.batch
         }
         rounds.sort()
-        return rounds[ROUNDS / 2]
+        return rounds[sampling.rounds / 2]
     }
+
+    private val editorSampling =
+        if (System.getProperty("simplenote.fullBenchmark").toBoolean()) KEEPER_SAMPLING else EDITOR_SAMPLING
 
     private fun lineEnd(editText: SimplenoteEditText, line: Int): Int {
         val text = editText.text!!
@@ -132,9 +141,8 @@ class ChecklistUndoKeeperBenchmarkTest {
 
     companion object {
         private const val BOXES = 1_000
-        private const val WARM_UP = 20_000
-        private const val ROUNDS = 21
-        private const val BATCH = 2_000
+        private val KEEPER_SAMPLING = Sampling(warmUp = 20_000, rounds = 21, batch = 2_000)
+        private val EDITOR_SAMPLING = Sampling(warmUp = 200, rounds = 11, batch = 20)
         private const val MAX_KEYSTROKE_NANOS = 50_000L
     }
 }

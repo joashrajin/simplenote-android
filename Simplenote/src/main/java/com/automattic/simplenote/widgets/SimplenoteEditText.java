@@ -194,24 +194,24 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         }
     }
 
-    // TextView freezes its last undo edit after an autocorrection and around a drop.
+    // TextView freezes its last undo edit after an autocorrection and around the edits of a drop.
     @Override
     public void onCommitCorrection(CorrectionInfo info) {
         super.onCommitCorrection(info);
-        mChecklistUndoKeeper.freeze();
+        mChecklistUndoKeeper.commitCorrection();
     }
 
     @Override
     public boolean onDragEvent(DragEvent event) {
-        boolean isDrop = event.getAction() == DragEvent.ACTION_DROP;
-        if (isDrop) {
-            mChecklistUndoKeeper.freeze();
+        if (event.getAction() != DragEvent.ACTION_DROP) {
+            return super.onDragEvent(event);
         }
-        boolean handled = super.onDragEvent(event);
-        if (isDrop) {
-            mChecklistUndoKeeper.freeze();
+        mChecklistUndoKeeper.beginDrop();
+        try {
+            return super.onDragEvent(event);
+        } finally {
+            mChecklistUndoKeeper.endDrop();
         }
-        return handled;
     }
 
     // Ctrl+Z, Ctrl+Shift+Z and the keyboard's undo and redo commands all come through here.
@@ -228,12 +228,12 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         } finally {
             mIsUndoingOrRedoing = false;
             Editable undone = getText();
-            if (undone != null && mChecklistUndoKeeper.afterUndoOrRedo(id == android.R.id.redo, undone) > 0) {
-                scheduleChecklistIconWindowUpdate();
-                if (mChecklistAccessibilityHelper != null) {
-                    mChecklistAccessibilityHelper.invalidateRoot();
-                }
+            if (undone != null && mChecklistUndoKeeper.afterUndoOrRedo(id == android.R.id.redo, undone) > 0
+                    && mChecklistAccessibilityHelper != null) {
+                mChecklistAccessibilityHelper.invalidateRoot();
             }
+            // Boxes an undo or redo brings into view need their icons, whether or not it restored any spans.
+            scheduleChecklistIconWindowUpdate();
         }
     }
 

@@ -67,6 +67,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     private boolean mHasReportedLayoutOutOfSync;
     private boolean mFollowingCursor;
     private boolean mKeepScrollPosition;
+    private boolean mFollowAfterResize;
     private ChecklistIconWindow mChecklistIconWindow;
     private ViewTreeObserver mChecklistViewTreeObserver;
     private boolean mChecklistIconWindowUpdateQueued;
@@ -77,9 +78,12 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     private final View.OnLayoutChangeListener mChecklistViewportListener = (view, left, top, right, bottom,
             oldLeft, oldTop, oldRight, oldBottom) -> {
         if (bottom - top != oldBottom - oldTop || right - left != oldRight - oldLeft) {
-            // A keyboard opening over a cursor that was in view has to bring it back.
-            mFollowingCursor |= isCursorInView((NestedScrollView) view, oldBottom - oldTop);
-            mKeepScrollPosition = false;
+            // A keyboard opening over a cursor that was in view has to bring it back. The editor is not measured again
+            // for that, so the update below does it.
+            if (isCursorInView((NestedScrollView) view, oldBottom - oldTop)) {
+                mFollowAfterResize = true;
+                mKeepScrollPosition = false;
+            }
             scheduleChecklistIconWindowUpdate();
         }
     };
@@ -663,7 +667,10 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         int heightBefore = getLayout() == null ? 0 : getLayout().getHeight();
         // A layout that only the icons ask for must not undo a scroll away from the cursor. It follows the cursor only
         // while a scroll to it is under way, which has to be aimed again as icons arrive above it.
-        boolean keepScroll = scrollView != null && isFocused() && !mFollowingCursor && !isLayoutRequested();
+        boolean resized = mFollowAfterResize;
+        mFollowAfterResize = false;
+        boolean keepScroll = scrollView != null && isFocused() && !resized && !mFollowingCursor
+                && !isLayoutRequested();
         if (scrollView != null && isCursorInView(scrollView, scrollView.getHeight())) {
             mFollowingCursor = false;
         }
@@ -678,6 +685,9 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
             redrawLinesBelowIconChanges(editable);
         }
         mKeepScrollPosition |= keepScroll && isLayoutRequested();
+        if (resized && isFocused()) {
+            bringPointIntoView(getSelectionEnd());
+        }
     }
 
     /** Whether the whole of the cursor's line is inside the top {@code height} pixels of the viewport. */

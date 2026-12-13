@@ -67,6 +67,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     private boolean mHasReportedLayoutOutOfSync;
     private boolean mFollowingCursor;
     private boolean mKeepScrollPosition;
+    private boolean mCursorScrollOwed;
     private boolean mFollowAfterResize;
     private ChecklistIconWindow mChecklistIconWindow;
     private ViewTreeObserver mChecklistViewTreeObserver;
@@ -212,6 +213,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     protected void onSelectionChanged(int selStart, int selEnd) {
         super.onSelectionChanged(selStart, selEnd);
         mKeepScrollPosition = false;
+        mCursorScrollOwed = true;
         if (listeners != null) {
             for (OnSelectionChangedListener l : listeners)
                 l.onSelectionChanged(selStart, selEnd);
@@ -234,7 +236,6 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         }
 
         super.onFocusChanged(focused, direction, previouslyFocusedRect);
-        mKeepScrollPosition = false;
         if (mChecklistAccessibilityHelper != null) {
             mChecklistAccessibilityHelper.onFocusChanged(focused, direction, previouslyFocusedRect);
         }
@@ -263,6 +264,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     public boolean onPreDraw() {
         boolean draw = super.onPreDraw();
         mKeepScrollPosition = false;
+        mCursorScrollOwed = false;
         return draw;
     }
 
@@ -665,11 +667,12 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         }
 
         int heightBefore = getLayout() == null ? 0 : getLayout().getHeight();
-        // A layout that only the icons ask for must not undo a scroll away from the cursor. It follows the cursor only
-        // while a scroll to it is under way, which has to be aimed again as icons arrive above it.
+        // A layout that only the icons ask for must not undo a scroll away from the cursor, even one that has just
+        // brought the cursor into view. It follows a cursor that has just changed, and one that is being scrolled to,
+        // which has to be aimed again as icons arrive above it.
         boolean resized = mFollowAfterResize;
         mFollowAfterResize = false;
-        boolean keepScroll = scrollView != null && isFocused() && !resized && !mFollowingCursor
+        boolean keepScroll = scrollView != null && isFocused() && !resized && !mFollowingCursor && !mCursorScrollOwed
                 && !isLayoutRequested();
         if (scrollView != null && isCursorInView(scrollView, scrollView.getHeight())) {
             mFollowingCursor = false;
@@ -767,8 +770,10 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         viewport.post(() -> scrollViewport(viewport, scrollY, false));
     }
 
-    private static void scrollViewport(NestedScrollView viewport, int y, boolean animate) {
+    private void scrollViewport(NestedScrollView viewport, int y, boolean animate) {
         if (animate) {
+            // This replaces a scroll to the cursor. A plain one, restoring a position, lets it carry on.
+            mFollowingCursor = false;
             viewport.smoothScrollTo(0, y);
         } else {
             viewport.scrollTo(0, y);

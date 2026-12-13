@@ -64,6 +64,36 @@ class ChecklistUndoKeeperBenchmarkTest {
         assertEquals(BOXES, text.getSpans(0, text.length, CheckableSpan::class.java).size)
     }
 
+    @Test
+    fun undosAfterManyOthersOnALongerChecklistStayQuickAndKeepTypingCheap() {
+        val editText = longChecklist(lines = 2_000)
+        val connection = editText.onCreateInputConnection(EditorInfo())!!
+        // Ten Enters, each an undo state of its own as it is at a different line end, from the bottom up.
+        for (line in 1_900 downTo 100 step 200) {
+            editText.setSelection(lineEnd(editText, line))
+            connection.commitText("\n", 1)
+        }
+
+        val undos = LongArray(10) {
+            val start = System.nanoTime()
+            assertTrue(editText.onTextContextMenuItem(android.R.id.undo))
+            System.nanoTime() - start
+        }
+        val text = editText.text!!
+        val middle = text.length / 2
+        val keystroke = medianNanos {
+            text.insert(middle, "a")
+            text.delete(middle, middle + 1)
+        } / 2
+        println(
+            "BENCHMARK ten undos of Enter on ${text.length} chars and 2000 boxes: " +
+                "first ${undos.first() / 1_000}us, tenth ${undos.last() / 1_000}us; " +
+                "a keystroke after them, keeper included, ${keystroke}ns"
+        )
+
+        assertEquals(2_000, text.getSpans(0, text.length, CheckableSpan::class.java).size)
+    }
+
     private fun ChecklistUndoKeeper.typed(text: CharSequence, at: Int, removed: Int, inserted: Int) {
         beforeTextChanged(text, at, removed, inserted)
         onTextChanged(text, at, removed, inserted)
@@ -81,9 +111,16 @@ class ChecklistUndoKeeperBenchmarkTest {
         return rounds[ROUNDS / 2]
     }
 
-    /** About 50,000 characters in [BOXES] checklist lines, every fourth one checked, with the editor's conversion. */
-    private fun longChecklist(): SimplenoteEditText {
-        val content = (0 until BOXES).joinToString("\n") { index ->
+    private fun lineEnd(editText: SimplenoteEditText, line: Int): Int {
+        val text = editText.text!!
+        var end = -1
+        repeat(line + 1) { end = text.indexOf('\n', end + 1) }
+        return end
+    }
+
+    /** [lines] checklist lines of about 50 characters, every fourth one checked, with the editor's conversion. */
+    private fun longChecklist(lines: Int = BOXES): SimplenoteEditText {
+        val content = (0 until lines).joinToString("\n") { index ->
             val marker = if (index % 4 == 0) "- [x]" else "- [ ]"
             "$marker item ${index.toString().padStart(4, '0')} with enough words to fill up a line ok"
         }

@@ -83,6 +83,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     private var mHasReportedLayoutOutOfSync = false
     private var mFollowingCursor = false
     private var mKeepScrollPosition = false
+    private var mCursorScrollOwed = false
     private var mFollowAfterResize = false
     private var mChecklistIconWindow: ChecklistIconWindow? = null
     private var mChecklistViewTreeObserver: ViewTreeObserver? = null
@@ -221,6 +222,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
         mKeepScrollPosition = false
+        mCursorScrollOwed = true
         if (listeners != null) {
             for (l in listeners) {
                 l!!.onSelectionChanged(selStart, selEnd)
@@ -242,7 +244,6 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         }
 
         super.onFocusChanged(focused, direction, previouslyFocusedRect)
-        mKeepScrollPosition = false
         mChecklistAccessibilityHelper?.onFocusChanged(focused, direction, previouslyFocusedRect)
     }
 
@@ -266,6 +267,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     override fun onPreDraw(): Boolean {
         val draw = super.onPreDraw()
         mKeepScrollPosition = false
+        mCursorScrollOwed = false
         return draw
     }
 
@@ -680,11 +682,13 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         }
 
         val heightBefore = if (layout == null) 0 else layout.height
-        // A layout that only the icons ask for must not undo a scroll away from the cursor. It follows the cursor only
-        // while a scroll to it is under way, which has to be aimed again as icons arrive above it.
+        // A layout that only the icons ask for must not undo a scroll away from the cursor, even one that has just
+        // brought the cursor into view. It follows a cursor that has just changed, and one that is being scrolled to,
+        // which has to be aimed again as icons arrive above it.
         val resized = mFollowAfterResize
         mFollowAfterResize = false
-        val keepScroll = scrollView != null && isFocused && !resized && !mFollowingCursor && !isLayoutRequested
+        val keepScroll = scrollView != null && isFocused && !resized && !mFollowingCursor && !mCursorScrollOwed &&
+            !isLayoutRequested
         if (scrollView != null && isCursorInView(scrollView, scrollView.height)) {
             mFollowingCursor = false
         }
@@ -781,6 +785,8 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
     private fun scrollViewport(viewport: NestedScrollView, y: Int, animate: Boolean) {
         if (animate) {
+            // This replaces a scroll to the cursor. A plain one, restoring a position, lets it carry on.
+            mFollowingCursor = false
             viewport.smoothScrollTo(0, y)
         } else {
             viewport.scrollTo(0, y)

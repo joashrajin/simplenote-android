@@ -164,7 +164,8 @@ class SimplenoteEditTextScrollPositionTest {
         followUnseenByTheWindow(scroll, editor)
         val match = requireNotNull(editor.text).indexOf("plain 41")
 
-        editor.scrollViewportToOffset(scroll, match, false)
+        // Animated, as the editor scrolls to search matches.
+        editor.scrollViewportToOffset(scroll, match, true)
         settle(scroll)
 
         val layout = requireNotNull(editor.layout)
@@ -181,6 +182,79 @@ class SimplenoteEditTextScrollPositionTest {
         touch(editor)
 
         scroll.layoutParams = FrameLayout.LayoutParams(WIDTH, HEIGHT / 2)
+        settle(scroll)
+
+        assertCursorInView(scroll, editor)
+    }
+
+    /** A fling can bring the cursor into view just before the icons above it arrive and push it out again. */
+    @Test
+    fun aScrollThatBringsTheCursorIntoViewStaysAsIconsArriveAboveIt() {
+        val (scroll, editor) = focusedEditor()
+        editor.setSelection(requireNotNull(editor.layout).getLineStart(FAR_LINE))
+        settle(scroll)
+        swipeTo(scroll, editor, 0)
+        settle(scroll)
+        val before = icons(editor)
+
+        putAtTheBottom(scroll, editor, FAR_LINE)
+        val scrolled = scroll.scrollY
+        assertCursorInView(scroll, editor)
+        settle(scroll)
+
+        assertTrue("Expected icons to arrive above the cursor", icons(editor) > before)
+        assertEquals(scrolled, scroll.scrollY)
+    }
+
+    /** A finger or a wheel can take a cursor that was in view out of it between an icon update and its frame. */
+    @Test
+    fun aScrollPastTheCursorBeforeTheNewLayoutStays() {
+        val (scroll, editor) = focusedEditor()
+        editor.setSelection(requireNotNull(editor.layout).getLineStart(MIDDLE_LINE))
+        settle(scroll)
+        touch(editor)
+        scroll.scrollTo(0, HEIGHT / 2)
+        assertCursorInView(scroll, editor)
+
+        editor.updateChecklistIconWindow()
+        assertTrue("Expected the update to ask for a layout", editor.isLayoutRequested)
+        scroll.scrollTo(0, HEIGHT * 2)
+        settle(scroll)
+
+        assertEquals(HEIGHT * 2, scroll.scrollY)
+    }
+
+    /** Up to Android 8.1 an icon change leaves no layout to judge the cursor by until the next pass. */
+    @Test
+    @Config(sdk = [27])
+    fun aScrollPastTheCursorStaysWhereAnIconChangeDropsTheLayout() = aScrollPastTheCursorBeforeTheNewLayoutStays()
+
+    /** As the editor sets a note again for a change from another device, restoring the saved position after. */
+    @Test
+    fun textSyncedInAboveTheCursorLeavesItInView() {
+        val (scroll, editor) = focusedEditor()
+        cursorOnTheBottomLine(scroll, editor)
+        val saved = scroll.scrollY
+        val line = editor.layout.getLineStart(BOTTOM_LINE)
+        val word = editor.text.substring(line + 2, editor.layout.getLineEnd(BOTTOM_LINE) - 1)
+        val content = "synced line\n".repeat(SYNCED_LINES) + editor.plainTextContent
+
+        editor.setText(content)
+        scroll.post { editor.scrollViewportTo(scroll, saved) }
+        editor.setSelection(content.indexOf(word))
+        editor.processChecklists()
+        settle(scroll)
+
+        assertCursorInView(scroll, editor)
+    }
+
+    @Test
+    fun aCursorMovedJustBeforeAQueuedIconUpdateIsStillFollowed() {
+        val (scroll, editor) = focusedEditor()
+        swipeTo(scroll, editor, requireNotNull(editor.layout).height / 2)
+
+        editor.setSelection(2)
+        editor.updateChecklistIconWindow()
         settle(scroll)
 
         assertCursorInView(scroll, editor)
@@ -378,5 +452,8 @@ class SimplenoteEditTextScrollPositionTest {
         const val STEPS = 8
         const val FRAMES = 10
         const val BOTTOM_LINE = 21
+        const val MIDDLE_LINE = 8
+        const val FAR_LINE = 61
+        const val SYNCED_LINES = 8
     }
 }

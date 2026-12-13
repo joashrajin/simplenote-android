@@ -383,6 +383,127 @@ class SimplenoteEditTextUndoTest {
     }
 
     @Test
+    fun undoingAPasteOfTheSameTextOverItBringsTheBoxesBack() {
+        val editText = editor("- [x] a\n- [ ] b")
+        // Copied and pasted back over the selection: the clipboard keeps no CheckableSpan.
+        editText.setSelection(0, editText.length())
+        connection(editText).commitText(editText.text.toString(), 1)
+        assertEquals("\u00a0 a\n\u00a0 b", editText.plainTextContent)
+
+        undo(editText)
+
+        assertSaved(editText, "- [x] a\n- [ ] b")
+    }
+
+    @Test
+    fun undoingAPasteThatReadsTheSameButIsCheckedOtherwiseBringsTheOldStatesBack() {
+        val editText = editor("- [x] a\n- [ ] b")
+        editText.setSelection(0, editText.length())
+        connection(editText).commitText("- [ ] a\n- [x] b", 1)
+        assertEquals("- [ ] a\n- [x] b", editText.plainTextContent)
+
+        undo(editText)
+
+        assertSaved(editText, "- [x] a\n- [ ] b")
+    }
+
+    @Test
+    fun undoingEditsThatMergedIntoAPasteOfTheSameTextGoesBackToBeforeThePaste() {
+        val editText = editor("- [ ] milk")
+        editText.setSelection(0, editText.length())
+        connection(editText).commitText("- [ ] milk", 1)
+        toggle(editText, 0)
+        type(editText, "\n", at = editText.length())
+        type(editText, "\n", at = editText.length())
+        assertEquals("- [x] milk\n", editText.plainTextContent)
+
+        undo(editText)
+
+        assertSaved(editText, "- [ ] milk")
+    }
+
+    @Test
+    fun undoingAChecklistPastedOverANoBreakSpaceLeavesItText() {
+        val editText = editor("\u00a0 milk")
+        editText.setSelection(0, editText.length())
+        connection(editText).commitText("- [ ] milk", 1)
+        assertEquals("- [ ] milk", editText.plainTextContent)
+
+        undo(editText)
+
+        assertSaved(editText, "\u00a0 milk")
+    }
+
+    @Test
+    fun typingOverASelectedBoxSavesWhatWasTypedAndUndoingItBringsTheBoxBack() {
+        val editText = editor("- [x] milk")
+        editText.setSelection(0, 1)
+        connection(editText).commitText("a", 1)
+        assertSaved(editText, "a milk")
+
+        undo(editText)
+
+        assertSaved(editText, "- [x] milk")
+    }
+
+    @Test
+    fun aComposedWordPutBackUnchangedLeavesTheRedoInPlace() {
+        val editText = editor("- [ ] milk\n- [x] eggs")
+        type(editText, "\n", at = editText.length())
+        undo(editText)
+        // A keyboard composes a word again and leaves it as it was: TextView records nothing and keeps its redo.
+        val connection = connection(editText)
+        connection.setComposingRegion(9, 13)
+        connection.setComposingText("eggs", 1)
+        connection.finishComposingText()
+
+        redo(editText)
+
+        assertSaved(editText, "- [ ] milk\n- [x] eggs\n- [ ] ")
+    }
+
+    @Test
+    fun tenUndosOfEnterOnALongChecklistPutEveryBoxBack() {
+        val content = longChecklist(lines = 2_000)
+        val editText = editor(content)
+        assertTrue(editText.length() > 120_000)
+        // From the bottom up, so that each Enter is its own undo state at a line end that has not moved.
+        for (line in 1_900 downTo 100 step 200) {
+            type(editText, "\n", at = lineEnd(editText, line))
+        }
+
+        repeat(10) { undo(editText) }
+
+        assertSaved(editText, content)
+    }
+
+    @Test
+    fun manyUndosAndRedosOfOneEnterOnALongChecklistKeepEveryBox() {
+        val content = longChecklist(lines = 1_000)
+        val editText = editor(content)
+        type(editText, "\n", at = editText.length())
+        val entered = editText.plainTextContent
+
+        repeat(20) { press ->
+            if (press % 2 == 0) undo(editText) else redo(editText)
+            assertEquals(if (press % 2 == 0) content else entered, editText.plainTextContent)
+        }
+    }
+
+    @Test
+    fun anUndoPastTheEndOfTheLogKeepsTheBoxesOnTheTextItLeftAsItWas() {
+        val editText = editor("- [x] milk\n- [ ] eggs")
+        type(editText, "\n", at = editText.length())
+        // Typing at the end merges into the Enter's undo state, and pushes its start out of the keeper's log.
+        val connection = connection(editText)
+        repeat(10_050) { connection.commitText("z", 1) }
+
+        undo(editText)
+
+        assertSaved(editText, "- [x] milk\n- [ ] eggs")
+    }
+
+    @Test
     fun controlZKeepsEveryMarker() {
         val editText = editor("- [ ] milk\n- [x] eggs")
         type(editText, "\n", at = editText.length())
@@ -401,6 +522,19 @@ class SimplenoteEditTextUndoTest {
         assertTrue(connection(editText).performContextMenuAction(android.R.id.undo))
 
         assertSaved(editText, "- [ ] milk\n- [x] eggs")
+    }
+
+    /** [lines] checklist lines of 65 characters in the editor, every third one checked. */
+    private fun longChecklist(lines: Int) = (0 until lines).joinToString("\n") { index ->
+        val marker = if (index % 3 == 0) "- [x]" else "- [ ]"
+        "$marker item ${index.toString().padStart(4, '0')} with enough words to fill up the whole line nicely"
+    }
+
+    private fun lineEnd(editText: SimplenoteEditText, line: Int): Int {
+        val text = editText.text!!
+        var end = -1
+        repeat(line + 1) { end = text.indexOf('\n', end + 1) }
+        return end
     }
 
     private fun undo(editText: SimplenoteEditText) {

@@ -1,5 +1,7 @@
 package com.automattic.simplenote
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Looper
 import android.view.View
 import androidx.core.graphics.Insets
@@ -11,6 +13,7 @@ import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.boundsIn
 import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.dp
 import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.layOut
 import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.systemInsets
+import com.automattic.simplenote.utils.ThemeUtils
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -22,6 +25,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * The info sheet opens at half height in an edge-to-edge window. Its visible part must end above
@@ -31,6 +35,7 @@ import org.robolectric.annotation.Config
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class InfoBottomSheetDialogInsetsTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
@@ -59,6 +64,18 @@ class InfoBottomSheetDialogInsetsTest {
                 )
                 val sheet = decor.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
                 assertEquals(0, sheet.paddingBottom)
+
+                val frame = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+                decor.draw(Canvas(frame))
+                val surface = ThemeUtils.getColorFromAttribute(
+                    sheetDialog.requireDialog().context,
+                    R.attr.colorSurfaceContainerLow
+                )
+                assertEquals(
+                    "the strip under the sheet should take the sheet colour",
+                    Integer.toHexString(surface),
+                    Integer.toHexString(frame.getPixel(WIDTH / 2, HEIGHT - navigationBar / 2))
+                )
             }
         }
     }

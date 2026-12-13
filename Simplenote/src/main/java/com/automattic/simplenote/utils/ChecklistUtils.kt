@@ -70,37 +70,50 @@ object ChecklistUtils {
     }
 
     /**
-     * Converts the checked and then the unchecked checklists of a note for the editor. No icon is added before every
-     * marker has been replaced: a replacement moves the spans after it, and the editor's layout reflows the paragraph
-     * of every [CenteredImageSpan] that moves, so icons added along the way cost a reflow for every pair of checklists
-     * and a long list freezes the note as it opens.
+     * Converts a note's checklists for the editor in one pass, front to back, with every icon added afterwards. A
+     * replacement moves whatever follows it: the editor's layout reflows the paragraph of every [CenteredImageSpan]
+     * that moves, and every span that moves is reported to the text's watchers. Either done for each pair of checklists
+     * freezes a long list as it opens.
      */
     @JvmStatic
     fun addEditorChecklistSpans(context: Context, editable: Editable, checkedColor: Int, uncheckedColor: Int) {
-        val checked = replaceWithCheckables(editable, CHECKLIST_REGEX_LINES_CHECKED)
-        val unchecked = replaceWithCheckables(editable, CHECKLIST_REGEX_LINES_UNCHECKED)
+        val checked = collectChecklistMatches(editable, CHECKLIST_REGEX_LINES_CHECKED)
+        val boxes = (checked.map { it to checkedColor } +
+            uncheckedAfter(editable, checked).map { it to uncheckedColor })
+            .sortedBy { it.first.start }
 
-        for ((checkableSpans, color) in listOf(checked to checkedColor, unchecked to uncheckedColor)) {
-            for (checkableSpan in checkableSpans) {
-                val start = editable.getSpanStart(checkableSpan)
-                // A replacement that covers a checkbox removes its span.
-                if (start >= 0) {
-                    addCheckboxIcon(context, editable, start, checkableSpan.isChecked, color, false)
-                }
-            }
+        var removed = 0
+        for ((match, _) in boxes) {
+            editable.replace(match.start - removed, match.end - removed, checkbox(match.checkableSpan))
+            removed += match.end - match.start - 1
+        }
+        for ((match, color) in boxes) {
+            val start = editable.getSpanStart(match.checkableSpan)
+            addCheckboxIcon(context, editable, start, match.checkableSpan.isChecked, color, false)
         }
     }
 
     /**
-     * Replaces each checklist matched by [regex] with a no-break space carrying a [CheckableSpan], which follows its
-     * text through later replacements. It goes front to back so that the pass shifts none of its own spans.
+     * The unchecked checklists, matched in the text as it reads once the [checked] ones are boxes, since a box can
+     * count as the space before the marker that follows it. The offsets are those of [text] as it is now.
      */
-    private fun replaceWithCheckables(editable: Editable, regex: String): List<CheckableSpan> {
+    private fun uncheckedAfter(text: CharSequence, checked: List<ChecklistMatch>): List<ChecklistMatch> {
+        val boxed = StringBuilder(text.length)
+        var copied = 0
+        for (match in checked) {
+            boxed.append(text, copied, match.start).append(CHAR_NO_BREAK_SPACE)
+            copied = match.end
+        }
+        boxed.append(text, copied, text.length)
+
+        var next = 0
         var removed = 0
-        return collectChecklistMatches(editable, regex).map { (start, end, checkableSpan) ->
-            editable.replace(start - removed, end - removed, checkbox(checkableSpan))
-            removed += end - start - 1
-            checkableSpan
+        return collectChecklistMatches(boxed, CHECKLIST_REGEX_LINES_UNCHECKED).map { match ->
+            while (next < checked.size && checked[next].start - removed < match.start) {
+                removed += checked[next].end - checked[next].start - 1
+                next++
+            }
+            match.copy(start = match.start + removed, end = match.end + removed)
         }
     }
 

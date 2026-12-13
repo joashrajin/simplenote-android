@@ -677,7 +677,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         if (changes > 0 && (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || changes >= CHECKLIST_ICON_BULK_CHANGE)) {
             fixLineSpacing()
         } else if (changes > 0 && layout != null && layout.height != heightBefore) {
-            // Not for icons that fit their lines: the reflow asks for a layout, which scrolls a focused editor back.
+            // Icons that fit their lines, as with large fonts, move nothing.
             redrawLinesBelowIconChanges(editable)
         }
         mKeepScrollPosition = mKeepScrollPosition or (keepScroll && isLayoutRequested)

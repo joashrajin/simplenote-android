@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.content.Intent
+import android.os.Bundle
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
@@ -9,9 +10,12 @@ import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.widgets.SimplenoteEditText
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -76,7 +80,10 @@ class NoteEditorActivityRecreationTest {
         controller.get().findViewById<View>(R.id.button_next).performClick()
         finishScroll(scrollView)
         val scrolledDown = scrollView.scrollY
-        assertTrue("Next should scroll down to the second match, scrollY went from $start to $scrolledDown", scrolledDown > start)
+        assertTrue(
+            "Next should scroll down to the second match, scrollY went from $start to $scrolledDown",
+            scrolledDown > start
+        )
 
         controller.get().findViewById<View>(R.id.button_previous).performClick()
         finishScroll(scrollView)
@@ -87,13 +94,56 @@ class NoteEditorActivityRecreationTest {
     }
 
     @Test
-    fun ctrlShiftCInsertsChecklistWithoutCrashing() {
+    fun ctrlShiftCAddsAChecklistToTheRestoredEditor() {
+        editor().setSelection(0)
+
         assertTrue(pressKey(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON))
+        idle()
+
+        assertTrue(editor().plainTextContent.startsWith("- [ ] Line 0\nLine 1\n"))
     }
 
     @Test
-    fun ctrlIShowsInformationWithoutCrashing() {
+    fun ctrlIShowsTheRestoredNotesInformation() {
         assertTrue(pressKey(KeyEvent.KEYCODE_I, KeyEvent.META_CTRL_ON))
+        idle()
+
+        assertNotNull(controller.get().supportFragmentManager.findFragmentByTag(InfoBottomSheetDialog.TAG))
+    }
+
+    @Test
+    fun ctrlSShowsTheRestoredNotesShareSheet() {
+        assertTrue(pressKey(KeyEvent.KEYCODE_S, KeyEvent.META_CTRL_ON))
+        idle()
+
+        assertNotNull(controller.get().supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG))
+    }
+
+    @Test
+    fun aSavedStateWithoutTheEditorStillOpensTheNote() {
+        controller.pause().stop().destroy()
+        val intent = Intent(ApplicationProvider.getApplicationContext(), NoteEditorActivity::class.java)
+            .putExtra(NoteEditorFragment.ARG_ITEM_ID, NOTE_KEY)
+
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent)
+            .create(Bundle()).start().postCreate(Bundle()).resume().visible()
+
+        waitForNoteInEditor()
+        assertEquals(NOTE_KEY, editorFragment().requireArguments().getString(NoteEditorFragment.ARG_ITEM_ID))
+    }
+
+    @Test
+    fun searchOffsetsWithAPartialMatchOpenTheNoteWithoutASearchBar() {
+        controller.pause().stop().destroy()
+        // "column token start length" is four numbers: three cannot be read as a match.
+        val intent = Intent(ApplicationProvider.getApplicationContext(), NoteEditorActivity::class.java)
+            .putExtra(NoteEditorFragment.ARG_ITEM_ID, NOTE_KEY)
+            .putExtra(NoteEditorFragment.ARG_MATCH_OFFSETS, "0 0 5")
+
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
+
+        waitForNoteInEditor()
+        assertNotEquals(View.VISIBLE, controller.get().findViewById<View>(R.id.search_match_bar).visibility)
     }
 
     @Test
@@ -114,6 +164,8 @@ class NoteEditorActivityRecreationTest {
         idle()
         return activity.onKeyUp(keyCode, KeyEvent(0, 0, KeyEvent.ACTION_UP, keyCode, 0, metaState))
     }
+
+    private fun editor(): SimplenoteEditText = editorFragment().requireView().findViewById(R.id.note_content)
 
     private fun editorFragment(): NoteEditorFragment =
         controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()

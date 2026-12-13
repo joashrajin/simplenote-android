@@ -123,23 +123,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         }
 
         if (savedInstanceState == null) {
-            // Create the note editor fragment
-            val arguments = Bundle()
-            arguments.putString(NoteEditorFragment.ARG_ITEM_ID, mNoteId)
-            arguments.putBoolean(
-                NoteEditorFragment.ARG_IS_FROM_WIDGET,
-                intent.getBooleanExtra(NoteEditorFragment.ARG_IS_FROM_WIDGET, false)
-            )
-
-            val isNewNote = intent.getBooleanExtra(NoteEditorFragment.ARG_NEW_NOTE, false)
-            arguments.putBoolean(NoteEditorFragment.ARG_NEW_NOTE, isNewNote)
-            if (intent.hasExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)) {
-                arguments.putString(
-                    NoteEditorFragment.ARG_MATCH_OFFSETS,
-                    intent.getStringExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)
-                )
-            }
-
+            val arguments = fragmentArguments(intent)
             mNoteEditorFragment!!.arguments = arguments
             noteMarkdownFragment = NoteMarkdownFragment()
             noteMarkdownFragment.arguments = arguments
@@ -161,7 +145,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                         }
 
                         if (mNoteId != null) {
-                            mNoteEditorStreams!!.setPreviewEnabled(mNoteId!!, position == INDEX_TAB_PREVIEW) { note ->
+                            mNoteEditorStreams!!.setPreviewEnabled(
+                                mNoteId!!,
+                                position == INDEX_TAB_PREVIEW
+                            ) { note ->
                                 if (note != null) {
                                     mNote = note
                                 }
@@ -182,11 +169,14 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         } else {
             // Keep the editor the fragment manager restored. It is the one the pager shows, so
             // search navigation and keyboard shortcuts have to reach it, not a new instance that
-            // is never attached. Fall back to the new instance only when nothing was restored.
+            // is never attached. Fall back to a new instance, set up as on a first launch, only
+            // when nothing was restored.
             val restoredEditorFragment = supportFragmentManager.getFragment(savedInstanceState, STATE_TAB_EDIT)
 
             if (restoredEditorFragment is NoteEditorFragment) {
                 mNoteEditorFragment = restoredEditorFragment
+            } else {
+                mNoteEditorFragment!!.arguments = fragmentArguments(intent)
             }
 
             mNoteEditorFragmentPagerAdapter!!.addFragment(
@@ -194,7 +184,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 getString(R.string.tab_edit)
             )
             mNoteEditorFragmentPagerAdapter!!.addFragment(
-                supportFragmentManager.getFragment(savedInstanceState, STATE_TAB_PREVIEW),
+                supportFragmentManager.getFragment(savedInstanceState, STATE_TAB_PREVIEW)
+                    ?: NoteMarkdownFragment().apply { arguments = fragmentArguments(intent) },
                 getString(R.string.tab_preview)
             )
 
@@ -205,8 +196,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         }
 
         if (intent.hasExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)) {
-            setUpSearchMatchBar(intent)
-            isSearchMatch = true
+            isSearchMatch = setUpSearchMatchBar(intent)
         }
 
         mViewPager!!.adapter = mNoteEditorFragmentPagerAdapter
@@ -503,11 +493,34 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         }
     }
 
+    /** The location of the current search match, or 0 when the search offsets held no match. */
     fun getCurrentSearchMatchIndexLocation(): Int {
-        return mSearchMatchIndexes!![mSearchMatchIndex]
+        return mSearchMatchIndexes?.getOrNull(mSearchMatchIndex) ?: 0
     }
 
-    private fun setUpSearchMatchBar(intent: Intent) {
+    /** What the editor and preview fragments are given on a first launch, read from [intent]. */
+    private fun fragmentArguments(intent: Intent): Bundle {
+        val arguments = Bundle()
+        arguments.putString(NoteEditorFragment.ARG_ITEM_ID, mNoteId)
+        arguments.putBoolean(
+            NoteEditorFragment.ARG_IS_FROM_WIDGET,
+            intent.getBooleanExtra(NoteEditorFragment.ARG_IS_FROM_WIDGET, false)
+        )
+        arguments.putBoolean(
+            NoteEditorFragment.ARG_NEW_NOTE,
+            intent.getBooleanExtra(NoteEditorFragment.ARG_NEW_NOTE, false)
+        )
+        if (intent.hasExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)) {
+            arguments.putString(
+                NoteEditorFragment.ARG_MATCH_OFFSETS,
+                intent.getStringExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)
+            )
+        }
+        return arguments
+    }
+
+    /** Shows the bar that steps through the search matches, and returns false when there are none to step through. */
+    private fun setUpSearchMatchBar(intent: Intent): Boolean {
         if (mSearchMatchIndexes == null) {
             val matchOffsets = intent.getStringExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)
             val matches: Array<String> =
@@ -519,7 +532,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             // represent the location of the match: "column token start length" ex: "1 3 3 7"
             var i = MATCH_INDEX_START
             var j = 0
-            while (i < matches.size) {
+            // Malformed offsets can leave a partial group at the end, which has no start to read.
+            while (i < matches.size && j < matchesStart.size) {
                 matchesStart[j] = matches[i]
                 i += MATCH_INDEX_COUNT
                 j++
@@ -534,6 +548,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             for (k in matchesStart.indices) {
                 mSearchMatchIndexes!![k] = Integer.parseInt(matchesStart[k])
             }
+        }
+
+        if (mSearchMatchIndexes!!.isEmpty()) {
+            return false
         }
 
         mSearchMatchBar = findViewById(R.id.search_match_bar)
@@ -593,6 +611,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         mNoteEditorFragment!!.scrollToMatch(mSearchMatchIndexes!![mSearchMatchIndex])
         setSearchMatchBarVisible(true)
         updateSearchMatchBarStatus()
+        return true
     }
 
     private fun togglePreview() {

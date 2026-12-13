@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
@@ -289,6 +290,75 @@ class SimplenoteEditTextScrollPositionTest {
         assertCursorInView(scroll, editor)
     }
 
+    /** The scroll view keeps a touch to itself while it is scrolling, so the editor hears nothing of this one. */
+    @Test
+    fun aTouchThatStopsAScrollToTheCursorEndsIt() {
+        val (scroll, editor) = focusedEditor()
+        followUnderWay(scroll, editor)
+
+        press(scroll, WIDTH / 2f)
+        scroll.scrollTo(0, HEIGHT)
+        settle(scroll)
+
+        assertEquals(HEIGHT, scroll.scrollY)
+    }
+
+    /** The touch can land after an icon update has asked for the layout that would aim the scroll again. */
+    @Test
+    fun aTouchCancelsAScrollToTheCursorThatWaitsForItsLayout() {
+        val (scroll, editor) = focusedEditor()
+        followUnderWay(scroll, editor)
+        // Part of the way there, where the icon window has more to do.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(100))
+        scroll.computeScroll()
+        editor.updateChecklistIconWindow()
+        assertTrue("Expected the update to ask for a layout", editor.isLayoutRequested)
+
+        press(scroll, WIDTH / 2f)
+        val stopped = scroll.scrollY
+        settle(scroll)
+
+        assertEquals(stopped, scroll.scrollY)
+    }
+
+    @Test
+    fun aTouchBesideTheEditorEndsAScrollToTheCursor() {
+        val (scroll, editor) = focusedEditor()
+        followUnseenByTheWindow(scroll, editor)
+
+        press(scroll, 2f)
+        scroll.scrollTo(0, HEIGHT)
+        settle(scroll)
+
+        assertEquals(HEIGHT, scroll.scrollY)
+    }
+
+    /** A wheel beside the text reaches the outer scroll view. */
+    @Test
+    fun aWheelBesideTheTextEndsAScrollToTheCursor() {
+        val (scroll, editor) = focusedEditor()
+        followUnseenByTheWindow(scroll, editor)
+
+        turnWheel(scroll)
+        scroll.scrollTo(0, HEIGHT)
+        settle(scroll)
+
+        assertEquals(HEIGHT, scroll.scrollY)
+    }
+
+    /** A wheel over the text reaches the editor, and then the inner scroll view, which scrolls the outer one. */
+    @Test
+    fun aWheelOverTheTextEndsAScrollToTheCursor() {
+        val (scroll, editor) = focusedEditor()
+        followUnseenByTheWindow(scroll, editor)
+
+        turnWheel(editor)
+        scroll.scrollTo(0, HEIGHT)
+        settle(scroll)
+
+        assertEquals(HEIGHT, scroll.scrollY)
+    }
+
     /** As the keyboard changing height while the note is scrolled away from the cursor. */
     @Test
     fun aResizeAlongsideAnIconLayoutDoesNotPullTheEditorBack() {
@@ -445,6 +515,26 @@ class SimplenoteEditTextScrollPositionTest {
         scroll.viewTreeObserver.dispatchOnPreDraw()
     }
 
+    private fun turnWheel(view: View) {
+        val wheel = MotionEvent.PointerCoords().apply { setAxisValue(MotionEvent.AXIS_VSCROLL, WHEEL_UP) }
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(
+            now, now, MotionEvent.ACTION_SCROLL, 1, arrayOf(MotionEvent.PointerProperties()), arrayOf(wheel),
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0
+        )
+        view.dispatchGenericMotionEvent(event)
+        event.recycle()
+    }
+
+    private fun press(view: View, x: Float) {
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(now, now, action, x, HEIGHT / 2f, 0)
+            view.dispatchTouchEvent(event)
+            event.recycle()
+        }
+    }
+
     private companion object {
         const val LINES = 90
         const val WIDTH = 400
@@ -455,5 +545,6 @@ class SimplenoteEditTextScrollPositionTest {
         const val MIDDLE_LINE = 8
         const val FAR_LINE = 61
         const val SYNCED_LINES = 8
+        const val WHEEL_UP = 1f
     }
 }

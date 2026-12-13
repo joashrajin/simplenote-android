@@ -3,6 +3,7 @@ package com.automattic.simplenote.widgets;
 import static com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_ID;
 import static com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
@@ -87,6 +88,18 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
             }
             scheduleChecklistIconWindowUpdate();
         }
+    };
+    // A scroll view keeps a touch to itself while it is scrolling, and takes the ones beside the editor, so the editor
+    // hears of neither. Either way the user has taken over from a scroll to the cursor.
+    private final View.OnTouchListener mChecklistViewportTouchListener = (view, event) -> {
+        stopFollowingCursor();
+        return false;
+    };
+    private final View.OnGenericMotionListener mChecklistViewportWheelListener = (view, event) -> {
+        if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
+            stopFollowingCursor();
+        }
+        return false;
     };
     private View mChecklistViewport;
     private int mChecklistIconPinnedLimit = -1;
@@ -242,11 +255,33 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     }
 
     @Override
+    public void setText(CharSequence text, BufferType type) {
+        // Another text altogether, so a scroll to the old one's cursor is over.
+        mFollowingCursor = false;
+        super.setText(text, type);
+    }
+
+    @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-            mFollowingCursor = false;
+            stopFollowingCursor();
         }
         return super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        // A wheel over the text: the inner scroll view takes it after this, so the outer one's listener never sees it.
+        if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
+            stopFollowingCursor();
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    /** The user has the scroll now. A scroll to the cursor under way is off, its next aim too if a layout waits. */
+    private void stopFollowingCursor() {
+        mKeepScrollPosition |= mFollowingCursor && isLayoutRequested();
+        mFollowingCursor = false;
     }
 
     /** TextView scrolls to its cursor through here, also after a new layout that left the cursor where it was. */
@@ -293,6 +328,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     }
 
     @Override
+    @SuppressLint("ClickableViewAccessibility") // The viewport's touches are only watched, never taken.
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         mChecklistViewTreeObserver = getViewTreeObserver();
@@ -301,6 +337,8 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         mChecklistViewport = findChecklistScrollView();
         if (mChecklistViewport != null) {
             mChecklistViewport.addOnLayoutChangeListener(mChecklistViewportListener);
+            mChecklistViewport.setOnTouchListener(mChecklistViewportTouchListener);
+            mChecklistViewport.setOnGenericMotionListener(mChecklistViewportWheelListener);
         }
         scheduleChecklistIconWindowUpdate();
     }
@@ -315,8 +353,14 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         }
         if (mChecklistViewport != null) {
             mChecklistViewport.removeOnLayoutChangeListener(mChecklistViewportListener);
+            mChecklistViewport.setOnTouchListener(null);
+            mChecklistViewport.setOnGenericMotionListener(null);
             mChecklistViewport = null;
         }
+        mFollowingCursor = false;
+        mKeepScrollPosition = false;
+        mCursorScrollOwed = false;
+        mFollowAfterResize = false;
         super.onDetachedFromWindow();
     }
 

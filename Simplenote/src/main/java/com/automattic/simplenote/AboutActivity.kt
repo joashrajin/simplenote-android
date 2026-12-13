@@ -28,8 +28,9 @@ open class AboutActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setTitle(R.string.about)
-        // The About screen is blue in both modes, so force light bar icons.
-        SystemBarUtils.applyEdgeToEdge(this, false)
+        // The About screen is blue in both modes, so force light bar icons, and keep the blue under
+        // three-button navigation instead of the platform's dark scrim.
+        SystemBarUtils.applyEdgeToEdge(this, lightSystemBars = false, enforceNavigationBarContrast = false)
         setScreenContent(PrefUtils.versionInfo().toString(), Calendar.getInstance().get(Calendar.YEAR))
     }
 

@@ -32,11 +32,16 @@ object SystemBarUtils {
      * Goes edge to edge with transparent system bars whose icon appearance follows the theme:
      * dark icons on light themes, light icons on dark themes. Pass [lightSystemBars] explicitly
      * for windows whose bar area does not match the theme's lightness (e.g. the blue About
-     * screen).
+     * screen). [enforceNavigationBarContrast] keeps the platform scrim behind three-button
+     * navigation; turn it off for windows whose own background already belongs under the bar.
      */
     @JvmStatic
     @JvmOverloads
-    fun applyEdgeToEdge(activity: ComponentActivity, lightSystemBars: Boolean = isLightTheme(activity)) {
+    fun applyEdgeToEdge(
+        activity: ComponentActivity,
+        lightSystemBars: Boolean = isLightTheme(activity),
+        enforceNavigationBarContrast: Boolean = true
+    ) {
         val style = if (lightSystemBars) {
             SystemBarStyle.light(Color.TRANSPARENT, NAVIGATION_BAR_DARK_SCRIM)
         } else {
@@ -46,7 +51,7 @@ object SystemBarUtils {
         // enableEdgeToEdge turns contrast enforcement off for explicit styles. The platform only draws its scrim
         // behind three-button navigation, so gesture navigation keeps a transparent bar.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            activity.window.isNavigationBarContrastEnforced = true
+            activity.window.isNavigationBarContrastEnforced = enforceNavigationBarContrast
         }
     }
 

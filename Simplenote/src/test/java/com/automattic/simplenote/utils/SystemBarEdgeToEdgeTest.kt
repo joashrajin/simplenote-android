@@ -2,7 +2,9 @@ package com.automattic.simplenote.utils
 
 import android.app.Application
 import android.graphics.Color
+import android.view.View
 import androidx.activity.ComponentActivity
+import com.automattic.simplenote.AboutActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -41,9 +43,23 @@ class SystemBarEdgeToEdgeTest {
     }
 
     @Test
+    fun aboutScreenKeepsItsBlueUnderThreeButtonNavigation() {
+        val window = Robolectric.buildActivity(AboutActivity::class.java).create().get().window
+
+        assertFalse(window.isNavigationBarContrastEnforced)
+        @Suppress("DEPRECATION")
+        assertEquals(Color.TRANSPARENT, window.navigationBarColor)
+    }
+
+    @Test
     @Config(sdk = [28])
-    fun edgeToEdgeBeforeContrastEnforcementApiStillApplies() {
-        edgeToEdge(lightSystemBars = true)
+    fun edgeToEdgeBeforeContrastEnforcementApiStillLaysOutBehindTheBars() {
+        val decorView = edgeToEdge(lightSystemBars = true).window.decorView
+
+        @Suppress("DEPRECATION")
+        val layoutFlags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        @Suppress("DEPRECATION")
+        assertEquals(layoutFlags, decorView.systemUiVisibility and layoutFlags)
     }
 
     private fun edgeToEdge(lightSystemBars: Boolean): ComponentActivity {

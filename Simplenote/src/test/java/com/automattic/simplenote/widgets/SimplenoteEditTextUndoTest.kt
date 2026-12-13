@@ -7,6 +7,7 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
+import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.test.core.app.ApplicationProvider
@@ -501,6 +502,89 @@ class SimplenoteEditTextUndoTest {
         undo(editText)
 
         assertSaved(editText, "- [x] milk\n- [ ] eggs")
+    }
+
+    @Test
+    @Config(sdk = [23])
+    fun beforeAndroid8UndoingABoxDeletedBeforeAComposedWordComesBackAsABox() {
+        val editText = editor("- [ ] milk")
+        editText.setSelection(1)
+        backspace(editText, times = 1)
+        val connection = connection(editText)
+        // Android 7.1 and older record no composed edit, so the undo takes back the box's deletion alone.
+        connection.setComposingText("e", 1)
+        connection.finishComposingText()
+        backspace(editText, times = 1)
+        assertEquals(" milk", editText.plainTextContent)
+
+        undo(editText)
+
+        assertSaved(editText, "- [ ] milk")
+    }
+
+    @Test
+    @Config(sdk = [23])
+    fun beforeAndroid8UndoingABoxDeletedUnderAComposedLetterBringsTheBoxBack() {
+        val editText = editor("- [x] milk")
+        editText.setSelection(1)
+        backspace(editText, times = 1)
+        val connection = connection(editText)
+        // Unrecorded, so the undo puts the box back next to the letter: a text the note never had.
+        connection.setComposingText("e", 1)
+        connection.finishComposingText()
+
+        undo(editText)
+
+        assertSaved(editText, "- [x]e milk")
+    }
+
+    @Test
+    fun aRedoWithNothingToRedoLeavesTheNextKeysInTheSameUndoState() {
+        val editText = editor("Shopping\n- [ ] milk")
+        editText.setSelection(editText.length())
+        backspace(editText, times = 4)
+        assertTrue(connection(editText).performContextMenuAction(android.R.id.redo))
+        backspace(editText, times = 2)
+        assertEquals("Shopping\n", editText.plainTextContent)
+
+        undo(editText)
+
+        assertSaved(editText, "Shopping\n- [ ] milk")
+    }
+
+    @Test
+    fun aKeyTypedAfterAnAutocorrectionIsAnUndoStateOfItsOwn() {
+        val editText = editor("- [ ] milk\n- [x] eggs")
+        type(editText, "\n", at = editText.length())
+        editText.onCommitCorrection(CorrectionInfo(0, "milk", "milk"))
+        type(editText, "a", at = editText.length())
+
+        undo(editText)
+        assertSaved(editText, "- [ ] milk\n- [x] eggs\n- [ ] ")
+        undo(editText)
+        assertSaved(editText, "- [ ] milk\n- [x] eggs")
+    }
+
+    @Test
+    fun aRedoKeepsEveryBoxAfterEditsTextViewDidNotRecordFilledTheLog() {
+        val paragraph = "word ".repeat(20_000)
+        val editText = editor("- [x] milk\n- [ ] eggs\n$paragraph")
+        type(editText, "\n", at = 10)
+        val entered = editText.plainTextContent
+        undo(editText)
+        // A keyboard composing the paragraph again unchanged: TextView records nothing and keeps its redo, while the
+        // keeper logs every character, well past its cap.
+        val connection = connection(editText)
+        val start = editText.text!!.indexOf("word")
+        repeat(12) {
+            connection.setComposingRegion(start, editText.length())
+            connection.setComposingText(paragraph, 1)
+            connection.finishComposingText()
+        }
+
+        redo(editText)
+
+        assertSaved(editText, entered)
     }
 
     @Test

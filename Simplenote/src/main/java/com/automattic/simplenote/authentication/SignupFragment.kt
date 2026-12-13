@@ -34,6 +34,7 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONException
 import org.json.JSONObject
@@ -126,7 +127,7 @@ class SignupFragment : Fragment() {
         } catch (e: JSONException) {
             throw IllegalArgumentException("Cannot construct json with supplied email: $email")
         }
-        return RequestBody.create(JSON_MEDIA_TYPE, json.toString())
+        return json.toString().toRequestBody(JSON_MEDIA_TYPE)
     }
 
     private fun buildUrl(): HttpUrl {

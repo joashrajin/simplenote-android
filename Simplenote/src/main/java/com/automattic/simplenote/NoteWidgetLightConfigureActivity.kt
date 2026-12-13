@@ -19,6 +19,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.edit
+import androidx.core.os.BundleCompat
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET
@@ -97,8 +99,9 @@ class NoteWidgetLightConfigureActivity : AppCompatActivity() {
 
         showDialog()
 
-        if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.extras != null &&
-            intent.extras?.getSerializable(KEY_WIDGET_CLICK) == NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED
+        if (intent.hasExtra(KEY_WIDGET_CLICK) && extras != null &&
+            BundleCompat.getSerializable(extras, KEY_WIDGET_CLICK, AnalyticsTracker.Stat::class.java) ==
+            NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED
         ) {
             AnalyticsTracker.track(
                 NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED,
@@ -199,10 +202,9 @@ class NoteWidgetLightConfigureActivity : AppCompatActivity() {
 
                 // Store link between note and widget in SharedPreferences
                 val preferences = PreferenceManager.getDefaultSharedPreferences(context)
-                preferences.edit().putString(
-                    PrefUtils.PREF_NOTE_WIDGET_NOTE + mAppWidgetId,
-                    note.simperiumKey
-                ).apply()
+                preferences.edit {
+                    putString(PrefUtils.PREF_NOTE_WIDGET_NOTE + mAppWidgetId, note.simperiumKey)
+                }
 
                 // Prepare bundle for NoteEditorActivity
                 val arguments = Bundle().apply {
@@ -221,8 +223,8 @@ class NoteWidgetLightConfigureActivity : AppCompatActivity() {
                 val pendingIntent = createNoteClickPendingIntent(context, mAppWidgetId, intent)
 
                 // Body is everything after the title line; title text is never searched for
-                val noteTitle = note.title ?: ""
-                var content = note.contentAfterTitleLine ?: ""
+                val noteTitle = note.title
+                var content = note.contentAfterTitleLine
                 if (content.startsWith(Note.NEW_LINE)) {
                     content = content.substring(1)
                 }

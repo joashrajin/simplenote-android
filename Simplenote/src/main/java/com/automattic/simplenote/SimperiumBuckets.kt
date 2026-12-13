@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.content.Context
+import androidx.core.content.edit
 import com.automattic.simplenote.models.Account
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteCountIndexer
@@ -66,12 +67,16 @@ class SimperiumBuckets(context: Context, simperium: Simperium) {
         }
 
         override fun onRemove(entityId: String?) {
-            preferences.edit().remove(entityId).apply()
+            preferences.edit {
+                remove(entityId)
+            }
         }
 
         override fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean) {
             if (lastSyncTime != null) {
-                preferences.edit().putLong(entityId, lastSyncTime.timeInMillis).apply()
+                preferences.edit {
+                    putLong(entityId, lastSyncTime.timeInMillis)
+                }
             }
         }
     }

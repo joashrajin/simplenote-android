@@ -16,6 +16,7 @@ import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.KeyboardShortcutGroup;
@@ -30,6 +31,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import androidx.appcompat.widget.Toolbar;
+import androidx.core.os.BundleCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentPagerAdapter;
@@ -37,8 +39,10 @@ import androidx.lifecycle.LifecycleOwnerKt;
 import androidx.viewpager.widget.PagerAdapter;
 
 import com.automattic.simplenote.analytics.AnalyticsTracker;
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat;
 import com.automattic.simplenote.models.Note;
 import com.automattic.simplenote.repositories.NotesRepository;
+import com.automattic.simplenote.utils.ActivityTransitions;
 import com.automattic.simplenote.utils.AppLog;
 import com.automattic.simplenote.utils.AppLog.Type;
 import com.automattic.simplenote.utils.DisplayUtils;
@@ -225,7 +229,7 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
         }
 
         if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.getExtras() != null &&
-            intent.getExtras().getSerializable(KEY_WIDGET_CLICK) == NOTE_WIDGET_NOTE_TAPPED) {
+            BundleCompat.getSerializable(intent.getExtras(), KEY_WIDGET_CLICK, Stat.class) == NOTE_WIDGET_NOTE_TAPPED) {
             AnalyticsTracker.track(
                 NOTE_WIDGET_NOTE_TAPPED,
                 CATEGORY_WIDGET,
@@ -234,7 +238,8 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
         }
 
         if (intent.hasExtra(KEY_LIST_WIDGET_CLICK) && intent.getExtras() != null &&
-            intent.getExtras().getSerializable(KEY_LIST_WIDGET_CLICK) == NOTE_LIST_WIDGET_NOTE_TAPPED) {
+            BundleCompat.getSerializable(intent.getExtras(), KEY_LIST_WIDGET_CLICK, Stat.class)
+                    == NOTE_LIST_WIDGET_NOTE_TAPPED) {
             AnalyticsTracker.track(
                 NOTE_LIST_WIDGET_NOTE_TAPPED,
                 CATEGORY_WIDGET,
@@ -325,7 +330,7 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
                     getSupportFragmentManager().findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null);
             setResult(Activity.RESULT_OK, resultIntent);
             finish();
-            overridePendingTransition(0, 0);
+            ActivityTransitions.overrideClose(this, 0, 0);
         }
     }
 
@@ -503,7 +508,7 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
                     );
                     mSearchMatchIndex--;
                     mNoteEditorFragment.scrollToMatch(mSearchMatchIndexes[mSearchMatchIndex]);
-                    new Handler().postDelayed(
+                    new Handler(Looper.getMainLooper()).postDelayed(
                         new Runnable() {
                             @Override
                             public void run() {
@@ -538,7 +543,7 @@ public class NoteEditorActivity extends ThemedAppCompatActivity {
                     );
                     mSearchMatchIndex++;
                     mNoteEditorFragment.scrollToMatch(mSearchMatchIndexes[mSearchMatchIndex]);
-                    new Handler().postDelayed(
+                    new Handler(Looper.getMainLooper()).postDelayed(
                         new Runnable() {
                             @Override
                             public void run() {

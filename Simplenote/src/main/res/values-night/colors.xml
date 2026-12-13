@@ -3,7 +3,6 @@
 <resources>
 
     <!-- SEMANTIC -->
-    <color name="authentication_logo">@color/simplenote_blue_20</color>
     <color name="background_list_black_activated">@color/background_dark_black_8</color>
     <color name="background_list_black_ripple">@color/background_dark_black_2</color>
     <color name="background_list_classic_activated">@color/blue_70</color>
@@ -25,14 +24,8 @@
     <color name="text_button_red">@color/red_20</color>
 
     <!-- SIMPERIUM -->
-    <color name="background">@color/background_dark</color>
-    <color name="background_button_disabled">@color/gray_50</color>
-    <color name="background_button_primary">@color/simplenote_blue_20</color>
-    <color name="background_button_secondary">@color/wordpress_blue_20</color>
     <color name="text_button_disabled">@color/gray_50</color>
     <color name="text_button_primary">@color/gray_100</color>
-    <color name="text_button_secondary">@color/gray_100</color>
-    <color name="text_button_tertiary">@color/simplenote_blue_10</color>
     <color name="text_link">@color/simplenote_blue_20</color>
     <color name="text_subtitle">@android:color/white</color>
     <color name="text_title">@android:color/white</color>

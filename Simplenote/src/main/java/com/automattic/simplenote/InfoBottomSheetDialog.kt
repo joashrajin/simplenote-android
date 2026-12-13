@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.DialogInterface
 import android.os.Bundle
@@ -60,6 +61,7 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ): View {
+        @SuppressLint("InflateParams")
         val infoView = inflater.inflate(R.layout.bottom_sheet_info, null, false)
         countCharacters = infoView.findViewById(R.id.count_characters)
         countWords = infoView.findViewById(R.id.count_words)

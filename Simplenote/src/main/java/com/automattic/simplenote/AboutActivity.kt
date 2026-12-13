@@ -2,7 +2,6 @@ package com.automattic.simplenote
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +12,7 @@ import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.net.toUri
 import com.automattic.simplenote.compose.AboutLink
 import com.automattic.simplenote.compose.AboutScreen
 import com.automattic.simplenote.utils.BrowserUtils
@@ -68,7 +68,7 @@ open class AboutActivity : AppCompatActivity() {
             AboutLink.TERMS -> openInBrowser(URL_TERMS)
             // The one link that skips the browser check and toasts instead of the error dialog.
             AboutLink.CALIFORNIA -> try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(URL_CALIFORNIA)))
+                startActivity(Intent(Intent.ACTION_VIEW, URL_CALIFORNIA.toUri()))
             } catch (e: Exception) {
                 toast(R.string.no_browser_available, Toast.LENGTH_LONG)
             }
@@ -84,7 +84,7 @@ open class AboutActivity : AppCompatActivity() {
     }
 
     private fun openStore() {
-        val goToMarket = Intent(Intent.ACTION_VIEW, Uri.parse(PLAY_STORE_URI + packageName)).addFlags(
+        val goToMarket = Intent(Intent.ACTION_VIEW, (PLAY_STORE_URI + packageName).toUri()).addFlags(
             Intent.FLAG_ACTIVITY_NO_HISTORY or
                 Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
                 Intent.FLAG_ACTIVITY_MULTIPLE_TASK

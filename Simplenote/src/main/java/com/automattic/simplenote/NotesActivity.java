@@ -38,7 +38,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.Html;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.view.KeyEvent;
@@ -61,6 +60,8 @@ import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.ActionBarDrawerToggle;
 import androidx.appcompat.widget.SearchView;
 import androidx.appcompat.widget.Toolbar;
+import androidx.core.app.ActivityOptionsCompat;
+import androidx.core.os.BundleCompat;
 import androidx.core.view.GravityCompat;
 import androidx.core.view.MenuCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
@@ -72,6 +73,7 @@ import androidx.preference.PreferenceManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.automattic.simplenote.analytics.AnalyticsTracker;
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat;
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity;
 import com.automattic.simplenote.models.Note;
 import com.automattic.simplenote.models.Tag;
@@ -137,7 +139,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
     private NoteEditorFragment mNoteEditorFragment;
     private Note mCurrentNote;
     private MenuItem mEmptyTrashMenuItem;
-    private Handler mInvalidateOptionsMenuHandler = new Handler();
+    private Handler mInvalidateOptionsMenuHandler = new Handler(Looper.getMainLooper());
     private Runnable mInvalidateOptionsMenuRunnable = new Runnable() {
         @Override
         public void run() {
@@ -212,7 +214,8 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             actionBar.setHomeButtonEnabled(true);
 
             // Add loading indicator to show when indexing
-            ProgressBar progressBar = (ProgressBar) getLayoutInflater().inflate(R.layout.progressbar_toolbar, null);
+            ProgressBar progressBar = (ProgressBar) getLayoutInflater()
+                    .inflate(R.layout.progressbar_toolbar, toolbar, false);
             actionBar.setDisplayShowCustomEnabled(true);
             actionBar.setCustomView(progressBar);
             setToolbarProgressVisibility(false);
@@ -247,7 +250,8 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             startLoginActivity();
 
             if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.getExtras() != null &&
-                intent.getExtras().getSerializable(KEY_WIDGET_CLICK) == NOTE_WIDGET_SIGN_IN_TAPPED) {
+                BundleCompat.getSerializable(intent.getExtras(), KEY_WIDGET_CLICK, Stat.class)
+                        == NOTE_WIDGET_SIGN_IN_TAPPED) {
                 AnalyticsTracker.track(
                     NOTE_WIDGET_SIGN_IN_TAPPED,
                     CATEGORY_WIDGET,
@@ -256,7 +260,8 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             }
 
             if (intent.hasExtra(KEY_LIST_WIDGET_CLICK) && intent.getExtras() != null &&
-                intent.getExtras().getSerializable(KEY_LIST_WIDGET_CLICK) == NOTE_LIST_WIDGET_SIGN_IN_TAPPED) {
+                BundleCompat.getSerializable(intent.getExtras(), KEY_LIST_WIDGET_CLICK, Stat.class)
+                        == NOTE_LIST_WIDGET_SIGN_IN_TAPPED) {
                 AnalyticsTracker.track(
                     NOTE_LIST_WIDGET_SIGN_IN_TAPPED,
                     CATEGORY_WIDGET,
@@ -271,13 +276,15 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         }
 
         if (intent.hasExtra(KEY_LIST_WIDGET_CLICK) && intent.getExtras() != null) {
-            if (intent.getExtras().getSerializable(KEY_LIST_WIDGET_CLICK) == NOTE_LIST_WIDGET_TAPPED) {
+            if (BundleCompat.getSerializable(intent.getExtras(), KEY_LIST_WIDGET_CLICK, Stat.class)
+                    == NOTE_LIST_WIDGET_TAPPED) {
                 AnalyticsTracker.track(
                     NOTE_LIST_WIDGET_TAPPED,
                     CATEGORY_WIDGET,
                     "note_list_widget_tapped"
                 );
-            } else if (intent.getExtras().getSerializable(KEY_LIST_WIDGET_CLICK) == NOTE_LIST_WIDGET_BUTTON_TAPPED && !mHasTappedNoteListWidgetButton) {
+            } else if (BundleCompat.getSerializable(intent.getExtras(), KEY_LIST_WIDGET_CLICK, Stat.class)
+                    == NOTE_LIST_WIDGET_BUTTON_TAPPED && !mHasTappedNoteListWidgetButton) {
                 mHasTappedNoteListWidgetButton = true;
                 AnalyticsTracker.track(
                     NOTE_LIST_WIDGET_BUTTON_TAPPED,
@@ -318,7 +325,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
     private void showAlreadyLoggedInDialog() {
         String email = mSimperium.getUser().getEmail();
-        Spanned alreadyLoggedInText = Html.fromHtml(getString(
+        Spanned alreadyLoggedInText = HtmlCompat.fromHtml(getString(
             R.string.dialog_already_logged_in_message,
             "<b>" + email + "</b>"
         ));
@@ -449,7 +456,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
         }
 
         mDrawerToggle = new ActionBarDrawerToggle(this, mDrawerLayout, toolbar, R.string.open_drawer,
-            R.string.close_drawer) {
+            R.string.menu_close_drawer) {
             public void onDrawerClosed(View view) {
                 mCloseDrawerOnBack.setEnabled(false);
                 supportInvalidateOptionsMenu();
@@ -738,7 +745,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
     public void updateTrashMenuItem(boolean shouldWaitForAnimation) {
         if (shouldWaitForAnimation) {
-            new Handler().postDelayed(
+            new Handler(Looper.getMainLooper()).postDelayed(
                 new Runnable() {
                     @Override
                     public void run() {
@@ -976,47 +983,48 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             return true;
         }
 
-        switch (item.getItemId()) {
-            case R.id.menu_sidebar:
-                toggleSidebar(item);
-                return true;
-            case R.id.menu_markdown_preview:
-                togglePreview(item);
-                return true;
-            case R.id.menu_delete:
-                NoteUtils.showDialogDeletePermanently(NotesActivity.this, mCurrentNote);
-                return true;
-            case R.id.menu_trash:
-                if (mNoteEditorFragment != null && mCurrentNote != null) {
-                    trashNote(mCurrentNote);
+        final int itemId = item.getItemId();
+
+        if (itemId == R.id.menu_sidebar) {
+            toggleSidebar(item);
+            return true;
+        } else if (itemId == R.id.menu_markdown_preview) {
+            togglePreview(item);
+            return true;
+        } else if (itemId == R.id.menu_delete) {
+            NoteUtils.showDialogDeletePermanently(NotesActivity.this, mCurrentNote);
+            return true;
+        } else if (itemId == R.id.menu_trash) {
+            if (mNoteEditorFragment != null && mCurrentNote != null) {
+                trashNote(mCurrentNote);
+            }
+
+            return true;
+        } else if (itemId == R.id.menu_empty_trash) {
+            MaterialAlertDialogBuilder alert = new MaterialAlertDialogBuilder(this);
+
+            alert.setTitle(R.string.empty_trash);
+            alert.setMessage(R.string.confirm_empty_trash);
+            alert.setNegativeButton(R.string.cancel, null);
+            alert.setPositiveButton(R.string.empty, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int whichButton) {
+                    mNotesActivityStreams.emptyTrash(NotesActivity.this::showDetailPlaceholder);
+                    setIconAfterAnimation(item, R.drawable.ic_trash_disabled_24dp, R.string.empty_trash);
+                    AnalyticsTracker.track(
+                        LIST_TRASH_EMPTIED,
+                        CATEGORY_NOTE,
+                        "overflow_menu"
+                    );
                 }
-
-                return true;
-            case R.id.menu_empty_trash:
-                MaterialAlertDialogBuilder alert = new MaterialAlertDialogBuilder(this);
-
-                alert.setTitle(R.string.empty_trash);
-                alert.setMessage(R.string.confirm_empty_trash);
-                alert.setNegativeButton(R.string.cancel, null);
-                alert.setPositiveButton(R.string.empty, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int whichButton) {
-                        mNotesActivityStreams.emptyTrash(NotesActivity.this::showDetailPlaceholder);
-                        setIconAfterAnimation(item, R.drawable.ic_trash_disabled_24dp, R.string.empty_trash);
-                        AnalyticsTracker.track(
-                            LIST_TRASH_EMPTIED,
-                            CATEGORY_NOTE,
-                            "overflow_menu"
-                        );
-                    }
-                });
-                alert.show();
-                return true;
-            case android.R.id.home:
-                invalidateOptionsMenu();
-                return true;
-            default:
-                return super.onOptionsItemSelected(item);
+            });
+            alert.show();
+            return true;
+        } else if (itemId == android.R.id.home) {
+            invalidateOptionsMenu();
+            return true;
         }
+
+        return super.onOptionsItemSelected(item);
     }
 
     @Override
@@ -1071,7 +1079,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
 
     private void setIconAfterAnimation(final MenuItem item, final @DrawableRes int drawable, final @StringRes int string) {
         DrawableUtils.startAnimatedVectorDrawable(item.getIcon());
-        new Handler().postDelayed(
+        new Handler(Looper.getMainLooper()).postDelayed(
             new Runnable() {
                 @Override
                 public void run() {
@@ -1190,7 +1198,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             }
         }
 
-        new Handler().postDelayed(
+        new Handler(Looper.getMainLooper()).postDelayed(
             new Runnable() {
                 @Override
                 public void run() {
@@ -1207,6 +1215,15 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
      */
     @Override
     public void onNoteSelected(String noteID, String matchOffsets, boolean isMarkdownEnabled, boolean isPreviewEnabled) {
+        onNoteSelected(noteID, matchOffsets, isMarkdownEnabled, isPreviewEnabled, null);
+    }
+
+    private void onNoteSelected(
+            String noteID,
+            String matchOffsets,
+            boolean isMarkdownEnabled,
+            boolean isPreviewEnabled,
+            @Nullable Bundle activityOptions) {
         if (!DisplayUtils.isLargeScreenLandscape(this)) {
             // Launch the editor activity
             Bundle arguments = new Bundle();
@@ -1221,7 +1238,7 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
             Intent editNoteIntent = new Intent(this, NoteEditorActivity.class);
             editNoteIntent.putExtras(arguments);
 
-            startActivityForResult(editNoteIntent, Simplenote.INTENT_EDIT_NOTE);
+            startActivityForResult(editNoteIntent, Simplenote.INTENT_EDIT_NOTE, activityOptions);
         } else {
             mNoteEditorFragment.removeScrollListener();
             mNoteEditorFragment.setNote(noteID, matchOffsets);
@@ -1456,8 +1473,12 @@ public class NotesActivity extends ThemedAppCompatActivity implements NoteListFr
                 invalidateOptionsMenu();
             // Go to NoteEditorActivity if a note was selected and orientation was switched to portrait
             } else if (mCurrentNote != null) {
-                onNoteSelected(mCurrentNote.getSimperiumKey(), null, mCurrentNote.isMarkdownEnabled(), mCurrentNote.isPreviewEnabled());
-                overridePendingTransition(0, 0);
+                onNoteSelected(
+                        mCurrentNote.getSimperiumKey(),
+                        null,
+                        mCurrentNote.isMarkdownEnabled(),
+                        mCurrentNote.isPreviewEnabled(),
+                        ActivityOptionsCompat.makeCustomAnimation(this, 0, 0).toBundle());
             }
         } else {
             // Show list/sidebar when it was hidden while in landscape orientation.

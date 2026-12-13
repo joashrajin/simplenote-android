@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
-@Config(application = HiltTestApplication::class, sdk = [35])
+@Config(application = HiltTestApplication::class, sdk = [29, 35])
 class NoteEditorActivityInsetsTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
@@ -54,6 +54,7 @@ class NoteEditorActivityInsetsTest {
     }
 
     @Test
+    @Config(sdk = [35])
     fun keyboardPadsPagerAndMatchBarOnceByTheLargerInset() {
         val activity = launch(withSearchMatches = true)
         val root = activity.findViewById<View>(R.id.note_editor_root)

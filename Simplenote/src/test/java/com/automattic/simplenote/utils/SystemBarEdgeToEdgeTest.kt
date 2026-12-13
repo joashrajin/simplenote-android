@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
  * the platform never scrims, keeps its transparent bar.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [35])
+@Config(application = Application::class, sdk = [29, 35])
 class SystemBarEdgeToEdgeTest {
     @Test
     fun lightBarsKeepNavigationBarContrastEnforced() {

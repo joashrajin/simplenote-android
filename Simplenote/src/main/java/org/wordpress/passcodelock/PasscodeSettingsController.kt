@@ -29,18 +29,10 @@ internal class PasscodeSettingsController(
         data object NoneEnrolled : FingerprintRow
     }
 
-    data class State(
-        val isPasscodeEnabled: Boolean,
-        val fingerprint: FingerprintRow,
-    ) {
-        val toggleTitleRes: Int
-            get() = PasscodeSettingsController.toggleTitleRes(isPasscodeEnabled)
-
-        val isChangePasscodeEnabled: Boolean
-            get() = isPasscodeEnabled
-    }
-
-    /** Null when there is no app lock: callers leave the rows as they are. */
+    /**
+     * Null when there is no app lock: callers leave the rows as they are. Otherwise it drives the toggle title
+     * ([toggleTitleRes]) and whether "Change passcode" is enabled.
+     */
     fun isPasscodeEnabled(): Boolean? = appLock()?.isPasswordLocked()
 
     /** Null when there is no app lock: callers leave the row as it is. */
@@ -54,13 +46,6 @@ internal class PasscodeSettingsController(
             PasscodeBiometricAvailability.NONE_ENROLLED -> FingerprintRow.NoneEnrolled
             PasscodeBiometricAvailability.UNAVAILABLE -> FingerprintRow.Hidden
         }
-    }
-
-    /** Null when there is no app lock: callers leave the rows as they are. */
-    fun state(context: Context): State? {
-        val enabled = isPasscodeEnabled() ?: return null
-        val fingerprint = fingerprintRow(context) ?: return null
-        return State(enabled, fingerprint)
     }
 
     /** Null when there is no app lock: the click is not handled. */

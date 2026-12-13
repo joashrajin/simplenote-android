@@ -28,22 +28,20 @@ class PasscodeSettingsControllerTest {
 
     @Test
     fun withoutPasscodeTheToggleOffersTurnOnAndChangeIsDisabled() {
-        val state = controller.state(context)!!
+        val enabled = controller.isPasscodeEnabled()!!
 
-        assertFalse(state.isPasscodeEnabled)
-        assertEquals(R.string.passcode_turn_on, state.toggleTitleRes)
-        assertFalse(state.isChangePasscodeEnabled)
+        assertFalse(enabled)
+        assertEquals(R.string.passcode_turn_on, PasscodeSettingsController.toggleTitleRes(enabled))
     }
 
     @Test
     fun withPasscodeTheToggleOffersTurnOffAndChangeIsEnabled() {
         appLock.locked = true
 
-        val state = controller.state(context)!!
+        val enabled = controller.isPasscodeEnabled()!!
 
-        assertTrue(state.isPasscodeEnabled)
-        assertEquals(R.string.passcode_turn_off, state.toggleTitleRes)
-        assertTrue(state.isChangePasscodeEnabled)
+        assertTrue(enabled)
+        assertEquals(R.string.passcode_turn_off, PasscodeSettingsController.toggleTitleRes(enabled))
     }
 
     @Test
@@ -88,12 +86,11 @@ class PasscodeSettingsControllerTest {
     }
 
     @Test
-    fun nullAppLockYieldsNoStateNoToggleIntentAndVetoesFingerprint() {
+    fun nullAppLockYieldsNothingToApplyNoToggleIntentAndVetoesFingerprint() {
         currentLock = null
 
         assertNull(controller.isPasscodeEnabled())
         assertNull(controller.fingerprintRow(context))
-        assertNull(controller.state(context))
         assertNull(controller.togglePasscodeIntent(context))
         assertFalse(controller.onFingerprintSwitchChanged(true))
         assertFalse(controller.onFingerprintSwitchChanged(false))
@@ -102,11 +99,13 @@ class PasscodeSettingsControllerTest {
     @Test
     fun appLockInstalledAfterCreationIsPickedUp() {
         currentLock = null
-        assertNull(controller.state(context))
+        assertNull(controller.isPasscodeEnabled())
+        assertNull(controller.fingerprintRow(context))
 
         currentLock = appLock
 
         assertEquals(false, controller.isPasscodeEnabled())
+        assertEquals(FingerprintRow.Hidden, controller.fingerprintRow(context))
     }
 
     @Test

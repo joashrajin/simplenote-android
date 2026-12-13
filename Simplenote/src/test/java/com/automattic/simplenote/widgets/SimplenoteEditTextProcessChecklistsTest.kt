@@ -167,6 +167,29 @@ class SimplenoteEditTextProcessChecklistsTest {
         assertEquals(listOf(0 to false, 4 to true, 8 to false, 12 to false), checkboxes(editText))
     }
 
+    /** The note editor's own text watcher converts after each change, and it can be listening during a conversion. */
+    @Test
+    fun aConversionAskedForDuringAConversionLeavesTheTextAlone() {
+        val content = "- [ ] see [link]\n- [ ] second item\n- [ ] third item"
+        val editText = editText(content)
+        editText.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                editText.removeTextChangedListener(this)
+                editText.processChecklists(start, count)
+                editText.addTextChangedListener(this)
+            }
+
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        editText.processChecklists()
+
+        assertEquals(content, editText.plainTextContent)
+        assertEquals("\u00a0 see [link]\n\u00a0 second item\n\u00a0 third item", editText.text.toString())
+    }
+
     @Test
     fun aThrowWhileAChecklistIsReplacedLosesNoMarker() {
         val content = "- [ ] a\n- [x] b\n- [ ] c"

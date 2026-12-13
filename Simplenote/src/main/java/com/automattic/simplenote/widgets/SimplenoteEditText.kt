@@ -568,6 +568,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     }
 
     open fun processChecklists(start: Int, count: Int) {
+        // Each replacement is reported to the text watchers, and one of them converts after a change. A conversion
+        // started from there would move the text under the offsets the running one is working through.
+        if (mIsConvertingChecklists) {
+            return
+        }
         if (text == null || text.length == 0 || context == null) {
             return
         }
@@ -593,7 +598,6 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
         sortSpans(editable)
 
-        val wasConverting = mIsConvertingChecklists
         mIsConvertingChecklists = true
         try {
             ChecklistUtils.addEditorChecklistSpans(
@@ -608,7 +612,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
                 reportChecklistError(e)
             }
         } finally {
-            mIsConvertingChecklists = wasConverting
+            mIsConvertingChecklists = false
         }
 
         discardLayoutIfOutOfSync()

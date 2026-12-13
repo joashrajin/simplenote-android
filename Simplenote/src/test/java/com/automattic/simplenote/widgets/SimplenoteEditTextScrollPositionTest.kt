@@ -140,6 +140,19 @@ class SimplenoteEditTextScrollPositionTest {
         assertEquals(HEIGHT, scroll.scrollY)
     }
 
+    /** A forward delete changes the text at the cursor without moving it, so no selection change is reported. */
+    @Test
+    fun aForwardDeleteBeforeTheNewLayoutIsStillFollowed() {
+        val (scroll, editor) = focusedEditor()
+        swipeTo(scroll, editor, requireNotNull(editor.layout).height / 2)
+
+        editor.updateChecklistIconWindow()
+        requireNotNull(editor.text).delete(0, 1)
+        settle(scroll)
+
+        assertCursorInView(scroll, editor)
+    }
+
     /** A search match can be scrolled to with a scroll to the cursor still pending, as on rotating with one open. */
     @Test
     fun aSearchScrollEndsAPendingFollow() {

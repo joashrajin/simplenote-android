@@ -1,7 +1,9 @@
 package com.automattic.simplenote
 
 import android.content.Intent
+import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -10,6 +12,7 @@ import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.boundsIn
 import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.dp
 import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.layOut
 import com.automattic.simplenote.utils.SystemBarInsetsTestSupport.systemInsets
+import com.google.android.material.snackbar.Snackbar
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -20,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -126,6 +130,27 @@ class NoteEditorActivityInsetsTest {
 
         assertTrue(activity.findViewById<View>(R.id.toolbar).boundsIn(root).left >= cutout)
         assertTrue(activity.findViewById<View>(R.id.pager).boundsIn(root).left >= cutout)
+    }
+
+    @Test
+    fun snackbarKeepsClearOfASideNavigationBarOnce() {
+        val activity = launch()
+        val root = activity.findViewById<View>(R.id.note_editor_root)
+        val navigationBar = activity.dp(48)
+        val insets = systemInsets(activity.dp(24), navigationBars = Insets.of(0, 0, navigationBar, 0))
+        ViewCompat.dispatchApplyWindowInsets(root, insets)
+        layOut(root, HEIGHT, WIDTH)
+
+        // The editor shows its snackbars from inside the pager, so they are added to the root.
+        Snackbar.make(activity.findViewById(R.id.pager), "Link copied", Snackbar.LENGTH_INDEFINITE).show()
+        shadowOf(Looper.getMainLooper()).idle()
+        val snackbar = (root as ViewGroup).getChildAt(root.childCount - 1)
+        ViewCompat.dispatchApplyWindowInsets(root, insets)
+        layOut(root, HEIGHT, WIDTH)
+
+        // The root's padding already keeps the snackbar off the bar: the gap on the bar's side matches the other.
+        val bounds = snackbar.boundsIn(root)
+        assertEquals(bounds.left, HEIGHT - navigationBar - bounds.right)
     }
 
     private fun launch(withSearchMatches: Boolean = false): NoteEditorActivity {

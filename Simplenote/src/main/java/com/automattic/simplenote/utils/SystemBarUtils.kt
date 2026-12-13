@@ -74,9 +74,10 @@ object SystemBarUtils {
                 val sides = windowInsets.getInsets(
                     WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
                 )
-                // Horizontal insets only: the toolbar and content handle top and bottom.
+                // Horizontal insets only: the toolbar and content handle top and bottom. What the padding takes is
+                // taken from the insets too, or a child that reads them, such as a snackbar, keeps clear of it twice.
                 view.setPadding(sides.left, 0, sides.right, 0)
-                windowInsets
+                windowInsets.inset(sides.left, 0, sides.right, 0)
             }
         }
         toolbar?.let {

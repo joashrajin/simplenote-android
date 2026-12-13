@@ -144,6 +144,8 @@ class SimplenoteEditTextAccessibilityTest {
             val lineEditText = SimplenoteEditText(context).apply {
                 setText(line)
                 processChecklists()
+                // processChecklists posts its icon window update, so the looper has to run it before the text is read.
+                shadowOf(Looper.getMainLooper()).idle()
             }
             builder.append(lineEditText.text ?: "")
         }

@@ -88,10 +88,12 @@ class ChecklistIconWindow(private val context: Context) {
 
         val lineCount = layout.lineCount
         val stretch = ScaleXSpan(PAST_THE_LINE_WIDTH)
-        editable.setSpan(stretch, at, at + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-        val changed = layout.lineCount != lineCount
-        editable.removeSpan(stretch)
-        return changed
+        return try {
+            editable.setSpan(stretch, at, at + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            layout.lineCount != lineCount
+        } finally {
+            editable.removeSpan(stretch)
+        }
     }
 
     /** Start of the last checkbox icon in [editable], or -1 when it has none. */

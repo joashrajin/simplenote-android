@@ -7,15 +7,18 @@ import android.graphics.ColorFilter
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.text.Layout
+import android.text.SpanWatcher
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.ScaleXSpan
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.utils.ChecklistUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -128,6 +131,29 @@ class ChecklistIconWindowTest {
         // hand back the whole text, so this pins the window down to a quarter of the viewport.
         assertEquals(9, window.limitOffset(layout, lineHeight, 4 * lineHeight, text.length))
         assertEquals(text.length, window.limitOffset(layout, lineHeight, 16 * lineHeight, text.length))
+    }
+
+    /** The stretch is only there to reflow, so a throw from whoever hears of it must not leave it in the note. */
+    @Test
+    fun theStretchIsTakenAwayWhenItsReflowThrows() {
+        val editable = SpannableStringBuilder("item")
+        val failing = object : SpanWatcher {
+            override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
+                if (what is ScaleXSpan) error("reflow failed")
+            }
+
+            override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) = Unit
+
+            override fun onSpanChanged(text: Spannable, what: Any, ostart: Int, oend: Int, nstart: Int, nend: Int) =
+                Unit
+        }
+        editable.setSpan(failing, 0, editable.length, Spannable.SPAN_INCLUSIVE_INCLUSIVE)
+
+        assertThrows(IllegalStateException::class.java) {
+            window.changeLineCountForAMoment(editable, layoutOf("item"))
+        }
+
+        assertEquals(0, editable.getSpans(0, editable.length, ScaleXSpan::class.java).size)
     }
 
     private fun checklists(vararg states: Boolean): SpannableStringBuilder {

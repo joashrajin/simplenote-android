@@ -23,6 +23,7 @@ import android.view.ViewTreeObserver
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.AdapterView
+import android.widget.TextView
 import androidx.annotation.DrawableRes
 import androidx.annotation.RequiresApi
 import androidx.appcompat.widget.AppCompatMultiAutoCompleteTextView
@@ -104,6 +105,18 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
                 scheduleChecklistIconWindowUpdate()
             }
         }
+    // A scroll view keeps a touch to itself while it is scrolling, and takes the ones beside the editor, so the editor
+    // hears of neither. Either way the user has taken over from a scroll to the cursor.
+    private val mChecklistViewportTouchListener = View.OnTouchListener { _, _ ->
+        stopFollowingCursor()
+        false
+    }
+    private val mChecklistViewportWheelListener = View.OnGenericMotionListener { _, event ->
+        if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+            stopFollowingCursor()
+        }
+        false
+    }
     private var mChecklistViewport: View? = null
     private var mChecklistIconPinnedLimit = -1
     private val mReleaseChecklistIconHold = Runnable {
@@ -247,11 +260,31 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         mChecklistAccessibilityHelper?.onFocusChanged(focused, direction, previouslyFocusedRect)
     }
 
+    override fun setText(text: CharSequence?, type: TextView.BufferType?) {
+        // Another text altogether, so a scroll to the old one's cursor is over.
+        mFollowingCursor = false
+        super.setText(text, type)
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            mFollowingCursor = false
+            stopFollowingCursor()
         }
         return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        // A wheel over the text: the inner scroll view takes it after this, so the outer one's listener never sees it.
+        if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+            stopFollowingCursor()
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    /** The user has the scroll now. A scroll to the cursor under way is off, its next aim too if a layout waits. */
+    private fun stopFollowingCursor() {
+        mKeepScrollPosition = mKeepScrollPosition or (mFollowingCursor && isLayoutRequested)
+        mFollowingCursor = false
     }
 
     /** TextView scrolls to its cursor through here, also after a new layout that left the cursor where it was. */
@@ -291,6 +324,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         scheduleChecklistIconWindowUpdate()
     }
 
+    @SuppressLint("ClickableViewAccessibility") // The viewport's touches are only watched, never taken.
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         val observer = viewTreeObserver
@@ -298,7 +332,12 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         observer.addOnScrollChangedListener(mChecklistScrollListener)
         // A taller viewport exposes checklists without any scroll event: rotation, the keyboard going away.
         mChecklistViewport = findChecklistScrollView()
-        mChecklistViewport?.addOnLayoutChangeListener(mChecklistViewportListener)
+        val viewport = mChecklistViewport
+        if (viewport != null) {
+            viewport.addOnLayoutChangeListener(mChecklistViewportListener)
+            viewport.setOnTouchListener(mChecklistViewportTouchListener)
+            viewport.setOnGenericMotionListener(mChecklistViewportWheelListener)
+        }
         scheduleChecklistIconWindowUpdate()
     }
 
@@ -310,8 +349,17 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             observer.removeOnScrollChangedListener(mChecklistScrollListener)
             mChecklistViewTreeObserver = null
         }
-        mChecklistViewport?.removeOnLayoutChangeListener(mChecklistViewportListener)
-        mChecklistViewport = null
+        val viewport = mChecklistViewport
+        if (viewport != null) {
+            viewport.removeOnLayoutChangeListener(mChecklistViewportListener)
+            viewport.setOnTouchListener(null)
+            viewport.setOnGenericMotionListener(null)
+            mChecklistViewport = null
+        }
+        mFollowingCursor = false
+        mKeepScrollPosition = false
+        mCursorScrollOwed = false
+        mFollowAfterResize = false
         super.onDetachedFromWindow()
     }
 

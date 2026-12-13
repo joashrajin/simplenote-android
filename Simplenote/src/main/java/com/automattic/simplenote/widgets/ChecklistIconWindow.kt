@@ -78,13 +78,18 @@ class ChecklistIconWindow(private val context: Context) {
      * Reflows one paragraph to another number of lines and back, by stretching one of its characters past the width of
      * the line for a moment. The character comes from the paragraph of the first change the last [apply] made, or else
      * from above it, so that every line below the changes counts as moved. Returns false when [layout] kept its number
-     * of lines.
+     * of lines, or when that paragraph is so much of the note that reflowing it costs more than recording every block.
      */
     fun changeLineCountForAMoment(editable: Editable, layout: Layout): Boolean {
         val paragraphEnd = editable.indexOf('\n', firstChange).let { if (it < 0) editable.length else it }
         val at = (firstChange until paragraphEnd).firstOrNull { editable[it].isLetterOrDigit() }
             ?: (firstChange - 1 downTo 0).firstOrNull { editable[it].isLetterOrDigit() }
             ?: return false
+        val paragraphStart = editable.lastIndexOf('\n', at) + 1
+        val nextBreak = editable.indexOf('\n', at).let { if (it < 0) editable.length else it }
+        if (nextBreak - paragraphStart > editable.length / LARGEST_REFLOWED_PART) {
+            return false
+        }
 
         val lineCount = layout.lineCount
         val stretch = ScaleXSpan(PAST_THE_LINE_WIDTH)
@@ -107,5 +112,8 @@ class ChecklistIconWindow(private val context: Context) {
 
     private companion object {
         const val PAST_THE_LINE_WIDTH = 1000f
+
+        // A third: the two costs cross at about two fifths on a 50k note.
+        const val LARGEST_REFLOWED_PART = 3
     }
 }

@@ -596,19 +596,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         val wasConverting = mIsConvertingChecklists
         mIsConvertingChecklists = true
         try {
-            ChecklistUtils.addChecklistSpansForRegexAndColor(
+            ChecklistUtils.addEditorChecklistSpans(
                 context,
-                text,
-                ChecklistUtils.CHECKLIST_REGEX_LINES_CHECKED,
+                editable,
                 ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorAccent),
-                false
-            )
-            ChecklistUtils.addChecklistSpansForRegexAndColor(
-                context,
-                text,
-                ChecklistUtils.CHECKLIST_REGEX_LINES_UNCHECKED,
-                ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorOnSurfaceVariant),
-                false
+                ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorOnSurfaceVariant)
             )
         } catch (e: Exception) {
             if (!mHasReportedChecklistException) {

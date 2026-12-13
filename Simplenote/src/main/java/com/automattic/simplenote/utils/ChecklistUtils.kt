@@ -61,25 +61,73 @@ object ChecklistUtils {
         for ((start, end, checkableSpan) in collectChecklistMatches(editable, regex).asReversed()) {
             editable.replace(start, end, CHAR_NO_BREAK_SPACE.toString())
 
-            var iconDrawable = ContextCompat.getDrawable(
-                context!!,
-                when {
-                    checkableSpan.isChecked && isList -> R.drawable.ic_checkbox_list_checked_24dp
-                    checkableSpan.isChecked -> R.drawable.ic_checkbox_editor_checked_24dp
-                    isList -> R.drawable.ic_checkbox_list_unchecked_24dp
-                    else -> R.drawable.ic_checkbox_editor_unchecked_24dp
-                }
-            )
-            iconDrawable = DrawableUtils.tintDrawableWithResource(context, iconDrawable, color)
-            val iconSize = DisplayUtils.getChecklistIconSize(context, isList)
-            iconDrawable!!.setBounds(0, 0, iconSize, iconSize)
-
-            val imageSpan = CenteredImageSpan(context, iconDrawable)
-            editable.setSpan(imageSpan, start, start + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            addCheckboxIcon(context!!, editable, start, checkableSpan.isChecked, color, isList)
             editable.setSpan(checkableSpan, start, start + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
 
         return editable
+    }
+
+    /**
+     * Converts the checked and then the unchecked checklists of a note for the editor. No icon is added before every
+     * marker has been replaced: a replacement moves the spans after it, and the editor's layout reflows the paragraph
+     * of every [CenteredImageSpan] that moves, so icons added along the way cost a reflow for every pair of checklists
+     * and a long list freezes the note as it opens.
+     */
+    @JvmStatic
+    fun addEditorChecklistSpans(context: Context, editable: Editable, checkedColor: Int, uncheckedColor: Int) {
+        val checked = replaceWithCheckables(editable, CHECKLIST_REGEX_LINES_CHECKED)
+        val unchecked = replaceWithCheckables(editable, CHECKLIST_REGEX_LINES_UNCHECKED)
+
+        for ((checkableSpans, color) in listOf(checked to checkedColor, unchecked to uncheckedColor)) {
+            for (checkableSpan in checkableSpans) {
+                val start = editable.getSpanStart(checkableSpan)
+                // A replacement that covers a checkbox removes its span.
+                if (start >= 0) {
+                    addCheckboxIcon(context, editable, start, checkableSpan.isChecked, color, false)
+                }
+            }
+        }
+    }
+
+    /**
+     * Replaces each checklist matched by [regex] with a no-break space carrying a [CheckableSpan], which follows its
+     * text through later replacements. It goes front to back so that the pass shifts none of its own spans.
+     */
+    private fun replaceWithCheckables(editable: Editable, regex: String): List<CheckableSpan> {
+        var removed = 0
+        return collectChecklistMatches(editable, regex).map { (start, end, checkableSpan) ->
+            val at = start - removed
+            editable.replace(at, end - removed, CHAR_NO_BREAK_SPACE.toString())
+            editable.setSpan(checkableSpan, at, at + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            removed += end - start - 1
+            checkableSpan
+        }
+    }
+
+    private fun addCheckboxIcon(
+        context: Context,
+        editable: Editable,
+        start: Int,
+        isChecked: Boolean,
+        color: Int,
+        isList: Boolean
+    ) {
+        var iconDrawable = ContextCompat.getDrawable(
+            context,
+            when {
+                isChecked && isList -> R.drawable.ic_checkbox_list_checked_24dp
+                isChecked -> R.drawable.ic_checkbox_editor_checked_24dp
+                isList -> R.drawable.ic_checkbox_list_unchecked_24dp
+                else -> R.drawable.ic_checkbox_editor_unchecked_24dp
+            }
+        )
+        iconDrawable = DrawableUtils.tintDrawableWithResource(context, iconDrawable, color)
+        val iconSize = DisplayUtils.getChecklistIconSize(context, isList)
+        iconDrawable!!.setBounds(0, 0, iconSize, iconSize)
+
+        val imageSpan = CenteredImageSpan(context, iconDrawable)
+        editable.setSpan(imageSpan, start, start + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 
     /**

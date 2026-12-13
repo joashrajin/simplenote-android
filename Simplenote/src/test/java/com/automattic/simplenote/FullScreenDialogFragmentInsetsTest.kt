@@ -94,6 +94,7 @@ class FullScreenDialogFragmentInsetsTest {
                 val root = dialog.requireView()
                 val toolbar = root.findViewById<View>(R.id.full_screen_dialog_fragment_toolbar)
                 assertEquals(statusBar, toolbar.boundsIn(content).top)
+                assertEquals(0, toolbar.paddingTop)
                 val contentFrame = root.findViewById<ViewGroup>(R.id.full_screen_dialog_fragment_content)
                 assertEquals(HEIGHT - navigationBar, contentFrame.getChildAt(0).boundsIn(content).bottom)
             }
@@ -128,8 +129,11 @@ class FullScreenDialogFragmentInsetsTest {
                 ViewCompat.dispatchApplyWindowInsets(root, systemInsets(statusBar, navigationBars = navigationBar))
                 layOut(root, width, height)
 
-                val toolbar = root.findViewById<View>(R.id.full_screen_dialog_fragment_toolbar).boundsIn(root)
-                assertTrue("toolbar top ${toolbar.top} is under the status bar", toolbar.top >= statusBar)
+                val toolbarView = root.findViewById<View>(R.id.full_screen_dialog_fragment_toolbar)
+                val toolbar = toolbarView.boundsIn(root)
+                assertEquals("the toolbar should paint the status bar strip", 0, toolbar.top)
+                assertTrue("toolbar content is under the status bar", toolbarView.paddingTop >= statusBar)
+                assertTrue(toolbar.height() >= statusBar + activity.dp(56))
                 assertTrue(toolbar.right <= width - navigationBar.right)
                 val contentFrame = root.findViewById<ViewGroup>(R.id.full_screen_dialog_fragment_content)
                 val content = contentFrame.getChildAt(0).boundsIn(root)

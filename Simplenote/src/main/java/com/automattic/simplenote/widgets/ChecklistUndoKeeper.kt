@@ -1,9 +1,11 @@
 package com.automattic.simplenote.widgets
 
 import android.text.Editable
+import android.text.NoCopySpan
 import android.text.Spannable
 import android.text.Spanned
 import android.text.TextWatcher
+import android.view.inputmethod.BaseInputConnection
 import com.automattic.simplenote.utils.ChecklistUtils.CHAR_NO_BREAK_SPACE
 
 /**
@@ -13,21 +15,35 @@ import com.automattic.simplenote.utils.ChecklistUtils.CHAR_NO_BREAK_SPACE
  * conversion after Enter, is even recorded as a replacement of the whole note, so one undo strips every box.
  *
  * An undo or redo only ever takes the text back to how it read at an earlier moment. This keeps a log of every change
- * to the text, with the characters and the [CheckableSpan]s each one removed, and finds that moment: for an undo, the
- * last one before it, following the history the way TextView does, at which the text read as it does now; for a redo,
- * the moment before the undo it takes back. The boxes of that moment are put back with the very [CheckableSpan]s they
- * had, so each keeps its current state, toggles included, and a no-break space that was not a box then stays text.
+ * to the text, with the characters and the [CheckableSpan]s each one removed, and finds that moment. For an undo it is
+ * the start of the undo state taken back: the latest moment, at least one edit back and following earlier undos and
+ * redos the way TextView does, at which the text read as it does now, preferring the one [UndoStateModel] marks as
+ * the start of a state. For a redo it is the moment before the undo it takes back. The boxes of that moment get the
+ * very [CheckableSpan]s they had back, so each keeps its current state, toggles included, and a no-break space that
+ * was not a box then stays text. Should no moment be found, the boxes the undo or redo itself removed are put back
+ * where it left the text as it was.
  *
- * Logging a change costs a copy of the characters it removes and, only when it removes some, a look-up of the spans
- * over them. Finding the moment reads the whole text and runs only for an undo or redo.
+ * It is set on the text by [attachTo] as two spans: one that hears of a change before any other watcher, so that it
+ * reads the change before they make edits of their own, and one that hears of it after all of them, so that an edit
+ * made in between is known to come from a watcher. Logging a change costs a copy of the characters it removes and,
+ * only when it removes some, a look-up of the spans over them. Finding the moment runs only for an undo
+ * or redo. Once one has landed, the characters its own changes removed are dropped: walks back step over it.
  */
-internal class ChecklistUndoKeeper : TextWatcher {
-    private class Change(val start: Int, val removedText: String, val insertedLength: Int) {
+internal class ChecklistUndoKeeper : TextWatcher, NoCopySpan {
+    private class Change(val start: Int, var removedText: String?, val insertedLength: Int, val isUndoOrRedo: Boolean) {
+        val removedLength = removedText?.length ?: 0
+
         /** Boxes this change removed, at their offsets in the text before it. */
         var removedBoxes: List<Pair<CheckableSpan, Int>> = emptyList()
 
+        /** Boxes whose span stayed on the no-break space that replaced theirs, at their offsets before it. */
+        var keptBoxes: List<Pair<CheckableSpan, Int>> = emptyList()
+
         /** Boxes put back after an undo or redo, which changes no text. */
         var restoredBoxes: List<CheckableSpan> = emptyList()
+
+        /** Whether [UndoStateModel] has this change start an undo state, so the moment before it can be landed on. */
+        var startsState = false
     }
 
     /**
@@ -36,26 +52,35 @@ internal class ChecklistUndoKeeper : TextWatcher {
      */
     private class Jump(val start: Long, val end: Long, val landsAt: Long)
 
-    private class Pending(val change: Change, val candidates: List<Pair<CheckableSpan, Int>>)
+    private class Pending(
+        val change: Change,
+        val candidates: List<Pair<CheckableSpan, Int>>,
+        val lengthBefore: Int,
+        val isInTextWatcher: Boolean,
+        val isRecorded: Boolean
+    ) {
+        var newText: String? = null
+        var isComposition = false
+    }
 
     private val changes = ArrayDeque<Change>()
     private val pending = ArrayDeque<Pending>()
+    private val unmodelled = ArrayDeque<Pending>()
     private val jumpsByEnd = HashMap<Long, Jump>()
     private val redoable = ArrayList<Jump>()
+    private val model = UndoStateModel()
     private var firstMoment = 0L
     private var loggedChars = 0L
     private var undoStart = -1L
+    private var depth = 0
+    private var isRecording = true
 
     private val now get() = firstMoment + changes.size
 
     override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
-        if (undoStart < 0) {
-            // Like TextView, a new edit leaves nothing to redo.
-            redoable.clear()
-        }
-
-        val change = Change(start, if (count > 0) s.subSequence(start, start + count).toString() else "", after)
-        log(change)
+        val removedText = if (count > 0) s.subSequence(start, start + count).toString() else ""
+        val change = Change(start, removedText, after, undoStart >= 0)
+        log(change, s.length)
 
         val candidates = if (count > 0 && s is Spanned) {
             s.getSpans(start, start + count, CheckableSpan::class.java)
@@ -64,26 +89,73 @@ internal class ChecklistUndoKeeper : TextWatcher {
         } else {
             emptyList()
         }
-        pending.addLast(Pending(change, candidates))
+        val next = Pending(change, candidates, s.length, depth > 0, isRecording && undoStart < 0)
+        pending.addLast(next)
+        if (next.isRecorded) {
+            unmodelled.addLast(next)
+        }
+        depth++
     }
 
     override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
         val done = pending.removeLastOrNull() ?: return
-        if (done.candidates.isNotEmpty() && s is Spanned) {
-            done.change.removedBoxes = done.candidates.filter { (span, _) -> s.getSpanStart(span) < 0 }
+        if (done.candidates.isNotEmpty() && s is Spannable) {
+            sortCandidates(s, done, start, count)
+        }
+        if (done.isRecorded) {
+            done.newText = s.subSequence(start, start + count).toString()
+            done.isComposition = s is Spannable &&
+                BaseInputConnection.getComposingSpanStart(s) in 0 until BaseInputConnection.getComposingSpanEnd(s)
+            modelInOrder()
         }
     }
 
     override fun afterTextChanged(s: Editable) = Unit
+
+    private val afterEveryWatcher = object : TextWatcher, NoCopySpan {
+        override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) = Unit
+
+        override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) = Unit
+
+        override fun afterTextChanged(s: Editable) {
+            if (depth > 0) {
+                depth--
+            }
+        }
+    }
+
+    /** Sets the keeper on [text], which needs doing again for each new text TextView is given. */
+    fun attachTo(text: Spannable) {
+        if (text.getSpanStart(this) < 0) {
+            val first = Spanned.SPAN_INCLUSIVE_INCLUSIVE or (FIRST_PRIORITY shl Spanned.SPAN_PRIORITY_SHIFT)
+            text.setSpan(this, 0, text.length, first)
+            text.setSpan(afterEveryWatcher, 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        }
+    }
 
     /** Forgets every change: TextView forgets its undo history when its text is set, so none can be returned to. */
     fun reset() {
         firstMoment = now
         changes.clear()
         pending.clear()
+        unmodelled.clear()
         jumpsByEnd.clear()
         redoable.clear()
         loggedChars = 0
+        depth = 0
+        model.forget()
+    }
+
+    fun beginBatchEdit() = model.beginBatchEdit()
+
+    fun endBatchEdit() = model.endBatchEdit()
+
+    /** TextView froze its last edit, after an autocorrection or a drop. */
+    fun freeze() = model.freeze()
+
+    /** Changes made while this is false are kept out of TextView's undo history. */
+    fun setRecording(isRecording: Boolean) {
+        this.isRecording = isRecording
     }
 
     fun beforeUndoOrRedo() {
@@ -97,15 +169,16 @@ internal class ChecklistUndoKeeper : TextWatcher {
     fun afterUndoOrRedo(isRedo: Boolean, text: Editable): Int {
         val start = undoStart
         undoStart = -1
+        model.forget()
         if (start < 0 || now == start) {
             return 0
         }
 
         val undoneByRedo = if (isRedo) redoable.removeLastOrNull() else null
-        val found = findMoment(text.toString(), start, undoneByRedo)
-        val restored = found?.second.orEmpty().toList().filter { (span, offset) ->
+        val found = findMoment(text.toString(), start, isRedo, undoneByRedo)
+        val restored = found.boxes.toList().filter { (span, offset) ->
             text.getSpanStart(span) < 0 &&
-                offset < text.length &&
+                offset in 0 until text.length &&
                 text[offset] == CHAR_NO_BREAK_SPACE &&
                 text.getSpans(offset, offset + 1, CheckableSpan::class.java).none { text.getSpanStart(it) == offset }
         }
@@ -113,61 +186,138 @@ internal class ChecklistUndoKeeper : TextWatcher {
             text.setSpan(span, offset, offset + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         if (restored.isNotEmpty()) {
-            log(Change(0, "", 0).also { change -> change.restoredBoxes = restored.map { it.first } })
+            log(Change(0, "", 0, true).also { change -> change.restoredBoxes = restored.map { it.first } }, text.length)
         }
 
-        val jump = Jump(start, now, found?.first ?: -1)
+        val jump = Jump(start, now, found.moment)
         jumpsByEnd[jump.end] = jump
         if (!isRedo) {
             redoable.add(jump)
         }
+        if (jump.landsAt >= 0) {
+            dropRemovedText(jump)
+        }
         return restored.size
     }
 
+    private class Found(val moment: Long, val boxes: Map<CheckableSpan, Int>)
+
     /**
      * Walks the log back from now to the moment the undo or redo that started at [start] took the text back to, and
-     * returns that moment with the boxes it had that are gone since, at their offsets then. For a redo that is the
-     * moment before [undoneByRedo]. Earlier undos and redos are followed as TextView does: the moment before one is
-     * the moment before the one it landed on.
+     * returns it with the boxes it had that are gone since, at their offsets in the current text. Earlier undos and
+     * redos are followed as TextView does: the moment before one is the moment before the one it landed on.
      */
-    private fun findMoment(current: String, start: Long, undoneByRedo: Jump?): Pair<Long, Map<CheckableSpan, Int>>? {
+    private fun findMoment(current: String, start: Long, isRedo: Boolean, undoneByRedo: Jump?): Found {
         val text = TextBehind(current)
         val boxes = HashMap<CheckableSpan, Int>()
         var moment = now
-        while (true) {
-            if (moment <= start) {
-                if (undoneByRedo == null && text.readsAsCurrent()) {
-                    return moment to boxes
-                }
-                if (moment == undoneByRedo?.start) {
-                    return if (text.readsAsCurrent()) moment to boxes else null
-                }
-                val jump = jumpsByEnd[moment]
-                if (jump != null && jump !== undoneByRedo && jump.landsAt >= 0) {
-                    moment = jump.landsAt
-                    continue
-                }
+        while (moment > start) {
+            val change = changeBefore(moment)
+            if (!text.undo(change.start, change.insertedLength, change.removedText)) {
+                return Found(-1, emptyMap())
             }
-            if (moment <= firstMoment || (undoneByRedo != null && moment < undoneByRedo.start)) {
+            undoBoxes(boxes, change)
+            moment--
+        }
+        val fallback = Found(-1, text.unchangedOffsets(boxes))
+
+        val found = when {
+            undoneByRedo != null -> boxesBefore(undoneByRedo, moment, boxes)
+            isRedo -> latestMomentReadingAsCurrent(moment, text, boxes)
+            else -> undoLanding(moment, text, boxes)
+        }
+        return found ?: fallback
+    }
+
+    /** For a redo: the boxes at the moment before [undone], which is where the redo lands. Text is not needed. */
+    private fun boxesBefore(undone: Jump, from: Long, boxes: HashMap<CheckableSpan, Int>): Found? {
+        var moment = from
+        while (moment > undone.start) {
+            val jump = jumpsByEnd[moment]
+            if (jump != null && jump !== undone && jump.landsAt >= 0) {
+                moment = jump.landsAt
+                continue
+            }
+            if (moment <= firstMoment) {
                 return null
             }
+            undoBoxes(boxes, changeBefore(moment))
+            moment--
+        }
+        return if (moment == undone.start) Found(moment, boxes) else null
+    }
 
-            val change = changes[(moment - 1 - firstMoment).toInt()]
+    /** For a redo with no undo to take back: the latest moment at which the text read as it does now. */
+    private fun latestMomentReadingAsCurrent(from: Long, text: TextBehind, boxes: HashMap<CheckableSpan, Int>): Found? {
+        var moment = from
+        while (!text.readsAsCurrent()) {
+            if (moment <= firstMoment) {
+                return null
+            }
+            val change = changeBefore(moment)
             if (!text.undo(change.start, change.insertedLength, change.removedText)) {
                 return null
             }
             undoBoxes(boxes, change)
             moment--
         }
+        return Found(moment, boxes)
     }
+
+    /**
+     * For an undo: the start of the state it took back. That is at least one edit back, and its text reads as now. Of
+     * the moments that do, the latest that [UndoStateModel] marks as the start of a state wins; where the model's
+     * first such moment does not read as now, the model is out of step and the latest moment that does is taken.
+     */
+    private fun undoLanding(from: Long, text: TextBehind, boxes: HashMap<CheckableSpan, Int>): Found? {
+        var moment = from
+        var pastAnEdit = false
+        var latestReadingAsCurrent: Found? = null
+        while (true) {
+            if (pastAnEdit) {
+                val readsAsCurrent = text.readsAsCurrent()
+                if (readsAsCurrent && latestReadingAsCurrent == null) {
+                    latestReadingAsCurrent = Found(moment, HashMap(boxes))
+                }
+                if (moment < now && moment >= firstMoment && changeAt(moment).startsState) {
+                    return if (readsAsCurrent) Found(moment, boxes) else latestReadingAsCurrent
+                }
+            }
+            val jump = jumpsByEnd[moment]
+            if (jump != null && jump.landsAt >= 0) {
+                moment = jump.landsAt
+                pastAnEdit = false
+                continue
+            }
+            if (moment <= firstMoment) {
+                return latestReadingAsCurrent
+            }
+            val change = changeBefore(moment)
+            if (!text.undo(change.start, change.insertedLength, change.removedText)) {
+                return latestReadingAsCurrent
+            }
+            undoBoxes(boxes, change)
+            if (!change.isUndoOrRedo) {
+                pastAnEdit = true
+            }
+            moment--
+        }
+    }
+
+    private fun changeBefore(moment: Long) = changes[(moment - 1 - firstMoment).toInt()]
+
+    private fun changeAt(moment: Long) = changes[(moment - firstMoment).toInt()]
 
     private fun undoBoxes(boxes: MutableMap<CheckableSpan, Int>, change: Change) {
         val insertedEnd = change.start + change.insertedLength
-        val shift = change.removedText.length - change.insertedLength
+        val shift = change.removedLength - change.insertedLength
+        val kept = change.keptBoxes.toMap()
         val iterator = boxes.entries.iterator()
         while (iterator.hasNext()) {
             val box = iterator.next()
+            val keptAt = kept[box.key]
             when {
+                keptAt != null -> box.setValue(keptAt)
                 box.value >= insertedEnd -> box.setValue(box.value + shift)
                 box.value >= change.start -> iterator.remove()
             }
@@ -180,11 +330,62 @@ internal class ChecklistUndoKeeper : TextWatcher {
         }
     }
 
-    private fun log(change: Change) {
+    /**
+     * Splits the boxes a change replaced into the ones it removed and the ones whose span stayed on what replaced
+     * them. A span left on anything but a no-break space, such as a selected box typed over, is taken off with its
+     * icon, as if the box had been deleted: it would otherwise be saved as a marker in place of what was typed.
+     */
+    private fun sortCandidates(text: Spannable, done: Pending, start: Int, count: Int) {
+        val removed = ArrayList<Pair<CheckableSpan, Int>>()
+        val kept = ArrayList<Pair<CheckableSpan, Int>>()
+        for ((span, offset) in done.candidates) {
+            val now = text.getSpanStart(span)
+            when {
+                now < 0 -> removed.add(span to offset)
+                now in start until start + count && text[now] != CHAR_NO_BREAK_SPACE -> {
+                    text.removeSpan(span)
+                    text.getSpans(now, now + 1, CenteredImageSpan::class.java).forEach { text.removeSpan(it) }
+                    removed.add(span to offset)
+                }
+                now in start until start + count -> kept.add(span to offset)
+            }
+        }
+        done.change.removedBoxes = removed
+        done.change.keptBoxes = kept
+    }
+
+    /** Hands changes to the model in the order they were made, each once what it inserted is known. */
+    private fun modelInOrder() {
+        while (unmodelled.isNotEmpty() && unmodelled.first().newText != null) {
+            val next = unmodelled.removeFirst()
+            val startsState = model.record(
+                next.change.start,
+                next.change.removedText.orEmpty(),
+                next.newText!!,
+                next.lengthBefore,
+                next.isComposition,
+                next.isInTextWatcher
+            ) ?: continue
+            next.change.startsState = startsState
+            // Like TextView, a recorded edit leaves nothing to redo.
+            redoable.clear()
+        }
+    }
+
+    private fun dropRemovedText(jump: Jump) {
+        for (moment in maxOf(jump.start, firstMoment) until minOf(jump.end, now)) {
+            val change = changeAt(moment)
+            loggedChars -= change.removedText?.length ?: 0
+            change.removedText = null
+        }
+    }
+
+    private fun log(change: Change, textLength: Int) {
         changes.addLast(change)
-        loggedChars += change.removedText.length
-        while (changes.size > 1 && (changes.size > MAX_CHANGES || loggedChars > MAX_LOGGED_CHARS)) {
-            loggedChars -= changes.removeFirst().removedText.length
+        loggedChars += change.removedLength
+        val maxChars = maxOf(MAX_LOGGED_CHARS, CHARS_PER_TEXT_CHAR * textLength)
+        while (changes.size > 1 && (changes.size > MAX_CHANGES || loggedChars > maxChars)) {
+            loggedChars -= changes.removeFirst().removedText?.length ?: 0
             firstMoment++
         }
         if (jumpsByEnd.isNotEmpty() && jumpsByEnd.values.any { it.start < firstMoment }) {
@@ -205,9 +406,9 @@ internal class ChecklistUndoKeeper : TextWatcher {
         private val length get() = prefix + middle.length + suffix
 
         /** Undoes a change that put [insertedLength] characters at [start] in place of [removedText]. */
-        fun undo(start: Int, insertedLength: Int, removedText: String): Boolean {
+        fun undo(start: Int, insertedLength: Int, removedText: String?): Boolean {
             val end = start + insertedLength
-            if (start < 0 || end > length) {
+            if (removedText == null || start < 0 || end > length) {
                 return false
             }
             if (start < prefix) {
@@ -226,6 +427,15 @@ internal class ChecklistUndoKeeper : TextWatcher {
         }
 
         fun readsAsCurrent() = middle.isEmpty() && prefix + suffix == current.length
+
+        /** [boxes] at offsets of this text, moved to the current one where they sit in the part the two share. */
+        fun unchangedOffsets(boxes: Map<CheckableSpan, Int>): Map<CheckableSpan, Int> = boxes.mapNotNull { (span, at) ->
+            when {
+                at < prefix -> span to at
+                at >= length - suffix -> span to at - length + current.length
+                else -> null
+            }
+        }.toMap()
 
         private fun trim() {
             var head = 0
@@ -249,8 +459,13 @@ internal class ChecklistUndoKeeper : TextWatcher {
     }
 
     companion object {
-        // TextView keeps 20 undo states; these bound the log on a long session, well past what those reach.
+        // Bounds for a long session. Undos and redos drop their own characters once they land, so these are spent on
+        // edits, well past what TextView's 20 undo states reach.
         private const val MAX_CHANGES = 10_000
         private const val MAX_LOGGED_CHARS = 1_000_000L
+        private const val CHARS_PER_TEXT_CHAR = 8L
+
+        // Above TextView's change watcher (100) and DynamicLayout's (128).
+        private const val FIRST_PRIORITY = 200
     }
 }

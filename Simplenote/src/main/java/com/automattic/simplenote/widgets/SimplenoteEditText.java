@@ -18,11 +18,13 @@ import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.ImageSpan;
 import android.util.AttributeSet;
+import android.view.DragEvent;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
+import android.view.inputmethod.CorrectionInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.AdapterView;
@@ -165,7 +167,51 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         setThreshold(1);
         mChecklistAccessibilityHelper = new ChecklistAccessibilityHelper(this);
         ViewCompat.setAccessibilityDelegate(this, mChecklistAccessibilityHelper);
-        addTextChangedListener(mChecklistUndoKeeper);
+        attachChecklistUndoKeeper();
+    }
+
+    // Every setText brings a new text, which the keeper has to be set on again.
+    private void attachChecklistUndoKeeper() {
+        Editable text = getText();
+        if (mChecklistUndoKeeper != null && text != null) {
+            mChecklistUndoKeeper.attachTo(text);
+        }
+    }
+
+    @Override
+    public void beginBatchEdit() {
+        super.beginBatchEdit();
+        if (mChecklistUndoKeeper != null) {
+            mChecklistUndoKeeper.beginBatchEdit();
+        }
+    }
+
+    @Override
+    public void endBatchEdit() {
+        super.endBatchEdit();
+        if (mChecklistUndoKeeper != null) {
+            mChecklistUndoKeeper.endBatchEdit();
+        }
+    }
+
+    // TextView freezes its last undo edit after an autocorrection and around a drop.
+    @Override
+    public void onCommitCorrection(CorrectionInfo info) {
+        super.onCommitCorrection(info);
+        mChecklistUndoKeeper.freeze();
+    }
+
+    @Override
+    public boolean onDragEvent(DragEvent event) {
+        boolean isDrop = event.getAction() == DragEvent.ACTION_DROP;
+        if (isDrop) {
+            mChecklistUndoKeeper.freeze();
+        }
+        boolean handled = super.onDragEvent(event);
+        if (isDrop) {
+            mChecklistUndoKeeper.freeze();
+        }
+        return handled;
     }
 
     // Ctrl+Z, Ctrl+Shift+Z and the keyboard's undo and redo commands all come through here.
@@ -214,6 +260,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         // Null while the TextView constructor sets the initial text.
         if (mChecklistUndoKeeper != null) {
             mChecklistUndoKeeper.reset();
+            attachChecklistUndoKeeper();
         }
     }
 
@@ -234,9 +281,11 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
 
         InputFilter[] filters = text.getFilters();
         text.setFilters(new InputFilter[0]);
+        mChecklistUndoKeeper.setRecording(false);
         try {
             convertChecklists(start, count);
         } finally {
+            mChecklistUndoKeeper.setRecording(true);
             text.setFilters(filters);
         }
     }

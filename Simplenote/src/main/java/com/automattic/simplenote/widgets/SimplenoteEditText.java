@@ -626,12 +626,28 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
             }
         }
 
+        int heightBefore = getLayout() == null ? 0 : getLayout().getHeight();
         int changes = mChecklistIconWindow.apply(editable, limit, this::checkboxIconDrawable);
         // Up to Android 8.1 a reflow of part of the layout drops the line spacing of its last line. Later versions only
         // gain from a fresh layout after a bulk change, such as the note opening: each reflow splits the layout into
         // more blocks, which makes drawing the note while typing slower.
         if (changes > 0 && (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || changes >= CHECKLIST_ICON_BULK_CHANGE)) {
             fixLineSpacing();
+        } else if (changes > 0 && getLayout() != null && getLayout().getHeight() != heightBefore) {
+            // Not for icons that fit their lines: the reflow asks for a layout, which scrolls a focused editor back.
+            redrawLinesBelowIconChanges(editable);
+        }
+    }
+
+    /**
+     * The editor draws its text from blocks it recorded before, and DynamicLayout moves them only when a reflow changes
+     * the number of lines. An icon changes a line's height alone, so without this the lines below a change stay drawn
+     * where they were, over their neighbours.
+     */
+    private void redrawLinesBelowIconChanges(Editable editable) {
+        if (!mChecklistIconWindow.changeLineCountForAMoment(editable, getLayout())) {
+            // Records every block again, which costs far more on a long note.
+            setShadowLayer(getShadowRadius(), getShadowDx(), getShadowDy(), getShadowColor());
         }
     }
 

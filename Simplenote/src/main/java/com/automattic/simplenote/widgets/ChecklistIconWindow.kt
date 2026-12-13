@@ -5,6 +5,7 @@ import android.graphics.drawable.Drawable
 import android.text.Editable
 import android.text.Layout
 import android.text.Spannable
+import android.text.style.ScaleXSpan
 
 /**
  * Decides which checklists of the editor keep a [CenteredImageSpan] checkbox. Only the ones around the visible area
@@ -12,6 +13,9 @@ import android.text.Spannable
  * twice per keystroke for each of them.
  */
 class ChecklistIconWindow(private val context: Context) {
+
+    /** The lowest offset at which the last [apply] added or took away an icon. */
+    private var firstChange = 0
 
     /**
      * End offset of the line that sits a quarter of [viewportHeightPx] below the bottom of the visible area, or
@@ -40,12 +44,14 @@ class ChecklistIconWindow(private val context: Context) {
             .sortedBy { editable.getSpanStart(it) }
 
         var changed = 0
+        firstChange = editable.length
 
         for (image in editable.getSpans(0, editable.length, CenteredImageSpan::class.java)) {
             val start = editable.getSpanStart(image)
             val end = editable.getSpanEnd(image)
             if (start > limit && hasCheckableAt(editable, start, end)) {
                 editable.removeSpan(image)
+                firstChange = minOf(firstChange, start)
                 changed++
             }
         }
@@ -60,10 +66,31 @@ class ChecklistIconWindow(private val context: Context) {
                     end,
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
+                firstChange = minOf(firstChange, start)
                 changed++
             }
         }
 
+        return changed
+    }
+
+    /**
+     * Reflows one paragraph to another number of lines and back, by stretching one of its characters past the width of
+     * the line for a moment. The character comes from the paragraph of the first change the last [apply] made, or else
+     * from above it, so that every line below the changes counts as moved. Returns false when [layout] kept its number
+     * of lines.
+     */
+    fun changeLineCountForAMoment(editable: Editable, layout: Layout): Boolean {
+        val paragraphEnd = editable.indexOf('\n', firstChange).let { if (it < 0) editable.length else it }
+        val at = (firstChange until paragraphEnd).firstOrNull { editable[it].isLetterOrDigit() }
+            ?: (firstChange - 1 downTo 0).firstOrNull { editable[it].isLetterOrDigit() }
+            ?: return false
+
+        val lineCount = layout.lineCount
+        val stretch = ScaleXSpan(PAST_THE_LINE_WIDTH)
+        editable.setSpan(stretch, at, at + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val changed = layout.lineCount != lineCount
+        editable.removeSpan(stretch)
         return changed
     }
 
@@ -75,4 +102,8 @@ class ChecklistIconWindow(private val context: Context) {
     private fun hasCheckableAt(editable: Editable, start: Int, end: Int): Boolean =
         editable.getSpans(start, end, CheckableSpan::class.java)
             .any { editable.getSpanStart(it) == start && editable.getSpanEnd(it) == end }
+
+    private companion object {
+        const val PAST_THE_LINE_WIDTH = 1000f
+    }
 }

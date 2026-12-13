@@ -3,6 +3,7 @@ package com.automattic.simplenote.widgets;
 import static com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_ID;
 import static com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
@@ -67,6 +68,10 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     private boolean mHasReportedChecklistException;
     private boolean mIsConvertingChecklists;
     private boolean mHasReportedLayoutOutOfSync;
+    private boolean mFollowingCursor;
+    private boolean mKeepScrollPosition;
+    private boolean mCursorScrollOwed;
+    private boolean mFollowAfterResize;
     private ChecklistIconWindow mChecklistIconWindow;
     private ViewTreeObserver mChecklistViewTreeObserver;
     private boolean mChecklistIconWindowUpdateQueued;
@@ -77,8 +82,26 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     private final View.OnLayoutChangeListener mChecklistViewportListener = (view, left, top, right, bottom,
             oldLeft, oldTop, oldRight, oldBottom) -> {
         if (bottom - top != oldBottom - oldTop || right - left != oldRight - oldLeft) {
+            // A keyboard opening over a cursor that was in view has to bring it back. The editor is not measured again
+            // for that, so the update below does it.
+            if (isCursorInView((NestedScrollView) view, oldBottom - oldTop)) {
+                mFollowAfterResize = true;
+                mKeepScrollPosition = false;
+            }
             scheduleChecklistIconWindowUpdate();
         }
+    };
+    // A scroll view keeps a touch to itself while it is scrolling, and takes the ones beside the editor, so the editor
+    // hears of neither. Either way the user has taken over from a scroll to the cursor.
+    private final View.OnTouchListener mChecklistViewportTouchListener = (view, event) -> {
+        stopFollowingCursor();
+        return false;
+    };
+    private final View.OnGenericMotionListener mChecklistViewportWheelListener = (view, event) -> {
+        if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
+            stopFollowingCursor();
+        }
+        return false;
     };
     private View mChecklistViewport;
     private int mChecklistIconPinnedLimit = -1;
@@ -204,6 +227,8 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     @Override
     protected void onSelectionChanged(int selStart, int selEnd) {
         super.onSelectionChanged(selStart, selEnd);
+        mKeepScrollPosition = false;
+        mCursorScrollOwed = true;
         if (listeners != null) {
             for (OnSelectionChangedListener l : listeners)
                 l.onSelectionChanged(selStart, selEnd);
@@ -232,6 +257,55 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     }
 
     @Override
+    public void setText(CharSequence text, BufferType type) {
+        // Another text altogether, so a scroll to the old one's cursor is over.
+        mFollowingCursor = false;
+        super.setText(text, type);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            stopFollowingCursor();
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        // A wheel over the text: the inner scroll view takes it after this, so the outer one's listener never sees it.
+        if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
+            stopFollowingCursor();
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    /** The user has the scroll now. A scroll to the cursor under way is off, its next aim too if a layout waits. */
+    private void stopFollowingCursor() {
+        mKeepScrollPosition |= mFollowingCursor && isLayoutRequested();
+        mFollowingCursor = false;
+    }
+
+    /** TextView scrolls to its cursor through here, also after a new layout that left the cursor where it was. */
+    @Override
+    public boolean bringPointIntoView(int offset) {
+        if (mKeepScrollPosition) {
+            return false;
+        }
+        boolean scrolled = super.bringPointIntoView(offset);
+        mFollowingCursor |= scrolled;
+        return scrolled;
+    }
+
+    @Override
+    public boolean onPreDraw() {
+        boolean draw = super.onPreDraw();
+        mKeepScrollPosition = false;
+        mCursorScrollOwed = false;
+        return draw;
+    }
+
+    @Override
     protected boolean dispatchHoverEvent(MotionEvent event) {
         if (mChecklistAccessibilityHelper != null && mChecklistAccessibilityHelper.dispatchHoverEvent(event)) {
             return true;
@@ -243,6 +317,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     protected void onTextChanged(CharSequence text, int start, int lengthBefore, int lengthAfter) {
         super.onTextChanged(text, start, lengthBefore, lengthAfter);
         mChecklistIconPinnedLimit = -1;
+        mKeepScrollPosition = false;
         if (mChecklistAccessibilityHelper != null) {
             mChecklistAccessibilityHelper.invalidateRoot();
         }
@@ -255,6 +330,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     }
 
     @Override
+    @SuppressLint("ClickableViewAccessibility") // The viewport's touches are only watched, never taken.
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         mChecklistViewTreeObserver = getViewTreeObserver();
@@ -263,6 +339,8 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         mChecklistViewport = findChecklistScrollView();
         if (mChecklistViewport != null) {
             mChecklistViewport.addOnLayoutChangeListener(mChecklistViewportListener);
+            mChecklistViewport.setOnTouchListener(mChecklistViewportTouchListener);
+            mChecklistViewport.setOnGenericMotionListener(mChecklistViewportWheelListener);
         }
         scheduleChecklistIconWindowUpdate();
     }
@@ -277,8 +355,14 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         }
         if (mChecklistViewport != null) {
             mChecklistViewport.removeOnLayoutChangeListener(mChecklistViewportListener);
+            mChecklistViewport.setOnTouchListener(null);
+            mChecklistViewport.setOnGenericMotionListener(null);
             mChecklistViewport = null;
         }
+        mFollowingCursor = false;
+        mKeepScrollPosition = false;
+        mCursorScrollOwed = false;
+        mFollowAfterResize = false;
         super.onDetachedFromWindow();
     }
 
@@ -639,12 +723,54 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
             }
         }
 
+        int heightBefore = getLayout() == null ? 0 : getLayout().getHeight();
+        // A layout that only the icons ask for must not undo a scroll away from the cursor, even one that has just
+        // brought the cursor into view. It follows a cursor that has just changed, and one that is being scrolled to,
+        // which has to be aimed again as icons arrive above it.
+        boolean resized = mFollowAfterResize;
+        mFollowAfterResize = false;
+        boolean keepScroll = scrollView != null && isFocused() && !resized && !mFollowingCursor && !mCursorScrollOwed
+                && !isLayoutRequested();
+        if (scrollView != null && isCursorInView(scrollView, scrollView.getHeight())) {
+            mFollowingCursor = false;
+        }
         int changes = mChecklistIconWindow.apply(editable, limit, this::checkboxIconDrawable);
         // Up to Android 8.1 a reflow of part of the layout drops the line spacing of its last line. Later versions only
         // gain from a fresh layout after a bulk change, such as the note opening: each reflow splits the layout into
         // more blocks, which makes drawing the note while typing slower.
         if (changes > 0 && (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || changes >= CHECKLIST_ICON_BULK_CHANGE)) {
             fixLineSpacing();
+        } else if (changes > 0 && getLayout() != null && getLayout().getHeight() != heightBefore) {
+            // Icons that fit their lines, as with large fonts, move nothing.
+            redrawLinesBelowIconChanges(editable);
+        }
+        mKeepScrollPosition |= keepScroll && isLayoutRequested();
+        if (resized && isFocused()) {
+            bringPointIntoView(getSelectionEnd());
+        }
+    }
+
+    /** Whether the whole of the cursor's line is inside the top {@code height} pixels of the viewport. */
+    private boolean isCursorInView(NestedScrollView viewport, int height) {
+        Layout layout = getLayout();
+        int cursor = getSelectionEnd();
+        if (layout == null || cursor < 0) {
+            return false;
+        }
+        int line = layout.getLineForOffset(cursor);
+        int textTop = topWithin(viewport) + getTotalPaddingTop() - viewport.getScrollY();
+        return textTop + layout.getLineTop(line) >= 0 && textTop + layout.getLineBottom(line) <= height;
+    }
+
+    /**
+     * The editor draws its text from blocks it recorded before, and DynamicLayout moves them only when a reflow changes
+     * the number of lines. An icon changes a line's height alone, so without this the lines below a change stay drawn
+     * where they were, over their neighbours.
+     */
+    private void redrawLinesBelowIconChanges(Editable editable) {
+        if (!mChecklistIconWindow.changeLineCountForAMoment(editable, getLayout())) {
+            // Records every block again, which costs far more on a long note.
+            setShadowLayer(getShadowRadius(), getShadowDx(), getShadowDy(), getShadowColor());
         }
     }
 
@@ -701,8 +827,10 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         viewport.post(() -> scrollViewport(viewport, scrollY, false));
     }
 
-    private static void scrollViewport(NestedScrollView viewport, int y, boolean animate) {
+    private void scrollViewport(NestedScrollView viewport, int y, boolean animate) {
         if (animate) {
+            // This replaces a scroll to the cursor. A plain one, restoring a position, lets it carry on.
+            mFollowingCursor = false;
             viewport.smoothScrollTo(0, y);
         } else {
             viewport.scrollTo(0, y);
@@ -715,6 +843,8 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
      */
     private void holdChecklistIcons(int limit) {
         mChecklistIconPinnedLimit = limit;
+        // The scroll these icons are for goes somewhere else, which ends any scroll to the cursor.
+        mFollowingCursor = false;
         // A queued update would run before the layout pass, find no layout and give every checklist its icon back.
         cancelChecklistIconWindowUpdate();
         updateChecklistIconWindow();

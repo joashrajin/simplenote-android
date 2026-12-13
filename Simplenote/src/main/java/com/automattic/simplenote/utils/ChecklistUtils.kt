@@ -3,6 +3,7 @@ package com.automattic.simplenote.utils
 import android.content.Context
 import android.text.Editable
 import android.text.Spannable
+import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import androidx.core.content.ContextCompat
 import com.automattic.simplenote.R
@@ -97,12 +98,18 @@ object ChecklistUtils {
     private fun replaceWithCheckables(editable: Editable, regex: String): List<CheckableSpan> {
         var removed = 0
         return collectChecklistMatches(editable, regex).map { (start, end, checkableSpan) ->
-            val at = start - removed
-            editable.replace(at, end - removed, CHAR_NO_BREAK_SPACE.toString())
-            editable.setSpan(checkableSpan, at, at + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            editable.replace(start - removed, end - removed, checkbox(checkableSpan))
             removed += end - start - 1
             checkableSpan
         }
+    }
+
+    /**
+     * The character that stands for a checklist, already carrying its [checkableSpan]. As one change the two cannot be
+     * parted by something that throws while the editor hears of it, which would save the line without its marker.
+     */
+    private fun checkbox(checkableSpan: CheckableSpan) = SpannableString(CHAR_NO_BREAK_SPACE.toString()).apply {
+        setSpan(checkableSpan, 0, 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 
     private fun addCheckboxIcon(

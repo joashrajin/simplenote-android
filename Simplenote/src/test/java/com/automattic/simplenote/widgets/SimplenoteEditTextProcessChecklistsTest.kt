@@ -168,6 +168,20 @@ class SimplenoteEditTextProcessChecklistsTest {
     }
 
     @Test
+    fun aThrowWhileAChecklistIsReplacedLosesNoMarker() {
+        val content = "- [ ] a\n- [x] b\n- [ ] c"
+        val editText = editText(content)
+        val failure = IllegalStateException()
+        editText.addTextChangedListener(afterEachChange { throw failure })
+
+        editText.processChecklists()
+
+        assertEquals(listOf<Throwable>(failure), errors)
+        assertEquals(content, editText.plainTextContent)
+        errors.clear()
+    }
+
+    @Test
     fun autofillIsToldAgainAfterAConversionThrows() {
         val editText = editText("- [ ] a\n- [x] b")
         val failure = IllegalStateException()

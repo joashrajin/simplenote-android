@@ -35,40 +35,40 @@ class SimplenoteEditTextContentExportTest {
     fun plainTextContentExportsUncheckedChecklistAsMarkdown() {
         val editText = checkedListText("- [ ] Todo")
 
-        assertEquals("- [ ] Todo", editText.getPlainTextContent())
+        assertEquals("- [ ] Todo", editText.plainTextContent)
     }
 
     @Test
     fun plainTextContentExportsCheckedChecklistAsMarkdown() {
         val editText = checkedListText("- [x] Done")
 
-        assertEquals("- [x] Done", editText.getPlainTextContent())
+        assertEquals("- [x] Done", editText.plainTextContent)
     }
 
     @Test
     fun plainTextContentLeavesTextWithoutChecklistsUnchanged() {
         val editText = editText("Title\nBody")
 
-        assertEquals("Title\nBody", editText.getPlainTextContent())
+        assertEquals("Title\nBody", editText.plainTextContent)
     }
 
     @Test
     fun plainTextContentKeepsOrderAndNewlinesOfMixedChecklists() {
         val editText = checkedListText("- [ ] Todo\n- [x] Done\nBody")
 
-        assertEquals("- [ ] Todo\n- [x] Done\nBody", editText.getPlainTextContent())
+        assertEquals("- [ ] Todo\n- [x] Done\nBody", editText.plainTextContent)
     }
 
     @Test
     fun plainTextContentReturnsEmptyStringForEmptyText() {
-        assertEquals("", editText("").getPlainTextContent())
+        assertEquals("", editText("").plainTextContent)
     }
 
     @Test
     fun plainTextContentDoesNotModifyTheEditorText() {
         val editText = checkedListText("- [ ] Todo")
 
-        editText.getPlainTextContent()
+        editText.plainTextContent
 
         assertEquals("\u00a0 Todo", editText.text.toString())
     }
@@ -77,40 +77,40 @@ class SimplenoteEditTextContentExportTest {
     fun previewTextContentExportsCheckedChecklistAsVectorCrossProduct() {
         val editText = checkedListText("- [x] Done")
 
-        assertEquals("- [\u2a2f] Done", editText.getPreviewTextContent())
+        assertEquals("- [\u2a2f] Done", editText.previewTextContent)
     }
 
     @Test
     fun previewTextContentExportsUncheckedChecklistAsMarkdown() {
         val editText = checkedListText("- [ ] Todo")
 
-        assertEquals("- [ ] Todo", editText.getPreviewTextContent())
+        assertEquals("- [ ] Todo", editText.previewTextContent)
     }
 
     @Test
     fun previewTextContentLeavesTextWithoutChecklistsUnchanged() {
         val editText = editText("Title\nBody")
 
-        assertEquals("Title\nBody", editText.getPreviewTextContent())
+        assertEquals("Title\nBody", editText.previewTextContent)
     }
 
     @Test
     fun previewTextContentKeepsOrderAndNewlinesOfMixedChecklists() {
         val editText = checkedListText("- [ ] Todo\n- [x] Done\nBody")
 
-        assertEquals("- [ ] Todo\n- [\u2a2f] Done\nBody", editText.getPreviewTextContent())
+        assertEquals("- [ ] Todo\n- [\u2a2f] Done\nBody", editText.previewTextContent)
     }
 
     @Test
     fun previewTextContentReturnsEmptyStringForEmptyText() {
-        assertEquals("", editText("").getPreviewTextContent())
+        assertEquals("", editText("").previewTextContent)
     }
 
     @Test
     fun previewTextContentDoesNotModifyTheEditorText() {
         val editText = checkedListText("- [x] Done")
 
-        editText.getPreviewTextContent()
+        editText.previewTextContent
 
         assertEquals("\u00a0 Done", editText.text.toString())
     }
@@ -120,10 +120,10 @@ class SimplenoteEditTextContentExportTest {
         val unchecked = checkedListText("- [ ] Todo")
         val checked = checkedListText("- [x] Done")
 
-        assertEquals(ChecklistUtils.UNCHECKED_MARKDOWN + " Todo", unchecked.getPlainTextContent())
-        assertEquals(ChecklistUtils.CHECKED_MARKDOWN + " Done", checked.getPlainTextContent())
-        assertEquals(ChecklistUtils.UNCHECKED_MARKDOWN + " Todo", unchecked.getPreviewTextContent())
-        assertEquals(ChecklistUtils.CHECKED_MARKDOWN_PREVIEW + " Done", checked.getPreviewTextContent())
+        assertEquals(ChecklistUtils.UNCHECKED_MARKDOWN + " Todo", unchecked.plainTextContent)
+        assertEquals(ChecklistUtils.CHECKED_MARKDOWN + " Done", checked.plainTextContent)
+        assertEquals(ChecklistUtils.UNCHECKED_MARKDOWN + " Todo", unchecked.previewTextContent)
+        assertEquals(ChecklistUtils.CHECKED_MARKDOWN_PREVIEW + " Done", checked.previewTextContent)
     }
 
     @Test

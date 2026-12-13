@@ -24,6 +24,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.AdapterView
 import androidx.annotation.DrawableRes
+import androidx.annotation.RequiresApi
 import androidx.appcompat.widget.AppCompatMultiAutoCompleteTextView
 import androidx.core.view.ViewCompat
 import androidx.core.widget.NestedScrollView
@@ -78,6 +79,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     private var mOnCheckboxToggledListener: OnCheckboxToggledListener? = null
     private var mOnChecklistErrorListener: OnChecklistErrorListener? = null
     private var mHasReportedChecklistException = false
+    private var mIsConvertingChecklists = false
     private var mHasReportedLayoutOutOfSync = false
     private var mFollowingCursor = false
     private var mKeepScrollPosition = false
@@ -491,6 +493,16 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         return false
     }
 
+    /**
+     * TextView reports the whole text to the autofill service after every change. A conversion makes one change per
+     * checklist, and that many reports can overflow the Binder buffer: one then throws out of replace(), which stops
+     * the conversion and leaves that line to be saved without its marker.
+     */
+    @RequiresApi(Build.VERSION_CODES.O)
+    override fun getAutofillType(): Int {
+        return if (mIsConvertingChecklists) AUTOFILL_TYPE_NONE else super.getAutofillType()
+    }
+
     open fun fixLineSpacing() {
         // Prevents line heights from compacting
         // https://issuetracker.google.com/issues/37009353
@@ -581,6 +593,8 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
         sortSpans(editable)
 
+        val wasConverting = mIsConvertingChecklists
+        mIsConvertingChecklists = true
         try {
             ChecklistUtils.addChecklistSpansForRegexAndColor(
                 context,
@@ -601,6 +615,8 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
                 mHasReportedChecklistException = true
                 reportChecklistError(e)
             }
+        } finally {
+            mIsConvertingChecklists = wasConverting
         }
 
         discardLayoutIfOutOfSync()

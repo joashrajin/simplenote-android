@@ -3,7 +3,10 @@ package com.automattic.simplenote.widgets
 import android.app.Application
 import android.content.Context
 import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.ContextThemeWrapper
+import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.utils.ThemeUtils
 import org.junit.After
@@ -124,6 +127,39 @@ class SimplenoteEditTextProcessChecklistsTest {
 
         assertEquals("\u00a0 Empty", editText.text.toString())
         assertEquals(listOf(0 to false), checkboxes(editText))
+    }
+
+    @Test
+    fun autofillIsToldAgainAfterAConversionThrows() {
+        val editText = editText("- [ ] a\n- [x] b")
+        val failure = IllegalStateException()
+        editText.addTextChangedListener(afterEachChange { throw failure })
+
+        editText.processChecklists()
+
+        assertEquals(listOf<Throwable>(failure), errors)
+        assertEquals(View.AUTOFILL_TYPE_TEXT, editText.autofillType)
+        errors.clear()
+    }
+
+    @Test
+    fun autofillIsNotToldAboutTheTextWhileItIsConverted() {
+        val editText = editText("- [ ] a\n- [x] b\n- [ ] c")
+        val typesAtEachChange = mutableListOf<Int>()
+        editText.addTextChangedListener(afterEachChange { typesAtEachChange += editText.autofillType })
+
+        editText.processChecklists()
+
+        assertEquals(List(3) { View.AUTOFILL_TYPE_NONE }, typesAtEachChange)
+        assertEquals(View.AUTOFILL_TYPE_TEXT, editText.autofillType)
+    }
+
+    private fun afterEachChange(action: () -> Unit) = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+
+        override fun afterTextChanged(s: Editable?) = action()
     }
 
     private fun idleIconWindow() {

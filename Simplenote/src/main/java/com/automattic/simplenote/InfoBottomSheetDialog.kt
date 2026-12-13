@@ -110,7 +110,12 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
             container.background = object : ColorDrawable(surface) {
                 override fun draw(canvas: Canvas) {
                     val save = canvas.save()
-                    canvas.clipRect(bounds.left, bounds.bottom - container.paddingBottom, bounds.right, bounds.bottom)
+                    canvas.clipRect(
+                        bounds.left,
+                        bounds.bottom - container.paddingBottom,
+                        bounds.right,
+                        bounds.bottom
+                    )
                     super.draw(canvas)
                     canvas.restoreToCount(save)
                 }

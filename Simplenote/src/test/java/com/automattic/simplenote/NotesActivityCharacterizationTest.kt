@@ -1,10 +1,7 @@
 package com.automattic.simplenote
 
-import android.app.Activity
 import android.content.Context
 import android.content.DialogInterface
-import android.content.Intent
-import android.os.Looper
 import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
@@ -24,7 +21,6 @@ import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.navigation.NavigationView
-import com.simperium.Simperium
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -47,10 +43,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
 /**
- * Characterization tests pinning NotesActivity behavior no existing unit test covers:
- * onActivityResult handling for the preferences, note-editor, and login results; search
+ * Characterization tests pinning NotesActivity behavior no existing unit test covers: search
  * expand/submit/collapse; trash drawer selection and the empty-trash confirmation dialog; and
- * navigation drawer tag selection. The activity launches on top of the screenshot test doubles
+ * navigation drawer tag selection. The preferences, note-editor, and login results are pinned in
+ * [NotesActivityResultTest]. The activity launches on top of the screenshot test doubles
  * (in-memory repositories, mocked Simperium buckets/user) so no network or bucket I/O occurs.
  */
 @HiltAndroidTest
@@ -80,75 +76,6 @@ class NotesActivityCharacterizationTest {
         NoteListAdapter.setDiffExecutorForTesting(null)
         activityControllers.asReversed().forEach { it.destroy() }
         activityControllers.clear()
-    }
-
-    @Test
-    fun onActivityResultPreferencesRefreshesTheNoteList() {
-        val activity = launchActivity()
-        val viewModel = viewModelOf(activity)
-        val sequenceBefore = refreshSequenceOf(viewModel)
-
-        activity.onActivityResult(Simplenote.INTENT_PREFERENCES, Activity.RESULT_OK, null)
-
-        assertEquals(sequenceBefore + 1, refreshSequenceOf(viewModel))
-        ScreenshotHarness.settle()
-        assertNotNull(viewModel.noteList.value)
-        assertEquals(View.VISIBLE, emptyView(activity).visibility)
-        assertEquals(appContext().getString(R.string.empty_notes_all), emptyText(activity))
-    }
-
-    @Test
-    fun onActivityResultEditNoteWithDeletedNoteShowsUndoBar() {
-        val activity = launchActivity()
-        val data = Intent().putExtra(Simplenote.DELETED_NOTE_ID, "note-1")
-
-        activity.onActivityResult(Simplenote.INTENT_EDIT_NOTE, Activity.RESULT_OK, data)
-        shadowOf(Looper.getMainLooper()).idle()
-
-        val snackbarText = findTextViewWithId(
-            activity.window.decorView,
-            com.google.android.material.R.id.snackbar_text
-        )
-        assertNotNull(snackbarText)
-        assertEquals(appContext().getString(R.string.note_deleted), snackbarText?.text?.toString())
-    }
-
-    @Test
-    fun onActivityResultEditNoteCanceledShowsNoUndoBar() {
-        val activity = launchActivity()
-        val data = Intent().putExtra(Simplenote.DELETED_NOTE_ID, "note-1")
-
-        activity.onActivityResult(Simplenote.INTENT_EDIT_NOTE, Activity.RESULT_CANCELED, data)
-        activity.onActivityResult(Simplenote.INTENT_EDIT_NOTE, Activity.RESULT_OK, Intent())
-        shadowOf(Looper.getMainLooper()).idle()
-
-        assertNull(
-            findTextViewWithId(
-                activity.window.decorView,
-                com.google.android.material.R.id.snackbar_text
-            )
-        )
-    }
-
-    @Test
-    fun onActivityResultSignupCancelFinishesWhenAccountRequired() {
-        val activity = launchActivity()
-        setAccountRequired(true)
-
-        activity.onActivityResult(Simperium.SIGNUP_SIGNIN_REQUEST, Activity.RESULT_CANCELED, null)
-        ScreenshotHarness.settle()
-
-        assertTrue(activity.isFinishing)
-    }
-
-    @Test
-    fun onActivityResultSignupCancelDoesNotFinishWhenAccountNotRequired() {
-        val activity = launchActivity()
-
-        activity.onActivityResult(Simperium.SIGNUP_SIGNIN_REQUEST, Activity.RESULT_CANCELED, null)
-        ScreenshotHarness.settle()
-
-        assertFalse(activity.isFinishing)
     }
 
     @Test
@@ -328,12 +255,6 @@ class NotesActivityCharacterizationTest {
 
     private fun appContext(): Context = ApplicationProvider.getApplicationContext()
 
-    private fun setAccountRequired(required: Boolean) {
-        PreferenceManager.getDefaultSharedPreferences(appContext()).edit()
-            .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, required)
-            .commit()
-    }
-
     private fun drawerLayout(activity: NotesActivity): DrawerLayout =
         activity.findViewById(R.id.drawer_layout)
 
@@ -361,20 +282,6 @@ class NotesActivityCharacterizationTest {
     private fun viewModelOf(activity: NotesActivity): NoteListViewModel =
         activity.getNoteListFragment()
             .field<NoteListViewModel>(NoteListFragment::class.java, "mViewModel")
-
-    private fun refreshSequenceOf(viewModel: NoteListViewModel): Long =
-        viewModel.field<Long>(NoteListViewModel::class.java, "refreshSequence")
-
-    private fun findTextViewWithId(root: View?, id: Int): TextView? {
-        if (root == null) return null
-        if (root.id == id && root is TextView) return root
-        if (root is ViewGroup) {
-            for (i in 0 until root.childCount) {
-                findTextViewWithId(root.getChildAt(i), id)?.let { return it }
-            }
-        }
-        return null
-    }
 
     private fun textsIn(root: View?): List<String> {
         val texts = mutableListOf<String>()

@@ -398,7 +398,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
-    protected fun getPrefs() {
+    fun getPrefs() {
         isCondensedNoteList = PrefUtils.getBoolPref(getActivity(), PrefUtils.PREF_CONDENSED_LIST, false)
         titleFontSize = PrefUtils.getFontSize(getActivity())
         previewFontSize = titleFontSize - 2
@@ -816,7 +816,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             val editNoteIntent = Intent(notesActivity, NoteEditorActivity::class.java)
             editNoteIntent.putExtras(arguments)
 
-            requireActivity().startActivityForResult(editNoteIntent, Simplenote.INTENT_EDIT_NOTE)
+            notesActivity.launchNoteEditor(editNoteIntent)
         }
     }
 

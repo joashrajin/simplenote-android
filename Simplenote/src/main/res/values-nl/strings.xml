@@ -328,7 +328,7 @@ Language: nl
     <string name="view_map">Kaart bekijken</string>
     <string name="email">E-mailen</string>
     <string name="call">Bellen</string>
-    <string name="menu_close_drawer">Schuifmenu sluiten</string>
+    <string name="close_drawer">Schuifmenu sluiten</string>
     <string name="open_drawer">Schuifmenu openen</string>
     <string name="condensed_note_list">Beknopte notitielijst</string>
     <string name="rename_tag">Tag hernoemen</string>

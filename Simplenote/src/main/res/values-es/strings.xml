@@ -328,7 +328,7 @@ Language: es
     <string name="view_map">Ver mapa</string>
     <string name="email">Email</string>
     <string name="call">Llamar</string>
-    <string name="menu_close_drawer">Cerrar barra lateral</string>
+    <string name="close_drawer">Cerrar barra lateral</string>
     <string name="open_drawer">Abrir barra lateral</string>
     <string name="condensed_note_list">Lista de notas condensada</string>
     <string name="rename_tag">Renombrar etiqueta</string>

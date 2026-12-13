@@ -328,7 +328,7 @@ Language: zh_TW
     <string name="view_map">檢視地圖</string>
     <string name="email">電子郵件</string>
     <string name="call">致電</string>
-    <string name="menu_close_drawer">關閉側選單</string>
+    <string name="close_drawer">關閉側選單</string>
     <string name="open_drawer">開啟側選單</string>
     <string name="condensed_note_list">精簡版筆記清單</string>
     <string name="rename_tag">重新命名標籤</string>

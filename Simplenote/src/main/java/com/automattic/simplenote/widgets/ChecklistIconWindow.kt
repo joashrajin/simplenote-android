@@ -113,7 +113,7 @@ class ChecklistIconWindow(private val context: Context) {
     private companion object {
         const val PAST_THE_LINE_WIDTH = 1000f
 
-        // A third: the two costs cross at about two fifths on a 50k note.
-        const val LARGEST_REFLOWED_PART = 3
+        // Half: on a 50k note the two costs cross at about two fifths (emulator) to three fifths (Galaxy S21 FE).
+        const val LARGEST_REFLOWED_PART = 2
     }
 }

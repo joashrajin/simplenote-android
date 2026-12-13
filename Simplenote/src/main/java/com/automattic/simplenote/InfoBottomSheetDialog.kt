@@ -97,6 +97,10 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
         val sheetDialog = dialog ?: return
         sheetDialog.findViewById<View>(com.google.android.material.R.id.container)?.let { container ->
             ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
+                // Before API 35 applyToSheet paints the bar and Material fits the sheet window to the bars.
+                if (view.fitsSystemWindows) {
+                    return@setOnApplyWindowInsetsListener ViewCompat.onApplyWindowInsets(view, windowInsets)
+                }
                 val navigationBar = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
                 view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, navigationBar)
                 windowInsets.inset(0, 0, 0, navigationBar)

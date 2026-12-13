@@ -18,12 +18,16 @@ import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentFactory
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentTransaction
 import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.SystemBarUtils
 import java.util.UUID
 
 /**
@@ -105,6 +109,16 @@ class FullScreenDialogFragment : DialogFragment() {
         val view = inflater.inflate(R.layout.fragment_full_screen_dialog, container, false) as ViewGroup
         initToolbar(view)
         setThemeBackground(view)
+        // Added to android.R.id.content over the editor, so nothing else keeps it clear of the system bars.
+        // Under the notes drawer the DrawerLayout consumes the insets first, so they are not applied twice.
+        SystemBarUtils.applyInsets(view, null, view.findViewById(R.id.full_screen_dialog_fragment_content))
+        // Padding rather than a margin, so the status bar strip takes the toolbar colour.
+        val toolbarTopPadding = toolbar.paddingTop
+        ViewCompat.setOnApplyWindowInsetsListener(toolbar) { toolbarView, windowInsets ->
+            val statusBar = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars()).top
+            toolbarView.updatePadding(top = toolbarTopPadding + statusBar)
+            windowInsets
+        }
         view.isFocusableInTouchMode = true
         view.requestFocus()
 

@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.RelativeLayout
 import android.widget.Toast
@@ -19,6 +20,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.annotation.RequiresApi
 import androidx.appcompat.widget.Toolbar
 import androidx.core.os.BundleCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentPagerAdapter
@@ -230,12 +233,23 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             )
         }
 
-        // Edge-to-edge comes from ThemedAppCompatActivity; wire this screen's insets.
+        // Edge-to-edge comes from ThemedAppCompatActivity; wire this screen's insets. The root is the
+        // coordinator so a side navigation bar insets the app bar as well as the content, and the
+        // content is the pager's parent so the search match bar below the pager is inset too.
         SystemBarUtils.applyInsets(
-            findViewById(R.id.main_parent_view),
+            findViewById(R.id.note_editor_root),
             toolbar,
-            findViewById(R.id.pager)
+            findViewById(R.id.main_parent_view)
         )
+        // The full-screen dialog is added beside the editor. Before API 30 each sibling gets the insets the
+        // previous one returned, and the editor content takes the navigation bar, so hand each child the same.
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, windowInsets ->
+            val content = view as ViewGroup
+            for (i in 0 until content.childCount) {
+                ViewCompat.dispatchApplyWindowInsets(content.getChildAt(i), windowInsets)
+            }
+            WindowInsetsCompat.CONSUMED
+        }
 
         mReturnToNoteListOnBack.isEnabled = isTaskRoot
         onBackPressedDispatcher.addCallback(this, mReturnToNoteListOnBack)

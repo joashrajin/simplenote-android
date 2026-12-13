@@ -215,6 +215,33 @@ class SimplenoteEditTextScrollPositionTest {
         assertCursorInView(scroll, editor)
     }
 
+    /** As the keyboard changing height while the note is scrolled away from the cursor. */
+    @Test
+    fun aResizeAlongsideAnIconLayoutDoesNotPullTheEditorBack() {
+        val (scroll, editor) = focusedEditor()
+        swipeTo(scroll, editor, requireNotNull(editor.layout).height / 2)
+        val scrolled = scroll.scrollY
+
+        editor.updateChecklistIconWindow()
+        scroll.layoutParams = FrameLayout.LayoutParams(WIDTH, HEIGHT - HEIGHT / 10)
+        settle(scroll)
+
+        assertEquals(scrolled, scroll.scrollY)
+    }
+
+    /** No icon changes here, so nothing but the editor itself can bring the cursor back over the keyboard. */
+    @Test
+    fun aViewportThatShrinksOverTheCursorOfAPlainNoteBringsItBackIntoView() {
+        val (scroll, editor) = focusedEditor((1..LINES).joinToString("\n") { "plain $it" })
+        cursorOnTheBottomLine(scroll, editor)
+        touch(editor)
+
+        scroll.layoutParams = FrameLayout.LayoutParams(WIDTH, HEIGHT / 2)
+        settle(scroll)
+
+        assertCursorInView(scroll, editor)
+    }
+
     private fun focusedEditor(content: String = checklistNote()): Pair<NestedScrollView, SimplenoteEditText> {
         val controller = Robolectric.buildActivity(Activity::class.java)
         val activity = controller.get()
@@ -336,6 +363,12 @@ class SimplenoteEditTextScrollPositionTest {
 
             override fun afterTextChanged(s: Editable?) = Unit
         })
+    }
+
+    /** Starts the smooth scroll to a cursor moved far away, and leaves it running. */
+    private fun followUnderWay(scroll: NestedScrollView, editor: SimplenoteEditText) {
+        editor.setSelection(editor.length())
+        scroll.viewTreeObserver.dispatchOnPreDraw()
     }
 
     private companion object {

@@ -132,18 +132,26 @@ class SimplenoteEditTextScrollPositionTest {
     @Test
     fun aSwipeRightAfterAFollowedCursorStays() {
         val (scroll, editor) = focusedEditor()
-        editor.setSelection(editor.length())
-        repeat(FRAMES) {
-            scroll.viewTreeObserver.dispatchOnPreDraw()
-            ShadowSystemClock.advanceBy(Duration.ofMillis(100))
-            scroll.computeScroll()
-        }
-        assertTrue("Expected a scroll to the cursor", scroll.scrollY > 0)
+        followUnseenByTheWindow(scroll, editor)
 
         swipeTo(scroll, editor, HEIGHT)
         settle(scroll)
 
         assertEquals(HEIGHT, scroll.scrollY)
+    }
+
+    /** A search match can be scrolled to with a scroll to the cursor still pending, as on rotating with one open. */
+    @Test
+    fun aSearchScrollEndsAPendingFollow() {
+        val (scroll, editor) = focusedEditor()
+        followUnseenByTheWindow(scroll, editor)
+        val match = requireNotNull(editor.text).indexOf("plain 41")
+
+        editor.scrollViewportToOffset(scroll, match, false)
+        settle(scroll)
+
+        val layout = requireNotNull(editor.layout)
+        assertEquals(layout.getLineTop(layout.getLineForOffset(match)), scroll.scrollY)
     }
 
     /** As the keyboard does, which pads the editor's parent and so shortens the scroll view. */
@@ -180,6 +188,17 @@ class SimplenoteEditTextScrollPositionTest {
         assertEquals(0, scroll.scrollY)
         assertTrue("Expected the window to hold icons back", icons(editor) < LINES / 2)
         return scroll to editor
+    }
+
+    /** Moves the cursor to the end and scrolls there, before any icon update has seen it arrive. */
+    private fun followUnseenByTheWindow(scroll: NestedScrollView, editor: SimplenoteEditText) {
+        editor.setSelection(editor.length())
+        repeat(FRAMES) {
+            scroll.viewTreeObserver.dispatchOnPreDraw()
+            ShadowSystemClock.advanceBy(Duration.ofMillis(100))
+            scroll.computeScroll()
+        }
+        assertTrue("Expected a scroll to the cursor", scroll.scrollY > 0)
     }
 
     /** A drag starts with a touch on the editor, which the scroll view then takes over. */

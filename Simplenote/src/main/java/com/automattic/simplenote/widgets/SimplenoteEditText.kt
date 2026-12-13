@@ -772,6 +772,8 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
      */
     private fun holdChecklistIcons(limit: Int) {
         mChecklistIconPinnedLimit = limit
+        // The scroll these icons are for goes somewhere else, which ends any scroll to the cursor.
+        mFollowingCursor = false
         // A queued update would run before the layout pass, find no layout and give every checklist its icon back.
         cancelChecklistIconWindowUpdate()
         updateChecklistIconWindow()

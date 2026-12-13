@@ -139,6 +139,7 @@ class SimplenoteEditTextProcessChecklistsTest {
         editText.processChecklists()
 
         assertEquals(0, shifted.icons)
+        assertEquals(0, shifted.checkables)
         // Every icon is there before the posted icon window update runs.
         val expected = listOf(0 to false, 4 to true, 14 to false, 18 to true, 22 to false, 26 to true)
         assertEquals(expected, checkboxes(editText))

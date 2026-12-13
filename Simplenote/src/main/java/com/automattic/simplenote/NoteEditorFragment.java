@@ -80,7 +80,6 @@ import com.automattic.simplenote.repositories.NotesRepository;
 import com.automattic.simplenote.search.SortOrder;
 import com.automattic.simplenote.utils.AppLog;
 import com.automattic.simplenote.utils.AppLog.Type;
-import com.automattic.simplenote.utils.AutoBullet;
 import com.automattic.simplenote.utils.BrowserUtils;
 import com.automattic.simplenote.utils.ContextUtils;
 import com.automattic.simplenote.utils.DisplayUtils;
@@ -99,6 +98,7 @@ import com.automattic.simplenote.utils.TextHighlighter;
 import com.automattic.simplenote.utils.ThemeUtils;
 import com.automattic.simplenote.utils.WidgetUtils;
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel;
+import com.automattic.simplenote.widgets.ChecklistTyping;
 import com.automattic.simplenote.widgets.SimplenoteEditText;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
@@ -184,7 +184,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
     private String mMatchOffsets;
     private String mSearchMatchIndexedContent;
     private final SparseIntArray mSearchMatchCharacterLocations = new SparseIntArray();
-    private int mCurrentCursorPosition;
+    private ChecklistTyping mChecklistTyping;
     private HistoryBottomSheetDialog mHistoryBottomSheet;
     private LinearLayout mError;
     private NoteMarkdownFragment mNoteMarkdownFragment;
@@ -450,6 +450,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
     public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
         mRootView = inflater.inflate(R.layout.fragment_note_editor, container, false);
         mContentEditText = mRootView.findViewById(R.id.note_content);
+        mChecklistTyping = new ChecklistTyping(mContentEditText);
         // DODROID-884: don't persist the (potentially huge) note body in saved instance
         // state — it overflows the binder transaction limit on activityStopped. The content
         // is restored from Simperium (mNote.getContent()) on resume, so view-state text is
@@ -1235,7 +1236,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
             }
 
             afterTextChanged(mContentEditText.getText());
-            mContentEditText.processChecklists();
+            mContentEditText.processChecklistsOutsideUndoHistory();
             viewModel.update(mNote);
         }
     }
@@ -1301,7 +1302,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
 
     @Override
     public void afterTextChanged(Editable editable) {
-        attemptAutoList(editable);
+        mChecklistTyping.afterTextChanged(editable);
         setTitleSpan(editable);
     }
 
@@ -1315,10 +1316,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
 
         clearSearchMatches();
 
-        // Temporarily remove the text watcher as we process checklists to prevent callback looping
-        mContentEditText.removeTextChangedListener(this);
-        mContentEditText.processChecklists(start, count);
-        mContentEditText.addTextChangedListener(this);
+        mChecklistTyping.onTextChanged(this, start, count);
     }
 
     private void clearSearchMatches() {
@@ -1370,13 +1368,6 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
         int titleEndPosition = (newLinePosition > 0) ? newLinePosition : editable.length();
         editable.setSpan(new RelativeSizeSpan(1.3f), 0, titleEndPosition, Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
         editable.setSpan(new StyleSpan(Typeface.BOLD), 0, titleEndPosition, Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
-    }
-
-    private void attemptAutoList(Editable editable) {
-        int oldCursorPosition = mCurrentCursorPosition;
-        mCurrentCursorPosition = mContentEditText.getSelectionStart();
-        AutoBullet.apply(editable, oldCursorPosition, mCurrentCursorPosition);
-        mCurrentCursorPosition = mContentEditText.getSelectionStart();
     }
 
     private void saveAndSyncNote() {
@@ -1677,7 +1668,7 @@ public class NoteEditorFragment extends Fragment implements Bucket.OnBeforeUpdat
     // If it is a URL, show the contextual action bar
     @Override
     public void onSelectionChanged(int selStart, int selEnd) {
-        mCurrentCursorPosition = selEnd;
+        mChecklistTyping.setCursorPosition(selEnd);
 
         if (selStart == selEnd) {
             Editable noteContent = mContentEditText.getText();

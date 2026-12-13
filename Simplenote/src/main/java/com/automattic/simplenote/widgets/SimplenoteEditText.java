@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.InputFilter;
 import android.text.Layout;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -61,6 +62,9 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
 
     private LinkTokenizer mTokenizer;
     private ChecklistAccessibilityHelper mChecklistAccessibilityHelper;
+    private final ChecklistUndoKeeper mChecklistUndoKeeper = new ChecklistUndoKeeper();
+    private boolean mIsUndoingOrRedoing;
+    private boolean mIsSettingText;
     private final List<OnSelectionChangedListener> listeners;
     private OnCheckboxToggledListener mOnCheckboxToggledListener;
     private OnChecklistErrorListener mOnChecklistErrorListener;
@@ -161,6 +165,80 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         setThreshold(1);
         mChecklistAccessibilityHelper = new ChecklistAccessibilityHelper(this);
         ViewCompat.setAccessibilityDelegate(this, mChecklistAccessibilityHelper);
+        addTextChangedListener(mChecklistUndoKeeper);
+    }
+
+    // Ctrl+Z, Ctrl+Shift+Z and the keyboard's undo and redo commands all come through here.
+    @Override
+    public boolean onTextContextMenuItem(int id) {
+        if ((id != android.R.id.undo && id != android.R.id.redo) || getText() == null) {
+            return super.onTextContextMenuItem(id);
+        }
+
+        mChecklistUndoKeeper.beforeUndoOrRedo();
+        mIsUndoingOrRedoing = true;
+        try {
+            return super.onTextContextMenuItem(id);
+        } finally {
+            mIsUndoingOrRedoing = false;
+            Editable undone = getText();
+            if (undone != null && mChecklistUndoKeeper.afterUndoOrRedo(id == android.R.id.redo, undone) > 0) {
+                scheduleChecklistIconWindowUpdate();
+                if (mChecklistAccessibilityHelper != null) {
+                    mChecklistAccessibilityHelper.invalidateRoot();
+                }
+            }
+        }
+    }
+
+    /**
+     * True while an undo or redo changes the text. The undo history does not record what text watchers change then,
+     * so a watcher that changes the text at that point leaves the history out of step with it.
+     */
+    public boolean isUndoingOrRedoing() {
+        return mIsUndoingOrRedoing;
+    }
+
+    /**
+     * TextView forgets its undo history when its text is set. Checklists converted by a text watcher while it is set
+     * are kept out of the history too, or an undo would take the boxes back to markdown.
+     */
+    @Override
+    public void setText(CharSequence text, BufferType type) {
+        mIsSettingText = true;
+        try {
+            super.setText(text, type);
+        } finally {
+            mIsSettingText = false;
+        }
+        // Null while the TextView constructor sets the initial text.
+        if (mChecklistUndoKeeper != null) {
+            mChecklistUndoKeeper.reset();
+        }
+    }
+
+    /**
+     * Converts the checklists of a note just put in the editor. TextView forgets its undo history when its text is
+     * set, so the conversion is kept out of it too: undone, the watcher would convert the checklist again without
+     * the history knowing, and a redo would then change the wrong characters.
+     */
+    public void processChecklistsOutsideUndoHistory() {
+        processChecklistsOutsideUndoHistory(0, getText() == null ? 0 : getText().length());
+    }
+
+    private void processChecklistsOutsideUndoHistory(int start, int count) {
+        Editable text = getText();
+        if (text == null) {
+            return;
+        }
+
+        InputFilter[] filters = text.getFilters();
+        text.setFilters(new InputFilter[0]);
+        try {
+            convertChecklists(start, count);
+        } finally {
+            text.setFilters(filters);
+        }
     }
 
     private boolean shouldOverridePredictiveTextBehavior() {
@@ -529,6 +607,14 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     }
 
     public void processChecklists(int start, int count) {
+        if (mIsSettingText) {
+            processChecklistsOutsideUndoHistory(start, count);
+        } else {
+            convertChecklists(start, count);
+        }
+    }
+
+    private void convertChecklists(int start, int count) {
         // Each replacement is reported to the text watchers, and one of them converts after a change. A conversion
         // started from there would move the text under the offsets the running one is working through.
         if (mIsConvertingChecklists) {

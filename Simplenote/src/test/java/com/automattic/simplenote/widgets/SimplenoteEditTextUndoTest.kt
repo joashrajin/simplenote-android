@@ -1,0 +1,482 @@
+package com.automattic.simplenote.widgets
+
+import android.app.Application
+import android.content.Context
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.ContextThemeWrapper
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.utils.ThemeUtils
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/**
+ * Drives the platform undo and redo of the note editor, wired as NoteEditorFragment wires it, and checks what would
+ * be saved. TextView's undo history keeps plain strings and records a checklist conversion that follows Enter as a
+ * replacement of the whole note, so without [ChecklistUndoKeeper] an undo leaves boxes as bare no-break spaces and the
+ * note is saved without their markers.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [29, 35])
+class SimplenoteEditTextUndoTest {
+    private val app: Context = ApplicationProvider.getApplicationContext()
+    private val context: Context = ContextThemeWrapper(app, ThemeUtils.getStyle(app))
+
+    @Test
+    fun undoAndRedoOfEnterAtTheEndOfAChecklistKeepEveryMarker() {
+        val editText = editor("- [ ] milk\n- [x] eggs")
+        type(editText, "\n", at = editText.length())
+        assertEquals("- [ ] milk\n- [x] eggs\n- [ ] ", editText.plainTextContent)
+
+        undo(editText)
+        assertSaved(editText, "- [ ] milk\n- [x] eggs")
+
+        redo(editText)
+        assertSaved(editText, "- [ ] milk\n- [x] eggs\n- [ ] ")
+    }
+
+    @Test
+    fun undoAndRedoOfEnterInTheMiddleOfALineKeepEveryMarker() {
+        val editText = editor("- [ ] milk\n- [ ] eggs\n- [ ] tea")
+        type(editText, "\n", at = 11)
+        assertEquals("- [ ] milk\n- [ ] eg\n- [ ] gs\n- [ ] tea", editText.plainTextContent)
+
+        undo(editText)
+        assertSaved(editText, "- [ ] milk\n- [ ] eggs\n- [ ] tea")
+
+        redo(editText)
+        assertSaved(editText, "- [ ] milk\n- [ ] eg\n- [ ] gs\n- [ ] tea")
+    }
+
+    @Test
+    fun undoingASplitOfTheOnlyLineKeepsItsCheckedMarker() {
+        val editText = editor("- [x] ab")
+        type(editText, "\n", at = 3)
+        assertEquals("- [x] a\n- [ ] b", editText.plainTextContent)
+
+        undo(editText)
+
+        assertSaved(editText, "- [x] ab")
+    }
+
+    @Test
+    fun undoAndRedoOfTypingThenEnterKeepTheMarker() {
+        val editText = editor("- [ ] milk")
+        type(editText, "s\n", at = editText.length())
+        assertEquals("- [ ] milks\n- [ ] ", editText.plainTextContent)
+
+        undo(editText)
+        assertSaved(editText, "- [ ] milk")
+
+        redo(editText)
+        assertSaved(editText, "- [ ] milks\n- [ ] ")
+    }
+
+    @Test
+    fun undoingBackspacesThroughABoxPutsItBack() {
+        val editText = editor("- [x] eggs")
+        editText.setSelection(2)
+        backspace(editText, times = 2)
+        assertEquals("eggs", editText.plainTextContent)
+
+        undo(editText)
+        assertSaved(editText, "- [x] eggs")
+
+        redo(editText)
+        assertSaved(editText, "eggs")
+    }
+
+    @Test
+    fun undoingBackspaceKeysHeldThroughSeveralItemsPutsEveryOneBack() {
+        val editText = editor("Shopping\n- [ ] milk\n- [x] eggs\n- [ ] tea")
+        val length = editText.length()
+        editText.setSelection(length)
+        repeat(length - 9) {
+            editText.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+            editText.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+        }
+        assertEquals("Shopping\n", editText.plainTextContent)
+
+        // Each key is an undo step of its own.
+        repeat(length - 9) {
+            undo(editText)
+            assertEveryBoxSpanned(editText)
+        }
+
+        assertSaved(editText, "Shopping\n- [ ] milk\n- [x] eggs\n- [ ] tea")
+    }
+
+    @Test
+    fun undoingEnterOnAnEmptyItemPutsTheItemBack() {
+        val editText = editor("- [x] milk\n- [x] ")
+        type(editText, "\n", at = editText.length())
+        assertEquals("- [x] milk\n", editText.plainTextContent)
+
+        undo(editText)
+        assertSaved(editText, "- [x] milk\n- [x] ")
+
+        redo(editText)
+        assertSaved(editText, "- [x] milk\n")
+    }
+
+    @Test
+    fun undoingEnterRightAfterABoxPutsTheBoxBack() {
+        val editText = editor("- [x] ab")
+        type(editText, "\n", at = 2)
+        assertEquals("ab", editText.plainTextContent)
+
+        undo(editText)
+
+        assertSaved(editText, "- [x] ab")
+    }
+
+    @Test
+    fun undoingAPasteAboveALineLikeItKeepsEachState() {
+        val editText = editor("- [x] a")
+        paste(editText, "- [ ] a\n", at = 0)
+        assertEquals("- [ ] a\n- [x] a", editText.plainTextContent)
+
+        undo(editText)
+        assertSaved(editText, "- [x] a")
+
+        redo(editText)
+        assertSaved(editText, "- [ ] a\n- [x] a")
+    }
+
+    @Test
+    fun undoingTypingOnACheckedEmptyItemKeepsItChecked() {
+        val editText = editor("- [ ] milk\n- [x] ")
+        type(editText, "eggs\n", at = editText.length())
+        assertEquals("- [ ] milk\n- [x] eggs\n- [ ] ", editText.plainTextContent)
+
+        undo(editText)
+
+        assertSaved(editText, "- [ ] milk\n- [x] ")
+    }
+
+    @Test
+    fun undoAndRedoAfterTogglingACheckboxKeepTheToggle() {
+        val editText = editor("- [ ] milk\n- [x] eggs")
+        type(editText, "\n", at = editText.length())
+        toggle(editText, 0)
+        assertEquals("- [x] milk\n- [x] eggs\n- [ ] ", editText.plainTextContent)
+
+        undo(editText)
+        assertSaved(editText, "- [x] milk\n- [x] eggs")
+
+        redo(editText)
+        assertSaved(editText, "- [x] milk\n- [x] eggs\n- [ ] ")
+    }
+
+    @Test
+    fun aBoxToggledAfterAnEarlierUndoComesBackInItsNewState() {
+        val editText = editor("- [ ] eggs\nmilk")
+        editText.text!!.delete(0, 7)
+        undo(editText)
+        toggle(editText, 0)
+        editText.setSelection(2)
+        backspace(editText, times = 2)
+        assertEquals("eggs\nmilk", editText.plainTextContent)
+
+        undo(editText)
+
+        assertSaved(editText, "- [x] eggs\nmilk")
+    }
+
+    @Test
+    fun undoingTheRemovalOfACheckedLineBringsItBackChecked() {
+        val editText = editor("milk\n- [x] eggs\n- [ ] tea")
+        editText.text!!.delete(5, 12)
+        assertEquals("milk\n- [ ] tea", editText.plainTextContent)
+
+        undo(editText)
+        assertSaved(editText, "milk\n- [x] eggs\n- [ ] tea")
+
+        redo(editText)
+        assertSaved(editText, "milk\n- [ ] tea")
+    }
+
+    @Test
+    fun undoingTheRemovalOfALineLikeTheNextOneGivesEachItsOwnState() {
+        val editText = editor("- [ ] milk\n- [x] milk")
+        editText.text!!.delete(0, 7)
+
+        undo(editText)
+
+        assertSaved(editText, "- [ ] milk\n- [x] milk")
+    }
+
+    @Test
+    fun aNoBreakSpaceThatWasNotABoxStaysTextThroughUndoAndRedo() {
+        val editText = editor("- [x] eggs\n  b")
+        type(editText, "\n", at = 6)
+
+        undo(editText)
+        assertSaved(editText, "- [x] eggs\n  b")
+
+        redo(editText)
+        assertSaved(editText, "- [x] eggs\n- [ ] \n  b")
+    }
+
+    @Test
+    fun undoingACutPastTheSameTextPastedBackBringsTheBoxBack() {
+        val editText = editor("milk\n- [x] eggs")
+        editText.text!!.delete(4, 11)
+        // A box pasted back arrives as a bare no-break space: the clipboard keeps no CheckableSpan.
+        paste(editText, "\n\u00a0 eggs", at = 4)
+        assertEquals("milk\n\u00a0 eggs", editText.plainTextContent)
+        type(editText, "!", at = 0)
+
+        undo(editText)
+        assertSaved(editText, "milk\n\u00a0 eggs")
+        undo(editText)
+        assertSaved(editText, "milk")
+        // The text reads as it did after the paste too, but the undo goes back to before the cut.
+        undo(editText)
+        assertSaved(editText, "milk\n- [x] eggs")
+    }
+
+    @Test
+    fun undoAndRedoThroughSeveralStepsGoBackAndForthExactly() {
+        val editText = editor("- [ ] milk\n- [x] eggs")
+        val saved = mutableListOf(editText.plainTextContent)
+        type(editText, "\n", at = editText.length())
+        saved.add(editText.plainTextContent)
+        type(editText, "!", at = 6)
+        saved.add(editText.plainTextContent)
+        editText.text!!.delete(0, 8)
+        toggle(editText, 0)
+        saved.add(editText.plainTextContent)
+        type(editText, "\n", at = 6)
+        saved.add(editText.plainTextContent)
+        assertEquals(
+            listOf(
+                "- [ ] milk\n- [x] eggs",
+                "- [ ] milk\n- [x] eggs\n- [ ] ",
+                "- [ ] milk!\n- [x] eggs\n- [ ] ",
+                "- [ ] eggs\n- [ ] ",
+                "- [ ] eggs\n- [ ] \n- [ ] "
+            ),
+            saved
+        )
+
+        // A toggle is not an undo step, so the states before it come back with eggs unchecked too.
+        val withEggsUnchecked = { index: Int -> saved[index].replace("- [x] eggs", "- [ ] eggs") }
+        for (index in saved.lastIndex - 1 downTo 0) {
+            undo(editText)
+            assertSaved(editText, withEggsUnchecked(index))
+        }
+        for (index in 1..saved.lastIndex) {
+            redo(editText)
+            assertSaved(editText, withEggsUnchecked(index))
+        }
+    }
+
+    @Test
+    fun undoAfterANewEditFollowingAnUndoKeepsEveryMarker() {
+        val editText = editor("- [ ] milk\n- [x] eggs")
+        type(editText, "\n", at = editText.length())
+        undo(editText)
+        type(editText, "\n", at = 6)
+        assertEquals("- [ ] milk\n- [ ] \n- [x] eggs", editText.plainTextContent)
+
+        undo(editText)
+        assertSaved(editText, "- [ ] milk\n- [x] eggs")
+
+        redo(editText)
+        assertSaved(editText, "- [ ] milk\n- [ ] \n- [x] eggs")
+    }
+
+    @Test
+    fun undoingComposedTextThenEnterKeepsEveryMarker() {
+        val editText = editor("- [x] milk\n- [ ] ")
+        editText.setSelection(editText.length())
+        val connection = connection(editText)
+        for (word in listOf("e", "eg", "egg", "eggs")) {
+            connection.setComposingText(word, 1)
+        }
+        connection.finishComposingText()
+        connection.commitText("\n", 1)
+        assertEquals("- [x] milk\n- [ ] eggs\n- [ ] ", editText.plainTextContent)
+
+        undo(editText)
+        assertSaved(editText, "- [x] milk\n- [ ] ")
+
+        redo(editText)
+        assertSaved(editText, "- [x] milk\n- [ ] eggs\n- [ ] ")
+    }
+
+    @Test
+    fun undoAndRedoOfEnterOnAnIndentedItemKeepEveryMarker() {
+        val editText = editor("- [x] milk\n  - [x] eggs")
+        type(editText, "\n", at = editText.length())
+        assertEquals("- [x] milk\n  - [x] eggs\n  - [ ] ", editText.plainTextContent)
+
+        undo(editText)
+        assertSaved(editText, "- [x] milk\n  - [x] eggs")
+
+        redo(editText)
+        assertSaved(editText, "- [x] milk\n  - [x] eggs\n  - [ ] ")
+    }
+
+    @Test
+    fun undoAndRedoOfAToolbarChecklistKeepEveryMarker() {
+        val editText = editor("- [x] eggs\nmilk")
+        editText.setSelection(editText.length())
+        editText.insertChecklist()
+        assertEquals("- [x] eggs\n- [ ] milk", editText.plainTextContent)
+
+        undo(editText)
+        assertSaved(editText, "- [x] eggs\nmilk")
+
+        redo(editText)
+        assertSaved(editText, "- [x] eggs\n- [ ] milk")
+    }
+
+    @Test
+    fun undoingTheToolbarTakingAChecklistAwayBringsItBackChecked() {
+        val editText = editor("- [ ] eggs\n- [x] milk")
+        editText.setSelection(editText.length())
+        editText.insertChecklist()
+        assertEquals("- [ ] eggs\nmilk", editText.plainTextContent)
+
+        undo(editText)
+        assertSaved(editText, "- [ ] eggs\n- [x] milk")
+
+        redo(editText)
+        assertSaved(editText, "- [ ] eggs\nmilk")
+    }
+
+    @Test
+    fun undoAndRedoRightAfterOpeningANoteChangeNothing() {
+        val editText = editor("- [ ] milk\n- [x] eggs")
+
+        editText.onTextContextMenuItem(android.R.id.undo)
+        assertEquals("\u00a0 milk\n\u00a0 eggs", editText.text.toString())
+        assertSaved(editText, "- [ ] milk\n- [x] eggs")
+
+        editText.onTextContextMenuItem(android.R.id.redo)
+        assertEquals("\u00a0 milk\n\u00a0 eggs", editText.text.toString())
+        assertSaved(editText, "- [ ] milk\n- [x] eggs")
+    }
+
+    @Test
+    fun aNoteUpdatedWhileOpenIsNotUndoneToMarkdown() {
+        val editText = editor("milk")
+        // A remote update, or a version picked in the history sheet, sets the text with the watcher attached.
+        editText.setText("- [ ] milk\n- [x] eggs")
+        editText.processChecklistsOutsideUndoHistory()
+
+        editText.onTextContextMenuItem(android.R.id.undo)
+
+        assertEquals("\u00a0 milk\n\u00a0 eggs", editText.text.toString())
+        assertSaved(editText, "- [ ] milk\n- [x] eggs")
+    }
+
+    @Test
+    fun controlZKeepsEveryMarker() {
+        val editText = editor("- [ ] milk\n- [x] eggs")
+        type(editText, "\n", at = editText.length())
+
+        val controlZ = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 0, KeyEvent.META_CTRL_ON)
+        assertTrue(editText.onKeyShortcut(KeyEvent.KEYCODE_Z, controlZ))
+
+        assertSaved(editText, "- [ ] milk\n- [x] eggs")
+    }
+
+    @Test
+    fun keyboardUndoCommandKeepsEveryMarker() {
+        val editText = editor("- [ ] milk\n- [x] eggs")
+        type(editText, "\n", at = editText.length())
+
+        assertTrue(connection(editText).performContextMenuAction(android.R.id.undo))
+
+        assertSaved(editText, "- [ ] milk\n- [x] eggs")
+    }
+
+    private fun undo(editText: SimplenoteEditText) {
+        assertTrue(editText.onTextContextMenuItem(android.R.id.undo))
+    }
+
+    private fun redo(editText: SimplenoteEditText) {
+        assertTrue(editText.onTextContextMenuItem(android.R.id.redo))
+    }
+
+    private fun connection(editText: SimplenoteEditText): InputConnection =
+        editText.onCreateInputConnection(EditorInfo())!!
+
+    /** Types [text] at [at] one character at a time, as a keyboard commits it. */
+    private fun type(editText: SimplenoteEditText, text: String, at: Int) {
+        editText.setSelection(at)
+        val connection = connection(editText)
+        for (character in text) {
+            connection.commitText(character.toString(), 1)
+        }
+    }
+
+    private fun backspace(editText: SimplenoteEditText, times: Int) {
+        val connection = connection(editText)
+        repeat(times) {
+            connection.deleteSurroundingText(1, 0)
+        }
+    }
+
+    /** Pastes [text] at [at] from the keyboard's clipboard, which commits it as plain text. */
+    private fun paste(editText: SimplenoteEditText, text: String, at: Int) {
+        editText.setSelection(at)
+        connection(editText).commitText(text, 1)
+    }
+
+    private fun assertEveryBoxSpanned(editText: SimplenoteEditText) {
+        val text = editText.text!!
+        val spanned = text.getSpans(0, text.length, CheckableSpan::class.java).map { text.getSpanStart(it) }.sorted()
+        assertEquals(text.indices.filter { text[it] == '\u00a0' }, spanned)
+    }
+
+    private fun toggle(editText: SimplenoteEditText, offset: Int) {
+        val text = editText.text!!
+        text.getSpans(offset, offset + 1, CheckableSpan::class.java).single().onClick(editText)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** Checks the content that would be saved, and that every box has its icon once the icon window is updated. */
+    private fun assertSaved(editText: SimplenoteEditText, expected: String) {
+        assertEquals(expected, editText.plainTextContent)
+        shadowOf(Looper.getMainLooper()).idle()
+        val text = editText.text!!
+        val boxes = text.getSpans(0, text.length, CheckableSpan::class.java).map { text.getSpanStart(it) }.sorted()
+        val icons = text.getSpans(0, text.length, CenteredImageSpan::class.java).map { text.getSpanStart(it) }.sorted()
+        assertEquals(boxes, icons)
+    }
+
+    /**
+     * Wires the editor the way NoteEditorFragment does: the note is set and converted with no watcher, then a watcher
+     * hands every change to [ChecklistTyping], as the fragment's does. The fragment's watcher also saves, clears search
+     * matches and styles the title, none of which changes the text.
+     */
+    private fun editor(content: String): SimplenoteEditText {
+        val editText = SimplenoteEditText(context)
+        editText.setText(content)
+        editText.processChecklistsOutsideUndoHistory()
+        val typing = ChecklistTyping(editText)
+        editText.addOnSelectionChangedListener { _, selEnd -> typing.cursorPosition = selEnd }
+        editText.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) = Unit
+
+            override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) =
+                typing.onTextChanged(this, start, count)
+
+            override fun afterTextChanged(editable: Editable) = typing.afterTextChanged(editable)
+        })
+        return editText
+    }
+}

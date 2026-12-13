@@ -444,7 +444,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         data?.add(ShortcutDialogFragment.buildKeyboardShortcutGroup(this, true, isPreviewTabSelected()))
     }
 
-    protected fun getNoteMarkdownFragment(): NoteMarkdownFragment {
+    fun getNoteMarkdownFragment(): NoteMarkdownFragment {
         return mNoteEditorFragmentPagerAdapter!!.getItem(1) as NoteMarkdownFragment
     }
 

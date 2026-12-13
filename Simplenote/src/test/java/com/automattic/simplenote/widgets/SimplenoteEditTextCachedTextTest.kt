@@ -82,6 +82,36 @@ class SimplenoteEditTextCachedTextTest {
         assertEquals(emptyList<Int>(), linesDrawnElsewhere(editor))
     }
 
+    /**
+     * Enter adds a checklist in the window and pushes another one out of it. The two icons would leave the text height
+     * as it was, which the block move goes by, if the new one did not come with its conversion.
+     */
+    @Test
+    fun linesFollowTheirPlaceWhenEnterAddsAChecklistInTheMiddle() {
+        val (_, editor) = attachedEditor("- [ ] item", "item")
+        editor.processChecklists()
+        idle()
+        val windowed = icons(editor)
+        assertTrue("Expected a note longer than the window", windowed < LINES)
+        linesDrawnElsewhere(editor)
+
+        // What Enter and the auto bullet leave behind, converted as the fragment's text watcher does it.
+        val text = requireNotNull(editor.text)
+        val at = text.indexOf('\n', text.indexOf('\n') + 1)
+        text.insert(at, "\n- [ ] ")
+        editor.processChecklists(at, "\n- [ ] ".length)
+
+        assertEquals("Expected the conversion to give the new checklist its icon", windowed + 1, icons(editor))
+        // A frame drawn before the window catches up.
+        assertEquals(emptyList<Int>(), linesDrawnElsewhere(editor))
+        val converted = height(editor)
+        idle()
+
+        assertEquals("Expected the window to take one icon away", windowed, icons(editor))
+        assertNotEquals("Expected the lines below to move", converted, height(editor))
+        assertEquals(emptyList<Int>(), linesDrawnElsewhere(editor))
+    }
+
     /** Where the icons fit their lines, as with large system fonts, they change no line's height. */
     @Test
     fun iconsThatFitTheirLinesLeaveAFocusedEditorWhereItWasScrolled() {

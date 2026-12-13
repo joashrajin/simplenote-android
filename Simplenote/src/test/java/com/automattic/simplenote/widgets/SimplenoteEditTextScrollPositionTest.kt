@@ -5,11 +5,15 @@ import android.app.Application
 import android.content.Context
 import android.os.Looper
 import android.os.SystemClock
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.ThemeUtils
 import java.time.Duration
 import org.junit.Assert.assertEquals
@@ -182,15 +186,44 @@ class SimplenoteEditTextScrollPositionTest {
         assertCursorInView(scroll, editor)
     }
 
-    private fun focusedEditor(): Pair<NestedScrollView, SimplenoteEditText> {
+    @Test
+    fun enterOnTheBottomLineKeepsTheCursorInView() {
+        val (scroll, editor) = focusedEditor()
+        convertAsTheFragmentDoes(editor)
+        val line = cursorOnTheBottomLine(scroll, editor)
+
+        val before = icons(editor)
+
+        requireNotNull(editor.text).insert(requireNotNull(editor.layout).getLineEnd(line) - 1, "\n- [ ] ")
+        settle(scroll)
+
+        assertTrue("Expected the icon window to move", icons(editor) > before)
+        assertCursorInView(scroll, editor)
+    }
+
+    @Test
+    fun theChecklistButtonOnTheBottomLineKeepsTheCursorInView() {
+        val (scroll, editor) = focusedEditor((1..LINES).joinToString("\n") {
+            if (it % 2 == 0 && it != BOTTOM_LINE + 1) "- [ ] item $it" else "plain $it"
+        })
+        convertAsTheFragmentDoes(editor)
+        cursorOnTheBottomLine(scroll, editor)
+
+        editor.insertChecklist()
+        settle(scroll)
+
+        assertCursorInView(scroll, editor)
+    }
+
+    private fun focusedEditor(content: String = checklistNote()): Pair<NestedScrollView, SimplenoteEditText> {
         val controller = Robolectric.buildActivity(Activity::class.java)
         val activity = controller.get()
         activity.setTheme(ThemeUtils.getStyle(app))
         controller.setup()
-        val scroll = NestedScrollView(activity)
-        val editor = SimplenoteEditText(activity)
-        editor.setText((1..LINES).joinToString("\n") { if (it % 2 == 0) "- [ ] item $it" else "plain $it" })
-        scroll.addView(editor)
+        // The note editor's own layout: two nested scroll views, side padding and the tag row.
+        val scroll = activity.layoutInflater.inflate(R.layout.fragment_note_editor, null) as NestedScrollView
+        val editor = scroll.findViewById<SimplenoteEditText>(R.id.note_content)
+        editor.setText(content)
         activity.setContentView(scroll, FrameLayout.LayoutParams(WIDTH, HEIGHT))
         idle()
         editor.processChecklists()
@@ -199,9 +232,11 @@ class SimplenoteEditTextScrollPositionTest {
         editor.setSelection(0)
         settle(scroll)
         assertEquals(0, scroll.scrollY)
-        assertTrue("Expected the window to hold icons back", icons(editor) < LINES / 2)
+        assertTrue("Expected the window to hold icons back", !content.contains('[') || icons(editor) < LINES / 2)
         return scroll to editor
     }
+
+    private fun checklistNote() = (1..LINES).joinToString("\n") { if (it % 2 == 0) "- [ ] item $it" else "plain $it" }
 
     /** Moves the cursor to the end and scrolls there, before any icon update has seen it arrive. */
     private fun followUnseenByTheWindow(scroll: NestedScrollView, editor: SimplenoteEditText) {
@@ -251,12 +286,56 @@ class SimplenoteEditTextScrollPositionTest {
         return text.getSpans(0, text.length, CenteredImageSpan::class.java).size
     }
 
+    /** Where the top of the editor's first line is in the scroll view's content. */
+    private fun textTop(scroll: NestedScrollView, editor: SimplenoteEditText): Int {
+        var top = editor.totalPaddingTop
+        var view: View = editor
+        while (view !== scroll) {
+            top += view.top
+            view = view.parent as View
+        }
+        return top
+    }
+
     private fun assertCursorInView(scroll: NestedScrollView, editor: SimplenoteEditText) {
         val layout = requireNotNull(editor.layout)
         val line = layout.getLineForOffset(editor.selectionEnd)
-        val top = editor.totalPaddingTop + layout.getLineTop(line) - scroll.scrollY
-        val bottom = editor.totalPaddingTop + layout.getLineBottom(line) - scroll.scrollY
+        val top = textTop(scroll, editor) + layout.getLineTop(line) - scroll.scrollY
+        val bottom = textTop(scroll, editor) + layout.getLineBottom(line) - scroll.scrollY
         assertTrue("Cursor line at $top..$bottom of ${scroll.height}", top >= 0 && bottom <= scroll.height)
+    }
+
+    /** Scrolls so that {@code line} ends at the bottom of the viewport. */
+    private fun putAtTheBottom(scroll: NestedScrollView, editor: SimplenoteEditText, line: Int) {
+        scroll.scrollTo(0, textTop(scroll, editor) + requireNotNull(editor.layout).getLineBottom(line) - scroll.height)
+    }
+
+    /** The cursor at the end of a checklist line that ends at the bottom of the viewport, with its frames drawn. */
+    private fun cursorOnTheBottomLine(scroll: NestedScrollView, editor: SimplenoteEditText): Int {
+        val line = BOTTOM_LINE
+        editor.setSelection(requireNotNull(editor.layout).getLineEnd(line) - 1)
+        settle(scroll)
+        putAtTheBottom(scroll, editor, line)
+        settle(scroll)
+        putAtTheBottom(scroll, editor, line)
+        settle(scroll)
+        assertCursorInView(scroll, editor)
+        return line
+    }
+
+    /** Converts after each change as the note editor's text watcher does. */
+    private fun convertAsTheFragmentDoes(editor: SimplenoteEditText) {
+        editor.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                editor.removeTextChangedListener(this)
+                editor.processChecklists(start, count)
+                editor.addTextChangedListener(this)
+            }
+
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
     }
 
     private companion object {
@@ -265,5 +344,6 @@ class SimplenoteEditTextScrollPositionTest {
         const val HEIGHT = 300
         const val STEPS = 8
         const val FRAMES = 10
+        const val BOTTOM_LINE = 21
     }
 }

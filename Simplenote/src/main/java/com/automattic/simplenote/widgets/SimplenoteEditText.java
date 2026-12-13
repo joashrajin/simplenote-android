@@ -28,6 +28,7 @@ import android.view.inputmethod.InputConnection;
 import android.widget.AdapterView;
 
 import androidx.annotation.DrawableRes;
+import androidx.annotation.RequiresApi;
 import androidx.appcompat.widget.AppCompatMultiAutoCompleteTextView;
 import androidx.core.view.ViewCompat;
 import androidx.core.widget.NestedScrollView;
@@ -65,6 +66,7 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     private OnCheckboxToggledListener mOnCheckboxToggledListener;
     private OnChecklistErrorListener mOnChecklistErrorListener;
     private boolean mHasReportedChecklistException;
+    private boolean mIsConvertingChecklists;
     private boolean mHasReportedLayoutOutOfSync;
     private boolean mFollowingCursor;
     private boolean mKeepScrollPosition;
@@ -538,6 +540,17 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
         return false;
     }
 
+    /**
+     * TextView reports the whole text to the autofill service after every change. A conversion makes one change per
+     * checklist, and that many reports can overflow the Binder buffer: one then throws out of replace(), which stops
+     * the conversion and leaves that line to be saved without its marker.
+     */
+    @Override
+    @RequiresApi(Build.VERSION_CODES.O)
+    public int getAutofillType() {
+        return mIsConvertingChecklists ? AUTOFILL_TYPE_NONE : super.getAutofillType();
+    }
+
     public void fixLineSpacing() {
         // Prevents line heights from compacting
         // https://issuetracker.google.com/issues/37009353
@@ -600,6 +613,11 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
     }
 
     public void processChecklists(int start, int count) {
+        // Each replacement is reported to the text watchers, and one of them converts after a change. A conversion
+        // started from there would move the text under the offsets the running one is working through.
+        if (mIsConvertingChecklists) {
+            return;
+        }
         if (getText() == null || getText().length() == 0 || getContext() == null) {
             return;
         }
@@ -625,26 +643,21 @@ public class SimplenoteEditText extends AppCompatMultiAutoCompleteTextView imple
 
         sortSpans(editable);
 
+        mIsConvertingChecklists = true;
         try {
-            ChecklistUtils.addChecklistSpansForRegexAndColor(
+            ChecklistUtils.addEditorChecklistSpans(
                 getContext(),
-                getText(),
-                ChecklistUtils.CHECKLIST_REGEX_LINES_CHECKED,
+                editable,
                 ThemeUtils.getColorResourceFromAttribute(getContext(), R.attr.colorAccent),
-                false
-            );
-            ChecklistUtils.addChecklistSpansForRegexAndColor(
-                getContext(),
-                getText(),
-                ChecklistUtils.CHECKLIST_REGEX_LINES_UNCHECKED,
-                ThemeUtils.getColorResourceFromAttribute(getContext(), R.attr.colorOnSurfaceVariant),
-                false
+                ThemeUtils.getColorResourceFromAttribute(getContext(), R.attr.colorOnSurfaceVariant)
             );
         } catch (Exception e) {
             if (!mHasReportedChecklistException) {
                 mHasReportedChecklistException = true;
                 reportChecklistError(e);
             }
+        } finally {
+            mIsConvertingChecklists = false;
         }
 
         discardLayoutIfOutOfSync();

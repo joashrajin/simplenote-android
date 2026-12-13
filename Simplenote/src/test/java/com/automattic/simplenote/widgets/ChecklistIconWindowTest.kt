@@ -7,15 +7,18 @@ import android.graphics.ColorFilter
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.text.Layout
+import android.text.SpanWatcher
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.ScaleXSpan
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.utils.ChecklistUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -128,6 +131,66 @@ class ChecklistIconWindowTest {
         // hand back the whole text, so this pins the window down to a quarter of the viewport.
         assertEquals(9, window.limitOffset(layout, lineHeight, 4 * lineHeight, text.length))
         assertEquals(text.length, window.limitOffset(layout, lineHeight, 16 * lineHeight, text.length))
+    }
+
+    /** Reflowing a paragraph that is most of the note costs more than recording every block of the note again. */
+    @Test
+    fun aParagraphIsStretchedOnlyWhileItIsASmallPartOfTheNote() {
+        val long = "word ".repeat(20).trim()
+
+        assertEquals(emptyList<Int>(), stretchedBelow(long, after = ""))
+        assertTrue(stretchedBelow(long, after = "\nmore".repeat(60)).single() < long.length)
+    }
+
+    /** The stretch is only there to reflow, so a throw from whoever hears of it must not leave it in the note. */
+    @Test
+    fun theStretchIsTakenAwayWhenItsReflowThrows() {
+        val editable = SpannableStringBuilder("item\nsecond line\nthird line")
+        val failing = object : SpanWatcher {
+            override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
+                if (what is ScaleXSpan) error("reflow failed")
+            }
+
+            override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) = Unit
+
+            override fun onSpanChanged(text: Spannable, what: Any, ostart: Int, oend: Int, nstart: Int, nend: Int) =
+                Unit
+        }
+        editable.setSpan(failing, 0, editable.length, Spannable.SPAN_INCLUSIVE_INCLUSIVE)
+
+        assertThrows(IllegalStateException::class.java) {
+            window.changeLineCountForAMoment(editable, layoutOf(editable.toString()))
+        }
+
+        assertEquals(0, editable.getSpans(0, editable.length, ScaleXSpan::class.java).size)
+    }
+
+    /**
+     * Where the window stretches for a checklist with no letter or digit of its own, in a note of [above], that
+     * checklist and [after].
+     */
+    private fun stretchedBelow(above: String, after: String): List<Int> {
+        val editable = SpannableStringBuilder("$above\n")
+        val box = editable.length
+        editable.append(ChecklistUtils.CHAR_NO_BREAK_SPACE)
+        editable.setSpan(CheckableSpan(), box, box + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        editable.append(" ...$after")
+        window.apply(editable, box) { icon(it) }
+
+        val stretched = mutableListOf<Int>()
+        val watcher = object : SpanWatcher {
+            override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
+                if (what is ScaleXSpan) stretched += start
+            }
+
+            override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) = Unit
+
+            override fun onSpanChanged(text: Spannable, what: Any, ostart: Int, oend: Int, nstart: Int, nend: Int) =
+                Unit
+        }
+        editable.setSpan(watcher, 0, editable.length, Spannable.SPAN_INCLUSIVE_INCLUSIVE)
+        window.changeLineCountForAMoment(editable, layoutOf(editable.toString()))
+        return stretched
     }
 
     private fun checklists(vararg states: Boolean): SpannableStringBuilder {

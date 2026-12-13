@@ -24,6 +24,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.AdapterView
 import androidx.annotation.DrawableRes
+import androidx.annotation.RequiresApi
 import androidx.appcompat.widget.AppCompatMultiAutoCompleteTextView
 import androidx.core.view.ViewCompat
 import androidx.core.widget.NestedScrollView
@@ -78,7 +79,10 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     private var mOnCheckboxToggledListener: OnCheckboxToggledListener? = null
     private var mOnChecklistErrorListener: OnChecklistErrorListener? = null
     private var mHasReportedChecklistException = false
+    private var mIsConvertingChecklists = false
     private var mHasReportedLayoutOutOfSync = false
+    private var mFollowingCursor = false
+    private var mKeepScrollPosition = false
     private var mChecklistIconWindow: ChecklistIconWindow? = null
     private var mChecklistViewTreeObserver: ViewTreeObserver? = null
     private var mChecklistIconWindowUpdateQueued = false
@@ -87,8 +91,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     private val mChecklistScrollListener =
         ViewTreeObserver.OnScrollChangedListener { scheduleChecklistIconWindowUpdate() }
     private val mChecklistViewportListener =
-        View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+        View.OnLayoutChangeListener { view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (bottom - top != oldBottom - oldTop || right - left != oldRight - oldLeft) {
+                // A keyboard opening over a cursor that was in view has to bring it back.
+                mFollowingCursor = mFollowingCursor or isCursorInView(view as NestedScrollView, oldBottom - oldTop)
+                mKeepScrollPosition = false
                 scheduleChecklistIconWindowUpdate()
             }
         }
@@ -209,6 +216,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
+        mKeepScrollPosition = false
         if (listeners != null) {
             for (l in listeners) {
                 l!!.onSelectionChanged(selStart, selEnd)
@@ -230,7 +238,31 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         }
 
         super.onFocusChanged(focused, direction, previouslyFocusedRect)
+        mKeepScrollPosition = false
         mChecklistAccessibilityHelper?.onFocusChanged(focused, direction, previouslyFocusedRect)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            mFollowingCursor = false
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    /** TextView scrolls to its cursor through here, also after a new layout that left the cursor where it was. */
+    override fun bringPointIntoView(offset: Int): Boolean {
+        if (mKeepScrollPosition) {
+            return false
+        }
+        val scrolled = super.bringPointIntoView(offset)
+        mFollowingCursor = mFollowingCursor or scrolled
+        return scrolled
+    }
+
+    override fun onPreDraw(): Boolean {
+        val draw = super.onPreDraw()
+        mKeepScrollPosition = false
+        return draw
     }
 
     override fun dispatchHoverEvent(event: MotionEvent): Boolean {
@@ -244,6 +276,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     override fun onTextChanged(text: CharSequence?, start: Int, lengthBefore: Int, lengthAfter: Int) {
         super.onTextChanged(text, start, lengthBefore, lengthAfter)
         mChecklistIconPinnedLimit = -1
+        mKeepScrollPosition = false
         mChecklistAccessibilityHelper?.invalidateRoot()
     }
 
@@ -460,6 +493,16 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         return false
     }
 
+    /**
+     * TextView reports the whole text to the autofill service after every change. A conversion makes one change per
+     * checklist, and that many reports can overflow the Binder buffer: one then throws out of replace(), which stops
+     * the conversion and leaves that line to be saved without its marker.
+     */
+    @RequiresApi(Build.VERSION_CODES.O)
+    override fun getAutofillType(): Int {
+        return if (mIsConvertingChecklists) AUTOFILL_TYPE_NONE else super.getAutofillType()
+    }
+
     open fun fixLineSpacing() {
         // Prevents line heights from compacting
         // https://issuetracker.google.com/issues/37009353
@@ -525,6 +568,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     }
 
     open fun processChecklists(start: Int, count: Int) {
+        // Each replacement is reported to the text watchers, and one of them converts after a change. A conversion
+        // started from there would move the text under the offsets the running one is working through.
+        if (mIsConvertingChecklists) {
+            return
+        }
         if (text == null || text.length == 0 || context == null) {
             return
         }
@@ -550,26 +598,21 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
         sortSpans(editable)
 
+        mIsConvertingChecklists = true
         try {
-            ChecklistUtils.addChecklistSpansForRegexAndColor(
+            ChecklistUtils.addEditorChecklistSpans(
                 context,
-                text,
-                ChecklistUtils.CHECKLIST_REGEX_LINES_CHECKED,
+                editable,
                 ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorAccent),
-                false
-            )
-            ChecklistUtils.addChecklistSpansForRegexAndColor(
-                context,
-                text,
-                ChecklistUtils.CHECKLIST_REGEX_LINES_UNCHECKED,
-                ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorOnSurfaceVariant),
-                false
+                ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorOnSurfaceVariant)
             )
         } catch (e: Exception) {
             if (!mHasReportedChecklistException) {
                 mHasReportedChecklistException = true
                 reportChecklistError(e)
             }
+        } finally {
+            mIsConvertingChecklists = false
         }
 
         discardLayoutIfOutOfSync()
@@ -632,12 +675,47 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             }
         }
 
+        val heightBefore = if (layout == null) 0 else layout.height
+        // A layout that only the icons ask for must not undo a scroll away from the cursor. It follows the cursor only
+        // while a scroll to it is under way, which has to be aimed again as icons arrive above it.
+        val keepScroll = scrollView != null && isFocused && !mFollowingCursor && !isLayoutRequested
+        if (scrollView != null && isCursorInView(scrollView, scrollView.height)) {
+            mFollowingCursor = false
+        }
         val changes = iconWindow.apply(editable, limit, ::checkboxIconDrawable)
         // Up to Android 8.1 a reflow of part of the layout drops the line spacing of its last line. Later versions only
         // gain from a fresh layout after a bulk change, such as the note opening: each reflow splits the layout into
         // more blocks, which makes drawing the note while typing slower.
         if (changes > 0 && (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || changes >= CHECKLIST_ICON_BULK_CHANGE)) {
             fixLineSpacing()
+        } else if (changes > 0 && layout != null && layout.height != heightBefore) {
+            // Icons that fit their lines, as with large fonts, move nothing.
+            redrawLinesBelowIconChanges(editable)
+        }
+        mKeepScrollPosition = mKeepScrollPosition or (keepScroll && isLayoutRequested)
+    }
+
+    /** Whether the whole of the cursor's line is inside the top [height] pixels of the viewport. */
+    private fun isCursorInView(viewport: NestedScrollView, height: Int): Boolean {
+        val layout: Layout? = layout
+        val cursor = selectionEnd
+        if (layout == null || cursor < 0) {
+            return false
+        }
+        val line = layout.getLineForOffset(cursor)
+        val textTop = topWithin(viewport) + totalPaddingTop - viewport.scrollY
+        return textTop + layout.getLineTop(line) >= 0 && textTop + layout.getLineBottom(line) <= height
+    }
+
+    /**
+     * The editor draws its text from blocks it recorded before, and DynamicLayout moves them only when a reflow changes
+     * the number of lines. An icon changes a line's height alone, so without this the lines below a change stay drawn
+     * where they were, over their neighbours.
+     */
+    private fun redrawLinesBelowIconChanges(editable: Editable) {
+        if (!mChecklistIconWindow!!.changeLineCountForAMoment(editable, layout)) {
+            // Records every block again, which costs far more on a long note.
+            setShadowLayer(shadowRadius, shadowDx, shadowDy, shadowColor)
         }
     }
 
@@ -706,6 +784,8 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
      */
     private fun holdChecklistIcons(limit: Int) {
         mChecklistIconPinnedLimit = limit
+        // The scroll these icons are for goes somewhere else, which ends any scroll to the cursor.
+        mFollowingCursor = false
         // A queued update would run before the layout pass, find no layout and give every checklist its icon back.
         cancelChecklistIconWindowUpdate()
         updateChecklistIconWindow()

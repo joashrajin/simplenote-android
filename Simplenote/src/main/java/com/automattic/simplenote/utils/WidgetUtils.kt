@@ -25,6 +25,20 @@ object WidgetUtils {
     private const val ACTION_NOTE_LIST_WIDGET_LAYOUT = ".action.NOTE_LIST_WIDGET_LAYOUT"
     private const val ACTION_NOTE_LIST_WIDGET_BUTTON = ".action.NOTE_LIST_WIDGET_BUTTON"
 
+    // Like DODROID-884: a huge note body in the RemoteViews overflows the binder transaction limit in
+    // updateAppWidget, which crashes the app on every widget refresh. The widget shows a few dozen lines at most.
+    const val MAX_WIDGET_CONTENT_CHARS = 4000
+
+    /** The start of a single-note widget's body, short enough for the RemoteViews update. */
+    @JvmStatic
+    fun capWidgetContent(content: String): String {
+        if (content.length <= MAX_WIDGET_CONTENT_CHARS) return content
+        var end = MAX_WIDGET_CONTENT_CHARS
+        // Don't split an emoji's surrogate pair at the cut.
+        if (Character.isHighSurrogate(content[end - 1])) end--
+        return content.substring(0, end)
+    }
+
     @JvmStatic
     fun getNoteListWidgetLayoutPendingIntent(context: Context, appWidgetId: Int, click: Stat): PendingIntent =
         getNoteListWidgetPendingIntent(context, appWidgetId, buildNoteListWidgetLayoutIntent(context, click))

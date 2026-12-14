@@ -250,7 +250,7 @@ class NoteWidgetDarkConfigureActivity : AppCompatActivity() {
             R.id.widget_text_title,
             resources.getColor(R.color.text_title_dark, theme)
         )
-        var contentSpan = SpannableStringBuilder(content)
+        var contentSpan = SpannableStringBuilder(WidgetUtils.capWidgetContent(content))
         contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
             contentSpan,
             ChecklistUtils.CHECKLIST_REGEX

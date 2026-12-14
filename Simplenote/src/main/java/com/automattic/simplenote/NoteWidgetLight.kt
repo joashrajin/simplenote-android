@@ -165,7 +165,7 @@ class NoteWidgetLight : AppWidgetProvider() {
                     views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_light, context.theme))
                     views.setTextViewText(R.id.widget_text_title, title)
                     views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_light, context.theme))
-                    var contentSpan = SpannableStringBuilder(content)
+                    var contentSpan = SpannableStringBuilder(WidgetUtils.capWidgetContent(content))
                     contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
                         contentSpan,
                         ChecklistUtils.CHECKLIST_REGEX

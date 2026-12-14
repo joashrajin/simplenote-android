@@ -113,6 +113,9 @@ class NotesActivity :
     private var mIsTabletFullscreen = false
     private var mShouldSelectNewNote = false
 
+    // True from the share flow's lock exemption until NoteEditorActivity is launched to clear it.
+    private var mIsShareLockExemptionPending = false
+
     private var mMenu: Menu? = null
     private var mTabletSearchQuery: String? = null
     private var mUndoBarController: UndoBarController? = null
@@ -334,6 +337,13 @@ class NotesActivity :
     override fun onPause() {
         super.onPause() // Always call the superclass method first
         AppLog.add(Type.SCREEN, "Paused (NotesActivity)")
+    }
+
+    override fun onDestroy() {
+        // A share whose note save had not landed loses its callback with this instance (and a
+        // recreated instance does not re-run the share), so the editor will never open.
+        clearShareLockExemption()
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -566,6 +576,7 @@ class NotesActivity :
                             )
                         )
                         AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
+                        mIsShareLockExemptionPending = true
                     }
                 }
 
@@ -601,6 +612,28 @@ class NotesActivity :
                 currentNote.isPreviewEnabled
             )
             mShouldSelectNewNote = false
+
+            if (DisplayUtils.isLargeScreenLandscape(this)) {
+                // Rotated into the tablet's two-pane layout during the save: the note opens in
+                // the pane, so NoteEditorActivity.onPause never runs to clear the exemption.
+                clearShareLockExemption()
+            } else {
+                mIsShareLockExemptionPending = false
+            }
+        }
+    }
+
+    /**
+     * Fails the share flow's lock exemption closed when NoteEditorActivity will not open to
+     * clear it. Mirrors NoteEditorActivity.onPause.
+     */
+    private fun clearShareLockExemption() {
+        if (!mIsShareLockExemptionPending) {
+            return
+        }
+        mIsShareLockExemptionPending = false
+        if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
+            AppLockManager.getInstance().getAppLock()!!.setExemptActivities(null)
         }
     }
 

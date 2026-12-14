@@ -68,42 +68,40 @@ class NoteEditorStreams @JvmOverloads constructor(
     }
 
     /**
-     * The re-read after the write renews the caller's note reference, the way the legacy code
-     * observed the mutation through the shared instance it had fetched itself; null on a
-     * missing key, which legacy surfaced as a caught exception that left the reference alone.
+     * The saved object renews the caller's note reference, the way the legacy code observed the
+     * mutation through the shared instance it had fetched itself; null on a missing key, which
+     * legacy surfaced as a caught exception that left the reference alone. Reading the note back
+     * instead can return the copy from before the write, and the editor would save that over it.
      */
     fun setPreviewEnabled(key: String, enabled: Boolean, onComplete: Consumer<Note?>) {
         scope.launch {
-            val refreshed = withContext(NonCancellable) {
+            val saved = withContext(NonCancellable) {
                 notesRepository.setPreviewEnabled(key, enabled)
-                notesRepository.getNote(key)
             }
             if (isActive) {
-                onComplete.accept(refreshed)
+                onComplete.accept(saved)
             }
         }
     }
 
     fun setPinned(key: String, pinned: Boolean, onComplete: Consumer<Note?>) {
         scope.launch {
-            val refreshed = withContext(NonCancellable) {
-                notesRepository.setPinned(listOf(key), pinned)
-                notesRepository.getNote(key)
+            val saved = withContext(NonCancellable) {
+                notesRepository.setPinned(listOf(key), pinned).firstOrNull()
             }
             if (isActive) {
-                onComplete.accept(refreshed)
+                onComplete.accept(saved)
             }
         }
     }
 
     fun setPublished(key: String, published: Boolean, onComplete: Consumer<Note?>) {
         scope.launch {
-            val refreshed = withContext(NonCancellable) {
+            val saved = withContext(NonCancellable) {
                 notesRepository.setPublished(key, published)
-                notesRepository.getNote(key)
             }
             if (isActive) {
-                onComplete.accept(refreshed)
+                onComplete.accept(saved)
             }
         }
     }

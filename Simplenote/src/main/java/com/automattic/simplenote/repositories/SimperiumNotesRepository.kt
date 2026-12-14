@@ -172,14 +172,14 @@ class SimperiumNotesRepository @Inject constructor(
     override fun saveImportedNote(note: Note) = note.save()
 
     override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = withContext(ioDispatcher) {
-        for (key in keys) {
-            val note = getOrSkip(key) ?: continue
-            if (note.isDeleted == trashed) {
-                continue
+        keys.mapNotNull { key ->
+            getOrSkip(key)?.also { note ->
+                if (note.isDeleted != trashed) {
+                    note.isDeleted = trashed
+                    note.modificationDate = Calendar.getInstance()
+                    note.save()
+                }
             }
-            note.isDeleted = trashed
-            note.modificationDate = Calendar.getInstance()
-            note.save()
         }
     }
 
@@ -192,14 +192,14 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     override suspend fun setPinned(keys: List<String>, pinned: Boolean) = withContext(ioDispatcher) {
-        for (key in keys) {
-            val note = getOrSkip(key) ?: continue
-            if (note.isPinned == pinned) {
-                continue
+        keys.mapNotNull { key ->
+            getOrSkip(key)?.also { note ->
+                if (note.isPinned != pinned) {
+                    note.isPinned = pinned
+                    note.modificationDate = Calendar.getInstance()
+                    note.save()
+                }
             }
-            note.isPinned = pinned
-            note.modificationDate = Calendar.getInstance()
-            note.save()
         }
     }
 
@@ -211,15 +211,17 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = withContext(ioDispatcher) {
-        val note = getOrSkip(key) ?: return@withContext
-        note.isPreviewEnabled = enabled
-        note.save()
+        getOrSkip(key)?.also { note ->
+            note.isPreviewEnabled = enabled
+            note.save()
+        }
     }
 
     override suspend fun setPublished(key: String, published: Boolean) = withContext(ioDispatcher) {
-        val note = getOrSkip(key) ?: return@withContext
-        note.isPublished = published
-        note.save()
+        getOrSkip(key)?.also { note ->
+            note.isPublished = published
+            note.save()
+        }
     }
 
     override suspend fun getRevisions(key: String, max: Int): RevisionsResult = withContext(ioDispatcher) {

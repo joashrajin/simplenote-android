@@ -35,7 +35,7 @@ import org.mockito.kotlin.mock
 /**
  * The AsyncTask-replacement semantics NoteEditorStreams carries for the editor: loads deliver on
  * the scope and are dropped with it, writes survive the scope the way a started AsyncTask always
- * ran to completion, and the write-then-re-read mutations hand the caller a refreshed note.
+ * ran to completion, and the mutations hand the caller the note the repository saved.
  */
 @ExperimentalCoroutinesApi
 class NoteEditorStreamsTest {
@@ -117,9 +117,9 @@ class NoteEditorStreamsTest {
     }
 
     @Test
-    fun setPreviewEnabledWritesThenHandsBackTheReReadNote() = runTest {
-        val refreshed = Note("a")
-        repository.notes["a"] = refreshed
+    fun setPreviewEnabledHandsBackTheSavedNoteWithoutReadingItAgain() = runTest {
+        val saved = Note("a")
+        repository.notes["a"] = saved
         val streams = NoteEditorStreams(repository, backgroundScope)
         val received = mutableListOf<Note?>()
 
@@ -127,14 +127,14 @@ class NoteEditorStreamsTest {
         runCurrent()
 
         assertEquals(listOf("setPreviewEnabled(a, true)"), repository.operations)
-        assertEquals(listOf("a"), repository.lookups)
-        assertEquals(listOf<Note?>(refreshed), received)
+        assertEquals(emptyList<String>(), repository.lookups)
+        assertEquals(listOf<Note?>(saved), received)
     }
 
     @Test
-    fun setPinnedWritesThenHandsBackTheReReadNote() = runTest {
-        val refreshed = Note("a")
-        repository.notes["a"] = refreshed
+    fun setPinnedHandsBackTheSavedNoteWithoutReadingItAgain() = runTest {
+        val saved = Note("a")
+        repository.notes["a"] = saved
         val streams = NoteEditorStreams(repository, backgroundScope)
         val received = mutableListOf<Note?>()
 
@@ -142,7 +142,8 @@ class NoteEditorStreamsTest {
         runCurrent()
 
         assertEquals(listOf("setPinned([a], true)"), repository.operations)
-        assertEquals(listOf<Note?>(refreshed), received)
+        assertEquals(emptyList<String>(), repository.lookups)
+        assertEquals(listOf<Note?>(saved), received)
     }
 
     @Test
@@ -180,9 +181,9 @@ class NoteEditorStreamsTest {
     }
 
     @Test
-    fun setPublishedWritesThenHandsBackTheReReadNote() = runTest {
-        val refreshed = Note("a")
-        repository.notes["a"] = refreshed
+    fun setPublishedHandsBackTheSavedNoteWithoutReadingItAgain() = runTest {
+        val saved = Note("a")
+        repository.notes["a"] = saved
         val streams = NoteEditorStreams(repository, backgroundScope)
         val received = mutableListOf<Note?>()
 
@@ -190,8 +191,8 @@ class NoteEditorStreamsTest {
         runCurrent()
 
         assertEquals(listOf("setPublished(a, true)"), repository.operations)
-        assertEquals(listOf("a"), repository.lookups)
-        assertEquals(listOf<Note?>(refreshed), received)
+        assertEquals(emptyList<String>(), repository.lookups)
+        assertEquals(listOf<Note?>(saved), received)
     }
 
     @Test
@@ -495,20 +496,24 @@ class NoteEditorStreamsTest {
             return notes[key]
         }
 
-        override suspend fun setPinned(keys: List<String>, pinned: Boolean) {
+        override suspend fun setPinned(keys: List<String>, pinned: Boolean): List<Note> {
             record("setPinned($keys, $pinned)")
+            return keys.mapNotNull { notes[it] }
         }
 
-        override suspend fun setPreviewEnabled(key: String, enabled: Boolean) {
+        override suspend fun setPreviewEnabled(key: String, enabled: Boolean): Note? {
             record("setPreviewEnabled($key, $enabled)")
+            return notes[key]
         }
 
-        override suspend fun setPublished(key: String, published: Boolean) {
+        override suspend fun setPublished(key: String, published: Boolean): Note? {
             record("setPublished($key, $published)")
+            return notes[key]
         }
 
-        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) {
+        override suspend fun setTrashed(keys: List<String>, trashed: Boolean): List<Note> {
             record("setTrashed($keys, $trashed)")
+            return keys.mapNotNull { notes[it] }
         }
 
         override suspend fun permanentlyDelete(key: String) {

@@ -18,38 +18,56 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
 import com.automattic.simplenote.R
-import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
+import com.automattic.simplenote.viewmodels.SignupUiState
+import com.automattic.simplenote.viewmodels.SignupViewModel
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
-import com.simperium.util.Logger
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.IOException
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 class SignupFragment : Fragment() {
+    private val viewModel: SignupViewModel by viewModels()
+
     private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         val view = inflater.inflate(R.layout.fragment_signup, container, false)
         initUi(view)
         return view
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        // Observed with the view lifecycle so a result that arrives during a configuration change or while
+        // the app is in the background is applied when the screen is started again.
+        viewModel.signupUiState.observe(viewLifecycleOwner) { state ->
+            when (state) {
+                is SignupUiState.Success -> {
+                    viewModel.resetState()
+                    hideDialogProgress()
+                    DisplayUtils.hideKeyboard(view)
+                    showConfirmationScreen(state.email)
+                }
+                is SignupUiState.Error -> {
+                    viewModel.resetState()
+                    showDialogError(getString(R.string.dialog_message_signup_error))
+                }
+                is SignupUiState.Waiting -> Unit
+            }
+        }
     }
 
     private fun initUi(view: View) {
@@ -99,7 +117,11 @@ class SignupFragment : Fragment() {
     }
 
     private fun hideDialogProgress() {
-        val fragment = progressDialogFragment ?: return
+        // After a configuration change this is a new fragment instance, so look up the retained dialog by tag.
+        val fragment = progressDialogFragment
+            ?: parentFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
+                as? SimplenoteProgressDialogFragment
+            ?: return
         if (!fragment.isHidden) {
             fragment.dismiss()
             progressDialogFragment = null
@@ -107,12 +129,7 @@ class SignupFragment : Fragment() {
     }
 
     private fun signupUser(email: String) {
-        OkHttpClient()
-            .newBuilder()
-            .readTimeout(TIMEOUT_SECS.toLong(), TimeUnit.SECONDS)
-            .build()
-            .newCall(buildCall(email))
-            .enqueue(buildCallback(email))
+        viewModel.signup(email, buildCall(email))
     }
 
     private fun buildCall(email: String): Request {
@@ -146,30 +163,6 @@ class SignupFragment : Fragment() {
             LocaleList.getDefault().toLanguageTags()
         } else {
             Locale.getDefault().language
-        }
-    }
-
-    private fun buildCallback(email: String): Callback {
-        return object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                val activity = activity ?: return
-                activity.runOnUiThread {
-                    showDialogError(getString(R.string.dialog_message_signup_error))
-                    AppLog.add(AppLog.Type.ACCOUNT, "Sign up failure: ${e.message}")
-                    Logger.log(e.message, e)
-                }
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                response.use {
-                    val activity = activity ?: return
-                    activity.runOnUiThread {
-                        hideDialogProgress()
-                        DisplayUtils.hideKeyboard(view)
-                        showConfirmationScreen(email)
-                    }
-                }
-            }
         }
     }
 
@@ -221,7 +214,6 @@ class SignupFragment : Fragment() {
     }
 
     companion object {
-        private const val TIMEOUT_SECS = 30
         private const val HTTP_SCHEME = "https"
         private const val HTTP_HOST = "app.simplenote.com"
         private const val SIMPLENOTE_SIGNUP_PATH = "account/request-signup"

@@ -123,6 +123,7 @@ class NotesActivity :
     private var mNoteEditorFragment: NoteEditorFragment? = null
     private var mCurrentNote: Note? = null
     private var mEmptyTrashMenuItem: MenuItem? = null
+    private var mLastTrashedNoteCount: Int? = null
     private var mInvalidateOptionsMenuHandler: Handler? = Handler(Looper.getMainLooper())
     private val mInvalidateOptionsMenuRunnable = Runnable { invalidateOptionsMenu() }
 
@@ -700,17 +701,22 @@ class NotesActivity :
         }
 
         // The count is async. Keep the state already shown until it arrives, so list refreshes do
-        // not blink the icon grey; onCreateOptionsMenu seeds a freshly inflated item as disabled.
+        // not blink the icon grey; onCreateOptionsMenu seeds a new item from the last known count.
         mNotesActivityStreams!!.trashedNoteCount { count ->
+            mLastTrashedNoteCount = count
             val emptyTrashMenuItem = mEmptyTrashMenuItem ?: return@trashedNoteCount
+            bindEmptyTrashMenuItem(emptyTrashMenuItem, count)
+        }
+    }
 
-            if (count == 0) {
-                emptyTrashMenuItem.setIcon(R.drawable.ic_trash_disabled_24dp)
-                emptyTrashMenuItem.setEnabled(false)
-            } else {
-                emptyTrashMenuItem.setIcon(R.drawable.av_trash_empty_24dp)
-                emptyTrashMenuItem.setEnabled(true)
-            }
+    // An unknown count renders disabled so the menu never shows an enabled action it has not verified.
+    private fun bindEmptyTrashMenuItem(emptyTrashMenuItem: MenuItem, count: Int?) {
+        if (count == null || count == 0) {
+            emptyTrashMenuItem.setIcon(R.drawable.ic_trash_disabled_24dp)
+            emptyTrashMenuItem.setEnabled(false)
+        } else {
+            emptyTrashMenuItem.setIcon(R.drawable.av_trash_empty_24dp)
+            emptyTrashMenuItem.setEnabled(true)
         }
     }
 
@@ -910,10 +916,9 @@ class NotesActivity :
         if (mSelectedTag != null && mSelectedTag!!.id == TRASH_ID.toLong()) {
             mEmptyTrashMenuItem = menu.findItem(R.id.menu_empty_trash)
             mEmptyTrashMenuItem!!.setVisible(true)
-            // The XML icon is the enabled one. The legacy count was synchronous; seed the disabled
-            // state so a new menu never renders an enabled trash action it has not verified.
-            mEmptyTrashMenuItem!!.setIcon(R.drawable.ic_trash_disabled_24dp)
-            mEmptyTrashMenuItem!!.setEnabled(false)
+            // invalidateOptionsMenu re-inflates the item with the XML (enabled) icon, so seed it from
+            // the last known count; otherwise every menu rebuild would blink it grey until the count lands.
+            bindEmptyTrashMenuItem(mEmptyTrashMenuItem!!, mLastTrashedNoteCount)
 
             updateTrashMenuItem(false)
 
@@ -965,6 +970,8 @@ class NotesActivity :
             alert.setMessage(R.string.confirm_empty_trash)
             alert.setNegativeButton(R.string.cancel, null)
             alert.setPositiveButton(R.string.empty) { _, _ ->
+                // The menu rebuilt after the icon animation must not reseed from the pre-empty count.
+                mLastTrashedNoteCount = 0
                 mNotesActivityStreams!!.emptyTrash { showDetailPlaceholder() }
                 setIconAfterAnimation(item, R.drawable.ic_trash_disabled_24dp, R.string.empty_trash)
                 AnalyticsTracker.track(

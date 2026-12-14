@@ -5,11 +5,15 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import android.widget.RemoteViews
 import androidx.annotation.VisibleForTesting
 import com.automattic.simplenote.NoteListWidgetDark
 import com.automattic.simplenote.NoteListWidgetLight
 import com.automattic.simplenote.NoteWidgetDark
 import com.automattic.simplenote.NoteWidgetLight
+import com.automattic.simplenote.R
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
 
 object WidgetUtils {
@@ -17,6 +21,7 @@ object WidgetUtils {
     const val KEY_WIDGET_CLICK = "key_widget_click"
     const val MINIMUM_HEIGHT_FOR_BUTTON = 150
     const val MINIMUM_WIDTH_FOR_BUTTON = 300
+    private const val MAXIMUM_WIDTH_FOR_NOTE_TITLE_ONLY = 200
     private const val ACTION_NOTE_LIST_WIDGET_LAYOUT = ".action.NOTE_LIST_WIDGET_LAYOUT"
     private const val ACTION_NOTE_LIST_WIDGET_BUTTON = ".action.NOTE_LIST_WIDGET_BUTTON"
 
@@ -55,6 +60,23 @@ object WidgetUtils {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+    /**
+     * Shows a single-note widget's title and body when it is wider than 200dp, and only its title otherwise.
+     * Every path that sends a note widget a full layout (an update or a (re)configuration) applies it.
+     */
+    @JvmStatic
+    fun applyNoteWidgetWidth(views: RemoteViews, appWidgetOptions: Bundle) {
+        if (appWidgetOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH) > MAXIMUM_WIDTH_FOR_NOTE_TITLE_ONLY) {
+            views.setViewVisibility(R.id.widget_text, View.GONE)
+            views.setViewVisibility(R.id.widget_text_title, View.VISIBLE)
+            views.setViewVisibility(R.id.widget_text_content, View.VISIBLE)
+        } else {
+            views.setViewVisibility(R.id.widget_text, View.VISIBLE)
+            views.setViewVisibility(R.id.widget_text_title, View.GONE)
+            views.setViewVisibility(R.id.widget_text_content, View.GONE)
+        }
+    }
 
     @JvmStatic
     fun updateNoteWidgets(context: Context) {

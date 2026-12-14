@@ -1,6 +1,8 @@
 package com.automattic.simplenote
 
+import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Looper
 import android.view.KeyEvent
@@ -13,6 +15,7 @@ import com.google.android.material.tabs.TabLayout
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -98,6 +101,55 @@ class NoteEditorActivityPreviewTabRecreationTest {
 
         assertEquals(TAB_EDIT, activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
     }
+
+    @Test
+    fun ctrlShiftPWhenTheNotesFlagAndTheTabDisagreeSwitchesTheVisibleTab() {
+        waitUntil("the editor's note was not loaded") { editorNote() != null }
+        // The note says Preview while the pager shows Edit, as when another device turned preview on.
+        val note = editorNote()!!
+        note.isPreviewEnabled = true
+        val activity = controller.get()
+        assertEquals(TAB_EDIT, activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
+
+        assertTrue(activity.onKeyUp(KeyEvent.KEYCODE_P, ctrlShiftP()))
+        idle()
+
+        assertEquals(TAB_PREVIEW, activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
+        waitUntil("the note's preview flag does not match the Preview tab now shown") {
+            application.mBuckets.notes.get(NOTE_KEY).isPreviewEnabled
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "xlarge-land")
+    fun searchMatchLaunchHandsTheEditTabItShowsToTheTwoPaneLayout() {
+        controller.pause().stop().destroy()
+        val note = application.mBuckets.notes.get(NOTE_KEY)
+        note.isPreviewEnabled = true
+        note.save()
+        val intent = Intent(application, NoteEditorActivity::class.java)
+            .putExtra(NoteEditorFragment.ARG_ITEM_ID, NOTE_KEY)
+            .putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, true)
+            .putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, true)
+            .putExtra(NoteEditorFragment.ARG_MATCH_OFFSETS, "1 3 3 7")
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
+        waitForNoteInEditor()
+        val activity = controller.get()
+        assertEquals(TAB_EDIT, activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
+
+        activity.onConfigurationChanged(
+            Configuration(activity.resources.configuration).apply {
+                orientation = Configuration.ORIENTATION_LANDSCAPE
+            }
+        )
+
+        val result = shadowOf(activity).resultIntent
+        assertEquals(Activity.RESULT_OK, shadowOf(activity).resultCode)
+        assertFalse(result.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, true))
+    }
+
+    private fun ctrlShiftP(): KeyEvent =
+        KeyEvent(0, 0, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_P, 0, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
 
     private fun selectTab(index: Int) {
         controller.get().findViewById<TabLayout>(R.id.tabs).getTabAt(index)!!.select()

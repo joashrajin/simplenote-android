@@ -144,7 +144,8 @@ class NoteEditorActivityLifecycleCharacterizationTest {
         controller.saveInstanceState(outState)
 
         assertTrue(outState.getBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED))
-        assertTrue(outState.getBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED))
+        // A search match keeps the pager on Edit, so Edit is what is saved, not the launch's preview flag.
+        assertFalse(outState.getBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, true))
         assertEquals(1, outState.getInt("MATCHES_INDEX"))
         assertArrayEquals(intArrayOf(3, 10), outState.getIntArray("MATCHES_LOCATIONS"))
         assertFalse(outState.containsKey("TAB_EDIT"))

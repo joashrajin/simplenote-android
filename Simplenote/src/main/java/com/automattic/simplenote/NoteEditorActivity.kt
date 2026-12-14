@@ -213,6 +213,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
             if (isPreviewEnabled and !isSearchMatch) {
                 mViewPager!!.currentItem = mNoteEditorFragmentPagerAdapter!!.count - 1
+            } else if (isSearchMatch) {
+                // The search match bar keeps the pager on Edit, so saved state and the large-landscape
+                // hand-off must carry Edit too.
+                isPreviewEnabled = false
             }
         }
 
@@ -620,7 +624,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     }
 
     private fun togglePreview() {
-        val position = if (mNote!!.isPreviewEnabled) INDEX_TAB_EDIT else INDEX_TAB_PREVIEW
+        val position = if (mViewPager!!.currentItem == INDEX_TAB_PREVIEW) INDEX_TAB_EDIT else INDEX_TAB_PREVIEW
         mViewPager!!.currentItem = position
         isPreviewEnabled = position == INDEX_TAB_PREVIEW
 

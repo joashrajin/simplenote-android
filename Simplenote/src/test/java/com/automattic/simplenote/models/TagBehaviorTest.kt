@@ -198,7 +198,7 @@ class TagBehaviorTest {
     }
 
     @Test
-    fun renameToCanonicalWithNoNotesScansAllNotesAndStillDeletesOldTag() {
+    fun renameToCanonicalWithNoNotesSkipsTheFullScanForAsciiNamesAndStillDeletesOldTag() {
         val tagsBucket = mock<Bucket<Tag>>()
         val notesBucket = mock<Bucket<Note>>()
         val cursor = mock<Bucket.ObjectCursor<Note>>()
@@ -219,9 +219,9 @@ class TagBehaviorTest {
 
         oldTag.renameTo("recpies", "recipes", 3, notesBucket)
 
+        verify(notesBucket, never()).searchObjects(argThat { conditions.isEmpty() })
         verify(unrelated, never()).save()
         verify(oldTag).delete()
-        verify(allNotes).close()
     }
 
     @Test

@@ -68,8 +68,9 @@ open class Tag : BucketObject {
         }
 
         // LIKE folds ASCII case only, so it misses notes holding a non-ASCII case or normalization variant of the
-        // old tag. Scan every note before the old tag can be deleted out from under them.
-        if (renamedNotes == 0) {
+        // old tag. Scan every note before the old tag can be deleted out from under them. The scan runs on the
+        // caller's thread, so skip it for ASCII names, which LIKE already matches in every case.
+        if (renamedNotes == 0 && tagOld.any { it.code > ASCII_MAX }) {
             notesBucket.query().execute().use { renameOnNotes(it, tagOldHash, tagNewHash, tagNewOnNotes) }
         }
 
@@ -132,6 +133,7 @@ open class Tag : BucketObject {
         const val NOTE_COUNT_INDEX_NAME = "note_count"
         const val NAME_PROPERTY = "name"
         private const val INDEX_PROPERTY = "index"
+        private const val ASCII_MAX = 0x7F
 
         @JvmStatic
         fun all(bucket: Bucket<Tag>): Query<Tag> =

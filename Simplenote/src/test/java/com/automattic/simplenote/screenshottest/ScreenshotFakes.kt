@@ -135,7 +135,9 @@ class ScreenshotAccountRepository : AccountRepository {
     override fun session(): UserSession = UserSession.UnauthorizedUser
     override fun isLoggedIn(): Boolean = loggedIn
     override fun userEmail(): String? = null
-    override suspend fun loginWithToken(email: String?, token: String?) = Unit
+    override suspend fun loginWithToken(email: String?, token: String?) {
+        tokenLogins += email to token
+    }
     override suspend fun logout() = Unit
     override fun accountChanges(): Flow<AccountStatus> = emptyFlow()
     override suspend fun verificationStatus(): AccountStatus = AccountStatus.Unknown
@@ -143,5 +145,8 @@ class ScreenshotAccountRepository : AccountRepository {
     companion object {
         @JvmStatic
         var loggedIn: Boolean = false
+
+        /** Every [loginWithToken] call as (email, token), for tests that check sign-in. */
+        val tokenLogins = mutableListOf<Pair<String?, String?>>()
     }
 }

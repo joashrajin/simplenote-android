@@ -6,11 +6,13 @@ import android.os.Bundle
 import android.util.Base64
 import android.util.Log
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.repositories.AccountRepository
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.IntentUtils
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dagger.hilt.android.AndroidEntryPoint
 import net.openid.appauth.RedirectUriReceiverActivity
 import java.lang.IllegalArgumentException
@@ -22,6 +24,8 @@ const val TAG = "DeepLinkActivity"
 @AndroidEntryPoint
 class DeepLinkActivity : AppCompatActivity() {
     @Inject lateinit var accountRepository: AccountRepository
+
+    private var loginLinkDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,20 +51,62 @@ class DeepLinkActivity : AppCompatActivity() {
                     startMagicLinkConfirmation(uri)
                 } else {
                     val intent = IntentUtils.maybeAliasedIntent(applicationContext)
+                    // Any app or web page can open this link, so a missing or malformed email or
+                    // token just opens the app.
                     val email = AuthUtils.extractEmailFromMagicLink(uri)
-                    if (accountRepository.isLoggedIn() &&
+                    val token = uri.getQueryParameter(AuthUtils.TOKEN_QUERY)
+                    if (email == null) {
+                        Log.w(TAG, "Ignoring login link without a valid email")
+                    } else if (accountRepository.isLoggedIn() &&
                         email.lowercase() != accountRepository.userEmail()?.lowercase()
                     ) {
                         intent.putExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, true)
-                    } else {
+                    } else if (token.isNullOrBlank()) {
+                        Log.w(TAG, "Ignoring login link without a token")
+                    } else if (accountRepository.isLoggedIn()) {
                         AuthUtils.magicLinkLogin(this, uri)
+                    } else {
+                        // Signed out: ask before signing in, so a link cannot silently sign the
+                        // user into someone else's account.
+                        showLoginLinkConfirmation(uri, email)
+                        return
                     }
-                    intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(intent)
+                    startNotesActivity(intent)
                 }
             }
         }
         finish()
+    }
+
+    override fun onDestroy() {
+        // dismiss() does not fire the cancel listener, so a configuration change only
+        // re-shows the dialog from the recreated activity's onCreate.
+        loginLinkDialog?.dismiss()
+        loginLinkDialog = null
+        super.onDestroy()
+    }
+
+    private fun showLoginLinkConfirmation(uri: Uri, email: String) {
+        loginLinkDialog = MaterialAlertDialogBuilder(this)
+            .setMessage(getString(R.string.login_link_confirm_message, email))
+            .setPositiveButton(R.string.log_in) { _, _ ->
+                AuthUtils.magicLinkLogin(this, uri)
+                openAppAndFinish()
+            }
+            .setNegativeButton(R.string.cancel) { _, _ -> openAppAndFinish() }
+            .setOnCancelListener { openAppAndFinish() }
+            .show()
+    }
+
+    private fun openAppAndFinish() {
+        loginLinkDialog = null
+        startNotesActivity(IntentUtils.maybeAliasedIntent(applicationContext))
+        finish()
+    }
+
+    private fun startNotesActivity(intent: Intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
     }
 
     private fun startMagicLinkConfirmation(uri: Uri?) {

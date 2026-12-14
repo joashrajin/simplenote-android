@@ -25,17 +25,36 @@ object AuthUtils {
         WidgetUtils.updateNoteWidgets(context)
     }
 
+    /**
+     * Signs in with the email and token of a `simplenote://login` link. A link without a
+     * decodable email or without a token is ignored.
+     */
     @JvmStatic
     fun magicLinkLogin(context: Context, uri: Uri) {
-        val userEmail = extractEmailFromMagicLink(uri)
-        val spToken = uri.getQueryParameter("token")
+        val userEmail = extractEmailFromMagicLink(uri) ?: return
+        val spToken = uri.getQueryParameter(TOKEN_QUERY)
+        if (spToken.isNullOrBlank()) {
+            return
+        }
 
         AccountStreams.logInWithToken(AccountStreams.accountRepository(context), userEmail, spToken)
     }
 
+    /**
+     * Returns the base64-encoded `email` query parameter of a login link, or null when it is
+     * missing, blank or not valid base64. The link can come from any app or web page.
+     */
     @JvmStatic
-    fun extractEmailFromMagicLink(uri: Uri): String {
-        val userEmailEncoded = uri.getQueryParameter("email")
-        return String(Base64.decode(userEmailEncoded, Base64.NO_WRAP), StandardCharsets.UTF_8)
+    fun extractEmailFromMagicLink(uri: Uri): String? {
+        val userEmailEncoded = uri.getQueryParameter(EMAIL_QUERY) ?: return null
+        val email = try {
+            String(Base64.decode(userEmailEncoded, Base64.NO_WRAP), StandardCharsets.UTF_8)
+        } catch (e: IllegalArgumentException) {
+            return null
+        }
+        return email.takeIf { it.isNotBlank() }
     }
+
+    const val EMAIL_QUERY = "email"
+    const val TOKEN_QUERY = "token"
 }

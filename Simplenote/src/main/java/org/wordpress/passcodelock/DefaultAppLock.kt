@@ -32,18 +32,27 @@ open class DefaultAppLock internal constructor(
 
     private var lostFocusTimeMillis: Long? = null
 
+    /**
+     * True from the moment the unlock screen is shown (or the lock is forced) until a successful
+     * PIN or biometric unlock, or until the passcode is cleared. While set, pausing an activity
+     * does not start a new grace period, and every non-exempt resume shows the unlock screen.
+     */
+    private var unlockPending = false
+
     /** [PasscodeUnlockActivity] is always exempt. */
     override fun isExemptActivity(name: String?): Boolean =
         UNLOCK_CLASS_NAME == name || super.isExemptActivity(name)
 
     override fun onActivityPaused(activity: Activity) {
-        if (!isExemptActivity(activity.javaClass.name)) {
+        // Showing the unlock screen pauses the activity underneath; that must not open a grace window.
+        if (!unlockPending && !isExemptActivity(activity.javaClass.name)) {
             lostFocusTimeMillis = clockMillis()
         }
     }
 
     override fun onActivityResumed(activity: Activity) {
         if (!isExemptActivity(activity.javaClass.name) && shouldShowUnlockScreen()) {
+            markUnlockPending()
             val intent = Intent(activity.applicationContext, PasscodeUnlockActivity::class.java)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             activity.application.startActivity(intent)
@@ -76,6 +85,7 @@ open class DefaultAppLock internal constructor(
         if (password.isNullOrEmpty()) {
             val cleared = preferenceStore.clearPassword()
             if (cleared) {
+                unlockPending = false
                 hmacVerifier.deleteKey()
                 disable()
             }
@@ -98,10 +108,17 @@ open class DefaultAppLock internal constructor(
 
     override fun forcePasswordLock() {
         lostFocusTimeMillis = null
+        unlockPending = true
     }
 
     override fun unlockWithBiometric() {
         lostFocusTimeMillis = clockMillis()
+        unlockPending = false
+    }
+
+    /** Records that an unlock screen was shown, so nothing is unlocked until it is answered. */
+    protected fun markUnlockPending() {
+        unlockPending = true
     }
 
     override fun verifyPassword(password: String?): Boolean {
@@ -135,11 +152,17 @@ open class DefaultAppLock internal constructor(
             }
         }
         lostFocusTimeMillis = clockMillis()
+        unlockPending = false
         return true
     }
 
     private fun shouldShowUnlockScreen(): Boolean {
-        if (!isPasswordLocked()) return false
+        if (!isPasswordLocked()) {
+            // Covers a passcode cleared by any route, so a stale prompt cannot lock a later passcode.
+            unlockPending = false
+            return false
+        }
+        if (unlockPending) return true
         val lostFocus = lostFocusTimeMillis ?: return true
 
         val currentTimeoutSeconds = getTimeout()

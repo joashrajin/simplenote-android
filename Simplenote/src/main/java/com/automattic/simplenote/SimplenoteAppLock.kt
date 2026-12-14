@@ -40,6 +40,7 @@ class SimplenoteAppLock(app: Application) : DefaultAppLock(app) {
             val intent = Intent(activity.applicationContext, PasscodeUnlockActivity::class.java)
             activity.startActivity(intent)
             isAlreadyLocked = true
+            markUnlockPending()
         } else {
             super.onActivityResumed(activity)
         }

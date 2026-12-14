@@ -32,6 +32,7 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.utils.ChecklistUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.ThemeUtils
+import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.simperium.Simperium
@@ -242,7 +243,7 @@ class NoteWidgetLightConfigureActivity : AppCompatActivity() {
                     R.id.widget_text_title,
                     context.resources.getColor(R.color.text_title_light, context.theme)
                 )
-                var contentSpan = SpannableStringBuilder(content)
+                var contentSpan = SpannableStringBuilder(WidgetUtils.capWidgetContent(content))
                 contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
                     contentSpan,
                     ChecklistUtils.CHECKLIST_REGEX

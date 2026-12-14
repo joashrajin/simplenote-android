@@ -38,7 +38,8 @@ object ScreenshotDataModule {
     fun providesCollaboratorsRepository(): CollaboratorsRepository = ScreenshotCollaboratorsRepository()
 
     @Provides
-    fun providesNotesRepository(): NotesRepository = ScreenshotNotesRepository()
+    fun providesNotesRepository(): NotesRepository =
+        ScreenshotDataOverrides.notesRepository ?: ScreenshotNotesRepository()
 
     @Provides
     fun providesPreferencesRepository(): PreferencesRepository = ScreenshotPreferencesRepository()
@@ -68,6 +69,7 @@ object ScreenshotDataModule {
     // matching ScreenshotAccountRepository.
     @Provides
     fun providesSimperium(): Simperium {
+        ScreenshotDataOverrides.simperium?.let { return it }
         val signedOutUser = mock<User> { on { status } doReturn User.Status.NOT_AUTHORIZED }
         return mock { on { user } doReturn signedOutUser }
     }
@@ -79,4 +81,16 @@ object ScreenshotDataModule {
     // screenshot note reads as never synced.
     @Provides
     fun providesNoteSyncTimes(): SyncTimes<Note> = SyncTimes(emptyMap())
+}
+
+/**
+ * Lets a test swap the signed-out session or the empty note list [ScreenshotDataModule] provides. Set before the
+ * activity is created and reset to null after the test.
+ */
+object ScreenshotDataOverrides {
+    @Volatile
+    var simperium: Simperium? = null
+
+    @Volatile
+    var notesRepository: NotesRepository? = null
 }

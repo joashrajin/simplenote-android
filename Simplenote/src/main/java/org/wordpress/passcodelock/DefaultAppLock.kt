@@ -162,11 +162,12 @@ open class DefaultAppLock internal constructor(
             unlockPending = false
             return false
         }
-        if (unlockPending) return true
-        val lostFocus = lostFocusTimeMillis ?: return true
-
+        // A one-time timeout applies to the next lock check only, including one that shows the unlock screen.
         val currentTimeoutSeconds = getTimeout()
         setOneTimeTimeout(DEFAULT_TIMEOUT_S)
+
+        if (unlockPending) return true
+        val lostFocus = lostFocusTimeMillis ?: return true
 
         if (timeSinceLockedSeconds(lostFocus) < currentTimeoutSeconds) return false
         lostFocusTimeMillis = null

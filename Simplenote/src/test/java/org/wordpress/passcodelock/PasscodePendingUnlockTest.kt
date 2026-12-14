@@ -160,6 +160,45 @@ class PasscodePendingUnlockTest {
         assertUnlockStarted()
     }
 
+    @Test
+    fun oneTimeTimeoutSetWhileLockIsPendingIsConsumedByTheUnlockPrompt() {
+        showUnlockScreenOver(notesActivity)
+
+        // A share arrives while the lock is pending: NotesActivity exempts the share screens with a 0 s timeout.
+        appLock.setExemptActivities(arrayOf(NotesActivity::class.java.name, NoteEditorActivity::class.java.name))
+        appLock.setOneTimeTimeout(0)
+        nowMillis += 100L
+        appLock.onActivityResumed(editorActivity)
+        assertNoUnlockStarted()
+        appLock.onActivityPaused(editorActivity)
+        // NoteEditorActivity.onPause() restores the exemptions.
+        appLock.setExemptActivities(null)
+
+        nowMillis += 100L
+        appLock.onActivityResumed(notesActivity)
+        assertUnlockStarted()
+        appLock.onActivityPaused(notesActivity)
+
+        assertTrue(appLock.verifyPassword(PIN))
+        nowMillis += 100L
+        appLock.onActivityResumed(notesActivity)
+        assertNoUnlockStarted()
+    }
+
+    @Test
+    fun oneTimeTimeoutIsConsumedByTheFirstUnlockPromptAfterLaunch() {
+        // Cold start through the share flow: no grace period has been recorded yet.
+        appLock.setOneTimeTimeout(0)
+        appLock.onActivityResumed(notesActivity)
+        assertUnlockStarted()
+        appLock.onActivityPaused(notesActivity)
+
+        assertTrue(appLock.verifyPassword(PIN))
+        nowMillis += 100L
+        appLock.onActivityResumed(notesActivity)
+        assertNoUnlockStarted()
+    }
+
     /** Backgrounded long ago, the app comes back, the unlock screen starts and pauses [activity]. */
     private fun showUnlockScreenOver(activity: Activity) {
         appLock.onActivityPaused(activity)

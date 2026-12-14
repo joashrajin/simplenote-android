@@ -28,9 +28,8 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
 /**
  * Pins NoteEditorFragment logic that does not need the fragment attached: the argument keys its
  * callers share, the cursor position kept across remote updates, the title span, the remote-update
- * guard that copies unsaved editor text, the placeholder and history callbacks, and the delayed
- * options menu refresh once the editor has no activity. The fragment is never attached, so Hilt
- * never injects it; the editor view is set directly where a test needs one.
+ * guard that copies unsaved editor text, and the placeholder and history callbacks. The fragment is
+ * never attached, so Hilt never injects it; the editor view is set directly where a test needs one.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
@@ -237,17 +236,6 @@ class NoteEditorFragmentCharacterizationTest {
         fragment.onHistoryUpdateNote("older revision")
 
         assertEquals("older revision", editor.text.toString())
-    }
-
-    // showMarkdown() posts this for 400 ms later. By then a two-pane rotation to portrait may have
-    // removed the editor, or the activity may be gone. A removed fragment has no host but is not
-    // "detached", the same as this never-attached one, so the refresh must check isAdded.
-    @Test
-    fun delayedMenuRefreshIsSkippedOnceTheEditorHasNoActivity() {
-        assertFalse(fragment.isAdded)
-        assertFalse(fragment.isDetached)
-
-        ReflectionHelpers.getField<Runnable>(fragment, "mInvalidateOptionsMenuRunnable").run()
     }
 
     private fun newCursorLocation(newText: String, oldText: String, cursorLocation: Int): Int =

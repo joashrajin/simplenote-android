@@ -12,6 +12,7 @@ import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.repositories.AccountRepository
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.IntentUtils
+import com.automattic.simplenote.utils.LoginLinkRequests
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dagger.hilt.android.AndroidEntryPoint
 import net.openid.appauth.RedirectUriReceiverActivity
@@ -71,6 +72,7 @@ class DeepLinkActivity : AppCompatActivity() {
                         // Signed out: ask before signing in, so a link cannot silently sign the
                         // user into someone else's account.
                         showLoginLinkConfirmation(email) {
+                            LoginLinkRequests.clear(this)
                             AuthUtils.magicLinkLogin(this, uri)
                             openAppAndFinish()
                         }
@@ -91,9 +93,19 @@ class DeepLinkActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    /**
+     * The link supplies its own email, which the app cannot check before signing in (a token link's
+     * token alone picks the account), so the dialog only names it as the account when this app
+     * recently asked for a link for that email.
+     */
     private fun showLoginLinkConfirmation(email: String, logIn: () -> Unit) {
+        val message = if (LoginLinkRequests.isRecentRequest(this, email)) {
+            getString(R.string.login_link_confirm_message, email)
+        } else {
+            getString(R.string.login_link_unrequested_warning_message)
+        }
         loginLinkDialog = MaterialAlertDialogBuilder(this)
-            .setMessage(getString(R.string.login_link_confirm_message, email))
+            .setMessage(message)
             .setPositiveButton(R.string.log_in) { _, _ -> logIn() }
             .setNegativeButton(R.string.cancel) { _, _ -> openAppAndFinish() }
             .setOnCancelListener { openAppAndFinish() }

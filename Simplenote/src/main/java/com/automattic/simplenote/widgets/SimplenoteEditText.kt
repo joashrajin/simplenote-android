@@ -476,20 +476,33 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         val previousSelection = selectionStart
         val checkableSpans = workingString.getSpans(0, workingString.length, CheckableSpan::class.java)
         if (checkableSpans.size > 0) {
-            // Remove any CheckableSpans found
-            for (span in checkableSpans) {
-                workingString.replace(
-                    workingString.getSpanStart(span),
-                    workingString.getSpanEnd(span) + 1,
-                    ""
-                )
+            // Remove any CheckableSpans found, the last one first so the offsets of the others stay where they were.
+            // The markdown needs no space after a checkbox, so the next character goes only if it is a space or tab.
+            var removedBeforeSelection = 0
+            for (span in checkableSpans.sortedByDescending { workingString.getSpanStart(it) }) {
+                val spanStart = workingString.getSpanStart(span)
+                val spanEnd = workingString.getSpanEnd(span)
+                if (spanStart < 0 || spanEnd < spanStart) {
+                    workingString.removeSpan(span)
+                    continue
+                }
+
+                var removeEnd = spanEnd
+                if (removeEnd < workingString.length &&
+                    (workingString[removeEnd] == ' ' || workingString[removeEnd] == '\t')
+                ) {
+                    removeEnd++
+                }
+
+                removedBeforeSelection += Math.max(0, Math.min(removeEnd, previousSelection - start) - spanStart)
+                workingString.replace(spanStart, removeEnd, "")
                 workingString.removeSpan(span)
             }
 
             editable.replace(start, end, workingString)
 
             if (checkableSpans.size == 1) {
-                val newSelection = Math.max(previousSelection - CHECKBOX_LENGTH, 0)
+                val newSelection = Math.max(previousSelection - removedBeforeSelection, 0)
                 if (editable.length >= newSelection) {
                     setSelection(newSelection)
                 }

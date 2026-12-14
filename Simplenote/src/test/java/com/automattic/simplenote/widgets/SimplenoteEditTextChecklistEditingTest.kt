@@ -118,6 +118,65 @@ class SimplenoteEditTextChecklistEditingTest {
     }
 
     @Test
+    fun insertChecklistOnACheckboxWithNoSpaceAfterItKeepsTheFirstLetterOfTheItem() {
+        val editText = editText("- [ ]Buy milk")
+        editText.processChecklists()
+        assertEquals(" Buy milk", editText.text.toString())
+        editText.setSelection(1)
+
+        editText.insertChecklist()
+
+        assertEquals("Buy milk", editText.text.toString())
+        assertEquals(0, editText.selectionStart)
+        assertEquals(emptyList<CheckableSpan>(), checkableSpans(editText))
+        assertEquals(emptyList<ImageSpan>(), imageSpans(editText))
+    }
+
+    @Test
+    fun insertChecklistOnACheckboxAtTheEndOfTheTextRemovesIt() {
+        val editText = editText("Buy milk\n- [ ]")
+        editText.processChecklists()
+        assertEquals("Buy milk\n ", editText.text.toString())
+        editText.setSelection(10)
+
+        // Before the fix this threw IndexOutOfBoundsException, which the fragment swallowed.
+        editText.insertChecklist()
+
+        assertEquals("Buy milk\n", editText.text.toString())
+        assertEquals(9, editText.selectionStart)
+        assertEquals(emptyList<CheckableSpan>(), checkableSpans(editText))
+    }
+
+    @Test
+    fun insertChecklistOnACheckboxFollowedByASpaceRemovesBothAndMovesTheCursorBack() {
+        val editText = editText("- [x] Done today")
+        editText.processChecklists()
+        assertEquals("  Done today", editText.text.toString())
+        editText.setSelection(6)
+
+        editText.insertChecklist()
+
+        assertEquals("Done today", editText.text.toString())
+        assertEquals(4, editText.selectionStart)
+        assertEquals(emptyList<CheckableSpan>(), checkableSpans(editText))
+    }
+
+    @Test
+    fun insertChecklistOnAMultiLineSelectionRemovesEveryCheckboxAndKeepsTheText() {
+        val editText = editText("- [ ] one\n- [ ]two\n- [ ]\n- [x] three")
+        editText.processChecklists()
+        assertEquals("  one\n two\n \n  three", editText.text.toString())
+        editText.setSelection(0, editText.text.length)
+
+        editText.insertChecklist()
+
+        // Before the fix the box without a space took the 't' of "two" and the empty box took its line break.
+        assertEquals("one\ntwo\n\nthree", editText.text.toString())
+        assertEquals(emptyList<CheckableSpan>(), checkableSpans(editText))
+        assertEquals(emptyList<ImageSpan>(), imageSpans(editText))
+    }
+
+    @Test
     fun toggleCheckboxSwapsTheImageSpanAndNotifiesWithoutFlippingTheCheckedState() {
         val editText = editText("- [ ] Task")
         editText.processChecklists()

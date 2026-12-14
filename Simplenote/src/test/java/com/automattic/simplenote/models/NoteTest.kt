@@ -37,6 +37,24 @@ class NoteTest {
     }
 
     @Test
+    fun testTagStringWithSingleCharacterTag() {
+        note.setTagString("a")
+        assertEquals(tagList("a"), note.tags)
+
+        note.setTagString("家")
+        assertEquals(tagList("家"), note.tags)
+    }
+
+    @Test
+    fun testTagStringWithOnlyASpaceHasNoTags() {
+        note.setTagString(" ")
+        assertEquals(emptyList<String>(), note.tags)
+
+        note.setTagString("")
+        assertEquals(emptyList<String>(), note.tags)
+    }
+
+    @Test
     fun testRemoveDupsFromTagString() {
         note.setTagString(" one two tWo three two four ")
         assertEquals(tagList("one", "two", "three", "four"), note.tags)

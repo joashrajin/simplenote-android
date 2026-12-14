@@ -141,6 +141,8 @@ class SignInFragment: MagicLinkableFragment() {
                     showProgressDialog(getString(state.messageRes))
                 }
                 is MagicLinkRequestUiState.Error -> {
+                    // Consume the error so a recreated view doesn't reopen the password screen or repeat the toast.
+                    viewModel.resetState()
                     hideDialogProgress()
                     if (state.code == 429) {
                         val email = getEmailEditText()

@@ -122,6 +122,37 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             }
         }
 
+        // Registered on every create, not only the first: a recreated editor must still save the
+        // preview setting, hide the keyboard and keep isPreviewEnabled in step with the tabs.
+        mViewPager!!.addOnPageChangeListener(
+            object : ViewPager.OnPageChangeListener {
+                override fun onPageSelected(position: Int) {
+                    isPreviewEnabled = position == INDEX_TAB_PREVIEW
+
+                    if (position == INDEX_TAB_PREVIEW) {
+                        DisplayUtils.hideKeyboard(mViewPager)
+                    }
+
+                    if (mNoteId != null) {
+                        mNoteEditorStreams!!.setPreviewEnabled(
+                            mNoteId!!,
+                            position == INDEX_TAB_PREVIEW
+                        ) { note ->
+                            if (note != null) {
+                                mNote = note
+                            }
+                        }
+                    }
+                }
+
+                override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
+                }
+
+                override fun onPageScrollStateChanged(state: Int) {
+                }
+            }
+        )
+
         if (savedInstanceState == null) {
             val arguments = fragmentArguments(intent)
             mNoteEditorFragment!!.arguments = arguments
@@ -137,32 +168,6 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 getString(R.string.tab_preview)
             )
             mViewPager!!.isPagingEnabled = false
-            mViewPager!!.addOnPageChangeListener(
-                object : ViewPager.OnPageChangeListener {
-                    override fun onPageSelected(position: Int) {
-                        if (position == INDEX_TAB_PREVIEW) {
-                            DisplayUtils.hideKeyboard(mViewPager)
-                        }
-
-                        if (mNoteId != null) {
-                            mNoteEditorStreams!!.setPreviewEnabled(
-                                mNoteId!!,
-                                position == INDEX_TAB_PREVIEW
-                            ) { note ->
-                                if (note != null) {
-                                    mNote = note
-                                }
-                            }
-                        }
-                    }
-
-                    override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
-                    }
-
-                    override fun onPageScrollStateChanged(state: Int) {
-                    }
-                }
-            )
 
             isMarkdownEnabled = intent.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false)
             isPreviewEnabled = intent.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false)
@@ -617,6 +622,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private fun togglePreview() {
         val position = if (mNote!!.isPreviewEnabled) INDEX_TAB_EDIT else INDEX_TAB_PREVIEW
         mViewPager!!.currentItem = position
+        isPreviewEnabled = position == INDEX_TAB_PREVIEW
 
         if (mNoteId != null) {
             mNoteEditorStreams!!.setPreviewEnabled(mNoteId!!, position == INDEX_TAB_PREVIEW) { note ->

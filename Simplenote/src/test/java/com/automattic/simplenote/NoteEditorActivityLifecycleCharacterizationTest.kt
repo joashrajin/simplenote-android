@@ -266,6 +266,28 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     }
 
     @Test
+    @Config(qualifiers = "xlarge-land")
+    fun largeLandscapeAfterRestoreReturnsThePreviewTabTheUserSelected() {
+        val restored = restoredMarkdownActivity(launchedOnPreview = false)
+        restored.findViewById<TabLayout>(R.id.tabs).getTabAt(1)!!.select()
+
+        restored.onConfigurationChanged(landscape(restored))
+
+        assertTrue(shadowOf(restored).resultIntent.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false))
+    }
+
+    @Test
+    @Config(qualifiers = "xlarge-land")
+    fun largeLandscapeAfterRestoreReturnsTheEditTabTheUserSelected() {
+        val restored = restoredMarkdownActivity(launchedOnPreview = true)
+        restored.findViewById<TabLayout>(R.id.tabs).getTabAt(0)!!.select()
+
+        restored.onConfigurationChanged(landscape(restored))
+
+        assertFalse(shadowOf(restored).resultIntent.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, true))
+    }
+
+    @Test
     fun smallScreenLandscapeConfigurationKeepsEditorOpen() {
         val activity = launch(intent().putExtra(NoteEditorFragment.ARG_ITEM_ID, "note-key"))
 
@@ -381,6 +403,18 @@ class NoteEditorActivityLifecycleCharacterizationTest {
         setNote(activity, Note("note-key").apply { isMarkdownEnabled = true })
         activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem = 1
         return activity
+    }
+
+    // A Markdown note's editor, saved and created again from that state, as after a theme or locale change.
+    private fun restoredMarkdownActivity(launchedOnPreview: Boolean): NoteEditorActivity {
+        val launchIntent = intent()
+            .putExtra(NoteEditorFragment.ARG_ITEM_ID, "note-key")
+            .putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, true)
+            .putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, launchedOnPreview)
+        val savedState = Bundle()
+        controller(launchIntent).create().saveInstanceState(savedState)
+
+        return controller(launchIntent).create(savedState).get()
     }
 
     private fun intent(): Intent =

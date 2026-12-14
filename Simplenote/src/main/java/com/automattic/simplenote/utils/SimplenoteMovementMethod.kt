@@ -31,15 +31,21 @@ class SimplenoteMovementMethod : ArrowKeyMovementMethod() {
         y += textView.scrollY
 
         val line = layout.getLineForVertical(y)
-        var off = layout.getOffsetForHorizontal(line, x.toFloat())
+        val off = layout.getOffsetForHorizontal(line, x.toFloat())
         val lineStart = layout.getLineStart(line)
 
-        // Also toggle the checkbox if the user tapped the space next to the checkbox
-        if (off == lineStart + 1) {
-            off = lineStart
+        // A tap in the padding above or below the text maps to the nearest line, but is not on its checkbox.
+        val tapIsOnLine = y >= layout.getLineTop(line) && y < layout.getLineBottom(line)
+        var checkableSpans: Array<CheckableSpan> = if (tapIsOnLine) {
+            buffer.getSpans(off, off, CheckableSpan::class.java)
+        } else {
+            emptyArray()
         }
 
-        val checkableSpans = buffer.getSpans(off, off, CheckableSpan::class.java)
+        // Also toggle the checkbox if the user tapped the space next to the checkbox
+        if (tapIsOnLine && checkableSpans.isEmpty() && off == lineStart + 1) {
+            checkableSpans = buffer.getSpans(lineStart, lineStart, CheckableSpan::class.java)
+        }
 
         if (checkableSpans.isNotEmpty()) {
             when (action) {

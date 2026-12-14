@@ -272,6 +272,26 @@ class NoteEditorStreamsTest {
         assertEquals(listOf("a"), repository.lookups)
     }
 
+    // Two-pane tablet: another note was opened while the refreshed copy was being read.
+    @Test
+    fun aRemoteModifyIsDroppedWhenAnotherNoteOpenedDuringTheRead() = runTest {
+        repository.notes["a"] = Note("a")
+        repository.getNoteGate = CompletableDeferred()
+        val streams = NoteEditorStreams(repository, backgroundScope)
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
+
+        streams.startChangeCollection(listener)
+        runCurrent()
+        repository.changes.emit(NoteChange.NetworkChanged(Bucket.ChangeType.MODIFY, "a"))
+        runCurrent()
+        listener.currentKey = "b"
+        repository.getNoteGate?.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("a"), repository.lookups)
+        assertTrue(listener.events.isEmpty())
+    }
+
     @Test
     fun aRemoteModifyForAnotherKeyIsIgnored() = runTest {
         repository.notes["b"] = Note("b")

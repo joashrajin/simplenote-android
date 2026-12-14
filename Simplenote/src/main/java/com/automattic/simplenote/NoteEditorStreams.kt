@@ -178,10 +178,10 @@ class NoteEditorStreams @JvmOverloads constructor(
 
     /**
      * One change stream pump, factored out of [startChangeCollection] for the unit tests (the
-     * NotesActivityStreams precedent). A MODIFY for the open note re-reads it and swallows a
-     * missing key like the legacy BucketObjectMissingException catch; a save re-reads the saved
-     * instance the legacy callback carried, and a vanished one delivers nothing; deletes were an
-     * empty legacy callback.
+     * NotesActivityStreams precedent). A MODIFY for the open note re-reads it, delivers it only if
+     * that note is still open after the read, and swallows a missing key like the legacy
+     * BucketObjectMissingException catch; a save re-reads the saved instance the legacy callback
+     * carried, and a vanished one delivers nothing; deletes were an empty legacy callback.
      */
     suspend fun collectChanges(listener: ChangeListener) {
         notesRepository.noteChanges().collect { change ->
@@ -190,7 +190,8 @@ class NoteEditorStreams @JvmOverloads constructor(
                     val key = change.key
                     if (change.type == Bucket.ChangeType.MODIFY && key != null && key == listener.currentNoteKey()) {
                         val refreshed = notesRepository.getNote(key)
-                        if (refreshed != null) {
+                        // The read suspends; on a two-pane tablet another note may have opened meanwhile.
+                        if (refreshed != null && key == listener.currentNoteKey()) {
                             listener.onNoteModifiedRemotely(refreshed)
                         }
                     }

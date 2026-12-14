@@ -1966,6 +1966,11 @@ class NoteEditorFragment :
 
         mContentEditText!!.addTextChangedListener(this)
 
+        // NoteEditorActivity loads its note without setNote(), so an empty note must hide the placeholder here too.
+        if (mNote != null) {
+            setPlaceholderVisible(false)
+        }
+
         if (mNote != null && mNote!!.content.isEmpty()) {
             // Show soft keyboard
             mContentEditText!!.requestFocus()
@@ -1980,9 +1985,6 @@ class NoteEditorFragment :
                     inputMethodManager?.showSoftInput(mContentEditText, 0)
                 }
             }, 100)
-        } else if (mNote != null) {
-            // If we have a valid note, hide the placeholder
-            setPlaceholderVisible(false)
         }
 
         updateMarkdownView()

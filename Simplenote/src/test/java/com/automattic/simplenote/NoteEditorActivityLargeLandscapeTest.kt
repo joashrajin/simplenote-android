@@ -3,11 +3,14 @@ package com.automattic.simplenote
 import android.content.Intent
 import android.os.Looper
 import android.view.KeyEvent
+import android.view.View
 import android.widget.EditText
 import android.widget.PopupMenu
+import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.utils.PrefUtils
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -29,9 +32,11 @@ import java.time.Duration
  * NoteEditorActivity can start in a large landscape window: a home-screen widget opens it directly, and an
  * internote link in such an editor opens another one. Only NotesActivity's two-pane layout may be treated
  * as the host there, so a synced change must not cast the editor's host to NotesActivity, and a linked
- * editor must still get its menu. The production Simplenote application runs, because the editor loads its
- * note from the application's notes bucket. Robolectric's Bouncy Castle refuses version 1 BKS key stores
- * unless told otherwise, and the Simperium client loads one for its pinned certificates at startup.
+ * editor must still get its menu. Its note loads without NotesActivity's setNote(), so a loaded empty note
+ * must still hide the two-pane placeholder, which NotesActivity keeps for its no-selection state. The
+ * production Simplenote application runs, because the editor loads its note from the application's notes
+ * bucket. Robolectric's Bouncy Castle refuses version 1 BKS key stores unless told otherwise, and the
+ * Simperium client loads one for its pinned certificates at startup.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "large-land")
@@ -39,6 +44,7 @@ import java.time.Duration
 class NoteEditorActivityLargeLandscapeTest {
     private lateinit var application: Simplenote
     private var controller: ActivityController<NoteEditorActivity>? = null
+    private var notesController: ActivityController<NotesActivity>? = null
 
     @Before
     fun saveNote() {
@@ -48,11 +54,47 @@ class NoteEditorActivityLargeLandscapeTest {
         val note: Note = application.mBuckets.notes.newObject(NOTE_KEY)
         note.content = SAVED
         note.save()
+        val emptyNote: Note = application.mBuckets.notes.newObject(EMPTY_NOTE_KEY)
+        emptyNote.content = ""
+        emptyNote.save()
     }
 
     @After
     fun closeEditor() {
         runCatching { controller?.pause()?.stop()?.destroy() }
+        runCatching { notesController?.pause()?.stop()?.destroy() }
+    }
+
+    @Test
+    fun emptyNoteInAWidgetEditorHidesThePlaceholder() {
+        open(isFromWidget = true, noteKey = EMPTY_NOTE_KEY) { !isLoadingNote() }
+
+        assertEquals(View.GONE, placeholder().visibility)
+        assertEquals(View.VISIBLE, editor()!!.visibility)
+    }
+
+    @Test
+    fun emptyNoteInALinkedEditorHidesThePlaceholder() {
+        open(isFromWidget = false, noteKey = EMPTY_NOTE_KEY) { !isLoadingNote() }
+
+        assertEquals(View.GONE, placeholder().visibility)
+        assertEquals(View.VISIBLE, editor()!!.visibility)
+    }
+
+    @Test
+    fun notesActivityWithNoNoteSelectedShowsThePlaceholder() {
+        PreferenceManager.getDefaultSharedPreferences(application).edit()
+            .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
+            .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, false)
+            .commit()
+        val opened = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        notesController = opened
+        idle()
+
+        val editorFragment = opened.get().supportFragmentManager.fragments
+            .filterIsInstance<NoteEditorFragment>().single()
+        assertEquals(View.VISIBLE, editorFragment.requireView().findViewById<View>(R.id.placeholder).visibility)
+        assertTrue(editorFragment.isPlaceholderVisible())
     }
 
     @Test
@@ -105,9 +147,13 @@ class NoteEditorActivityLargeLandscapeTest {
         assertEquals(0, menu.size())
     }
 
-    private fun open(isFromWidget: Boolean): NoteEditorActivity {
+    private fun open(
+        isFromWidget: Boolean,
+        noteKey: String = NOTE_KEY,
+        isLoaded: () -> Boolean = { editor()?.text?.toString() == SAVED },
+    ): NoteEditorActivity {
         val intent = Intent(application, NoteEditorActivity::class.java)
-            .putExtra(NoteEditorFragment.ARG_ITEM_ID, NOTE_KEY)
+            .putExtra(NoteEditorFragment.ARG_ITEM_ID, noteKey)
             .putExtra(NoteEditorFragment.ARG_IS_FROM_WIDGET, isFromWidget)
         val opened = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
         controller = opened
@@ -116,7 +162,7 @@ class NoteEditorActivityLargeLandscapeTest {
         val deadline = System.currentTimeMillis() + 10_000
         while (System.currentTimeMillis() < deadline) {
             idle()
-            if (editor()?.text?.toString() == SAVED) {
+            if (isLoaded()) {
                 return opened.get()
             }
 
@@ -132,6 +178,13 @@ class NoteEditorActivityLargeLandscapeTest {
         ?.requireView()
         ?.findViewById(R.id.note_content)
 
+    private fun placeholder(): View = editorFragment().requireView().findViewById(R.id.placeholder)
+
+    // The editor clears this flag once it has shown the loaded note; an empty note leaves no text to wait for.
+    private fun isLoadingNote(): Boolean = NoteEditorFragment::class.java.getDeclaredField("mIsLoadingNote")
+        .apply { isAccessible = true }
+        .getBoolean(editorFragment())
+
     private fun editorFragment(): NoteEditorFragment =
         controller!!.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
 
@@ -142,6 +195,7 @@ class NoteEditorActivityLargeLandscapeTest {
     companion object {
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val NOTE_KEY = "large-landscape-editor-test-note"
+        private const val EMPTY_NOTE_KEY = "large-landscape-editor-test-empty-note"
         private const val SAVED = "Saved note"
         private const val REMOTE = "Edited on another device"
 

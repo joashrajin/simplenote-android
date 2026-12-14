@@ -22,6 +22,7 @@ import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DisplayUtils
+import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -79,7 +80,9 @@ class SignupFragment : Fragment() {
         signupButton.setOnClickListener {
             if (NetworkUtils.isNetworkAvailable(requireContext())) {
                 showProgressDialog()
-                signupUser(emailEditText.text.toString())
+                val email = emailEditText.text.toString()
+                LoginLinkRequests.record(requireContext(), email)
+                signupUser(email)
             } else {
                 showDialogError(getString(R.string.simperium_dialog_message_network))
             }

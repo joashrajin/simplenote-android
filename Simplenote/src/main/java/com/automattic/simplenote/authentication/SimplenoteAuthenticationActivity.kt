@@ -15,6 +15,7 @@ import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.repositories.AccountRepository
 import com.automattic.simplenote.utils.IntentUtils
+import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.SystemBarUtils
@@ -80,6 +81,7 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
                 when (state) {
                     is MagicLinkUiState.Success -> {
                         hideDialog()
+                        LoginLinkRequests.clear(this)
                         AccountStreams.logInWithToken(accountRepository, state.email, state.token)
 
                         startNotesActivity(this, false)

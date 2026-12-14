@@ -22,6 +22,7 @@ import com.automattic.simplenote.R
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
+import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.WordPressUtils
@@ -171,7 +172,9 @@ class SignInFragment: MagicLinkableFragment() {
 
     override fun onActionButtonClicked(view: View, emailEditText: EditText) {
         if (NetworkUtils.isNetworkAvailable(requireContext())) {
-            viewModel.requestLogin(emailEditText.text.toString())
+            val email = emailEditText.text.toString()
+            LoginLinkRequests.record(requireContext(), email)
+            viewModel.requestLogin(email)
         } else {
             showDialogError(getString(R.string.simperium_dialog_message_network))
         }

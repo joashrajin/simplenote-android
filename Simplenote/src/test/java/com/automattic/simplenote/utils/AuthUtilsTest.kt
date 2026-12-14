@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.AccountStreams
 import com.automattic.simplenote.repositories.AccountRepository
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.MockedStatic
@@ -28,23 +29,22 @@ class AuthUtilsTest {
         assertEquals("test@example.com", email)
     }
 
-    @Test(expected = NullPointerException::class)
-    fun extractEmailFromMagicLinkWithMissingEmailParameter() {
+    @Test
+    fun extractEmailFromMagicLinkWithMissingEmailParameterReturnsNull() {
         val uri = Uri.parse("https://simplenote.com/magic")
-        AuthUtils.extractEmailFromMagicLink(uri)
-    }
-
-    @Test(expected = IllegalArgumentException::class)
-    fun extractEmailFromMagicLinkWithMalformedBase64() {
-        val uri = Uri.parse("https://simplenote.com/magic?email=!!!notbase64!!!")
-        AuthUtils.extractEmailFromMagicLink(uri)
+        assertNull(AuthUtils.extractEmailFromMagicLink(uri))
     }
 
     @Test
-    fun extractEmailFromMagicLinkWithEmptyEmailParameter() {
+    fun extractEmailFromMagicLinkWithMalformedBase64ReturnsNull() {
+        val uri = Uri.parse("https://simplenote.com/magic?email=!!!notbase64!!!")
+        assertNull(AuthUtils.extractEmailFromMagicLink(uri))
+    }
+
+    @Test
+    fun extractEmailFromMagicLinkWithEmptyEmailParameterReturnsNull() {
         val uri = Uri.parse("https://simplenote.com/magic?email=")
-        val email = AuthUtils.extractEmailFromMagicLink(uri)
-        assertEquals("", email)
+        assertNull(AuthUtils.extractEmailFromMagicLink(uri))
     }
 
     @Test
@@ -61,6 +61,32 @@ class AuthUtilsTest {
             accountStreamsStatic.verify {
                 AccountStreams.logInWithToken(mockRepo, "test@example.com", "testToken123")
             }
+        } finally {
+            accountStreamsStatic.close()
+        }
+    }
+
+    @Test
+    fun magicLinkLoginIgnoresLinkWithoutToken() {
+        val accountStreamsStatic: MockedStatic<AccountStreams> = Mockito.mockStatic(AccountStreams::class.java)
+        try {
+            val uri = Uri.parse("https://simplenote.com/magic?email=dGVzdEBleGFtcGxlLmNvbQ==")
+            AuthUtils.magicLinkLogin(context, uri)
+
+            accountStreamsStatic.verifyNoInteractions()
+        } finally {
+            accountStreamsStatic.close()
+        }
+    }
+
+    @Test
+    fun magicLinkLoginIgnoresLinkWithoutEmail() {
+        val accountStreamsStatic: MockedStatic<AccountStreams> = Mockito.mockStatic(AccountStreams::class.java)
+        try {
+            val uri = Uri.parse("https://simplenote.com/magic?token=testToken123")
+            AuthUtils.magicLinkLogin(context, uri)
+
+            accountStreamsStatic.verifyNoInteractions()
         } finally {
             accountStreamsStatic.close()
         }

@@ -87,6 +87,15 @@ class NoteEditorActivityLargeLandscapeTest {
             .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
             .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, false)
             .commit()
+        // The two-pane list selects its first note once it loads, which hides the placeholder. Bucket.sync stores
+        // in the background, so remove the notes saved above and wait until storage is empty: with no notes,
+        // nothing can be selected whatever the timing.
+        listOf(NOTE_KEY, EMPTY_NOTE_KEY).forEach { application.mBuckets.notes.get(it).delete() }
+        val deadline = System.currentTimeMillis() + 10_000
+        while (application.mBuckets.notes.count() > 0) {
+            if (System.currentTimeMillis() > deadline) throw AssertionError("The saved notes were not removed in time")
+            Thread.sleep(20)
+        }
         val opened = Robolectric.buildActivity(NotesActivity::class.java).setup()
         notesController = opened
         idle()

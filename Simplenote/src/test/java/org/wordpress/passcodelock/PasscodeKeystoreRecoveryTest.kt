@@ -6,9 +6,11 @@ import android.content.Context
 import android.content.DialogInterface
 import android.content.SharedPreferences
 import android.os.Looper
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.biometric.BiometricPrompt
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
@@ -20,13 +22,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
+import java.security.InvalidKeyException
 import java.security.KeyStoreException
+import java.security.UnrecoverableKeyException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
@@ -58,6 +63,7 @@ class PasscodeKeystoreRecoveryTest {
 
     @After
     fun tearDown() {
+        AbstractPasscodeKeyboardActivity.biometricGatewayOverride = null
         AppLockManager.getInstance().setCurrentAppLock(null)
         PasscodePreferenceStore.resetPendingCleanupForTesting()
         AndroidKeyStorePasscodeKeyProvider.resetRobolectricKeyForTesting()
@@ -82,13 +88,51 @@ class PasscodeKeystoreRecoveryTest {
     }
 
     @Test
-    fun verifierReportsKeystoreErrorAsKeyUnavailable() {
-        val encoded = PasscodeHmacVerifier(keyProvider).createVerifier(PIN)!!
-        val failingVerifier = PasscodeHmacVerifier(FailingKeyProvider())
+    fun verifierTreatsOnlyPermanentKeystoreErrorsAsLostKey() {
+        val verifier = PasscodeHmacVerifier(keyProvider)
+        val encoded = verifier.createVerifier(PIN)!!
 
-        assertEquals(PasscodeHmacVerifier.VerifyResult.KEY_UNAVAILABLE, failingVerifier.checkPassword(PIN, encoded))
-        assertFalse(failingVerifier.verify(PIN, encoded))
-        assertFalse(failingVerifier.isKeyUsable())
+        keyProvider.alwaysFail = KeyStoreException("Simulated transient Keystore failure")
+        assertEquals(PasscodeHmacVerifier.VerifyResult.MISMATCH, verifier.checkPassword(PIN, encoded))
+        assertFalse(verifier.verify(PIN, encoded))
+        assertTrue("A transient error isn't a lost key", verifier.isKeyUsable())
+
+        val permanentFailures = listOf(
+            KeyPermanentlyInvalidatedException("Simulated invalidated key"),
+            UnrecoverableKeyException("Simulated unrecoverable key"),
+            InvalidKeyException(UnrecoverableKeyException("Simulated unrecoverable key")),
+        )
+        permanentFailures.forEach { failure ->
+            keyProvider.alwaysFail = failure
+            val message = failure.toString()
+            assertEquals(
+                message,
+                PasscodeHmacVerifier.VerifyResult.KEY_UNAVAILABLE,
+                verifier.checkPassword(PIN, encoded),
+            )
+            assertFalse(message, verifier.isKeyUsable())
+        }
+    }
+
+    @Test
+    fun verifierRetriesTransientKeystoreErrorOnceButNotPermanentOne() {
+        val verifier = PasscodeHmacVerifier(keyProvider)
+        val encoded = verifier.createVerifier(PIN)!!
+
+        keyProvider.failNext(KeyStoreException("Simulated transient Keystore failure"))
+        assertEquals(PasscodeHmacVerifier.VerifyResult.MATCH, verifier.checkPassword(PIN, encoded))
+        assertEquals(2, keyProvider.getKeyCalls)
+
+        keyProvider.failNext(KeyStoreException("Simulated transient Keystore failure"))
+        assertTrue(verifier.isKeyUsable())
+
+        keyProvider.failNext(KeyStoreException("first"), KeyStoreException("second"))
+        assertEquals(PasscodeHmacVerifier.VerifyResult.MISMATCH, verifier.checkPassword(PIN, encoded))
+        assertEquals(2, keyProvider.getKeyCalls)
+
+        keyProvider.failNext(KeyPermanentlyInvalidatedException("Simulated invalidated key"))
+        assertEquals(PasscodeHmacVerifier.VerifyResult.KEY_UNAVAILABLE, verifier.checkPassword(PIN, encoded))
+        assertEquals(1, keyProvider.getKeyCalls)
     }
 
     @Test
@@ -184,6 +228,56 @@ class PasscodeKeystoreRecoveryTest {
     }
 
     @Test
+    fun unlockScreenTreatsTransientKeystoreErrorAsWrongPinWithoutRecoveryOption() {
+        val appLock = createAppLock(canSignOut = true)
+        assertTrue(appLock.setPassword(PIN))
+        keyProvider.alwaysFail = KeyStoreException("Simulated transient Keystore failure")
+
+        val activity = launchUnlock()
+        assertEquals(View.GONE, recoveryButton(activity).visibility)
+        assertEquals(application.getString(R.string.passcodelock_prompt_message), prompt(activity))
+
+        enterPin(activity, WRONG_PIN)
+
+        assertFalse(activity.isFinishing)
+        assertEquals(View.GONE, recoveryButton(activity).visibility)
+        assertEquals(application.getString(R.string.passcode_wrong_passcode), ShadowToast.getTextOfLatestToast())
+
+        keyProvider.alwaysFail = null
+        enterPin(activity, PIN)
+        assertTrue(activity.isFinishing)
+        assertEquals(0, appLock.signOutCount)
+    }
+
+    @Test
+    fun unlockScreenPointsToFingerprintInsteadOfLogOutWhenBiometricWorks() {
+        val fakeGateway = FakeBiometricGateway(available = true)
+        AbstractPasscodeKeyboardActivity.biometricGatewayOverride = fakeGateway
+        val appLock = createAppLock(canSignOut = true)
+        assertTrue(appLock.setPassword(PIN))
+        assertTrue(appLock.enableFingerprint())
+        keyProvider.deleteKey()
+
+        val activity = launchUnlock()
+        val biometricMessage = application.getString(R.string.passcode_key_unavailable_biometric_message)
+        assertEquals(1, fakeGateway.promptCount)
+        assertEquals(View.GONE, recoveryButton(activity).visibility)
+        assertEquals(biometricMessage, prompt(activity))
+
+        fakeGateway.lastCallback!!.onAuthenticationError(BiometricPrompt.ERROR_NEGATIVE_BUTTON, "Use PIN")
+        enterPin(activity, PIN)
+
+        assertFalse(activity.isFinishing)
+        assertEquals(View.GONE, recoveryButton(activity).visibility)
+        assertEquals(biometricMessage, ShadowToast.getTextOfLatestToast())
+        assertEquals(0, appLock.signOutCount)
+
+        fakeGateway.lastCallback!!.onAuthenticationSucceeded(mock(BiometricPrompt.AuthenticationResult::class.java))
+        assertTrue(activity.isFinishing)
+        assertEquals(0, appLock.signOutCount)
+    }
+
+    @Test
     fun unlockScreenHidesRecoveryWhenAppCannotSignOut() {
         val appLock = createAppLock(canSignOut = false)
         assertTrue(appLock.setPassword(PIN))
@@ -245,10 +339,29 @@ class PasscodeKeystoreRecoveryTest {
 
     private class InMemoryKeyProvider : PasscodeKeyProvider {
         private var key: SecretKey? = null
+        private val pendingFailures = ArrayDeque<Exception>()
+
+        /** Thrown by every [getKey] call while set. */
+        var alwaysFail: Exception? = null
+
+        /** [getKey] calls since the last [failNext]. */
+        var getKeyCalls = 0
+            private set
+
+        /** Makes the next [getKey] calls throw these, in order. */
+        fun failNext(vararg failures: Exception) {
+            getKeyCalls = 0
+            pendingFailures.addAll(failures)
+        }
 
         override fun getOrCreateKey(): SecretKey = key ?: generateKey().also { key = it }
 
-        override fun getKey(): SecretKey? = key
+        override fun getKey(): SecretKey? {
+            getKeyCalls++
+            alwaysFail?.let { throw it }
+            pendingFailures.removeFirstOrNull()?.let { throw it }
+            return key
+        }
 
         override fun deleteKey() {
             key = null
@@ -259,12 +372,6 @@ class PasscodeKeystoreRecoveryTest {
                 init(256)
                 generateKey()
             }
-    }
-
-    private class FailingKeyProvider : PasscodeKeyProvider {
-        override fun getOrCreateKey(): SecretKey = throw KeyStoreException("Simulated Keystore failure")
-        override fun getKey(): SecretKey = throw KeyStoreException("Simulated Keystore failure")
-        override fun deleteKey() = throw KeyStoreException("Simulated Keystore failure")
     }
 
     private companion object {

@@ -74,6 +74,32 @@ class SimplenoteAppLockTest {
         assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     }
 
+    @Test
+    fun loggingOutFromWidgetUnlockLetsTheNextWidgetLockAgain() {
+        val widget = widgetActivity<NoteWidgetLightConfigureActivity>()
+        appLock.onActivityResumed(widget)
+        assertUnlockStarted(widget)
+
+        val unlockScreen = Robolectric.buildActivity(Activity::class.java).create().get()
+        val authUtilsStatic: MockedStatic<AuthUtils> = Mockito.mockStatic(AuthUtils::class.java)
+        try {
+            // Like the real log out: clearing the passcode unregisters the lifecycle callbacks, so
+            // the widget's onActivityDestroyed never reaches the app lock.
+            authUtilsStatic.`when`<Unit> { AuthUtils.logOut(unlockScreen) }.thenAnswer {
+                appLock.setPassword("")
+                Unit
+            }
+            appLock.signOutToResetPasscode(unlockScreen)
+        } finally {
+            authUtilsStatic.close()
+        }
+
+        assertTrue(appLock.setPassword(PIN))
+        val nextWidget = widgetActivity<NoteWidgetLightConfigureActivity>()
+        appLock.onActivityResumed(nextWidget)
+        assertUnlockStarted(nextWidget)
+    }
+
     private inline fun <reified T : Activity> assertWidgetRecreationDoesNotLaunchAnotherUnlock() {
         val original = widgetActivity<T>(isChangingConfigurations = true)
         val replacement = widgetActivity<T>()

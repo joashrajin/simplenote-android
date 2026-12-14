@@ -351,6 +351,7 @@
     <string name="passcode_enter_old_passcode">Enter your old passcode</string>
     <string name="passcode_fingerprint_none_enrolled">Add a fingerprint in your device settings to use this.</string>
     <string name="passcode_fingerprint_unlock">Unlock with fingerprint</string>
+    <string name="passcode_key_unavailable_biometric_message">Your passcode can no longer be checked on this device. Unlock with your fingerprint, then turn the passcode off and on again in Settings to reset it.</string>
     <string name="passcode_key_unavailable_message">Your passcode can no longer be checked on this device. Log out to reset it.</string>
     <string name="passcode_log_out_to_reset">Log out to reset passcode</string>
     <string name="passcode_log_out_to_reset_message">Logging out removes your passcode and deletes any notes that haven\'t synced yet. Your synced notes come back when you log in again.</string>

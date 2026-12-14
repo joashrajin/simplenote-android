@@ -36,6 +36,16 @@ class SimplenoteAppLock(app: Application) : DefaultAppLock(app) {
         }
     }
 
+    /**
+     * Once the lifecycle callbacks are unregistered, [onActivityDestroyed] can no longer clear
+     * [isAlreadyLocked], for example when logging out from an unlock screen over a widget configure
+     * activity clears the passcode. Clear it here so the next lock starts fresh.
+     */
+    override fun disable() {
+        super.disable()
+        isAlreadyLocked = false
+    }
+
     override fun onActivityResumed(activity: Activity) {
         if ((activity is NoteWidgetDarkConfigureActivity || activity is NoteWidgetLightConfigureActivity) &&
             isPasswordLocked() && !isAlreadyLocked

@@ -2,6 +2,7 @@ package org.wordpress.passcodelock
 
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.annotation.VisibleForTesting
@@ -10,6 +11,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.Security
+import java.security.UnrecoverableKeyException
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
@@ -135,20 +137,41 @@ internal class PasscodeHmacVerifier(
             if (salt.size != SALT_LENGTH_BYTES || expectedMac.size != HMAC_SHA256_LENGTH_BYTES) {
                 return VerifyResult.MISMATCH
             }
-            val actualMac = runCatching {
-                val key = keyProvider.getKey() ?: return VerifyResult.KEY_UNAVAILABLE
-                computeMac(key, salt, password)
-            }.getOrElse { return VerifyResult.KEY_UNAVAILABLE }
-            if (MessageDigest.isEqual(expectedMac, actualMac)) VerifyResult.MATCH else VerifyResult.MISMATCH
+            when (val result = computeMacWithStoredKey(salt, password)) {
+                is KeyMac.Computed ->
+                    if (MessageDigest.isEqual(expectedMac, result.mac)) VerifyResult.MATCH else VerifyResult.MISMATCH
+                KeyMac.Lost -> VerifyResult.KEY_UNAVAILABLE
+                KeyMac.Failed -> VerifyResult.MISMATCH
+            }
         }.getOrDefault(VerifyResult.MISMATCH)
     }
 
-    /** Whether the Keystore key exists and can compute a MAC. Never creates a key. */
-    fun isKeyUsable(): Boolean = runCatching {
-        val key = keyProvider.getKey() ?: return false
-        computeMac(key, ByteArray(SALT_LENGTH_BYTES), "")
-        true
-    }.getOrDefault(false)
+    /**
+     * False only when the Keystore key is missing or permanently unusable. A transient Keystore error
+     * doesn't count as a lost key. Never creates a key.
+     */
+    fun isKeyUsable(): Boolean = computeMacWithStoredKey(ByteArray(SALT_LENGTH_BYTES), "") != KeyMac.Lost
+
+    /**
+     * Retries once on a Keystore error that isn't permanent, and reports [KeyMac.Failed] (not
+     * [KeyMac.Lost]) if it still fails, so a passing hiccup is never mistaken for a lost key.
+     */
+    private fun computeMacWithStoredKey(salt: ByteArray, password: String): KeyMac {
+        repeat(KEY_ATTEMPTS) {
+            try {
+                val key = keyProvider.getKey() ?: return KeyMac.Lost
+                return KeyMac.Computed(computeMac(key, salt, password))
+            } catch (e: Exception) {
+                if (e.isPermanentKeyFailure()) return KeyMac.Lost
+            }
+        }
+        return KeyMac.Failed
+    }
+
+    private fun Throwable.isPermanentKeyFailure(): Boolean =
+        generateSequence(this) { it.cause }
+            .take(MAX_CAUSE_DEPTH)
+            .any { it is KeyPermanentlyInvalidatedException || it is UnrecoverableKeyException }
 
     fun deleteKey() {
         runCatching { keyProvider.deleteKey() }
@@ -164,6 +187,12 @@ internal class PasscodeHmacVerifier(
 
     enum class VerifyResult { MATCH, MISMATCH, KEY_UNAVAILABLE }
 
+    private sealed interface KeyMac {
+        class Computed(val mac: ByteArray) : KeyMac
+        object Lost : KeyMac
+        object Failed : KeyMac
+    }
+
     companion object {
         const val HMAC_ALGORITHM = "HmacSHA256"
         private const val FORMAT_VERSION = "v1"
@@ -171,5 +200,7 @@ internal class PasscodeHmacVerifier(
         private const val DOMAIN_SEPARATOR: Byte = 0
         private const val SALT_LENGTH_BYTES = 16
         private const val HMAC_SHA256_LENGTH_BYTES = 32
+        private const val KEY_ATTEMPTS = 2
+        private const val MAX_CAUSE_DEPTH = 8
     }
 }

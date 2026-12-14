@@ -32,6 +32,7 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.utils.ChecklistUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.ThemeUtils
+import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.simperium.Simperium
@@ -199,65 +200,74 @@ class NoteWidgetDarkConfigureActivity : AppCompatActivity() {
             view.setOnClickListener { v ->
                 // Get the selected note
                 val note = mNotesAdapter?.getItem(v.tag as Int) ?: return@setOnClickListener
-
-                // Store link between note and widget in SharedPreferences
-                val preferences = PreferenceManager.getDefaultSharedPreferences(context)
-                preferences.edit {
-                    putString(PrefUtils.PREF_NOTE_WIDGET_NOTE + mAppWidgetId, note.simperiumKey)
-                }
-
-                // Prepare bundle for NoteEditorActivity
-                val arguments = Bundle().apply {
-                    putBoolean(NoteEditorFragment.ARG_IS_FROM_WIDGET, true)
-                    putString(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey)
-                    putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled)
-                    putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled)
-                }
-
-                // Create intent to navigate to selected note on widget click
-                val intent = Intent(context, NoteEditorActivity::class.java).apply {
-                    putExtras(arguments)
-                    putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_TAPPED)
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                }
-                val pendingIntent = createNoteClickPendingIntent(context, mAppWidgetId, intent)
-
-                // Body is everything after the title line; title text is never searched for
-                val noteTitle = note.title
-                var content = note.contentAfterTitleLine
-                if (content.startsWith(Note.NEW_LINE)) {
-                    content = content.substring(1)
-                }
-
-                val remoteViews = mRemoteViews ?: return@setOnClickListener
-                // Set widget content
-                remoteViews.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
-                remoteViews.setTextViewText(R.id.widget_text, noteTitle)
-                remoteViews.setTextColor(
-                    R.id.widget_text,
-                    resources.getColor(R.color.text_title_dark, context.theme)
-                )
-                remoteViews.setTextViewText(R.id.widget_text_title, noteTitle)
-                remoteViews.setTextColor(
-                    R.id.widget_text_title,
-                    context.resources.getColor(R.color.text_title_dark, context.theme)
-                )
-                var contentSpan = SpannableStringBuilder(content)
-                contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
-                    contentSpan,
-                    ChecklistUtils.CHECKLIST_REGEX
-                ) as SpannableStringBuilder
-                remoteViews.setTextViewText(R.id.widget_text_content, contentSpan)
-                mWidgetManager?.updateAppWidget(mAppWidgetId, remoteViews)
-
-                // Set the result as successful
-                val resultValue = Intent().apply {
-                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, mAppWidgetId)
-                }
-                setResult(RESULT_OK, resultValue)
-                finish()
+                showNoteOnWidget(note)
             }
         }
+    }
+
+    /** Links [note] to the widget being configured, shows it there and finishes the configuration. */
+    @VisibleForTesting
+    internal fun showNoteOnWidget(note: Note) {
+        // Store link between note and widget in SharedPreferences
+        val preferences = PreferenceManager.getDefaultSharedPreferences(this)
+        preferences.edit {
+            putString(PrefUtils.PREF_NOTE_WIDGET_NOTE + mAppWidgetId, note.simperiumKey)
+        }
+
+        // Prepare bundle for NoteEditorActivity
+        val arguments = Bundle().apply {
+            putBoolean(NoteEditorFragment.ARG_IS_FROM_WIDGET, true)
+            putString(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey)
+            putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled)
+            putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled)
+        }
+
+        // Create intent to navigate to selected note on widget click
+        val intent = Intent(this, NoteEditorActivity::class.java).apply {
+            putExtras(arguments)
+            putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_TAPPED)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = createNoteClickPendingIntent(this, mAppWidgetId, intent)
+
+        // Body is everything after the title line; title text is never searched for
+        val noteTitle = note.title
+        var content = note.contentAfterTitleLine
+        if (content.startsWith(Note.NEW_LINE)) {
+            content = content.substring(1)
+        }
+
+        val remoteViews = mRemoteViews ?: return
+        // Set widget content
+        remoteViews.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
+        remoteViews.setTextViewText(R.id.widget_text, noteTitle)
+        remoteViews.setTextColor(
+            R.id.widget_text,
+            resources.getColor(R.color.text_title_dark, theme)
+        )
+        remoteViews.setTextViewText(R.id.widget_text_title, noteTitle)
+        remoteViews.setTextColor(
+            R.id.widget_text_title,
+            resources.getColor(R.color.text_title_dark, theme)
+        )
+        var contentSpan = SpannableStringBuilder(content)
+        contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
+            contentSpan,
+            ChecklistUtils.CHECKLIST_REGEX
+        ) as SpannableStringBuilder
+        remoteViews.setTextViewText(R.id.widget_text_content, contentSpan)
+        mWidgetManager?.let { widgetManager ->
+            // A reconfigured widget may already be wide: pick the layout its width calls for, as an update does.
+            WidgetUtils.applyNoteWidgetWidth(remoteViews, widgetManager.getAppWidgetOptions(mAppWidgetId))
+            widgetManager.updateAppWidget(mAppWidgetId, remoteViews)
+        }
+
+        // Set the result as successful
+        val resultValue = Intent().apply {
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, mAppWidgetId)
+        }
+        setResult(RESULT_OK, resultValue)
+        finish()
     }
 
     companion object {

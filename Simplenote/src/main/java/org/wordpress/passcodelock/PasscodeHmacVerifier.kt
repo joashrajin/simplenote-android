@@ -116,23 +116,39 @@ internal class PasscodeHmacVerifier(
         }.getOrNull()
     }
 
-    fun verify(password: String, encodedVerifier: String): Boolean {
-        if (password.isEmpty() || encodedVerifier.isEmpty()) return false
+    fun verify(password: String, encodedVerifier: String): Boolean =
+        checkPassword(password, encodedVerifier) == VerifyResult.MATCH
+
+    /**
+     * Like [verify], but tells a wrong PIN ([VerifyResult.MISMATCH]) apart from a Keystore key that is
+     * missing or unusable ([VerifyResult.KEY_UNAVAILABLE]), in which case no PIN can ever match.
+     */
+    fun checkPassword(password: String, encodedVerifier: String): VerifyResult {
+        if (password.isEmpty() || encodedVerifier.isEmpty()) return VerifyResult.MISMATCH
         return runCatching {
             val parts = encodedVerifier.split(SEPARATOR)
             if (parts.size != 3 || parts[0] != FORMAT_VERSION) {
-                return false
+                return VerifyResult.MISMATCH
             }
             val salt = Base64.decode(parts[1], Base64.NO_WRAP)
             val expectedMac = Base64.decode(parts[2], Base64.NO_WRAP)
             if (salt.size != SALT_LENGTH_BYTES || expectedMac.size != HMAC_SHA256_LENGTH_BYTES) {
-                return false
+                return VerifyResult.MISMATCH
             }
-            val key = keyProvider.getKey() ?: return false
-            val actualMac = computeMac(key, salt, password)
-            MessageDigest.isEqual(expectedMac, actualMac)
-        }.getOrDefault(false)
+            val actualMac = runCatching {
+                val key = keyProvider.getKey() ?: return VerifyResult.KEY_UNAVAILABLE
+                computeMac(key, salt, password)
+            }.getOrElse { return VerifyResult.KEY_UNAVAILABLE }
+            if (MessageDigest.isEqual(expectedMac, actualMac)) VerifyResult.MATCH else VerifyResult.MISMATCH
+        }.getOrDefault(VerifyResult.MISMATCH)
     }
+
+    /** Whether the Keystore key exists and can compute a MAC. Never creates a key. */
+    fun isKeyUsable(): Boolean = runCatching {
+        val key = keyProvider.getKey() ?: return false
+        computeMac(key, ByteArray(SALT_LENGTH_BYTES), "")
+        true
+    }.getOrDefault(false)
 
     fun deleteKey() {
         runCatching { keyProvider.deleteKey() }
@@ -145,6 +161,8 @@ internal class PasscodeHmacVerifier(
         mac.update(DOMAIN_SEPARATOR)
         return mac.doFinal(password.toByteArray(StandardCharsets.UTF_8))
     }
+
+    enum class VerifyResult { MATCH, MISMATCH, KEY_UNAVAILABLE }
 
     companion object {
         const val HMAC_ALGORITHM = "HmacSHA256"

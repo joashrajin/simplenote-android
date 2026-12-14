@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import com.automattic.simplenote.utils.AuthUtils
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -10,12 +11,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.MockedStatic
+import org.mockito.Mockito
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -48,6 +52,26 @@ class SimplenoteAppLockTest {
     @Test
     fun darkWidgetRecreationDoesNotLaunchAnotherUnlockAfterSuccessfulAuthentication() {
         assertWidgetRecreationDoesNotLaunchAnotherUnlock<NoteWidgetDarkConfigureActivity>()
+    }
+
+    @Test
+    fun signOutToResetPasscodeLogsOutAndRestartsAtNoteList() {
+        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+        val authUtilsStatic: MockedStatic<AuthUtils> = Mockito.mockStatic(AuthUtils::class.java)
+        try {
+            assertTrue(appLock.canSignOutToResetPasscode())
+
+            appLock.signOutToResetPasscode(activity)
+
+            authUtilsStatic.verify { AuthUtils.logOut(activity) }
+        } finally {
+            authUtilsStatic.close()
+        }
+
+        val started = shadowOf(activity).nextStartedActivity
+        assertEquals(NotesActivity::class.java.name, started.component?.className)
+        assertTrue(started.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
+        assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     }
 
     private inline fun <reified T : Activity> assertWidgetRecreationDoesNotLaunchAnotherUnlock() {

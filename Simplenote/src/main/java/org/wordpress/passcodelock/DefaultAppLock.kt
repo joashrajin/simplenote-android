@@ -90,6 +90,9 @@ open class DefaultAppLock internal constructor(
         return true
     }
 
+    override fun isPasscodeKeyUnavailable(): Boolean =
+        preferenceStore.getPassword() is StoredPassword.HmacV1 && !hmacVerifier.isKeyUsable()
+
     override fun isFingerprintEnabled(): Boolean = preferenceStore.isFingerprintEnabled()
 
     override fun enableFingerprint(): Boolean = preferenceStore.setFingerprintEnabled(true)

@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
@@ -36,7 +37,7 @@ import org.wordpress.passcodelock.AppLockManager
 /**
  * Shared text exempts NotesActivity and NoteEditorActivity from the PIN lock before the note is
  * saved, and NoteEditorActivity.onPause clears it. These pin that the exemption fails closed
- * when the activity is gone before the save lands, so the editor never opens.
+ * when the activity is stopped or gone before the save lands, so the editor never opens.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -84,6 +85,42 @@ class NotesActivityShareLockExemptionTest {
     }
 
     @Test
+    fun stoppingTheActivityBeforeTheSharedNoteIsSavedClearsTheExemption() {
+        val controller = launchController()
+        val repository = gateStreams(controller.get())
+
+        controller.newIntent(shareIntent())
+        assertTrue(appLock().isExemptActivity(NotesActivity::class.java.name))
+
+        // Home, app switch or screen off: stopped but kept alive while the save is in flight.
+        controller.pause().stop()
+
+        assertTrue(appLock().getExemptActivities().isEmpty())
+
+        repository.gate.complete(Unit)
+        idle()
+
+        assertEquals(listOf("Body"), repository.created)
+        assertTrue(appLock().getExemptActivities().isEmpty())
+        assertNull(shadowOf(controller.get()).nextStartedActivityForResult)
+    }
+
+    @Test
+    fun configurationChangeStopKeepsTheExemption() {
+        val controller = launchController()
+        gateStreams(controller.get())
+
+        controller.newIntent(shareIntent())
+        Activity::class.java.getDeclaredField("mChangingConfigurations")
+            .apply { isAccessible = true }
+            .setBoolean(controller.get(), true)
+        controller.pause().stop()
+
+        assertTrue(appLock().isExemptActivity(NotesActivity::class.java.name))
+        assertTrue(appLock().isExemptActivity(NoteEditorActivity::class.java.name))
+    }
+
+    @Test
     fun sharedNoteOpensTheEditorAndLeavesTheExemptionForTheEditorToClear() {
         val controller = launchController()
         val repository = gateStreams(controller.get())
@@ -96,9 +133,15 @@ class NotesActivityShareLockExemptionTest {
         assertEquals(NoteEditorActivity::class.java.name, request.intent.component?.className)
         assertTrue(appLock().isExemptActivity(NoteEditorActivity::class.java.name))
 
+        // The editor covering NotesActivity stops it; the exemption stays for the editor.
+        controller.pause().stop()
+
+        assertTrue(appLock().isExemptActivity(NotesActivity::class.java.name))
+        assertTrue(appLock().isExemptActivity(NoteEditorActivity::class.java.name))
+
         // The editor is already on its way; NotesActivity going away (e.g. "Don't keep
         // activities") leaves the exemption to NoteEditorActivity.onPause as before.
-        controller.pause().stop().destroy()
+        controller.destroy()
 
         assertTrue(appLock().isExemptActivity(NoteEditorActivity::class.java.name))
     }

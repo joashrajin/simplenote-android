@@ -114,6 +114,7 @@ class NotesActivity :
     private var mShouldSelectNewNote = false
 
     // True from the share flow's lock exemption until NoteEditorActivity is launched to clear it.
+    // Reset in the same main-thread pass as the launch, so the onStop it causes keeps the exemption.
     private var mIsShareLockExemptionPending = false
 
     private var mMenu: Menu? = null
@@ -337,6 +338,15 @@ class NotesActivity :
     override fun onPause() {
         super.onPause() // Always call the superclass method first
         AppLog.add(Type.SCREEN, "Paused (NotesActivity)")
+    }
+
+    override fun onStop() {
+        // Leaving (Home, app switch, screen off) before the share's note save lands: the save
+        // will not open the editor while stopped, so the exemption would outlive the share.
+        if (!isChangingConfigurations) {
+            clearShareLockExemption()
+        }
+        super.onStop()
     }
 
     override fun onDestroy() {

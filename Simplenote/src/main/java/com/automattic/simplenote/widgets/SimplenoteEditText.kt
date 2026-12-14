@@ -256,8 +256,9 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             isCursorVisible = true
         }
 
+        // Not forwarded to the checklist helper: it would give the first checkbox keyboard focus, yet key events
+        // belong to the text cursor. TalkBack reaches the checkboxes through the node provider instead.
         super.onFocusChanged(focused, direction, previouslyFocusedRect)
-        mChecklistAccessibilityHelper?.onFocusChanged(focused, direction, previouslyFocusedRect)
     }
 
     override fun setText(text: CharSequence?, type: TextView.BufferType?) {

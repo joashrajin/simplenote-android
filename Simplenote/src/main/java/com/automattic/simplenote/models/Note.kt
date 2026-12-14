@@ -209,7 +209,7 @@ class Note : BucketObject {
 
         var normalizedTagString = tagString
         // Make sure string has a trailing space
-        if (normalizedTagString.length > 1 && !normalizedTagString.substring(normalizedTagString.length - 1).equals(SPACE)) {
+        if (normalizedTagString.isNotEmpty() && !normalizedTagString.endsWith(SPACE)) {
             normalizedTagString += SPACE
         }
         // for comparing case-insensitive strings, would like to find a way to

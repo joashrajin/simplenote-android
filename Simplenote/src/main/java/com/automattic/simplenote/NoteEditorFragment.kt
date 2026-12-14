@@ -168,6 +168,10 @@ class NoteEditorFragment :
     private val mSearchMatchCharacterLocations = SparseIntArray()
     private var mCurrentCursorPosition = 0
     private var mHistoryBottomSheet: HistoryBottomSheetDialog? = null
+
+    // A remote update of the open note arrived while the history sheet was showing a revision in the editor.
+    private var mHasRemoteUpdateDuringHistory = false
+
     private var mError: LinearLayout? = null
     private var mNoteMarkdownFragment: NoteMarkdownFragment? = null
     private var mPreferences: SharedPreferences? = null
@@ -195,6 +199,7 @@ class NoteEditorFragment :
             if (dialog != null && dialog.isShowing && !historyBottomSheet.isHistoryLoaded) {
                 historyBottomSheet.dismiss()
                 Toast.makeText(activity, R.string.error_history, Toast.LENGTH_LONG).show()
+                refreshRemoteUpdateHeldDuringHistory()
             }
         }
     }
@@ -1179,7 +1184,29 @@ class NoteEditorFragment :
     private fun updateNote(updatedNote: Note) {
         // update note if network change arrived
         mNote = updatedNote
+
+        if (isHistorySheetShowing()) {
+            // The editor shows a history revision, which must not be saved as the note. The sheet takes the
+            // update as its newest version, and the editor gets it when the sheet closes without a restore.
+            mHasRemoteUpdateDuringHistory = true
+            mHistoryBottomSheet?.onNoteUpdated(updatedNote)
+            return
+        }
+
         refreshContent(true)
+    }
+
+    private fun isHistorySheetShowing(): Boolean = mHistoryBottomSheet?.dialog?.isShowing == true
+
+    // Applies a remote update held back while the history sheet was showing. Returns false if there was none.
+    private fun refreshRemoteUpdateHeldDuringHistory(): Boolean {
+        if (!mHasRemoteUpdateDuringHistory) {
+            return false
+        }
+
+        mHasRemoteUpdateDuringHistory = false
+        refreshContent(true)
+        return true
     }
 
     private fun refreshContent(isNoteUpdate: Boolean) {
@@ -1580,17 +1607,30 @@ class NoteEditorFragment :
      */
 
     override fun onHistoryCancelClicked() {
-        mContentEditText!!.setText(mNote!!.content)
+        if (!refreshRemoteUpdateHeldDuringHistory()) {
+            mContentEditText!!.setText(mNote!!.content)
+        }
         dismissBottomSheet(mHistoryBottomSheet)
     }
 
     override fun onHistoryRestoreClicked() {
         dismissBottomSheet(mHistoryBottomSheet)
+
+        if (mHasRemoteUpdateDuringHistory) {
+            // Keep the restored revision in the editor, but take the markdown flag that synced meanwhile.
+            mHasRemoteUpdateDuringHistory = false
+            mIsMarkdownEnabled = mNote!!.isMarkdownEnabled
+            showMarkdownActionOrTabs()
+            requireActivity().invalidateOptionsMenu()
+        }
+
         saveAndSyncNote()
     }
 
     override fun onHistoryDismissed() {
-        if (mHistoryBottomSheet != null && !mHistoryBottomSheet!!.didTapOnButton()) {
+        if (mHistoryBottomSheet != null && !mHistoryBottomSheet!!.didTapOnButton() &&
+            !refreshRemoteUpdateHeldDuringHistory()
+        ) {
             mContentEditText!!.setText(mNote!!.content)
         }
 
@@ -1906,12 +1946,19 @@ class NoteEditorFragment :
             return
         }
 
+        // While the history sheet is showing, the editor holds a revision, not the note. Local edits were
+        // saved before the sheet opened, so the incoming note keeps its content.
+        if (isHistorySheetShowing()) {
+            return
+        }
+
         note.content = mContentEditText!!.plainTextContent
     }
 
     private fun loadNote(noteID: String?) {
         mContentEditText!!.removeTextChangedListener(this)
         mIsLoadingNote = true
+        mHasRemoteUpdateDuringHistory = false
 
         mNoteEditorStreams!!.loadNote(noteID!!) { note -> onNoteLoaded(note) }
     }

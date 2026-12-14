@@ -3,10 +3,14 @@ package com.automattic.simplenote
 import android.os.Handler
 import android.os.Looper
 import android.view.MenuItem
+import androidx.lifecycle.lifecycleScope
+import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.screenshottest.ScreenshotNotesRepository
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Rule
@@ -25,7 +29,8 @@ import org.robolectric.annotation.Config
 /**
  * Characterization of NotesActivity's options-menu refresh handlers: the debounce handler field
  * must stay bound to the main looper, and the trash-menu refresh posted through it must run on
- * the main thread only after the animation delay.
+ * the main thread only after the animation delay. A refresh leaves the Empty Trash item as it is
+ * until the trashed-note count arrives, so the icon does not blink grey on every list update.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -45,13 +50,13 @@ class NotesActivityHandlerTest {
         assertSame(Looper.getMainLooper(), handler.looper)
     }
 
+    // The item is only touched once the deferred refresh has run and the count (0 here) has
+    // come back; an empty trash then disables it.
     @Test
     fun updateTrashMenuItemDefersRefreshToMainLooper() {
         val activity = Robolectric.buildActivity(NotesActivity::class.java).create().get()
-        val emptyTrashMenuItem = mock<MenuItem>()
-        val field = NotesActivity::class.java.getDeclaredField("mEmptyTrashMenuItem")
-        field.isAccessible = true
-        field.set(activity, emptyTrashMenuItem)
+        val emptyTrashMenuItem = setEmptyTrashMenuItem(activity)
+        useTrashedNoteCount(activity, CompletableDeferred(0))
 
         val mainLooper = shadowOf(Looper.getMainLooper())
 
@@ -65,5 +70,47 @@ class NotesActivityHandlerTest {
 
         verify(emptyTrashMenuItem, atLeastOnce()).setIcon(R.drawable.ic_trash_disabled_24dp)
         verify(emptyTrashMenuItem, atLeastOnce()).setEnabled(false)
+    }
+
+    @Test
+    fun updateTrashMenuItemKeepsTheShownStateUntilTheCountArrives() {
+        val activity = Robolectric.buildActivity(NotesActivity::class.java).create().get()
+        val emptyTrashMenuItem = setEmptyTrashMenuItem(activity)
+        val trashedCount = CompletableDeferred<Int>()
+        useTrashedNoteCount(activity, trashedCount)
+
+        activity.updateTrashMenuItem()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        verify(emptyTrashMenuItem, never()).setIcon(R.drawable.ic_trash_disabled_24dp)
+        verify(emptyTrashMenuItem, never()).setEnabled(false)
+
+        trashedCount.complete(3)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        verify(emptyTrashMenuItem, atLeastOnce()).setIcon(R.drawable.av_trash_empty_24dp)
+        verify(emptyTrashMenuItem, atLeastOnce()).setEnabled(true)
+        verify(emptyTrashMenuItem, never()).setEnabled(false)
+    }
+
+    private fun setEmptyTrashMenuItem(activity: NotesActivity): MenuItem {
+        val emptyTrashMenuItem = mock<MenuItem>()
+        val field = NotesActivity::class.java.getDeclaredField("mEmptyTrashMenuItem")
+        field.isAccessible = true
+        field.set(activity, emptyTrashMenuItem)
+        return emptyTrashMenuItem
+    }
+
+    private fun useTrashedNoteCount(activity: NotesActivity, count: CompletableDeferred<Int>) {
+        val repository = TrashedCountNotesRepository(count)
+        NotesActivity::class.java.getDeclaredField("mNotesActivityStreams")
+            .apply { isAccessible = true }
+            .set(activity, NotesActivityStreams(repository, activity.lifecycleScope))
+    }
+
+    private class TrashedCountNotesRepository(
+        private val count: CompletableDeferred<Int>
+    ) : NotesRepository by ScreenshotNotesRepository() {
+        override suspend fun trashedNoteCount(): Int = count.await()
     }
 }

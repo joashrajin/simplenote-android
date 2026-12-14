@@ -42,48 +42,53 @@ open class Tag : BucketObject {
         val isOldIdEqualToNewHash = simperiumKey == TagUtils.hashTag(tagNew)
         @Suppress("UNCHECKED_CAST")
         val tagsBucket = bucket as Bucket<Tag>
+        val tagOldHash = TagUtils.hashTag(tagOld)
+        val tagNewHash = TagUtils.hashTag(tagNew)
+
+        // Rename or replace the tag object outside the notes loop, so it changes even when no note has the tag.
+        val tagNewOnNotes = if (isOldIdEqualToNewHash) {
+            // Update this tag's name and save it.
+            if (name != tagNew) {
+                name = tagNew
+                save()
+            }
+            tagNew
+        } else {
+            // Create new tag if canonical tag doesn't already exist. This tag is deleted below.
+            val canonical = TagUtils.getCanonicalFromLexical(tagsBucket, tagNew) ?: tagNew
+            if (!TagUtils.hasCanonicalOfLexical(tagsBucket, tagNew)) {
+                TagUtils.createTag(tagsBucket, tagNew, index)
+            }
+            canonical
+        }
+
         // Get all notes with old tag to update.
         findNotes(notesBucket, tagOld).use { notes ->
             while (notes.moveToNext()) {
                 val note = notes.getObject()
-                val tagsNew = ArrayList<String>()
-                val tagsHash = ArrayList<String>()
+                val tags = note.tags
 
-                // Create lists of note's tags excluding old tag.
-                for (tag in note.tags) {
-                    if (tag != tagOld) {
-                        tagsNew.add(tag)
-                        tagsHash.add(TagUtils.hashTag(tag))
-                    }
+                // The query is only a pre-filter: skip notes that don't hold the old tag in any case.
+                if (tags.none { TagUtils.hashTag(it) == tagOldHash }) {
+                    continue
                 }
 
-                // Add lexical tag to note. Update this tag's name and save it.
-                if (isOldIdEqualToNewHash) {
-                    tagsNew.add(tagNew)
+                // Create list of note's tags excluding every case variant of old tag.
+                val tagsNew = tags.filterTo(ArrayList<String>()) { TagUtils.hashTag(it) != tagOldHash }
 
-                    if (name != tagNew) {
-                        name = tagNew
-                        save()
-                    }
-                    // Add new canonical tag to note and create new tag. Delete this tag.
-                } else {
-                    // Add new tag if note doesn't already have same hashed tag.
-                    if (!tagsHash.contains(TagUtils.hashTag(tagNew))) {
-                        tagsNew.add(TagUtils.getCanonicalFromLexical(tagsBucket, tagNew) ?: tagNew)
-                    }
-
-                    // Create new tag if canonical tag doesn't already exist.
-                    if (!TagUtils.hasCanonicalOfLexical(tagsBucket, tagNew)) {
-                        TagUtils.createTag(tagsBucket, tagNew, index)
-                    }
-
-                    delete()
+                // Add new tag if note doesn't already have same hashed tag.
+                if (tagsNew.none { TagUtils.hashTag(it) == tagNewHash }) {
+                    tagsNew.add(tagNewOnNotes)
                 }
 
                 // Add new tags to note and save it.
                 note.tags = tagsNew
                 note.save()
             }
+        }
+
+        if (!isOldIdEqualToNewHash) {
+            delete()
         }
     }
 

@@ -699,11 +699,8 @@ class NotesActivity :
             return
         }
 
-        // The legacy count was synchronous; seed the disabled state so the menu never renders
-        // an enabled trash action it has not verified.
-        mEmptyTrashMenuItem!!.setIcon(R.drawable.ic_trash_disabled_24dp)
-        mEmptyTrashMenuItem!!.setEnabled(false)
-
+        // The count is async. Keep the state already shown until it arrives, so list refreshes do
+        // not blink the icon grey; onCreateOptionsMenu seeds a freshly inflated item as disabled.
         mNotesActivityStreams!!.trashedNoteCount { count ->
             val emptyTrashMenuItem = mEmptyTrashMenuItem ?: return@trashedNoteCount
 
@@ -913,6 +910,10 @@ class NotesActivity :
         if (mSelectedTag != null && mSelectedTag!!.id == TRASH_ID.toLong()) {
             mEmptyTrashMenuItem = menu.findItem(R.id.menu_empty_trash)
             mEmptyTrashMenuItem!!.setVisible(true)
+            // The XML icon is the enabled one. The legacy count was synchronous; seed the disabled
+            // state so a new menu never renders an enabled trash action it has not verified.
+            mEmptyTrashMenuItem!!.setIcon(R.drawable.ic_trash_disabled_24dp)
+            mEmptyTrashMenuItem!!.setEnabled(false)
 
             updateTrashMenuItem(false)
 

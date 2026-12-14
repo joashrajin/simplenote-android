@@ -201,6 +201,14 @@ class NoteEditorFragment :
     private var mInfoBottomSheet: InfoBottomSheetDialog? = null
     private var mShareBottomSheet: ShareBottomSheetDialog? = null
 
+    // Posted by showMarkdown(). The editor can be removed (two-pane rotation to portrait) or its activity
+    // destroyed before it runs; isDetached stays false then, so check isAdded and skip the refresh.
+    private val mInvalidateOptionsMenuRunnable = Runnable {
+        if (isAdded) {
+            activity?.invalidateOptionsMenu()
+        }
+    }
+
     // Contextual action bar for dealing with links
     private val mActionModeCallback: ActionMode.Callback = object : ActionMode.Callback {
         // Called when the action mode is created; startActionMode() was called
@@ -1079,11 +1087,7 @@ class NoteEditorFragment :
         }
 
         Handler().postDelayed(
-            {
-                if (!isDetached) {
-                    requireActivity().invalidateOptionsMenu()
-                }
-            },
+            mInvalidateOptionsMenuRunnable,
             resources.getInteger(R.integer.time_animation).toLong()
         )
     }

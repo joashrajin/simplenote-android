@@ -58,7 +58,7 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
 
         val fragment = editorFragment()
         sheet = ReflectionHelpers.getField(fragment, "mHistoryBottomSheet")
-        sheet.show(fragment.parentFragmentManager, ReflectionHelpers.getField(fragment, "mNote"))
+        sheet.show(fragment.parentFragmentManager, ReflectionHelpers.getField<Note>(fragment, "mNote"))
         val olderRevision = Note(NOTE_KEY).apply {
             content = REVISION
             modificationDate = Calendar.getInstance()

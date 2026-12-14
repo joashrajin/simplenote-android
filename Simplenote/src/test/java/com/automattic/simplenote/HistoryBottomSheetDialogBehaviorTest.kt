@@ -22,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -83,6 +84,48 @@ class HistoryBottomSheetDialogBehaviorTest {
         seekBar.progress = 1
         verify(listener, atLeastOnce()).onHistoryUpdateNote("Current body")
         assertFalse(restoreButton.isEnabled)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun noteUpdatedWhileShowingAnOlderRevisionBecomesTheNewestPositionOnly() {
+        val currentNote = note("rev-current", "Current body", 2024, Calendar.FEBRUARY, 2)
+        val olderRevision = note("rev-old", "Older body", 2024, Calendar.JANUARY, 15)
+        val syncedNote = note("rev-current", "Synced body", 2024, Calendar.MARCH, 3)
+        val sheet = HistoryBottomSheetDialog(host, listener)
+        sheet.show(activity.supportFragmentManager, currentNote)
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
+        val dialog = sheet.requireDialog()
+        val seekBar = dialog.findViewById<SeekBar>(R.id.seek_bar)
+        val dateView = dialog.findViewById<TextView>(R.id.history_date)
+        seekBar.progress = 0
+
+        sheet.onNoteUpdated(syncedNote)
+
+        verify(listener, never()).onHistoryUpdateNote("Synced body")
+        val olderDate = DateTimeUtils.getDateTextString(activity, olderRevision.modificationDate)
+        assertEquals(olderDate, dateView.text.toString())
+
+        seekBar.progress = 1
+        verify(listener).onHistoryUpdateNote("Synced body")
+        assertEquals(DateTimeUtils.getDateTextString(activity, syncedNote.modificationDate), dateView.text.toString())
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun noteUpdatedWhileShowingTheNewestPositionShowsTheUpdate() {
+        val currentNote = note("rev-current", "Current body", 2024, Calendar.FEBRUARY, 2)
+        val olderRevision = note("rev-old", "Older body", 2024, Calendar.JANUARY, 15)
+        val syncedNote = note("rev-current", "Synced body", 2024, Calendar.MARCH, 3)
+        val sheet = HistoryBottomSheetDialog(host, listener)
+        sheet.show(activity.supportFragmentManager, currentNote)
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
+
+        sheet.onNoteUpdated(syncedNote)
+
+        verify(listener).onHistoryUpdateNote("Synced body")
+        val dateView = sheet.requireDialog().findViewById<TextView>(R.id.history_date)
+        assertEquals(DateTimeUtils.getDateTextString(activity, syncedNote.modificationDate), dateView.text.toString())
         shadowOf(Looper.getMainLooper()).idle()
     }
 

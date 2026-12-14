@@ -6,6 +6,7 @@ import android.content.Intent
 import com.automattic.simplenote.utils.AuthUtils
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -98,6 +99,29 @@ class SimplenoteAppLockTest {
         val nextWidget = widgetActivity<NoteWidgetLightConfigureActivity>()
         appLock.onActivityResumed(nextWidget)
         assertUnlockStarted(nextWidget)
+    }
+
+    @Test
+    fun widgetConfigurePromptKeepsMainAppLockedUntilUnlocked() {
+        val configure = widgetActivity<NoteWidgetLightConfigureActivity>()
+        val notes = widgetActivity<NotesActivity>()
+
+        appLock.onActivityResumed(configure)
+        assertUnlockStarted(configure)
+        // Showing the unlock screen pauses the configure screen underneath it.
+        appLock.onActivityPaused(configure)
+
+        // Opening the app inside the 2 s grace period still asks for the PIN.
+        appLock.onActivityResumed(notes)
+        val launched = shadowOf(application).nextStartedActivity
+        assertNotNull("Main app must stay locked while the configure prompt is unanswered", launched)
+        assertEquals(PasscodeUnlockActivity::class.java.name, launched.component?.className)
+        assertTrue(launched.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+        appLock.onActivityPaused(notes)
+
+        assertTrue(appLock.verifyPassword(PIN))
+        appLock.onActivityResumed(notes)
+        assertNull(shadowOf(application).peekNextStartedActivity())
     }
 
     private inline fun <reified T : Activity> assertWidgetRecreationDoesNotLaunchAnotherUnlock() {

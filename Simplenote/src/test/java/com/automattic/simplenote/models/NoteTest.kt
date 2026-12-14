@@ -50,6 +50,27 @@ class NoteTest {
         assertEquals(CONTENT_PREVIEW, note.contentPreview)
     }
 
+    // Search offsets are counted from the start of the content, so the title must keep what java.lang.String.trim kept.
+    @Test
+    fun testTitleKeepsALeadingIdeographicSpace() {
+        note.content = "\u3000\u6771\u4eac \u306e \u5929\u6c17\n\u660e\u65e5 \u3082 \u6771\u4eac"
+        assertEquals("\u3000\u6771\u4eac \u306e \u5929\u6c17", note.title)
+    }
+
+    @Test
+    fun testTitleKeepsALeadingNoBreakSpace() {
+        note.content = "\u00a0Milk\nbread and milk"
+        assertEquals("\u00a0Milk", note.title)
+    }
+
+    // Widgets and the WordPress post show this below the title, so both have to split at the same line.
+    @Test
+    fun testContentAfterTitleLineStartsAfterATitleThatIsOnlyANoBreakSpace() {
+        note.content = "\u00a0\nShopping\nmilk"
+        assertEquals("\u00a0", note.title)
+        assertEquals("\nShopping\nmilk", note.contentAfterTitleLine)
+    }
+
     @Test
     fun testParseTitleAndPreviewStripsMarkdownHeadingLevelOne() {
         note.isMarkdownEnabled = true

@@ -280,10 +280,10 @@ class NoteMarkdownFragmentMenuTest {
         val notes = mutableMapOf<String, Note>()
 
         override suspend fun getNote(key: String): Note? = notes[key]
-        override suspend fun setPinned(keys: List<String>, pinned: Boolean) {}
-        override suspend fun setPreviewEnabled(key: String, enabled: Boolean) {}
-        override suspend fun setPublished(key: String, published: Boolean) {}
-        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) {}
+        override suspend fun setPinned(keys: List<String>, pinned: Boolean) = emptyList<Note>()
+        override suspend fun setPreviewEnabled(key: String, enabled: Boolean): Note? = null
+        override suspend fun setPublished(key: String, published: Boolean): Note? = null
+        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = emptyList<Note>()
         override suspend fun permanentlyDelete(key: String) {}
         override suspend fun getRevisions(key: String, max: Int): RevisionsResult = RevisionsResult.Failure
         override suspend fun referencesTo(key: String): List<NoteReference> = emptyList()

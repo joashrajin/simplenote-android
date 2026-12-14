@@ -102,12 +102,12 @@ class ScreenshotNotesRepository : NotesRepository {
     override fun noteForImport(content: String): Note = Note("screenshot-import")
     override fun noteForImport(exportedJson: JSONObject): Note = Note("screenshot-import")
     override fun saveImportedNote(note: Note) = Unit
-    override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = Unit
+    override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = emptyList<Note>()
     override suspend fun emptyTrash() = Unit
-    override suspend fun setPinned(keys: List<String>, pinned: Boolean) = Unit
+    override suspend fun setPinned(keys: List<String>, pinned: Boolean) = emptyList<Note>()
     override suspend fun permanentlyDelete(key: String) = Unit
-    override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = Unit
-    override suspend fun setPublished(key: String, published: Boolean) = Unit
+    override suspend fun setPreviewEnabled(key: String, enabled: Boolean): Note? = null
+    override suspend fun setPublished(key: String, published: Boolean): Note? = null
     override suspend fun getRevisions(key: String, max: Int): RevisionsResult = RevisionsResult.Failure
     override fun noteChanges(): Flow<NoteChange> = emptyFlow()
 }

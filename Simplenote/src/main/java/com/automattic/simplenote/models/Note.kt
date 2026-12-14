@@ -58,7 +58,7 @@ class Note : BucketObject {
 
     val contentAfterTitleLine: String
         get() {
-            val trimmedContent = content.trim()
+            val trimmedContent = content.trim { it <= ' ' }
             val titleLineEnd = findTitleLineEnd(trimmedContent)
 
             if (titleLineEnd == -1) {
@@ -309,7 +309,9 @@ class Note : BucketObject {
 
     private fun updateTitleAndPreview() {
         // try to build a title and preview property out of content
-        var trimmedContent = content.trim()
+        // Trimming only up to U+0020, as java.lang.String.trim() did, keeps a leading ideographic or no-break
+        // space in the title, so title and content search offsets stay equal.
+        var trimmedContent = content.trim { it <= ' ' }
         if (trimmedContent.length > MAX_PREVIEW_CHARS) {
             trimmedContent = trimmedContent.substring(0, MAX_PREVIEW_CHARS - 1)
         }
@@ -318,7 +320,7 @@ class Note : BucketObject {
         var contentPreview: String
         val firstNewLinePosition = findTitleLineEnd(trimmedContent)
         if (firstNewLinePosition > -1) {
-            title = trimmedContent.substring(0, firstNewLinePosition).trim()
+            title = trimmedContent.substring(0, firstNewLinePosition).trim { it <= ' ' }
 
             if (firstNewLinePosition < trimmedContent.length) {
                 contentPreview = trimmedContent.substring(firstNewLinePosition, trimmedContent.length)

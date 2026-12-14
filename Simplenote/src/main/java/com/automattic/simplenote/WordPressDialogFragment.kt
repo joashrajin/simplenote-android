@@ -349,7 +349,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
             var title = ""
             var content = note.content
 
-            val trimmedContent = content.trim()
+            val trimmedContent = content.trim { it <= ' ' }
             val firstNewLinePosition = Note.findTitleLineEnd(trimmedContent)
 
             // Single-line notes have no body-after-title (helper returns ""), but a
@@ -357,7 +357,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
             // which correctly render an empty body. So the helper is only assigned
             // inside the branch; the fallback below stays full content + empty title.
             if (firstNewLinePosition > -1) {
-                title = trimmedContent.substring(0, firstNewLinePosition).trim()
+                title = trimmedContent.substring(0, firstNewLinePosition).trim { it <= ' ' }
                 content = note.contentAfterTitleLine
 
                 // Get rid of the #'s in front of markdown note titles

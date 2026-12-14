@@ -63,33 +63,51 @@ open class Tag : BucketObject {
         }
 
         // Get all notes with old tag to update.
-        findNotes(notesBucket, tagOld).use { notes ->
-            while (notes.moveToNext()) {
-                val note = notes.getObject()
-                val tags = note.tags
+        val renamedNotes = findNotes(notesBucket, tagOld).use {
+            renameOnNotes(it, tagOldHash, tagNewHash, tagNewOnNotes)
+        }
 
-                // The query is only a pre-filter: skip notes that don't hold the old tag in any case.
-                if (tags.none { TagUtils.hashTag(it) == tagOldHash }) {
-                    continue
-                }
-
-                // Create list of note's tags excluding every case variant of old tag.
-                val tagsNew = tags.filterTo(ArrayList<String>()) { TagUtils.hashTag(it) != tagOldHash }
-
-                // Add new tag if note doesn't already have same hashed tag.
-                if (tagsNew.none { TagUtils.hashTag(it) == tagNewHash }) {
-                    tagsNew.add(tagNewOnNotes)
-                }
-
-                // Add new tags to note and save it.
-                note.tags = tagsNew
-                note.save()
-            }
+        // LIKE folds ASCII case only, so it misses notes holding a non-ASCII case or normalization variant of the
+        // old tag. Scan every note before the old tag can be deleted out from under them.
+        if (renamedNotes == 0) {
+            notesBucket.query().execute().use { renameOnNotes(it, tagOldHash, tagNewHash, tagNewOnNotes) }
         }
 
         if (!isOldIdEqualToNewHash) {
             delete()
         }
+    }
+
+    private fun renameOnNotes(
+        notes: ObjectCursor<Note>,
+        tagOldHash: String,
+        tagNewHash: String,
+        tagNewOnNotes: String,
+    ): Int {
+        var renamed = 0
+        while (notes.moveToNext()) {
+            val note = notes.getObject()
+            val tags = note.tags
+
+            // The cursor is only a pre-filter: skip notes that don't hold the old tag in any case.
+            if (tags.none { TagUtils.hashTag(it) == tagOldHash }) {
+                continue
+            }
+
+            // Create list of note's tags excluding every case variant of old tag.
+            val tagsNew = tags.filterTo(ArrayList<String>()) { TagUtils.hashTag(it) != tagOldHash }
+
+            // Add new tag if note doesn't already have same hashed tag.
+            if (tagsNew.none { TagUtils.hashTag(it) == tagNewHash }) {
+                tagsNew.add(tagNewOnNotes)
+            }
+
+            // Add new tags to note and save it.
+            note.tags = tagsNew
+            note.save()
+            renamed++
+        }
+        return renamed
     }
 
     fun findNotes(notesBucket: Bucket<Note>, name: String): ObjectCursor<Note> =

@@ -13,6 +13,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argThat
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.spy
@@ -78,6 +80,7 @@ class TagBehaviorTest {
         verify(tagsBucket).newObject(TagUtils.hashTag("newtag"))
         verify(createdTag).setIndex(3)
         verify(cursor).close()
+        verify(notesBucket).searchObjects(any())
     }
 
     @Test
@@ -195,6 +198,71 @@ class TagBehaviorTest {
     }
 
     @Test
+    fun renameToCanonicalWithNoNotesScansAllNotesAndStillDeletesOldTag() {
+        val tagsBucket = mock<Bucket<Tag>>()
+        val notesBucket = mock<Bucket<Note>>()
+        val cursor = mock<Bucket.ObjectCursor<Note>>()
+        val allNotes = mock<Bucket.ObjectCursor<Note>>()
+        val unrelated = mock<Note>()
+
+        whenever(tagsBucket.getObject(TagUtils.hashTag("recipes")))
+            .thenThrow(BucketObjectMissingException::class.java)
+        whenever(tagsBucket.newObject(TagUtils.hashTag("recipes"))).thenReturn(mock())
+        stubNotes(notesBucket, cursor, allNotes = allNotes)
+        whenever(allNotes.moveToNext()).thenReturn(true, false)
+        whenever(allNotes.getObject()).thenReturn(unrelated)
+        whenever(unrelated.tags).thenReturn(listOf("recipe", "keep"))
+
+        val oldTag = spy(Tag(TagUtils.hashTag("recpies")))
+        oldTag.setBucket(tagsBucket)
+        oldTag.name = "recpies"
+
+        oldTag.renameTo("recpies", "recipes", 3, notesBucket)
+
+        verify(unrelated, never()).save()
+        verify(oldTag).delete()
+        verify(allNotes).close()
+    }
+
+    @Test
+    fun renameToCanonicalRenamesNonAsciiCaseAndNfdVariantsMissedByLikeBeforeDeletingOldTag() {
+        val tagsBucket = mock<Bucket<Tag>>()
+        val notesBucket = mock<Bucket<Note>>()
+        val cursor = mock<Bucket.ObjectCursor<Note>>()
+        val allNotes = mock<Bucket.ObjectCursor<Note>>()
+        val lowerCase = mock<Note>()
+        val decomposed = mock<Note>()
+        val unrelated = mock<Note>()
+
+        whenever(tagsBucket.getObject(TagUtils.hashTag("anger")))
+            .thenThrow(BucketObjectMissingException::class.java)
+        whenever(tagsBucket.newObject(TagUtils.hashTag("anger"))).thenReturn(mock())
+        // SQLite's LIKE folds ASCII case only, so a LIKE query for "Ärger" finds neither note.
+        stubNotes(notesBucket, cursor, allNotes = allNotes)
+        whenever(allNotes.moveToNext()).thenReturn(true, true, true, false)
+        whenever(allNotes.getObject()).thenReturn(lowerCase, decomposed, unrelated)
+        whenever(lowerCase.tags).thenReturn(listOf("\u00e4rger", "keep"))
+        whenever(decomposed.tags).thenReturn(listOf("A\u0308rger"))
+        whenever(unrelated.tags).thenReturn(listOf("arger"))
+
+        val oldTag = spy(Tag(TagUtils.hashTag("\u00c4rger")))
+        oldTag.setBucket(tagsBucket)
+        oldTag.name = "\u00c4rger"
+
+        oldTag.renameTo("\u00c4rger", "anger", 0, notesBucket)
+
+        val order = inOrder(lowerCase, decomposed, oldTag)
+        order.verify(lowerCase).tags = listOf("keep", "anger")
+        order.verify(lowerCase).save()
+        order.verify(decomposed).tags = listOf("anger")
+        order.verify(decomposed).save()
+        order.verify(oldTag).delete()
+        verify(unrelated, never()).save()
+        verify(cursor).close()
+        verify(allNotes).close()
+    }
+
+    @Test
     fun schemaBuildsAndUpdatesTag() {
         val schema = Tag.Schema()
         assertEquals("tag", schema.remoteName)
@@ -207,9 +275,15 @@ class TagBehaviorTest {
         assertEquals("Updated", built.name)
     }
 
-    private fun stubNotes(notesBucket: Bucket<Note>, cursor: Bucket.ObjectCursor<Note>, note: Note? = null) {
+    private fun stubNotes(
+        notesBucket: Bucket<Note>,
+        cursor: Bucket.ObjectCursor<Note>,
+        note: Note? = null,
+        allNotes: Bucket.ObjectCursor<Note> = mock(),
+    ) {
         whenever(notesBucket.query()).thenAnswer { Query<Note>(notesBucket) }
-        whenever(notesBucket.searchObjects(any())).thenReturn(cursor)
+        whenever(notesBucket.searchObjects(argThat { conditions.isNotEmpty() })).thenReturn(cursor)
+        whenever(notesBucket.searchObjects(argThat { conditions.isEmpty() })).thenReturn(allNotes)
         if (note == null) {
             whenever(cursor.moveToNext()).thenReturn(false)
         } else {

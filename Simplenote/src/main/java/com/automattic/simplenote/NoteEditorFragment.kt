@@ -837,8 +837,14 @@ class NoteEditorFragment :
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
         super.onCreateOptionsMenu(menu, inflater)
 
-        if (!isAdded ||
-            (!mIsFromWidget && DisplayUtils.isLargeScreenLandscape(requireActivity()) && mNoteMarkdownFragment == null)
+        if (!isAdded) {
+            return
+        }
+
+        // NotesActivity's two-pane menu already holds the editor items. NoteEditorActivity needs them inflated here,
+        // even when it was opened in a large landscape window (from a widget or an internote link).
+        if (!mIsFromWidget && activity is NotesActivity && DisplayUtils.isLargeScreenLandscape(requireActivity()) &&
+            mNoteMarkdownFragment == null
         ) {
             return
         }
@@ -968,7 +974,9 @@ class NoteEditorFragment :
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onPrepareOptionsMenu(menu: Menu) {
         val note = mNote
-        if (note != null) {
+        // Every menu with the editor items has all of them, so a missing info item means there are none to prepare.
+        val infoItem = menu.findItem(R.id.menu_info)
+        if (note != null && infoItem != null) {
             val pinItem = menu.findItem(R.id.menu_pin)
             val shareItem = menu.findItem(R.id.menu_share)
             val historyItem = menu.findItem(R.id.menu_history)
@@ -979,7 +987,7 @@ class NoteEditorFragment :
             val trashItem = menu.findItem(R.id.menu_trash)
             val checklistItem = menu.findItem(R.id.menu_checklist)
             mChecklistMenuItem = checklistItem
-            mInformationMenuItem = menu.findItem(R.id.menu_info).setVisible(true)
+            mInformationMenuItem = infoItem.setVisible(true)
 
             pinItem.isChecked = note.isPinned
             publishItem.isChecked = note.isPublished
@@ -1216,9 +1224,10 @@ class NoteEditorFragment :
                 // Save note so any local changes get synced.
                 mNote!!.save()
 
-                // Update current note object on large screen devices in landscape orientation.
+                // Update current note object on large screen devices in landscape orientation. A NoteEditorActivity
+                // opened in a large landscape window (from a widget or an internote link) has no current note to set.
                 if (DisplayUtils.isLargeScreenLandscape(requireContext())) {
-                    (requireActivity() as NotesActivity).setCurrentNote(mNote)
+                    (activity as? NotesActivity)?.setCurrentNote(mNote)
                 }
 
                 // Update overflow popup menu.

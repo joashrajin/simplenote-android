@@ -41,14 +41,16 @@ class DeepLinkActivity : AppCompatActivity() {
                 if (uri.path?.contains("/account/") == true && uri.path?.contains("/reset") == true) {
                     // launch the app if they tapped on a password reset link on app.simplenote.com
                     handlePasswordReset()
-                } else {
-                    // New MagicLink
-                    startMagicLinkConfirmation(uri)
+                } else if (startMagicLinkConfirmation(uri)) {
+                    // New MagicLink: wait for the user to answer the confirmation dialog.
+                    return
                 }
             }
             LOGIN_SCHEME -> {
                 if (queryParamContainsData(uri.query, USERNAME_KEY_QUERY) && queryParamContainsData(uri.query, AUTH_CODE_QUERY)) {
-                    startMagicLinkConfirmation(uri)
+                    if (startMagicLinkConfirmation(uri)) {
+                        return
+                    }
                 } else {
                     val intent = IntentUtils.maybeAliasedIntent(applicationContext)
                     // Any app or web page can open this link, so a missing or malformed email or
@@ -68,7 +70,10 @@ class DeepLinkActivity : AppCompatActivity() {
                     } else {
                         // Signed out: ask before signing in, so a link cannot silently sign the
                         // user into someone else's account.
-                        showLoginLinkConfirmation(uri, email)
+                        showLoginLinkConfirmation(email) {
+                            AuthUtils.magicLinkLogin(this, uri)
+                            openAppAndFinish()
+                        }
                         return
                     }
                     startNotesActivity(intent)
@@ -86,13 +91,10 @@ class DeepLinkActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun showLoginLinkConfirmation(uri: Uri, email: String) {
+    private fun showLoginLinkConfirmation(email: String, logIn: () -> Unit) {
         loginLinkDialog = MaterialAlertDialogBuilder(this)
             .setMessage(getString(R.string.login_link_confirm_message, email))
-            .setPositiveButton(R.string.log_in) { _, _ ->
-                AuthUtils.magicLinkLogin(this, uri)
-                openAppAndFinish()
-            }
+            .setPositiveButton(R.string.log_in) { _, _ -> logIn() }
             .setNegativeButton(R.string.cancel) { _, _ -> openAppAndFinish() }
             .setOnCancelListener { openAppAndFinish() }
             .show()
@@ -109,13 +111,14 @@ class DeepLinkActivity : AppCompatActivity() {
         startActivity(intent)
     }
 
-    private fun startMagicLinkConfirmation(uri: Uri?) {
+    /** Returns true while it asks the user to confirm; the activity then stays open until they answer. */
+    private fun startMagicLinkConfirmation(uri: Uri?): Boolean {
         if (accountRepository.isLoggedIn()) {
             val notesIntent = IntentUtils.maybeAliasedIntent(applicationContext)
             notesIntent.putExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, true)
             notesIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(notesIntent)
-            return
+            return false
         }
         val base64Username = uri?.getQueryParameter(USERNAME_KEY_QUERY)
         var decodedUsername: String? = null
@@ -127,14 +130,22 @@ class DeepLinkActivity : AppCompatActivity() {
             Log.e(TAG, "Problem decoding base64 username", e)
         }
         val authCode = uri?.getQueryParameter(AUTH_CODE_QUERY)
-        if (!decodedUsername.isNullOrBlank() && !authCode.isNullOrBlank()) {
+        val username = decodedUsername
+        if (!username.isNullOrBlank() && !authCode.isNullOrBlank()) {
 
             val intent = Intent(this, SimplenoteAuthenticationActivity::class.java)
             intent.putExtra(SimplenoteAuthenticationActivity.KEY_IS_MAGIC_LINK, true);
-            intent.putExtra(SimplenoteAuthenticationActivity.KEY_MAGIC_LINK_AUTH_KEY, decodedUsername)
+            intent.putExtra(SimplenoteAuthenticationActivity.KEY_MAGIC_LINK_AUTH_KEY, username)
             intent.putExtra(SimplenoteAuthenticationActivity.KEY_MAGIC_LINK_AUTH_CODE, authCode)
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(intent)
+            // Signed out: ask first, as for the token link. Anyone can request a code for their own
+            // account and send this link, which would otherwise sign the user in to that account.
+            showLoginLinkConfirmation(username) {
+                loginLinkDialog = null
+                startActivity(intent)
+                finish()
+            }
+            return true
         } else {
             Toast.makeText(
                 this,
@@ -143,6 +154,7 @@ class DeepLinkActivity : AppCompatActivity() {
             ).show()
 
             SimplenoteAuthenticationActivity.startNotesActivity(applicationContext, false);
+            return false
         }
     }
 

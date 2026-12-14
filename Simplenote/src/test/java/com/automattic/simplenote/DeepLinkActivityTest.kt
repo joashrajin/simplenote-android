@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Looper
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.screenshottest.ScreenshotAccountRepository
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -13,6 +14,7 @@ import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -138,6 +140,61 @@ class DeepLinkActivityTest {
         assertNull(shadowOf(controller.get()).nextStartedActivity)
     }
 
+    @Test
+    fun signedOutAuthCodeLinkAsksBeforeStartingTheCodeLogin() {
+        val activity = launch(AUTH_CODE_LINK)
+
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        assertTrue(dialog.isShowing)
+        assertEquals(
+            activity.getString(R.string.login_link_confirm_message, EMAIL),
+            dialog.findViewById<TextView>(android.R.id.message)?.text.toString()
+        )
+        assertNull(shadowOf(activity).nextStartedActivity)
+        assertFalse(activity.isFinishing)
+    }
+
+    @Test
+    fun signedOutAppSchemeAuthCodeLinkAsksBeforeStartingTheCodeLogin() {
+        val activity = launch("simplenote://login?email=$ENCODED_EMAIL&auth_code=$AUTH_CODE")
+
+        assertTrue((ShadowDialog.getLatestDialog() as AlertDialog).isShowing)
+        assertNull(shadowOf(activity).nextStartedActivity)
+        assertFalse(activity.isFinishing)
+    }
+
+    @Test
+    fun confirmingSignedOutAuthCodeLinkStartsTheCodeLogin() {
+        val activity = launch(AUTH_CODE_LINK)
+
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val startedIntent = shadowOf(activity).nextStartedActivity
+        assertEquals(SimplenoteAuthenticationActivity::class.java.name, startedIntent.component?.className)
+        assertTrue(startedIntent.getBooleanExtra(SimplenoteAuthenticationActivity.KEY_IS_MAGIC_LINK, false))
+        assertEquals(EMAIL, startedIntent.getStringExtra(SimplenoteAuthenticationActivity.KEY_MAGIC_LINK_AUTH_KEY))
+        assertEquals(AUTH_CODE, startedIntent.getStringExtra(SimplenoteAuthenticationActivity.KEY_MAGIC_LINK_AUTH_CODE))
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    fun cancellingSignedOutAuthCodeLinkOpensAppWithoutStartingTheCodeLogin() {
+        val activity = launch(AUTH_CODE_LINK)
+
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val startedIntent = shadowOf(activity).nextStartedActivity
+        assertNotNull(startedIntent)
+        assertNotEquals(SimplenoteAuthenticationActivity::class.java.name, startedIntent.component?.className)
+        assertFalse(startedIntent.getBooleanExtra(SimplenoteAuthenticationActivity.KEY_IS_MAGIC_LINK, false))
+        assertNull(shadowOf(activity).nextStartedActivity)
+        assertTrue(activity.isFinishing)
+    }
+
     private fun launch(link: String): DeepLinkActivity =
         Robolectric.buildActivity(DeepLinkActivity::class.java, viewIntent(link)).setup().get()
 
@@ -156,5 +213,7 @@ class DeepLinkActivityTest {
         const val ENCODED_EMAIL = "dGVzdEBleGFtcGxlLmNvbQ=="
         const val TOKEN = "token123"
         const val LOGIN_LINK = "simplenote://login?email=$ENCODED_EMAIL&token=$TOKEN"
+        const val AUTH_CODE = "123456"
+        const val AUTH_CODE_LINK = "https://app.simplenote.com/login?email=$ENCODED_EMAIL&auth_code=$AUTH_CODE"
     }
 }

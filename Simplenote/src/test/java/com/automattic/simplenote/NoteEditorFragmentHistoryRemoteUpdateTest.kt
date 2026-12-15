@@ -125,6 +125,27 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
     }
 
     @Test
+    fun syncArrivingWhileCancelRereadsTheNoteKeepsItsContent() {
+        deliverRemoteUpdate()
+        val notes = application.mBuckets.notes
+        val second: Note = notes.get(NOTE_KEY)
+        second.content = SECOND_REMOTE
+        // Another remote change reaches Simperium's before-update hook while Cancel reads the held update back.
+        val bucket: Bucket<Note> = spy(notes)
+        doAnswer {
+            editorFragment().onBeforeUpdateObject(notes, second)
+            notes.get(NOTE_KEY)
+        }.whenever(bucket).get(NOTE_KEY)
+        ReflectionHelpers.setField(editorFragment(), "mNotesBucket", bucket)
+
+        editorFragment().onHistoryCancelClicked()
+        idle()
+
+        // The editor still held the revision during the read, so the incoming note must not take it.
+        assertEquals(SECOND_REMOTE, second.content)
+    }
+
+    @Test
     fun dismissAfterARemoteUpdateShowsTheUpdate() {
         deliverRemoteUpdate()
 
@@ -279,6 +300,7 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
         private const val REMOTE = "Edited on another device"
         private const val NEWER = "Saved after the update"
         private const val TYPED = "Typed after the sheet closed"
+        private const val SECOND_REMOTE = "Edited again on another device"
 
         @JvmStatic
         @BeforeClass

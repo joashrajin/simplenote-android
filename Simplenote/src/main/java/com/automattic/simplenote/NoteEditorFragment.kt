@@ -203,10 +203,10 @@ class NoteEditorFragment :
             val dialog = historyBottomSheet.dialog
 
             if (dialog != null && dialog.isShowing && !historyBottomSheet.isHistoryLoaded) {
-                mIsHistoryPreviewActive = false
                 historyBottomSheet.dismiss()
                 Toast.makeText(activity, R.string.error_history, Toast.LENGTH_LONG).show()
                 refreshRemoteUpdateHeldDuringHistory()
+                mIsHistoryPreviewActive = false
             }
         }
     }
@@ -1250,8 +1250,8 @@ class NoteEditorFragment :
             return
         }
 
-        mIsHistoryPreviewActive = false
         showNoteAfterHistory()
+        mIsHistoryPreviewActive = false
         historyBottomSheet.dismissAllowingStateLoss()
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
     }
@@ -1660,8 +1660,9 @@ class NoteEditorFragment :
     }
 
     override fun onHistoryCancelClicked() {
-        mIsHistoryPreviewActive = false
+        // Clear the preview only once the editor shows the note again: until then a sync must not take the revision.
         showNoteAfterHistory()
+        mIsHistoryPreviewActive = false
         dismissBottomSheet(mHistoryBottomSheet)
     }
 
@@ -1687,11 +1688,11 @@ class NoteEditorFragment :
     }
 
     override fun onHistoryDismissed() {
-        mIsHistoryPreviewActive = false
-
         if (mHistoryBottomSheet != null && !mHistoryBottomSheet!!.didTapOnButton()) {
             showNoteAfterHistory()
         }
+
+        mIsHistoryPreviewActive = false
 
         dismissBottomSheet(mHistoryBottomSheet)
 

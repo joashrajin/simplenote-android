@@ -635,6 +635,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         processChecklists(0, text.length)
     }
 
+    /** Converts the checklists of a note just put in the editor. */
+    fun processChecklistsOutsideUndoHistory() {
+        processChecklists()
+    }
+
     open fun processChecklists(start: Int, count: Int) {
         // Each replacement is reported to the text watchers, and one of them converts after a change. A conversion
         // started from there would move the text under the offsets the running one is working through.

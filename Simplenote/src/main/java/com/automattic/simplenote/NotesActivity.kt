@@ -133,6 +133,10 @@ class NotesActivity :
     private var mTagsAdapter: TagsAdapter? = null
     private var mSelectedTag: TagsAdapter.TagMenuItem? = null
 
+    // Only a fresh start opens the first note in the two-pane layout. A resume or a recreation keeps
+    // the note the pane already shows, which an open history sheet would otherwise restore into.
+    private var mSelectFirstNoteOnInitialTags = false
+
     @Inject
     lateinit var getTagsUseCase: GetTagsUseCase
 
@@ -163,6 +167,7 @@ class NotesActivity :
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         configureNavigationDrawer(toolbar)
+        mSelectFirstNoteOnInitialTags = savedInstanceState == null
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
             lifecycleScope
@@ -471,7 +476,9 @@ class NotesActivity :
     }
 
     private fun reconcileSelectedTagAfterResume() {
-        applySelectedTagFilter(trackSelection = true, revealList = false, fromNavSelect = true)
+        val selectFirstNote = mSelectFirstNoteOnInitialTags
+        mSelectFirstNoteOnInitialTags = false
+        applySelectedTagFilter(trackSelection = true, revealList = false, fromNavSelect = selectFirstNote)
     }
 
     private fun refreshSelectedTagAfterChange() {

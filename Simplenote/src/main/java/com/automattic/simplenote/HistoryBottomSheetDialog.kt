@@ -130,6 +130,7 @@ class HistoryBottomSheetDialog(
             didTapButton = false
             showNow(manager, TAG)
             setProgressBar()
+            listener.onHistoryShown()
         }
     }
 
@@ -140,7 +141,8 @@ class HistoryBottomSheetDialog(
      * editor shows it when the slider is there or the revisions have not loaded. An older revision stays in view.
      */
     fun onNoteUpdated(updatedNote: Note) {
-        if (dialog?.isShowing != true || note == null) {
+        // Not the dialog's isShowing, which is false while the host is stopped and the sheet still open.
+        if (!isAdded || note == null) {
             return
         }
 
@@ -212,6 +214,7 @@ class HistoryBottomSheetDialog(
     }
 
     interface HistorySheetListener {
+        fun onHistoryShown()
         fun onHistoryCancelClicked()
         fun onHistoryDismissed()
         fun onHistoryRestoreClicked()

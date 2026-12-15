@@ -123,12 +123,14 @@ class NoteEditorActivityHistoryRestoreTest {
     private fun editorIntent(): Intent = Intent(application, NoteEditorActivity::class.java)
         .putExtra(NoteEditorFragment.ARG_ITEM_ID, NOTE_KEY)
 
-    private fun storedContent(): String = application.mBuckets.notes.get(NOTE_KEY).content
+    // Null while the bucket's background store is writing the note and it can't be read.
+    private fun storedContent(): String? = runCatching { application.mBuckets.notes.get(NOTE_KEY).content }.getOrNull()
 
     // Runs any pending autosave, then lets the bucket's background store finish.
-    private fun settledStoredContent(): String {
+    private fun settledStoredContent(): String? {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
         Thread.sleep(500)
+        waitUntil("the stored note can be read") { storedContent() != null }
         return storedContent()
     }
 

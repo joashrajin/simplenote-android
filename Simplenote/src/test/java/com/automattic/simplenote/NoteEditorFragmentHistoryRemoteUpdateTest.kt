@@ -29,8 +29,9 @@ import java.util.Calendar
  * While the history sheet shows an older revision in the editor, a remote update of the note must not
  * take the revision as a local edit, and must not save it. Cancel and a dismiss then show the update;
  * Restore still saves the revision. The production Simplenote application runs, because the editor loads
- * its note from the application's notes bucket. Simperium's arrival of the update is simulated by calling
- * the fragment's before-update and remote-change callbacks in the order Simperium calls them. Robolectric's
+ * its note from the application's notes bucket. Simperium's arrival of the update is simulated in the order
+ * Simperium runs it: the fragment's before-update callback, the store, then the remote-change callback with
+ * the stored note. Applying a held update must not save the held copy over newer content. Robolectric's
  * Bouncy Castle refuses version 1 BKS key stores unless told otherwise, and the Simperium client loads one
  * for its pinned certificates when the application starts.
  */
@@ -80,7 +81,7 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
 
         assertEquals(REMOTE, incoming.content)
         assertEquals(REVISION, editor()!!.text.toString())
-        assertEquals(SAVED, storedContent())
+        assertEquals(REMOTE, settledStoredContent())
     }
 
     @Test
@@ -92,6 +93,22 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
 
         assertEquals(REMOTE, editor()!!.text.toString())
         waitUntil("the update is saved") { storedContent() == REMOTE }
+    }
+
+    @Test
+    fun cancelAfterTheNoteWasSavedAgainShowsTheStoredNoteAndKeepsIt() {
+        deliverRemoteUpdate()
+        // Another editor of the same note saves newer text while the update is held.
+        val newer: Note = application.mBuckets.notes.get(NOTE_KEY)
+        newer.content = NEWER
+        newer.save()
+        waitUntil("the newer text is stored") { storedContent() == NEWER }
+
+        editorFragment().onHistoryCancelClicked()
+        idle()
+
+        assertEquals(NEWER, editor()!!.text.toString())
+        assertEquals(NEWER, settledStoredContent())
     }
 
     @Test
@@ -119,14 +136,24 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
         val incoming: Note = application.mBuckets.notes.get(NOTE_KEY)
         incoming.content = REMOTE
 
-        // Simperium asks the open editor for local changes, then reports the changed note.
+        // Simperium asks the open editor for local changes, stores the note, then reports the stored note.
         fragment.onBeforeUpdateObject(application.mBuckets.notes, incoming)
-        fragment.onNoteModifiedRemotely(incoming)
+        val merged = incoming.content
+        incoming.save()
+        waitUntil("the update is stored") { storedContent() == merged }
+        fragment.onNoteModifiedRemotely(application.mBuckets.notes.get(NOTE_KEY))
         idle()
         return incoming
     }
 
     private fun storedContent(): String = application.mBuckets.notes.get(NOTE_KEY).content
+
+    // Runs the editor's pending autosave, then lets the bucket's background store finish.
+    private fun settledStoredContent(): String {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+        Thread.sleep(500)
+        return storedContent()
+    }
 
     private fun editor(): EditText? = controller.get().supportFragmentManager.fragments
         .filterIsInstance<NoteEditorFragment>()
@@ -162,6 +189,7 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
         private const val SAVED = "Saved before history opened"
         private const val REVISION = "An older revision"
         private const val REMOTE = "Edited on another device"
+        private const val NEWER = "Saved after the update"
 
         @JvmStatic
         @BeforeClass

@@ -1205,11 +1205,49 @@ class NoteEditorFragment :
         }
 
         mHasRemoteUpdateDuringHistory = false
-        refreshContent(true)
+
+        // Simperium stored the update before reporting it, and the note may have been saved again since, e.g. by
+        // another editor. Show the stored note and save nothing, so the held copy cannot overwrite newer content.
+        try {
+            mNote = mNotesBucket.get(mNote!!.simperiumKey)
+        } catch (exception: BucketObjectMissingException) {
+            exception.printStackTrace()
+        }
+
+        refreshContent(isNoteUpdate = true, saveUpdate = false)
         return true
     }
 
-    private fun refreshContent(isNoteUpdate: Boolean) {
+    // Leaves the history preview: the editor shows the note again, with any update that synced meanwhile.
+    private fun showNoteAfterHistory() {
+        if (!isAdded) {
+            // A sheet outlived its editor: there is no editor to update and nothing of its stale copy to save.
+            mHasRemoteUpdateDuringHistory = false
+            return
+        }
+
+        if (!refreshRemoteUpdateHeldDuringHistory()) {
+            mContentEditText!!.setText(mNote!!.content)
+        }
+    }
+
+    /**
+     * Closes the history sheet as Cancel does, for a host about to remove this editor. A sheet left open would
+     * outlive the editor and come back over the host's next screen.
+     */
+    fun closeHistory() {
+        val historyBottomSheet = mHistoryBottomSheet
+
+        if (historyBottomSheet == null || !historyBottomSheet.isAdded) {
+            return
+        }
+
+        showNoteAfterHistory()
+        historyBottomSheet.dismissAllowingStateLoss()
+        mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
+    }
+
+    private fun refreshContent(isNoteUpdate: Boolean, saveUpdate: Boolean = true) {
         if (mNote != null) {
             val contentEditText = mContentEditText!!
             // Restore the cursor position if possible.
@@ -1241,7 +1279,9 @@ class NoteEditorFragment :
                 showMarkdownActionOrTabs()
 
                 // Save note so any local changes get synced.
-                mNote!!.save()
+                if (saveUpdate) {
+                    mNote!!.save()
+                }
 
                 // Update current note object on large screen devices in landscape orientation.
                 if (DisplayUtils.isLargeScreenLandscape(requireContext())) {
@@ -1607,14 +1647,18 @@ class NoteEditorFragment :
      */
 
     override fun onHistoryCancelClicked() {
-        if (!refreshRemoteUpdateHeldDuringHistory()) {
-            mContentEditText!!.setText(mNote!!.content)
-        }
+        showNoteAfterHistory()
         dismissBottomSheet(mHistoryBottomSheet)
     }
 
     override fun onHistoryRestoreClicked() {
         dismissBottomSheet(mHistoryBottomSheet)
+
+        if (!isAdded) {
+            // The editor that held the restored revision is gone; saving its stale copy could lose newer content.
+            mHasRemoteUpdateDuringHistory = false
+            return
+        }
 
         if (mHasRemoteUpdateDuringHistory) {
             // Keep the restored revision in the editor, but take the markdown flag that synced meanwhile.
@@ -1628,10 +1672,8 @@ class NoteEditorFragment :
     }
 
     override fun onHistoryDismissed() {
-        if (mHistoryBottomSheet != null && !mHistoryBottomSheet!!.didTapOnButton() &&
-            !refreshRemoteUpdateHeldDuringHistory()
-        ) {
-            mContentEditText!!.setText(mNote!!.content)
+        if (mHistoryBottomSheet != null && !mHistoryBottomSheet!!.didTapOnButton()) {
+            showNoteAfterHistory()
         }
 
         dismissBottomSheet(mHistoryBottomSheet)

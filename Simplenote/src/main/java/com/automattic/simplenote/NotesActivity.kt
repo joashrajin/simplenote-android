@@ -1393,6 +1393,12 @@ class NotesActivity :
             ShortcutDialogFragment.showShortcuts(this@NotesActivity, false)
         }
 
+        // Leaving two-pane mode: close the pane's history sheet as Cancel does before the pane goes, so the sheet
+        // cannot outlive it and the pane does not keep a revision preview as the note.
+        if (!DisplayUtils.isLargeScreenLandscape(this)) {
+            mNoteEditorFragment?.closeHistory()
+        }
+
         if (DisplayUtils.isLargeScreen(this)) {
             mIsShowingMarkdown = false
 

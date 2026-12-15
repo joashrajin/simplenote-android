@@ -49,6 +49,7 @@ import com.automattic.simplenote.widgets.RobotoRegularTextView
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.snackbar.Snackbar
 import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Calendar
 import java.util.Collections
@@ -354,8 +355,12 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             }
         }
 
-        if (positionToSelect != -1) {
-            val noteToSelect = currentItems[positionToSelect]
+        selectInPlaceOfRemovedNote(if (positionToSelect != -1) currentItems[positionToSelect] else null)
+    }
+
+    // Opens [noteToSelect] in the two-pane editor, or shows its placeholder when no note is left to open.
+    private fun selectInPlaceOfRemovedNote(noteToSelect: NoteListItem?) {
+        if (noteToSelect != null) {
             callbacks.onNoteSelected(
                 noteToSelect.simperiumKey,
                 null,
@@ -366,10 +371,43 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         } else {
             activatedNoteId = null
             pendingSelectedNoteId = null
-            if (activity is NotesActivity) {
-                activity.showDetailPlaceholder()
-            }
+            (getActivity() as? NotesActivity)?.showDetailPlaceholder()
         }
+    }
+
+    /**
+     * A refresh that is not a navigation selection keeps the pane's note, but the note may have left the list
+     * because another device trashed or deleted it. Move the pane as a local trash does: to the next note the
+     * list still has after it, else the one before it, else the placeholder. A note that left the list for any
+     * other reason, e.g. a search that does not match it, stays in the pane.
+     */
+    private fun moveSelectionOffRemovedNote(previousItems: List<NoteListItem>) {
+        val activated = activatedNoteId ?: return
+
+        if (pendingSelectFirstNote || pendingSelectedNoteId != null ||
+            currentItems.any { it.simperiumKey == activated } || !isTrashedOrDeleted(activated)
+        ) {
+            return
+        }
+
+        val remainingItems = currentItems.associateBy { it.simperiumKey }
+        val removedPosition = previousItems.indexOfFirst { it.simperiumKey == activated }
+        val noteToSelect = if (removedPosition < 0) {
+            currentItems.firstOrNull()
+        } else {
+            previousItems.subList(removedPosition + 1, previousItems.size)
+                .firstNotNullOfOrNull { remainingItems[it.simperiumKey] }
+                ?: previousItems.subList(0, removedPosition).asReversed()
+                    .firstNotNullOfOrNull { remainingItems[it.simperiumKey] }
+        }
+
+        selectInPlaceOfRemovedNote(noteToSelect)
+    }
+
+    private fun isTrashedOrDeleted(key: String): Boolean = try {
+        notesBucket.get(key).isDeleted
+    } catch (exception: BucketObjectMissingException) {
+        true
     }
 
     override fun onDestroyActionMode(mode: ActionMode) {
@@ -500,6 +538,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         renderedSearchSnapshot = update.searchSnapshot
+        val previousItems = currentItems
         currentItems = update.items
         pruneSelectionToCurrentItems()
         updateEmptyView(currentItems.isEmpty())
@@ -514,6 +553,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 } else {
                     pendingSelectFirstNote = true
                 }
+            } else if (DisplayUtils.isLargeScreenLandscape(activity)) {
+                moveSelectionOffRemovedNote(previousItems)
             }
 
             if (activity is NotesActivity) {

@@ -10,11 +10,18 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.RevisionsResult
 import org.junit.After
 import org.junit.AfterClass
+import com.simperium.client.Bucket
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.never
+import org.mockito.kotlin.spy
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -31,7 +38,8 @@ import java.util.Calendar
  * Restore still saves the revision. The production Simplenote application runs, because the editor loads
  * its note from the application's notes bucket. Simperium's arrival of the update is simulated in the order
  * Simperium runs it: the fragment's before-update callback, the store, then the remote-change callback with
- * the stored note. Applying a held update must not save the held copy over newer content. Robolectric's
+ * the stored note. Applying a held update must not save the held copy over newer content. The sheet stays open,
+ * with its dialog hidden, while the host activity is stopped, and the same holds then. Robolectric's
  * Bouncy Castle refuses version 1 BKS key stores unless told otherwise, and the Simperium client loads one
  * for its pinned certificates when the application starts.
  */
@@ -104,11 +112,16 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
         newer.save()
         waitUntil("the newer text is stored") { storedContent() == NEWER }
 
+        val rereadNotes = spyOnNotesReadByTheEditor()
+
         editorFragment().onHistoryCancelClicked()
         idle()
+        // The held update is applied by reading the stored note, which the editor shows and never saves.
+        val rereadNote = rereadNotes.first()
 
         assertEquals(NEWER, editor()!!.text.toString())
         assertEquals(NEWER, settledStoredContent())
+        verify(rereadNote, never()).save()
     }
 
     @Test
@@ -129,6 +142,81 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
 
         assertEquals(REVISION, editor()!!.text.toString())
         waitUntil("the restored revision is saved") { storedContent() == REVISION }
+    }
+
+    @Test
+    fun remoteUpdateWhileTheHostIsStoppedKeepsItsContentAndCancelShowsIt() {
+        stopHost()
+        assertFalse("the stopped host hides the sheet's dialog", sheet.requireDialog().isShowing)
+
+        val incoming = deliverRemoteUpdate()
+
+        assertEquals(REMOTE, incoming.content)
+        assertEquals(REVISION, editor()!!.text.toString())
+        assertEquals(REMOTE, settledStoredContent())
+
+        controller.restart().resume()
+        idle()
+        editorFragment().onHistoryCancelClicked()
+        idle()
+
+        assertEquals(REMOTE, editor()!!.text.toString())
+        assertEquals(REMOTE, settledStoredContent())
+    }
+
+    @Test
+    fun remoteChangeReportedWhileTheHostIsStoppedIsHeldUntilDismiss() {
+        stopHost()
+        // Stored by Simperium without asking the editor, e.g. once the editor's before-update listener is gone.
+        val incoming: Note = application.mBuckets.notes.get(NOTE_KEY)
+        incoming.content = REMOTE
+        incoming.save()
+        waitUntil("the update is stored") { storedContent() == REMOTE }
+
+        editorFragment().onNoteModifiedRemotely(application.mBuckets.notes.get(NOTE_KEY))
+        idle()
+
+        assertEquals(REVISION, editor()!!.text.toString())
+        controller.restart().resume()
+        idle()
+        sheet.requireDialog().dismiss()
+        idle()
+        assertEquals(REMOTE, editor()!!.text.toString())
+        assertEquals(REMOTE, settledStoredContent())
+    }
+
+    @Test
+    fun stoppingTheHostSavesNothingUntilTheSheetCloses() {
+        // The autosave onPause posts runs after the host stops when the system stops it right away.
+        controller.pause().stop()
+
+        assertEquals(SAVED, settledStoredContent())
+
+        // A host closing the sheet itself skips the sheet's dismiss callback. Editing is saved again.
+        controller.restart().resume()
+        idle()
+        sheet.dismiss()
+        idle()
+        editor()!!.setText(TYPED)
+        assertEquals(TYPED, settledStoredContent())
+    }
+
+    // Stops the host the way the system does: the autosave onPause posts runs before the stop.
+    private fun stopHost() {
+        controller.pause()
+        idle()
+        controller.stop()
+        idle()
+    }
+
+    // Lets the editor read the open note through a bucket that records each note it returns.
+    private fun spyOnNotesReadByTheEditor(): List<Note> {
+        val notes = application.mBuckets.notes
+        val readNotes = mutableListOf<Note>()
+        val bucket: Bucket<Note> = spy(notes)
+        doAnswer { spy(notes.get(NOTE_KEY)).also { readNotes += it } }.whenever(bucket).get(NOTE_KEY)
+        ReflectionHelpers.setField(editorFragment(), "mNotesBucket", bucket)
+        return readNotes
     }
 
     private fun deliverRemoteUpdate(): Note {
@@ -190,6 +278,7 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
         private const val REVISION = "An older revision"
         private const val REMOTE = "Edited on another device"
         private const val NEWER = "Saved after the update"
+        private const val TYPED = "Typed after the sheet closed"
 
         @JvmStatic
         @BeforeClass

@@ -90,12 +90,10 @@ class NoteEditorActivityLargeLandscapeTest {
         // The two-pane list selects its first note once it loads, which hides the placeholder. Bucket.sync stores
         // in the background, so remove the notes saved above and wait until storage is empty: with no notes,
         // nothing can be selected whatever the timing.
-        listOf(NOTE_KEY, EMPTY_NOTE_KEY).forEach { application.mBuckets.notes.get(it).delete() }
-        val deadline = System.currentTimeMillis() + 10_000
-        while (application.mBuckets.notes.count() > 0) {
-            if (System.currentTimeMillis() > deadline) throw AssertionError("The saved notes were not removed in time")
-            Thread.sleep(20)
-        }
+        val notes = application.mBuckets.notes
+        waitUntil("the saved notes are stored") { notes.count() == 2 }
+        listOf(NOTE_KEY, EMPTY_NOTE_KEY).forEach { notes.get(it).delete() }
+        waitUntil("the saved notes are removed") { notes.count() == 0 }
         val opened = Robolectric.buildActivity(NotesActivity::class.java).setup()
         notesController = opened
         idle()
@@ -154,6 +152,14 @@ class NoteEditorActivityLargeLandscapeTest {
         editorFragment().onPrepareOptionsMenu(menu)
 
         assertEquals(0, menu.size())
+    }
+
+    private fun waitUntil(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!condition()) {
+            if (System.currentTimeMillis() > deadline) throw AssertionError("Timed out waiting until $what")
+            Thread.sleep(20)
+        }
     }
 
     private fun open(

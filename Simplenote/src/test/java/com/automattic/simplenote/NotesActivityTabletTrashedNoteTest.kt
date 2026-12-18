@@ -1,12 +1,16 @@
 package com.automattic.simplenote
 
 import android.content.Context
+import android.content.DialogInterface
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Looper
+import android.view.MenuItem
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.SeekBar
+import androidx.appcompat.app.AlertDialog
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -15,6 +19,7 @@ import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.TagUtils
+import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.google.android.material.navigation.NavigationView
 import org.junit.After
@@ -27,24 +32,29 @@ import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Calendar
+import java.util.concurrent.Executor
 
 /**
  * A large screen in landscape shows the note list and the editor pane side by side. A resume refreshes the list
  * without selecting a note, so the pane keeps the note the user opened. When another device trashed or deleted
  * that note meanwhile, the list drops it, and the pane must move off it as a local trash does instead of showing
- * a note that is no longer in the list and can still be edited. A sheet opened for the old note must not act on
- * the new one, and an editor the user is typing in must not change notes under the cursor. A note that only
- * leaves the list because of a search or the selected tag stays. The production Simplenote application runs,
+ * a note that is no longer in the list and can still be edited. A sheet or a publish started for the old note
+ * must not act on the new one, and an editor the user is typing in must not change notes under the cursor. A
+ * note that only leaves the list because of a search or the selected tag stays, and emptying the trash here is
+ * not taken for a delete on another device. The production Simplenote application runs,
  * because the editor loads its notes from the application's notes bucket. Robolectric's Bouncy Castle refuses
  * version 1 BKS key stores unless told otherwise, and the Simperium client loads one for its pinned certificates.
  */
@@ -54,6 +64,7 @@ import java.util.Calendar
 class NotesActivityTabletTrashedNoteTest {
     private lateinit var application: Simplenote
     private lateinit var controller: ActivityController<NotesActivity>
+    private var heldStore: HeldStore? = null
 
     @Before
     fun storeNotes() {
@@ -80,6 +91,10 @@ class NotesActivityTabletTrashedNoteTest {
 
     @After
     fun closeNotes() {
+        heldStore?.let { store ->
+            store.release()
+            ReflectionHelpers.setField(application.mBuckets.notes, "mExecutor", store.original)
+        }
         runCatching { controller.pause().stop().destroy() }
     }
 
@@ -229,6 +244,97 @@ class NotesActivityTabletTrashedNoteTest {
     }
 
     @Test
+    fun aPublishResultAfterThePaneMovedCannotPublishTheNewNote() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        goOnline()
+        pane().shareNote()
+        idle()
+        val sheet: ShareBottomSheetDialog = ReflectionHelpers.getField(pane(), "mShareBottomSheet")
+        sheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
+        waitUntil("the open note is stored as published") { isMarkedForPublishing(SECOND_KEY) }
+        settle()
+
+        trashWhileOnScreen(SECOND_KEY)
+        waitUntil("the pane leaves the trashed note") { paneKey() != SECOND_KEY }
+        settle()
+        assertEquals(THIRD_KEY, paneKey())
+        // The new note changes on the network, as any sync of it does, and the user taps the snackbar's Undo or
+        // Retry if one shows.
+        pane().onNoteModifiedRemotely(application.mBuckets.notes.get(THIRD_KEY))
+        // Before a short snackbar times out.
+        idle()
+        snackbarActions().forEach { it.performClick() }
+        settle()
+
+        assertFalse(isMarkedForPublishing(THIRD_KEY))
+        assertFalse(isMarkedForPublishing(FIRST_KEY))
+    }
+
+    @Test
+    fun emptyingTheTrashWithANoteOpenNeverOpensANoteBeingPurged() {
+        // Trashed in this order, so the purge removes the open note before the others.
+        listOf(SECOND_KEY, THIRD_KEY, FIRST_KEY).forEach { trashInBucket(it) }
+        openNotes(firstKey = null)
+        selectTrashInDrawer()
+        selectInList(SECOND_KEY)
+
+        val store = holdNotesStore()
+        emptyTrashFromMenu()
+        waitUntil("the purge asked to remove every trashed note") { store.heldCount() >= 3 }
+        settle()
+        // Simperium removes the notes one at a time, and a refresh can arrive after each one.
+        val openedDuringPurge = mutableListOf<String>()
+        var steps = 0
+        while (steps < MAX_PURGE_STEPS && store.runNext()) {
+            controller.get().onNotesChanged()
+            settle()
+            paneKey()?.let { openedDuringPurge.add(it) }
+            steps++
+        }
+        store.release()
+        settle()
+
+        assertEquals(emptyList<String>(), openedDuringPurge)
+        assertEquals(0, application.mBuckets.notes.count())
+        assertTrue(pane().isPlaceholderVisible())
+        assertEquals(null, paneKey())
+        assertEquals(null, activatedKey())
+        assertEquals(null, currentNoteOfTheActivity())
+    }
+
+    @Test
+    fun anUpdateHeldDuringHistoryIsNotShownOverThePlaceholder() {
+        openNotes()
+        trashInBucket(SECOND_KEY)
+        trashInBucket(THIRD_KEY)
+        waitUntil("the list keeps only the open note") { listKeys() == listOf(FIRST_KEY) }
+        settle()
+        previewOlderRevisionOfThePaneNote(FIRST_KEY)
+
+        // A sync of an edit from another device: Simperium asks the editor first, stores the note, then reports it.
+        val bucket = application.mBuckets.notes
+        val incoming: Note = bucket.get(FIRST_KEY)
+        incoming.content = REMOTE_CONTENT
+        pane().onBeforeUpdateObject(bucket, incoming)
+        incoming.save()
+        waitUntil("the remote edit is stored") { storedContent(FIRST_KEY) == REMOTE_CONTENT }
+        pane().onNoteModifiedRemotely(bucket.get(FIRST_KEY))
+        idle()
+        assertTrue(ReflectionHelpers.getField<Boolean>(pane(), "mHasRemoteUpdateDuringHistory"))
+        assertEquals(OLDER_REVISION, paneText())
+
+        trashWhileOnScreen(FIRST_KEY)
+        waitUntil("the pane shows the placeholder") { pane().isPlaceholderVisible() }
+        settle()
+
+        assertTrue(pane().isPlaceholderVisible())
+        assertEquals(null, paneKey())
+        assertEquals("", paneText())
+        assertEquals(null, currentNoteOfTheActivity())
+    }
+
+    @Test
     fun aNoteTrashedByASyncWhileTypingKeepsTheTypingOutOfOtherNotes() {
         openNotes()
         selectInList(SECOND_KEY)
@@ -328,10 +434,15 @@ class NotesActivityTabletTrashedNoteTest {
         assertFalse(pane().isPlaceholderVisible())
     }
 
-    private fun openNotes() {
+    private fun openNotes(firstKey: String? = FIRST_KEY) {
         controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
-        waitUntil("the pane shows the first note") { paneKey() == FIRST_KEY && paneText() == FIRST_CONTENT }
-        waitUntil("the list activates the first note") { activatedKey() == FIRST_KEY }
+        if (firstKey == null) {
+            waitUntil("the pane shows the placeholder") { pane().isPlaceholderVisible() }
+            return
+        }
+
+        waitUntil("the pane shows the first note") { paneKey() == firstKey && paneText() == FIRST_CONTENT }
+        waitUntil("the list activates the first note") { activatedKey() == firstKey }
     }
 
     private fun selectInList(key: String) {
@@ -409,6 +520,50 @@ class NotesActivityTabletTrashedNoteTest {
         note.delete()
         waitUntil("$key is deleted") { storedContent(key) == null }
     }
+
+    private fun selectTrashInDrawer() {
+        controller.get().findViewById<NavigationView>(R.id.navigation_view).menu
+            .performIdentifierAction(TagsAdapter.TRASH_ID, 0)
+        waitUntil("the list shows the trash") { activatedKey() != null && listKeys().size == 3 }
+        settle()
+    }
+
+    // What the Empty Trash menu item and its confirmation do.
+    private fun emptyTrashFromMenu() {
+        val item: MenuItem = mock { on { itemId } doReturn R.id.menu_empty_trash }
+        assertTrue(controller.get().onOptionsItemSelected(item))
+        idle()
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        idle()
+    }
+
+    // From now on the notes bucket stores and removes nothing until the test runs its held work.
+    private fun holdNotesStore(): HeldStore {
+        val bucket = application.mBuckets.notes
+        val store = HeldStore(ReflectionHelpers.getField(bucket, "mExecutor"))
+        ReflectionHelpers.setField(bucket, "mExecutor", store)
+        heldStore = store
+        return store
+    }
+
+    // The actions of the snackbars on screen, e.g. Undo after a publish or Retry after a failed one.
+    private fun snackbarActions(): List<View> {
+        val actions = ArrayList<View>()
+        val pending = ArrayDeque<View>()
+        pending.add(controller.get().window.decorView)
+        while (pending.isNotEmpty()) {
+            val view = pending.removeFirst()
+            if (view.id == com.google.android.material.R.id.snackbar_action && view.visibility == View.VISIBLE) {
+                actions.add(view)
+            }
+            if (view is ViewGroup) {
+                (0 until view.childCount).forEach { pending.add(view.getChildAt(it)) }
+            }
+        }
+        return actions
+    }
+
+    private fun currentNoteOfTheActivity(): Note? = ReflectionHelpers.getField(controller.get(), "mCurrentNote")
 
     private fun selectTagInDrawer(tag: String) {
         val menu = controller.get().findViewById<NavigationView>(R.id.navigation_view).menu
@@ -536,6 +691,46 @@ class NotesActivityTabletTrashedNoteTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
     }
 
+    /**
+     * Holds the notes bucket's background work, removals included, so the test can run it one task at a time,
+     * as Simperium's executor works through a purge while the list refreshes.
+     */
+    private class HeldStore(val original: Executor) : Executor {
+        private val held = ArrayList<Runnable>()
+        private var isHolding = true
+
+        override fun execute(task: Runnable) {
+            val isHeld = synchronized(held) {
+                if (isHolding) {
+                    held.add(task)
+                }
+                isHolding
+            }
+
+            if (!isHeld) {
+                original.execute(task)
+            }
+        }
+
+        fun heldCount(): Int = synchronized(held) { held.size }
+
+        // Runs the oldest held task on the calling thread. False when none is held.
+        fun runNext(): Boolean {
+            val task = synchronized(held) { held.removeFirstOrNull() } ?: return false
+            task.run()
+            return true
+        }
+
+        // Runs what is still held, then hands new work to the executor again.
+        fun release() {
+            val tasks = synchronized(held) {
+                isHolding = false
+                held.toList().also { held.clear() }
+            }
+            tasks.forEach { it.run() }
+        }
+    }
+
     companion object {
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val SETTLE_MILLIS = 1_500L
@@ -551,6 +746,8 @@ class NotesActivityTabletTrashedNoteTest {
         private const val MORE_TYPING = " and more"
         private const val SEARCH_QUERY = "Third"
         private const val TAG = "work"
+        private const val REMOTE_CONTENT = "First note, edited on another device"
+        private const val MAX_PURGE_STEPS = 50
 
         @JvmStatic
         @BeforeClass

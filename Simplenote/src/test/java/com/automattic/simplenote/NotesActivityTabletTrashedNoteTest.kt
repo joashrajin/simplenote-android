@@ -215,8 +215,8 @@ class NotesActivityTabletTrashedNoteTest {
         }
         settle()
 
-        assertFalse(application.mBuckets.notes.get(THIRD_KEY).isPublished)
-        assertFalse(application.mBuckets.notes.get(SECOND_KEY).isPublished)
+        assertFalse(isMarkedForPublishing(THIRD_KEY))
+        assertFalse(isMarkedForPublishing(SECOND_KEY))
         assertFalse(sheet.isAdded)
 
         // A share sheet opened for the new note still publishes it.
@@ -224,8 +224,8 @@ class NotesActivityTabletTrashedNoteTest {
         idle()
         assertTrue(sheet.isAdded)
         sheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
-        waitUntil("the new note is stored as published") { application.mBuckets.notes.get(THIRD_KEY).isPublished }
-        assertFalse(application.mBuckets.notes.get(SECOND_KEY).isPublished)
+        waitUntil("the new note is stored as published") { isMarkedForPublishing(THIRD_KEY) }
+        assertFalse(isMarkedForPublishing(SECOND_KEY))
     }
 
     @Test
@@ -483,6 +483,12 @@ class NotesActivityTabletTrashedNoteTest {
         val viewModel: NoteListViewModel = ReflectionHelpers.getField(noteListFragment(), "mViewModel")
         return ReflectionHelpers.getField(viewModel, "refreshSequence")
     }
+
+    // Publishing stores the published system tag; the server adds the URL that Note.isPublished also needs.
+    private fun isMarkedForPublishing(key: String): Boolean = runCatching {
+        val tags = application.mBuckets.notes.get(key).getSystemTags()
+        (0 until tags.length()).any { tags.optString(it) == Note.PUBLISHED_TAG }
+    }.getOrDefault(false)
 
     // Null until the bucket's background store has written the note.
     private fun storedContent(key: String): String? =

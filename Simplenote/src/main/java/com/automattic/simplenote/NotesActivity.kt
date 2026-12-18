@@ -113,6 +113,10 @@ class NotesActivity :
     private var mIsTabletFullscreen = false
     private var mShouldSelectNewNote = false
 
+    // True from the share flow's lock exemption until NoteEditorActivity is launched to clear it.
+    // Reset in the same main-thread pass as the launch, so the onStop it causes keeps the exemption.
+    private var mIsShareLockExemptionPending = false
+
     private var mMenu: Menu? = null
     private var mTabletSearchQuery: String? = null
     private var mUndoBarController: UndoBarController? = null
@@ -123,6 +127,7 @@ class NotesActivity :
     private var mNoteEditorFragment: NoteEditorFragment? = null
     private var mCurrentNote: Note? = null
     private var mEmptyTrashMenuItem: MenuItem? = null
+    private var mLastTrashedNoteCount: Int? = null
     private var mInvalidateOptionsMenuHandler: Handler? = Handler(Looper.getMainLooper())
     private val mInvalidateOptionsMenuRunnable = Runnable { invalidateOptionsMenu() }
 
@@ -334,6 +339,22 @@ class NotesActivity :
     override fun onPause() {
         super.onPause() // Always call the superclass method first
         AppLog.add(Type.SCREEN, "Paused (NotesActivity)")
+    }
+
+    override fun onStop() {
+        // Leaving (Home, app switch, screen off) before the share's note save lands: the save
+        // will not open the editor while stopped, so the exemption would outlive the share.
+        if (!isChangingConfigurations) {
+            clearShareLockExemption()
+        }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        // A share whose note save had not landed loses its callback with this instance (and a
+        // recreated instance does not re-run the share), so the editor will never open.
+        clearShareLockExemption()
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -566,6 +587,7 @@ class NotesActivity :
                             )
                         )
                         AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
+                        mIsShareLockExemptionPending = true
                     }
                 }
 
@@ -601,6 +623,28 @@ class NotesActivity :
                 currentNote.isPreviewEnabled
             )
             mShouldSelectNewNote = false
+
+            if (DisplayUtils.isLargeScreenLandscape(this)) {
+                // Rotated into the tablet's two-pane layout during the save: the note opens in
+                // the pane, so NoteEditorActivity.onPause never runs to clear the exemption.
+                clearShareLockExemption()
+            } else {
+                mIsShareLockExemptionPending = false
+            }
+        }
+    }
+
+    /**
+     * Fails the share flow's lock exemption closed when NoteEditorActivity will not open to
+     * clear it. Mirrors NoteEditorActivity.onPause.
+     */
+    private fun clearShareLockExemption() {
+        if (!mIsShareLockExemptionPending) {
+            return
+        }
+        mIsShareLockExemptionPending = false
+        if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
+            AppLockManager.getInstance().getAppLock()!!.setExemptActivities(null)
         }
     }
 
@@ -699,21 +743,23 @@ class NotesActivity :
             return
         }
 
-        // The legacy count was synchronous; seed the disabled state so the menu never renders
-        // an enabled trash action it has not verified.
-        mEmptyTrashMenuItem!!.setIcon(R.drawable.ic_trash_disabled_24dp)
-        mEmptyTrashMenuItem!!.setEnabled(false)
-
+        // The count is async. Keep the state already shown until it arrives, so list refreshes do
+        // not blink the icon grey; onCreateOptionsMenu seeds a new item from the last known count.
         mNotesActivityStreams!!.trashedNoteCount { count ->
+            mLastTrashedNoteCount = count
             val emptyTrashMenuItem = mEmptyTrashMenuItem ?: return@trashedNoteCount
+            bindEmptyTrashMenuItem(emptyTrashMenuItem, count)
+        }
+    }
 
-            if (count == 0) {
-                emptyTrashMenuItem.setIcon(R.drawable.ic_trash_disabled_24dp)
-                emptyTrashMenuItem.setEnabled(false)
-            } else {
-                emptyTrashMenuItem.setIcon(R.drawable.av_trash_empty_24dp)
-                emptyTrashMenuItem.setEnabled(true)
-            }
+    // An unknown count renders disabled so the menu never shows an enabled action it has not verified.
+    private fun bindEmptyTrashMenuItem(emptyTrashMenuItem: MenuItem, count: Int?) {
+        if (count == null || count == 0) {
+            emptyTrashMenuItem.setIcon(R.drawable.ic_trash_disabled_24dp)
+            emptyTrashMenuItem.setEnabled(false)
+        } else {
+            emptyTrashMenuItem.setIcon(R.drawable.av_trash_empty_24dp)
+            emptyTrashMenuItem.setEnabled(true)
         }
     }
 
@@ -913,6 +959,9 @@ class NotesActivity :
         if (mSelectedTag != null && mSelectedTag!!.id == TRASH_ID.toLong()) {
             mEmptyTrashMenuItem = menu.findItem(R.id.menu_empty_trash)
             mEmptyTrashMenuItem!!.setVisible(true)
+            // invalidateOptionsMenu re-inflates the item with the XML (enabled) icon, so seed it from
+            // the last known count; otherwise every menu rebuild would blink it grey until the count lands.
+            bindEmptyTrashMenuItem(mEmptyTrashMenuItem!!, mLastTrashedNoteCount)
 
             updateTrashMenuItem(false)
 
@@ -964,6 +1013,8 @@ class NotesActivity :
             alert.setMessage(R.string.confirm_empty_trash)
             alert.setNegativeButton(R.string.cancel, null)
             alert.setPositiveButton(R.string.empty) { _, _ ->
+                // The menu rebuilt after the icon animation must not reseed from the pre-empty count.
+                mLastTrashedNoteCount = 0
                 mNotesActivityStreams!!.emptyTrash { showDetailPlaceholder() }
                 setIconAfterAnimation(item, R.drawable.ic_trash_disabled_24dp, R.string.empty_trash)
                 AnalyticsTracker.track(
@@ -1391,6 +1442,12 @@ class NotesActivity :
         // Relaunch shortcut dialog when window is maximized or restored (Chrome OS).
         if (supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null) {
             ShortcutDialogFragment.showShortcuts(this@NotesActivity, false)
+        }
+
+        // Leaving two-pane mode: close the pane's history sheet as Cancel does before the pane goes, so the sheet
+        // cannot outlive it and the pane does not keep a revision preview as the note.
+        if (!DisplayUtils.isLargeScreenLandscape(this)) {
+            mNoteEditorFragment?.closeHistory()
         }
 
         if (DisplayUtils.isLargeScreen(this)) {

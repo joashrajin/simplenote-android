@@ -168,6 +168,16 @@ class NoteEditorFragment :
     private val mSearchMatchCharacterLocations = SparseIntArray()
     private var mCurrentCursorPosition = 0
     private var mHistoryBottomSheet: HistoryBottomSheetDialog? = null
+
+    // A remote update of the open note arrived while the history sheet was showing a revision in the editor.
+    private var mHasRemoteUpdateDuringHistory = false
+
+    // The editor holds a history revision rather than the note, from the sheet's show until Cancel, Restore, a
+    // dismiss, the timeout or closeHistory. Unlike the sheet's dialog, it stays set while the host is stopped and
+    // the dialog hidden. Read on Simperium's and the save's background threads.
+    @Volatile
+    private var mIsHistoryPreviewActive = false
+
     private var mError: LinearLayout? = null
     private var mNoteMarkdownFragment: NoteMarkdownFragment? = null
     private var mPreferences: SharedPreferences? = null
@@ -195,11 +205,21 @@ class NoteEditorFragment :
             if (dialog != null && dialog.isShowing && !historyBottomSheet.isHistoryLoaded) {
                 historyBottomSheet.dismiss()
                 Toast.makeText(activity, R.string.error_history, Toast.LENGTH_LONG).show()
+                refreshRemoteUpdateHeldDuringHistory()
+                mIsHistoryPreviewActive = false
             }
         }
     }
     private var mInfoBottomSheet: InfoBottomSheetDialog? = null
     private var mShareBottomSheet: ShareBottomSheetDialog? = null
+
+    // Posted by showMarkdown(). The editor can be removed (two-pane rotation to portrait) or its activity
+    // destroyed before it runs; isDetached stays false then, so check isAdded and skip the refresh.
+    private val mInvalidateOptionsMenuRunnable = Runnable {
+        if (isAdded) {
+            activity?.invalidateOptionsMenu()
+        }
+    }
 
     // Contextual action bar for dealing with links
     private val mActionModeCallback: ActionMode.Callback = object : ActionMode.Callback {
@@ -837,8 +857,14 @@ class NoteEditorFragment :
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
         super.onCreateOptionsMenu(menu, inflater)
 
-        if (!isAdded ||
-            (!mIsFromWidget && DisplayUtils.isLargeScreenLandscape(requireActivity()) && mNoteMarkdownFragment == null)
+        if (!isAdded) {
+            return
+        }
+
+        // NotesActivity's two-pane menu already holds the editor items. NoteEditorActivity needs them inflated here,
+        // even when it was opened in a large landscape window (from a widget or an internote link).
+        if (!mIsFromWidget && activity is NotesActivity && DisplayUtils.isLargeScreenLandscape(requireActivity()) &&
+            mNoteMarkdownFragment == null
         ) {
             return
         }
@@ -968,7 +994,9 @@ class NoteEditorFragment :
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onPrepareOptionsMenu(menu: Menu) {
         val note = mNote
-        if (note != null) {
+        // Every menu with the editor items has all of them, so a missing info item means there are none to prepare.
+        val infoItem = menu.findItem(R.id.menu_info)
+        if (note != null && infoItem != null) {
             val pinItem = menu.findItem(R.id.menu_pin)
             val shareItem = menu.findItem(R.id.menu_share)
             val historyItem = menu.findItem(R.id.menu_history)
@@ -979,7 +1007,7 @@ class NoteEditorFragment :
             val trashItem = menu.findItem(R.id.menu_trash)
             val checklistItem = menu.findItem(R.id.menu_checklist)
             mChecklistMenuItem = checklistItem
-            mInformationMenuItem = menu.findItem(R.id.menu_info).setVisible(true)
+            mInformationMenuItem = infoItem.setVisible(true)
 
             pinItem.isChecked = note.isPinned
             publishItem.isChecked = note.isPublished
@@ -1079,11 +1107,7 @@ class NoteEditorFragment :
         }
 
         Handler().postDelayed(
-            {
-                if (!isDetached) {
-                    requireActivity().invalidateOptionsMenu()
-                }
-            },
+            mInvalidateOptionsMenuRunnable,
             resources.getInteger(R.integer.time_animation).toLong()
         )
     }
@@ -1179,10 +1203,72 @@ class NoteEditorFragment :
     private fun updateNote(updatedNote: Note) {
         // update note if network change arrived
         mNote = updatedNote
+
+        if (isHistoryPreviewActive()) {
+            // The editor shows a history revision, which must not be saved as the note. The sheet takes the
+            // update as its newest version, and the editor gets it when the sheet closes without a restore.
+            mHasRemoteUpdateDuringHistory = true
+            mHistoryBottomSheet?.onNoteUpdated(updatedNote)
+            return
+        }
+
         refreshContent(true)
     }
 
-    private fun refreshContent(isNoteUpdate: Boolean) {
+    // A sheet that went without telling the editor, e.g. one its host dismissed, no longer holds the preview.
+    private fun isHistoryPreviewActive(): Boolean = mIsHistoryPreviewActive && mHistoryBottomSheet?.isAdded == true
+
+    // Applies a remote update held back while the history sheet was showing. Returns false if there was none.
+    private fun refreshRemoteUpdateHeldDuringHistory(): Boolean {
+        if (!mHasRemoteUpdateDuringHistory) {
+            return false
+        }
+
+        mHasRemoteUpdateDuringHistory = false
+
+        // Simperium stored the update before reporting it, and the note may have been saved again since, e.g. by
+        // another editor. Show the stored note and save nothing, so the held copy cannot overwrite newer content.
+        try {
+            mNote = mNotesBucket.get(mNote!!.simperiumKey)
+        } catch (exception: BucketObjectMissingException) {
+            exception.printStackTrace()
+        }
+
+        refreshContent(isNoteUpdate = true, saveUpdate = false)
+        return true
+    }
+
+    // Leaves the history preview: the editor shows the note again, with any update that synced meanwhile.
+    private fun showNoteAfterHistory() {
+        if (!isAdded) {
+            // A sheet outlived its editor: there is no editor to update and nothing of its stale copy to save.
+            mHasRemoteUpdateDuringHistory = false
+            return
+        }
+
+        if (!refreshRemoteUpdateHeldDuringHistory()) {
+            mContentEditText!!.setText(mNote!!.content)
+        }
+    }
+
+    /**
+     * Closes the history sheet as Cancel does, for a host about to remove this editor. A sheet left open would
+     * outlive the editor and come back over the host's next screen.
+     */
+    fun closeHistory() {
+        val historyBottomSheet = mHistoryBottomSheet
+
+        if (historyBottomSheet == null || !historyBottomSheet.isAdded) {
+            return
+        }
+
+        showNoteAfterHistory()
+        mIsHistoryPreviewActive = false
+        historyBottomSheet.dismissAllowingStateLoss()
+        mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
+    }
+
+    private fun refreshContent(isNoteUpdate: Boolean, saveUpdate: Boolean = true) {
         if (mNote != null) {
             val contentEditText = mContentEditText!!
             // Restore the cursor position if possible.
@@ -1214,11 +1300,14 @@ class NoteEditorFragment :
                 showMarkdownActionOrTabs()
 
                 // Save note so any local changes get synced.
-                mNote!!.save()
+                if (saveUpdate) {
+                    mNote!!.save()
+                }
 
-                // Update current note object on large screen devices in landscape orientation.
+                // Update current note object on large screen devices in landscape orientation. A NoteEditorActivity
+                // opened in a large landscape window (from a widget or an internote link) has no current note to set.
                 if (DisplayUtils.isLargeScreenLandscape(requireContext())) {
-                    (requireActivity() as NotesActivity).setCurrentNote(mNote)
+                    (activity as? NotesActivity)?.setCurrentNote(mNote)
                 }
 
                 // Update overflow popup menu.
@@ -1579,20 +1668,44 @@ class NoteEditorFragment :
      * History bottom sheet listeners
      */
 
+    override fun onHistoryShown() {
+        mIsHistoryPreviewActive = true
+    }
+
     override fun onHistoryCancelClicked() {
-        mContentEditText!!.setText(mNote!!.content)
+        // Clear the preview only once the editor shows the note again: until then a sync must not take the revision.
+        showNoteAfterHistory()
+        mIsHistoryPreviewActive = false
         dismissBottomSheet(mHistoryBottomSheet)
     }
 
     override fun onHistoryRestoreClicked() {
+        mIsHistoryPreviewActive = false
         dismissBottomSheet(mHistoryBottomSheet)
+
+        if (!isAdded) {
+            // The editor that held the restored revision is gone; saving its stale copy could lose newer content.
+            mHasRemoteUpdateDuringHistory = false
+            return
+        }
+
+        if (mHasRemoteUpdateDuringHistory) {
+            // Keep the restored revision in the editor, but take the markdown flag that synced meanwhile.
+            mHasRemoteUpdateDuringHistory = false
+            mIsMarkdownEnabled = mNote!!.isMarkdownEnabled
+            showMarkdownActionOrTabs()
+            requireActivity().invalidateOptionsMenu()
+        }
+
         saveAndSyncNote()
     }
 
     override fun onHistoryDismissed() {
         if (mHistoryBottomSheet != null && !mHistoryBottomSheet!!.didTapOnButton()) {
-            mContentEditText!!.setText(mNote!!.content)
+            showNoteAfterHistory()
         }
+
+        mIsHistoryPreviewActive = false
 
         dismissBottomSheet(mHistoryBottomSheet)
 
@@ -1610,7 +1723,7 @@ class NoteEditorFragment :
     private fun saveNote() {
         try {
             if (mNote == null || !::mNotesBucket.isInitialized || mContentEditText == null || mIsLoadingNote ||
-                mHistoryBottomSheet?.dialog?.isShowing == true
+                isHistoryPreviewActive()
             ) {
                 return
             }
@@ -1906,12 +2019,19 @@ class NoteEditorFragment :
             return
         }
 
+        // While the history sheet is showing, the editor holds a revision, not the note. Local edits were
+        // saved before the sheet opened, so the incoming note keeps its content.
+        if (isHistoryPreviewActive()) {
+            return
+        }
+
         note.content = mContentEditText!!.plainTextContent
     }
 
     private fun loadNote(noteID: String?) {
         mContentEditText!!.removeTextChangedListener(this)
         mIsLoadingNote = true
+        mHasRemoteUpdateDuringHistory = false
 
         mNoteEditorStreams!!.loadNote(noteID!!) { note -> onNoteLoaded(note) }
     }
@@ -1957,6 +2077,11 @@ class NoteEditorFragment :
 
         mContentEditText!!.addTextChangedListener(this)
 
+        // NoteEditorActivity loads its note without setNote(), so an empty note must hide the placeholder here too.
+        if (mNote != null) {
+            setPlaceholderVisible(false)
+        }
+
         if (mNote != null && mNote!!.content.isEmpty()) {
             // Show soft keyboard
             mContentEditText!!.requestFocus()
@@ -1971,9 +2096,6 @@ class NoteEditorFragment :
                     inputMethodManager?.showSoftInput(mContentEditText, 0)
                 }
             }, 100)
-        } else if (mNote != null) {
-            // If we have a valid note, hide the placeholder
-            setPlaceholderVisible(false)
         }
 
         updateMarkdownView()

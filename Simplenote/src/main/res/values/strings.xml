@@ -351,6 +351,10 @@
     <string name="passcode_enter_old_passcode">Enter your old passcode</string>
     <string name="passcode_fingerprint_none_enrolled">Add a fingerprint in your device settings to use this.</string>
     <string name="passcode_fingerprint_unlock">Unlock with fingerprint</string>
+    <string name="passcode_key_unavailable_biometric_message">Your passcode can no longer be checked on this device. Unlock with your fingerprint, then turn the passcode off and on again in Settings to reset it.</string>
+    <string name="passcode_key_unavailable_message">Your passcode can no longer be checked on this device. Log out to reset it.</string>
+    <string name="passcode_log_out_to_reset">Log out to reset passcode</string>
+    <string name="passcode_log_out_to_reset_message">Logging out removes your passcode and deletes any notes that haven\'t synced yet. Your synced notes come back when you log in again.</string>
     <string name="passcode_preference_title">Passcode Lock</string>
     <string name="passcode_re_enter_passcode">Confirm your passcode</string>
     <string name="passcode_summary">Screenshots are disabled while passcode lock is on</string>
@@ -459,6 +463,8 @@
     <string name="magic_link_confirm_code_enter_pass_label">Enter password</string>
     <string name="magic_link_confirm_code_message">We\'ve sent a code to \n%1$s. The code will be valid for a few minutes.</string>
     <string name="login_with_password_message">Enter the password for the account %1$s</string>
+    <string name="login_link_confirm_message">Log in as %1$s?</string>
+    <string name="login_link_unrequested_warning_message">This login link wasn\'t requested from this app. Only continue if you asked for it yourself. Links from other people can sign you into their account.</string>
 
     <string name="signin_login_with_email_manually">We\'ll email you a code to log in, or you can %1$s%2$s%3$slog in manually%4$s.</string>
 </resources>

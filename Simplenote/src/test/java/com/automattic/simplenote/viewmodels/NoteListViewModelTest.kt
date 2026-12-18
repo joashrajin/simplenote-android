@@ -676,12 +676,14 @@ class NoteListViewModelTest {
             }
         }
 
-        override suspend fun setPinned(keys: List<String>, pinned: Boolean) {
+        override suspend fun setPinned(keys: List<String>, pinned: Boolean): List<Note> {
             onMutation("setPinned($keys, $pinned)")
+            return emptyList()
         }
 
-        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) {
+        override suspend fun setTrashed(keys: List<String>, trashed: Boolean): List<Note> {
             onMutation("setTrashed($keys, $trashed)")
+            return emptyList()
         }
 
         override suspend fun getNote(key: String): Note? = null
@@ -696,8 +698,8 @@ class NoteListViewModelTest {
         override suspend fun saveNote(note: Note) = Unit
         override suspend fun emptyTrash() = Unit
         override suspend fun permanentlyDelete(key: String) = Unit
-        override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = Unit
-        override suspend fun setPublished(key: String, published: Boolean) = Unit
+        override suspend fun setPreviewEnabled(key: String, enabled: Boolean): Note? = null
+        override suspend fun setPublished(key: String, published: Boolean): Note? = null
         override suspend fun getRevisions(key: String, max: Int): RevisionsResult = RevisionsResult.Failure
         override fun noteChanges(): Flow<NoteChange> = emptyFlow()
         override fun noteForImport(content: String): Note = Note("fake-import")

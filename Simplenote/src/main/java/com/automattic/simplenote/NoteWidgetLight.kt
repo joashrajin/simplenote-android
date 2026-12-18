@@ -22,6 +22,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.ChecklistUtils
 import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
 import com.simperium.client.User
 import dagger.hilt.android.EntryPointAccessors
@@ -58,7 +59,7 @@ class NoteWidgetLight : AppWidgetProvider() {
     ) {
         if (context == null || appWidgetManager == null || newOptions == null) return
         val views = RemoteViews(context.packageName, PrefUtils.getLayoutWidget(context, true))
-        resizeWidget(newOptions, views)
+        WidgetUtils.applyNoteWidgetWidth(views, newOptions)
         appWidgetManager.partiallyUpdateAppWidget(appWidgetId, views)
     }
 
@@ -86,19 +87,6 @@ class NoteWidgetLight : AppWidgetProvider() {
         )
     }
 
-    private fun resizeWidget(appWidgetOptions: Bundle, views: RemoteViews) {
-        // Show/Hide larger title and content based on widget width
-        if (appWidgetOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH) > 200) {
-            views.setViewVisibility(R.id.widget_text, View.GONE)
-            views.setViewVisibility(R.id.widget_text_title, View.VISIBLE)
-            views.setViewVisibility(R.id.widget_text_content, View.VISIBLE)
-        } else {
-            views.setViewVisibility(R.id.widget_text, View.VISIBLE)
-            views.setViewVisibility(R.id.widget_text_title, View.GONE)
-            views.setViewVisibility(R.id.widget_text_content, View.GONE)
-        }
-    }
-
     private fun updateWidget(
         context: Context,
         appWidgetManager: AppWidgetManager,
@@ -107,7 +95,7 @@ class NoteWidgetLight : AppWidgetProvider() {
     ) {
         // Get widget views
         val views = RemoteViews(context.packageName, PrefUtils.getLayoutWidget(context, true))
-        resizeWidget(appWidgetOptions, views)
+        WidgetUtils.applyNoteWidgetWidth(views, appWidgetOptions)
 
         // Verify user authentication
         val simperium = EntryPointAccessors
@@ -177,7 +165,7 @@ class NoteWidgetLight : AppWidgetProvider() {
                     views.setTextColor(R.id.widget_text, context.resources.getColor(R.color.text_title_light, context.theme))
                     views.setTextViewText(R.id.widget_text_title, title)
                     views.setTextColor(R.id.widget_text_title, context.resources.getColor(R.color.text_title_light, context.theme))
-                    var contentSpan = SpannableStringBuilder(content)
+                    var contentSpan = SpannableStringBuilder(WidgetUtils.capWidgetContent(content))
                     contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
                         contentSpan,
                         ChecklistUtils.CHECKLIST_REGEX

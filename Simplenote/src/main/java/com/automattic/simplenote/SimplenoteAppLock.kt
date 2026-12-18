@@ -3,6 +3,9 @@ package com.automattic.simplenote
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.utils.AppLog
+import com.automattic.simplenote.utils.AuthUtils
 import org.wordpress.passcodelock.DefaultAppLock
 import org.wordpress.passcodelock.PasscodeUnlockActivity
 
@@ -33,6 +36,16 @@ class SimplenoteAppLock(app: Application) : DefaultAppLock(app) {
         }
     }
 
+    /**
+     * Once the lifecycle callbacks are unregistered, [onActivityDestroyed] can no longer clear
+     * [isAlreadyLocked], for example when logging out from an unlock screen over a widget configure
+     * activity clears the passcode. Clear it here so the next lock starts fresh.
+     */
+    override fun disable() {
+        super.disable()
+        isAlreadyLocked = false
+    }
+
     override fun onActivityResumed(activity: Activity) {
         if ((activity is NoteWidgetDarkConfigureActivity || activity is NoteWidgetLightConfigureActivity) &&
             isPasswordLocked() && !isAlreadyLocked
@@ -40,8 +53,30 @@ class SimplenoteAppLock(app: Application) : DefaultAppLock(app) {
             val intent = Intent(activity.applicationContext, PasscodeUnlockActivity::class.java)
             activity.startActivity(intent)
             isAlreadyLocked = true
+            markUnlockPending()
         } else {
             super.onActivityResumed(activity)
         }
+    }
+
+    override fun canSignOutToResetPasscode(): Boolean = true
+
+    /**
+     * Logs out the same way Settings does (which also clears the passcode and its Keystore key),
+     * then restarts at the note list so it shows the login screen.
+     */
+    override fun signOutToResetPasscode(activity: Activity) {
+        AppLog.add(AppLog.Type.ACTION, "Tapped log out to reset passcode (PasscodeUnlockActivity)")
+        AnalyticsTracker.track(
+            AnalyticsTracker.Stat.USER_SIGNED_OUT,
+            AnalyticsTracker.CATEGORY_USER,
+            "passcode_reset_sign_out_button",
+        )
+
+        AuthUtils.logOut(activity)
+
+        val intent = Intent(activity, NotesActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        activity.startActivity(intent)
     }
 }

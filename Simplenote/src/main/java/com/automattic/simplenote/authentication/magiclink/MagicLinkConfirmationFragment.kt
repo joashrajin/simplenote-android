@@ -18,6 +18,7 @@ import com.automattic.simplenote.R
 import com.automattic.simplenote.authentication.SignInFragment
 import com.automattic.simplenote.repositories.AccountRepository
 import com.automattic.simplenote.utils.HtmlCompat
+import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.CompleteMagicLinkViewModel
@@ -64,6 +65,7 @@ class MagicLinkConfirmationFragment : Fragment() {
             is MagicLinkUiState.Success -> {
                 completeMagicLinkViewModel.resetState()
                 hideDialogProgress()
+                LoginLinkRequests.clear(requireContext())
                 AccountStreams.logInWithToken(accountRepository, state.email, state.token)
                 activity?.finish()
             }

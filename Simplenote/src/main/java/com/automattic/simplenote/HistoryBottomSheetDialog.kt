@@ -130,10 +130,32 @@ class HistoryBottomSheetDialog(
             didTapButton = false
             showNow(manager, TAG)
             setProgressBar()
+            listener.onHistoryShown()
         }
     }
 
     fun didTapOnButton(): Boolean = didTapButton
+
+    /**
+     * A newer copy of the note synced while the sheet is open. It becomes the newest slider position, and the
+     * editor shows it when the slider is there or the revisions have not loaded. An older revision stays in view.
+     */
+    fun onNoteUpdated(updatedNote: Note) {
+        // Not the dialog's isShowing, which is false while the host is stopped and the sheet still open.
+        if (!isAdded || note == null) {
+            return
+        }
+
+        note = updatedNote
+        val revisions = noteRevisionsList
+
+        if (revisions == null) {
+            listener.onHistoryUpdateNote(updatedNote.content)
+        } else if (historySeekBar?.progress == revisions.size) {
+            listener.onHistoryUpdateNote(updatedNote.content)
+            historyDate?.text = DateTimeUtils.getDateTextString(requireContext(), updatedNote.modificationDate)
+        }
+    }
 
     fun updateProgressBar() {
         if (dialog?.isShowing == true) {
@@ -192,6 +214,7 @@ class HistoryBottomSheetDialog(
     }
 
     interface HistorySheetListener {
+        fun onHistoryShown()
         fun onHistoryCancelClicked()
         fun onHistoryDismissed()
         fun onHistoryRestoreClicked()

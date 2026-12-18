@@ -456,8 +456,9 @@ class NotesActivityCallbacksCharacterizationTest {
             return delegate.createNote(content, key)
         }
 
-        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) {
+        override suspend fun setTrashed(keys: List<String>, trashed: Boolean): List<Note> {
             this.trashed += keys.toList() to trashed
+            return emptyList()
         }
     }
 

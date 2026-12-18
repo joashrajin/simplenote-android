@@ -1,16 +1,26 @@
 package com.automattic.simplenote
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Looper
+import android.view.View
 import android.widget.EditText
+import android.widget.SeekBar
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.viewmodels.NoteListViewModel
+import com.google.android.material.navigation.NavigationView
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -22,6 +32,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Calendar
@@ -30,7 +41,9 @@ import java.util.Calendar
  * A large screen in landscape shows the note list and the editor pane side by side. A resume refreshes the list
  * without selecting a note, so the pane keeps the note the user opened. When another device trashed or deleted
  * that note meanwhile, the list drops it, and the pane must move off it as a local trash does instead of showing
- * a note that is no longer in the list and can still be edited. The production Simplenote application runs,
+ * a note that is no longer in the list and can still be edited. A sheet opened for the old note must not act on
+ * the new one, and an editor the user is typing in must not change notes under the cursor. A note that only
+ * leaves the list because of a search or the selected tag stays. The production Simplenote application runs,
  * because the editor loads its notes from the application's notes bucket. Robolectric's Bouncy Castle refuses
  * version 1 BKS key stores unless told otherwise, and the Simperium client loads one for its pinned certificates.
  */
@@ -125,6 +138,175 @@ class NotesActivityTabletTrashedNoteTest {
         assertEquals(SECOND_KEY, activatedKey())
     }
 
+    @Test
+    fun aRestoreFromHistoryOpenBeforeThePaneMovedLeavesTheNewNoteUnchanged() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        val sheet = previewOlderRevisionOfThePaneNote(SECOND_KEY)
+        assertEquals(OLDER_REVISION, paneText())
+
+        trashWhileOnScreen(SECOND_KEY)
+        waitUntil("the pane leaves the trashed note") { paneKey() != SECOND_KEY }
+        settle()
+        assertEquals(THIRD_KEY, paneKey())
+
+        // The user picks a revision and restores it, if the sheet is still there to do it.
+        if (sheet.isAdded) {
+            sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 1
+            idle()
+            sheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
+            settle()
+        }
+
+        assertEquals(THIRD_CONTENT, storedContent(THIRD_KEY))
+        assertEquals(THIRD_CONTENT, paneText())
+        assertFalse(sheet.isAdded)
+    }
+
+    @Test
+    fun cancellingHistoryAfterThePaneLostItsLastNoteDoesNotCrash() {
+        openNotes()
+        trashInBucket(SECOND_KEY)
+        trashInBucket(THIRD_KEY)
+        waitUntil("the list keeps only the open note") { listKeys() == listOf(FIRST_KEY) }
+        settle()
+        val sheet = previewOlderRevisionOfThePaneNote(FIRST_KEY)
+
+        trashWhileOnScreen(FIRST_KEY)
+        waitUntil("the pane shows the placeholder") { pane().isPlaceholderVisible() }
+        settle()
+
+        if (sheet.isAdded) {
+            sheet.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        }
+        settle()
+
+        assertTrue(pane().isPlaceholderVisible())
+        assertEquals(null, paneKey())
+        assertFalse(sheet.isAdded)
+    }
+
+    @Test
+    fun publishingFromAShareSheetOpenBeforeThePaneMovedPublishesNothing() {
+        goOnline()
+        openNotes()
+        selectInList(SECOND_KEY)
+        pane().shareNote()
+        idle()
+        val sheet: ShareBottomSheetDialog = ReflectionHelpers.getField(pane(), "mShareBottomSheet")
+        assertTrue(sheet.isAdded)
+
+        trashWhileOnScreen(SECOND_KEY)
+        waitUntil("the pane leaves the trashed note") { paneKey() != SECOND_KEY }
+        settle()
+        assertEquals(THIRD_KEY, paneKey())
+
+        if (sheet.isAdded) {
+            sheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
+            settle()
+        }
+
+        assertFalse(application.mBuckets.notes.get(THIRD_KEY).isPublished)
+        assertFalse(application.mBuckets.notes.get(SECOND_KEY).isPublished)
+        assertFalse(sheet.isAdded)
+    }
+
+    @Test
+    fun aNoteTrashedByASyncWhileTypingKeepsTheTypingOutOfOtherNotes() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        typeInPane(TYPED_CONTENT)
+
+        trashWhileOnScreen(SECOND_KEY)
+        waitUntil("the pane leaves the trashed note") { paneKey() != SECOND_KEY }
+        settle()
+        // The user keeps typing.
+        editor().append(MORE_TYPING)
+        runAutosave()
+
+        assertEquals(FIRST_CONTENT, storedContent(FIRST_KEY))
+        assertEquals(THIRD_CONTENT, storedContent(THIRD_KEY))
+        assertEquals(TYPED_CONTENT, storedContent(SECOND_KEY))
+        assertEquals(3, application.mBuckets.notes.count())
+        assertTrue(pane().isPlaceholderVisible())
+        assertEquals(null, activatedKey())
+    }
+
+    @Test
+    fun aNoteDeletedElsewhereLeavesThePaneForTheNextNote() {
+        openNotes()
+        selectInList(SECOND_KEY)
+
+        returnFromHome { deleteInBucket(SECOND_KEY) }
+        waitUntil("the pane leaves the deleted note") { paneKey() != SECOND_KEY }
+        settle()
+
+        assertEquals(listOf(FIRST_KEY, THIRD_KEY), listKeys())
+        assertEquals(THIRD_KEY, paneKey())
+        assertEquals(THIRD_CONTENT, paneText())
+    }
+
+    @Test
+    fun aNoteDeletedByASyncWhileTypingKeepsTheTypingInANewNote() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        typeInPane(TYPED_CONTENT)
+
+        deleteWhileOnScreen(SECOND_KEY)
+        waitUntil("the pane leaves the deleted note") { paneKey() != SECOND_KEY }
+        settle()
+        editor().append(MORE_TYPING)
+        runAutosave()
+
+        assertEquals(FIRST_CONTENT, storedContent(FIRST_KEY))
+        assertEquals(THIRD_CONTENT, storedContent(THIRD_KEY))
+        assertEquals(null, storedContent(SECOND_KEY))
+        assertNotNull(storedNoteKeyWithContent(TYPED_CONTENT))
+        assertTrue(pane().isPlaceholderVisible())
+    }
+
+    @Test
+    fun aNoteThatNoLongerMatchesTheSearchStaysInThePane() {
+        openNotes()
+        noteListFragment().searchNotes(SEARCH_QUERY, true)
+        waitUntil("the search lists only the second note") { listKeys() == listOf(SECOND_KEY) }
+        selectInList(SECOND_KEY)
+
+        editWhileOnScreen(SECOND_KEY, UNMATCHED_CONTENT)
+        waitUntil("the search drops the edited note") { listKeys().isEmpty() }
+        settle()
+
+        assertEquals(SECOND_KEY, paneKey())
+        assertFalse(pane().isPlaceholderVisible())
+    }
+
+    @Test
+    fun aNoteThatLeavesTheSelectedTagStaysInThePane() {
+        TagUtils.createTagIfMissing(application.mBuckets.tags, TAG)
+        listOf(FIRST_KEY, SECOND_KEY, THIRD_KEY).forEach { key ->
+            val note: Note = application.mBuckets.notes.get(key)
+            note.setTagString(TAG)
+            note.save()
+        }
+        waitUntil("the notes are tagged") {
+            listOf(FIRST_KEY, SECOND_KEY, THIRD_KEY).all { storedTags(it) == listOf(TAG) } &&
+                application.mBuckets.tags.count() == 1
+        }
+        openNotes()
+        selectTagInDrawer(TAG)
+        selectInList(SECOND_KEY)
+
+        val note: Note = application.mBuckets.notes.get(SECOND_KEY)
+        note.setTagString("")
+        note.save()
+        waitUntil("the tag drops the second note") { listKeys() == listOf(FIRST_KEY, THIRD_KEY) }
+        settle()
+
+        assertEquals(SECOND_KEY, paneKey())
+        assertEquals(SECOND_CONTENT, paneText())
+        assertFalse(pane().isPlaceholderVisible())
+    }
+
     private fun openNotes() {
         controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
         waitUntil("the pane shows the first note") { paneKey() == FIRST_KEY && paneText() == FIRST_CONTENT }
@@ -164,6 +346,100 @@ class NotesActivityTabletTrashedNoteTest {
         settle()
     }
 
+    // Two older revisions of the pane's note, with the slider on the oldest, as the history sheet shows them.
+    private fun previewOlderRevisionOfThePaneNote(key: String): HistoryBottomSheetDialog {
+        val pane = pane()
+        val sheet: HistoryBottomSheetDialog = ReflectionHelpers.getField(pane, "mHistoryBottomSheet")
+        sheet.show(pane.parentFragmentManager, ReflectionHelpers.getField<Note>(pane, "mNote"))
+        val revisions = listOf(OLDER_REVISION, NEWER_REVISION).map { content ->
+            Note(key).apply {
+                this.content = content
+                modificationDate = Calendar.getInstance()
+            }
+        }
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(revisions))
+        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        idle()
+        return sheet
+    }
+
+    // The user puts the cursor in the pane and types; the autosave has not run yet.
+    private fun typeInPane(text: String) {
+        val editor = editor()
+        editor.requestFocus()
+        editor.setText(text)
+        assertTrue(editor.hasFocus())
+    }
+
+    // What a foreground sync does: the bucket changes while the notes screen shows, and the list refreshes.
+    private fun trashWhileOnScreen(key: String) {
+        trashInBucket(key)
+        controller.get().onNotesChanged()
+    }
+
+    private fun deleteWhileOnScreen(key: String) {
+        deleteInBucket(key)
+        controller.get().onNotesChanged()
+    }
+
+    private fun editWhileOnScreen(key: String, content: String) {
+        val note: Note = application.mBuckets.notes.get(key)
+        note.content = content
+        note.save()
+        waitUntil("$key is stored with its new content") { storedContent(key) == content }
+        controller.get().onNotesChanged()
+    }
+
+    // What a sync of a delete from another device, e.g. an emptied trash, leaves in the bucket.
+    private fun deleteInBucket(key: String) {
+        val note: Note = application.mBuckets.notes.get(key)
+        note.delete()
+        waitUntil("$key is deleted") { storedContent(key) == null }
+    }
+
+    private fun selectTagInDrawer(tag: String) {
+        val menu = controller.get().findViewById<NavigationView>(R.id.navigation_view).menu
+        waitUntil("the drawer lists the tag") {
+            (0 until menu.size()).any { menu.getItem(it).title.toString() == tag }
+        }
+        val item = (0 until menu.size()).map { menu.getItem(it) }.first { it.title.toString() == tag }
+        menu.performIdentifierAction(item.itemId, 0)
+        waitUntil("the list shows the tag's notes") { activatedKey() != null && listKeys().size == 3 }
+        settle()
+    }
+
+    private fun goOnline() {
+        val connectivity = application.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val online = ShadowNetworkCapabilities.newInstance()
+        shadowOf(online).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        shadowOf(connectivity).setNetworkCapabilities(connectivity.activeNetwork, online)
+    }
+
+    private fun runAutosave() {
+        ReflectionHelpers.getField<Runnable>(pane(), "mAutoSaveRunnable").run()
+        settle()
+    }
+
+    private fun editor(): EditText = ReflectionHelpers.getField(pane(), "mContentEditText")
+
+    private fun storedTags(key: String): List<String>? =
+        runCatching { application.mBuckets.notes.get(key).tags.toList() }.getOrNull()
+
+    private fun storedNoteKeyWithContent(content: String): String? {
+        val cursor = application.mBuckets.notes.allObjects()
+        try {
+            while (cursor.moveToNext()) {
+                val note = cursor.getObject()
+                if (note.content == content) {
+                    return note.simperiumKey
+                }
+            }
+        } finally {
+            cursor.close()
+        }
+        return null
+    }
+
     private fun saveNote(key: String, content: String, minutesAgo: Int) {
         val note: Note = application.mBuckets.notes.newObject(key)
         note.content = content
@@ -179,7 +455,7 @@ class NotesActivityTabletTrashedNoteTest {
 
     private fun paneKey(): String? = ReflectionHelpers.getField<Note?>(pane(), "mNote")?.simperiumKey
 
-    private fun paneText(): String = ReflectionHelpers.getField<EditText>(pane(), "mContentEditText").text.toString()
+    private fun paneText(): String = editor().text.toString()
 
     private fun listKeys(): List<String> = noteListFragment().mNotesAdapter.currentList.map { it.item.simperiumKey }
 
@@ -246,6 +522,13 @@ class NotesActivityTabletTrashedNoteTest {
         private const val FIRST_CONTENT = "First note"
         private const val SECOND_CONTENT = "Second note"
         private const val THIRD_CONTENT = "Third note"
+        private const val OLDER_REVISION = "Second note, oldest revision"
+        private const val NEWER_REVISION = "Second note, newer revision"
+        private const val TYPED_CONTENT = "Second note, typed in the pane"
+        private const val MORE_TYPING = " and more"
+        private const val SEARCH_QUERY = "Second"
+        private const val UNMATCHED_CONTENT = "Renamed elsewhere"
+        private const val TAG = "work"
 
         @JvmStatic
         @BeforeClass

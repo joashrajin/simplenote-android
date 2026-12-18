@@ -358,6 +358,40 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         selectInPlaceOfRemovedNote(if (positionToSelect != -1) currentItems[positionToSelect] else null)
     }
 
+    /**
+     * The user removes notes for good from here: Delete forever removes [removedKeys], Empty Trash every trashed
+     * note. Simperium removes them one at a time, and the list refreshes in between. Clear the selection first,
+     * so none of those refreshes takes the move for a note deleted elsewhere. Returns the note to open once the
+     * removal is done: the next note after the open one that the list keeps, else the one before it, or null.
+     */
+    fun beginLocalRemoval(removedKeys: Collection<String>?): String? {
+        val activated = activatedNoteId
+        val removedPosition = currentItems.indexOfFirst { it.simperiumKey == activated }
+        val noteToOpen = if (removedKeys == null || removedPosition < 0) {
+            null
+        } else {
+            val keeps = { item: NoteListItem -> item.simperiumKey !in removedKeys }
+            currentItems.subList(removedPosition + 1, currentItems.size).firstOrNull(keeps)
+                ?: currentItems.subList(0, removedPosition).lastOrNull(keeps)
+        }
+
+        activatedNoteId = null
+        pendingSelectedNoteId = null
+        pendingSelectFirstNote = false
+        submitAdapterRows()
+        return noteToOpen?.simperiumKey
+    }
+
+    // After [beginLocalRemoval]: opens the note it returned if the list still has it, else the placeholder.
+    fun finishLocalRemoval(noteToOpen: String?) {
+        val activity = getActivity()
+        if (activity == null || !DisplayUtils.isLargeScreenLandscape(activity)) {
+            return
+        }
+
+        selectInPlaceOfRemovedNote(currentItems.firstOrNull { it.simperiumKey == noteToOpen })
+    }
+
     // Opens [noteToSelect] in the two-pane editor, or shows its placeholder when no note is left to open.
     private fun selectInPlaceOfRemovedNote(noteToSelect: NoteListItem?) {
         if (noteToSelect != null) {

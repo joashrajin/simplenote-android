@@ -324,6 +324,9 @@ class NoteEditorFragment :
         }
     }
     private var mPublishingSnackbar: Snackbar? = null
+    private var mPublishResultSnackbar: Snackbar? = null
+    // The note the pending publish or unpublish was started for, so its result never acts on another note.
+    private var mPublishNoteKey: String? = null
     private var mHideActionOnSuccess = false
 
     // Resets note publish status if Simperium never returned the new publish status
@@ -331,8 +334,13 @@ class NoteEditorFragment :
         if (!isAdded) return@Runnable
 
         requireActivity().runOnUiThread {
-            mNote!!.isPublished = !mNote!!.isPublished
-            mNote!!.save()
+            val note = mNote ?: return@runOnUiThread
+            if (note.simperiumKey != mPublishNoteKey) {
+                return@runOnUiThread
+            }
+
+            note.isPublished = !note.isPublished
+            note.save()
 
             updatePublishedState(false)
         }
@@ -1270,11 +1278,21 @@ class NoteEditorFragment :
      * the note the pane showed then, and must not restore a revision into, publish or share a different one.
      */
     private fun closeSheetsBeforeNoteChange() {
+        // A remote update held while History showed belongs to the note the pane leaves; applying it now would
+        // make that note current again, e.g. over the placeholder.
+        mHasRemoteUpdateDuringHistory = false
         closeHistory()
         mShareSheetNoteKey = null
         mShareBottomSheet?.takeIf { it.isAdded }?.dismissAllowingStateLoss()
         // As onPause does: a publish still waiting for its confirmation must not flip the next note's flag.
         mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
+        // Nor may its snackbars report on, undo or retry for the next note.
+        mPublishingSnackbar?.dismiss()
+        mPublishingSnackbar = null
+        mPublishResultSnackbar?.dismiss()
+        mPublishResultSnackbar = null
+        mPublishNoteKey = null
+        mHideActionOnSuccess = false
     }
 
     // True while the user is typing in this editor: its content or tag field has the focus.
@@ -1957,6 +1975,7 @@ class NoteEditorFragment :
             // before the write launches so the onPause disarm and the remote-confirm cancel
             // always run after the arm, as they did around the legacy synchronous save.
             mPublishTimeoutHandler?.postDelayed(mPublishTimeoutRunnable, PUBLISH_TIMEOUT)
+            mPublishNoteKey = mNote!!.simperiumKey
 
             mNoteEditorStreams!!.setPublished(mNote!!.simperiumKey, isPublished) { refreshed ->
                 if (refreshed != null) {
@@ -1977,51 +1996,55 @@ class NoteEditorFragment :
 
         publishingSnackbar.dismiss()
         mPublishingSnackbar = null
+        val publishNoteKey = mPublishNoteKey
+        mPublishNoteKey = null
+        val note = mNote
+        if (note == null || note.simperiumKey != publishNoteKey) {
+            // The result is for a note the editor no longer shows.
+            mHideActionOnSuccess = false
+            return
+        }
 
-        if (isSuccess && isAdded) {
-            if (mNote!!.isPublished) {
+        val resultSnackbar = if (isSuccess && isAdded) {
+            if (note.isPublished) {
                 if (mHideActionOnSuccess) {
-                    Snackbar.make(mRootView!!, R.string.publish_successful, Snackbar.LENGTH_LONG).show()
+                    Snackbar.make(mRootView!!, R.string.publish_successful, Snackbar.LENGTH_LONG)
                 } else {
                     Snackbar.make(mRootView!!, R.string.publish_successful, Snackbar.LENGTH_LONG)
-                        .setAction(R.string.undo) {
-                            mHideActionOnSuccess = true
-                            unpublishNote()
-                        }
-                        .show()
+                        .setAction(R.string.undo) { actOnPublishedNote(publishNoteKey) { unpublishNote() } }
                 }
             } else {
                 if (mHideActionOnSuccess) {
-                    Snackbar.make(mRootView!!, R.string.unpublish_successful, Snackbar.LENGTH_LONG).show()
+                    Snackbar.make(mRootView!!, R.string.unpublish_successful, Snackbar.LENGTH_LONG)
                 } else {
                     Snackbar.make(mRootView!!, R.string.unpublish_successful, Snackbar.LENGTH_LONG)
-                        .setAction(R.string.undo) {
-                            mHideActionOnSuccess = true
-                            publishNote()
-                        }
-                        .show()
+                        .setAction(R.string.undo) { actOnPublishedNote(publishNoteKey) { publishNote() } }
                 }
             }
         } else {
-            if (mNote!!.isPublished) {
+            if (note.isPublished) {
                 Snackbar.make(mRootView!!, R.string.unpublish_error, Snackbar.LENGTH_LONG)
-                    .setAction(R.string.retry) {
-                        mHideActionOnSuccess = true
-                        unpublishNote()
-                    }
-                    .show()
+                    .setAction(R.string.retry) { actOnPublishedNote(publishNoteKey) { unpublishNote() } }
             } else {
                 Snackbar.make(mRootView!!, R.string.publish_error, Snackbar.LENGTH_LONG)
-                    .setAction(R.string.retry) {
-                        mHideActionOnSuccess = true
-                        publishNote()
-                    }
-                    .show()
+                    .setAction(R.string.retry) { actOnPublishedNote(publishNoteKey) { publishNote() } }
             }
         }
+        mPublishResultSnackbar = resultSnackbar
+        resultSnackbar.show()
 
         mHideActionOnSuccess = false
         requireActivity().invalidateOptionsMenu()
+    }
+
+    // An Undo or Retry acts only while the editor still shows the note whose publish result it came with.
+    private fun actOnPublishedNote(noteKey: String?, action: () -> Unit) {
+        if (!isAdded || mNote?.simperiumKey != noteKey) {
+            return
+        }
+
+        mHideActionOnSuccess = true
+        action()
     }
 
     private fun publishNote() {

@@ -1022,6 +1022,9 @@ class NotesActivity :
             alert.setPositiveButton(R.string.empty) { _, _ ->
                 // The menu rebuilt after the icon animation must not reseed from the pre-empty count.
                 mLastTrashedNoteCount = 0
+                // The pane's note is among those being purged: leave it before the purge's refreshes arrive.
+                mNoteListFragment?.beginLocalRemoval(null)
+                showDetailPlaceholder()
                 mNotesActivityStreams!!.emptyTrash { showDetailPlaceholder() }
                 setIconAfterAnimation(item, R.drawable.ic_trash_disabled_24dp, R.string.empty_trash)
                 AnalyticsTracker.track(
@@ -1740,6 +1743,18 @@ class NotesActivity :
             getNoteListFragment().setEmptyListButton("")
             getNoteListFragment().setEmptyListImage(R.drawable.ic_notes_24dp)
             getNoteListFragment().setEmptyListMessage(getString(R.string.empty_notes_all))
+        }
+    }
+
+    // The user deletes [key] for good from here. Returns the note to open once it is gone, for large landscape.
+    fun beginLocalPermanentDelete(key: String): String? = mNoteListFragment?.beginLocalRemoval(listOf(key))
+
+    fun finishLocalPermanentDelete(noteToOpen: String?) {
+        val noteListFragment = mNoteListFragment
+        if (noteListFragment != null) {
+            noteListFragment.finishLocalRemoval(noteToOpen)
+        } else {
+            showDetailPlaceholder()
         }
     }
 

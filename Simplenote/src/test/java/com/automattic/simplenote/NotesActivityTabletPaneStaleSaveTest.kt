@@ -11,6 +11,7 @@ import com.automattic.simplenote.utils.PrefUtils
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
@@ -25,6 +26,7 @@ import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Calendar
+import java.util.concurrent.Executor
 
 /**
  * The two-pane editor keeps its note and text while NotesActivity is in the background, and stops hearing of
@@ -42,6 +44,7 @@ class NotesActivityTabletPaneStaleSaveTest {
     private lateinit var application: Simplenote
     private lateinit var controller: ActivityController<NotesActivity>
     private var editorController: ActivityController<NoteEditorActivity>? = null
+    private var laggingStore: LaggingStore? = null
 
     @Before
     fun storeNotes() {
@@ -65,6 +68,10 @@ class NotesActivityTabletPaneStaleSaveTest {
 
     @After
     fun closeNotes() {
+        laggingStore?.let { store ->
+            store.catchUp()
+            ReflectionHelpers.setField(application.mBuckets.notes, "mExecutor", store.original)
+        }
         runCatching { editorController?.pause()?.stop()?.destroy() }
         runCatching { controller.pause().stop().destroy() }
     }
@@ -149,6 +156,46 @@ class NotesActivityTabletPaneStaleSaveTest {
         )
     }
 
+    @Test
+    fun typingSavedOnPauseSurvivesAResumeBeforeTheSaveIsStored() {
+        openNotes()
+        editor().setText(TYPED_CONTENT)
+        val store = lagNotesStore()
+
+        // The pause save is held, so the resumed pane still finds the stored copy from before it.
+        awayFromNotes {}
+        assertEquals(TYPED_CONTENT, paneText())
+
+        store.catchUp()
+        settle()
+        assertEquals(TYPED_CONTENT, paneText())
+
+        // The next keystroke saves the text the pane shows.
+        editor().append("!")
+        runAutosave()
+        assertEquals("$TYPED_CONTENT!", settledStoredContent(OPEN_KEY))
+    }
+
+    @Test
+    fun aTagAddedWhileTheOwnSaveIsUnstoredKeepsTheTypedText() {
+        openNotes()
+        editor().setText(TYPED_CONTENT)
+        val store = lagNotesStore()
+
+        awayFromNotes {}
+        // An autosave reads the stored copy while the pause save is still held, then a tag add saves the note.
+        runAutosave()
+        pane().onTagAdded(TAG)
+        idle()
+
+        store.catchUp()
+        settle()
+        val stored: Note = application.mBuckets.notes.get(OPEN_KEY)
+        assertEquals(TYPED_CONTENT, stored.content)
+        assertTrue(stored.tags.contains(TAG))
+        assertEquals(TYPED_CONTENT, paneText())
+    }
+
     private fun openNotes() {
         controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
         waitUntil("the pane shows the open note") { paneKey() == OPEN_KEY && paneText() == OPEN_CONTENT }
@@ -193,6 +240,15 @@ class NotesActivityTabletPaneStaleSaveTest {
     private fun runAutosave() {
         ReflectionHelpers.getField<Runnable>(pane(), "mAutoSaveRunnable").run()
         settle()
+    }
+
+    // From now on the notes bucket stores nothing until the returned store catches up.
+    private fun lagNotesStore(): LaggingStore {
+        val bucket = application.mBuckets.notes
+        val store = LaggingStore(ReflectionHelpers.getField(bucket, "mExecutor"))
+        ReflectionHelpers.setField(bucket, "mExecutor", store)
+        laggingStore = store
+        return store
     }
 
     private fun saveNote(key: String, content: String, minutesAgo: Int) {
@@ -267,6 +323,37 @@ class NotesActivityTabletPaneStaleSaveTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
     }
 
+    /**
+     * Holds the notes bucket's background work, saves included, the way its executor lags when index and ghost work
+     * pile up during a large sync. Bucket.get still reads the store, so it returns the copy from before a held save.
+     */
+    private class LaggingStore(val original: Executor) : Executor {
+        private val held = ArrayList<Runnable>()
+        private var isLagging = true
+
+        override fun execute(task: Runnable) {
+            val isHeld = synchronized(held) {
+                if (isLagging) {
+                    held.add(task)
+                }
+                isLagging
+            }
+
+            if (!isHeld) {
+                original.execute(task)
+            }
+        }
+
+        // Runs the held work in order on the calling thread, then hands new work to the executor again.
+        fun catchUp() {
+            val tasks = synchronized(held) {
+                isLagging = false
+                held.toList().also { held.clear() }
+            }
+            tasks.forEach { it.run() }
+        }
+    }
+
     companion object {
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val SETTLE_MILLIS = 1_500L
@@ -277,6 +364,8 @@ class NotesActivityTabletPaneStaleSaveTest {
         private const val NEWER_CONTENT = "Open note, edited on another device"
         private const val WIDGET_CONTENT = "Open note, edited from a widget"
         private const val LOCAL_CONTENT = "Open note, edited in the paused pane"
+        private const val TYPED_CONTENT = "Open note, typed in the pane before it paused"
+        private const val TAG = "typed"
 
         @JvmStatic
         @BeforeClass

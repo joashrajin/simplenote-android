@@ -188,6 +188,13 @@ class NoteEditorFragment :
     @Volatile
     private var mSyncedStoredContent: String? = null
 
+    // This editor's saves that the bucket hasn't stored yet: until then the stored copy predates them, which is not
+    // a change made elsewhere. On resume, a check that met one waits for it to be stored and runs again.
+    private val mOwnSaves = PendingNoteSaves { key -> onOwnSavesStored(key) }
+
+    @Volatile
+    private var mIsChangedWhileAwayCheckWaiting = false
+
     private var mError: LinearLayout? = null
     private var mNoteMarkdownFragment: NoteMarkdownFragment? = null
     private var mPreferences: SharedPreferences? = null
@@ -354,6 +361,7 @@ class NoteEditorFragment :
         mInfoBottomSheet = InfoBottomSheetDialog()
         mShareBottomSheet = ShareBottomSheetDialog(this, this)
         mHistoryBottomSheet = HistoryBottomSheetDialog(this, this)
+        mNotesBucket.addOnSaveObjectListener(mOwnSaves)
 
         viewModel = ViewModelProvider(this)[NoteEditorViewModel::class.java]
         setObservers()
@@ -743,19 +751,39 @@ class NoteEditorFragment :
      * A paused editor stops hearing of changes to its note once anything saves, so an edit synced from another
      * device or made in another editor, e.g. one a widget opened, never reached it. Its own edits were saved on
      * pause. Show the stored note when only it changed, rather than letting the next save write the old text
-     * over it.
+     * over it. The note is read off the main thread.
      */
     private fun showNoteChangedWhileAway() {
         val openNote = mNote ?: return
-        val contentEditText = mContentEditText ?: return
 
-        if (mIsLoadingNote) {
+        if (mContentEditText == null || mIsLoadingNote) {
             return
         }
 
-        val storedNote = try {
-            mNotesBucket.get(openNote.simperiumKey)
-        } catch (exception: BucketObjectMissingException) {
+        val readGeneration = mOwnSaves.generation
+        mNoteEditorStreams!!.loadNote(openNote.simperiumKey) { storedNote ->
+            if (storedNote != null) {
+                showStoredNoteChangedWhileAway(storedNote, readGeneration)
+            }
+        }
+    }
+
+    private fun showStoredNoteChangedWhileAway(storedNote: Note, readGeneration: Long) {
+        val contentEditText = mContentEditText ?: return
+
+        if (!isResumed || mIsLoadingNote || mNote?.simperiumKey != storedNote.simperiumKey) {
+            return
+        }
+
+        if (mOwnSaves.hasPending(storedNote.simperiumKey)) {
+            // The stored copy predates this editor's own save, e.g. its pause save: check again once it is stored.
+            mIsChangedWhileAwayCheckWaiting = true
+            return
+        }
+
+        if (mOwnSaves.generation != readGeneration) {
+            // An own save was handed over or stored during the read, which may predate it.
+            showNoteChangedWhileAway()
             return
         }
 
@@ -775,6 +803,20 @@ class NoteEditorFragment :
             refreshContent(isNoteUpdate = true, saveUpdate = false)
         } else {
             keepEditsChangedElsewhere(storedNote, editorContent)
+        }
+    }
+
+    // Runs on the bucket's executor once the last pending own save of the note is stored.
+    private fun onOwnSavesStored(key: String) {
+        if (!mIsChangedWhileAwayCheckWaiting) {
+            return
+        }
+
+        Handler(Looper.getMainLooper()).post {
+            if (mIsChangedWhileAwayCheckWaiting && isResumed && mNote?.simperiumKey == key) {
+                mIsChangedWhileAwayCheckWaiting = false
+                showNoteChangedWhileAway()
+            }
         }
     }
 
@@ -848,6 +890,7 @@ class NoteEditorFragment :
     override fun onPause() {
         super.onPause() // Always call the superclass method first
         mIsPaused = true
+        mIsChangedWhileAwayCheckWaiting = false
 
         mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
         mKeyboardState.onPause()
@@ -883,6 +926,7 @@ class NoteEditorFragment :
         super.onDestroy()
         mNoteEditorStreams!!.stopChangeCollection()
         mNotesBucket.removeOnBeforeUpdateObjectListener(this)
+        mNotesBucket.removeOnSaveObjectListener(mOwnSaves)
         AppLog.add(Type.SYNC, "Removed note bucket listener (NoteEditorFragment)")
         AppLog.add(Type.SCREEN, "Destroyed (NoteEditorFragment)")
     }
@@ -1792,7 +1836,9 @@ class NoteEditorFragment :
 
             val editorContent = mContentEditText!!.plainTextContent
             val hasLocalEdits = editorContent != mSyncedEditorContent
-            val changedElsewhere = note.content != mSyncedStoredContent
+            // Until this editor's own save is stored, the stored copy predates it: no change was made elsewhere.
+            val isOwnSavePending = mOwnSaves.hasPending(note.simperiumKey)
+            val changedElsewhere = !isOwnSavePending && note.content != mSyncedStoredContent
 
             if (changedElsewhere && hasLocalEdits && editorContent != note.content &&
                 !mNoteEditorStreams!!.isCollectingChanges
@@ -1806,6 +1852,12 @@ class NoteEditorFragment :
             val isEditorOutOfDate = changedElsewhere && !hasLocalEdits
             val content = if (isEditorOutOfDate) note.content else editorContent
 
+            if (isOwnSavePending && !hasLocalEdits) {
+                // The pending save stores the editor's text. mNote takes it too, so a later save of the whole note,
+                // e.g. a tag add or a Markdown toggle, can't write the older stored copy back.
+                note.content = content
+            }
+
             if (note.hasChanges(content, note.isPinned, mIsMarkdownEnabled, mIsPreviewEnabled)) {
                 if (!TextUtils.equals(note.content, content)) {
                     clearSearchMatches()
@@ -1814,7 +1866,7 @@ class NoteEditorFragment :
                 note.modificationDate = Calendar.getInstance()
                 note.isMarkdownEnabled = mIsMarkdownEnabled
                 note.isPreviewEnabled = mIsPreviewEnabled
-                note.save()
+                mOwnSaves.save(note)
 
                 AnalyticsTracker.track(
                     EDITOR_NOTE_EDITED,
@@ -2134,6 +2186,7 @@ class NoteEditorFragment :
     private fun loadNote(noteID: String?) {
         mContentEditText!!.removeTextChangedListener(this)
         mIsLoadingNote = true
+        mIsChangedWhileAwayCheckWaiting = false
         mHasRemoteUpdateDuringHistory = false
 
         mNoteEditorStreams!!.loadNote(noteID!!) { note -> onNoteLoaded(note) }

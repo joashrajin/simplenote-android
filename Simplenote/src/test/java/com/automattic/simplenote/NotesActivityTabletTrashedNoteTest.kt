@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.RevisionsResult
+import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.viewmodels.NoteListViewModel
@@ -150,13 +151,15 @@ class NotesActivityTabletTrashedNoteTest {
         settle()
         assertEquals(THIRD_KEY, paneKey())
 
-        // The user picks a revision and restores it, if the sheet is still there to do it.
+        // The user picks a revision and restores it if the sheet is still there; a closed one can only call late.
         if (sheet.isAdded) {
             sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 1
             idle()
             sheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
-            settle()
+        } else {
+            pane().onHistoryRestoreClicked()
         }
+        settle()
 
         assertEquals(THIRD_CONTENT, storedContent(THIRD_KEY))
         assertEquals(THIRD_CONTENT, paneText())
@@ -178,6 +181,9 @@ class NotesActivityTabletTrashedNoteTest {
 
         if (sheet.isAdded) {
             sheet.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        } else {
+            pane().onHistoryCancelClicked()
+            pane().onHistoryDismissed()
         }
         settle()
 
@@ -188,9 +194,9 @@ class NotesActivityTabletTrashedNoteTest {
 
     @Test
     fun publishingFromAShareSheetOpenBeforeThePaneMovedPublishesNothing() {
-        goOnline()
         openNotes()
         selectInList(SECOND_KEY)
+        goOnline()
         pane().shareNote()
         idle()
         val sheet: ShareBottomSheetDialog = ReflectionHelpers.getField(pane(), "mShareBottomSheet")
@@ -201,14 +207,25 @@ class NotesActivityTabletTrashedNoteTest {
         settle()
         assertEquals(THIRD_KEY, paneKey())
 
+        // The user taps Publish if the sheet is still there; a closed one can only call late.
         if (sheet.isAdded) {
             sheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
-            settle()
+        } else {
+            pane().onSharePublishClicked()
         }
+        settle()
 
         assertFalse(application.mBuckets.notes.get(THIRD_KEY).isPublished)
         assertFalse(application.mBuckets.notes.get(SECOND_KEY).isPublished)
         assertFalse(sheet.isAdded)
+
+        // A share sheet opened for the new note still publishes it.
+        pane().shareNote()
+        idle()
+        assertTrue(sheet.isAdded)
+        sheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
+        waitUntil("the new note is stored as published") { application.mBuckets.notes.get(THIRD_KEY).isPublished }
+        assertFalse(application.mBuckets.notes.get(SECOND_KEY).isPublished)
     }
 
     @Test
@@ -266,17 +283,21 @@ class NotesActivityTabletTrashedNoteTest {
     }
 
     @Test
-    fun aNoteThatNoLongerMatchesTheSearchStaysInThePane() {
+    fun aNoteThatTheSearchLeavesOutStaysInThePane() {
         openNotes()
-        noteListFragment().searchNotes(SEARCH_QUERY, true)
-        waitUntil("the search lists only the second note") { listKeys() == listOf(SECOND_KEY) }
         selectInList(SECOND_KEY)
 
-        editWhileOnScreen(SECOND_KEY, UNMATCHED_CONTENT)
-        waitUntil("the search drops the edited note") { listKeys().isEmpty() }
+        val refreshesBefore = refreshSequence()
+        noteListFragment().searchNotes(SEARCH_QUERY, true)
+        waitUntil("the search leaves out the open note") {
+            refreshSequence() > refreshesBefore && SECOND_KEY !in listKeys()
+        }
+        // A foreground sync refreshes the list while the search shows.
+        controller.get().onNotesChanged()
         settle()
 
         assertEquals(SECOND_KEY, paneKey())
+        assertEquals(SECOND_CONTENT, paneText())
         assertFalse(pane().isPlaceholderVisible())
     }
 
@@ -382,14 +403,6 @@ class NotesActivityTabletTrashedNoteTest {
         controller.get().onNotesChanged()
     }
 
-    private fun editWhileOnScreen(key: String, content: String) {
-        val note: Note = application.mBuckets.notes.get(key)
-        note.content = content
-        note.save()
-        waitUntil("$key is stored with its new content") { storedContent(key) == content }
-        controller.get().onNotesChanged()
-    }
-
     // What a sync of a delete from another device, e.g. an emptied trash, leaves in the bucket.
     private fun deleteInBucket(key: String) {
         val note: Note = application.mBuckets.notes.get(key)
@@ -408,11 +421,15 @@ class NotesActivityTabletTrashedNoteTest {
         settle()
     }
 
+    // NetworkUtils reads NetworkCapabilities, and Robolectric's default network has none.
     private fun goOnline() {
-        val connectivity = application.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val online = ShadowNetworkCapabilities.newInstance()
-        shadowOf(online).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        shadowOf(connectivity).setNetworkCapabilities(connectivity.activeNetwork, online)
+        listOf<Context>(application, controller.get()).forEach { context ->
+            val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val online = ShadowNetworkCapabilities.newInstance()
+            shadowOf(online).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            shadowOf(connectivity).setNetworkCapabilities(connectivity.activeNetwork, online)
+        }
+        assertTrue(NetworkUtils.isNetworkAvailable(controller.get()))
     }
 
     private fun runAutosave() {
@@ -526,8 +543,7 @@ class NotesActivityTabletTrashedNoteTest {
         private const val NEWER_REVISION = "Second note, newer revision"
         private const val TYPED_CONTENT = "Second note, typed in the pane"
         private const val MORE_TYPING = " and more"
-        private const val SEARCH_QUERY = "Second"
-        private const val UNMATCHED_CONTENT = "Renamed elsewhere"
+        private const val SEARCH_QUERY = "Third"
         private const val TAG = "work"
 
         @JvmStatic

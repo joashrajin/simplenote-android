@@ -379,7 +379,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
      * A refresh that is not a navigation selection keeps the pane's note, but the note may have left the list
      * because another device trashed or deleted it. Move the pane as a local trash does: to the next note the
      * list still has after it, else the one before it, else the placeholder. A note that left the list for any
-     * other reason, e.g. a search that does not match it, stays in the pane.
+     * other reason, e.g. a search that does not match it, stays in the pane. While the user types in the pane,
+     * it shows the placeholder instead, so the next keystrokes cannot land in another note.
      */
     private fun moveSelectionOffRemovedNote(previousItems: List<NoteListItem>) {
         val activated = activatedNoteId ?: return
@@ -387,6 +388,14 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         if (pendingSelectFirstNote || pendingSelectedNoteId != null ||
             currentItems.any { it.simperiumKey == activated } || !isTrashedOrDeleted(activated)
         ) {
+            return
+        }
+
+        val notesActivity = getActivity() as? NotesActivity
+        if (notesActivity != null && notesActivity.isEditingInPane()) {
+            activatedNoteId = null
+            pendingSelectedNoteId = null
+            notesActivity.leaveRemovedNoteInPane()
             return
         }
 

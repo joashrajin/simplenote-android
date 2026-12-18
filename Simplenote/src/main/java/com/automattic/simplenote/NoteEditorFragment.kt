@@ -213,6 +213,12 @@ class NoteEditorFragment :
     private var mInfoBottomSheet: InfoBottomSheetDialog? = null
     private var mShareBottomSheet: ShareBottomSheetDialog? = null
 
+    // The note the share sheet was opened for. Its actions only act on that note.
+    private var mShareSheetNoteKey: String? = null
+
+    // The user typed in the editor since it last showed the stored note, e.g. on a load or a remote update.
+    private var mHasTypedSinceShown = false
+
     // Posted by showMarkdown(). The editor can be removed (two-pane rotation to portrait) or its activity
     // destroyed before it runs; isDetached stays false then, so check isAdded and skip the refresh.
     private val mInvalidateOptionsMenuRunnable = Runnable {
@@ -1194,6 +1200,10 @@ class NoteEditorFragment :
     fun setNote(noteID: String?, matchOffsets: String?) {
         mAutoSaveHandler?.removeCallbacks(mAutoSaveRunnable)
 
+        if (noteID != mNote?.simperiumKey) {
+            closeSheetsBeforeNoteChange()
+        }
+
         mPlaceholderView!!.visibility = View.GONE
         saveNote()
         setMatchOffsets(matchOffsets)
@@ -1225,11 +1235,13 @@ class NoteEditorFragment :
         }
 
         mHasRemoteUpdateDuringHistory = false
+        // The pane moved to the placeholder: there is no note left to show.
+        val note = mNote ?: return true
 
         // Simperium stored the update before reporting it, and the note may have been saved again since, e.g. by
         // another editor. Show the stored note and save nothing, so the held copy cannot overwrite newer content.
         try {
-            mNote = mNotesBucket.get(mNote!!.simperiumKey)
+            mNote = mNotesBucket.get(note.simperiumKey)
         } catch (exception: BucketObjectMissingException) {
             exception.printStackTrace()
         }
@@ -1247,8 +1259,81 @@ class NoteEditorFragment :
         }
 
         if (!refreshRemoteUpdateHeldDuringHistory()) {
-            mContentEditText!!.setText(mNote!!.content)
+            val note = mNote ?: return
+            mContentEditText!!.setText(note.content)
+            mHasTypedSinceShown = false
         }
+    }
+
+    /**
+     * Closes the history and share sheets before the pane shows another note or none. Each sheet was opened for
+     * the note the pane showed then, and must not restore a revision into, publish or share a different one.
+     */
+    private fun closeSheetsBeforeNoteChange() {
+        closeHistory()
+        mShareSheetNoteKey = null
+        mShareBottomSheet?.takeIf { it.isAdded }?.dismissAllowingStateLoss()
+        // As onPause does: a publish still waiting for its confirmation must not flip the next note's flag.
+        mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
+    }
+
+    // True while the user is typing in this editor: its content or tag field has the focus.
+    fun isEditing(): Boolean {
+        if (mNote == null || isPlaceholderVisible()) {
+            return false
+        }
+
+        return mContentEditText?.hasFocus() == true || mTagInput?.hasFocus() == true
+    }
+
+    /**
+     * The open note was trashed or deleted elsewhere, e.g. by a sync, while the user is typing in it. Opening
+     * another note under the cursor would send the next keystrokes there, so the host shows the placeholder
+     * after this instead. The typing stays with the note it was meant for: a trashed note keeps the editor's
+     * text in the trash, and when the note is gone for good, what the user typed is saved as a new note.
+     */
+    fun leaveRemovedNote() {
+        val note = mNote ?: return
+        mAutoSaveHandler?.removeCallbacks(mAutoSaveRunnable)
+        closeSheetsBeforeNoteChange()
+
+        val isStillStored = try {
+            mNotesBucket.get(note.simperiumKey)
+            true
+        } catch (exception: BucketObjectMissingException) {
+            false
+        }
+
+        val content = mContentEditText?.plainTextContent ?: ""
+        val message = if (isStillStored) {
+            saveNote()
+            R.string.note_trashed_elsewhere_while_editing
+        } else if (mHasTypedSinceShown && !mIsLoadingNote && content.isNotBlank()) {
+            saveAsNewNote(note, content)
+            R.string.note_deleted_elsewhere_edits_saved_as_new_note
+        } else {
+            R.string.note_deleted_elsewhere_while_editing
+        }
+
+        mHasTypedSinceShown = false
+        if (!isStillStored) {
+            // The tag field adds its text to the open note when it loses focus, which would store the note again.
+            mTagInput?.setText("")
+        }
+        mContentEditText?.clearFocus()
+        mTagInput?.clearFocus()
+        DisplayUtils.hideKeyboard(mContentEditText)
+        Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun saveAsNewNote(deletedNote: Note, content: String) {
+        val newNote = mNotesBucket.newObject()
+        newNote.content = content
+        newNote.creationDate = Calendar.getInstance()
+        newNote.modificationDate = newNote.creationDate
+        newNote.tags = deletedNote.tags
+        newNote.isMarkdownEnabled = deletedNote.isMarkdownEnabled
+        newNote.save()
     }
 
     /**
@@ -1324,6 +1409,7 @@ class NoteEditorFragment :
             afterTextChanged(contentEditText.text)
             contentEditText.processChecklists()
             viewModel!!.update(mNote!!)
+            mHasTypedSinceShown = false
         }
     }
 
@@ -1392,6 +1478,8 @@ class NoteEditorFragment :
     }
 
     override fun onTextChanged(charSequence: CharSequence, start: Int, before: Int, count: Int) {
+        mHasTypedSinceShown = true
+
         // When text changes, start timer that will fire after AUTOSAVE_DELAY_MILLIS passes
         mAutoSaveHandler?.let { handler ->
             handler.removeCallbacks(mAutoSaveRunnable)
@@ -1491,6 +1579,7 @@ class NoteEditorFragment :
 
     fun setPlaceholderVisible(isVisible: Boolean) {
         if (isVisible) {
+            closeSheetsBeforeNoteChange()
             mNote = null
             mContentEditText!!.setText("")
         }
@@ -1621,19 +1710,33 @@ class NoteEditorFragment :
      * Share bottom sheet callbacks
      */
 
+    // A share sheet left over from a note the pane no longer shows must not act on the one it shows now.
+    private fun isShareSheetForOpenNote(): Boolean {
+        val key = mShareSheetNoteKey
+        return key != null && key == mNote?.simperiumKey
+    }
+
     override fun onSharePublishClicked() {
-        publishNote()
+        if (isShareSheetForOpenNote()) {
+            publishNote()
+        }
         dismissBottomSheet(mShareBottomSheet)
     }
 
     override fun onShareUnpublishClicked() {
-        unpublishNote()
+        if (isShareSheetForOpenNote()) {
+            unpublishNote()
+        }
         dismissBottomSheet(mShareBottomSheet)
     }
 
     @Suppress("DEPRECATION")
     override fun onWordPressPostClicked() {
         dismissBottomSheet(mShareBottomSheet)
+
+        if (!isShareSheetForOpenNote()) {
+            return
+        }
 
         val manager = fragmentManager ?: return
 
@@ -1659,7 +1762,7 @@ class NoteEditorFragment :
     }
 
     override fun onShareOtherClicked() {
-        if (mNote != null) {
+        if (mNote != null && isShareSheetForOpenNote()) {
             showShare(mNote!!.content)
         }
     }
@@ -1674,14 +1777,25 @@ class NoteEditorFragment :
 
     override fun onHistoryCancelClicked() {
         // Clear the preview only once the editor shows the note again: until then a sync must not take the revision.
-        showNoteAfterHistory()
+        // A sheet the editor already closed, e.g. before it moved to another note, has no preview to leave.
+        if (mIsHistoryPreviewActive) {
+            showNoteAfterHistory()
+        }
         mIsHistoryPreviewActive = false
         dismissBottomSheet(mHistoryBottomSheet)
     }
 
     override fun onHistoryRestoreClicked() {
+        // The revision belongs to the note the sheet opened for. Once the editor closed the preview, e.g. to show
+        // another note, it holds that other note, and saving it would write the revision there.
+        val isRevisionShown = mIsHistoryPreviewActive
         mIsHistoryPreviewActive = false
         dismissBottomSheet(mHistoryBottomSheet)
+
+        if (!isRevisionShown) {
+            mHasRemoteUpdateDuringHistory = false
+            return
+        }
 
         if (!isAdded) {
             // The editor that held the restored revision is gone; saving its stale copy could lose newer content.
@@ -1701,7 +1815,9 @@ class NoteEditorFragment :
     }
 
     override fun onHistoryDismissed() {
-        if (mHistoryBottomSheet != null && !mHistoryBottomSheet!!.didTapOnButton()) {
+        // The dialog reports its dismissal later. When the editor closed the preview itself, it already shows the
+        // note again, and may have moved to another note or the placeholder since.
+        if (mIsHistoryPreviewActive && mHistoryBottomSheet != null && !mHistoryBottomSheet!!.didTapOnButton()) {
             showNoteAfterHistory()
         }
 
@@ -1951,6 +2067,7 @@ class NoteEditorFragment :
     private fun showShareSheet() {
         val shareBottomSheet = mShareBottomSheet
         if (isAdded && shareBottomSheet != null && !shareBottomSheet.isAdded) {
+            mShareSheetNoteKey = mNote?.simperiumKey
             shareBottomSheet.show(requireFragmentManager(), mNote)
         }
     }
@@ -2029,6 +2146,10 @@ class NoteEditorFragment :
     }
 
     private fun loadNote(noteID: String?) {
+        if (noteID != mNote?.simperiumKey) {
+            closeSheetsBeforeNoteChange()
+        }
+
         mContentEditText!!.removeTextChangedListener(this)
         mIsLoadingNote = true
         mHasRemoteUpdateDuringHistory = false

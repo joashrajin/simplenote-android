@@ -1743,6 +1743,19 @@ class NotesActivity :
         }
     }
 
+    // True while the user types in the two-pane editor.
+    fun isEditingInPane(): Boolean =
+        DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment?.isEditing() == true
+
+    /**
+     * The pane's note was trashed or deleted elsewhere while the user types in it. Show the placeholder rather
+     * than another note, so the next keystrokes cannot land in a note the user did not pick.
+     */
+    fun leaveRemovedNoteInPane() {
+        mNoteEditorFragment?.leaveRemovedNote()
+        showDetailPlaceholder()
+    }
+
     fun showDetailPlaceholder() {
         if (DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment != null) {
             mCurrentNote = null

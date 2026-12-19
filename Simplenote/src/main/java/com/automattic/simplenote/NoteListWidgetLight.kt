@@ -184,8 +184,6 @@ class NoteListWidgetLight : AppWidgetProvider() {
                 context.resources.getColor(R.color.text_title_light, context.theme)
             )
             views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.empty_notes_widget))
-            views.setViewVisibility(R.id.widget_text, View.GONE)
-            views.setViewVisibility(R.id.widget_list, View.VISIBLE)
         }
 
         // Also when signed out, so the previous account's rows are dropped before another account signs in.

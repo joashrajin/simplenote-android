@@ -634,6 +634,15 @@ class Note : BucketObject {
 
         override fun build(key: String?, properties: JSONObject): Note = Note(key, properties)
 
+        override fun buildWithDefaults(key: String, properties: JSONObject): Note {
+            // Bucket.newObject builds from nothing, while a stored note has properties.
+            if (properties.length() == 0) {
+                writeQueue?.onCreated(key)
+            }
+
+            return super.buildWithDefaults(key, properties)
+        }
+
         override fun update(note: Note, properties: JSONObject) {
             note.properties = properties
             note.mTitle = null

@@ -21,7 +21,8 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 
     /** [handedOver] is the write the bucket hasn't reported yet, a save unless [isDelete]. */
     private class Writes(val handedOver: Note, val isDelete: Boolean) {
-        // The newest save, which is handedOver itself when none waits. Null once the note is deleted.
+        // The newest save, which is handedOver itself when none waits. Null once the note is deleted, until it is
+        // created again.
         var newest: Note? = null
         var waitingDelete: Note? = null
     }
@@ -86,6 +87,11 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
         }
     }
 
+    /** A new note can have the key of a deleted one. Its saves wait for the delete. */
+    internal fun onCreated(key: String) {
+        synchronized(lock) { deletedKeys.remove(key) }
+    }
+
     override fun onSaveObject(bucket: Bucket<Note>?, note: Note?) = onReported(note, isDelete = false)
 
     override fun onDeleteObject(bucket: Bucket<Note>?, note: Note?) = onReported(note, isDelete = true)
@@ -127,7 +133,7 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
         val delete = pending.waitingDelete
         val save = pending.newest.takeIf { it !== pending.handedOver }
         val next = when {
-            delete != null -> Writes(delete, isDelete = true)
+            delete != null -> Writes(delete, isDelete = true).apply { newest = pending.newest }
             save != null -> Writes(save, isDelete = false).apply { newest = save }
             else -> null
         }

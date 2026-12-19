@@ -43,11 +43,12 @@ object AnalyticsTracker {
 
     @JvmStatic
     fun refreshMetadata(username: String?) {
+        val enabled = isAnalyticsEnabled()
         synchronized(LOCK) {
             pendingUsername = username
             hasPendingMetadata = true
 
-            if (isAnalyticsEnabled()) {
+            if (enabled) {
                 applyPendingMetadataLocked()
             }
         }
@@ -55,11 +56,11 @@ object AnalyticsTracker {
 
     @JvmStatic
     fun flush() {
-        synchronized(LOCK) {
-            if (!isAnalyticsEnabled()) {
-                return
-            }
+        if (!isAnalyticsEnabled()) {
+            return
+        }
 
+        synchronized(LOCK) {
             for (tracker in TRACKERS) {
                 tracker.flush()
             }
@@ -77,11 +78,11 @@ object AnalyticsTracker {
     }
 
     private fun trackIfEnabled(action: (Tracker) -> Unit) {
-        synchronized(LOCK) {
-            if (!isAnalyticsEnabled()) {
-                return
-            }
+        if (!isAnalyticsEnabled()) {
+            return
+        }
 
+        synchronized(LOCK) {
             applyPendingMetadataLocked()
             for (tracker in TRACKERS) {
                 action(tracker)

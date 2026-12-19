@@ -104,6 +104,8 @@
     <string name="import_error_parse">Cannot parse file</string>
     <string name="import_message_success">Data loaded</string>
     <string name="import_unknown">Unknown format</string>
+    <string name="import_in_progress">Import in progress</string>
+    <string name="import_in_progress_log_out">Import in progress. Log out once it finishes.</string>
     <string name="export_message_failure">Data could not be saved</string>
     <string name="export_message_success">Data saved to file</string>
     <string name="import_setting">Import data</string>

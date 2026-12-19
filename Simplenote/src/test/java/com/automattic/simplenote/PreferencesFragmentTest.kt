@@ -732,9 +732,18 @@ class PreferencesFragmentTest {
 
                 authUtils.verify({ AuthUtils.logOut(any()) }, never())
                 assertFalse(activity.isFinishing)
+                assertEquals(
+                    activity.getString(R.string.import_in_progress_log_out),
+                    ShadowToast.getTextOfLatestToast(),
+                )
             } finally {
-                blocked.finish()
+                finishImport(blocked)
             }
+
+            // Once the import has ended, logging out works again.
+            assertTrue(click("pref_key_authenticate"))
+            idle()
+            authUtils.verify { AuthUtils.logOut(any()) }
         }
     }
 
@@ -748,8 +757,9 @@ class PreferencesFragmentTest {
             idle()
 
             assertNull(shadowOf(activity).peekNextStartedActivityForResult())
+            assertEquals(activity.getString(R.string.import_in_progress), ShadowToast.getTextOfLatestToast())
         } finally {
-            blocked.finish()
+            finishImport(blocked)
         }
     }
 
@@ -907,6 +917,18 @@ class PreferencesFragmentTest {
 
         controller.pause().stop().destroy()
         launch(needsAuthorization = false)
+        assertTrue(PreferencesStreams.isImportRunning)
+    }
+
+    // The import's job completes on the main looper, which clears isImportRunning for the tests that follow.
+    private fun finishImport(blocked: BlockedImport) {
+        blocked.finish()
+        repeat(500) {
+            idle()
+            if (!PreferencesStreams.isImportRunning) return
+            Thread.sleep(10)
+        }
+        assertFalse(PreferencesStreams.isImportRunning)
     }
 
     private fun click(key: String): Boolean {

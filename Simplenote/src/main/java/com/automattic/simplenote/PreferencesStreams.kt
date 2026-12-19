@@ -13,6 +13,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The coroutine seam between PreferencesFragment and [NotesRepository]: the logout unsynced-notes
@@ -24,6 +25,17 @@ import kotlinx.coroutines.withContext
  * the warning, and failed exports/imports report failure through the toast.
  */
 object PreferencesStreams {
+
+    private val importRunning = AtomicBoolean(false)
+
+    /**
+     * True from the moment [importNotes] accepts an import until that import ends or fails. It lives here rather
+     * than in PreferencesFragment because Settings can be closed and reopened while the import keeps saving notes,
+     * and logging out then would empty the store under it.
+     */
+    @JvmStatic
+    val isImportRunning: Boolean
+        get() = importRunning.get()
 
     sealed interface ImportResult {
         data object Success : ImportResult
@@ -40,11 +52,14 @@ object PreferencesStreams {
         repository: NotesRepository,
         inFlight: Job?,
         onResult: Consumer<Boolean>,
-    ): Job {
+    ): Job? {
         if (inFlight?.isActive == true) {
             return inFlight
         }
-        return scope.launch {
+        if (!importRunning.compareAndSet(false, true)) {
+            return null
+        }
+        val job = scope.launch {
             val hasUnsyncedNotes = try {
                 repository.hasUnsyncedNotes()
             } catch (e: CancellationException) {
@@ -83,7 +98,8 @@ object PreferencesStreams {
     }
 
     /**
-     * Returns [inFlight] untouched while it is still active, so overlapping imports do not run.
+     * Returns [inFlight] untouched while it is still active, and null while an import started anywhere else is
+     * running, so overlapping imports do not run. [isImportRunning] stays set until the returned job completes.
      * [import] runs off Main under [NonCancellable] and must not touch fragment lifecycle.
      */
     @JvmOverloads
@@ -93,11 +109,14 @@ object PreferencesStreams {
         import: suspend () -> Unit,
         onResult: Consumer<ImportResult>,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    ): Job {
+    ): Job? {
         if (inFlight?.isActive == true) {
             return inFlight
         }
-        return scope.launch {
+        if (!importRunning.compareAndSet(false, true)) {
+            return null
+        }
+        val job = scope.launch {
             val result = withContext(NonCancellable + ioDispatcher) {
                 try {
                     import()
@@ -114,5 +133,8 @@ object PreferencesStreams {
                 onResult.accept(result)
             }
         }
+        // Also runs for a job whose scope was cancelled before it started.
+        job.invokeOnCompletion { importRunning.set(false) }
+        return job
     }
 }

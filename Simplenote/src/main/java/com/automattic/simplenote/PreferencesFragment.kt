@@ -108,6 +108,8 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
 
             if (mSimperium.needsAuthorization()) {
                 loginLauncher.launch(Intent(activity, SimplenoteAuthenticationActivity::class.java))
+            } else if (PreferencesStreams.isImportRunning) {
+                toast(R.string.import_in_progress_log_out)
             } else {
                 unsyncedNotesCheck = PreferencesStreams.hasUnsyncedNotes(
                     viewLifecycleOwner.lifecycleScope,
@@ -151,6 +153,11 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
                 AnalyticsTracker.CATEGORY_NOTE,
                 "preferences_import_data_button"
             )
+
+            if (PreferencesStreams.isImportRunning) {
+                toast(R.string.import_in_progress)
+                return@setOnPreferenceClickListener true
+            }
 
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
@@ -414,6 +421,12 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     private fun logOut() {
+        // The import keeps saving notes after logout empties the store, so it has to finish first.
+        if (PreferencesStreams.isImportRunning) {
+            toast(R.string.import_in_progress_log_out)
+            return
+        }
+
         AppLog.add(AppLog.Type.ACTION, "Tapped logout button (PreferencesFragment)")
         AnalyticsTracker.track(
             AnalyticsTracker.Stat.USER_SIGNED_OUT,
@@ -536,12 +549,18 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         val notesRepo = notesRepository
         val tagsRepo = tagsRepository
 
-        importNotesJob = PreferencesStreams.importNotes(
+        val job = PreferencesStreams.importNotes(
             lifecycleScope,
             importNotesJob,
             { Importer.fromUri(appContext, uri, notesRepo, tagsRepo) },
             ::onImportResult
         )
+        if (job == null) {
+            AppLog.add(AppLog.Type.IMPORT, "Another import is still running.")
+            toast(R.string.import_in_progress)
+            return
+        }
+        importNotesJob = job
     }
 
     private fun onImportResult(result: PreferencesStreams.ImportResult) {

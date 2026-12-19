@@ -14,6 +14,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -418,5 +420,97 @@ class PreferencesStreamsTest {
         runCurrent()
 
         assertTrue(results.isEmpty())
+    }
+
+    @Test
+    fun isImportRunningStaysSetUntilTheImportEnds() = runTest {
+        val gate = CompletableDeferred<Unit>()
+
+        PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            { gate.await() },
+            { },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        assertTrue(PreferencesStreams.isImportRunning)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(PreferencesStreams.isImportRunning)
+    }
+
+    @Test
+    fun isImportRunningIsClearedWhenTheImportFails() = runTest {
+        PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            { throw Importer.ImportException(Importer.FailureReason.ParseError) },
+            { },
+            StandardTestDispatcher(testScheduler),
+        )
+        assertTrue(PreferencesStreams.isImportRunning)
+        runCurrent()
+
+        assertFalse(PreferencesStreams.isImportRunning)
+    }
+
+    @Test
+    fun anImportStartedFromAnotherScreenBlocksANewOneUntilItEnds() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var runs = 0
+
+        PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            {
+                runs++
+                gate.await()
+            },
+            { },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        val blocked = PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            { runs++ },
+            { },
+            StandardTestDispatcher(testScheduler),
+        )
+        gate.complete(Unit)
+        runCurrent()
+        val next = PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            { runs++ },
+            { },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+
+        assertNull(blocked)
+        assertNotNull(next)
+        assertEquals(2, runs)
+    }
+
+    @Test
+    fun isImportRunningIsClearedWhenTheScopeWasCancelledBeforeTheImportStarted() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        scope.cancel()
+        var imported = false
+
+        PreferencesStreams.importNotes(
+            scope,
+            null,
+            { imported = true },
+            { },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+
+        assertFalse(imported)
+        assertFalse(PreferencesStreams.isImportRunning)
     }
 }

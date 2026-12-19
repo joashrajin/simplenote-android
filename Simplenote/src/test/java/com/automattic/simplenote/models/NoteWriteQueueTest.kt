@@ -1,14 +1,18 @@
 package com.automattic.simplenote.models
 
 import com.simperium.client.Bucket
+import com.simperium.client.RemoteChange
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import java.util.Calendar
 
 /**
@@ -138,6 +142,85 @@ class NoteWriteQueueTest {
         pool.runAll()
 
         assertNull(fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aNoteThatCameBackWithoutItsSyncedCopyCanBeSaved() {
+        fixture.addSyncedNote(KEY, "synced")
+        val note = bucket.get(KEY)
+        bucket.get(KEY).delete()
+        pool.runAll()
+
+        // Another device's edit brings the row back, then the server accepts the delete, which only removes the
+        // synced copy.
+        fixture.store.rows[KEY] = note.properties.toString()
+        bucket.notifyOnNetworkChangeListeners(Bucket.ChangeType.MODIFY, KEY)
+        fixture.ghosts.deleteGhost(bucket, KEY)
+        note.content = "typed"
+        note.save()
+        pool.runAll()
+
+        assertEquals("typed", fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aDeleteMadeWhileASaveChecksTheNoteWins() {
+        fixture.addSyncedNote(KEY, "synced")
+        val note = bucket.get(KEY)
+        bucket.get(KEY).delete()
+        pool.runAll()
+        // An index download stores the note again without reporting it.
+        fixture.store.rows[KEY] = note.properties.toString()
+
+        note.content = "typed"
+        fixture.store.afterRead = {
+            fixture.store.afterRead = {}
+            note.delete()
+        }
+        note.save()
+        pool.runAll()
+
+        assertNull(fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aRemoteChangeMergedIntoAStoredSaveIsReadBeforeTheSaveIsReported() {
+        fixture.addSyncedNote(KEY, "synced")
+        var tagsRead: List<String>? = null
+        // Simperium stores a save, waits for the remote changes it is applying, and only then reports the save.
+        whenever(fixture.channel.queueLocalChange(KEY)).thenAnswer {
+            if (tagsRead == null) {
+                bucket.applyRemoteChange(remoteTag("remote"))
+                val note = bucket.getNewest(KEY)
+                tagsRead = note.tags
+                note.isPinned = true
+                note.save()
+            }
+            null
+        }
+
+        save("typed")
+        pool.runAll()
+
+        val stored = bucket.get(KEY)
+        assertEquals(listOf("remote"), tagsRead)
+        assertEquals(listOf("remote"), stored.tags)
+        assertEquals("typed", stored.content)
+        assertTrue(stored.isPinned)
+    }
+
+    private fun remoteTag(tag: String): RemoteChange {
+        val replaceTags = JSONObject().put("o", "r").put("v", JSONArray(listOf(tag)))
+        return RemoteChange(
+            "another-device",
+            KEY,
+            JSONArray(listOf("change-id")),
+            "change-version",
+            1,
+            2,
+            RemoteChange.OPERATION_MODIFY,
+            JSONObject().put(Note.TAGS_PROPERTY, replaceTags)
+        )
     }
 
     @Test

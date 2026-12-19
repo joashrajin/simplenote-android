@@ -26,6 +26,7 @@ class NotesBucketFixture {
     val pool = HeldPool()
     val store = NoteStore()
     val ghosts = GhostStore()
+    val channel = mock<Bucket.Channel>()
     val bucket: Bucket<Note>
 
     init {
@@ -38,7 +39,7 @@ class NotesBucketFixture {
             val schema = call.getArgument<Note.Schema>(0)
             store.schema = schema
             Bucket(pool, Note.BUCKET_NAME, schema, null, store, ghosts).apply {
-                setChannel(mock<Bucket.Channel>())
+                setChannel(channel)
             }
         }
         whenever(simperium.bucket(any<Tag.Schema>())).thenReturn(mock<Bucket<Tag>>())
@@ -87,6 +88,9 @@ class NotesBucketFixture {
         lateinit var schema: BucketSchema<Note>
         val rows = LinkedHashMap<String, String>()
 
+        /** Runs after each read of a note, as another thread's work can. */
+        var afterRead: () -> Unit = {}
+
         override fun prepare(bucket: Bucket<Note>?) = Unit
 
         override fun save(note: Note, key: String, json: String, indexes: MutableList<BucketSchema.Index>?) {
@@ -101,6 +105,7 @@ class NotesBucketFixture {
 
         override fun get(key: String): Note =
             schema.buildWithDefaults(key, JSONObject(rows[key] ?: throw BucketObjectMissingException()))
+                .also { afterRead() }
 
         override fun all(): Bucket.ObjectCursor<Note> {
             val keys = rows.keys.toList()

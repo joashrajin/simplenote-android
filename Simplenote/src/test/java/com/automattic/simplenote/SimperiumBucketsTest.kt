@@ -58,6 +58,7 @@ class SimperiumBucketsTest {
         inOrder.verify(simperium).bucket(any<Note.Schema>())
         inOrder.verify(notesBucket).addOnSaveObjectListener(any<NoteWriteQueue>())
         inOrder.verify(notesBucket).addOnDeleteObjectListener(any<NoteWriteQueue>())
+        inOrder.verify(notesBucket).addOnBeforeUpdateObjectListener(any<NoteWriteQueue>())
         inOrder.verify(notesBucket).addOnNetworkChangeListener(any<NoteWriteQueue>())
         inOrder.verify(notesBucket).addListener(buckets.noteSyncTimes.bucketListener)
         inOrder.verify(simperium).bucket(any<Tag.Schema>())

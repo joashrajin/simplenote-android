@@ -434,10 +434,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                     val url: String =
                         getString(
                             R.string.simperium_dialog_button_reset_url,
-                            URLEncoder.encode(
-                                getEditTextString(inputEmail),
-                                "UTF-8"
-                            )
+                            URLEncoder.encode(getEditTextString(inputEmail), "UTF-8")
                         )
                     if (isBrowserInstalled()) {
                         startActivity(Intent("android.intent.action.VIEW", Uri.parse(url)))
@@ -482,10 +479,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                     val url: String =
                         getString(
                             R.string.simperium_dialog_button_reset_url,
-                            URLEncoder.encode(
-                                getEditTextString(inputEmail),
-                                "UTF-8"
-                            )
+                            URLEncoder.encode(getEditTextString(inputEmail), "UTF-8")
                         )
                     if (isBrowserInstalled()) {
                         startActivity(Intent("android.intent.action.VIEW", Uri.parse(url)))

@@ -229,6 +229,7 @@ Language: id
     <string name="search_hint">Cari catatan atau tag</string>
     <string name="log_out">Logout</string>
     <string name="log_in">Login</string>
+    <string name="simperium_subtitle">Cara paling mudah menyimpan catatan.</string>
     <string name="simperium_hint_password">Kata Sandi</string>
     <string name="simperium_hint_email">Email</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: id
     <string name="simperium_dialog_message_login">Tidak dapat login dengan alamat email dan kata sandi yang diberikan.</string>
     <string name="simperium_button_signup">Mendaftar</string>
     <string name="simperium_button_login_other">Login dengan WordPress.com</string>
+    <string name="simperium_button_login_email">Login dengan Email</string>
     <string name="simperium_button_login">Login</string>
     <string name="theme_system">Pengaturan asal sistem</string>
     <string name="toggle_checklist">Alihkan daftar periksa</string>
@@ -283,7 +285,6 @@ Language: id
     <string name="untagged_notes">Catatan Tanpa Tag</string>
     <string name="wpcom_log_in_error_unverified">Aktifkan akun WordPress.com melalui email dan coba lagi.</string>
     <string name="wpcom_log_in_error_generic">Tidak dapat login dengan WordPress.com. Coba lagi.</string>
-    <string name="collaborate_message">Tambahkan email di bidang tag untuk berkolaborasi dengan pengguna lain.</string>
     <string name="collaborate">Kolaborasi</string>
     <string name="publishing">Menerbitkan catatan…</string>
     <string name="unpublish">Hapus tautan publik</string>

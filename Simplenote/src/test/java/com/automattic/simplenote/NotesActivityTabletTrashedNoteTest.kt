@@ -581,6 +581,8 @@ class NotesActivityTabletTrashedNoteTest {
     @Test
     fun tappingTheSearchIconOpensSearch() {
         openNotes()
+        // A late report of the open note's save rebuilds the menu, which closes an empty search.
+        settle()
 
         // Through the icon itself: expanding the item in code skips its click listener.
         controller.get().findViewById<View>(R.id.toolbar).findViewById<View>(R.id.menu_search).performClick()

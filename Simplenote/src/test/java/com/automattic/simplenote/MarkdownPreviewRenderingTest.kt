@@ -6,6 +6,7 @@ import android.content.pm.PackageInfo
 import android.os.Bundle
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
@@ -184,7 +185,7 @@ class MarkdownPreviewRenderingTest {
         val activity = controller.get()
 
         val container = FrameLayout(activity).apply { id = View.generateViewId() }
-        activity.setContentView(container)
+        activity.findViewById<ViewGroup>(android.R.id.content).addView(container)
 
         val editorFragment = NoteEditorFragment()
         activity.supportFragmentManager.beginTransaction()

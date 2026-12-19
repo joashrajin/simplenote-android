@@ -32,9 +32,10 @@ import java.util.Calendar
 /**
  * The Collaborators and Edit Tags screens write a note's tags through their own copy of the note. An editor left
  * open behind them holds the old tags, and adding or removing a tag saves the whole list, so it used to bring a
- * removed collaborator back. The editor's chips leave collaborators out. The production Simplenote application runs, because the editor loads its note from
- * the application's notes bucket. Robolectric's Bouncy Castle refuses version 1 BKS key stores unless told
- * otherwise, and the Simperium client loads one for its pinned certificates when the application starts.
+ * removed collaborator back. The editor's chips leave collaborators out. The production Simplenote application runs,
+ * because the editor loads its note from the application's notes bucket. Robolectric's Bouncy Castle refuses version
+ * 1 BKS key stores unless told otherwise, and the Simperium client loads one for its pinned certificates when the
+ * application starts.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -72,6 +73,21 @@ class NoteEditorFragmentTagsChangedElsewhereTest {
 
         waitUntil("the new tag is stored without the collaborator") { storedTags() == listOf("work", "new") }
         assertEquals(listOf("work", "new"), chips())
+    }
+
+    @Test
+    fun aRemovedCollaboratorStaysRemovedOnANoteDatedByAFastClock() {
+        // Another device's clock runs ahead, so the removal below is dated before the copy the editor holds.
+        val fastClock = Calendar.getInstance().apply { add(Calendar.MINUTE, 5) }
+        val note: Note = ReflectionHelpers.getField(editorFragment(), "mNote")
+        note.modificationDate = fastClock
+        note.save()
+        waitUntil("the date is stored") { storedNote().modificationDateString == note.modificationDateString }
+
+        whileAway { it.removeTag(COLLABORATOR) }
+        editorFragment().onTagAdded("new")
+
+        waitUntil("the new tag is stored without the collaborator") { storedTags() == listOf("work", "new") }
     }
 
     @Test
@@ -131,7 +147,9 @@ class NoteEditorFragmentTagsChangedElsewhereTest {
         idle()
     }
 
-    private fun storedTags(): List<String> = application.mBuckets.notes.get(NOTE_KEY).tags
+    private fun storedNote(): Note = application.mBuckets.notes.get(NOTE_KEY)
+
+    private fun storedTags(): List<String> = storedNote().tags
 
     private fun editorFragment(): NoteEditorFragment =
         controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()

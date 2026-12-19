@@ -744,8 +744,11 @@ class NoteEditorFragment :
             return
         }
 
-        // An older stored note means the editor's own last save is still being stored.
-        if (storedNote.modificationDate.before(note.modificationDate) || storedNote.tags == note.tags) {
+        // An older stored note means the editor's own last save is still being stored. A date in the future is not
+        // the editor's own: it came from a device whose clock runs ahead.
+        val isOwnSavePending = storedNote.modificationDate.before(note.modificationDate) &&
+            !note.modificationDate.after(Calendar.getInstance())
+        if (isOwnSavePending || storedNote.tags == note.tags) {
             return
         }
 

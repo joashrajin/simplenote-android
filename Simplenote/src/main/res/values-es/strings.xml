@@ -229,6 +229,7 @@ Language: es
     <string name="search_hint">Buscar notas o etiquetas</string>
     <string name="log_out">Salir</string>
     <string name="log_in">Acceder</string>
+    <string name="simperium_subtitle">Lo más fácil para tener notas.</string>
     <string name="simperium_hint_password">Contraseña</string>
     <string name="simperium_hint_email">Correo electrónico</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: es
     <string name="simperium_dialog_message_login">No se ha podido acceder con la dirección de correo electrónico y la contraseña facilitadas.</string>
     <string name="simperium_button_signup">Registrarse</string>
     <string name="simperium_button_login_other">Acceder con WordPress.com</string>
+    <string name="simperium_button_login_email">Acceder con el correo electrónico</string>
     <string name="simperium_button_login">Acceder</string>
     <string name="theme_system">Valores predeterminados del sistema</string>
     <string name="toggle_checklist">Activar/desactivar lista de verificación</string>
@@ -283,7 +285,6 @@ Language: es
     <string name="untagged_notes">Notas sin etiquetar</string>
     <string name="wpcom_log_in_error_unverified">Activa tu cuenta de WordPress.com mediante correo electrónico e inténtalo de nuevo.</string>
     <string name="wpcom_log_in_error_generic">No se ha podido acceder con WordPress.com. Inténtalo de nuevo.</string>
-    <string name="collaborate_message">Añade una dirección de correo electrónico en el campo de la etiqueta para colaborar con otros usuarios</string>
     <string name="collaborate">Colaborar</string>
     <string name="publishing">Publicando la nota…</string>
     <string name="unpublish">Eliminar el enlace público</string>

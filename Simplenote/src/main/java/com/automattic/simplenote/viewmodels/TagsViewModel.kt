@@ -10,7 +10,7 @@ import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.usecases.GetTagsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -30,36 +30,72 @@ class TagsViewModel @Inject constructor(
     private var activeSearchQuery: String? = null
     private var pendingSearchUpdate = false
     private var uiStateSequence = 0L
+    private var cachedAllTags: List<TagItem>? = null
+    private var refreshInFlight = false
 
     fun start() {
         activeSearchQuery = null
         pendingSearchUpdate = false
-        requestUiState()
+        requestUiState(forceRefresh = true)
     }
 
     fun startListeningTagChanges() {
+        jobTagsFlow?.cancel()
         jobTagsFlow = viewModelScope.launch {
-            tagsRepository.tagsChanged().collect {
-                requestUiState()
+            tagsRepository.tagsChanged().conflate().collect {
+                requestUiState(forceRefresh = true)
+                jobUiState?.join()
             }
         }
     }
 
-    private fun requestUiState(searchUpdate: Boolean = false) {
+    private fun requestUiState(searchUpdate: Boolean = false, forceRefresh: Boolean = false) {
         pendingSearchUpdate = pendingSearchUpdate || searchUpdate
         val searchQuery = activeSearchQuery
+        val cachedSnapshot = cachedAllTags
+        if (!forceRefresh && !refreshInFlight && cachedSnapshot != null) {
+            jobUiState?.cancel()
+            uiStateSequence++
+            val tagItems = if (searchQuery == null) {
+                cachedSnapshot
+            } else {
+                filterTagItems(cachedSnapshot, searchQuery)
+            }
+            val deliverSearchUpdate = pendingSearchUpdate
+            pendingSearchUpdate = false
+            _uiState.value = UiState(tagItems, deliverSearchUpdate, searchQuery)
+            return
+        }
+
         val sequence = ++uiStateSequence
+        val shouldRefreshSnapshot = searchQuery == null || cachedSnapshot != null
+        refreshInFlight = shouldRefreshSnapshot
         jobUiState?.cancel()
         jobUiState = viewModelScope.launch {
-            val tagItems = if (searchQuery == null) getTagsUseCase.allTags()
-                else getTagsUseCase.searchTags(searchQuery)
+            try {
+                val tagItems = if (shouldRefreshSnapshot) {
+                    val allTags = getTagsUseCase.allTags()
+                    cachedAllTags = allTags
+                    if (searchQuery == null) allTags else filterTagItems(allTags, searchQuery)
+                } else {
+                    getTagsUseCase.searchTags(searchQuery)
+                }
 
-            if (sequence == uiStateSequence) {
-                val deliverSearchUpdate = pendingSearchUpdate
-                pendingSearchUpdate = false
-                _uiState.value = UiState(tagItems, deliverSearchUpdate, searchQuery)
+                if (sequence == uiStateSequence) {
+                    val deliverSearchUpdate = pendingSearchUpdate
+                    pendingSearchUpdate = false
+                    _uiState.value = UiState(tagItems, deliverSearchUpdate, searchQuery)
+                }
+            } finally {
+                if (sequence == uiStateSequence) {
+                    refreshInFlight = false
+                }
             }
         }
+    }
+
+    private fun filterTagItems(tagItems: List<TagItem>, query: String): List<TagItem> {
+        return tagItems.filter { it.tag.name.contains(query, ignoreCase = true) }
     }
 
     fun clickAddTag() {
@@ -76,12 +112,12 @@ class TagsViewModel @Inject constructor(
 
     fun closeSearch() {
         activeSearchQuery = null
-        requestUiState(true)
+        requestUiState(searchUpdate = true)
     }
 
     fun search(searchQuery: String) {
         activeSearchQuery = searchQuery
-        requestUiState(true)
+        requestUiState(searchUpdate = true)
     }
 
     fun stopListeningTagChanges() {
@@ -91,7 +127,7 @@ class TagsViewModel @Inject constructor(
     }
 
     fun updateOnResult() {
-        requestUiState()
+        requestUiState(forceRefresh = true)
     }
 
     fun clickEditTag(tagItem: TagItem) {

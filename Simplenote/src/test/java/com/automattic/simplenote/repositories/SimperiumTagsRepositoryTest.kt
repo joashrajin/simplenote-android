@@ -346,6 +346,174 @@ class SimperiumTagsRepositoryTest {
         verify(tagsBucket, times(2)).searchObjects(any())
     }
 
+    @Test
+    fun allTagsCountsNotesInASinglePassWithoutPerTagCountQueries() = runTest {
+        whenever(notesBucket.query()).thenAnswer { Query<Note>(notesBucket) }
+        val tagNames = (1..10).map { "tag$it" }
+        whenever(cursor.count).thenReturn(tagNames.size)
+        cursorReturns(*tagNames.toTypedArray())
+
+        val notes = listOf(
+            Note("n1").apply { tags = listOf("tag1", "tag2", "tag1") },
+            Note("n2").apply {
+                tags = listOf("tag1", "tag3")
+                isDeleted = true
+            },
+            Note("n3").apply { tags = listOf("tag2") },
+        )
+        val notesCursor = mockNotesCursor(notes)
+        whenever(notesBucket.searchObjects(any())).thenReturn(notesCursor)
+
+        val items = repository.allTags()
+
+        assertEquals(10, items.size)
+        assertEquals(2, items.first { it.tag.name == "tag1" }.noteCount)
+        assertEquals(2, items.first { it.tag.name == "tag2" }.noteCount)
+        assertEquals(1, items.first { it.tag.name == "tag3" }.noteCount)
+        assertEquals(0, items.first { it.tag.name == "tag10" }.noteCount)
+        assertEquals(emptyList<String>(), includesOf(executedQuery()))
+        verify(notesBucket, never()).count(any<Query<Note>>())
+        verify(notesBucket, times(1)).searchObjects(any())
+        verify(cursor).close()
+        verify(notesCursor).close()
+    }
+
+    @Test
+    fun searchTagsDropsNoteCountProjectionAndUsesSingleNotesScan() = runTest {
+        whenever(notesBucket.query()).thenAnswer { Query<Note>(notesBucket) }
+        whenever(cursor.count).thenReturn(2)
+        cursorReturns("grocery", "groceries")
+
+        val notes = listOf(
+            Note("n1").apply { tags = listOf("grocery") },
+            Note("n2").apply { tags = listOf("grocery", "groceries") },
+        )
+        val notesCursor = mockNotesCursor(notes)
+        whenever(notesBucket.searchObjects(any())).thenReturn(notesCursor)
+
+        val items = repository.searchTags("gro")
+
+        assertEquals(listOf("grocery" to 2, "groceries" to 1), items.map { it.tag.name to it.noteCount })
+        assertEquals(emptyList<String>(), includesOf(executedQuery()))
+        verify(notesBucket, never()).count(any<Query<Note>>())
+        verify(notesBucket, times(1)).searchObjects(any())
+        verify(cursor).close()
+        verify(notesCursor).close()
+    }
+
+    @Test
+    fun allTagsExcludesCollaboratorEmailsBeforeScanningNotes() = runTest {
+        whenever(notesBucket.query()).thenAnswer { Query<Note>(notesBucket) }
+        whenever(cursor.count).thenReturn(2)
+        cursorReturns("alice@example.com", "bob@example.co.jp")
+
+        val items = repository.allTags()
+
+        assertEquals(emptyList<com.automattic.simplenote.models.TagItem>(), items)
+        verify(notesBucket, never()).searchObjects(any())
+        verify(notesBucket, never()).count(any<Query<Note>>())
+        verify(cursor).close()
+    }
+
+    @Test
+    fun allTagsClosesBothCursorsWhenNotesCursorMaterializationFails() = runTest {
+        whenever(notesBucket.query()).thenAnswer { Query<Note>(notesBucket) }
+        whenever(cursor.count).thenReturn(1)
+        cursorReturns("work")
+
+        val notesCursor = mock<Bucket.ObjectCursor<Note>>()
+        val failure = IllegalStateException("note cursor failed")
+        whenever(notesCursor.moveToNext()).thenReturn(true)
+        whenever(notesCursor.getObject()).thenThrow(failure)
+        whenever(notesBucket.searchObjects(any())).thenReturn(notesCursor)
+
+        val thrown = try {
+            repository.allTags()
+            null
+        } catch (exception: IllegalStateException) {
+            exception
+        }
+
+        assertSame(failure, thrown)
+        verify(notesCursor).close()
+        verify(cursor).close()
+    }
+
+    @Test
+    fun tagsChangedConflatesBurstEmissionsAndUnregistersAllListenersOnCancellation() = runTest {
+        val ioDispatcher = QueueingDispatcher()
+        val queuedRepository = SimperiumTagsRepository(tagsBucket, notesBucket, ioDispatcher)
+        val firstEmissionGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val emissions = mutableListOf<Boolean>()
+        val job = backgroundScope.launch {
+            queuedRepository.tagsChanged().collect { value ->
+                emissions.add(value)
+                if (emissions.size == 1) {
+                    firstEmissionGate.await()
+                }
+            }
+        }
+        runCurrent()
+        ioDispatcher.runAll()
+        runCurrent()
+
+        val saveListener = argumentCaptor<Bucket.OnSaveObjectListener<Tag>>().run {
+            verify(tagsBucket).addOnSaveObjectListener(capture())
+            firstValue
+        }
+        val deleteListener = argumentCaptor<Bucket.OnDeleteObjectListener<Tag>>().run {
+            verify(tagsBucket).addOnDeleteObjectListener(capture())
+            firstValue
+        }
+        val networkListener = argumentCaptor<Bucket.OnNetworkChangeListener<Tag>>().run {
+            verify(tagsBucket).addOnNetworkChangeListener(capture())
+            firstValue
+        }
+
+        // Start processing the first emission, then burst 4 events across all 3 listeners while busy.
+        saveListener.onSaveObject(tagsBucket, Tag("initial"))
+        repeat(2) {
+            ioDispatcher.runAll()
+            runCurrent()
+        }
+        assertEquals(listOf(true), emissions)
+
+        saveListener.onSaveObject(tagsBucket, Tag("saved"))
+        deleteListener.onDeleteObject(tagsBucket, Tag("deleted"))
+        networkListener.onNetworkChange(tagsBucket, Bucket.ChangeType.MODIFY, "remote")
+        saveListener.onSaveObject(tagsBucket, Tag("saved2"))
+
+        firstEmissionGate.complete(Unit)
+        repeat(4) {
+            ioDispatcher.runAll()
+            runCurrent()
+        }
+
+        // The 4-event burst conflates into a single follow-up emission.
+        assertEquals(listOf(true, true), emissions)
+
+        job.cancel()
+        repeat(4) {
+            ioDispatcher.runAll()
+            runCurrent()
+        }
+
+        verify(tagsBucket).removeOnSaveObjectListener(same(saveListener))
+        verify(tagsBucket).removeOnDeleteObjectListener(same(deleteListener))
+        verify(tagsBucket).removeOnNetworkChangeListener(same(networkListener))
+    }
+
+    private fun mockNotesCursor(notes: List<Note>): Bucket.ObjectCursor<Note> {
+        val notesCursor = mock<Bucket.ObjectCursor<Note>>()
+        var index = -1
+        whenever(notesCursor.moveToNext()).thenAnswer {
+            index++
+            index < notes.size
+        }
+        whenever(notesCursor.getObject()).thenAnswer { notes[index] }
+        return notesCursor
+    }
+
     private class QueueingDispatcher : CoroutineDispatcher() {
         private val tasks = ArrayDeque<Runnable>()
 

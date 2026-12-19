@@ -568,7 +568,9 @@ class NoteEditorFragment :
                 AppLog.add(Type.ACTION, "Opened from list (NoteEditorFragment)")
             }
 
-            loadNote(key)
+            if (key != null) {
+                loadNote(key)
+            }
         } else if (DisplayUtils.isLargeScreenLandscape(requireActivity()) && savedInstanceState != null) {
             // Restore selected note when in dual pane mode
             val noteId = savedInstanceState.getString(STATE_NOTE_ID)
@@ -1174,7 +1176,7 @@ class NoteEditorFragment :
                 // Get markdown fragment and update content
                 val noteMarkdownFragment = hostActivity.getNoteMarkdownFragment()
                 mNoteMarkdownFragment = noteMarkdownFragment
-                noteMarkdownFragment.updateMarkdown(mContentEditText!!.previewTextContent)
+                noteMarkdownFragment?.updateMarkdown(mContentEditText!!.previewTextContent)
             }
         } else if (hostActivity is NotesActivity) {
             setMarkdownEnabled(mIsMarkdownEnabled)
@@ -2131,7 +2133,7 @@ class NoteEditorFragment :
                 (requireActivity() as NoteEditorActivity).showTabs()
             }
             // Load markdown in the sibling NoteMarkdownFragment's WebView.
-            mNoteMarkdownFragment!!.updateMarkdown(mContentEditText!!.previewTextContent)
+            mNoteMarkdownFragment?.updateMarkdown(mContentEditText!!.previewTextContent)
         }
     }
 

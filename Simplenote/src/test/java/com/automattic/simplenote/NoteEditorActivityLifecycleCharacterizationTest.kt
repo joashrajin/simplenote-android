@@ -11,11 +11,11 @@ import android.widget.ImageButton
 import android.widget.RelativeLayout
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.Fragment
-import androidx.fragment.app.FragmentPagerAdapter
 import androidx.test.core.app.ApplicationProvider
+import androidx.viewpager2.adapter.FragmentStateAdapter
+import androidx.viewpager2.widget.ViewPager2
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.IntentUtils
-import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.automattic.simplenote.widgets.RobotoMediumTextView
 import com.google.android.material.tabs.TabLayout
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -89,13 +89,13 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     fun pagerHasEditAndPreviewTabsAndHidesTabsWithoutMarkdown() {
         val activity = launch(intent())
         val tabs = activity.findViewById<TabLayout>(R.id.tabs)
-        val pager = activity.findViewById<NoteEditorViewPager>(R.id.pager)
+        val pager = activity.findViewById<ViewPager2>(R.id.pager)
 
         assertEquals(2, tabs.tabCount)
         assertEquals(activity.getString(R.string.tab_edit), tabs.getTabAt(0)!!.text.toString())
         assertEquals(activity.getString(R.string.tab_preview), tabs.getTabAt(1)!!.text.toString())
         assertEquals(View.GONE, tabs.visibility)
-        assertFalse(pager.isPagingEnabled)
+        assertFalse(pager.isUserInputEnabled)
         assertEquals(0, pager.currentItem)
     }
 
@@ -107,14 +107,14 @@ class NoteEditorActivityLifecycleCharacterizationTest {
                 .putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, true)
         )
 
-        assertEquals(1, activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
+        assertEquals(1, activity.findViewById<ViewPager2>(R.id.pager).currentItem)
     }
 
     @Test
     fun previewEnabledWithoutMarkdownStaysOnEditTab() {
         val activity = launch(intent().putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, true))
 
-        assertEquals(0, activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
+        assertEquals(0, activity.findViewById<ViewPager2>(R.id.pager).currentItem)
     }
 
     @Test
@@ -126,7 +126,7 @@ class NoteEditorActivityLifecycleCharacterizationTest {
                 .putExtra(NoteEditorFragment.ARG_MATCH_OFFSETS, "1 3 3 7")
         )
 
-        assertEquals(0, activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
+        assertEquals(0, activity.findViewById<ViewPager2>(R.id.pager).currentItem)
         assertEquals(View.VISIBLE, activity.findViewById<TabLayout>(R.id.tabs).visibility)
     }
 
@@ -195,7 +195,7 @@ class NoteEditorActivityLifecycleCharacterizationTest {
         val restored = controller(launchIntent).create(savedState).get()
 
         assertEquals(View.VISIBLE, restored.findViewById<TabLayout>(R.id.tabs).visibility)
-        assertEquals(1, restored.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
+        assertEquals(1, restored.findViewById<ViewPager2>(R.id.pager).currentItem)
     }
 
     @Test
@@ -366,7 +366,7 @@ class NoteEditorActivityLifecycleCharacterizationTest {
             isMarkdownEnabled = true
             isPreviewEnabled = true
         })
-        val pager = activity.findViewById<NoteEditorViewPager>(R.id.pager)
+        val pager = activity.findViewById<ViewPager2>(R.id.pager)
         pager.currentItem = 1
 
         assertTrue(activity.onKeyUp(KeyEvent.KEYCODE_P, keyEvent(KeyEvent.KEYCODE_P, ctrlShift)))
@@ -390,7 +390,7 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     @Test
     fun previewTabIsNotSelectedWithoutAMarkdownNote() {
         val activity = launch(intent())
-        activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem = 1
+        activity.findViewById<ViewPager2>(R.id.pager).currentItem = 1
 
         assertFalse(activity.isPreviewTabSelected())
         setNote(activity, Note("note-key").apply { isMarkdownEnabled = false })
@@ -402,7 +402,7 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     private fun previewingActivity(): NoteEditorActivity {
         val activity = launch(intent())
         setNote(activity, Note("note-key").apply { isMarkdownEnabled = true })
-        activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem = 1
+        activity.findViewById<ViewPager2>(R.id.pager).currentItem = 1
         return activity
     }
 
@@ -435,13 +435,11 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     }
 
     private fun markdownFragment(activity: NoteEditorActivity): Fragment =
-        (activity.findViewById<NoteEditorViewPager>(R.id.pager).adapter as FragmentPagerAdapter).getItem(1)
+        (activity.findViewById<ViewPager2>(R.id.pager).adapter as FragmentStateAdapter).createFragment(1)
 
-    private fun editorFragment(activity: NoteEditorActivity): NoteEditorFragment {
-        val field = NoteEditorActivity::class.java.getDeclaredField("mNoteEditorFragment")
-        field.isAccessible = true
-        return field.get(activity) as NoteEditorFragment
-    }
+    private fun editorFragment(activity: NoteEditorActivity): NoteEditorFragment =
+        (activity.findViewById<ViewPager2>(R.id.pager).adapter as FragmentStateAdapter)
+            .createFragment(0) as NoteEditorFragment
 
     private fun setNote(activity: NoteEditorActivity, note: Note) {
         val field = NoteEditorActivity::class.java.getDeclaredField("mNote")

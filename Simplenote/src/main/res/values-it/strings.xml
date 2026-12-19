@@ -283,7 +283,6 @@ Language: it
     <string name="untagged_notes">Note senza tag</string>
     <string name="wpcom_log_in_error_unverified">Attiva l’account WordPress.com tramite e-mail e riprova.</string>
     <string name="wpcom_log_in_error_generic">Non è stato possibile accedere con WordPress.com. Riprova.</string>
-    <string name="collaborate_message">Aggiungi un\'e-mail nel campo di tag per collaborare con altri utenti.</string>
     <string name="collaborate">Collabora</string>
     <string name="publishing">Pubblicazione della nota in corso…</string>
     <string name="unpublish">Rimuovi link pubblico</string>

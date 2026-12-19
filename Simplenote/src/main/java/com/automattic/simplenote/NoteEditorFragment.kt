@@ -731,6 +731,7 @@ class NoteEditorFragment :
         mNoteEditorStreams!!.startChangeCollection(this)
         mNotesBucket.addOnBeforeUpdateObjectListener(this)
         AppLog.add(Type.SYNC, "Added note bucket listener (NoteEditorFragment)")
+        refreshTagsChangedElsewhere()
         mTagInput!!.setOnTagAddedListener(this)
 
         val contentEditText = mContentEditText
@@ -741,6 +742,36 @@ class NoteEditorFragment :
                 showSoftKeyboard()
             }
         }
+    }
+
+    // The Collaborators and Edit Tags screens save tags through their own copy of the note. Adding or removing a tag
+    // here saves the whole list, so it has to start from the stored one. This reads on the main thread, as onPause()
+    // does, so that no tag can be added before the list is current.
+    private fun refreshTagsChangedElsewhere() {
+        val note = mNote ?: return
+        if (mIsLoadingNote) {
+            return
+        }
+
+        val storedNote = try {
+            mNotesBucket.get(note.simperiumKey)
+        } catch (exception: BucketObjectMissingException) {
+            return
+        }
+
+        // An older stored note means the editor's own last save is still being stored. A date in the future is not
+        // the editor's own: it came from a device whose clock runs ahead.
+        val isOwnSavePending = storedNote.modificationDate.before(note.modificationDate) &&
+            !note.modificationDate.after(Calendar.getInstance())
+        if (isOwnSavePending || storedNote.tags == note.tags) {
+            return
+        }
+
+        note.tags = storedNote.tags
+        val typedTag = mTagInput!!.text.toString()
+        viewModel!!.update(note)
+        mTagInput!!.setText(typedTag)
+        mTagInput!!.setSelection(mTagInput!!.length())
     }
 
     private fun checkWebView() {
@@ -1786,7 +1817,8 @@ class NoteEditorFragment :
     }
 
     override fun onShareCollaborateClicked() {
-        Toast.makeText(activity, R.string.collaborate_message, Toast.LENGTH_LONG).show()
+        dismissBottomSheet(mShareBottomSheet)
+        navigateToCollaborators()
     }
 
     override fun onShareDismissed() {

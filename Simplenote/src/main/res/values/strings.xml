@@ -227,7 +227,6 @@
     <string name="retry">Retry</string>
 
     <string name="collaborate">Collaborate</string>
-    <string name="collaborate_message">Add an email in the tag field to collaborate with other users.</string>
 
     <!-- Font Sizes -->
     <string name="font_size">Font size</string>

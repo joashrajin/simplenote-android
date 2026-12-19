@@ -106,6 +106,41 @@ class NoteWriteQueueTest {
     }
 
     @Test
+    fun aNoteCreatedAgainAfterADeleteIsStored() {
+        fixture.addSyncedNote(KEY, "synced")
+        bucket.get(KEY).delete()
+        pool.runAll()
+
+        create("created again")
+        pool.runAll()
+
+        assertEquals("created again", fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aNoteCreatedAgainWhileItsDeleteWaitsIsStored() {
+        fixture.addSyncedNote(KEY, "synced")
+        save("typed")
+        bucket.get(KEY).delete()
+
+        create("created again")
+        pool.runAll()
+
+        assertEquals("created again", fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun readingADeletedNoteWhoseRowStillExistsDoesNotLetItBeSaved() {
+        fixture.addSyncedNote(KEY, "synced")
+        bucket.get(KEY).delete()
+
+        save("typed after the delete")
+        pool.runAll()
+
+        assertNull(fixture.storedContent(KEY))
+    }
+
+    @Test
     fun aRemoteDeleteDropsTheWaitingSave() {
         fixture.addSyncedNote(KEY, "synced")
         save("first")
@@ -212,6 +247,12 @@ class NoteWriteQueueTest {
 
         verify(plainBucket).sync(note)
         verify(plainBucket).remove(note)
+    }
+
+    private fun create(content: String) {
+        val note = bucket.newObject(KEY)
+        note.content = content
+        note.save()
     }
 
     private fun save(content: String, key: String = KEY) {

@@ -112,7 +112,8 @@ class CollaboratorsActivityComposeTest : BaseUITest() {
                 .performClick()
 
             composeRule.waitUntilExactlyOneExists(
-                hasText(getResourceString(R.string.remove_collaborator_message)), TIMEOUT
+                hasText(getResourceStringWithArgs(R.string.remove_collaborator_message_with_email, "name@test.com")),
+                TIMEOUT
             )
             composeRule.onNodeWithText(getResourceString(R.string.remove)).performClick()
 

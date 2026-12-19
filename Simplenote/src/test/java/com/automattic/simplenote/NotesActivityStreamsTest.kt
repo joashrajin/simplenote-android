@@ -364,8 +364,9 @@ class NotesActivityStreamsTest {
             return Note(key ?: "generated")
         }
 
-        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) {
+        override suspend fun setTrashed(keys: List<String>, trashed: Boolean): List<Note> {
             record("setTrashed($keys, $trashed)")
+            return emptyList()
         }
 
         override suspend fun emptyTrash() {
@@ -395,7 +396,7 @@ class NotesActivityStreamsTest {
         override suspend fun permanentlyDelete(key: String) =
             error("unused in these tests")
 
-        override suspend fun setPreviewEnabled(key: String, enabled: Boolean) {
+        override suspend fun setPreviewEnabled(key: String, enabled: Boolean): Note? {
             val operation = "setPreviewEnabled($key, $enabled)"
             previewOperationStarts.add(operation)
             concurrentPreviewOperations++
@@ -410,6 +411,7 @@ class NotesActivityStreamsTest {
             } finally {
                 concurrentPreviewOperations--
             }
+            return null
         }
 
         override suspend fun setPublished(key: String, published: Boolean) =

@@ -9,8 +9,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
-import org.mockito.MockedStatic
-import org.mockito.Mockito.mockStatic
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
@@ -21,24 +19,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class AnalyticsTrackerTest {
     private lateinit var analyticsEnabled: AtomicBoolean
-    private var simplenoteMock: MockedStatic<Simplenote>? = null
 
     @Before
     fun setUp() {
         resetTrackerState()
         analyticsEnabled = AtomicBoolean(true)
-        simplenoteMock = mockStatic(Simplenote::class.java).also { mock ->
-            mock.`when`<Boolean> { Simplenote.analyticsIsEnabled() }.thenAnswer { analyticsEnabled.get() }
-        }
+        AnalyticsTracker.isAnalyticsEnabled = { analyticsEnabled.get() }
     }
 
     @After
     fun tearDown() {
-        try {
-            simplenoteMock?.close()
-        } finally {
-            resetTrackerState()
-        }
+        AnalyticsTracker.isAnalyticsEnabled = { Simplenote.analyticsIsEnabled() }
+        resetTrackerState()
     }
 
     @Test
@@ -177,11 +169,8 @@ class AnalyticsTrackerTest {
             assertTrue(tracker.metadataStarted.await(2, TimeUnit.SECONDS))
             val second = executor.submit {
                 try {
-                    mockStatic(Simplenote::class.java).use { mock ->
-                        mock.`when`<Boolean> { Simplenote.analyticsIsEnabled() }.thenReturn(true)
-                        secondStarted.countDown()
-                        AnalyticsTracker.track(Stat.APPLICATION_CLOSED)
-                    }
+                    secondStarted.countDown()
+                    AnalyticsTracker.track(Stat.APPLICATION_CLOSED)
                 } finally {
                     secondCompleted.countDown()
                 }
@@ -303,12 +292,7 @@ class AnalyticsTrackerTest {
 
     private companion object {
         fun submitEnabledTrack(executor: ExecutorService, stat: Stat): Future<*> =
-            executor.submit {
-                mockStatic(Simplenote::class.java).use { mock ->
-                    mock.`when`<Boolean> { Simplenote.analyticsIsEnabled() }.thenReturn(true)
-                    AnalyticsTracker.track(stat)
-                }
-            }
+            executor.submit { AnalyticsTracker.track(stat) }
 
         fun resetTrackerState() {
             val trackersField = AnalyticsTracker::class.java.getDeclaredField("TRACKERS")

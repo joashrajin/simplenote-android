@@ -56,13 +56,19 @@ class MatchOffsetHighlighter(
             val plainTextBytes = plainTextContent.toByteArray(StandardCharsets.UTF_8)
 
             // TODO: keep track of offsets and last index so we don't have to recalculate the entire byte length for every match which is pretty memory intensive
+            val match = IntArray(MATCH_INDEX_COUNT)
             while (scanner.hasNext()) {
                 if (Thread.interrupted()) return
 
-                val column = scanner.nextInt()
-                scanner.nextInt() // token
-                var start = scanner.nextInt()
-                val length = scanner.nextInt()
+                // Offsets come in groups of four numbers. A partial or malformed group ends them: reading on would
+                // throw on the background thread the highlighter runs on.
+                for (index in match.indices) {
+                    if (!scanner.hasNextInt()) return
+                    match[index] = scanner.nextInt()
+                }
+                val column = match[0]
+                var start = match[MATCH_INDEX_START]
+                val length = match[3]
                 var end = start + length
 
                 if (column != columnIndex) {

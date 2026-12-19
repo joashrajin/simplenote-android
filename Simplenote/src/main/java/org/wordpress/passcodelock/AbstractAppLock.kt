@@ -1,5 +1,6 @@
 package org.wordpress.passcodelock
 
+import android.app.Activity
 import android.app.Application
 
 /**
@@ -49,6 +50,21 @@ abstract class AbstractAppLock : Application.ActivityLifecycleCallbacks {
      * credential check without passing a magic bypass string through [verifyPassword].
      */
     open fun unlockWithBiometric() {}
+
+    /**
+     * True when a passcode is set but can no longer be checked on this device, for example because
+     * its Android Keystore key was lost. Every PIN is then rejected; the lock stays on.
+     */
+    open fun isPasscodeKeyUnavailable(): Boolean = false
+
+    /** Whether the app can sign the user out to reset a passcode that can no longer be checked. */
+    open fun canSignOutToResetPasscode(): Boolean = false
+
+    /**
+     * Signs the user out, which also clears the passcode. Only called after the user confirms, and
+     * only when [canSignOutToResetPasscode] is true.
+     */
+    open fun signOutToResetPasscode(activity: Activity) {}
 
     abstract fun enable()
     abstract fun disable()

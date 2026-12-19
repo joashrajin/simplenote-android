@@ -37,6 +37,24 @@ class NoteTest {
     }
 
     @Test
+    fun testTagStringWithSingleCharacterTag() {
+        note.setTagString("a")
+        assertEquals(tagList("a"), note.tags)
+
+        note.setTagString("家")
+        assertEquals(tagList("家"), note.tags)
+    }
+
+    @Test
+    fun testTagStringWithOnlyASpaceHasNoTags() {
+        note.setTagString(" ")
+        assertEquals(emptyList<String>(), note.tags)
+
+        note.setTagString("")
+        assertEquals(emptyList<String>(), note.tags)
+    }
+
+    @Test
     fun testRemoveDupsFromTagString() {
         note.setTagString(" one two tWo three two four ")
         assertEquals(tagList("one", "two", "three", "four"), note.tags)
@@ -48,6 +66,27 @@ class NoteTest {
         note.content = CONTENT
         assertEquals(CONTENT_TITLE, note.title)
         assertEquals(CONTENT_PREVIEW, note.contentPreview)
+    }
+
+    // Search offsets are counted from the start of the content, so the title must keep what java.lang.String.trim kept.
+    @Test
+    fun testTitleKeepsALeadingIdeographicSpace() {
+        note.content = "\u3000\u6771\u4eac \u306e \u5929\u6c17\n\u660e\u65e5 \u3082 \u6771\u4eac"
+        assertEquals("\u3000\u6771\u4eac \u306e \u5929\u6c17", note.title)
+    }
+
+    @Test
+    fun testTitleKeepsALeadingNoBreakSpace() {
+        note.content = "\u00a0Milk\nbread and milk"
+        assertEquals("\u00a0Milk", note.title)
+    }
+
+    // Widgets and the WordPress post show this below the title, so both have to split at the same line.
+    @Test
+    fun testContentAfterTitleLineStartsAfterATitleThatIsOnlyANoBreakSpace() {
+        note.content = "\u00a0\nShopping\nmilk"
+        assertEquals("\u00a0", note.title)
+        assertEquals("\nShopping\nmilk", note.contentAfterTitleLine)
     }
 
     @Test

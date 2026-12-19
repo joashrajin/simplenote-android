@@ -21,6 +21,7 @@ import android.view.View.OnFocusChangeListener
 import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatButton
 import androidx.appcompat.widget.Toolbar
@@ -35,6 +36,8 @@ import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.utils.SystemBarUtils
 import com.automattic.simplenote.utils.getColorStr
+import com.automattic.simplenote.viewmodels.NewCredentialsViewModel
+import com.automattic.simplenote.viewmodels.NewCredentialsViewModel.AuthResult
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
 import com.simperium.Simperium
@@ -43,7 +46,6 @@ import com.simperium.android.CredentialsActivity
 import com.simperium.client.AuthException
 import com.simperium.client.AuthException.FailureType
 import com.simperium.client.AuthProvider
-import com.simperium.client.AuthResponseListener
 import com.simperium.client.User
 import com.simperium.util.Logger
 import com.simperium.util.NetworkUtil
@@ -66,33 +68,9 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
     private var inputEmail: TextInputLayout? = null
     private var inputPassword: TextInputLayout? = null
     protected var isLogin: Boolean = false
-    private var authListener: AuthResponseListener = object : AuthResponseListener {
-        override fun onFailure(user: User, error: AuthException) {
-            this@NewCredentialsActivity.runOnUiThread {
-                when (error.failureType) {
-                    FailureType.EXISTING_ACCOUNT -> showDialogErrorExistingAccount()
-                    FailureType.COMPROMISED_PASSWORD -> showCompromisedPasswordDialog()
-                    FailureType.UNVERIFIED_ACCOUNT -> showUnverifiedAccountDialog()
-                    FailureType.TOO_MANY_REQUESTS -> showDialogError(getString(R.string.simperium_too_many_attempts))
-                    FailureType.INVALID_ACCOUNT -> showDialogError(
-                        getString(
-                            if (isLogin) com.simperium.R.string.simperium_dialog_message_login else com.simperium.R.string.simperium_dialog_message_signup
-                        )
-                    )
-                    else -> showDialogError(
-                        getString(
-                            if (isLogin) com.simperium.R.string.simperium_dialog_message_login else com.simperium.R.string.simperium_dialog_message_signup
-                        )
-                    )
-                }
-                Logger.log(error.message, error)
-            }
-        }
 
-        override fun onSuccess(user: User, userId: String, token: String, provider: AuthProvider) {
-            handleResponseSuccess(user, userId, token, provider)
-        }
-    }
+    // Holds the Simperium listener so a result that lands after a configuration change reaches this instance.
+    private val viewModel: NewCredentialsViewModel by viewModels()
 
     @SuppressLint("RestrictedApi")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -266,6 +244,21 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             toolbar,
             findViewById(R.id.content_view)
         );
+
+        // Lifecycle-aware, so the result is handled by the screen that is showing, once it is started.
+        viewModel.authResult.observe(this) { result ->
+            when (result) {
+                is AuthResult.Success -> {
+                    viewModel.consumeAuthResult()
+                    handleResponseSuccess(result.user, result.userId, result.token, result.provider)
+                }
+                is AuthResult.Failure -> {
+                    viewModel.consumeAuthResult()
+                    handleResponseFailure(result.error)
+                }
+                null -> Unit
+            }
+        }
     }
 
     protected fun handleResponseSuccess(user: User, userId: String?, token: String?, provider: AuthProvider) {
@@ -289,6 +282,25 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 showDialogErrorLoginReset()
             }
         }
+    }
+
+    private fun handleResponseFailure(error: AuthException) {
+        val defaultMessage = getString(
+            if (isLogin) {
+                com.simperium.R.string.simperium_dialog_message_login
+            } else {
+                com.simperium.R.string.simperium_dialog_message_signup
+            }
+        )
+        when (error.failureType) {
+            FailureType.EXISTING_ACCOUNT -> showDialogErrorExistingAccount()
+            FailureType.COMPROMISED_PASSWORD -> showCompromisedPasswordDialog()
+            FailureType.UNVERIFIED_ACCOUNT -> showUnverifiedAccountDialog()
+            FailureType.TOO_MANY_REQUESTS -> showDialogError(getString(R.string.simperium_too_many_attempts))
+            FailureType.INVALID_ACCOUNT -> showDialogError(defaultMessage)
+            else -> showDialogError(defaultMessage)
+        }
+        Logger.log(error.message, error)
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -331,8 +343,13 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
     }
 
     protected fun hideDialogProgress() {
-        if (this.progressDialogFragment != null && !progressDialogFragment!!.isHidden) {
-            progressDialogFragment!!.dismiss()
+        // After a configuration change the field is empty, but the retained dialog is still showing.
+        val dialog = progressDialogFragment
+            ?: supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
+                as? SimplenoteProgressDialogFragment
+            ?: return
+        if (!dialog.isHidden) {
+            dialog.dismiss()
             this.progressDialogFragment = null
         }
     }
@@ -491,7 +508,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             this.progressDialogFragment =
                 SimplenoteProgressDialogFragment.newInstance(this.getString(R.string.simperium_dialog_progress_logging_in))
             progressDialogFragment?.show(this.supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
-            simperium?.authorizeUser(email, password, this.authListener)
+            simperium?.authorizeUser(email, password, viewModel.authListener)
         } else {
             this.showDialogError(this.getString(R.string.simperium_dialog_message_password_login, PASSWORD_LENGTH_LOGIN))
         }
@@ -505,7 +522,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 this.getString(R.string.simperium_dialog_progress_signing_up)
             )
             progressDialogFragment?.show(this.supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
-            simperium?.createUser(email, password, this.authListener)
+            simperium?.createUser(email, password, viewModel.authListener)
         } else {
             this.showDialogError(this.getString(R.string.simperium_dialog_message_password, PASSWORD_LENGTH_MINIMUM))
         }

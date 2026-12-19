@@ -1,12 +1,11 @@
 package com.automattic.simplenote.widgets
 
-import android.text.style.ClickableSpan
 import android.view.View
 
-class CheckableSpan : ClickableSpan() {
+class CheckableSpan {
     var isChecked = false
 
-    override fun onClick(view: View) {
+    fun onClick(view: View) {
         isChecked = !isChecked
         if (view is SimplenoteEditText) {
             try {

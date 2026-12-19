@@ -68,42 +68,40 @@ class NoteEditorStreams @JvmOverloads constructor(
     }
 
     /**
-     * The re-read after the write renews the caller's note reference, the way the legacy code
-     * observed the mutation through the shared instance it had fetched itself; null on a
-     * missing key, which legacy surfaced as a caught exception that left the reference alone.
+     * The saved object renews the caller's note reference, the way the legacy code observed the
+     * mutation through the shared instance it had fetched itself; null on a missing key, which
+     * legacy surfaced as a caught exception that left the reference alone. Reading the note back
+     * instead can return the copy from before the write, and the editor would save that over it.
      */
     fun setPreviewEnabled(key: String, enabled: Boolean, onComplete: Consumer<Note?>) {
         scope.launch {
-            val refreshed = withContext(NonCancellable) {
+            val saved = withContext(NonCancellable) {
                 notesRepository.setPreviewEnabled(key, enabled)
-                notesRepository.getNote(key)
             }
             if (isActive) {
-                onComplete.accept(refreshed)
+                onComplete.accept(saved)
             }
         }
     }
 
     fun setPinned(key: String, pinned: Boolean, onComplete: Consumer<Note?>) {
         scope.launch {
-            val refreshed = withContext(NonCancellable) {
-                notesRepository.setPinned(listOf(key), pinned)
-                notesRepository.getNote(key)
+            val saved = withContext(NonCancellable) {
+                notesRepository.setPinned(listOf(key), pinned).firstOrNull()
             }
             if (isActive) {
-                onComplete.accept(refreshed)
+                onComplete.accept(saved)
             }
         }
     }
 
     fun setPublished(key: String, published: Boolean, onComplete: Consumer<Note?>) {
         scope.launch {
-            val refreshed = withContext(NonCancellable) {
+            val saved = withContext(NonCancellable) {
                 notesRepository.setPublished(key, published)
-                notesRepository.getNote(key)
             }
             if (isActive) {
-                onComplete.accept(refreshed)
+                onComplete.accept(saved)
             }
         }
     }
@@ -180,10 +178,10 @@ class NoteEditorStreams @JvmOverloads constructor(
 
     /**
      * One change stream pump, factored out of [startChangeCollection] for the unit tests (the
-     * NotesActivityStreams precedent). A MODIFY for the open note re-reads it and swallows a
-     * missing key like the legacy BucketObjectMissingException catch; a save re-reads the saved
-     * instance the legacy callback carried, and a vanished one delivers nothing; deletes were an
-     * empty legacy callback.
+     * NotesActivityStreams precedent). A MODIFY for the open note re-reads it, delivers it only if
+     * that note is still open after the read, and swallows a missing key like the legacy
+     * BucketObjectMissingException catch; a save re-reads the saved instance the legacy callback
+     * carried, and a vanished one delivers nothing; deletes were an empty legacy callback.
      */
     suspend fun collectChanges(listener: ChangeListener) {
         notesRepository.noteChanges().collect { change ->
@@ -192,7 +190,8 @@ class NoteEditorStreams @JvmOverloads constructor(
                     val key = change.key
                     if (change.type == Bucket.ChangeType.MODIFY && key != null && key == listener.currentNoteKey()) {
                         val refreshed = notesRepository.getNote(key)
-                        if (refreshed != null) {
+                        // The read suspends; on a two-pane tablet another note may have opened meanwhile.
+                        if (refreshed != null && key == listener.currentNoteKey()) {
                             listener.onNoteModifiedRemotely(refreshed)
                         }
                     }

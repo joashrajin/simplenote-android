@@ -167,6 +167,24 @@
 
         </TableLayout>
 
+        <Button
+            android:id="@+id/passcode_log_out_to_reset"
+            android:background="?attr/selectableItemBackground"
+            android:layout_gravity="center_horizontal"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:layout_width="wrap_content"
+            android:minHeight="48dp"
+            android:paddingLeft="16dp"
+            android:paddingRight="16dp"
+            android:text="@string/passcode_log_out_to_reset"
+            android:textAllCaps="false"
+            android:textColor="@color/passcodelock_prompt_text_color"
+            android:textSize="16sp"
+            android:theme="@style/ThemeOverlay.AppCompat.Dark"
+            android:visibility="gone">
+        </Button>
+
     </LinearLayout>
 
 </RelativeLayout>

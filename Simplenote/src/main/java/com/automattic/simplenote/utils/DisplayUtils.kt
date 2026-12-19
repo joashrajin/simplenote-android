@@ -24,9 +24,21 @@ object DisplayUtils {
     @JvmStatic
     fun getDisplayPixelSize(context: Context): Point {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val display = wm.defaultDisplay
         val size = Point()
-        display.getSize(size)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val metrics = wm.currentWindowMetrics
+            val bounds = metrics.bounds
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout()
+            )
+            size.set(
+                bounds.width() - insets.left - insets.right,
+                bounds.height() - insets.top - insets.bottom
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getSize(size)
+        }
         return size
     }
 

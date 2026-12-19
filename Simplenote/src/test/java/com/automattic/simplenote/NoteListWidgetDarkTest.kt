@@ -4,6 +4,7 @@ import android.app.Application
 import android.appwidget.AppWidgetManager
 import android.os.Bundle
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.FrameLayout
 import android.widget.ListView
 import android.widget.RemoteViews
@@ -96,6 +97,71 @@ class NoteListWidgetDarkTest {
         assertEquals(View.VISIBLE, emptyText.visibility)
         assertEquals(app.getString(R.string.log_in_use_widget), emptyText.text.toString())
     }
+
+    // The empty view decides between the list and the "no notes" message once the list's adapter reports its count,
+    // so the signed-in update must leave both visibilities to it.
+    @Test
+    fun signedInWithNoNotesShowsTheEmptyMessage() {
+        val root = signedInViews().apply(app, FrameLayout(app))
+
+        assertShowsTheEmptyMessage(root)
+
+        list(root).adapter = adapterWith()
+        assertShowsTheEmptyMessage(root)
+    }
+
+    @Test
+    fun signedInWithNotesShowsTheList() {
+        val root = signedInViews().apply(app, FrameLayout(app))
+
+        list(root).adapter = adapterWith("Note 1", "Note 2")
+
+        assertEquals(View.VISIBLE, list(root).visibility)
+        assertEquals(View.GONE, message(root).visibility)
+    }
+
+    // The host reapplies an update to the views it already shows, so the signed-out visibilities are still there.
+    @Test
+    fun signingInFromTheSignedOutStateHandsVisibilityToTheEmptyView() {
+        app.userStatus = User.Status.NOT_AUTHORIZED
+        val root = updatedViews().apply(app, FrameLayout(app))
+        assertEquals(app.getString(R.string.log_in_use_widget), message(root).text.toString())
+
+        signedInViews().reapply(app, root)
+
+        assertShowsTheEmptyMessage(root)
+        list(root).adapter = adapterWith("Note 1")
+        assertEquals(View.VISIBLE, list(root).visibility)
+        assertEquals(View.GONE, message(root).visibility)
+    }
+
+    private fun signedInViews(): RemoteViews {
+        app.userStatus = User.Status.AUTHORIZED
+        return updatedViews()
+    }
+
+    private fun updatedViews(): RemoteViews {
+        appWidgetManager = mock {
+            on { getAppWidgetOptions(any()) } doReturn Bundle()
+        }
+        provider.onUpdate(app, appWidgetManager, intArrayOf(WIDGET_ID))
+        val viewsCaptor = argumentCaptor<RemoteViews>()
+        verify(appWidgetManager).updateAppWidget(eq(WIDGET_ID), viewsCaptor.capture())
+        return viewsCaptor.firstValue
+    }
+
+    private fun assertShowsTheEmptyMessage(root: View) {
+        assertEquals(View.VISIBLE, message(root).visibility)
+        assertEquals(View.GONE, list(root).visibility)
+        assertEquals(app.getString(R.string.empty_notes_widget), message(root).text.toString())
+    }
+
+    private fun list(root: View): ListView = root.findViewById(R.id.widget_list)
+
+    private fun message(root: View): TextView = root.findViewById(R.id.widget_text)
+
+    private fun adapterWith(vararg titles: String) =
+        ArrayAdapter(app, android.R.layout.simple_list_item_1, titles.toList())
 
     class WidgetTestApplication : Application(), GeneratedComponentManager<Any> {
         var userStatus: User.Status = User.Status.AUTHORIZED

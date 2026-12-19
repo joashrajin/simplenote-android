@@ -74,4 +74,38 @@ class WidgetUtilsBroadcastTest {
             lightListIntent.getIntArrayExtra(NoteListWidgetLight.KEY_LIST_WIDGET_IDS_LIGHT)
         )
     }
+
+    @Test
+    fun updateNoteWidgetsSendsExplicitComponentBroadcastsForAllFourProviders() {
+        val sentIntents = mutableListOf<Intent>()
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val appWidgetManager = AppWidgetManager.getInstance(baseContext)
+        shadowOf(appWidgetManager).setAllowedToBindAppWidgets(true)
+
+        val expected = listOf(
+            Triple(NoteWidgetDark::class.java, NoteWidgetDark.KEY_WIDGET_IDS_DARK, intArrayOf(31)),
+            Triple(NoteWidgetLight::class.java, NoteWidgetLight.KEY_WIDGET_IDS_LIGHT, intArrayOf(32)),
+            Triple(NoteListWidgetDark::class.java, NoteListWidgetDark.KEY_LIST_WIDGET_IDS_DARK, intArrayOf(33, 34)),
+            Triple(NoteListWidgetLight::class.java, NoteListWidgetLight.KEY_LIST_WIDGET_IDS_LIGHT, intArrayOf(35)),
+        )
+        expected.forEach { (providerClass, _, ids) ->
+            ids.forEach { appWidgetManager.bindAppWidgetIdIfAllowed(it, ComponentName(baseContext, providerClass)) }
+        }
+
+        val recordingContext = object : ContextWrapper(baseContext) {
+            override fun sendBroadcast(intent: Intent) {
+                sentIntents.add(intent)
+            }
+        }
+
+        WidgetUtils.updateNoteWidgets(recordingContext)
+
+        assertEquals(4, sentIntents.size)
+        expected.forEachIndexed { index, (providerClass, idsKey, ids) ->
+            val intent = sentIntents[index]
+            assertEquals(AppWidgetManager.ACTION_APPWIDGET_UPDATE, intent.action)
+            assertEquals(ComponentName(recordingContext, providerClass), intent.component)
+            assertArrayEquals(ids, intent.getIntArrayExtra(idsKey))
+        }
+    }
 }

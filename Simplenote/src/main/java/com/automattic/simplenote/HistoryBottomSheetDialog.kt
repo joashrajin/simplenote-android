@@ -8,22 +8,21 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.SeekBar
 import android.widget.TextView
-import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.ViewModelProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.DateTimeUtils
 import com.automattic.simplenote.utils.HapticFeedbackUtils
+import com.automattic.simplenote.viewmodels.HistoryBottomSheetUiState
+import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import java.util.Calendar
 
-class HistoryBottomSheetDialog(
-    private val fragment: Fragment,
-    private val listener: HistorySheetListener,
-) : BottomSheetDialogBase() {
-    private var noteRevisionsList: ArrayList<Note>? = null
-    private var note: Note? = null
+class HistoryBottomSheetDialog : BottomSheetDialogBase() {
+    private var viewModel: HistoryBottomSheetViewModel? = null
+    private var pendingNote: Note? = null
     private var historySeekBar: SeekBar? = null
     private var historyDate: TextView? = null
     private var buttonRestore: View? = null
@@ -31,8 +30,7 @@ class HistoryBottomSheetDialog(
     private var loadingView: View? = null
     private var progressBar: View? = null
     private var sliderView: View? = null
-    private var didTapButton: Boolean = false
-    private var revisionsRequestGeneration: Long = 0L
+    private var isBindingState: Boolean = false
 
     val isHistoryLoaded: Boolean
         get() = dialog?.isShowing == true && sliderView?.visibility == View.VISIBLE
@@ -41,9 +39,9 @@ class HistoryBottomSheetDialog(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
-    ): View? {
+    ): View {
         @SuppressLint("InflateParams")
-        val history = LayoutInflater.from(fragment.requireContext()).inflate(R.layout.bottom_sheet_history, null, false)
+        val history = inflater.inflate(R.layout.bottom_sheet_history, null, false)
         historyDate = history.findViewById(R.id.history_date)
         historySeekBar = history.findViewById(R.id.seek_bar)
         progressBar = history.findViewById(R.id.history_progress_bar)
@@ -53,7 +51,11 @@ class HistoryBottomSheetDialog(
 
         historySeekBar?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                val revisions = noteRevisionsList
+                if (isBindingState) {
+                    return
+                }
+                val vm = viewModel
+                val revisions = vm?.revisions
                 if (revisions == null || dialog?.isShowing == false) {
                     return
                 }
@@ -62,16 +64,18 @@ class HistoryBottomSheetDialog(
                     HapticFeedbackUtils.performClockTick(seekBar)
                 }
 
+                vm.onSliderPositionChanged(progress)
+
                 var noteDate: Calendar? = null
-                val currentNote = note
+                val currentNote = vm.note
                 if (progress == revisions.size && currentNote != null) {
-                    listener.onHistoryUpdateNote(currentNote.content)
+                    sendNoteContentUpdate(currentNote.content)
                     noteDate = currentNote.modificationDate
                     buttonRestore?.isEnabled = false
                 } else if (progress < revisions.size) {
                     val revisedNote = revisions[progress]
                     noteDate = revisedNote.modificationDate
-                    listener.onHistoryUpdateNote(revisedNote.content)
+                    sendNoteContentUpdate(revisedNote.content)
                     buttonRestore?.isEnabled = true
                 }
 
@@ -89,24 +93,23 @@ class HistoryBottomSheetDialog(
         })
 
         history.findViewById<View>(R.id.cancel_history_button).setOnClickListener {
-            didTapButton = true
-            listener.onHistoryCancelClicked()
+            viewModel?.markButtonTapped()
+            sendAction(ACTION_CANCEL)
         }
 
         buttonRestore = history.findViewById<View>(R.id.restore_history_button).apply {
             setOnClickListener { v ->
                 HapticFeedbackUtils.performConfirm(v)
-                didTapButton = true
-                listener.onHistoryRestoreClicked()
+                viewModel?.markButtonTapped()
+                sendAction(ACTION_RESTORE)
             }
         }
 
         dialog?.let { currentDialog ->
             currentDialog.setOnDismissListener {
-                revisionsRequestGeneration++
-                noteRevisionsList = null
-                note = null
-                listener.onHistoryDismissed()
+                viewModel?.onDismissed()
+                sendAction(ACTION_DISMISSED)
+                dismissAllowingStateLoss()
             }
 
             // Set peek height to full height of view (i.e. set STATE_EXPANDED) to avoid buttons
@@ -116,25 +119,52 @@ class HistoryBottomSheetDialog(
                 behavior.state = BottomSheetBehavior.STATE_EXPANDED
                 behavior.skipCollapsed = true
             }
-
-            currentDialog.setContentView(history)
         }
 
-        return super.onCreateView(inflater, container, savedInstanceState)
+        return history
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        val vm = ViewModelProvider(requireActivity())[HistoryBottomSheetViewModel::class.java]
+        viewModel = vm
+
+        pendingNote?.let { noteToOpen ->
+            pendingNote = null
+            vm.startSession(noteToOpen)
+        }
+
+        if (savedInstanceState != null && !vm.isSessionActive) {
+            dismissAllowingStateLoss()
+            return
+        }
+
+        vm.uiState.observe(viewLifecycleOwner, ::renderState)
+    }
+
+    override fun onDestroyView() {
+        historySeekBar?.setOnSeekBarChangeListener(null)
+        historySeekBar = null
+        historyDate = null
+        buttonRestore = null
+        errorText = null
+        loadingView = null
+        progressBar = null
+        sliderView = null
+        super.onDestroyView()
     }
 
     fun show(manager: FragmentManager, note: Note) {
-        if (fragment.isAdded) {
-            this.note = note
-            noteRevisionsList = null
-            didTapButton = false
-            showNow(manager, TAG)
-            setProgressBar()
-            listener.onHistoryShown()
+        if (manager.isStateSaved || isAdded || manager.findFragmentByTag(TAG) != null) {
+            return
         }
+
+        pendingNote = note
+        showNow(manager, TAG)
+        sendAction(ACTION_SHOWN)
     }
 
-    fun didTapOnButton(): Boolean = didTapButton
+    fun didTapOnButton(): Boolean = viewModel?.didTapButton == true
 
     /**
      * A newer copy of the note synced while the sheet is open. It becomes the newest slider position, and the
@@ -142,87 +172,109 @@ class HistoryBottomSheetDialog(
      */
     fun onNoteUpdated(updatedNote: Note) {
         // Not the dialog's isShowing, which is false while the host is stopped and the sheet still open.
-        if (!isAdded || note == null) {
+        val vm = viewModel
+        if (!isAdded || vm == null || !vm.isSessionActive) {
             return
         }
 
-        note = updatedNote
-        val revisions = noteRevisionsList
-
-        if (revisions == null) {
-            listener.onHistoryUpdateNote(updatedNote.content)
-        } else if (historySeekBar?.progress == revisions.size) {
-            listener.onHistoryUpdateNote(updatedNote.content)
-            historyDate?.text = DateTimeUtils.getDateTextString(requireContext(), updatedNote.modificationDate)
+        if (vm.onNoteUpdated(updatedNote)) {
+            sendNoteContentUpdate(updatedNote.content)
         }
     }
 
-    fun updateProgressBar() {
-        if (dialog?.isShowing == true) {
-            setProgressBar()
-        }
-    }
-
-    fun beginRevisionsRequest(): Long {
-        noteRevisionsList = null
-        return ++revisionsRequestGeneration
-    }
+    fun beginRevisionsRequest(): Long = viewModel?.beginRevisionsRequest() ?: 0L
 
     fun onRevisionsResult(requestGeneration: Long, result: RevisionsResult) {
-        if (requestGeneration != revisionsRequestGeneration) {
+        viewModel?.onRevisionsResult(requestGeneration, result)
+    }
+
+    private fun renderState(state: HistoryBottomSheetUiState) {
+        when (state) {
+            HistoryBottomSheetUiState.Idle,
+            HistoryBottomSheetUiState.Loading -> {
+                progressBar?.visibility = View.VISIBLE
+                errorText?.visibility = View.GONE
+                loadingView?.visibility = View.VISIBLE
+                sliderView?.visibility = View.INVISIBLE
+            }
+
+            is HistoryBottomSheetUiState.Loaded -> {
+                val totalRevs = state.revisions.size
+                if (totalRevs > 0) {
+                    val position = state.sliderPosition.coerceIn(0, totalRevs)
+                    isBindingState = true
+                    try {
+                        historySeekBar?.max = totalRevs
+                        historySeekBar?.progress = position
+                    } finally {
+                        isBindingState = false
+                    }
+
+                    val noteDate = if (position == totalRevs) {
+                        buttonRestore?.isEnabled = false
+                        state.note.modificationDate
+                    } else {
+                        buttonRestore?.isEnabled = true
+                        state.revisions[position].modificationDate
+                    }
+
+                    if (noteDate != null) {
+                        historyDate?.text = DateTimeUtils.getDateTextString(requireContext(), noteDate)
+                        historyDate?.visibility = View.VISIBLE
+                    } else {
+                        historyDate?.visibility = View.GONE
+                    }
+
+                    loadingView?.visibility = View.GONE
+                    sliderView?.visibility = View.VISIBLE
+                } else {
+                    progressBar?.visibility = View.VISIBLE
+                    errorText?.visibility = View.GONE
+                    loadingView?.visibility = View.VISIBLE
+                    sliderView?.visibility = View.INVISIBLE
+                }
+            }
+
+            HistoryBottomSheetUiState.Error -> {
+                loadingView?.visibility = View.VISIBLE
+                sliderView?.visibility = View.INVISIBLE
+                progressBar?.visibility = View.GONE
+                errorText?.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun sendAction(action: String) {
+        if (!isAdded) {
             return
         }
-
-        if (result is RevisionsResult.Success) {
-            if (!fragment.isAdded || note == null) {
-                return
-            }
-
-            // Copy into an array list, to work better with the 0-index based seekbar
-            noteRevisionsList = ArrayList(result.revisions)
-            updateProgressBar()
-        } else {
-            if (!fragment.isAdded) {
-                return
-            }
-
-            val currentDialog = dialog
-            val progress = progressBar
-            val error = errorText
-            if (currentDialog == null || !currentDialog.isShowing || progress == null || error == null) {
-                return
-            }
-
-            progress.visibility = View.GONE
-            error.visibility = View.VISIBLE
-        }
+        parentFragmentManager.setFragmentResult(
+            REQUEST_KEY_ACTION,
+            Bundle().apply { putString(RESULT_ACTION, action) },
+        )
     }
 
-    private fun setProgressBar() {
-        val totalRevs = noteRevisionsList?.size ?: 0
-
-        if (totalRevs > 0) {
-            historySeekBar?.max = totalRevs
-            historySeekBar?.progress = totalRevs
-            historyDate?.text = DateTimeUtils.getDateTextString(requireContext(), note?.modificationDate)
-            loadingView?.visibility = View.GONE
-            sliderView?.visibility = View.VISIBLE
-        } else {
-            loadingView?.visibility = View.VISIBLE
-            sliderView?.visibility = View.INVISIBLE
+    private fun sendNoteContentUpdate(content: String) {
+        if (!isAdded) {
+            return
         }
-    }
-
-    interface HistorySheetListener {
-        fun onHistoryShown()
-        fun onHistoryCancelClicked()
-        fun onHistoryDismissed()
-        fun onHistoryRestoreClicked()
-        fun onHistoryUpdateNote(content: String)
+        parentFragmentManager.setFragmentResult(
+            REQUEST_KEY_UPDATE_NOTE,
+            Bundle().apply { putString(RESULT_CONTENT, content) },
+        )
     }
 
     companion object {
         @JvmField
         val TAG: String = HistoryBottomSheetDialog::class.java.simpleName
+
+        const val REQUEST_KEY_ACTION = "history_bottom_sheet_action"
+        const val REQUEST_KEY_UPDATE_NOTE = "history_bottom_sheet_update_note"
+        const val RESULT_ACTION = "action"
+        const val RESULT_CONTENT = "content"
+        const val ACTION_SHOWN = "shown"
+        const val ACTION_CANCEL = "cancel"
+        const val ACTION_RESTORE = "restore"
+        const val ACTION_DISMISSED = "dismissed"
     }
 }

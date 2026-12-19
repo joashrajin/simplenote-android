@@ -89,6 +89,7 @@ import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView.OnTagAddedL
 import com.automattic.simplenote.utils.TextHighlighter
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
+import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel.NoteEditorEvent
 import com.automattic.simplenote.widgets.SimplenoteEditText
@@ -111,8 +112,6 @@ class NoteEditorFragment :
     OnTagAddedListener,
     View.OnFocusChangeListener,
     SimplenoteEditText.OnSelectionChangedListener,
-    ShareBottomSheetDialog.ShareSheetListener,
-    HistoryBottomSheetDialog.HistorySheetListener,
     SimplenoteEditText.OnCheckboxToggledListener {
 
     @Inject
@@ -167,7 +166,6 @@ class NoteEditorFragment :
     private var mSearchMatchIndexedContent: String? = null
     private val mSearchMatchCharacterLocations = SparseIntArray()
     private var mCurrentCursorPosition = 0
-    private var mHistoryBottomSheet: HistoryBottomSheetDialog? = null
 
     // A remote update of the open note arrived while the history sheet was showing a revision in the editor.
     private var mHasRemoteUpdateDuringHistory = false
@@ -189,6 +187,7 @@ class NoteEditorFragment :
     private var mIsFromWidget = false
 
     private var viewModel: NoteEditorViewModel? = null
+    private var historyViewModel: HistoryBottomSheetViewModel? = null
 
     private var mNoteEditorStreams: NoteEditorStreams? = null
 
@@ -199,10 +198,12 @@ class NoteEditorFragment :
         }
 
         requireActivity().runOnUiThread {
-            val historyBottomSheet = mHistoryBottomSheet!!
-            val dialog = historyBottomSheet.dialog
+            val historyBottomSheet = findHistoryBottomSheet()
+            val dialog = historyBottomSheet?.dialog
 
-            if (dialog != null && dialog.isShowing && !historyBottomSheet.isHistoryLoaded) {
+            if (historyBottomSheet != null && dialog != null && dialog.isShowing &&
+                !historyBottomSheet.isHistoryLoaded
+            ) {
                 historyBottomSheet.dismiss()
                 Toast.makeText(activity, R.string.error_history, Toast.LENGTH_LONG).show()
                 refreshRemoteUpdateHeldDuringHistory()
@@ -210,8 +211,6 @@ class NoteEditorFragment :
             }
         }
     }
-    private var mInfoBottomSheet: InfoBottomSheetDialog? = null
-    private var mShareBottomSheet: ShareBottomSheetDialog? = null
 
     // Posted by showMarkdown(). The editor can be removed (two-pane rotation to portrait) or its activity
     // destroyed before it runs; isDetached stays false then, so check isAdded and skip the refresh.
@@ -341,11 +340,15 @@ class NoteEditorFragment :
             Simplenote.SCROLL_POSITION_PREFERENCES,
             Context.MODE_PRIVATE
         )
-        mInfoBottomSheet = InfoBottomSheetDialog()
-        mShareBottomSheet = ShareBottomSheetDialog(this, this)
-        mHistoryBottomSheet = HistoryBottomSheetDialog(this, this)
+
+        if (savedInstanceState != null) {
+            mIsHistoryPreviewActive = savedInstanceState.getBoolean(STATE_HISTORY_PREVIEW_ACTIVE, false)
+            mHasRemoteUpdateDuringHistory = savedInstanceState.getBoolean(STATE_REMOTE_UPDATE_DURING_HISTORY, false)
+        }
 
         viewModel = ViewModelProvider(this)[NoteEditorViewModel::class.java]
+        historyViewModel = ViewModelProvider(requireActivity())[HistoryBottomSheetViewModel::class.java]
+        registerSheetResultListeners()
         setObservers()
 
         mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
@@ -882,6 +885,9 @@ class NoteEditorFragment :
             outState.putBoolean(STATE_CONTENT_HAS_FOCUS, contentEditText.hasFocus())
             outState.putBoolean(STATE_KEYBOARD_DISMISSED, mKeyboardState.isDismissed)
         }
+
+        outState.putBoolean(STATE_HISTORY_PREVIEW_ACTIVE, mIsHistoryPreviewActive)
+        outState.putBoolean(STATE_REMOTE_UPDATE_DURING_HISTORY, mHasRemoteUpdateDuringHistory)
     }
 
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
@@ -1239,7 +1245,7 @@ class NoteEditorFragment :
             // The editor shows a history revision, which must not be saved as the note. The sheet takes the
             // update as its newest version, and the editor gets it when the sheet closes without a restore.
             mHasRemoteUpdateDuringHistory = true
-            mHistoryBottomSheet?.onNoteUpdated(updatedNote)
+            findHistoryBottomSheet()?.onNoteUpdated(updatedNote)
             return
         }
 
@@ -1247,7 +1253,7 @@ class NoteEditorFragment :
     }
 
     // A sheet that went without telling the editor, e.g. one its host dismissed, no longer holds the preview.
-    private fun isHistoryPreviewActive(): Boolean = mIsHistoryPreviewActive && mHistoryBottomSheet?.isAdded == true
+    private fun isHistoryPreviewActive(): Boolean = mIsHistoryPreviewActive && findHistoryBottomSheet()?.isAdded == true
 
     // Applies a remote update held back while the history sheet was showing. Returns false if there was none.
     private fun refreshRemoteUpdateHeldDuringHistory(): Boolean {
@@ -1287,7 +1293,7 @@ class NoteEditorFragment :
      * outlive the editor and come back over the host's next screen.
      */
     fun closeHistory() {
-        val historyBottomSheet = mHistoryBottomSheet
+        val historyBottomSheet = findHistoryBottomSheet()
 
         if (historyBottomSheet == null || !historyBottomSheet.isAdded) {
             return
@@ -1652,19 +1658,49 @@ class NoteEditorFragment :
      * Share bottom sheet callbacks
      */
 
-    override fun onSharePublishClicked() {
-        publishNote()
-        dismissBottomSheet(mShareBottomSheet)
+    private fun registerSheetResultListeners() {
+        parentFragmentManager.setFragmentResultListener(ShareBottomSheetDialog.REQUEST_KEY, this) { _, bundle ->
+            when (bundle.getString(ShareBottomSheetDialog.RESULT_ACTION)) {
+                ShareBottomSheetDialog.ACTION_PUBLISH -> onSharePublishClicked()
+                ShareBottomSheetDialog.ACTION_UNPUBLISH -> onShareUnpublishClicked()
+                ShareBottomSheetDialog.ACTION_WORDPRESS_POST -> onWordPressPostClicked()
+                ShareBottomSheetDialog.ACTION_COLLABORATE -> onShareCollaborateClicked()
+                ShareBottomSheetDialog.ACTION_DISMISSED -> onShareDismissed()
+                ShareBottomSheetDialog.ACTION_OTHER -> onShareOtherClicked()
+            }
+        }
+        parentFragmentManager.setFragmentResultListener(
+            HistoryBottomSheetDialog.REQUEST_KEY_ACTION,
+            this,
+        ) { _, bundle ->
+            when (bundle.getString(HistoryBottomSheetDialog.RESULT_ACTION)) {
+                HistoryBottomSheetDialog.ACTION_SHOWN -> onHistoryShown()
+                HistoryBottomSheetDialog.ACTION_CANCEL -> onHistoryCancelClicked()
+                HistoryBottomSheetDialog.ACTION_RESTORE -> onHistoryRestoreClicked()
+                HistoryBottomSheetDialog.ACTION_DISMISSED -> onHistoryDismissed()
+            }
+        }
+        parentFragmentManager.setFragmentResultListener(
+            HistoryBottomSheetDialog.REQUEST_KEY_UPDATE_NOTE,
+            this,
+        ) { _, bundle ->
+            bundle.getString(HistoryBottomSheetDialog.RESULT_CONTENT)?.let(::onHistoryUpdateNote)
+        }
     }
 
-    override fun onShareUnpublishClicked() {
+    fun onSharePublishClicked() {
+        publishNote()
+        dismissBottomSheet(findShareBottomSheet())
+    }
+
+    fun onShareUnpublishClicked() {
         unpublishNote()
-        dismissBottomSheet(mShareBottomSheet)
+        dismissBottomSheet(findShareBottomSheet())
     }
 
     @Suppress("DEPRECATION")
-    override fun onWordPressPostClicked() {
-        dismissBottomSheet(mShareBottomSheet)
+    fun onWordPressPostClicked() {
+        dismissBottomSheet(findShareBottomSheet())
 
         val manager = fragmentManager ?: return
 
@@ -1681,16 +1717,16 @@ class NoteEditorFragment :
         wpDialogFragment.show(ft, WordPressDialogFragment.DIALOG_TAG)
     }
 
-    override fun onShareCollaborateClicked() {
-        dismissBottomSheet(mShareBottomSheet)
+    fun onShareCollaborateClicked() {
+        dismissBottomSheet(findShareBottomSheet())
         navigateToCollaborators()
     }
 
-    override fun onShareDismissed() {
-        dismissBottomSheet(mShareBottomSheet)
+    fun onShareDismissed() {
+        dismissBottomSheet(findShareBottomSheet())
     }
 
-    override fun onShareOtherClicked() {
+    fun onShareOtherClicked() {
         if (mNote != null) {
             showShare(mNote!!.content)
         }
@@ -1700,20 +1736,20 @@ class NoteEditorFragment :
      * History bottom sheet listeners
      */
 
-    override fun onHistoryShown() {
+    fun onHistoryShown() {
         mIsHistoryPreviewActive = true
     }
 
-    override fun onHistoryCancelClicked() {
+    fun onHistoryCancelClicked() {
         // Clear the preview only once the editor shows the note again: until then a sync must not take the revision.
         showNoteAfterHistory()
         mIsHistoryPreviewActive = false
-        dismissBottomSheet(mHistoryBottomSheet)
+        dismissBottomSheet(findHistoryBottomSheet())
     }
 
-    override fun onHistoryRestoreClicked() {
+    fun onHistoryRestoreClicked() {
         mIsHistoryPreviewActive = false
-        dismissBottomSheet(mHistoryBottomSheet)
+        dismissBottomSheet(findHistoryBottomSheet())
 
         if (!isAdded) {
             // The editor that held the restored revision is gone; saving its stale copy could lose newer content.
@@ -1732,25 +1768,51 @@ class NoteEditorFragment :
         saveAndSyncNote()
     }
 
-    override fun onHistoryDismissed() {
-        if (mHistoryBottomSheet != null && !mHistoryBottomSheet!!.didTapOnButton()) {
+    fun onHistoryDismissed() {
+        if (historyViewModel?.didTapButton != true) {
             showNoteAfterHistory()
         }
 
         mIsHistoryPreviewActive = false
 
-        dismissBottomSheet(mHistoryBottomSheet)
+        dismissBottomSheet(findHistoryBottomSheet())
 
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
     }
 
-    override fun onHistoryUpdateNote(content: String) {
+    fun onHistoryUpdateNote(content: String) {
         mContentEditText!!.setText(content)
     }
 
     private fun dismissBottomSheet(bottomSheet: BottomSheetDialogBase?) {
         bottomSheet?.dismiss()
     }
+
+    private fun findInfoBottomSheet(): InfoBottomSheetDialog? =
+        if (isAdded) {
+            runCatching { parentFragmentManager.findFragmentByTag(InfoBottomSheetDialog.TAG) as? InfoBottomSheetDialog }
+                .getOrNull()
+        } else {
+            null
+        }
+
+    private fun findShareBottomSheet(): ShareBottomSheetDialog? =
+        if (isAdded) {
+            runCatching {
+                parentFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as? ShareBottomSheetDialog
+            }.getOrNull()
+        } else {
+            null
+        }
+
+    private fun findHistoryBottomSheet(): HistoryBottomSheetDialog? =
+        if (isAdded) {
+            runCatching {
+                parentFragmentManager.findFragmentByTag(HistoryBottomSheetDialog.TAG) as? HistoryBottomSheetDialog
+            }.getOrNull()
+        } else {
+            null
+        }
 
     private fun saveNote() {
         try {
@@ -1979,34 +2041,32 @@ class NoteEditorFragment :
         )
     }
 
-    @Suppress("DEPRECATION")
     private fun showShareSheet() {
-        val shareBottomSheet = mShareBottomSheet
-        if (isAdded && shareBottomSheet != null && !shareBottomSheet.isAdded) {
-            shareBottomSheet.show(requireFragmentManager(), mNote)
+        if (isAdded && !parentFragmentManager.isStateSaved && findShareBottomSheet() == null) {
+            ShareBottomSheetDialog().show(parentFragmentManager, mNote)
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun showInfoSheet() {
-        val infoBottomSheet = mInfoBottomSheet
-        if (isAdded && infoBottomSheet != null && !infoBottomSheet.isAdded) {
-            infoBottomSheet.show(requireFragmentManager(), mNote!!)
+        val note = mNote ?: return
+        if (isAdded && !parentFragmentManager.isStateSaved && findInfoBottomSheet() == null) {
+            InfoBottomSheetDialog().show(parentFragmentManager, note)
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun showHistorySheet() {
-        val historyBottomSheet = mHistoryBottomSheet
-        if (isAdded && historyBottomSheet != null && !historyBottomSheet.isAdded) {
-            // Request revisions for the current note
-            val revisionsRequestGeneration = historyBottomSheet.beginRevisionsRequest()
-            mNoteEditorStreams!!.getRevisions(mNote!!.simperiumKey, MAX_REVISIONS) { result ->
-                mHistoryBottomSheet!!.onRevisionsResult(revisionsRequestGeneration, result)
-            }
+        val note = mNote ?: return
+        if (isAdded && !parentFragmentManager.isStateSaved && findHistoryBottomSheet() == null) {
             saveNote()
 
-            historyBottomSheet.show(requireFragmentManager(), mNote!!)
+            val historyBottomSheet = HistoryBottomSheetDialog()
+            historyBottomSheet.show(parentFragmentManager, note)
+
+            // Request revisions for the current note
+            val revisionsRequestGeneration = historyViewModel!!.beginRevisionsRequest()
+            mNoteEditorStreams!!.getRevisions(note.simperiumKey, MAX_REVISIONS) { result ->
+                historyViewModel?.onRevisionsResult(revisionsRequestGeneration, result)
+            }
         }
     }
 
@@ -2205,6 +2265,8 @@ class NoteEditorFragment :
         private const val STATE_CURSOR_POSITION = "state_cursor_position"
         private const val STATE_CONTENT_HAS_FOCUS = "state_content_has_focus"
         private const val STATE_KEYBOARD_DISMISSED = "state_keyboard_dismissed"
+        private const val STATE_HISTORY_PREVIEW_ACTIVE = "state_history_preview_active"
+        private const val STATE_REMOTE_UPDATE_DURING_HISTORY = "state_remote_update_during_history"
         private const val AUTOSAVE_DELAY_MILLIS = 2000L
         private const val MAX_REVISIONS = 30
         private const val PUBLISH_TIMEOUT = 20000L

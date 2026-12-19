@@ -70,7 +70,7 @@ class NotesActivityHistoryRotationTest {
         pane = controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
         waitUntil("the pane shows the note") { paneText() == SAVED }
 
-        sheet = ReflectionHelpers.getField(pane, "mHistoryBottomSheet")
+        sheet = HistoryBottomSheetDialog()
         sheet.show(pane.parentFragmentManager, ReflectionHelpers.getField<Note>(pane, "mNote"))
         val olderRevision = Note(NOTE_KEY).apply {
             content = REVISION
@@ -161,7 +161,8 @@ class NotesActivityHistoryRotationTest {
             { pane.onHistoryDismissed() },
         ).mapNotNull { callback -> runCatching { callback() }.exceptionOrNull() }
 
-        assertNothingBrokeAndNewerTextKept(failures.firstOrNull())
+        val stored = settledStoredContent()
+        assertTrue("failure=${failures.firstOrNull()} stored='$stored'", failures.isEmpty() && stored == NEWER)
     }
 
     private fun rotateToPortraitAndSaveNewerText() {

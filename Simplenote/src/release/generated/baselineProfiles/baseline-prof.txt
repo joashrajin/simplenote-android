@@ -4787,7 +4787,6 @@ Lcom/automattic/simplenote/Hilt_Simplenote$1;
 HSPLcom/automattic/simplenote/Hilt_Simplenote$1;-><init>(Lcom/automattic/simplenote/Hilt_Simplenote;)V
 HSPLcom/automattic/simplenote/Hilt_Simplenote$1;->get()Ljava/lang/Object;
 Lcom/automattic/simplenote/HistoryBottomSheetDialog;
-Lcom/automattic/simplenote/HistoryBottomSheetDialog$HistorySheetListener;
 Lcom/automattic/simplenote/InfoBottomSheetDialog;
 Lcom/automattic/simplenote/InfoBottomSheetDialog_GeneratedInjector;
 Lcom/automattic/simplenote/NoteEditorActivity;
@@ -4959,7 +4958,6 @@ Lcom/automattic/simplenote/NotesRepositoryEntryPoint;
 Lcom/automattic/simplenote/PreferencesActivity_GeneratedInjector;
 Lcom/automattic/simplenote/PreferencesFragment_GeneratedInjector;
 Lcom/automattic/simplenote/ShareBottomSheetDialog;
-Lcom/automattic/simplenote/ShareBottomSheetDialog$ShareSheetListener;
 Lcom/automattic/simplenote/SimperiumBuckets;
 HSPLcom/automattic/simplenote/SimperiumBuckets;-><clinit>()V
 HSPLcom/automattic/simplenote/SimperiumBuckets;-><init>(Landroid/content/Context;Lcom/simperium/Simperium;)V

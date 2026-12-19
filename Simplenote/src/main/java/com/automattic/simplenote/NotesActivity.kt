@@ -921,7 +921,8 @@ class NotesActivity :
 
         mSearchMenuItem!!.setOnMenuItemClickListener {
             if (!mSearchMenuItem!!.isActionViewExpanded) {
-                showDetailPlaceholder()
+                // Opening search updates the menu itself. A rebuild would close the search that is just opening.
+                emptyDetailPane()
             }
             false
         }
@@ -1777,15 +1778,24 @@ class NotesActivity :
     }
 
     fun showDetailPlaceholder() {
-        if (DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment != null) {
-            mCurrentNote = null
-            mNoteEditorFragment!!.setPlaceholderVisible(true)
-            mNoteEditorFragment!!.clearMarkdown()
-            mNoteEditorFragment!!.hideMarkdown()
-            mIsShowingMarkdown = false
+        if (emptyDetailPane()) {
             // The menu still holds the note's items, e.g. in an overflow menu that is open.
             invalidateOptionsMenu()
         }
+    }
+
+    // Returns false if there is no two-pane editor to empty.
+    private fun emptyDetailPane(): Boolean {
+        if (!DisplayUtils.isLargeScreenLandscape(this) || mNoteEditorFragment == null) {
+            return false
+        }
+
+        mCurrentNote = null
+        mNoteEditorFragment!!.setPlaceholderVisible(true)
+        mNoteEditorFragment!!.clearMarkdown()
+        mNoteEditorFragment!!.hideMarkdown()
+        mIsShowingMarkdown = false
+        return true
     }
 
     /**

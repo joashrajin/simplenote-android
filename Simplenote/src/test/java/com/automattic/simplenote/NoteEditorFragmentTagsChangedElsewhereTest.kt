@@ -117,6 +117,23 @@ class NoteEditorFragmentTagsChangedElsewhereTest {
     }
 
     @Test
+    fun returningShowsARenamedTagThatTheSaveOnPauseAlreadyRead() {
+        controller.pause().stop()
+        idle()
+        val note = storedNote()
+        note.tags = listOf(COLLABORATOR, "office")
+        note.save()
+        waitUntil("the change is stored") { storedTags() == note.tags }
+        // The save on pause runs in the background, so it can read the note after the other screen changed it.
+        ReflectionHelpers.callInstanceMethod<Unit>(editorFragment(), "saveNote")
+
+        controller.restart().resume()
+        idle()
+
+        assertEquals(listOf("office"), chips())
+    }
+
+    @Test
     fun returningBeforeTheEditorsOwnTagIsStoredKeepsThatTag() {
         val notes = application.mBuckets.notes
         val beforeTheTag: Note = notes.get(NOTE_KEY)

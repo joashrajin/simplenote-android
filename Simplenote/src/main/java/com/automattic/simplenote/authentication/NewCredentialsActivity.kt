@@ -139,7 +139,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 inputEmail?.visibility = View.GONE
 
                 val colorLink = getColorStr(R.color.text_link)
-                val boldEmail = "<b><font color=\"#${colorLink}\">${email}<font/></b>"
+                val boldEmail = "<b><font color=\"#${colorLink}\">${email}</font></b>"
                 missingEmailMessage?.text = HtmlCompat.fromHtml(
                     String.format(
                         getString(R.string.login_with_password_message),
@@ -210,7 +210,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 val url: String =
                     if (isLogin) getString(
                         R.string.simperium_footer_login_url,
-                        arrayOf<Any>(getEditTextString(it))
+                        URLEncoder.encode(getEditTextString(it), "UTF-8")
                     ) else getString(R.string.simperium_footer_signup_url)
                 if (isBrowserInstalled()) {
                     startActivity(
@@ -433,11 +433,10 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 try {
                     val url: String =
                         getString(
-                            R.string.simperium_dialog_button_reset_url, arrayOf<Any>(
-                                URLEncoder.encode(
-                                    getEditTextString(inputEmail),
-                                    "UTF-8"
-                                )
+                            R.string.simperium_dialog_button_reset_url,
+                            URLEncoder.encode(
+                                getEditTextString(inputEmail),
+                                "UTF-8"
                             )
                         )
                     if (isBrowserInstalled()) {
@@ -460,7 +459,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             .setMessage(com.simperium.R.string.simperium_account_verification_message)
             .setNegativeButton(com.simperium.R.string.simperium_okay, null)
             .setPositiveButton(
-                "Resend Verification Email"
+                R.string.simperium_resend_verification_email
             ) { _, _ -> sendVerificationEmail() }
             .show()
     }
@@ -482,11 +481,10 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 try {
                     val url: String =
                         getString(
-                            R.string.simperium_dialog_button_reset_url, arrayOf<Any>(
-                                URLEncoder.encode(
-                                    getEditTextString(inputEmail),
-                                    "UTF-8"
-                                )
+                            R.string.simperium_dialog_button_reset_url,
+                            URLEncoder.encode(
+                                getEditTextString(inputEmail),
+                                "UTF-8"
                             )
                         )
                     if (isBrowserInstalled()) {
@@ -531,13 +529,44 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
     protected fun getEmail(): String = getEditTextString(inputEmail)
 
     private fun sendVerificationEmail() {
+        if (!NetworkUtil.isNetworkAvailable(this)) {
+            showDialogError(getString(R.string.simperium_dialog_message_network))
+            return
+        }
+        progressDialogFragment = SimplenoteProgressDialogFragment.newInstance(
+            getString(R.string.sending_verification_email)
+        )
+        progressDialogFragment?.show(supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
         AccountNetworkUtils.makeSendVerificationEmailRequest(getEmail(), object : AccountVerificationEmailHandler {
             override fun onSuccess(url: String) {
                 AppLog.add(AppLog.Type.AUTH, "Email sent (200 - $url)")
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        return@runOnUiThread
+                    }
+                    hideDialogProgress()
+                    Toast.makeText(
+                        this@NewCredentialsActivity,
+                        R.string.toast_email_sent,
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
 
             override fun onFailure(e: java.lang.Exception, url: String) {
-                AppLog.add(AppLog.Type.AUTH, "Verification email error (" + e.message + " - " + url + ")")
+                AppLog.add(AppLog.Type.AUTH, "Verification email error (${e.message} - $url)")
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        return@runOnUiThread
+                    }
+                    hideDialogProgress()
+                    MaterialAlertDialogBuilder(this@NewCredentialsActivity)
+                        .setTitle(R.string.simperium_dialog_title_error)
+                        .setMessage(R.string.verification_email_send_error)
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(R.string.retry) { _, _ -> sendVerificationEmail() }
+                        .show()
+                }
             }
         })
     }

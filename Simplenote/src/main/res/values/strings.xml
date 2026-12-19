@@ -440,6 +440,9 @@
     <string name="simperium_url">http://simplenote.com</string>
     <string name="simperium_account_verification">Account Verification Required</string>
     <string name="simperium_account_verification_message">You must verify your email before logging in to your account.</string>
+    <string name="simperium_resend_verification_email">Resend Verification Email</string>
+    <string name="sending_verification_email">Sending verification email&#8230;</string>
+    <string name="verification_email_send_error">Unable to send verification email. Please try again.</string>
     <string name="simperium_compromised_password">Compromised Password</string>
     <string name="simperium_compromised_password_message">This password has appeared in a data breach, which puts your account at high risk of compromise. To protect your data, you\'ll need to update your password before being able to log in again.</string>
     <string name="simperium_not_now">Cancel</string>
@@ -452,11 +455,15 @@
     <string name="login_screen_title">Log In</string>
     <string name="magic_link_general_error">We\'re having problems. Please try again soon.</string>
     <string name="magic_link_request_login_loading_message">Requesting log in link</string>
-    <string name="magic_link_request_error_message">Error requesting Magic Link</string>
+    <string name="magic_link_request_error_message">Unable to send login email. Please try again.</string>
     <string name="magic_link_error_too_many_requests_enter_password_message">Log in with email failed, please enter your password.</string>
     <string name="magic_link_complete_login_loading_message">Logging In</string>
     <string name="magic_link_complete_login_expired_code_error_message">Link no longer valid</string>
-    <string name="magic_link_complete_login_invalid_code_error_message">Invalid code</string>
+    <string name="magic_link_complete_login_invalid_code_error_message">Invalid code. Check your email or request a new code.</string>
+    <string name="magic_link_resend_code">Resend code</string>
+    <string name="magic_link_resend_code_cooldown">Resend code (%1$ds)</string>
+    <string name="magic_link_resend_code_helper">Didn\'t receive an email? Request a new code.</string>
+    <string name="magic_link_resend_code_success">We\'ve sent a new code to your email.</string>
     <string name="magic_link_code_hint">Code</string>
     <string name="magic_link_enter_code_title">Enter Code</string>
     <string name="magic_link_login_with_wordpress_or_break">Or</string>

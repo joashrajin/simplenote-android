@@ -130,6 +130,15 @@ class AccountNetworkUtilsTest {
     }
 
     @Test
+    fun verificationEmailUsesThirtySecondReadTimeout() {
+        val handler = mock<AccountVerificationEmailHandler>()
+        val recorder = recordCall { AccountNetworkUtils.makeSendVerificationEmailRequest(EMAIL, handler) }
+
+        assertEquals(30L, recorder.readTimeoutValue)
+        assertEquals(TimeUnit.SECONDS, recorder.readTimeoutUnit)
+    }
+
+    @Test
     fun acceptLanguageUsesTheDeviceLanguageTagsRatherThanTheSingleLanguage() {
         Locale.setDefault(Locale.CANADA_FRENCH)
         val handler = mock<DeleteAccountRequestHandler>()
@@ -154,7 +163,11 @@ class AccountNetworkUtilsTest {
         val construction = mockConstruction(OkHttpClient::class.java) { client, _ ->
             val builder = mock<OkHttpClient.Builder>()
             whenever(client.newBuilder()).thenReturn(builder)
-            whenever(builder.readTimeout(any<Long>(), any<TimeUnit>())).thenReturn(builder)
+            whenever(builder.readTimeout(any<Long>(), any<TimeUnit>())).thenAnswer { invocation ->
+                recorder.readTimeoutValue = invocation.getArgument(0)
+                recorder.readTimeoutUnit = invocation.getArgument(1)
+                builder
+            }
             whenever(builder.build()).thenReturn(client)
 
             val call = mock<Call>()
@@ -181,6 +194,8 @@ class AccountNetworkUtilsTest {
         lateinit var call: Call
         var request: Request? = null
         var callback: Callback? = null
+        var readTimeoutValue: Long? = null
+        var readTimeoutUnit: TimeUnit? = null
     }
 
     private companion object {

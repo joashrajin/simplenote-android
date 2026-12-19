@@ -12,6 +12,7 @@ import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.MagicLinkRepository
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.simperium.Simperium
 import com.simperium.client.Bucket
@@ -80,7 +81,13 @@ object ScreenshotDataModule {
     // InfoBottomSheetDialog injects the sync-time lookup; with no Simperium session every
     // screenshot note reads as never synced.
     @Provides
-    fun providesNoteSyncTimes(): SyncTimes<Note> = SyncTimes(emptyMap())
+    fun providesNoteSyncTimes(): SyncTimes<Note> =
+        ScreenshotDataOverrides.noteSyncTimes ?: SyncTimes(emptyMap())
+
+    @Provides
+    fun providesSyncStatusRepository(): SyncStatusRepository =
+        ScreenshotDataOverrides.syncStatusRepository
+            ?: ScreenshotSyncStatusRepository(ScreenshotDataOverrides.noteSyncTimes ?: SyncTimes(emptyMap()))
 }
 
 /**
@@ -93,4 +100,10 @@ object ScreenshotDataOverrides {
 
     @Volatile
     var notesRepository: NotesRepository? = null
+
+    @Volatile
+    var noteSyncTimes: SyncTimes<Note>? = null
+
+    @Volatile
+    var syncStatusRepository: SyncStatusRepository? = null
 }

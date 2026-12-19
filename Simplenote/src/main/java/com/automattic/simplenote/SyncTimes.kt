@@ -16,7 +16,13 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
 
     fun getLastSyncTime(key: String?): Calendar? = lastSyncTimes[key]
 
-    fun isSynced(key: String?): Boolean = !unsyncedKeys.contains(key)
+    fun isSynced(key: String?): Boolean = synchronized(unsyncedKeys) {
+        !unsyncedKeys.contains(key)
+    }
+
+    fun getUnsyncedKeys(): Set<String> = synchronized(unsyncedKeys) {
+        unsyncedKeys.filterNotNull().toSet()
+    }
 
     fun addListener(listener: SyncTimeListener) {
         listeners.add(listener)
@@ -58,20 +64,22 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
         override fun onLocalQueueChange(bucket: Bucket<T>?, entityIds: Set<String?>) {
             val changed = HashSet<String?>()
 
-            for (entityId in unsyncedKeys) {
-                if (!entityIds.contains(entityId)) {
-                    changed.add(entityId)
+            synchronized(unsyncedKeys) {
+                for (entityId in unsyncedKeys) {
+                    if (!entityIds.contains(entityId)) {
+                        changed.add(entityId)
+                    }
                 }
-            }
 
-            for (entityId in entityIds) {
-                if (!unsyncedKeys.contains(entityId)) {
-                    changed.add(entityId)
+                for (entityId in entityIds) {
+                    if (!unsyncedKeys.contains(entityId)) {
+                        changed.add(entityId)
+                    }
                 }
-            }
 
-            unsyncedKeys.clear()
-            unsyncedKeys.addAll(entityIds)
+                unsyncedKeys.clear()
+                unsyncedKeys.addAll(entityIds)
+            }
 
             for (entityId in changed) {
                 Log.d(TAG, "updateIsSynced: $entityId (${isSynced(entityId)})")

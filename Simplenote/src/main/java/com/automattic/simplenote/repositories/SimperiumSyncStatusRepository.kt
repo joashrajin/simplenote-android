@@ -1,0 +1,216 @@
+package com.automattic.simplenote.repositories
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import com.automattic.simplenote.SyncTimes
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.utils.NetworkUtils
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
+import java.util.Calendar
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class SimperiumSyncStatusRepository internal constructor(
+    private val noteSyncTimes: SyncTimes<Note>,
+    initialNetworkAvailable: Boolean,
+    registerNetworkCallback: ((onAvailabilityChanged: (Boolean) -> Unit) -> Unit)?,
+    scope: CoroutineScope,
+    private val debounceMillis: Long = DEBOUNCE_MILLIS,
+) : SyncStatusRepository {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        noteSyncTimes: SyncTimes<Note>,
+    ) : this(
+        noteSyncTimes = noteSyncTimes,
+        initialNetworkAvailable = NetworkUtils.isNetworkAvailable(context),
+        registerNetworkCallback = { onAvailabilityChanged ->
+            registerSystemNetworkCallback(context, onAvailabilityChanged)
+        },
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        debounceMillis = DEBOUNCE_MILLIS,
+    )
+
+    private val isNetworkConnected = MutableStateFlow(initialNetworkAvailable)
+    private val isHeartbeatHealthy = MutableStateFlow(true)
+    private val unsyncedNoteKeys = MutableStateFlow(noteSyncTimes.getUnsyncedKeys())
+    private val syncTimeRevision = MutableStateFlow(0L)
+
+    private val rawOnlineFlow: Flow<Boolean> = combine(
+        isNetworkConnected,
+        isHeartbeatHealthy,
+    ) { networkConnected, heartbeatHealthy ->
+        networkConnected && heartbeatHealthy
+    }.distinctUntilChanged()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val debouncedOnlineState: StateFlow<Boolean> = run {
+        val isFirstEmission = AtomicBoolean(true)
+        rawOnlineFlow
+            .transformLatest { online ->
+                if (isFirstEmission.compareAndSet(true, false)) {
+                    emit(online)
+                } else {
+                    if (debounceMillis > 0L) {
+                        delay(debounceMillis)
+                    }
+                    emit(online)
+                }
+            }
+            .distinctUntilChanged()
+            .stateIn(
+                scope = scope,
+                started = SharingStarted.Eagerly,
+                initialValue = initialNetworkAvailable,
+            )
+    }
+
+    override val syncState: StateFlow<SyncStatusState> = combine(
+        debouncedOnlineState,
+        unsyncedNoteKeys,
+    ) { isOnline, unsyncedKeys ->
+        val connectionState = when {
+            !isOnline -> SyncConnectionState.OFFLINE
+            unsyncedKeys.isNotEmpty() -> SyncConnectionState.SYNCING
+            else -> SyncConnectionState.ONLINE
+        }
+        SyncStatusState(
+            connectionState = connectionState,
+            isOnline = isOnline,
+            unsyncedNoteKeys = unsyncedKeys,
+        )
+    }.stateIn(
+        scope = scope,
+        started = SharingStarted.Eagerly,
+        initialValue = buildInitialState(initialNetworkAvailable, noteSyncTimes.getUnsyncedKeys()),
+    )
+
+    private val syncTimeListener = object : SyncTimes.SyncTimeListener {
+        override fun onRemove(entityId: String?) {
+            unsyncedNoteKeys.value = noteSyncTimes.getUnsyncedKeys()
+            syncTimeRevision.value = syncTimeRevision.value + 1L
+        }
+
+        override fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean) {
+            unsyncedNoteKeys.value = noteSyncTimes.getUnsyncedKeys()
+            syncTimeRevision.value = syncTimeRevision.value + 1L
+        }
+    }
+
+    init {
+        noteSyncTimes.addListener(syncTimeListener)
+        registerNetworkCallback?.invoke { available ->
+            isNetworkConnected.value = available
+            if (available) {
+                // Reset stale heartbeat timeout when system connectivity returns; if the socket
+                // remains unhealthy, the next heartbeat timeout will flip it back to false.
+                isHeartbeatHealthy.value = true
+            }
+        }
+    }
+
+    override fun observeNoteSyncState(noteKey: String): Flow<NoteSyncState> = combine(
+        debouncedOnlineState,
+        unsyncedNoteKeys,
+        syncTimeRevision,
+    ) { isOnline, _, _ ->
+        NoteSyncState(
+            noteKey = noteKey,
+            isSynced = noteSyncTimes.isSynced(noteKey),
+            lastSyncTime = noteSyncTimes.getLastSyncTime(noteKey),
+            isOnline = isOnline,
+        )
+    }.distinctUntilChanged()
+
+    override fun isNoteSynced(noteKey: String?): Boolean = noteSyncTimes.isSynced(noteKey)
+
+    override fun onHeartbeatReceived() {
+        isHeartbeatHealthy.value = true
+    }
+
+    override fun onHeartbeatStopped() {
+        isHeartbeatHealthy.value = false
+    }
+
+    companion object {
+        const val DEBOUNCE_MILLIS = 2_000L
+
+        private fun buildInitialState(
+            initialNetworkAvailable: Boolean,
+            initialUnsyncedKeys: Set<String>,
+        ): SyncStatusState {
+            val connectionState = when {
+                !initialNetworkAvailable -> SyncConnectionState.OFFLINE
+                initialUnsyncedKeys.isNotEmpty() -> SyncConnectionState.SYNCING
+                else -> SyncConnectionState.ONLINE
+            }
+            return SyncStatusState(
+                connectionState = connectionState,
+                isOnline = initialNetworkAvailable,
+                unsyncedNoteKeys = initialUnsyncedKeys,
+            )
+        }
+
+        private fun registerSystemNetworkCallback(
+            context: Context,
+            onAvailabilityChanged: (Boolean) -> Unit,
+        ) {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val capabilities = cm.getNetworkCapabilities(network)
+                    val hasInternet = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        ?: NetworkUtils.isNetworkAvailable(context)
+                    onAvailabilityChanged(hasInternet)
+                }
+
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    networkCapabilities: NetworkCapabilities,
+                ) {
+                    onAvailabilityChanged(
+                        networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    )
+                }
+
+                override fun onLost(network: Network) {
+                    onAvailabilityChanged(NetworkUtils.isNetworkAvailable(context))
+                }
+            }
+
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    cm.registerDefaultNetworkCallback(callback)
+                } else {
+                    val request = NetworkRequest.Builder()
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .build()
+                    cm.registerNetworkCallback(request, callback)
+                }
+            } catch (_: RuntimeException) {
+                // Ignore in restricted or test environments where network callbacks are unavailable.
+            }
+        }
+    }
+}

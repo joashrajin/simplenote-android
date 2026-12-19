@@ -24,6 +24,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTrackerNosara
 import com.automattic.simplenote.repositories.AccountStatus
 import com.automattic.simplenote.repositories.PreferencesRepository
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.PrefUtils
@@ -49,6 +50,9 @@ class Simplenote : Application(), HeartbeatListener {
     private val heartbeatRunnable: Runnable = object : Runnable {
         override fun run() {
             AppLog.add(AppLog.Type.NETWORK, "Heartbeat stopped")
+            if (!isInBackground && ::syncStatusRepository.isInitialized) {
+                syncStatusRepository.onHeartbeatStopped()
+            }
             heartbeatHandler.removeCallbacks(this)
             heartbeatHandler.postDelayed(this, HEARTBEAT_TIMEOUT)
         }
@@ -71,6 +75,9 @@ class Simplenote : Application(), HeartbeatListener {
 
     @Inject
     internal lateinit var mBuckets: SimperiumBuckets
+
+    @Inject
+    internal lateinit var syncStatusRepository: SyncStatusRepository
 
     override fun onCreate() {
         super.onCreate()
@@ -104,6 +111,9 @@ class Simplenote : Application(), HeartbeatListener {
 
     override fun onBeat() {
         AppLog.add(AppLog.Type.NETWORK, "Heartbeat received")
+        if (::syncStatusRepository.isInitialized) {
+            syncStatusRepository.onHeartbeatReceived()
+        }
         heartbeatHandler.removeCallbacks(heartbeatRunnable)
         heartbeatHandler.postDelayed(heartbeatRunnable, HEARTBEAT_TIMEOUT)
     }

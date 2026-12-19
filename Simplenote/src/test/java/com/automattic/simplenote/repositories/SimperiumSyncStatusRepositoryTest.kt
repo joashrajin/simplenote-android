@@ -1,0 +1,212 @@
+package com.automattic.simplenote.repositories
+
+import com.automattic.simplenote.SyncTimes
+import com.automattic.simplenote.models.Note
+import com.simperium.client.Bucket
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.mockito.kotlin.mock
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SimperiumSyncStatusRepositoryTest {
+    private val bucket = mock<Bucket<Note>>()
+
+    @Test
+    fun initialOnlineAndSyncedStateDoesNotShowBanner() = runTest {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        val repoScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = null,
+            scope = repoScope,
+            debounceMillis = 2_000L,
+        )
+
+        repoScope.runCurrent()
+
+        val state = repository.syncState.value
+        assertEquals(SyncConnectionState.ONLINE, state.connectionState)
+        assertTrue(state.isOnline)
+        assertEquals(0, state.pendingCount)
+        assertFalse(state.shouldShowBanner)
+    }
+
+    @Test
+    fun briefNetworkDropUnderDebounceWindowDoesNotFlickerOffline() = runTest {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        var onNetworkChanged: ((Boolean) -> Unit)? = null
+        val repoScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = { callback -> onNetworkChanged = callback },
+            scope = repoScope,
+            debounceMillis = 2_000L,
+        )
+        repoScope.runCurrent()
+
+        onNetworkChanged!!.invoke(false)
+        repoScope.advanceTimeBy(1_500L)
+        repoScope.runCurrent()
+
+        assertTrue(repository.syncState.value.isOnline)
+        assertFalse(repository.syncState.value.shouldShowBanner)
+
+        // Network returns before the 2s debounce expires.
+        onNetworkChanged!!.invoke(true)
+        repoScope.advanceTimeBy(2_500L)
+        repoScope.runCurrent()
+
+        assertTrue(repository.syncState.value.isOnline)
+        assertEquals(SyncConnectionState.ONLINE, repository.syncState.value.connectionState)
+        assertFalse(repository.syncState.value.shouldShowBanner)
+    }
+
+    @Test
+    fun sustainedNetworkLossTransitionsToOfflineAfterTwoSecondsAndRecovers() = runTest {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        var onNetworkChanged: ((Boolean) -> Unit)? = null
+        val repoScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = { callback -> onNetworkChanged = callback },
+            scope = repoScope,
+            debounceMillis = 2_000L,
+        )
+        repoScope.runCurrent()
+
+        onNetworkChanged!!.invoke(false)
+        repoScope.advanceTimeBy(1_999L)
+        repoScope.runCurrent()
+        assertTrue(repository.syncState.value.isOnline)
+
+        repoScope.advanceTimeBy(1L)
+        repoScope.runCurrent()
+        assertFalse(repository.syncState.value.isOnline)
+        assertEquals(SyncConnectionState.OFFLINE, repository.syncState.value.connectionState)
+        assertTrue(repository.syncState.value.shouldShowBanner)
+
+        onNetworkChanged!!.invoke(true)
+        repoScope.advanceTimeBy(2_000L)
+        repoScope.runCurrent()
+        assertTrue(repository.syncState.value.isOnline)
+        assertEquals(SyncConnectionState.ONLINE, repository.syncState.value.connectionState)
+        assertFalse(repository.syncState.value.shouldShowBanner)
+    }
+
+    @Test
+    fun heartbeatStoppedMarksOfflineAfterDebounceAndHeartbeatReceivedRestoresOnline() = runTest {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        val repoScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = null,
+            scope = repoScope,
+            debounceMillis = 2_000L,
+        )
+        repoScope.runCurrent()
+
+        repository.onHeartbeatStopped()
+        repoScope.advanceTimeBy(2_000L)
+        repoScope.runCurrent()
+
+        assertFalse(repository.syncState.value.isOnline)
+        assertEquals(SyncConnectionState.OFFLINE, repository.syncState.value.connectionState)
+
+        repository.onHeartbeatReceived()
+        repoScope.advanceTimeBy(2_000L)
+        repoScope.runCurrent()
+
+        assertTrue(repository.syncState.value.isOnline)
+        assertEquals(SyncConnectionState.ONLINE, repository.syncState.value.connectionState)
+    }
+
+    @Test
+    fun localQueueChangesUpdatePendingCountImmediatelyWithoutWaitingForDebounce() = runTest {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        val repoScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = null,
+            scope = repoScope,
+            debounceMillis = 2_000L,
+        )
+        repoScope.runCurrent()
+
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf("note-1", "note-2"))
+        repoScope.runCurrent()
+
+        val syncingState = repository.syncState.value
+        assertEquals(SyncConnectionState.SYNCING, syncingState.connectionState)
+        assertEquals(2, syncingState.pendingCount)
+        assertEquals(setOf("note-1", "note-2"), syncingState.unsyncedNoteKeys)
+        assertTrue(syncingState.shouldShowBanner)
+        assertFalse(repository.isNoteSynced("note-1"))
+
+        syncTimes.bucketListener.onLocalQueueChange(bucket, emptySet())
+        repoScope.runCurrent()
+
+        val syncedState = repository.syncState.value
+        assertEquals(SyncConnectionState.ONLINE, syncedState.connectionState)
+        assertEquals(0, syncedState.pendingCount)
+        assertFalse(syncedState.shouldShowBanner)
+        assertTrue(repository.isNoteSynced("note-1"))
+    }
+
+    @Test
+    fun observeNoteSyncStateEmitsLiveQueueAndTimestampUpdates() = runTest {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        val repoScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = null,
+            scope = repoScope,
+            debounceMillis = 2_000L,
+        )
+        repoScope.runCurrent()
+
+        val emissions = mutableListOf<NoteSyncState>()
+        val collectJob = launch {
+            repository.observeNoteSyncState("note-1").collect { emissions += it }
+        }
+        runCurrent()
+
+        val initial = repository.observeNoteSyncState("note-1").first()
+        assertTrue(initial.isSynced)
+        assertNull(initial.lastSyncTime)
+        assertTrue(initial.isOnline)
+
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf("note-1"))
+        repoScope.runCurrent()
+        runCurrent()
+        assertFalse(emissions.last().isSynced)
+
+        syncTimes.bucketListener.onLocalQueueChange(bucket, emptySet())
+        syncTimes.bucketListener.onSyncObject(bucket, "note-1")
+        repoScope.runCurrent()
+        runCurrent()
+
+        val finalState = emissions.last()
+        assertTrue(finalState.isSynced)
+        assertNotNull(finalState.lastSyncTime)
+
+        collectJob.cancel()
+    }
+}

@@ -56,6 +56,10 @@
         <item name="bottomSheetDialogTheme">@style/ThemeOverlay.Simplestyle.BottomSheetDialog</item>
         <item name="preferenceTheme">@style/PreferenceThemeOverlay.v14.Material</item>
         <item name="styleFontFamily">sans-serif</item>
+        <item name="syncOfflineSurfaceColor">@color/sync_offline_surface</item>
+        <item name="syncOfflineDetailsSurfaceColor">@color/sync_offline_details_surface</item>
+        <item name="syncOfflineOnSurfaceColor">@color/sync_offline_on_surface</item>
+        <item name="syncOfflineIconColor">@color/sync_offline_icon</item>
         <item name="toolbarIconColor">@color/gray_50</item>
         <item name="windowActionModeOverlay">true</item>
 

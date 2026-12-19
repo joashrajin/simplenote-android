@@ -18,7 +18,9 @@ import com.automattic.simplenote.repositories.SimperiumAccountRepository
 import com.automattic.simplenote.repositories.SimperiumCollaboratorsRepository
 import com.automattic.simplenote.repositories.SimperiumNotesRepository
 import com.automattic.simplenote.repositories.SimperiumPreferencesRepository
+import com.automattic.simplenote.repositories.SimperiumSyncStatusRepository
 import com.automattic.simplenote.repositories.SimperiumTagsRepository
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.utils.crashlogging.CrashLoggingInitializer
 import com.simperium.Simperium
@@ -109,4 +111,8 @@ abstract class DataModule {
     @Binds
     @Singleton
     abstract fun bindsAccountRepository(repository: SimperiumAccountRepository): AccountRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindsSyncStatusRepository(repository: SimperiumSyncStatusRepository): SyncStatusRepository
 }

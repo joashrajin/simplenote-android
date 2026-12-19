@@ -32,8 +32,12 @@ class SimplenoteProgressDialogFragment : DialogFragment() {
     }
 
     override fun dismiss() {
-        if (!isAdded) return
-        if (parentFragmentManager.isStateSaved) {
+        val fm = try {
+            parentFragmentManager
+        } catch (_: IllegalStateException) {
+            return
+        }
+        if (fm.isStateSaved) {
             dismissAllowingStateLoss()
         } else {
             super.dismiss()

@@ -109,6 +109,9 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Verify release R8 minification (no release signing secrets required)
 ./gradlew --stacktrace :Simplenote:minifyReleaseWithR8
+
+# Verify all GitHub Actions workflows pin external references to 40-character commit SHAs
+./tools/check-workflow-pinning.sh
 ```
 
 ### Build Configuration

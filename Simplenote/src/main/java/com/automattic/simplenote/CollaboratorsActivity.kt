@@ -91,6 +91,7 @@ class CollaboratorsActivity : ThemedAppCompatActivity() {
 
                 collaboratorToRemove?.let { collaborator ->
                     RemoveCollaboratorDialog(
+                        collaborator = collaborator,
                         onConfirm = {
                             HapticFeedbackUtils.performConfirm(window.decorView)
                             collaboratorToRemove = null

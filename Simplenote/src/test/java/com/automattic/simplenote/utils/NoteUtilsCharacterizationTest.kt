@@ -215,6 +215,26 @@ class NoteUtilsCharacterizationTest {
     }
 
     @Test
+    fun showDialogDeletePermanentlyShowsNoteTitleAndDestructiveButtonColor() {
+        val note = mock<Note>()
+        whenever(note.simperiumKey).thenReturn("note-key")
+        whenever(note.title).thenReturn("Meeting Notes")
+
+        NoteUtils.showDialogDeletePermanently(activity, note)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(
+            activity.getString(R.string.delete_dialog_message_with_title, "Meeting Notes"),
+            dialog.findViewById<TextView>(android.R.id.message)?.text?.toString()
+        )
+        assertEquals(
+            activity.getColor(R.color.text_button_red),
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).currentTextColor
+        )
+    }
+
+    @Test
     fun showDialogDeletePermanentlyWithNullNoteShowsErrorOnConfirm() {
         Mockito.mockStatic(DialogUtils::class.java).use { dialogUtilsStatic ->
             NoteUtils.showDialogDeletePermanently(activity, null)

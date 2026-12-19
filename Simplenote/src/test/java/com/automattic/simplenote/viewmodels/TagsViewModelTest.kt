@@ -261,6 +261,19 @@ class TagsViewModelTest {
         assertEquals(viewModel.uiState.value?.tagItems, updatedTags)
         assertEquals(viewModel.uiState.value?.searchUpdate, false)
         assertNull(viewModel.uiState.value?.searchQuery)
+        assertEquals(TagsEvent.TagDeletedUndoEvent("tag1"), viewModel.event.value)
+    }
+
+    @Test
+    fun undoDeleteTagShouldSaveTagAndRefreshUiState() = runTest {
+        fakeTagsRepository.stub {
+            on { saveTag("tag1") }.doReturn(true)
+            onBlocking { allTags() }.doReturn(tagItems)
+        }
+
+        viewModel.undoDeleteTag("tag1")
+
+        assertEquals(expectedTagItems, viewModel.uiState.value?.tagItems)
     }
 
     @Test

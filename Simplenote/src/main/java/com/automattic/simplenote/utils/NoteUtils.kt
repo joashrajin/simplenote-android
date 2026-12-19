@@ -10,7 +10,6 @@ import com.automattic.simplenote.R
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.text.NumberFormat
 
 object NoteUtils {
@@ -59,9 +58,15 @@ object NoteUtils {
 
     @JvmStatic
     fun showDialogDeletePermanently(activity: Activity, note: Note?) {
-        MaterialAlertDialogBuilder(activity)
+        val title = note?.title?.trim().orEmpty()
+        val message = if (title.isNotEmpty()) {
+            activity.getString(R.string.delete_dialog_message_with_title, title)
+        } else {
+            activity.getString(R.string.delete_dialog_message)
+        }
+        destructiveAlertDialogBuilder(activity)
             .setTitle(R.string.delete_dialog_title)
-            .setMessage(R.string.delete_dialog_message)
+            .setMessage(message)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(
                 R.string.delete

@@ -70,6 +70,7 @@ import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DisplayUtils.disableScreenshotsIfLocked
 import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.HtmlCompat
+import com.automattic.simplenote.utils.LogoutSafetyUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.PrefUtils
@@ -84,12 +85,14 @@ import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.UndoBarController
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
+import com.automattic.simplenote.utils.destructiveAlertDialogBuilder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
 import org.wordpress.passcodelock.AppLockManager
 import javax.inject.Inject
 
@@ -145,6 +148,7 @@ class NotesActivity :
     lateinit var notesRepository: NotesRepository
     private var mNavigationTagsStream: NavigationTagsStream? = null
     private var mNotesActivityStreams: NotesActivityStreams? = null
+    private var mUnsyncedNotesCheck: Job? = null
 
     private val mPreferencesLauncher: ActivityResultLauncher<Intent> =
         registerForActivityResult(StartActivityForResult()) { onPreferencesResult() }
@@ -152,6 +156,18 @@ class NotesActivity :
         registerForActivityResult(StartActivityForResult()) { result -> onEditNoteResult(result) }
     private val mLoginLauncher: ActivityResultLauncher<Intent> =
         registerForActivityResult(StartActivityForResult()) { result -> onLoginResult(result) }
+    private val mExportUnsyncedLauncher: ActivityResultLauncher<Intent> =
+        registerForActivityResult(StartActivityForResult()) { result ->
+            LogoutSafetyUtils.handleExportDocumentResult(this, result) { uri ->
+                LogoutSafetyUtils.exportNotes(
+                    context = this,
+                    scope = lifecycleScope,
+                    repository = notesRepository,
+                    uri = uri,
+                    isUnsyncedNotes = true,
+                )
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -329,8 +345,21 @@ class NotesActivity :
             .setTitle(R.string.dialog_already_logged_in_title)
             .setMessage(alreadyLoggedInText)
             .setPositiveButton(R.string.log_out) { _, _ ->
-                AuthUtils.logOut(this@NotesActivity)
-                finish()
+                mUnsyncedNotesCheck = LogoutSafetyUtils.checkUnsyncedNotesAndLogOut(
+                    context = this@NotesActivity,
+                    scope = lifecycleScope,
+                    repository = notesRepository,
+                    inFlight = mUnsyncedNotesCheck,
+                    onExportUnsynced = {
+                        mExportUnsyncedLauncher.launch(
+                            LogoutSafetyUtils.createExportDocumentIntent(this@NotesActivity)
+                        )
+                    },
+                    onLogOut = {
+                        AuthUtils.logOut(this@NotesActivity)
+                        finish()
+                    },
+                )
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
@@ -1007,12 +1036,18 @@ class NotesActivity :
 
             return true
         } else if (itemId == R.id.menu_empty_trash) {
-            val alert = MaterialAlertDialogBuilder(this)
+            val trashedCount = mLastTrashedNoteCount
+            val message = if (trashedCount != null && trashedCount > 0) {
+                resources.getQuantityString(R.plurals.confirm_empty_trash_notes, trashedCount, trashedCount)
+            } else {
+                getString(R.string.confirm_empty_trash)
+            }
+            val alert = destructiveAlertDialogBuilder(this)
 
             alert.setTitle(R.string.empty_trash)
-            alert.setMessage(R.string.confirm_empty_trash)
+            alert.setMessage(message)
             alert.setNegativeButton(R.string.cancel, null)
-            alert.setPositiveButton(R.string.empty) { _, _ ->
+            alert.setPositiveButton(R.string.empty_trash) { _, _ ->
                 // The menu rebuilt after the icon animation must not reseed from the pre-empty count.
                 mLastTrashedNoteCount = 0
                 mNotesActivityStreams!!.emptyTrash { showDetailPlaceholder() }

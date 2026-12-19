@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -31,7 +30,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
@@ -180,29 +178,19 @@ fun CollaboratorsScreen(viewModel: CollaboratorsViewModel) {
     }
 }
 
-/**
- * Remove-collaborator confirmation, previously an AlertDialog.Builder block in the activity.
- * Strings are unchanged: title Remove Collaborator, message, Cancel / Remove buttons.
- */
 @Composable
 fun RemoveCollaboratorDialog(
+    collaborator: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.remove_collaborator)) },
-        text = { Text(stringResource(R.string.remove_collaborator_message)) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(stringResource(R.string.remove))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
+    DestructiveAlertDialog(
+        title = stringResource(R.string.remove_collaborator),
+        message = stringResource(R.string.remove_collaborator_message_with_email, collaborator),
+        confirmText = stringResource(R.string.remove),
+        dismissText = stringResource(R.string.cancel),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
     )
 }
 

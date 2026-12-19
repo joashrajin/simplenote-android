@@ -568,7 +568,9 @@ class NoteEditorFragment :
                 AppLog.add(Type.ACTION, "Opened from list (NoteEditorFragment)")
             }
 
-            loadNote(key)
+            if (key != null) {
+                loadNote(key)
+            }
         } else if (DisplayUtils.isLargeScreenLandscape(requireActivity()) && savedInstanceState != null) {
             // Restore selected note when in dual pane mode
             val noteId = savedInstanceState.getString(STATE_NOTE_ID)

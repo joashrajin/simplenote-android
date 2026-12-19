@@ -1567,10 +1567,7 @@ class NoteEditorFragment :
             }
         }
 
-        val hostActivity = activity
-        if (hostActivity is NoteEditorActivity && !DisplayUtils.isLargeScreenLandscape(hostActivity)) {
-            hostActivity.setSearchMatchBarVisible(false)
-        }
+        (activity as? NoteEditorActivity)?.onSearchMatchesCleared()
     }
 
     /**

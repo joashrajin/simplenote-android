@@ -95,6 +95,12 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 # Lint (individual modules)
 ./gradlew :Simplenote:lintDebug
 
+# Kotlin formatting check (changed files since origin/trunk)
+./gradlew spotlessCheck
+
+# Auto-format Kotlin files (changed files since origin/trunk)
+./gradlew spotlessApply
+
 # Unit tests (all modules)
 ./gradlew --stacktrace testDebugUnitTest
 
@@ -114,7 +120,7 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 - Java 11 target (`compileOptions` 11; AGP 9 built-in Kotlin derives `jvmTarget` from it)
 - ViewBinding enabled
 - Max line length: 120 characters (`.editorconfig`)
-- No ktlint or detekt Gradle plugins — lint checking via Android Lint only
+- Kotlin formatting enforced by Spotless with `ktlint` (`.editorconfig`, ratcheted from `origin/trunk`) via `./gradlew spotlessCheck` / `./gradlew spotlessApply`, alongside Android Lint
 
 ## GitHub Commands
 

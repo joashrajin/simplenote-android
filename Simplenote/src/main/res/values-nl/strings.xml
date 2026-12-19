@@ -229,6 +229,7 @@ Language: nl
     <string name="search_hint">Notities of tags zoeken</string>
     <string name="log_out">Uitloggen</string>
     <string name="log_in">Inloggen</string>
+    <string name="simperium_subtitle">De eenvoudigste manier om notities bij te houden.</string>
     <string name="simperium_hint_password">Wachtwoord</string>
     <string name="simperium_hint_email">E-mail</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: nl
     <string name="simperium_dialog_message_login">Kan niet inloggen met het opgegeven e-mailadres en wachtwoord.</string>
     <string name="simperium_button_signup">Registreren</string>
     <string name="simperium_button_login_other">Inloggen met WordPress.com</string>
+    <string name="simperium_button_login_email">Inloggen met e-mail</string>
     <string name="simperium_button_login">Inloggen</string>
     <string name="theme_system">Systeemstandaard</string>
     <string name="toggle_checklist">Checklist in-/uitschakelen</string>
@@ -283,7 +285,6 @@ Language: nl
     <string name="untagged_notes">Niet-getagde notities</string>
     <string name="wpcom_log_in_error_unverified">Activeer je WordPress.com-account via e-mail en probeer het nogmaals.</string>
     <string name="wpcom_log_in_error_generic">Kan niet inloggen via WordPress.com. Probeer het nog eens.</string>
-    <string name="collaborate_message">Voeg een e-mail toe aan het tag-veld om met andere gebruikers samen te werken.</string>
     <string name="collaborate">Samenwerken</string>
     <string name="publishing">Notitie wordt gepubliceerd</string>
     <string name="unpublish">Openbare link verwijderen</string>

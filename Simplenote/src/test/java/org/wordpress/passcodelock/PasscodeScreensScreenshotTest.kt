@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.view.View
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
@@ -42,12 +43,17 @@ class PasscodeScreensScreenshotTest {
         // golden's no-biometric baseline.
         val appLock = DefaultAppLock(application).apply { disableFingerprint() }
         AppLockManager.getInstance().setCurrentAppLock(appLock)
+        // Earlier screenshot tests call ThemeUtils.setTheme, leaving AppCompatDelegate's
+        // process-wide default night mode set (e.g. MODE_NIGHT_NO); reset so @Config(+night)
+        // controls the passcode theme cleanly.
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
     }
 
-    // AppLockManager is a process-wide singleton; disable and clear the lock so it can't leak into
-    // later tests in the same Robolectric process.
+    // AppLockManager and AppCompatDelegate default night mode are process-wide singletons;
+    // reset both so state cannot leak into later tests in the same Robolectric process.
     @After
     fun tearDown() {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
         AppLockManager.getInstance().setCurrentAppLock(null)
     }
 

@@ -371,6 +371,8 @@ class SimperiumNotesRepositoryWritesTest {
     fun emptyTrashDeletesEachTrashedNoteAndClosesTheCursor() = runTest {
         val note1 = mock<Note>()
         val note2 = mock<Note>()
+        whenever(note1.simperiumKey).thenReturn("note-1")
+        whenever(note2.simperiumKey).thenReturn("note-2")
         whenever(cursor.moveToNext()).thenReturn(true, true, false)
         whenever(cursor.getObject()).thenReturn(note1, note2)
 

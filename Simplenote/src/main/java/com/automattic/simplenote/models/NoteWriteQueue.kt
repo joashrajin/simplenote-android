@@ -196,4 +196,7 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 
 /** The note's newest saved copy, stored or not. */
 @Throws(BucketObjectMissingException::class)
-fun Bucket<Note>.getNewest(key: String): Note = (schema as? Note.Schema)?.writeQueue?.newest(key) ?: get(key)
+fun Bucket<Note>.getNewest(key: String): Note = getUnstored(key) ?: get(key)
+
+/** The note's newest save if the bucket hasn't stored it yet, or null. */
+fun Bucket<Note>.getUnstored(key: String): Note? = (schema as? Note.Schema)?.writeQueue?.newest(key)

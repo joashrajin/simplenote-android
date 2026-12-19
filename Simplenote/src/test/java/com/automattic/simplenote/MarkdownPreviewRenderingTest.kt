@@ -22,6 +22,7 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
+import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.automattic.simplenote.widgets.SimplenoteEditText
@@ -81,6 +82,7 @@ class MarkdownPreviewRenderingTest {
         controllers.clear()
         ShadowWebView.setCurrentWebViewPackage(null)
         BrowserUtils.resetIsWebViewInstalledForTesting()
+        AppLog.clearForTesting()
     }
 
     @Test

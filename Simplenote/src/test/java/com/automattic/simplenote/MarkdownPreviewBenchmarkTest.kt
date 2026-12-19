@@ -7,6 +7,7 @@ import android.webkit.WebView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.automattic.simplenote.widgets.SimplenoteEditText
@@ -53,6 +54,7 @@ class MarkdownPreviewBenchmarkTest {
     fun tearDown() {
         ShadowWebView.setCurrentWebViewPackage(null)
         BrowserUtils.resetIsWebViewInstalledForTesting()
+        AppLog.clearForTesting()
     }
 
     @Test

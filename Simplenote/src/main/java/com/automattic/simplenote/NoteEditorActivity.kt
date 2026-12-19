@@ -46,6 +46,7 @@ import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_IN
 import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_START
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.SystemBarUtils
+import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
 import com.automattic.simplenote.widgets.NoteEditorViewPager
@@ -85,7 +86,14 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mNoteEditorStreams: NoteEditorStreams? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val isWidgetClickDropped = WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onCreate(savedInstanceState)
+
+        if (isWidgetClickDropped && !intent.hasExtra(NoteEditorFragment.ARG_ITEM_ID)) {
+            // The note to open was lost with the click.
+            openNoteList()
+            return
+        }
 
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NoteEditorActivity))
         AppLog.add(Type.SCREEN, "Created (NoteEditorActivity)")
@@ -281,12 +289,16 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private val mReturnToNoteListOnBack: OnBackPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             AppLog.add(Type.ACTION, "Returned to note list instead of home (NoteEditorActivity)")
-            val intent = IntentUtils.maybeAliasedIntent(applicationContext)
-            intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP
-            startActivity(intent)
-
-            finish()
+            openNoteList()
         }
+    }
+
+    private fun openNoteList() {
+        val intent = IntentUtils.maybeAliasedIntent(applicationContext)
+        intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP
+        startActivity(intent)
+
+        finish()
     }
 
     override fun onPause() {

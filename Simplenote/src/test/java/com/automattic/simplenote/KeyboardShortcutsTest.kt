@@ -87,7 +87,7 @@ class KeyboardShortcutsTest {
     }
 
     @Test
-    fun editorPreviewModeProvidesOnlyTogglePreviewShortcut() {
+    fun editorPreviewModeProvidesPreviewAndNoteActionShortcuts() {
         val group = ShortcutDialogFragment.buildKeyboardShortcutGroup(phoneContext, true, true)
 
         assertEquals(
@@ -96,6 +96,21 @@ class KeyboardShortcutsTest {
                     phoneContext.getString(R.string.item_action_toggle_preview),
                     KeyEvent.KEYCODE_P,
                     KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+                ),
+                Triple(
+                    phoneContext.getString(R.string.item_action_show_information),
+                    KeyEvent.KEYCODE_I,
+                    KeyEvent.META_CTRL_ON
+                ),
+                Triple(
+                    phoneContext.getString(R.string.item_action_show_history),
+                    KeyEvent.KEYCODE_H,
+                    KeyEvent.META_CTRL_ON
+                ),
+                Triple(
+                    phoneContext.getString(R.string.item_action_show_share),
+                    KeyEvent.KEYCODE_S,
+                    KeyEvent.META_CTRL_ON
                 ),
             ),
             group.toTriples(),

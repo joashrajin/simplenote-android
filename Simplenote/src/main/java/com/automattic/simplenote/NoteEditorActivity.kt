@@ -11,6 +11,7 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
@@ -20,6 +21,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.annotation.RequiresApi
 import androidx.appcompat.widget.Toolbar
 import androidx.core.os.BundleCompat
+import androidx.core.view.MenuCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
@@ -118,6 +120,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             mNoteEditorStreams!!.loadNote(mNoteId!!) { note ->
                 if (note != null) {
                     mNote = note
+                    invalidateOptionsMenu()
                 }
             }
         }
@@ -143,6 +146,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                             }
                         }
                     }
+
+                    invalidateOptionsMenu()
                 }
 
                 override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
@@ -350,6 +355,25 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         }
     }
 
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.note_editor, menu)
+        MenuCompat.setGroupDividerEnabled(menu, true)
+        return super.onCreateOptionsMenu(menu)
+    }
+
+    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        val isPreview = isPreviewTabSelected() || (isMarkdownEnabled && mViewPager?.currentItem == INDEX_TAB_PREVIEW)
+        mNoteEditorFragment?.prepareEditorMenu(menu, isPreview, this)
+        return super.onPrepareOptionsMenu(menu)
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (mNoteEditorFragment?.handleEditorMenuItemSelected(item) == true) {
+            return true
+        }
+        return super.onOptionsItemSelected(item)
+    }
+
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         when (keyCode) {
             KeyEvent.KEYCODE_C -> {
@@ -381,18 +405,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             }
             KeyEvent.KEYCODE_H -> {
                 if (event.isCtrlPressed) {
-                    if (!isPreviewTabSelected()) {
-                        if (mNoteEditorFragment != null) {
-                            mNoteEditorFragment!!.showHistory()
-                        }
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditorActivity,
-                            R.string.item_action_show_history_edit_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-
+                    mNoteEditorFragment?.showHistory()
                     return true
                 } else {
                     return super.onKeyUp(keyCode, event)
@@ -400,18 +413,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             }
             KeyEvent.KEYCODE_I -> {
                 if (event.isCtrlPressed) {
-                    if (!isPreviewTabSelected()) {
-                        if (mNoteEditorFragment != null) {
-                            mNoteEditorFragment!!.showInfo()
-                        }
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditorActivity,
-                            R.string.item_action_show_information_edit_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-
+                    mNoteEditorFragment?.showInfo()
                     return true
                 } else {
                     return super.onKeyUp(keyCode, event)
@@ -436,18 +438,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             }
             KeyEvent.KEYCODE_S -> {
                 if (event.isCtrlPressed) {
-                    if (!isPreviewTabSelected()) {
-                        if (mNoteEditorFragment != null) {
-                            mNoteEditorFragment!!.shareNote()
-                        }
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditorActivity,
-                            R.string.item_action_show_share_edit_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-
+                    mNoteEditorFragment?.shareNote()
                     return true
                 } else {
                     return super.onKeyUp(keyCode, event)
@@ -489,11 +480,26 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     // Keeps the saved flag in step with the tabs, so a restored editor shows the tabs the note has now.
     fun setMarkdownEnabled(enabled: Boolean) {
         isMarkdownEnabled = enabled
+        mNote?.isMarkdownEnabled = enabled
         if (enabled) {
             showTabs()
         } else {
+            val wasPreviewing = isPreviewEnabled || mViewPager?.currentItem == INDEX_TAB_PREVIEW
+            val wasOnPreviewTab = mViewPager?.currentItem == INDEX_TAB_PREVIEW
+            isPreviewEnabled = false
+            mNote?.isPreviewEnabled = false
+            if (wasOnPreviewTab) {
+                mViewPager?.setCurrentItem(INDEX_TAB_EDIT, false)
+            } else if (wasPreviewing && mNoteId != null) {
+                mNoteEditorStreams?.setPreviewEnabled(mNoteId!!, false) { note ->
+                    if (note != null) {
+                        mNote = note
+                    }
+                }
+            }
             hideTabs()
         }
+        invalidateOptionsMenu()
     }
 
     fun setSearchMatchBarVisible(isVisible: Boolean) {

@@ -283,7 +283,7 @@ class NoteMarkdownFragmentTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun onCreateOptionsMenuDimsEveryMenuItemWithAnIcon() {
+    fun noteMarkdownFragmentDoesNotInflateAnOptionsMenu() {
         val activityController = Robolectric.buildActivity(TestNoteMarkdownHostActivity::class.java).setup()
         try {
             val activity = activityController.get()
@@ -310,9 +310,7 @@ class NoteMarkdownFragmentTest {
             val menu = androidx.appcompat.view.menu.MenuBuilder(activity)
             activity.onCreatePanelMenu(android.view.Window.FEATURE_OPTIONS_PANEL, menu)
 
-            val expectedAlpha = (0.3 * 255).toInt()
-            assertEquals(expectedAlpha, menu.findItem(R.id.menu_checklist).icon?.alpha)
-            assertEquals(expectedAlpha, menu.findItem(R.id.menu_info).icon?.alpha)
+            assertEquals(0, menu.size())
         } finally {
             // Tear the activity down: a RESUMED activity left behind leaks its window into the
             // shared Robolectric sandbox and races the screenshot tests' ActivityScenario idling.

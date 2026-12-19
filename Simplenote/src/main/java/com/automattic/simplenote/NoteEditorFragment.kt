@@ -287,9 +287,13 @@ class NoteEditorFragment :
                 R.id.menu_copy -> {
                     if (mLinkText != null && activity != null) {
                         if (BrowserUtils.copyToClipboard(requireContext(), mLinkText)) {
-                            Snackbar.make(mRootView!!, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+                            snackbarAnchorView()?.let {
+                                Snackbar.make(it, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+                            }
                         } else {
-                            Snackbar.make(mRootView!!, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+                            snackbarAnchorView()?.let {
+                                Snackbar.make(it, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+                            }
                         }
 
                         mode.finish()
@@ -857,12 +861,11 @@ class NoteEditorFragment :
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
         super.onCreateOptionsMenu(menu, inflater)
 
-        if (!isAdded) {
+        if (!isAdded || activity is NoteEditorActivity) {
             return
         }
 
-        // NotesActivity's two-pane menu already holds the editor items. NoteEditorActivity needs them inflated here,
-        // even when it was opened in a large landscape window (from a widget or an internote link).
+        // NotesActivity's two-pane menu already holds the editor items.
         if (!mIsFromWidget && activity is NotesActivity && DisplayUtils.isLargeScreenLandscape(requireActivity()) &&
             mNoteMarkdownFragment == null
         ) {
@@ -875,35 +878,47 @@ class NoteEditorFragment :
 
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (activity is NoteEditorActivity) {
+            return super.onOptionsItemSelected(item)
+        }
+
+        return handleEditorMenuItemSelected(item) || super.onOptionsItemSelected(item)
+    }
+
+    internal fun handleEditorMenuItemSelected(item: MenuItem): Boolean {
+        val anchorView = snackbarAnchorView()
         return when (item.itemId) {
             R.id.menu_checklist -> {
                 insertChecklist()
                 true
             }
             R.id.menu_copy -> {
-                if (BrowserUtils.copyToClipboard(requireContext(), mNote!!.publishedUrl)) {
-                    HapticFeedbackUtils.performConfirm(mRootView)
-                    Snackbar.make(mRootView!!, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+                val note = mNote ?: return true
+                if (BrowserUtils.copyToClipboard(requireContext(), note.publishedUrl)) {
+                    HapticFeedbackUtils.performConfirm(anchorView)
+                    anchorView?.let { Snackbar.make(it, R.string.link_copied, Snackbar.LENGTH_SHORT).show() }
                 } else {
-                    HapticFeedbackUtils.performReject(mRootView)
-                    Snackbar.make(mRootView!!, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+                    HapticFeedbackUtils.performReject(anchorView)
+                    anchorView?.let { Snackbar.make(it, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show() }
                 }
 
                 true
             }
             R.id.menu_copy_internal -> {
+                val isPreview = (activity as? NoteEditorActivity)?.isPreviewTabSelected() == true
                 AnalyticsTracker.track(
                     AnalyticsTracker.Stat.INTERNOTE_LINK_COPIED,
                     AnalyticsTracker.CATEGORY_LINK,
-                    "internote_link_copied_editor"
+                    if (isPreview) "internote_link_copied_markdown" else "internote_link_copied_editor"
                 )
-                val noteLink = SimplenoteLinkify.getNoteLinkWithTitle(mNote!!.title, mNote!!.simperiumKey)
+                val note = mNote ?: return true
+                val noteLink = SimplenoteLinkify.getNoteLinkWithTitle(note.title, note.simperiumKey)
                 if (BrowserUtils.copyToClipboard(requireContext(), noteLink)) {
-                    HapticFeedbackUtils.performConfirm(mRootView)
-                    Snackbar.make(mRootView!!, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+                    HapticFeedbackUtils.performConfirm(anchorView)
+                    anchorView?.let { Snackbar.make(it, R.string.link_copied, Snackbar.LENGTH_SHORT).show() }
                 } else {
-                    HapticFeedbackUtils.performReject(mRootView)
-                    Snackbar.make(mRootView!!, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+                    HapticFeedbackUtils.performReject(anchorView)
+                    anchorView?.let { Snackbar.make(it, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show() }
                 }
 
                 true
@@ -921,12 +936,12 @@ class NoteEditorFragment :
                 true
             }
             R.id.menu_markdown -> {
-                HapticFeedbackUtils.performConfirm(mRootView)
+                HapticFeedbackUtils.performConfirm(anchorView)
                 setMarkdown(!item.isChecked)
                 true
             }
             R.id.menu_pin -> {
-                HapticFeedbackUtils.performConfirm(mRootView)
+                HapticFeedbackUtils.performConfirm(anchorView)
                 NoteUtils.setNotePin(mNote, !item.isChecked, requireActivity()) { refreshed ->
                     if (refreshed != null) {
                         mNote = refreshed
@@ -958,7 +973,7 @@ class NoteEditorFragment :
                     return false
                 }
 
-                HapticFeedbackUtils.performConfirm(mRootView)
+                HapticFeedbackUtils.performConfirm(anchorView)
                 deleteNote()
                 true
             }
@@ -971,8 +986,12 @@ class NoteEditorFragment :
                 requireActivity().finish()
                 true
             }
-            else -> super.onOptionsItemSelected(item)
+            else -> false
         }
+    }
+
+    internal fun snackbarAnchorView(hostActivity: Activity? = activity): View? {
+        return hostActivity?.findViewById<View>(R.id.note_editor_root) ?: mRootView
     }
 
     private fun navigateToCollaborators() {
@@ -993,10 +1012,24 @@ class NoteEditorFragment :
 
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onPrepareOptionsMenu(menu: Menu) {
-        val note = mNote
+        if (activity is NoteEditorActivity) {
+            return
+        }
+
+        prepareEditorMenu(menu, isPreviewMode = mMarkdown != null && mMarkdown!!.visibility == View.VISIBLE)
+        super.onPrepareOptionsMenu(menu)
+    }
+
+    internal fun prepareEditorMenu(
+        menu: Menu,
+        isPreviewMode: Boolean,
+        context: Context = requireActivity()
+    ) {
+        DrawableUtils.tintMenuWithAttribute(context, menu, R.attr.toolbarIconColor)
+
         // Every menu with the editor items has all of them, so a missing info item means there are none to prepare.
         val infoItem = menu.findItem(R.id.menu_info)
-        if (note != null && infoItem != null) {
+        if (infoItem != null) {
             val pinItem = menu.findItem(R.id.menu_pin)
             val shareItem = menu.findItem(R.id.menu_share)
             val historyItem = menu.findItem(R.id.menu_history)
@@ -1007,50 +1040,62 @@ class NoteEditorFragment :
             val trashItem = menu.findItem(R.id.menu_trash)
             val checklistItem = menu.findItem(R.id.menu_checklist)
             mChecklistMenuItem = checklistItem
-            mInformationMenuItem = infoItem.setVisible(true)
+            mInformationMenuItem = infoItem
 
-            pinItem.isChecked = note.isPinned
-            publishItem.isChecked = note.isPublished
-            markdownItem.isChecked = note.isMarkdownEnabled
+            val isPreview = isPreviewMode || (mMarkdown != null && mMarkdown!!.visibility == View.VISIBLE)
+            val note = mNote
 
-            // Disable actions when note is in Trash or markdown view is shown on large device.
-            if (note.isDeleted || (mMarkdown != null && mMarkdown!!.visibility == View.VISIBLE)) {
-                pinItem.isEnabled = false
-                shareItem.isEnabled = false
-                historyItem.isEnabled = false
-                publishItem.isEnabled = false
-                copyLinkItem.isEnabled = false
-                markdownItem.isEnabled = false
-                checklistItem.isEnabled = false
-                DrawableUtils.setMenuItemAlpha(checklistItem, 0.3) // 0.3 is 30% opacity.
-            } else {
-                pinItem.isEnabled = true
-                shareItem.isEnabled = true
-                historyItem.isEnabled = true
-                publishItem.isEnabled = true
-                copyLinkItem.isEnabled = note.isPublished
-                markdownItem.isEnabled = true
-                checklistItem.isEnabled = true
-                DrawableUtils.setMenuItemAlpha(checklistItem, 1.0) // 1.0 is 100% opacity.
-            }
+            if (note != null) {
+                infoItem.isVisible = true
+                infoItem.isEnabled = true
+                DrawableUtils.setMenuItemAlpha(infoItem, 1.0) // 1.0 is 100% opacity.
 
-            // Show delete action only when note is in Trash.
-            // Change trash action to restore when note is in Trash.
-            if (note.isDeleted) {
-                deleteItem.isVisible = true
-                trashItem.setTitle(R.string.restore)
+                pinItem.isChecked = note.isPinned
+                publishItem.isChecked = note.isPublished
+                markdownItem.isChecked = note.isMarkdownEnabled
+                trashItem.isEnabled = !mIsLoadingNote
+
+                // Disable note-level actions when note is in Trash.
+                if (note.isDeleted) {
+                    pinItem.isEnabled = false
+                    shareItem.isEnabled = false
+                    historyItem.isEnabled = false
+                    publishItem.isEnabled = false
+                    copyLinkItem.isEnabled = false
+                    markdownItem.isEnabled = false
+                    checklistItem.isEnabled = false
+                    DrawableUtils.setMenuItemAlpha(checklistItem, 0.3) // 0.3 is 30% opacity.
+                } else {
+                    pinItem.isEnabled = true
+                    shareItem.isEnabled = true
+                    historyItem.isEnabled = true
+                    publishItem.isEnabled = true
+                    copyLinkItem.isEnabled = note.isPublished
+                    markdownItem.isEnabled = true
+                    checklistItem.isEnabled = !isPreview
+                    DrawableUtils.setMenuItemAlpha(checklistItem, if (isPreview) 0.3 else 1.0)
+                }
+
+                // Show delete action only when note is in Trash.
+                // Change trash action to restore when note is in Trash.
+                if (note.isDeleted) {
+                    deleteItem.isVisible = true
+                    trashItem.setTitle(R.string.restore)
+                } else {
+                    deleteItem.isVisible = false
+                    trashItem.setTitle(R.string.trash)
+                }
             } else {
                 deleteItem.isVisible = false
-                trashItem.setTitle(R.string.trash)
+                trashItem.isEnabled = false
+                checklistItem.isEnabled = !isPreview
+                DrawableUtils.setMenuItemAlpha(checklistItem, if (isPreview) 0.3 else 1.0)
             }
         }
-
-        DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.toolbarIconColor)
-        super.onPrepareOptionsMenu(menu)
     }
 
     fun insertChecklist() {
-        DrawableUtils.startAnimatedVectorDrawable(mChecklistMenuItem!!.icon)
+        DrawableUtils.startAnimatedVectorDrawable(mChecklistMenuItem?.icon)
 
         try {
             mContentEditText!!.insertChecklist()
@@ -1114,7 +1159,7 @@ class NoteEditorFragment :
 
     fun shareNote() {
         if (mNote != null) {
-            mContentEditText!!.clearFocus()
+            mContentEditText?.clearFocus()
             showShareSheet()
             AnalyticsTracker.track(
                 EDITOR_NOTE_CONTENT_SHARED,
@@ -1126,19 +1171,19 @@ class NoteEditorFragment :
 
     fun showHistory() {
         if (mNote != null && mNote!!.version > 1) {
-            mContentEditText!!.clearFocus()
-            mHistoryTimeoutHandler!!.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
+            mContentEditText?.clearFocus()
+            mHistoryTimeoutHandler?.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
             showHistorySheet()
         } else {
-            Toast.makeText(activity, R.string.error_history, Toast.LENGTH_LONG).show()
+            activity?.let { Toast.makeText(it, R.string.error_history, Toast.LENGTH_LONG).show() }
         }
     }
 
     fun showInfo() {
-        DrawableUtils.startAnimatedVectorDrawable(mInformationMenuItem!!.icon)
+        DrawableUtils.startAnimatedVectorDrawable(mInformationMenuItem?.icon)
 
         if (mNote != null) {
-            mContentEditText!!.clearFocus()
+            mContentEditText?.clearFocus()
             saveNote()
             showInfoSheet()
         }
@@ -1146,6 +1191,9 @@ class NoteEditorFragment :
 
     private fun setMarkdown(isChecked: Boolean) {
         mIsMarkdownEnabled = isChecked
+        if (!isChecked) {
+            mIsPreviewEnabled = false
+        }
         showMarkdownActionOrTabs()
         saveNote()
 
@@ -1249,6 +1297,7 @@ class NoteEditorFragment :
         if (!refreshRemoteUpdateHeldDuringHistory()) {
             mContentEditText!!.setText(mNote!!.content)
         }
+        updateMarkdownView()
     }
 
     /**
@@ -1697,6 +1746,7 @@ class NoteEditorFragment :
             requireActivity().invalidateOptionsMenu()
         }
 
+        updateMarkdownView()
         saveAndSyncNote()
     }
 
@@ -1714,6 +1764,7 @@ class NoteEditorFragment :
 
     override fun onHistoryUpdateNote(content: String) {
         mContentEditText!!.setText(content)
+        updateMarkdownView()
     }
 
     private fun dismissBottomSheet(bottomSheet: BottomSheetDialogBase?) {
@@ -1730,7 +1781,7 @@ class NoteEditorFragment :
 
             val note: Note = mNotesBucket.get(mNote!!.simperiumKey)
             mNote = note
-            mIsPreviewEnabled = note.isPreviewEnabled
+            mIsPreviewEnabled = if (mIsMarkdownEnabled) note.isPreviewEnabled else false
 
             val content = mContentEditText!!.plainTextContent
 
@@ -1862,45 +1913,54 @@ class NoteEditorFragment :
         publishingSnackbar.dismiss()
         mPublishingSnackbar = null
 
+        val anchorView = snackbarAnchorView()
         if (isSuccess && isAdded) {
             if (mNote!!.isPublished) {
                 if (mHideActionOnSuccess) {
-                    Snackbar.make(mRootView!!, R.string.publish_successful, Snackbar.LENGTH_LONG).show()
+                    anchorView?.let { Snackbar.make(it, R.string.publish_successful, Snackbar.LENGTH_LONG).show() }
                 } else {
-                    Snackbar.make(mRootView!!, R.string.publish_successful, Snackbar.LENGTH_LONG)
-                        .setAction(R.string.undo) {
+                    anchorView?.let {
+                        Snackbar.make(it, R.string.publish_successful, Snackbar.LENGTH_LONG)
+                            .setAction(R.string.undo) {
+                                mHideActionOnSuccess = true
+                                unpublishNote()
+                            }
+                            .show()
+                    }
+                }
+            } else {
+                if (mHideActionOnSuccess) {
+                    anchorView?.let { Snackbar.make(it, R.string.unpublish_successful, Snackbar.LENGTH_LONG).show() }
+                } else {
+                    anchorView?.let {
+                        Snackbar.make(it, R.string.unpublish_successful, Snackbar.LENGTH_LONG)
+                            .setAction(R.string.undo) {
+                                mHideActionOnSuccess = true
+                                publishNote()
+                            }
+                            .show()
+                    }
+                }
+            }
+        } else {
+            if (mNote!!.isPublished) {
+                anchorView?.let {
+                    Snackbar.make(it, R.string.unpublish_error, Snackbar.LENGTH_LONG)
+                        .setAction(R.string.retry) {
                             mHideActionOnSuccess = true
                             unpublishNote()
                         }
                         .show()
                 }
             } else {
-                if (mHideActionOnSuccess) {
-                    Snackbar.make(mRootView!!, R.string.unpublish_successful, Snackbar.LENGTH_LONG).show()
-                } else {
-                    Snackbar.make(mRootView!!, R.string.unpublish_successful, Snackbar.LENGTH_LONG)
-                        .setAction(R.string.undo) {
+                anchorView?.let {
+                    Snackbar.make(it, R.string.publish_error, Snackbar.LENGTH_LONG)
+                        .setAction(R.string.retry) {
                             mHideActionOnSuccess = true
                             publishNote()
                         }
                         .show()
                 }
-            }
-        } else {
-            if (mNote!!.isPublished) {
-                Snackbar.make(mRootView!!, R.string.unpublish_error, Snackbar.LENGTH_LONG)
-                    .setAction(R.string.retry) {
-                        mHideActionOnSuccess = true
-                        unpublishNote()
-                    }
-                    .show()
-            } else {
-                Snackbar.make(mRootView!!, R.string.publish_error, Snackbar.LENGTH_LONG)
-                    .setAction(R.string.retry) {
-                        mHideActionOnSuccess = true
-                        publishNote()
-                    }
-                    .show()
             }
         }
 
@@ -1915,9 +1975,11 @@ class NoteEditorFragment :
         }
 
         if (isAdded) {
-            val publishingSnackbar = Snackbar.make(mRootView!!, R.string.publishing, Snackbar.LENGTH_INDEFINITE)
-            mPublishingSnackbar = publishingSnackbar
-            publishingSnackbar.show()
+            snackbarAnchorView()?.let { anchorView ->
+                val publishingSnackbar = Snackbar.make(anchorView, R.string.publishing, Snackbar.LENGTH_INDEFINITE)
+                mPublishingSnackbar = publishingSnackbar
+                publishingSnackbar.show()
+            }
         }
 
         setPublishedNote(true)
@@ -1930,9 +1992,11 @@ class NoteEditorFragment :
         }
 
         if (isAdded) {
-            val publishingSnackbar = Snackbar.make(mRootView!!, R.string.unpublishing, Snackbar.LENGTH_INDEFINITE)
-            mPublishingSnackbar = publishingSnackbar
-            publishingSnackbar.show()
+            snackbarAnchorView()?.let { anchorView ->
+                val publishingSnackbar = Snackbar.make(anchorView, R.string.unpublishing, Snackbar.LENGTH_INDEFINITE)
+                mPublishingSnackbar = publishingSnackbar
+                publishingSnackbar.show()
+            }
         }
 
         setPublishedNote(false)
@@ -2125,10 +2189,11 @@ class NoteEditorFragment :
             // This fragment lives in NotesActivity, so load markdown in this fragment's WebView.
             loadMarkdownData()
         } else {
+            val editorActivity = activity as? NoteEditorActivity ?: return
             // This fragment lives in the NoteEditorActivity's ViewPager.
             if (mNoteMarkdownFragment == null) {
-                mNoteMarkdownFragment = (requireActivity() as NoteEditorActivity).getNoteMarkdownFragment()
-                (requireActivity() as NoteEditorActivity).showTabs()
+                mNoteMarkdownFragment = editorActivity.getNoteMarkdownFragment()
+                editorActivity.showTabs()
             }
             // Load markdown in the sibling NoteMarkdownFragment's WebView.
             mNoteMarkdownFragment!!.updateMarkdown(mContentEditText!!.previewTextContent)

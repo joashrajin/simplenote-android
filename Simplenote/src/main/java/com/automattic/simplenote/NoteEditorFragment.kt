@@ -63,6 +63,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_CON
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_EDITED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUBLISHED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
+import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -99,6 +100,12 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 import javax.inject.Inject
 
@@ -128,6 +135,12 @@ class NoteEditorFragment :
 
     @Inject
     lateinit var notesRepository: NotesRepository
+
+    @field:Inject
+    @field:DefaultDispatcher
+    @JvmField
+    @VisibleForTesting
+    var markdownDispatcher: CoroutineDispatcher = Dispatchers.Default
     private var mRootView: View? = null
     private var mTagPadding: View? = null
     private var mContentEditText: SimplenoteEditText? = null
@@ -183,6 +196,10 @@ class NoteEditorFragment :
     private var mPreferences: SharedPreferences? = null
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
+    private var mMarkdownRenderJob: Job? = null
+    private var mLastRenderedMarkdownInput: Pair<String, String>? = null
+    private var mInFlightMarkdownInput: Pair<String, String>? = null
+    private var mIsMarkdownDirty = true
     private var mIsPaused = false
     private var mIsKeyboardVisible = false
     private var mKeyboardState = NoteEditorKeyboardState(false)
@@ -824,6 +841,11 @@ class NoteEditorFragment :
 
     override fun onDestroyView() {
         super.onDestroyView()
+        mMarkdownRenderJob?.cancel()
+        mMarkdownRenderJob = null
+        mInFlightMarkdownInput = null
+        mLastRenderedMarkdownInput = null
+        mIsMarkdownDirty = true
         mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
         removeWindowFocusListener()
         removeKeyboardStateFocusListener()
@@ -1067,6 +1089,7 @@ class NoteEditorFragment :
     }
 
     override fun onCheckboxToggled() {
+        mIsMarkdownDirty = true
         clearSearchMatches()
 
         // Save note (using delay) after toggling a checkbox
@@ -1085,10 +1108,18 @@ class NoteEditorFragment :
     }
 
     fun clearMarkdown() {
+        mMarkdownRenderJob?.cancel()
+        mMarkdownRenderJob = null
+        mInFlightMarkdownInput = null
+        mLastRenderedMarkdownInput = null
+        mIsMarkdownDirty = true
         mMarkdown?.loadDataWithBaseURL("file:///android_asset/", mCss + "", "text/html", "utf-8", null)
     }
 
     fun hideMarkdown() {
+        mMarkdownRenderJob?.cancel()
+        mMarkdownRenderJob = null
+        mInFlightMarkdownInput = null
         if (BrowserUtils.isWebViewInstalled(requireContext()) && mMarkdown != null) {
             mMarkdown!!.visibility = View.INVISIBLE
         } else {
@@ -1098,10 +1129,9 @@ class NoteEditorFragment :
 
     @Suppress("DEPRECATION")
     fun showMarkdown() {
-        loadMarkdownData()
-
         if (BrowserUtils.isWebViewInstalled(requireContext()) && mMarkdown != null) {
             mMarkdown!!.visibility = View.VISIBLE
+            loadMarkdownData()
         } else {
             mError!!.visibility = View.VISIBLE
         }
@@ -1146,6 +1176,7 @@ class NoteEditorFragment :
 
     private fun setMarkdown(isChecked: Boolean) {
         mIsMarkdownEnabled = isChecked
+        mIsMarkdownDirty = true
         showMarkdownActionOrTabs()
         saveNote()
 
@@ -1159,7 +1190,7 @@ class NoteEditorFragment :
     private fun setMarkdownEnabled(enabled: Boolean) {
         mIsMarkdownEnabled = enabled
 
-        if (mIsMarkdownEnabled) {
+        if (mIsMarkdownEnabled && isTabletMarkdownVisible()) {
             loadMarkdownData()
         }
     }
@@ -1171,10 +1202,15 @@ class NoteEditorFragment :
             hostActivity.setMarkdownEnabled(mIsMarkdownEnabled)
 
             if (mIsMarkdownEnabled && mNoteMarkdownFragment == null) {
-                // Get markdown fragment and update content
+                // Get markdown fragment and update content only when preview is visible
                 val noteMarkdownFragment = hostActivity.getNoteMarkdownFragment()
                 mNoteMarkdownFragment = noteMarkdownFragment
-                noteMarkdownFragment.updateMarkdown(mContentEditText!!.previewTextContent)
+                if (hostActivity.isPreviewTabSelected()) {
+                    mIsMarkdownDirty = false
+                    noteMarkdownFragment.updateMarkdown(mContentEditText!!.previewTextContent)
+                } else {
+                    noteMarkdownFragment.markPreviewDirty()
+                }
             }
         } else if (hostActivity is NotesActivity) {
             setMarkdownEnabled(mIsMarkdownEnabled)
@@ -1182,13 +1218,41 @@ class NoteEditorFragment :
         }
     }
 
-    private fun loadMarkdownData() {
-        val formattedContent = NoteMarkdownFragment.getMarkdownFormattedContent(
-            mCss!!,
-            mContentEditText!!.previewTextContent
-        )
+    private fun isTabletMarkdownVisible(): Boolean = mMarkdown?.visibility == View.VISIBLE
 
-        mMarkdown?.loadDataWithBaseURL(null, formattedContent, "text/html", "utf-8", null)
+    private fun loadMarkdownData() {
+        if (!isAdded || view == null || !isTabletMarkdownVisible()) {
+            return
+        }
+        val markdown = mMarkdown ?: return
+        val css = mCss ?: return
+        val contentEditText = mContentEditText ?: return
+        val sourceText = contentEditText.previewTextContent
+        val input = css to sourceText
+
+        if (input == mLastRenderedMarkdownInput && mMarkdownRenderJob?.isActive != true) {
+            return
+        }
+        if (input == mInFlightMarkdownInput && mMarkdownRenderJob?.isActive == true) {
+            return
+        }
+
+        mMarkdownRenderJob?.cancel()
+        mInFlightMarkdownInput = input
+        mMarkdownRenderJob = viewLifecycleOwner.lifecycleScope.launch {
+            val formattedContent = withContext(markdownDispatcher) {
+                NoteMarkdownFragment.getMarkdownFormattedContent(css, sourceText)
+            }
+            if (!isActive || mInFlightMarkdownInput != input) {
+                return@launch
+            }
+            mInFlightMarkdownInput = null
+            if (view == null || mMarkdown !== markdown || !isTabletMarkdownVisible()) {
+                return@launch
+            }
+            mLastRenderedMarkdownInput = input
+            markdown.loadDataWithBaseURL(null, formattedContent, "text/html", "utf-8", null)
+        }
     }
 
     fun setNote(noteID: String?, matchOffsets: String?) {
@@ -1270,6 +1334,7 @@ class NoteEditorFragment :
 
     private fun refreshContent(isNoteUpdate: Boolean, saveUpdate: Boolean = true) {
         if (mNote != null) {
+            mIsMarkdownDirty = true
             val contentEditText = mContentEditText!!
             // Restore the cursor position if possible.
             val cursorPosition = newCursorLocation(
@@ -1392,6 +1457,7 @@ class NoteEditorFragment :
     }
 
     override fun onTextChanged(charSequence: CharSequence, start: Int, before: Int, count: Int) {
+        mIsMarkdownDirty = true
         // When text changes, start timer that will fire after AUTOSAVE_DELAY_MILLIS passes
         mAutoSaveHandler?.let { handler ->
             handler.removeCallbacks(mAutoSaveRunnable)
@@ -2115,23 +2181,40 @@ class NoteEditorFragment :
         }
     }
 
+    internal fun refreshMarkdownPreview() {
+        if (!isAdded || mIsLoadingNote || !mIsMarkdownEnabled || mContentEditText == null) {
+            return
+        }
+        updateMarkdownView()
+    }
+
     // Show tabs if markdown is enabled globally, for current note, and not tablet landscape
     private fun updateMarkdownView() {
         if (!mIsMarkdownEnabled) {
             return
         }
 
-        if (activity is NotesActivity) {
-            // This fragment lives in NotesActivity, so load markdown in this fragment's WebView.
-            loadMarkdownData()
-        } else {
+        val hostActivity = activity
+        if (hostActivity is NotesActivity) {
+            // This fragment lives in NotesActivity, so load markdown in this fragment's WebView when visible.
+            if (isTabletMarkdownVisible()) {
+                loadMarkdownData()
+            }
+        } else if (hostActivity is NoteEditorActivity) {
             // This fragment lives in the NoteEditorActivity's ViewPager.
             if (mNoteMarkdownFragment == null) {
-                mNoteMarkdownFragment = (requireActivity() as NoteEditorActivity).getNoteMarkdownFragment()
-                (requireActivity() as NoteEditorActivity).showTabs()
+                mNoteMarkdownFragment = hostActivity.getNoteMarkdownFragment()
+                hostActivity.showTabs()
             }
-            // Load markdown in the sibling NoteMarkdownFragment's WebView.
-            mNoteMarkdownFragment!!.updateMarkdown(mContentEditText!!.previewTextContent)
+            if (hostActivity.isPreviewTabSelected()) {
+                // Load markdown in the sibling NoteMarkdownFragment's WebView.
+                if (mIsMarkdownDirty || mNoteMarkdownFragment!!.needsRefresh()) {
+                    mIsMarkdownDirty = false
+                    mNoteMarkdownFragment!!.updateMarkdown(mContentEditText!!.previewTextContent)
+                }
+            } else {
+                mNoteMarkdownFragment!!.markPreviewDirty()
+            }
         }
     }
 

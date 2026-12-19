@@ -118,6 +118,9 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             mNoteEditorStreams!!.loadNote(mNoteId!!) { note ->
                 if (note != null) {
                     mNote = note
+                    if (isPreviewTabSelected()) {
+                        refreshMarkdownPreview()
+                    }
                 }
             }
         }
@@ -131,6 +134,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
                     if (position == INDEX_TAB_PREVIEW) {
                         DisplayUtils.hideKeyboard(mViewPager)
+                        refreshMarkdownPreview()
                     }
 
                     if (mNoteId != null) {
@@ -140,6 +144,9 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                         ) { note ->
                             if (note != null) {
                                 mNote = note
+                                if (isPreviewTabSelected()) {
+                                    refreshMarkdownPreview()
+                                }
                             }
                         }
                     }
@@ -469,6 +476,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     fun getNoteMarkdownFragment(): NoteMarkdownFragment {
         return mNoteEditorFragmentPagerAdapter!!.getItem(1) as NoteMarkdownFragment
+    }
+
+    internal fun refreshMarkdownPreview() {
+        mNoteEditorFragment?.refreshMarkdownPreview()
     }
 
     fun hideTabs() {

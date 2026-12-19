@@ -181,29 +181,44 @@ class SimperiumNotesRepositoryTest {
         whenever(notesBucket.get("key1")).thenReturn(note)
 
         assertSame(note, repository.getNote("key1"))
-        verify(notesBucket, never()).getObject(any())
         verify(notesBucket, never()).allObjects()
     }
 
     @Test
-    fun getNoteMissingFromTheBucketFallsBackToDirectObjectLookup() = runTest {
+    fun getNoteMissingFromTheBucketFallsBackToTheObjectStoreScan() = runTest {
         whenever(notesBucket.get("key2")).thenThrow(BucketObjectMissingException())
         val match = noteWithKey("key2")
-        whenever(notesBucket.getObject("key2")).thenReturn(match)
+        allObjectsCursor(noteWithKey("key1"), match)
 
         assertSame(match, repository.getNote("key2"))
-        verify(notesBucket).getObject("key2")
-        verify(notesBucket, never()).allObjects()
     }
 
     @Test
     fun getNoteAbsentFromTheBucketAndObjectStoreReturnsNull() = runTest {
         whenever(notesBucket.get("missing")).thenThrow(BucketObjectMissingException())
-        whenever(notesBucket.getObject("missing")).thenThrow(BucketObjectMissingException())
+        val allCursor = allObjectsCursor(noteWithKey("key1"))
 
         assertNull(repository.getNote("missing"))
-        verify(notesBucket).getObject("missing")
-        verify(notesBucket, never()).allObjects()
+        verify(allCursor).close()
+    }
+
+    @Test
+    fun getNoteFallbackScanClosesTheCursor() = runTest {
+        whenever(notesBucket.get("key2")).thenThrow(BucketObjectMissingException())
+        val allCursor = allObjectsCursor(noteWithKey("key1"), noteWithKey("key2"), noteWithKey("key3"))
+
+        repository.getNote("key2")
+
+        verify(allCursor).close()
+    }
+
+    @Test
+    fun getNoteFallbackScanSkipsNullRowsAndKeepsScanning() = runTest {
+        whenever(notesBucket.get("key2")).thenThrow(BucketObjectMissingException())
+        val match = noteWithKey("key2")
+        allObjectsCursor(noteWithKey("key1"), null, match)
+
+        assertSame(match, repository.getNote("key2"))
     }
 
     @Test

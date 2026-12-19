@@ -76,14 +76,16 @@ class NoteListWidgetLightTest {
         assertEquals(app.getString(R.string.empty_notes_widget), emptyText.text.toString())
     }
 
+    // Signed out, the list still reloads, so the previous account's rows can't stay in the widget's
+    // collection and show again after signing in to another account.
     @Test
-    fun onUpdateUnauthorizedSkipsRepositorySearchAndSkipsNotifyDataChanged() = runTest {
+    fun onUpdateUnauthorizedSkipsRepositorySearchAndStillNotifiesDataChanged() = runTest {
         app.userStatus = User.Status.NOT_AUTHORIZED
 
         provider.onUpdate(app, appWidgetManager, intArrayOf(WIDGET_ID))
 
         verify(app.notesRepository, never()).search(any())
-        verify(appWidgetManager, never()).notifyAppWidgetViewDataChanged(any<Int>(), any<Int>())
+        verify(appWidgetManager).notifyAppWidgetViewDataChanged(WIDGET_ID, R.id.widget_list)
 
         val viewsCaptor = argumentCaptor<RemoteViews>()
         verify(appWidgetManager).updateAppWidget(eq(WIDGET_ID), viewsCaptor.capture())

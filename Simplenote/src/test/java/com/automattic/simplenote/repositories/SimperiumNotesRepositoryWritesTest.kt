@@ -484,14 +484,17 @@ class SimperiumNotesRepositoryWritesTest {
         return note
     }
 
-    // A missing-key write falls back to direct object-store lookup the way reads do; these stubs
-    // model the store's contents for that lookup.
-    private fun objectStoreWith(vararg notes: Note) {
-        val byKey = notes.associateBy { it.simperiumKey }
-        whenever(notesBucket.getObject(any())).thenAnswer { invocation ->
-            val key = invocation.getArgument<String>(0)
-            byKey[key] ?: throw BucketObjectMissingException()
+    // A missing-key write falls back to the object-store scan the way reads do; these stubs
+    // model the store's contents for that scan.
+    private fun objectStoreWith(vararg notes: Note): Bucket.ObjectCursor<Note> {
+        val allCursor = mock<Bucket.ObjectCursor<Note>>()
+        whenever(notesBucket.allObjects()).thenReturn(allCursor)
+        val moves = notes.map { true } + false
+        whenever(allCursor.moveToNext()).thenReturn(moves.first(), *moves.drop(1).toTypedArray())
+        if (notes.isNotEmpty()) {
+            whenever(allCursor.getObject()).thenReturn(notes.first(), *notes.drop(1).toTypedArray())
         }
+        return allCursor
     }
 
     private fun revisionCallbacks(note: Note): Bucket.RevisionsRequestCallbacks<Note> =

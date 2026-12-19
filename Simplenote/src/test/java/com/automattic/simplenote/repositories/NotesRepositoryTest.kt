@@ -49,7 +49,10 @@ class NotesRepositoryTest {
     private fun ghostNote(key: String = "key1"): Note = mock<Note>().also { note ->
         whenever(note.simperiumKey).thenReturn(key)
         whenever(notesBucket.get(key)).thenThrow(BucketObjectMissingException())
-        whenever(notesBucket.getObject(key)).thenReturn(note)
+        val objectStore = mock<Bucket.ObjectCursor<Note>>()
+        whenever(notesBucket.allObjects()).thenReturn(objectStore)
+        whenever(objectStore.moveToNext()).thenReturn(true, false)
+        whenever(objectStore.getObject()).thenReturn(note)
     }
 
     @Test

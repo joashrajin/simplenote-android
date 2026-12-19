@@ -783,11 +783,19 @@ class NoteEditorFragment :
         // the editor's own: it came from a device whose clock runs ahead.
         val isOwnSavePending = storedNote.modificationDate.before(note.modificationDate) &&
             !note.modificationDate.after(Calendar.getInstance())
-        if (isOwnSavePending || storedNote.tags == note.tags) {
+        if (isOwnSavePending) {
             return
         }
 
-        note.tags = storedNote.tags
+        if (storedNote.tags != note.tags) {
+            note.tags = storedNote.tags
+        }
+
+        // The save on pause can have read the new tags already, without showing them.
+        if (viewModel!!.isShowingTagsOf(note)) {
+            return
+        }
+
         val typedTag = mTagInput!!.text.toString()
         viewModel!!.update(note)
         mTagInput!!.setText(typedTag)

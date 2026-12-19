@@ -8,9 +8,9 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.widget.EditText
 import androidx.test.core.app.ApplicationProvider
+import androidx.viewpager2.widget.ViewPager2
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
-import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.google.android.material.tabs.TabLayout
 import org.junit.After
 import org.junit.AfterClass
@@ -99,7 +99,7 @@ class NoteEditorActivityPreviewTabRecreationTest {
         assertTrue(activity.onKeyUp(KeyEvent.KEYCODE_P, event))
         idle()
 
-        assertEquals(TAB_EDIT, activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
+        assertEquals(TAB_EDIT, activity.findViewById<ViewPager2>(R.id.pager).currentItem)
     }
 
     @Test
@@ -109,12 +109,12 @@ class NoteEditorActivityPreviewTabRecreationTest {
         val note = editorNote()!!
         note.isPreviewEnabled = true
         val activity = controller.get()
-        assertEquals(TAB_EDIT, activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
+        assertEquals(TAB_EDIT, activity.findViewById<ViewPager2>(R.id.pager).currentItem)
 
         assertTrue(activity.onKeyUp(KeyEvent.KEYCODE_P, ctrlShiftP()))
         idle()
 
-        assertEquals(TAB_PREVIEW, activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
+        assertEquals(TAB_PREVIEW, activity.findViewById<ViewPager2>(R.id.pager).currentItem)
         waitUntil("the note's preview flag does not match the Preview tab now shown") {
             application.mBuckets.notes.get(NOTE_KEY).isPreviewEnabled
         }
@@ -135,7 +135,7 @@ class NoteEditorActivityPreviewTabRecreationTest {
         controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
         waitForNoteInEditor()
         val activity = controller.get()
-        assertEquals(TAB_EDIT, activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
+        assertEquals(TAB_EDIT, activity.findViewById<ViewPager2>(R.id.pager).currentItem)
 
         activity.onConfigurationChanged(
             Configuration(activity.resources.configuration).apply {
@@ -148,13 +148,31 @@ class NoteEditorActivityPreviewTabRecreationTest {
         assertFalse(result.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, true))
     }
 
+    @Test
+    fun openingPreviewEnabledNotePreservesStoredPreviewFlag() {
+        controller.pause().stop().destroy()
+        val note = application.mBuckets.notes.get(NOTE_KEY)
+        note.isPreviewEnabled = true
+        note.save()
+        val intent = Intent(application, NoteEditorActivity::class.java)
+            .putExtra(NoteEditorFragment.ARG_ITEM_ID, NOTE_KEY)
+            .putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, true)
+            .putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, true)
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
+        waitForNoteInEditor()
+        idle()
+
+        assertEquals(TAB_PREVIEW, controller.get().findViewById<ViewPager2>(R.id.pager).currentItem)
+        assertTrue(application.mBuckets.notes.get(NOTE_KEY).isPreviewEnabled)
+    }
+
     private fun ctrlShiftP(): KeyEvent =
         KeyEvent(0, 0, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_P, 0, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
 
     private fun selectTab(index: Int) {
         controller.get().findViewById<TabLayout>(R.id.tabs).getTabAt(index)!!.select()
         idle()
-        assertEquals(index, controller.get().findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
+        assertEquals(index, controller.get().findViewById<ViewPager2>(R.id.pager).currentItem)
     }
 
     // The note the activity's keyboard shortcuts read, refreshed when a tab change is saved.

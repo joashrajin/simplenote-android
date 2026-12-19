@@ -1174,7 +1174,7 @@ class NoteEditorFragment :
                 // Get markdown fragment and update content
                 val noteMarkdownFragment = hostActivity.getNoteMarkdownFragment()
                 mNoteMarkdownFragment = noteMarkdownFragment
-                noteMarkdownFragment.updateMarkdown(mContentEditText!!.previewTextContent)
+                noteMarkdownFragment?.updateMarkdown(mContentEditText!!.previewTextContent)
             }
         } else if (hostActivity is NotesActivity) {
             setMarkdownEnabled(mIsMarkdownEnabled)
@@ -2131,7 +2131,7 @@ class NoteEditorFragment :
                 (requireActivity() as NoteEditorActivity).showTabs()
             }
             // Load markdown in the sibling NoteMarkdownFragment's WebView.
-            mNoteMarkdownFragment!!.updateMarkdown(mContentEditText!!.previewTextContent)
+            mNoteMarkdownFragment?.updateMarkdown(mContentEditText!!.previewTextContent)
         }
     }
 

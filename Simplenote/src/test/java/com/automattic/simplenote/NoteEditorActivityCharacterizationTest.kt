@@ -8,8 +8,8 @@ import android.view.View
 import android.widget.ImageButton
 import android.widget.RelativeLayout
 import androidx.test.core.app.ApplicationProvider
+import androidx.viewpager2.widget.ViewPager2
 import com.automattic.simplenote.models.Note
-import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.automattic.simplenote.widgets.RobotoMediumTextView
 import com.google.android.material.tabs.TabLayout
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -113,23 +113,23 @@ class NoteEditorActivityCharacterizationTest {
     fun hideTabsAndShowTabsToggleTabLayoutAndPaging() {
         val activity = launch(markdownEnabled = true)
         val tabs = activity.findViewById<TabLayout>(R.id.tabs)
-        val pager = activity.findViewById<NoteEditorViewPager>(R.id.pager)
+        val pager = activity.findViewById<ViewPager2>(R.id.pager)
         assertEquals(View.VISIBLE, tabs.visibility)
-        assertTrue(pager.isPagingEnabled)
+        assertTrue(pager.isUserInputEnabled)
 
         activity.hideTabs()
         assertEquals(View.GONE, tabs.visibility)
-        assertFalse(pager.isPagingEnabled)
+        assertFalse(pager.isUserInputEnabled)
 
         activity.showTabs()
         assertEquals(View.VISIBLE, tabs.visibility)
-        assertTrue(pager.isPagingEnabled)
+        assertTrue(pager.isUserInputEnabled)
     }
 
     @Test
     fun ctrlShiftPreviewWithoutNoteShowsToastAndStaysOnEdit() {
         val activity = launch()
-        val pager = activity.findViewById<NoteEditorViewPager>(R.id.pager)
+        val pager = activity.findViewById<ViewPager2>(R.id.pager)
 
         val handled = activity.onKeyUp(KeyEvent.KEYCODE_P, keyEvent(KeyEvent.KEYCODE_P, ctrlShift))
 
@@ -145,7 +145,7 @@ class NoteEditorActivityCharacterizationTest {
     fun ctrlShiftPreviewTogglesMarkdownNoteToPreviewPage() {
         val activity = launch()
         setNote(activity, markdownNote())
-        val pager = activity.findViewById<NoteEditorViewPager>(R.id.pager)
+        val pager = activity.findViewById<ViewPager2>(R.id.pager)
 
         val handled = activity.onKeyUp(KeyEvent.KEYCODE_P, keyEvent(KeyEvent.KEYCODE_P, ctrlShift))
 
@@ -170,7 +170,7 @@ class NoteEditorActivityCharacterizationTest {
         val activity = launch()
         setNote(activity, markdownNote())
         activity.onKeyUp(KeyEvent.KEYCODE_P, keyEvent(KeyEvent.KEYCODE_P, ctrlShift))
-        assertEquals(1, activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
+        assertEquals(1, activity.findViewById<ViewPager2>(R.id.pager).currentItem)
 
         val handled = activity.onKeyUp(KeyEvent.KEYCODE_C, keyEvent(KeyEvent.KEYCODE_C, ctrlShift))
 

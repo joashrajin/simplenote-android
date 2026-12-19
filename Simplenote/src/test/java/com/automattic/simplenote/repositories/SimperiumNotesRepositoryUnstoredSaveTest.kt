@@ -1,5 +1,6 @@
 package com.automattic.simplenote.repositories
 
+import android.app.Application
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NotesBucketFixture
@@ -9,11 +10,17 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** The repository over Simperium's own bucket, while the bucket's pool still holds a save. */
 @ExperimentalCoroutinesApi
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class SimperiumNotesRepositoryUnstoredSaveTest {
     @get:Rule
     val coroutinesTestRule = CoroutineTestRule(UnconfinedTestDispatcher())
@@ -60,6 +67,91 @@ class SimperiumNotesRepositoryUnstoredSaveTest {
         fixture.pool.runAll()
 
         assertNull(repository.getNote(KEY))
+    }
+
+    @Test
+    fun pinningANoteKeepsItsUnstoredText() = runTest {
+        fixture.addSyncedNote(KEY, "synced")
+        save("typed")
+
+        val returned = repository.setPinned(listOf(KEY), true).single()
+        fixture.pool.runAll()
+
+        assertEquals("typed", returned.content)
+        assertStored("typed") { it.isPinned }
+    }
+
+    @Test
+    fun publishingANoteKeepsItsUnstoredText() = runTest {
+        fixture.addSyncedNote(KEY, "synced")
+        save("typed")
+
+        assertEquals("typed", repository.setPublished(KEY, true)?.content)
+        fixture.pool.runAll()
+
+        assertStored("typed") { Note.PUBLISHED_TAG in it.getSystemTags().toString() }
+    }
+
+    @Test
+    fun switchingToPreviewKeepsTheUnstoredText() = runTest {
+        fixture.addSyncedNote(KEY, "synced")
+        save("typed")
+
+        assertEquals("typed", repository.setPreviewEnabled(KEY, true)?.content)
+        fixture.pool.runAll()
+
+        assertStored("typed") { it.isPreviewEnabled }
+    }
+
+    @Test
+    fun trashingANoteKeepsItsUnstoredText() = runTest {
+        fixture.addSyncedNote(KEY, "synced")
+        save("typed")
+
+        repository.setTrashed(listOf(KEY), true)
+        fixture.pool.runAll()
+
+        assertStored("typed") { it.isDeleted }
+    }
+
+    @Test
+    fun undoingATrashBeforeItIsStoredRestoresTheNote() = runTest {
+        fixture.addSyncedNote(KEY, "synced")
+
+        repository.setTrashed(listOf(KEY), true)
+        repository.setTrashed(listOf(KEY), false)
+        fixture.pool.runAll()
+
+        assertStored("synced") { !it.isDeleted }
+    }
+
+    @Test
+    fun aNewNoteCanBeDeletedBeforeItsRowExists() = runTest {
+        repository.createNote("new", KEY)
+
+        repository.permanentlyDelete(KEY)
+        fixture.pool.runAll()
+
+        assertNull(fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun emptyingTheTrashKeepsANoteWhoseRestoreIsNotStoredYet() = runTest {
+        fixture.addSyncedNote(KEY, "synced")
+        repository.setTrashed(listOf(KEY), true)
+        fixture.pool.runAll()
+
+        repository.setTrashed(listOf(KEY), false)
+        repository.emptyTrash()
+        fixture.pool.runAll()
+
+        assertStored("synced") { !it.isDeleted }
+    }
+
+    private fun assertStored(content: String, hasFlag: (Note) -> Boolean) {
+        val stored: Note = fixture.bucket.get(KEY)
+        assertEquals(content, stored.content)
+        assertTrue(hasFlag(stored))
     }
 
     private fun save(content: String) {

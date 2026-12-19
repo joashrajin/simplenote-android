@@ -229,6 +229,7 @@ Language: ar
     <string name="search_hint">البحث عن الملحوظات أو الوسوم</string>
     <string name="log_out">تسجيل الخروج</string>
     <string name="log_in">تسجيل الدخول</string>
+    <string name="simperium_subtitle">الطريقة الأسهل للاحتفاظ بالملحوظات.</string>
     <string name="simperium_hint_password">كلمة المرور</string>
     <string name="simperium_hint_email">البريد الإلكتروني</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/‎</string>
@@ -246,6 +247,7 @@ Language: ar
     <string name="simperium_dialog_message_login">يتعذر تسجيل الدخول باستخدام عنوان البريد الإلكتروني وكلمة المرور اللذين تم إدخالهما.</string>
     <string name="simperium_button_signup">التسجيل</string>
     <string name="simperium_button_login_other">تسجيل الدخول باستخدام وردبرس.كوم</string>
+    <string name="simperium_button_login_email">تسجيل الدخول باستخدام البريد الإلكتروني</string>
     <string name="simperium_button_login">تسجيل الدخول</string>
     <string name="theme_system">الإعداد الافتراضي للنظام</string>
     <string name="toggle_checklist">تبديل قائمة الاختيار</string>

@@ -237,4 +237,4 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 fun Bucket<Note>.getNewest(key: String): Note = getUnstored(key) ?: get(key)
 
 /** The note's newest save if the bucket hasn't stored it yet, or null. */
-fun Bucket<Note>.getUnstored(key: String): Note? = (schema as? Note.Schema)?.writeQueue?.newest(key)
+fun Bucket<Note>.getUnstored(key: String?): Note? = key?.let { (schema as? Note.Schema)?.writeQueue?.newest(it) }

@@ -9,7 +9,6 @@ import android.view.View
 import android.widget.AdapterView
 import android.widget.LinearLayout.LayoutParams
 import androidx.appcompat.widget.AppCompatMultiAutoCompleteTextView
-import com.automattic.simplenote.R
 import com.automattic.simplenote.models.Tag
 import com.simperium.client.Bucket
 
@@ -90,7 +89,7 @@ open class TagsMultiAutoCompleteTextView : AppCompatMultiAutoCompleteTextView, A
             setText(trimmedText)
             setSelection(trimmedText.length)
             addTextChangedListener(textWatcher)
-            DialogUtils.showDialogWithEmail(context, context.getString(R.string.rename_tag_message_length))
+            notifyTagsChanged(trimmedText)
         }
     }
 

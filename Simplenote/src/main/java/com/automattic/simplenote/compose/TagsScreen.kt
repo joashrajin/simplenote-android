@@ -1,6 +1,7 @@
 package com.automattic.simplenote.compose
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -24,12 +25,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,12 +62,17 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.automattic.simplenote.R
 import com.automattic.simplenote.models.TagItem
 import com.automattic.simplenote.utils.DisplayUtils
+import com.automattic.simplenote.viewmodels.TagDialogEvent
 import com.automattic.simplenote.viewmodels.TagsViewModel
 
 // The View world's padding_list_bottom: keeps the last row clear of the FAB.
@@ -81,8 +90,7 @@ private val TitleKeylinePadding = 20.dp
  * Rendering is a pure function of [TagsViewModel.uiState] (consumed via `observeAsState()`);
  * clicks call straight into the same ViewModel entry points the View world used. Events
  * ([TagsViewModel.event]) stay observed in [com.automattic.simplenote.TagsActivity], which owns
- * the toasts, finish, AddTagActivity navigation, the rename DialogFragment, and the
- * delete-confirmation dialog's visibility.
+ * the toasts, finish, and visibility of the Compose Add, Rename, and Delete tag dialogs.
  *
  * Insets: the hosting activity still goes edge to edge through ThemedAppCompatActivity
  * (SystemBarUtils.applyEdgeToEdge); the Scaffold consumes [WindowInsets.safeDrawing], which
@@ -159,6 +167,163 @@ fun TagsScreen(viewModel: TagsViewModel) {
             )
         }
     }
+}
+
+/**
+ * Material 3 Compose add-tag dialog with inline validation and plain-text IME Done submission.
+ */
+@Composable
+fun AddTagDialog(
+    tagName: String,
+    @StringRes errorMsg: Int?,
+    onTagNameChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val canSave = tagName.isNotEmpty() && errorMsg == null
+    val focusRequester = remember { FocusRequester() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.add_tag)) },
+        text = {
+            OutlinedTextField(
+                value = tagName,
+                onValueChange = onTagNameChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                label = { Text(stringResource(R.string.tag_name)) },
+                isError = errorMsg != null,
+                supportingText = errorMsg?.let { errorRes ->
+                    { Text(stringResource(errorRes)) }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (canSave) {
+                            onSave()
+                        }
+                    },
+                ),
+            )
+            LaunchedEffect(Unit) { focusRequester.requestFocus() }
+        },
+        confirmButton = {
+            TextButton(onClick = onSave, enabled = canSave) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}
+
+/**
+ * Material 3 Compose rename-tag dialog with inline validation, plain-text IME Done submission,
+ * and an in-dialog conflict merge confirmation state.
+ */
+@Composable
+fun RenameTagDialog(
+    tagName: String,
+    @StringRes errorMsg: Int?,
+    conflict: TagDialogEvent.ConflictEvent?,
+    onTagNameChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onConfirmMerge: () -> Unit,
+    onBackFromConflict: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (conflict != null) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.dialog_tag_conflict_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.dialog_tag_conflict_message,
+                        conflict.canonicalTagName,
+                        conflict.oldTagName,
+                        conflict.canonicalTagName,
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmMerge) {
+                    Text(stringResource(R.string.dialog_tag_conflict_button_positive))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onBackFromConflict) {
+                    Text(stringResource(R.string.back))
+                }
+            },
+        )
+        return
+    }
+
+    val canSave = errorMsg == null
+    val focusRequester = remember { FocusRequester() }
+    var textFieldValue by remember {
+        mutableStateOf(TextFieldValue(text = tagName, selection = TextRange(tagName.length)))
+    }
+    if (textFieldValue.text != tagName) {
+        textFieldValue = TextFieldValue(text = tagName, selection = TextRange(tagName.length))
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.rename_tag)) },
+        text = {
+            OutlinedTextField(
+                value = textFieldValue,
+                onValueChange = { updated ->
+                    textFieldValue = updated
+                    if (updated.text != tagName) {
+                        onTagNameChange(updated.text)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                label = { Text(stringResource(R.string.tag_name)) },
+                isError = errorMsg != null,
+                supportingText = errorMsg?.let { errorRes ->
+                    { Text(stringResource(errorRes)) }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (canSave) {
+                            onSave()
+                        }
+                    },
+                ),
+            )
+            LaunchedEffect(Unit) { focusRequester.requestFocus() }
+        },
+        confirmButton = {
+            TextButton(onClick = onSave, enabled = canSave) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
 }
 
 /**

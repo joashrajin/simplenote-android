@@ -4074,7 +4074,6 @@ HSPLcom/automattic/simplenote/AccountStreams$watchAccountStatus$1;->create(Ljava
 HSPLcom/automattic/simplenote/AccountStreams$watchAccountStatus$1;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
 Lcom/automattic/simplenote/AccountStreams$watchAccountStatus$1$1;
 HSPLcom/automattic/simplenote/AccountStreams$watchAccountStatus$1$1;-><init>(Landroidx/core/util/Consumer;)V
-Lcom/automattic/simplenote/AddTagActivity_GeneratedInjector;
 Lcom/automattic/simplenote/BottomSheetDialogBase;
 Lcom/automattic/simplenote/CollaboratorsActivity_GeneratedInjector;
 Lcom/automattic/simplenote/DaggerSimplenote_HiltComponents_SingletonC;
@@ -4448,7 +4447,6 @@ HSPLcom/automattic/simplenote/SyncTimes$bucketListener$1;-><init>(Lcom/automatti
 HSPLcom/automattic/simplenote/SyncTimes$bucketListener$1;->onLocalQueueChange(Lcom/simperium/client/Bucket;Ljava/util/Set;)V
 HSPLcom/automattic/simplenote/SyncTimes$bucketListener$1;->onNetworkChange(Lcom/simperium/client/Bucket;Lcom/simperium/client/Bucket$ChangeType;Ljava/lang/String;)V
 HSPLcom/automattic/simplenote/SyncTimes$bucketListener$1;->onSaveObject(Lcom/simperium/client/Bucket;Lcom/simperium/client/Syncable;)V
-Lcom/automattic/simplenote/TagDialogFragment_GeneratedInjector;
 Lcom/automattic/simplenote/TagsActivity_GeneratedInjector;
 Lcom/automattic/simplenote/ThemedAppCompatActivity;
 HSPLcom/automattic/simplenote/ThemedAppCompatActivity;-><init>()V

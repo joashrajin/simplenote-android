@@ -75,7 +75,7 @@ class GetTagsUseCaseTest {
             TagItem(Tag("tag3"), 5),
             TagItem(Tag("tag@test.com"), 0),
         )
-        tagsRepository.stub { onBlocking { searchTags(any()) }.doReturn(searchTagItems) }
+        tagsRepository.stub { onBlocking { searchTags(any(), any()) }.doReturn(searchTagItems) }
 
         val tagItemsResult = getTagsUseCase.searchTags("tag")
 
@@ -110,5 +110,19 @@ class GetTagsUseCaseTest {
 
         assertEquals(listOf("work", "home"), result.map { tag -> tag.name })
         verify(tagsRepository).navigationTags(true)
+    }
+
+    @Test
+    fun allTagsAndSearchTagsForwardSortAlphabeticallyFlag() = runTest {
+        tagsRepository.stub {
+            onBlocking { allTags(true) }.doReturn(tagItems)
+            onBlocking { searchTags("tag", true) }.doReturn(tagItems)
+        }
+
+        getTagsUseCase.allTags(sortAlphabetically = true)
+        getTagsUseCase.searchTags("tag", sortAlphabetically = true)
+
+        verify(tagsRepository).allTags(true)
+        verify(tagsRepository).searchTags("tag", true)
     }
 }

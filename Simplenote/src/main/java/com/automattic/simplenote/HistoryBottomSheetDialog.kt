@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -18,10 +19,16 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import java.util.Calendar
 
-class HistoryBottomSheetDialog(
-    private val fragment: Fragment,
-    private val listener: HistorySheetListener,
-) : BottomSheetDialogBase() {
+/**
+ * Shows a note's earlier versions in its editor, which holds the preview and is never saved from it. The system can
+ * rebuild the sheet without the editor that opened it: from saved state after the process was killed, or as the
+ * retained instance after a configuration change the activity does not handle, such as dark mode. Such a sheet
+ * closes itself without a dialog and without calling any editor, and the new editor shows the stored note.
+ */
+class HistoryBottomSheetDialog() : BottomSheetDialogBase() {
+    private var fragment: Fragment? = null
+    private var listener: HistorySheetListener? = null
+    private var isWithoutEditor: Boolean = false
     private var noteRevisionsList: ArrayList<Note>? = null
     private var note: Note? = null
     private var historySeekBar: SeekBar? = null
@@ -37,13 +44,53 @@ class HistoryBottomSheetDialog(
     val isHistoryLoaded: Boolean
         get() = dialog?.isShowing == true && sliderView?.visibility == View.VISIBLE
 
+    constructor(fragment: Fragment, listener: HistorySheetListener) : this() {
+        this.fragment = fragment
+        this.listener = listener
+    }
+
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+
+        // The editor that showed this sheet is added while the sheet attaches. A rebuilt sheet has no editor, or
+        // keeps the destroyed editor of the activity it outlived.
+        isWithoutEditor = fragment?.isAdded != true
+        if (isWithoutEditor) {
+            fragment = null
+            listener = null
+            showsDialog = false
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // DialogFragment reads showsDialog again from the saved state.
+        if (isWithoutEditor) {
+            showsDialog = false
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+
+        if (isWithoutEditor) {
+            dismissAllowingStateLoss()
+        }
+    }
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ): View? {
+        val editor = fragment
+        if (isWithoutEditor || editor == null) {
+            return null
+        }
+
         @SuppressLint("InflateParams")
-        val history = LayoutInflater.from(fragment.requireContext()).inflate(R.layout.bottom_sheet_history, null, false)
+        val history = LayoutInflater.from(editor.requireContext()).inflate(R.layout.bottom_sheet_history, null, false)
         historyDate = history.findViewById(R.id.history_date)
         historySeekBar = history.findViewById(R.id.seek_bar)
         progressBar = history.findViewById(R.id.history_progress_bar)
@@ -65,13 +112,13 @@ class HistoryBottomSheetDialog(
                 var noteDate: Calendar? = null
                 val currentNote = note
                 if (progress == revisions.size && currentNote != null) {
-                    listener.onHistoryUpdateNote(currentNote.content)
+                    listener?.onHistoryUpdateNote(currentNote.content)
                     noteDate = currentNote.modificationDate
                     buttonRestore?.isEnabled = false
                 } else if (progress < revisions.size) {
                     val revisedNote = revisions[progress]
                     noteDate = revisedNote.modificationDate
-                    listener.onHistoryUpdateNote(revisedNote.content)
+                    listener?.onHistoryUpdateNote(revisedNote.content)
                     buttonRestore?.isEnabled = true
                 }
 
@@ -90,14 +137,14 @@ class HistoryBottomSheetDialog(
 
         history.findViewById<View>(R.id.cancel_history_button).setOnClickListener {
             didTapButton = true
-            listener.onHistoryCancelClicked()
+            listener?.onHistoryCancelClicked()
         }
 
         buttonRestore = history.findViewById<View>(R.id.restore_history_button).apply {
             setOnClickListener { v ->
                 HapticFeedbackUtils.performConfirm(v)
                 didTapButton = true
-                listener.onHistoryRestoreClicked()
+                listener?.onHistoryRestoreClicked()
             }
         }
 
@@ -106,7 +153,7 @@ class HistoryBottomSheetDialog(
                 revisionsRequestGeneration++
                 noteRevisionsList = null
                 note = null
-                listener.onHistoryDismissed()
+                listener?.onHistoryDismissed()
             }
 
             // Set peek height to full height of view (i.e. set STATE_EXPANDED) to avoid buttons
@@ -124,13 +171,13 @@ class HistoryBottomSheetDialog(
     }
 
     fun show(manager: FragmentManager, note: Note) {
-        if (fragment.isAdded) {
+        if (fragment?.isAdded == true) {
             this.note = note
             noteRevisionsList = null
             didTapButton = false
             showNow(manager, TAG)
             setProgressBar()
-            listener.onHistoryShown()
+            listener?.onHistoryShown()
         }
     }
 
@@ -150,9 +197,9 @@ class HistoryBottomSheetDialog(
         val revisions = noteRevisionsList
 
         if (revisions == null) {
-            listener.onHistoryUpdateNote(updatedNote.content)
+            listener?.onHistoryUpdateNote(updatedNote.content)
         } else if (historySeekBar?.progress == revisions.size) {
-            listener.onHistoryUpdateNote(updatedNote.content)
+            listener?.onHistoryUpdateNote(updatedNote.content)
             historyDate?.text = DateTimeUtils.getDateTextString(requireContext(), updatedNote.modificationDate)
         }
     }
@@ -174,7 +221,7 @@ class HistoryBottomSheetDialog(
         }
 
         if (result is RevisionsResult.Success) {
-            if (!fragment.isAdded || note == null) {
+            if (fragment?.isAdded != true || note == null) {
                 return
             }
 
@@ -182,7 +229,7 @@ class HistoryBottomSheetDialog(
             noteRevisionsList = ArrayList(result.revisions)
             updateProgressBar()
         } else {
-            if (!fragment.isAdded) {
+            if (fragment?.isAdded != true) {
                 return
             }
 

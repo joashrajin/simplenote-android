@@ -1,0 +1,199 @@
+package com.automattic.simplenote.models
+
+import android.util.Log
+import com.simperium.client.Bucket
+import com.simperium.client.Bucket.ChangeType
+import com.simperium.client.BucketObjectMissingException
+
+/**
+ * Stores the saves and deletes of each note one at a time and in order. Bucket.sync and Bucket.remove run on a pool
+ * of threads, so two writes of one note handed over together can be stored in reverse, and a read straight after a
+ * save can still return the copy from before it.
+ *
+ * [Note.save] and [Note.delete] come here for every note of a bucket [attachTo] was called for. The bucket gets a
+ * note's next write once it reports the last one; saves made meanwhile become one. [newest] is the saved copy that
+ * isn't stored yet. Thread-safe. The bucket is never called with the lock held.
+ */
+class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
+    Bucket.OnSaveObjectListener<Note>,
+    Bucket.OnDeleteObjectListener<Note>,
+    Bucket.OnNetworkChangeListener<Note> {
+
+    /** [handedOver] is the write the bucket hasn't reported yet, a save unless [isDelete]. */
+    private class Writes(var handedOver: Note, var isDelete: Boolean) {
+        // The newest save, which is handedOver itself when none waits. Null once the note is deleted.
+        var newest: Note? = null
+        var waitingDelete: Note? = null
+    }
+
+    private val lock = Any()
+    private val writes = HashMap<String, Writes>()
+    private val deletedKeys = HashSet<String>()
+
+    /** A copy of the newest save of [key] that isn't stored yet, or null if the bucket's copy is the newest. */
+    fun newest(key: String): Note? = synchronized(lock) { writes[key]?.newest }?.copy()
+
+    internal fun save(note: Note) {
+        val key = note.simperiumKey
+
+        if (isDeleted(key)) {
+            Log.w(TAG, "Dropped a save of a deleted note")
+            return
+        }
+
+        // The caller can keep changing its note, so the bucket gets a copy of what was saved. Bucket.sync reports
+        // only modified notes, and the queue needs a report of each.
+        val saved = note.copy(isAlwaysModified = true)
+        val isNext = synchronized(lock) {
+            if (key in deletedKeys) {
+                // Deleted since the check above.
+                return
+            }
+
+            val pending = writes[key]
+
+            if (pending == null) {
+                writes[key] = Writes(saved, isDelete = false).apply { newest = saved }
+            } else {
+                pending.newest = saved
+            }
+
+            pending == null
+        }
+
+        if (isNext) {
+            handOver(saved, isDelete = false)
+        }
+    }
+
+    internal fun delete(note: Note) {
+        val key = note.simperiumKey
+        val isNext = synchronized(lock) {
+            val pending = writes[key]
+            deletedKeys.add(key)
+
+            if (pending == null) {
+                writes[key] = Writes(note, isDelete = true)
+            } else {
+                pending.newest = null
+                pending.waitingDelete = note
+            }
+
+            pending == null
+        }
+
+        if (isNext) {
+            handOver(note, isDelete = true)
+        }
+    }
+
+    override fun onSaveObject(bucket: Bucket<Note>?, note: Note?) = onReported(note, isDelete = false)
+
+    override fun onDeleteObject(bucket: Bucket<Note>?, note: Note?) = onReported(note, isDelete = true)
+
+    override fun onNetworkChange(bucket: Bucket<Note>?, type: ChangeType?, key: String?) {
+        synchronized(lock) {
+            if (type == ChangeType.REMOVE) {
+                writes[key]?.newest = null
+            } else if (type == ChangeType.RESET) {
+                // Logging out: what still waits belongs to the account that is gone.
+                writes.values.forEach {
+                    it.newest = null
+                    it.waitingDelete = null
+                }
+                deletedKeys.clear()
+            }
+        }
+    }
+
+    private fun onReported(note: Note?, isDelete: Boolean) {
+        val key = note?.simperiumKey ?: return
+        val next = synchronized(lock) {
+            val pending = writes[key]
+
+            if (pending == null || pending.handedOver !== note || pending.isDelete != isDelete) {
+                return
+            }
+
+            takeNext(key, pending)
+        }
+
+        if (next != null) {
+            handOver(next.handedOver, next.isDelete)
+        }
+    }
+
+    // Call with the lock held.
+    private fun takeNext(key: String, pending: Writes): Writes? {
+        val delete = pending.waitingDelete
+        val save = pending.newest.takeIf { it !== pending.handedOver }
+        val next = when {
+            delete != null -> Writes(delete, isDelete = true)
+            save != null -> Writes(save, isDelete = false).apply { newest = save }
+            else -> null
+        }
+
+        if (next == null) {
+            writes.remove(key)
+        } else {
+            writes[key] = next
+        }
+
+        return next
+    }
+
+    private fun handOver(note: Note, isDelete: Boolean) {
+        try {
+            if (isDelete) {
+                bucket.remove(note)
+            } else {
+                bucket.sync(note)
+            }
+        } catch (exception: RuntimeException) {
+            // The bucket won't report this write, and the note's later ones must not wait for it.
+            synchronized(lock) { writes.remove(note.simperiumKey) }
+            throw exception
+        }
+    }
+
+    // A deleted note can come back, e.g. restored on another device. Then the bucket has it again.
+    private fun isDeleted(key: String): Boolean {
+        val isRemovalPending = synchronized(lock) {
+            if (key !in deletedKeys) {
+                return false
+            }
+
+            writes[key]?.let { it.isDelete || it.waitingDelete != null } == true
+        }
+
+        if (isRemovalPending || !isStored(key)) {
+            return true
+        }
+
+        synchronized(lock) { deletedKeys.remove(key) }
+        return false
+    }
+
+    private fun isStored(key: String) = try {
+        bucket.get(key) != null
+    } catch (_: BucketObjectMissingException) {
+        false
+    }
+
+    companion object {
+        private const val TAG = "NoteWriteQueue"
+
+        /** Sends every later save and delete of [bucket]'s notes through a queue. [schema] must be the bucket's. */
+        fun attachTo(bucket: Bucket<Note>, schema: Note.Schema) {
+            val queue = NoteWriteQueue(bucket)
+            bucket.addOnSaveObjectListener(queue)
+            bucket.addOnDeleteObjectListener(queue)
+            bucket.addOnNetworkChangeListener(queue)
+            schema.writeQueue = queue
+        }
+    }
+}
+
+/** The note's newest saved copy, stored or not. */
+@Throws(BucketObjectMissingException::class)
+fun Bucket<Note>.getNewest(key: String): Note = (schema as? Note.Schema)?.writeQueue?.newest(key) ?: get(key)

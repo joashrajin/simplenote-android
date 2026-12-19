@@ -6,6 +6,7 @@ import com.automattic.simplenote.models.Account
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteCountIndexer
 import com.automattic.simplenote.models.NoteTagger
+import com.automattic.simplenote.models.NoteWriteQueue
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Tag
 import com.simperium.Simperium
@@ -55,6 +56,9 @@ class SimperiumBucketsTest {
 
         val inOrder = inOrder(simperium, notesBucket)
         inOrder.verify(simperium).bucket(any<Note.Schema>())
+        inOrder.verify(notesBucket).addOnSaveObjectListener(any<NoteWriteQueue>())
+        inOrder.verify(notesBucket).addOnDeleteObjectListener(any<NoteWriteQueue>())
+        inOrder.verify(notesBucket).addOnNetworkChangeListener(any<NoteWriteQueue>())
         inOrder.verify(notesBucket).addListener(buckets.noteSyncTimes.bucketListener)
         inOrder.verify(simperium).bucket(any<Tag.Schema>())
         inOrder.verify(simperium).bucket(any<Preferences.Schema>())

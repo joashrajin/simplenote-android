@@ -29,6 +29,9 @@ class Note : BucketObject {
 
     constructor(key: String?, properties: JSONObject) : super(key, properties)
 
+    // See copy().
+    private var mIsAlwaysModified = false
+
     internal var mTitle: String? = null
     internal var mContentPreview: String? = null
 
@@ -307,6 +310,33 @@ class Note : BucketObject {
             this.isPreviewEnabled != isPreviewEnabled
     }
 
+    /** Stored in order with the note's other saves and deletes: see [NoteWriteQueue]. */
+    override fun save() {
+        val writeQueue = getWriteQueue()
+
+        if (writeQueue == null) super.save() else writeQueue.save(this)
+    }
+
+    /** Runs after the note's earlier saves: see [NoteWriteQueue]. */
+    override fun delete() {
+        val writeQueue = getWriteQueue()
+
+        if (writeQueue == null) super.delete() else writeQueue.delete(this)
+    }
+
+    private fun getWriteQueue(): NoteWriteQueue? = (bucket?.schema as? Schema)?.writeQueue
+
+    override fun isModified(): Boolean = mIsAlwaysModified || super.isModified()
+
+    /** An independent copy. With [isAlwaysModified], the bucket reports its save even if it has nothing to sync. */
+    internal fun copy(isAlwaysModified: Boolean = false): Note {
+        val copy = Note(simperiumKey, properties)
+        copy.setBucket(bucket)
+        copy.setGhost(ghost)
+        copy.mIsAlwaysModified = isAlwaysModified
+        return copy
+    }
+
     private fun updateTitleAndPreview() {
         // try to build a title and preview property out of content
         // Trimming only up to U+0020, as java.lang.String.trim() did, keeps a leading ideographic or no-break
@@ -565,6 +595,9 @@ class Note : BucketObject {
     }
 
     class Schema : BucketSchema<Note>() {
+        /** Null for a bucket that stores its notes directly: see [NoteWriteQueue.attachTo]. */
+        @Volatile
+        internal var writeQueue: NoteWriteQueue? = null
 
         init {
             autoIndex()

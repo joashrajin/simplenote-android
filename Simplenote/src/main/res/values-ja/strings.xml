@@ -229,6 +229,7 @@ Language: ja_JP
     <string name="search_hint">メモまたはタグを検索</string>
     <string name="log_out">ログアウト</string>
     <string name="log_in">ログイン</string>
+    <string name="simperium_subtitle">最も手軽にメモを残せる方法です。</string>
     <string name="simperium_hint_password">パスワード</string>
     <string name="simperium_hint_email">メール</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: ja_JP
     <string name="simperium_dialog_message_login">入力したメールアドレスとパスワードではログインできませんでした。</string>
     <string name="simperium_button_signup">登録</string>
     <string name="simperium_button_login_other">WordPress.com アカウントでログイン</string>
+    <string name="simperium_button_login_email">メールアドレスでログイン</string>
     <string name="simperium_button_login">ログイン</string>
     <string name="theme_system">システムの初期設定</string>
     <string name="toggle_checklist">チェックリストをトグル表示</string>
@@ -283,7 +285,6 @@ Language: ja_JP
     <string name="untagged_notes">タグがつけられていないメモ</string>
     <string name="wpcom_log_in_error_unverified">メールから WordPress.com アカウントを有効にしてから、もう一度試してください。</string>
     <string name="wpcom_log_in_error_generic">WordPress.com にログインできませんでした。もう一度お試しください。</string>
-    <string name="collaborate_message">メールアドレスをタグフィールドに追加すると、他のユーザーと共同作業できます。</string>
     <string name="collaborate">共同編集</string>
     <string name="publishing">ノートを公開しています…</string>
     <string name="unpublish">公開リンクを削除</string>

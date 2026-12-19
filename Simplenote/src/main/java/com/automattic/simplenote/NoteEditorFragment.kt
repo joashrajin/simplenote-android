@@ -84,6 +84,7 @@ import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.automattic.simplenote.utils.SimplenoteMovementMethod
 import com.automattic.simplenote.utils.SpaceTokenizer
+import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView.OnTagAddedListener
 import com.automattic.simplenote.utils.TextHighlighter
@@ -1361,7 +1362,8 @@ class NoteEditorFragment :
         newNote.content = content
         newNote.creationDate = Calendar.getInstance()
         newNote.modificationDate = newNote.creationDate
-        newNote.tags = deletedNote.tags
+        // A collaborator is an email tag. Keeping it would share the note again after someone deleted it for good.
+        newNote.tags = deletedNote.tags.filterNot { StrUtils.isEmail(it) }
         newNote.isMarkdownEnabled = deletedNote.isMarkdownEnabled
         newNote.save()
     }

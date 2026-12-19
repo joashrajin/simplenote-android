@@ -51,6 +51,28 @@
         android:textAllCaps="true"
         android:textColor="@color/text_button_primary" />
 
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/resend_code_button"
+        style="@style/Widget.Material3.Button.TextButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/margin_default_half"
+        android:minHeight="@dimen/height_button"
+        android:text="@string/magic_link_resend_code"
+        android:textAllCaps="true"
+        android:textColor="@color/button_tertiary_disabled_selector"
+        app:rippleColor="?attr/colorControlHighlight" />
+
+    <TextView
+        android:id="@+id/resend_code_helper"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="@dimen/margin_default_quarter"
+        android:gravity="center_horizontal"
+        android:text="@string/magic_link_resend_code_helper"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:textSize="12sp" />
+
     <include
         layout="@layout/authentication_fancy_or"
         android:layout_width="match_parent"

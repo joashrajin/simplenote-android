@@ -59,10 +59,7 @@ object AccountNetworkUtils {
     @JvmStatic
     fun makeSendVerificationEmailRequest(email: String, handler: AccountVerificationEmailHandler) {
         val encodedEmail = Base64.encodeToString(email.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
-        OkHttpClient()
-            .newBuilder()
-            .readTimeout(3000L, TimeUnit.SECONDS)
-            .build()
+        createClient()
             .newCall(Request.Builder().url(buildUrl(SIMPLENOTE_SEND_VERIFICATION_EMAIL + encodedEmail)).build())
             .enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {

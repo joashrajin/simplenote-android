@@ -5,6 +5,8 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.DialogFragment
@@ -39,6 +41,9 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
     private var authState: String? = null
     private var pendingDialog: AlertDialog? = null
 
+    private val authorizationLauncher =
+        registerForActivityResult(StartActivityForResult(), ::onAuthorizationResult)
+
     companion object {
         private const val STATE_AUTH_STATE = "STATE_AUTH_STATE"
         const val KEY_IS_MAGIC_LINK = "KEY_IS_MAGIC_LINK"
@@ -61,6 +66,7 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        authState = savedInstanceState?.getString(STATE_AUTH_STATE)
 
         // Simperium owns this screen's layout, so it only takes the shared edge-to-edge path on
         // Android 15+, where the platform enforces it anyway.
@@ -119,12 +125,9 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
         startActivity(Intent(this, SimplenoteSignupActivity::class.java))
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-
-        if (requestCode != WordPressUtils.OAUTH_ACTIVITY_CODE || data == null) {
-            return
-        }
+    // AppAuth reports both responses and exceptions in result.data regardless of resultCode.
+    private fun onAuthorizationResult(result: ActivityResult) {
+        val data = result.data ?: return
 
         val authorizationResponse = AuthorizationResponse.fromIntent(data)
         val authorizationException = AuthorizationException.fromIntent(data)
@@ -186,7 +189,7 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
         val request = authRequestBuilder.build()
         val authService = AuthorizationService(this)
         val authIntent = authService.getAuthorizationRequestIntent(request)
-        startActivityForResult(authIntent, WordPressUtils.OAUTH_ACTIVITY_CODE)
+        authorizationLauncher.launch(authIntent)
 
         AnalyticsTracker.track(
             AnalyticsTracker.Stat.WPCC_BUTTON_PRESSED,
@@ -198,14 +201,6 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(STATE_AUTH_STATE, authState)
         super.onSaveInstanceState(outState)
-    }
-
-    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
-        super.onRestoreInstanceState(savedInstanceState)
-
-        if (savedInstanceState.containsKey(STATE_AUTH_STATE)) {
-            authState = savedInstanceState.getString(STATE_AUTH_STATE)
-        }
     }
 
     private fun showLoadingDialog(@StringRes stringRes: Int) {

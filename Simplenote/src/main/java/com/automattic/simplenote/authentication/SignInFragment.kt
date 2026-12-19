@@ -55,7 +55,7 @@ class SignInFragment: MagicLinkableFragment() {
 
         val data = result.data
         if (data == null) {
-            Log.d(TAG, "Result code does not match WordPressUtils.OAUTH_ACTIVITY_CODE, or data was null")
+            Log.d(TAG, "Authorization result data was null")
             return@registerForActivityResult
         }
 

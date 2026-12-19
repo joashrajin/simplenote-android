@@ -1,26 +1,41 @@
 package com.automattic.simplenote.authentication
 
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
+import android.os.Looper
 import android.view.View
+import android.widget.TextView
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.NotesActivity
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.LoginLinkRequests
+import com.automattic.simplenote.utils.WordPressUtils
 import com.automattic.simplenote.viewmodels.CompleteMagicLinkViewModel
 import com.automattic.simplenote.viewmodels.MagicLinkUiState
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import net.openid.appauth.AuthorizationException
+import net.openid.appauth.AuthorizationRequest
+import net.openid.appauth.AuthorizationService
+import net.openid.appauth.AuthorizationServiceConfiguration
+import net.openid.appauth.ResponseTypeValues
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mockConstruction
+import org.mockito.Mockito.mockStatic
+import org.mockito.kotlin.any
+import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -124,6 +139,91 @@ class SimplenoteAuthenticationActivityTest {
         assertFalse(LoginLinkRequests.isRecentRequest(application, LOGIN_EMAIL))
     }
 
+    @Test
+    fun loginSheetOtherClickLaunchesWordPressAuthorizationForResult() {
+        val (_, request) = startWordPressAuthorization()
+
+        assertEquals(AUTHORIZE, request.action)
+    }
+
+    @Test
+    fun wordPressAuthorizationResultWithoutDataIsIgnored() {
+        val (activity, request) = startWordPressAuthorization()
+
+        shadowOf(activity).receiveResult(request, Activity.RESULT_CANCELED, null)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(ShadowDialog.getLatestDialog())
+        assertFalse(activity.isFinishing)
+    }
+
+    @Test
+    fun wordPressAuthorizationUnverifiedErrorShowsUnverifiedDialog() {
+        val (activity, request) = startWordPressAuthorization()
+
+        shadowOf(activity).receiveResult(request, Activity.RESULT_OK, authorizationError("1"))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val dialog = ShadowDialog.getLatestDialog()
+        assertNotNull(dialog)
+        assertTrue(dialog!!.isShowing)
+        assertEquals(
+            activity.getString(R.string.wpcom_log_in_error_unverified),
+            dialog.findViewById<TextView>(android.R.id.message)?.text?.toString()
+        )
+    }
+
+    @Test
+    fun wordPressAuthorizationOtherErrorShowsGenericDialog() {
+        val (activity, request) = startWordPressAuthorization()
+
+        shadowOf(activity).receiveResult(request, Activity.RESULT_CANCELED, authorizationError("2"))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val dialog = ShadowDialog.getLatestDialog()
+        assertNotNull(dialog)
+        assertTrue(dialog!!.isShowing)
+        assertEquals(
+            activity.getString(R.string.wpcom_log_in_error_generic),
+            dialog.findViewById<TextView>(android.R.id.message)?.text?.toString()
+        )
+    }
+
+    private fun startWordPressAuthorization(): Pair<SimplenoteAuthenticationActivity, Intent> {
+        val activity = launchActivity()
+
+        mockStatic(WordPressUtils::class.java).use { wordPressUtils ->
+            wordPressUtils.`when`<AuthorizationRequest.Builder> {
+                WordPressUtils.getWordPressAuthorizationRequestBuilder()
+            }.thenAnswer {
+                AuthorizationRequest.Builder(
+                    AuthorizationServiceConfiguration(
+                        Uri.parse("https://example.com/authorize"),
+                        Uri.parse("https://example.com/token"),
+                    ),
+                    "client",
+                    ResponseTypeValues.CODE,
+                    Uri.parse("simplenote://auth"),
+                )
+            }
+
+            mockConstruction(AuthorizationService::class.java) { service, _ ->
+                whenever(service.getAuthorizationRequestIntent(any<AuthorizationRequest>()))
+                    .thenReturn(Intent(AUTHORIZE))
+            }.use {
+                activity.onLoginSheetOtherClicked()
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+        }
+
+        val request = shadowOf(activity).nextStartedActivityForResult.intent
+        return activity to request
+    }
+
+    private fun authorizationError(code: String): Intent =
+        AuthorizationException.GeneralErrors.NETWORK_ERROR.toIntent()
+            .setData(Uri.parse("simplenote://auth?code=$code"))
+
     private fun launchActivity(intent: Intent = Intent()): SimplenoteAuthenticationActivity =
         Robolectric.buildActivity(SimplenoteAuthenticationActivity::class.java, intent).setup().get()
 
@@ -142,5 +242,6 @@ class SimplenoteAuthenticationActivityTest {
 
     private companion object {
         const val LOGIN_EMAIL = "user@example.com"
+        const val AUTHORIZE = "test.AUTHORIZE"
     }
 }

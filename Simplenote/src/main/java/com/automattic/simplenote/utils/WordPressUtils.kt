@@ -19,8 +19,6 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 object WordPressUtils {
-    const val OAUTH_ACTIVITY_CODE = 1001
-
     private const val WP_API_URL = "https://public-api.wordpress.com/rest/v1.1/"
     private const val WPCOM_OAUTH_URL = "https://public-api.wordpress.com/oauth2/"
     private const val WPCOM_OAUTH_REDIRECT_URL = "https://app.simplenote.com/wpcc"

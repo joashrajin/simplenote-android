@@ -46,6 +46,13 @@ steps:
       - github_commit_status:
           context: Lint
 
+  - label: ":package: Release R8 Minification"
+    command: ./gradlew --stacktrace :Simplenote:minifyReleaseWithR8
+    plugins: [$CI_TOOLKIT_PLUGIN]
+    notify:
+      - github_commit_status:
+          context: Release R8 Minification
+
   # On demand, so that an agent doesn't build a prototype for every push to a PR.
   # The group keeps the input from blocking the steps that follow it.
   # No `github_commit_status` here: it would post "pending" while the step waits for the input,

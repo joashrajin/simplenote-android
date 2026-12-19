@@ -1651,7 +1651,8 @@ class NoteEditorFragment :
     }
 
     override fun onShareCollaborateClicked() {
-        Toast.makeText(activity, R.string.collaborate_message, Toast.LENGTH_LONG).show()
+        dismissBottomSheet(mShareBottomSheet)
+        navigateToCollaborators()
     }
 
     override fun onShareDismissed() {

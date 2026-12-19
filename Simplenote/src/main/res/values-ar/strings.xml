@@ -283,7 +283,6 @@ Language: ar
     <string name="untagged_notes">ملحوظات غير مميزة</string>
     <string name="wpcom_log_in_error_unverified">يمكنك تفعيل حسابك على ووردبريس.كوم من خلال البريد الإلكتروني والمحاولة مجددًا.</string>
     <string name="wpcom_log_in_error_generic">تعذر تسجيل الدخول باستخدام ووردبريس.كوم. يُرجى المحاولة مجددًا.</string>
-    <string name="collaborate_message">إضافة بريد إلكتروني في حقل العلامة للتعاون مع مستخدمين آخرين.</string>
     <string name="collaborate">تعاون</string>
     <string name="publishing">جارٍ نشر الملحوظة…</string>
     <string name="unpublish">إزالة الرابط العام</string>

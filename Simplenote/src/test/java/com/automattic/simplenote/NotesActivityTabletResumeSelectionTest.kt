@@ -236,7 +236,7 @@ class NotesActivityTabletResumeSelectionTest {
     // Two older revisions of the pane's note, with the slider on the oldest, as the history sheet shows them.
     private fun previewOlderRevisionOfThePaneNote(): HistoryBottomSheetDialog {
         val pane = pane()
-        val sheet: HistoryBottomSheetDialog = ReflectionHelpers.getField(pane, "mHistoryBottomSheet")
+        val sheet = HistoryBottomSheetDialog()
         sheet.show(pane.parentFragmentManager, ReflectionHelpers.getField<Note>(pane, "mNote"))
         val revisions = listOf(OLDER_REVISION, NEWER_REVISION).map { content ->
             Note(SECOND_KEY).apply {

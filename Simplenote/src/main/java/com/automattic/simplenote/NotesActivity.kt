@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -90,6 +91,7 @@ import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
 import org.wordpress.passcodelock.AppLockManager
 import javax.inject.Inject
 
@@ -331,15 +333,48 @@ class NotesActivity :
                 "<b>$email</b>"
             )
         )
-        MaterialAlertDialogBuilder(this)
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_already_logged_in_title)
             .setMessage(alreadyLoggedInText)
-            .setPositiveButton(R.string.log_out) { _, _ ->
-                AuthUtils.logOut(this@NotesActivity)
-                finish()
-            }
+            .setPositiveButton(R.string.log_out, null)
             .setNegativeButton(R.string.cancel, null)
             .show()
+
+        // The dialog stays open during the check, so that nothing is written behind it that the check would miss.
+        var unsyncedNotesCheck: Job? = null
+        dialog.setOnDismissListener { unsyncedNotesCheck?.cancel() }
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener { button ->
+            button.isEnabled = false
+            unsyncedNotesCheck = PreferencesStreams.hasUnsyncedNotes(
+                lifecycleScope,
+                notesRepository,
+                unsyncedNotesCheck
+            ) { hasUnsyncedNotes ->
+                if (!dialog.isShowing) {
+                    return@hasUnsyncedNotes
+                }
+                dialog.dismiss()
+                if (hasUnsyncedNotes) {
+                    showUnsyncedNotesDialog()
+                } else {
+                    logOutAndFinish()
+                }
+            }
+        }
+    }
+
+    private fun showUnsyncedNotesDialog() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.unsynced_notes)
+            .setMessage(R.string.unsynced_notes_message)
+            .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAndFinish() }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun logOutAndFinish() {
+        AuthUtils.logOut(this)
+        finish()
     }
 
     override fun onPause() {

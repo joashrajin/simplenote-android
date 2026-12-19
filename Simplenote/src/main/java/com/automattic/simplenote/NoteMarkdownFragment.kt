@@ -35,6 +35,7 @@ import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.ContextUtils
 import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
@@ -135,7 +136,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
 
             pinItem.isEnabled = false
             publishItem.isEnabled = false
-            copyLinkItem.isEnabled = false
+            copyLinkItem.isEnabled = mNote?.isPublished == true
             markdownItem.isEnabled = false
             copyLinkInternalItem.isEnabled = true
         }
@@ -164,6 +165,27 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                         return false
                     }
                     deleteNote()
+                    true
+                }
+                R.id.menu_copy -> {
+                    if (!isAdded) {
+                        return false
+                    }
+
+                    mNote?.let { note ->
+                        val snackbarView = mMarkdown ?: view
+                        if (BrowserUtils.copyToClipboard(requireContext(), note.publishedUrl)) {
+                            HapticFeedbackUtils.performConfirm(snackbarView)
+                            snackbarView?.let { anchor ->
+                                Snackbar.make(anchor, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            HapticFeedbackUtils.performReject(snackbarView)
+                            snackbarView?.let { anchor ->
+                                Snackbar.make(anchor, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
                     true
                 }
                 R.id.menu_copy_internal -> {

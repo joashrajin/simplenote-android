@@ -30,19 +30,59 @@ class ShareSheetScreenshotTest {
     val hiltRule = HiltAndroidRule(this)
 
     @Test
-    fun lightDefault() = capture(AppStyle.DEFAULT, darkMode = false, goldenName = "share_sheet_light_default")
+    fun lightDefault() = capture(AppStyle.DEFAULT, darkMode = false, published = false, goldenName = "share_sheet_light_default")
 
     @Test
     @Config(qualifiers = ScreenshotHarness.NIGHT)
-    fun darkDefault() = capture(AppStyle.DEFAULT, darkMode = true, goldenName = "share_sheet_dark_default")
+    fun darkDefault() = capture(AppStyle.DEFAULT, darkMode = true, published = false, goldenName = "share_sheet_dark_default")
 
-    private fun capture(style: AppStyle, darkMode: Boolean, goldenName: String) {
+    @Test
+    fun publishedLightDefault() = capture(
+        AppStyle.DEFAULT,
+        darkMode = false,
+        published = true,
+        goldenName = "share_sheet_published_light_default"
+    )
+
+    @Test
+    @Config(qualifiers = ScreenshotHarness.NIGHT)
+    fun publishedDarkDefault() = capture(
+        AppStyle.DEFAULT,
+        darkMode = true,
+        published = true,
+        goldenName = "share_sheet_published_dark_default"
+    )
+
+    @Test
+    @Config(qualifiers = ScreenshotHarness.NIGHT)
+    fun publishedDarkBlack() = capture(
+        AppStyle.BLACK,
+        darkMode = true,
+        published = true,
+        goldenName = "share_sheet_published_dark_black"
+    )
+
+    @Test
+    fun publishedLightSepia() = capture(
+        AppStyle.SEPIA,
+        darkMode = false,
+        published = true,
+        goldenName = "share_sheet_published_light_sepia"
+    )
+
+    private fun capture(style: AppStyle, darkMode: Boolean, published: Boolean, goldenName: String) {
         ScreenshotHarness.launchSettled(TagsActivity::class.java, style, darkMode).use { scenario ->
             scenario.onActivity { activity ->
                 val host = Fragment()
                 activity.supportFragmentManager.beginTransaction().add(host, "screenshot-host").commitNow()
+                val note = Note("screenshot-share-note").apply {
+                    if (published) {
+                        setProperty(Note.PUBLISH_URL_PROPERTY, "4x9K2m")
+                        isPublished = true
+                    }
+                }
                 ShareBottomSheetDialog(host, NoOpShareSheetListener)
-                    .show(activity.supportFragmentManager, Note("screenshot-share-note"))
+                    .show(activity.supportFragmentManager, note)
             }
             ScreenshotHarness.settle()
             captureScreenRoboImage(ScreenshotHarness.goldenFilePath(goldenName))

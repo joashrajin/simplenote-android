@@ -283,7 +283,6 @@ Language: de
     <string name="untagged_notes">Nicht markierte Notizen</string>
     <string name="wpcom_log_in_error_unverified">Aktiviere dein WordPress.com-Konto per E-Mail und versuche es erneut.</string>
     <string name="wpcom_log_in_error_generic">Anmeldung mit WordPress.com fehlgeschlagen. Bitte versuche es erneut.</string>
-    <string name="collaborate_message">Füge im Feld „Schlagwort“ eine E-Mail-Adresse für die Zusammenarbeit mit anderen Benutzern hinzu.</string>
     <string name="collaborate">Zusammenarbeiten</string>
     <string name="publishing">Notiz wird veröffentlicht …</string>
     <string name="unpublish">Öffentlichen Link entfernen</string>

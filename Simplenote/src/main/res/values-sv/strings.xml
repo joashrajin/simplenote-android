@@ -283,7 +283,6 @@ Language: sv_SE
     <string name="untagged_notes">Omärkta anteckningar</string>
     <string name="wpcom_log_in_error_unverified">Aktivera ditt WordPress.com-konto via e-post och försök igen.</string>
     <string name="wpcom_log_in_error_generic">Kunde inte logga in med WordPress.com. Försök igen.</string>
-    <string name="collaborate_message">Lägg till en e-post i etikettfältet för att samarbeta med andra användare.</string>
     <string name="collaborate">Samarbeta</string>
     <string name="publishing">Publicerar anteckning …</string>
     <string name="unpublish">Ta bort offentlig länk</string>

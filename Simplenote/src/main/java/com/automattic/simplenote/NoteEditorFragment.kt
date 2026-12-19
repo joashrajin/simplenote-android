@@ -196,6 +196,7 @@ class NoteEditorFragment :
     private var mNoteEditorStreams: NoteEditorStreams? = null
     private var mTextVersion: Long = 0L
     private var mLinksDirty = false
+    private var mHasActiveView = false
 
     @VisibleForTesting
     internal var mLinkifyDispatcher: CoroutineDispatcher = Dispatchers.Default
@@ -483,6 +484,7 @@ class NoteEditorFragment :
         mRootView = rootView
         val contentEditText: SimplenoteEditText = rootView.findViewById(R.id.note_content)
         mContentEditText = contentEditText
+        mHasActiveView = true
         mChecklistTyping = ChecklistTyping(contentEditText)
         // DODROID-884: don't persist the (potentially huge) note body in saved instance
         // state — it overflows the binder transaction limit on activityStopped. The content
@@ -882,6 +884,7 @@ class NoteEditorFragment :
 
     override fun onDestroyView() {
         super.onDestroyView()
+        mHasActiveView = false
         cancelLinkifyJob()
         mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
         removeWindowFocusListener()
@@ -2349,7 +2352,7 @@ class NoteEditorFragment :
         matches: List<SimplenoteLinkify.LinkMatch>,
     ) {
         val hostActivity = activity
-        if (view == null || hostActivity == null || hostActivity.isFinishing) {
+        if (!mHasActiveView || hostActivity == null || hostActivity.isFinishing) {
             return
         }
         if (capturedVersion != mTextVersion || capturedNoteKey != currentNoteKey()) {

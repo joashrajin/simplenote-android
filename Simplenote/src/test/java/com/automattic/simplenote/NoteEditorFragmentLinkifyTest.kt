@@ -173,6 +173,9 @@ class NoteEditorFragmentLinkifyTest {
         val otherNote: Note = application.mBuckets.notes.newObject(OTHER_NOTE_KEY)
         otherNote.content = "Plain note without links"
         otherNote.save()
+        waitUntil("second note persisted") {
+            runCatching { application.mBuckets.notes.get(OTHER_NOTE_KEY) }.isSuccess
+        }
 
         editText.text!!.append(" https://first-note.example")
         invokeLinkifyEditorContent()
@@ -199,6 +202,7 @@ class NoteEditorFragmentLinkifyTest {
         idle()
 
         assertFalse(ReflectionHelpers.getField<Boolean>(fragment, "mLinksDirty"))
+        assertFalse(currentUrls().contains("https://closing.example"))
     }
 
     @Test

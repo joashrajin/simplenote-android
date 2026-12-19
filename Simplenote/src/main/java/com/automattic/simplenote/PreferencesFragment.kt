@@ -288,19 +288,31 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         )
     }
 
-    private fun showProgressDialogDeleteAccount() {
-        val activity = activity ?: return
-
-        progressDialogFragment = SimplenoteProgressDialogFragment.newInstance(getString(R.string.requesting_message))
-            .also { it.show(activity.supportFragmentManager, SimplenoteProgressDialogFragment.TAG) }
+    override fun onDestroy() {
+        closeProgressDialog()
+        super.onDestroy()
     }
 
-    private fun closeProgressDialogDeleteAccount() {
+    private fun showProgressDialog(@StringRes messageRes: Int) {
+        val activity = activity ?: return
+        val fragmentManager = activity.supportFragmentManager
+        if (fragmentManager.isStateSaved) {
+            return
+        }
+        closeProgressDialog()
+
+        progressDialogFragment = SimplenoteProgressDialogFragment.newInstance(getString(messageRes))
+            .also { it.show(fragmentManager, SimplenoteProgressDialogFragment.TAG) }
+    }
+
+    private fun closeProgressDialog() {
         val dialog = progressDialogFragment
+            ?: activity?.supportFragmentManager?.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
+                as? SimplenoteProgressDialogFragment
         if (dialog != null && !dialog.isHidden) {
             dialog.dismiss()
-            progressDialogFragment = null
         }
+        progressDialogFragment = null
     }
 
     private fun showDeleteAccountDialog() {
@@ -317,7 +329,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
                     return@setPositiveButton
                 }
 
-                showProgressDialogDeleteAccount()
+                showProgressDialog(R.string.requesting_message)
 
                 // makeDeleteAccountRequest can throw an exception when it cannot build
                 // the JSON object. In those cases, we show the error dialog since
@@ -330,7 +342,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
                         AccountNetworkUtils.makeDeleteAccountRequest(userEmail, userToken, deleteAccountHandler)
                     } else {
                         AppLog.add(AppLog.Type.ACCOUNT, "No connectivity to make request to delete account")
-                        closeProgressDialogDeleteAccount()
+                        closeProgressDialog()
                         showDialogDeleteAccountNoConnectivity()
                     }
                 } catch (exception: IllegalArgumentException) {
@@ -338,7 +350,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
                         AppLog.Type.ACCOUNT,
                         "Error trying to make request to delete account. Error: " + exception.message
                     )
-                    closeProgressDialogDeleteAccount()
+                    closeProgressDialog()
                     showDialogDeleteAccountError()
                 }
             }
@@ -454,11 +466,15 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         // The resolver is captured while the fragment is attached; the write itself must not
         // touch fragment lifecycle, since it completes even when the fragment dies mid-export.
         val resolver = requireContext().contentResolver
+        showProgressDialog(R.string.exporting_notes_message)
         PreferencesStreams.exportNotes(
             lifecycleScope,
             notesRepository,
             { notes -> writeExportedNotes(resolver, uri, isUnsyncedNotes, notes) },
-            { success -> toast(if (success) R.string.export_message_success else R.string.export_message_failure) }
+            { success ->
+                closeProgressDialog()
+                toast(if (success) R.string.export_message_success else R.string.export_message_failure)
+            }
         )
     }
 
@@ -522,35 +538,53 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     private fun importData(uri: Uri) {
-        try {
-            AppLog.add(AppLog.Type.IMPORT, "Importing notes from $uri.")
+        AppLog.add(AppLog.Type.IMPORT, "Importing notes from $uri.")
 
-            val activity = activity
-            if (activity == null) {
-                AppLog.add(AppLog.Type.IMPORT, "Could not import notes since activity is null")
-                return
-            }
-
-            Importer.fromUri(activity, uri, notesRepository, tagsRepository)
-            toast(R.string.import_message_success)
-
-            AppLog.add(AppLog.Type.IMPORT, "Notes imported correctly!")
-        } catch (e: Importer.ImportException) {
-            when (e.reason) {
-                Importer.FailureReason.FileError -> {
-                    AppLog.add(AppLog.Type.IMPORT, "File error while importing note. Exception: " + e.message)
-                    toast(R.string.import_error_file)
-                }
-                Importer.FailureReason.ParseError -> {
-                    AppLog.add(AppLog.Type.IMPORT, "Parse error while importing note. Exception: " + e.message)
-                    toast(R.string.import_error_parse)
-                }
-                Importer.FailureReason.UnknownExportType -> {
-                    AppLog.add(AppLog.Type.IMPORT, "Unknown error while importing note. Exception: " + e.message)
-                    toast(R.string.import_unknown)
-                }
-            }
+        val appContext = context?.applicationContext
+        if (appContext == null) {
+            AppLog.add(AppLog.Type.IMPORT, "Could not import notes since context is null")
+            return
         }
+
+        val notesRepo = notesRepository
+        val tagsRepo = tagsRepository
+        showProgressDialog(R.string.importing_notes_message)
+        PreferencesStreams.importNotes(
+            lifecycleScope,
+            { Importer.fromUri(appContext, uri, notesRepo, tagsRepo) },
+            { result ->
+                closeProgressDialog()
+                when (result) {
+                    PreferencesStreams.ImportResult.Success -> {
+                        toast(R.string.import_message_success)
+                        AppLog.add(AppLog.Type.IMPORT, "Notes imported correctly!")
+                    }
+                    is PreferencesStreams.ImportResult.Failure -> when (result.reason) {
+                        Importer.FailureReason.FileError -> {
+                            AppLog.add(
+                                AppLog.Type.IMPORT,
+                                "File error while importing note. Exception: " + result.message
+                            )
+                            toast(R.string.import_error_file)
+                        }
+                        Importer.FailureReason.ParseError -> {
+                            AppLog.add(
+                                AppLog.Type.IMPORT,
+                                "Parse error while importing note. Exception: " + result.message
+                            )
+                            toast(R.string.import_error_parse)
+                        }
+                        Importer.FailureReason.UnknownExportType -> {
+                            AppLog.add(
+                                AppLog.Type.IMPORT,
+                                "Unknown error while importing note. Exception: " + result.message
+                            )
+                            toast(R.string.import_unknown)
+                        }
+                    }
+                }
+            }
+        )
     }
 
     private fun sortOrderLabel(index: Int): String? = when (index) {
@@ -605,7 +639,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             )
 
             activity.runOnUiThread {
-                fragment.closeProgressDialogDeleteAccount()
+                fragment.closeProgressDialog()
                 fragment.showDeleteAccountConfirmationDialog()
             }
         }
@@ -622,7 +656,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             )
 
             activity.runOnUiThread {
-                fragment.closeProgressDialogDeleteAccount()
+                fragment.closeProgressDialog()
                 fragment.showDialogDeleteAccountError()
             }
         }

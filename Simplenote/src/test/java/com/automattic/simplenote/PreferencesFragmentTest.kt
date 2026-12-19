@@ -34,6 +34,7 @@ import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DeleteAccountRequestHandler
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
@@ -46,6 +47,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -57,7 +59,9 @@ import org.mockito.MockedStatic
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
@@ -73,6 +77,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Characterizes PreferencesFragment as hosted by PreferencesActivity: the preference click and change handlers, the
@@ -651,9 +657,11 @@ class PreferencesFragmentTest {
 
         click("pref_key_import")
         deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        awaitToast()
 
         verify(notesRepository).saveImportedNote(note)
         assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+        assertNull(findProgressDialog())
     }
 
     @Test
@@ -666,12 +674,137 @@ class PreferencesFragmentTest {
         )
 
         failures.forEach { (uri, message) ->
+            ShadowToast.reset()
             click("pref_key_import")
             deliver(shadowOf(activity).nextStartedActivityForResult.intent, uri)
+            awaitToast()
 
             assertEquals(activity.getString(message), ShadowToast.getTextOfLatestToast())
+            assertNull(findProgressDialog())
         }
         verify(notesRepository, never()).saveImportedNote(any())
+    }
+
+    @Test
+    fun importShowsProgressDialogAndDismissesOnSuccess() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val note = mock<Note> { on { tags } doReturn arrayListOf() }
+        notesRepository.stub {
+            on { noteForImport("imported note\n") } doAnswer {
+                started.countDown()
+                assertTrue(release.await(5, TimeUnit.SECONDS))
+                note
+            }
+        }
+        launch()
+
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        idle()
+
+        val progressDialog = findProgressDialog()
+        assertNotNull(progressDialog)
+        assertTrue(progressDialog!!.dialog?.isShowing == true)
+        assertEquals(
+            activity.getString(R.string.importing_notes_message),
+            progressDialog.dialog!!.findViewById<TextView>(R.id.message)!!.text.toString(),
+        )
+
+        release.countDown()
+        awaitToast()
+
+        assertNull(findProgressDialog())
+        assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun importShowsProgressDialogAndDismissesOnFailure() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        notesRepository.stub {
+            on { noteForImport("imported note\n") } doAnswer {
+                started.countDown()
+                assertTrue(release.await(5, TimeUnit.SECONDS))
+                throw IllegalStateException("bucket error")
+            }
+        }
+        launch()
+
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        idle()
+
+        assertNotNull(findProgressDialog())
+
+        release.countDown()
+        awaitToast()
+
+        assertNull(findProgressDialog())
+        assertEquals(activity.getString(R.string.import_error_file), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun exportShowsProgressDialogAndDismissesOnSuccess() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        notesRepository.stub {
+            onBlocking { allNotesForExport() } doSuspendableAnswer {
+                started.countDown()
+                assertTrue(release.await(5, TimeUnit.SECONDS))
+                emptyList()
+            }
+        }
+        val file = tempFolder.newFile("progress-export.json")
+        launch()
+
+        click("pref_key_export")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, Uri.fromFile(file))
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        idle()
+
+        val progressDialog = findProgressDialog()
+        assertNotNull(progressDialog)
+        assertTrue(progressDialog!!.dialog?.isShowing == true)
+        assertEquals(
+            activity.getString(R.string.exporting_notes_message),
+            progressDialog.dialog!!.findViewById<TextView>(R.id.message)!!.text.toString(),
+        )
+
+        release.countDown()
+        awaitToast()
+
+        assertNull(findProgressDialog())
+        assertEquals(activity.getString(R.string.export_message_success), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun exportShowsProgressDialogAndDismissesOnFailure() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        notesRepository.stub {
+            onBlocking { allNotesForExport() } doSuspendableAnswer {
+                started.countDown()
+                assertTrue(release.await(5, TimeUnit.SECONDS))
+                throw IllegalStateException("bucket")
+            }
+        }
+        launch()
+
+        click("pref_key_export")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, Uri.fromFile(tempFolder.newFile("err.json")))
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        idle()
+
+        assertNotNull(findProgressDialog())
+
+        release.countDown()
+        awaitToast()
+
+        assertNull(findProgressDialog())
+        assertEquals(activity.getString(R.string.export_message_failure), ShadowToast.getTextOfLatestToast())
     }
 
     @Test
@@ -843,6 +976,10 @@ class PreferencesFragmentTest {
         on { this.isNew } doReturn isNew
         on { isModified } doReturn modified
     }
+
+    private fun findProgressDialog(): SimplenoteProgressDialogFragment? =
+        activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
+            as? SimplenoteProgressDialogFragment
 
     private fun latestAlertDialog(): AlertDialog = ShadowDialog.getLatestDialog() as AlertDialog
 

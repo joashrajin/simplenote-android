@@ -106,6 +106,8 @@
     <string name="import_unknown">Unknown format</string>
     <string name="export_message_failure">Data could not be saved</string>
     <string name="export_message_success">Data saved to file</string>
+    <string name="importing_notes_message">Importing notes…</string>
+    <string name="exporting_notes_message">Exporting notes…</string>
     <string name="import_setting">Import data</string>
     <string name="export_setting">Export data</string>
     <string name="editor">Editor</string>

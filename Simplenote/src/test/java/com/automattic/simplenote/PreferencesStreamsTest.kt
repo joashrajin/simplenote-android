@@ -266,4 +266,121 @@ class PreferencesStreamsTest {
 
         assertEquals(emptyList<Boolean>(), toasts)
     }
+
+    @Test
+    fun importNotesDispatchesOntoIoDispatcherAndDeliversSuccess() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        var ran = false
+        val results = mutableListOf<PreferencesStreams.ImportResult>()
+
+        PreferencesStreams.importNotes(
+            scope,
+            importAction = { ran = true },
+            onResult = { results.add(it) },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        // With StandardTestDispatcher for IO, work must be queued rather than run synchronously on caller.
+        assertFalse(ran)
+        assertTrue(results.isEmpty())
+
+        runCurrent()
+
+        assertTrue(ran)
+        assertEquals(listOf(PreferencesStreams.ImportResult.Success), results)
+    }
+
+    @Test
+    fun importNotesDeliversEachImportFailureReason() = runTest {
+        for (reason in Importer.FailureReason.values()) {
+            val results = mutableListOf<PreferencesStreams.ImportResult>()
+
+            PreferencesStreams.importNotes(
+                backgroundScope,
+                importAction = { throw Importer.ImportException(reason) },
+                onResult = { results.add(it) },
+                ioDispatcher = StandardTestDispatcher(testScheduler),
+            )
+            runCurrent()
+
+            assertEquals(listOf(PreferencesStreams.ImportResult.Failure(reason, null)), results)
+        }
+    }
+
+    @Test
+    fun importNotesMapsUnexpectedErrorsToFileError() = runTest {
+        val results = mutableListOf<PreferencesStreams.ImportResult>()
+
+        PreferencesStreams.importNotes(
+            backgroundScope,
+            importAction = { throw IllegalStateException("provider crashed") },
+            onResult = { results.add(it) },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+
+        assertEquals(
+            listOf(PreferencesStreams.ImportResult.Failure(Importer.FailureReason.FileError, "provider crashed")),
+            results,
+        )
+    }
+
+    @Test
+    fun anImportAlreadyStartedSurvivesCancellationButSkipsTheCallback() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val gate = CompletableDeferred<Unit>()
+        var imported = false
+        var callbackInvoked = false
+
+        PreferencesStreams.importNotes(
+            scope,
+            importAction = {
+                gate.await()
+                imported = true
+            },
+            onResult = { callbackInvoked = true },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        scope.cancel()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(imported)
+        assertFalse(callbackInvoked)
+    }
+
+    @Test
+    fun importNotesSkipsCallbackOnACancelledScope() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        scope.cancel()
+        var ran = false
+        var callbackInvoked = false
+
+        PreferencesStreams.importNotes(
+            scope,
+            importAction = { ran = true },
+            onResult = { callbackInvoked = true },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+
+        assertFalse(ran)
+        assertFalse(callbackInvoked)
+    }
+
+    @Test
+    fun importNotesEndsWithoutCallbackWhenImportIsCancelled() = runTest {
+        val results = mutableListOf<PreferencesStreams.ImportResult>()
+
+        PreferencesStreams.importNotes(
+            backgroundScope,
+            importAction = { throw CancellationException("import cancelled") },
+            onResult = { results.add(it) },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+
+        assertTrue(results.isEmpty())
+    }
 }

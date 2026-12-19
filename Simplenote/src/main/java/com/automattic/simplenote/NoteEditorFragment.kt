@@ -716,6 +716,7 @@ class NoteEditorFragment :
         mNoteEditorStreams!!.startChangeCollection(this)
         mNotesBucket.addOnBeforeUpdateObjectListener(this)
         AppLog.add(Type.SYNC, "Added note bucket listener (NoteEditorFragment)")
+        refreshTagsChangedElsewhere()
         mTagInput!!.setOnTagAddedListener(this)
 
         val contentEditText = mContentEditText
@@ -726,6 +727,33 @@ class NoteEditorFragment :
                 showSoftKeyboard()
             }
         }
+    }
+
+    // The Collaborators and Edit Tags screens save tags through their own copy of the note. Adding or removing a tag
+    // here saves the whole list, so it has to start from the stored one. This reads on the main thread, as onPause()
+    // does, so that no tag can be added before the list is current.
+    private fun refreshTagsChangedElsewhere() {
+        val note = mNote ?: return
+        if (mIsLoadingNote) {
+            return
+        }
+
+        val storedNote = try {
+            mNotesBucket.get(note.simperiumKey)
+        } catch (exception: BucketObjectMissingException) {
+            return
+        }
+
+        // An older stored note means the editor's own last save is still being stored.
+        if (storedNote.modificationDate.before(note.modificationDate) || storedNote.tags == note.tags) {
+            return
+        }
+
+        note.tags = storedNote.tags
+        val typedTag = mTagInput!!.text.toString()
+        viewModel!!.update(note)
+        mTagInput!!.setText(typedTag)
+        mTagInput!!.setSelection(mTagInput!!.length())
     }
 
     private fun checkWebView() {

@@ -4,6 +4,7 @@ import androidx.fragment.app.Fragment
 import com.automattic.simplenote.ShareBottomSheetDialog
 import com.automattic.simplenote.TagsActivity
 import com.automattic.simplenote.models.Note
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -21,6 +22,7 @@ import org.robolectric.annotation.GraphicsMode
  * unpublished, so the Publish row shows and Unpublish hides — the same visibility fork
  * NoteEditorFragment drives in the real flow. Proof matrix: {light, dark} x Default.
  */
+@OptIn(ExperimentalRoborazziApi::class)
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

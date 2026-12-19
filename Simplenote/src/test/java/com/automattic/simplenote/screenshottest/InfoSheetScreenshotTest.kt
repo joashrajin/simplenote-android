@@ -3,6 +3,7 @@ package com.automattic.simplenote.screenshottest
 import com.automattic.simplenote.InfoBottomSheetDialog
 import com.automattic.simplenote.TagsActivity
 import com.automattic.simplenote.models.Note
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -32,6 +33,7 @@ import org.robolectric.annotation.GraphicsMode
  * time zone is pinned because DateTimeUtils formats in it), and the fake SyncTimes make the note
  * read as never synced, so the Synced row is gone.
  */
+@OptIn(ExperimentalRoborazziApi::class)
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

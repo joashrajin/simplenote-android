@@ -28,13 +28,22 @@ class TagsViewModel @Inject constructor(
     private var jobTagsFlow: Job? = null
     private var jobUiState: Job? = null
     private var activeSearchQuery: String? = null
+    private var sortAlphabetically = false
     private var pendingSearchUpdate = false
     private var uiStateSequence = 0L
 
-    fun start() {
+    fun start(sortAlphabetically: Boolean = false) {
+        this.sortAlphabetically = sortAlphabetically
         activeSearchQuery = null
         pendingSearchUpdate = false
         requestUiState()
+    }
+
+    fun updateSortOrder(sortAlphabetically: Boolean) {
+        if (this.sortAlphabetically != sortAlphabetically) {
+            this.sortAlphabetically = sortAlphabetically
+            requestUiState()
+        }
     }
 
     fun startListeningTagChanges() {
@@ -48,11 +57,12 @@ class TagsViewModel @Inject constructor(
     private fun requestUiState(searchUpdate: Boolean = false) {
         pendingSearchUpdate = pendingSearchUpdate || searchUpdate
         val searchQuery = activeSearchQuery
+        val sortAlpha = sortAlphabetically
         val sequence = ++uiStateSequence
         jobUiState?.cancel()
         jobUiState = viewModelScope.launch {
-            val tagItems = if (searchQuery == null) getTagsUseCase.allTags()
-                else getTagsUseCase.searchTags(searchQuery)
+            val tagItems = if (searchQuery == null) getTagsUseCase.allTags(sortAlpha)
+                else getTagsUseCase.searchTags(searchQuery, sortAlpha)
 
             if (sequence == uiStateSequence) {
                 val deliverSearchUpdate = pendingSearchUpdate

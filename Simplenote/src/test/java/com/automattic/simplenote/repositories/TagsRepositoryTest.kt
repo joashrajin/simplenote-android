@@ -222,21 +222,29 @@ class TagsRepositoryTest {
     }
 
     @Test
-    fun searchTagsBuildsALikeQueryAndDropsTheKeySorter() = runTest {
+    fun searchTagsBuildsALikeQueryWithManualOrAlphabeticalOrder() = runTest {
         val cursor = mock<Bucket.ObjectCursor<Tag>>()
         whenever(tagsBucket.searchObjects(any())).thenReturn(cursor)
         whenever(cursor.count).thenReturn(0)
 
-        repository.searchTags("gro")
+        repository.searchTags("gro", sortAlphabetically = false)
+        repository.searchTags("gro", sortAlphabetically = true)
 
-        val query = argumentCaptor<Query<Tag>>().run {
-            verify(tagsBucket).searchObjects(capture())
-            lastValue
+        val queries = argumentCaptor<Query<Tag>>().run {
+            verify(tagsBucket, org.mockito.kotlin.times(2)).searchObjects(capture())
+            allValues
         }
-        assertEquals(listOf("name LIKE %gro%"), query.conditions.map {
+        assertEquals(listOf("name LIKE %gro%"), queries[0].conditions.map {
             "${it.key} ${it.comparisonType.name} ${it.subject}"
         })
-        assertEquals(emptyList<String>(), query.sorters.map { "${it.key} ${it.type.name}" })
+        assertEquals(
+            listOf("index ASCENDING", "null ASCENDING"),
+            queries[0].sorters.map { "${it.key} ${it.type.name}" }
+        )
+        assertEquals(
+            listOf("LOWER(name) ASCENDING"),
+            queries[1].sorters.map { "${it.key} ${it.type.name}" }
+        )
     }
 
     @Test
@@ -273,23 +281,30 @@ class TagsRepositoryTest {
     }
 
     @Test
-    fun allTagsOrdersByKeyWhileSuggestTagsOrdersByUse() = runTest {
+    fun allTagsHonorsSortPreferenceWhileSuggestTagsOrdersByUse() = runTest {
         val cursor = mock<Bucket.ObjectCursor<Tag>>()
         whenever(tagsBucket.searchObjects(any())).thenReturn(cursor)
         whenever(cursor.count).thenReturn(0)
 
-        repository.allTags()
+        repository.allTags(sortAlphabetically = false)
+        repository.allTags(sortAlphabetically = true)
         repository.suggestTags("gro")
 
         val queries = argumentCaptor<Query<Tag>>().run {
             verify(tagsBucket, org.mockito.kotlin.atLeastOnce()).searchObjects(capture())
             allValues
         }
-        assertEquals(listOf("null ASCENDING"), queries[0].sorters.map {
-            "${it.key} ${it.type.name}"
-        })
-        assertEquals(listOf("note_count DESCENDING"), queries[1].sorters.map {
-            "${it.key} ${it.type.name}"
-        })
+        assertEquals(
+            listOf("index ASCENDING", "null ASCENDING"),
+            queries[0].sorters.map { "${it.key} ${it.type.name}" }
+        )
+        assertEquals(
+            listOf("LOWER(name) ASCENDING"),
+            queries[1].sorters.map { "${it.key} ${it.type.name}" }
+        )
+        assertEquals(
+            listOf("note_count DESCENDING"),
+            queries[2].sorters.map { "${it.key} ${it.type.name}" }
+        )
     }
 }

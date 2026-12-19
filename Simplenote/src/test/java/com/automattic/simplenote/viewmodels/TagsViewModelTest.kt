@@ -191,7 +191,7 @@ class TagsViewModelTest {
         val filteredList = listOf(tagItems[1], tagItems[6])
         val searchQuery = "tag2"
         fakeTagsRepository.stub {
-            onBlocking { searchTags(any()) }.doReturn(filteredList)
+            onBlocking { searchTags(any(), any()) }.doReturn(filteredList)
         }
 
         viewModel.search(searchQuery)
@@ -294,5 +294,25 @@ class TagsViewModelTest {
         assertEquals(viewModel.uiState.value?.tagItems, updatedTags)
         assertEquals(viewModel.uiState.value?.searchUpdate, false)
         assertNull(viewModel.uiState.value?.searchQuery)
+    }
+
+    @Test
+    fun startAndUpdateSortOrderForwardAlphabeticalPreference() = runTest {
+        val alphaOrdered = listOf(tagItems[0], tagItems[1])
+        val manualOrdered = listOf(tagItems[1], tagItems[0])
+        fakeTagsRepository.stub {
+            onBlocking { allTags(false) }.doReturn(manualOrdered)
+            onBlocking { allTags(true) }.doReturn(alphaOrdered)
+            onBlocking { searchTags("tag", true) }.doReturn(alphaOrdered)
+        }
+
+        viewModel.start(sortAlphabetically = false)
+        assertEquals(manualOrdered, viewModel.uiState.value?.tagItems)
+
+        viewModel.updateSortOrder(sortAlphabetically = true)
+        assertEquals(alphaOrdered, viewModel.uiState.value?.tagItems)
+
+        viewModel.search("tag")
+        assertEquals(alphaOrdered, viewModel.uiState.value?.tagItems)
     }
 }

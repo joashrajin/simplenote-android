@@ -70,8 +70,8 @@ class TagsViewModelSearchTest {
         val firstDeferred = CompletableDeferred<List<TagItem>>()
         val secondDeferred = CompletableDeferred<List<TagItem>>()
         val fakeRepo = object : TagsRepository by tagsRepository {
-            override suspend fun allTags(): List<TagItem> = allTags
-            override suspend fun searchTags(query: String): List<TagItem> = when (query) {
+            override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = allTags
+            override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> = when (query) {
                 "a" -> firstDeferred.await()
                 "be" -> secondDeferred.await()
                 else -> emptyList()
@@ -107,8 +107,9 @@ class TagsViewModelSearchTest {
     fun closeSearchReloadsFullTagListAndDropsPendingSearch() = runTest {
         val pendingSearch = CompletableDeferred<List<TagItem>>()
         val fakeRepo = object : TagsRepository by tagsRepository {
-            override suspend fun allTags(): List<TagItem> = allTags
-            override suspend fun searchTags(query: String): List<TagItem> = pendingSearch.await()
+            override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = allTags
+            override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> =
+                pendingSearch.await()
         }
         val localStore = ViewModelStore()
         try {
@@ -139,8 +140,8 @@ class TagsViewModelSearchTest {
         val tagsFlow = MutableSharedFlow<Boolean>()
         var searchResults = listOf(alpha)
         val fakeRepo = object : TagsRepository by tagsRepository {
-            override suspend fun allTags(): List<TagItem> = allTags
-            override suspend fun searchTags(query: String): List<TagItem> = searchResults
+            override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = allTags
+            override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> = searchResults
             override suspend fun tagsChanged() = tagsFlow
         }
         val localStore = ViewModelStore()

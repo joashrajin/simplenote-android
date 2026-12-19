@@ -751,8 +751,8 @@ class NoteListViewModelTest {
         override fun getCanonicalTagName(tagName: String): String = tagName
         override fun renameTag(tagName: String, oldTag: Tag): Boolean = true
         override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
-        override suspend fun allTags(): List<TagItem> = emptyList()
-        override suspend fun searchTags(query: String): List<TagItem> = emptyList()
+        override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = emptyList()
+        override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> = emptyList()
         override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = flowOf(emptyList())
         override suspend fun deleteTag(tag: Tag) = Unit
     }

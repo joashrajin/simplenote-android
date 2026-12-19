@@ -132,17 +132,23 @@ class SimperiumTagsRepository @Inject constructor(
         }
     }
 
-    override suspend fun allTags(): List<TagItem> = withContext(ioDispatcher) {
-        val tagQuery = Tag.all(tagsBucket).reorder().orderByKey().include(Tag.NOTE_COUNT_INDEX_NAME)
+    override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = withContext(ioDispatcher) {
+        val tagQuery = tagsQuery(sortAlphabetically).include(Tag.NOTE_COUNT_INDEX_NAME)
         tagQuery.execute().use { cursor -> cursorToTagItems(cursor) }
     }
 
-    override suspend fun searchTags(query: String): List<TagItem> = withContext(ioDispatcher) {
-        val tags = Tag.all(tagsBucket)
+    override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> =
+        withContext(ioDispatcher) {
+            val tags = tagsQuery(sortAlphabetically)
                 .where(Tag.NAME_PROPERTY, Query.ComparisonType.LIKE, "%$query%")
-                .orderByKey().include(Tag.NOTE_COUNT_INDEX_NAME)
-                .reorder()
-        tags.execute().use { cursor -> cursorToTagItems(cursor) }
+                .include(Tag.NOTE_COUNT_INDEX_NAME)
+            tags.execute().use { cursor -> cursorToTagItems(cursor) }
+        }
+
+    private fun tagsQuery(sortAlphabetically: Boolean): Query<Tag> = if (sortAlphabetically) {
+        Tag.allSortedAlphabetically(tagsBucket)
+    } else {
+        Tag.allWithName(tagsBucket)
     }
 
     override suspend fun suggestTags(query: String): List<String> = withContext(ioDispatcher) {

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.database.Cursor
+import android.database.MatrixCursor
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.net.Uri
@@ -14,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.BaseColumns
 import android.text.Editable
 import android.text.Spanned
 import android.text.TextUtils
@@ -65,6 +67,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUB
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.search.SortOrder
@@ -128,6 +131,9 @@ class NoteEditorFragment :
 
     @Inject
     lateinit var notesRepository: NotesRepository
+
+    @Inject
+    lateinit var collaboratorsRepository: CollaboratorsRepository
     private var mRootView: View? = null
     private var mTagPadding: View? = null
     private var mContentEditText: SimplenoteEditText? = null
@@ -402,7 +408,7 @@ class NoteEditorFragment :
                 if (filter != null) {
                     query.where(Tag.NAME_PROPERTY, Query.ComparisonType.LIKE, String.format("%s%%", filter))
                 }
-                return query.execute()
+                return query.execute().use { cursor -> filterAutocompleteTags(cursor) }
             }
         }
 
@@ -597,7 +603,7 @@ class NoteEditorFragment :
                 val toastMessage = getString(R.string.tag_added_as_collaborator, collaborator)
                 Toast.makeText(requireContext(), toastMessage, Toast.LENGTH_LONG).show()
             } else if (noteEditorEvent is NoteEditorEvent.InvalidTag) {
-                Toast.makeText(requireContext(), R.string.invalid_tag, Toast.LENGTH_LONG).show()
+                Toast.makeText(requireContext(), noteEditorEvent.messageRes, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -2135,19 +2141,30 @@ class NoteEditorFragment :
         }
     }
 
+    @VisibleForTesting
+    internal fun filterAutocompleteTags(cursor: Cursor): MatrixCursor {
+        val filteredCursor = MatrixCursor(arrayOf(BaseColumns._ID, Tag.NAME_PROPERTY))
+        val nameIndex = cursor.getColumnIndexOrThrow(Tag.NAME_PROPERTY)
+        var rowId = 0L
+        while (cursor.moveToNext()) {
+            val name = cursor.getString(nameIndex)
+            if (name != null && !collaboratorsRepository.isValidCollaborator(name)) {
+                filteredCursor.addRow(arrayOf<Any>(rowId++, name))
+            }
+        }
+        return filteredCursor
+    }
+
     private fun setChips(tags: List<String>) {
         mTagPadding!!.visibility = if (tags.isNotEmpty()) View.VISIBLE else View.GONE
         mTagChips!!.visibility = if (tags.isNotEmpty()) View.VISIBLE else View.GONE
-        mTagChips!!.setSingleSelection(true)
         mTagChips!!.removeAllViews()
 
         for (tag in tags) {
             val chip = layoutInflater.inflate(R.layout.tag_chip, mTagChips, false) as Chip
             chip.text = tag
-            chip.setCheckedIcon(null)
-            chip.setCloseIconVisible(false)
+            chip.isCloseIconVisible = true
             chip.setStateListAnimator(null)
-            chip.setOnCheckedChangeListener { _, isChecked -> chip.setCloseIconVisible(isChecked) }
             chip.setOnCloseIconClickListener { view ->
                 if (mNote != null) {
                     val tagName = (view as Chip).text.toString()

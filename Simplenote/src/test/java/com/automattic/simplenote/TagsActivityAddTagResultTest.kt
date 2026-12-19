@@ -1,17 +1,16 @@
 package com.automattic.simplenote
 
-import android.app.Activity
-import android.content.ComponentName
-import android.content.Intent
 import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
+import com.automattic.simplenote.viewmodels.AddTagViewModel
 import com.automattic.simplenote.viewmodels.TagsViewModel
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -21,7 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** The add-tag FAB opens AddTagActivity for a result, and only a confirmed result reloads the tag list. */
+/** The add-tag FAB opens the Compose AddTagDialog, and only a confirmed save reloads the tag list. */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [35])
@@ -35,27 +34,27 @@ class TagsActivityAddTagResultTest {
     }
 
     @Test
-    fun onlyAConfirmedAddTagResultReloadsTheTags() {
+    fun onlyAConfirmedAddTagSaveReloadsTheTags() {
         val activity = Robolectric.buildActivity(TagsActivity::class.java).setup().get()
-        val viewModel = ViewModelProvider(activity)[TagsViewModel::class.java]
+        val tagsViewModel = ViewModelProvider(activity)[TagsViewModel::class.java]
+        val addTagViewModel = ViewModelProvider(activity)[AddTagViewModel::class.java]
         var emissions = 0
-        viewModel.uiState.observe(activity) { emissions++ }
+        tagsViewModel.uiState.observe(activity) { emissions++ }
         idle()
         val baseline = emissions
 
-        viewModel.clickAddTag()
+        tagsViewModel.clickAddTag()
         idle()
-        val request = shadowOf(activity).nextStartedActivityForResult.intent
-        assertEquals(ComponentName(activity, AddTagActivity::class.java), request.component)
+        assertNull(shadowOf(activity).nextStartedActivityForResult)
 
-        shadowOf(activity).receiveResult(request, Activity.RESULT_CANCELED, null)
+        addTagViewModel.close()
         idle()
         assertEquals(baseline, emissions)
 
-        viewModel.clickAddTag()
+        tagsViewModel.clickAddTag()
         idle()
-        val confirmed = shadowOf(activity).nextStartedActivityForResult.intent
-        shadowOf(activity).receiveResult(confirmed, Activity.RESULT_OK, Intent())
+        addTagViewModel.updateUiState("new-tag")
+        addTagViewModel.saveTag()
         idle()
         assertEquals(baseline + 1, emissions)
     }

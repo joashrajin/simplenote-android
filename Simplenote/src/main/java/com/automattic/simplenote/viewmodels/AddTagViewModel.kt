@@ -55,6 +55,10 @@ class AddTagViewModel @Inject constructor(
         _event.postValue(Event.START)
     }
 
+    fun reset() {
+        _uiState.value = UiState("")
+    }
+
     fun close() {
         _event.postValue(Event.CLOSE)
     }

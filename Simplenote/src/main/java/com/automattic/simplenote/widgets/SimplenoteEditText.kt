@@ -9,17 +9,20 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
+import android.text.InputFilter
 import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.ImageSpan
 import android.util.AttributeSet
+import android.view.DragEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewParent
 import android.view.ViewTreeObserver
+import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.AdapterView
@@ -75,6 +78,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     private var mTokenizer: LinkTokenizer? = null
     private var mChecklistAccessibilityHelper: ChecklistAccessibilityHelper? = null
 
+    // Null while the TextView constructor sets the initial text and before Kotlin initializes this property.
+    private val mChecklistUndoKeeper: ChecklistUndoKeeper? = ChecklistUndoKeeper()
+    private var mIsUndoingOrRedoing = false
+    private var mIsSettingText = false
+
     // Nullable because TextView's constructor calls onSelectionChanged before this field is assigned.
     private val listeners: MutableList<OnSelectionChangedListener?>?
     private var mOnCheckboxToggledListener: OnCheckboxToggledListener? = null
@@ -85,7 +93,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     private var mFollowingCursor = false
     private var mKeepScrollPosition = false
     private var mCursorScrollOwed = false
-    private var mFollowAfterResize = false
+    private var mFollowCursorAtIconUpdate = false
     private var mChecklistIconWindow: ChecklistIconWindow? = null
     private var mChecklistViewTreeObserver: ViewTreeObserver? = null
     private var mChecklistIconWindowUpdateQueued = false
@@ -99,7 +107,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
                 // A keyboard opening over a cursor that was in view has to bring it back. The editor is not measured
                 // again for that, so the update below does it.
                 if (isCursorInView(view as NestedScrollView, oldBottom - oldTop)) {
-                    mFollowAfterResize = true
+                    mFollowCursorAtIconUpdate = true
                     mKeepScrollPosition = false
                 }
                 scheduleChecklistIconWindowUpdate()
@@ -194,6 +202,100 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         val helper = ChecklistAccessibilityHelper(this)
         mChecklistAccessibilityHelper = helper
         ViewCompat.setAccessibilityDelegate(this, helper)
+        attachChecklistUndoKeeper()
+    }
+
+    // Every setText brings a new text, which the keeper has to be set on again.
+    private fun attachChecklistUndoKeeper() {
+        val editable: Editable? = text
+        val keeper = mChecklistUndoKeeper
+        if (keeper != null && editable != null) {
+            keeper.attachTo(editable)
+        }
+    }
+
+    override fun beginBatchEdit() {
+        super.beginBatchEdit()
+        mChecklistUndoKeeper?.beginBatchEdit()
+    }
+
+    override fun endBatchEdit() {
+        super.endBatchEdit()
+        mChecklistUndoKeeper?.endBatchEdit()
+    }
+
+    // TextView freezes its last undo edit after an autocorrection and around the edits of a drop.
+    override fun onCommitCorrection(info: CorrectionInfo?) {
+        super.onCommitCorrection(info)
+        mChecklistUndoKeeper?.commitCorrection()
+    }
+
+    override fun onDragEvent(event: DragEvent): Boolean {
+        val keeper = mChecklistUndoKeeper
+        if (event.action != DragEvent.ACTION_DROP || keeper == null) {
+            return super.onDragEvent(event)
+        }
+        keeper.beginDrop()
+        try {
+            return super.onDragEvent(event)
+        } finally {
+            keeper.endDrop()
+        }
+    }
+
+    // Ctrl+Z, Ctrl+Shift+Z and the keyboard's undo and redo commands all come through here.
+    override fun onTextContextMenuItem(id: Int): Boolean {
+        val keeper = mChecklistUndoKeeper
+        if ((id != android.R.id.undo && id != android.R.id.redo) || text == null || keeper == null) {
+            return super.onTextContextMenuItem(id)
+        }
+
+        keeper.beforeUndoOrRedo()
+        mIsUndoingOrRedoing = true
+        try {
+            return super.onTextContextMenuItem(id)
+        } finally {
+            mIsUndoingOrRedoing = false
+            val undone: Editable? = text
+            if (undone != null && keeper.afterUndoOrRedo(id == android.R.id.redo, undone) > 0) {
+                mChecklistAccessibilityHelper?.invalidateRoot()
+            }
+            // Boxes an undo or redo brings into view need their icons, whether or not it restored any spans. Until
+            // they have them the note is shorter, and they can push the cursor out of view as they arrive.
+            mFollowCursorAtIconUpdate = true
+            mKeepScrollPosition = false
+            scheduleChecklistIconWindowUpdate()
+        }
+    }
+
+    /**
+     * True while an undo or redo changes the text. The undo history does not record what text watchers change then,
+     * so a watcher that changes the text at that point leaves the history out of step with it.
+     */
+    val isUndoingOrRedoing: Boolean
+        get() = mIsUndoingOrRedoing
+
+    /**
+     * Converts the checklists of a note just put in the editor. TextView forgets its undo history when its text is
+     * set, so the conversion is kept out of it too: undone, the watcher would convert the checklist again without
+     * the history knowing, and a redo would then change the wrong characters.
+     */
+    fun processChecklistsOutsideUndoHistory() {
+        processChecklistsOutsideUndoHistory(0, text?.length ?: 0)
+    }
+
+    private fun processChecklistsOutsideUndoHistory(start: Int, count: Int) {
+        val editable: Editable = text ?: return
+
+        val filters = editable.filters
+        editable.filters = arrayOf<InputFilter>()
+        mChecklistUndoKeeper?.setRecording(false)
+        try {
+            convertChecklists(start, count)
+        } finally {
+            mChecklistUndoKeeper?.setRecording(true)
+            editable.filters = filters
+        }
     }
 
     private fun shouldOverridePredictiveTextBehavior(): Boolean {
@@ -261,10 +363,24 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         super.onFocusChanged(focused, direction, previouslyFocusedRect)
     }
 
+    /**
+     * TextView forgets its undo history when its text is set. Checklists converted by a text watcher while it is set
+     * are kept out of the history too, or an undo would take the boxes back to markdown.
+     */
     override fun setText(text: CharSequence?, type: TextView.BufferType?) {
         // Another text altogether, so a scroll to the old one's cursor is over.
         mFollowingCursor = false
-        super.setText(text, type)
+        mIsSettingText = true
+        try {
+            super.setText(text, type)
+        } finally {
+            mIsSettingText = false
+        }
+        val keeper = mChecklistUndoKeeper
+        if (keeper != null) {
+            keeper.reset()
+            attachChecklistUndoKeeper()
+        }
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -360,7 +476,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         mFollowingCursor = false
         mKeepScrollPosition = false
         mCursorScrollOwed = false
-        mFollowAfterResize = false
+        mFollowCursorAtIconUpdate = false
         super.onDetachedFromWindow()
     }
 
@@ -636,6 +752,14 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     }
 
     open fun processChecklists(start: Int, count: Int) {
+        if (mIsSettingText) {
+            processChecklistsOutsideUndoHistory(start, count)
+        } else {
+            convertChecklists(start, count)
+        }
+    }
+
+    private fun convertChecklists(start: Int, count: Int) {
         // Each replacement is reported to the text watchers, and one of them converts after a change. A conversion
         // started from there would move the text under the offsets the running one is working through.
         if (mIsConvertingChecklists) {
@@ -753,9 +877,9 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         // A layout that only the icons ask for must not undo a scroll away from the cursor, even one that has just
         // brought the cursor into view. It follows a cursor that has just changed, and one that is being scrolled to,
         // which has to be aimed again as icons arrive above it.
-        val resized = mFollowAfterResize
-        mFollowAfterResize = false
-        val keepScroll = scrollView != null && isFocused && !resized && !mFollowingCursor && !mCursorScrollOwed &&
+        val followCursor = mFollowCursorAtIconUpdate
+        mFollowCursorAtIconUpdate = false
+        val keepScroll = scrollView != null && isFocused && !followCursor && !mFollowingCursor && !mCursorScrollOwed &&
             !isLayoutRequested
         if (scrollView != null && isCursorInView(scrollView, scrollView.height)) {
             mFollowingCursor = false
@@ -771,7 +895,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             redrawLinesBelowIconChanges(editable)
         }
         mKeepScrollPosition = mKeepScrollPosition or (keepScroll && isLayoutRequested)
-        if (resized && isFocused) {
+        if (followCursor && isFocused) {
             bringPointIntoView(selectionEnd)
         }
     }

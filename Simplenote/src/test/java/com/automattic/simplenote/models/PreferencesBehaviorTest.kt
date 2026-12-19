@@ -3,7 +3,6 @@ package com.automattic.simplenote.models
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,24 +48,19 @@ class PreferencesBehaviorTest {
     }
 
     @Test
-    fun subscriptionEnumsParseCaseInsensitivelyAndFallbackToNull() {
-        assertEquals(
-            Preferences.SubscriptionPlatform.ANDROID,
-            Preferences.SubscriptionPlatform.fromString("ANDROID"),
-        )
-        assertEquals(
-            Preferences.SubscriptionPlatform.IOS,
-            Preferences.SubscriptionPlatform.fromString("ios"),
-        )
-        assertNull(Preferences.SubscriptionPlatform.fromString("unknown"))
-        assertNull(Preferences.SubscriptionPlatform.fromString(null))
+    fun legacySubscriptionKeysDoNotBreakPreferencesLoading() {
+        val properties = JSONObject()
+            .put("subscription_level", "sustainer")
+            .put("subscription_platform", "android")
+            .put("subscription_date", 1_700_000_000L)
+            .put("was_sustainer", true)
 
-        assertEquals(
-            Preferences.SubscriptionLevel.SUSTAINER,
-            Preferences.SubscriptionLevel.fromString("SUSTAINER"),
-        )
-        assertNull(Preferences.SubscriptionLevel.fromString("unknown"))
-        assertNull(Preferences.SubscriptionLevel.fromString(null))
+        val prefs = preferences(properties)
+
+        assertTrue(prefs.wasSustainer)
+        assertEquals("sustainer", prefs.properties.getString("subscription_level"))
+        assertEquals("android", prefs.properties.getString("subscription_platform"))
+        assertEquals(1_700_000_000L, prefs.properties.getLong("subscription_date"))
     }
 
     private fun preferences(properties: JSONObject): Preferences =

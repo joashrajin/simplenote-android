@@ -113,7 +113,7 @@ class SignupFragment : Fragment() {
         )
         progressDialogFragment = fragment
         fragment.setStyle(DialogFragment.STYLE_NO_TITLE, R.style.Simperium)
-        fragment.show(requireFragmentManager(), SimplenoteProgressDialogFragment.TAG)
+        fragment.show(parentFragmentManager, SimplenoteProgressDialogFragment.TAG)
     }
 
     private fun hideDialogProgress() {
@@ -177,7 +177,7 @@ class SignupFragment : Fragment() {
 
     private fun showConfirmationScreen(email: String) {
         val confirmationFragment = ConfirmationFragment.newInstance(email, true)
-        requireFragmentManager().beginTransaction()
+        parentFragmentManager.beginTransaction()
             .replace(R.id.fragment_container, confirmationFragment, SimplenoteSignupActivity.SIGNUP_FRAGMENT_TAG)
             .commit()
     }

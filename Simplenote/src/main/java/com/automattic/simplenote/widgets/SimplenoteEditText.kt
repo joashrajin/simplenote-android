@@ -93,7 +93,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     private var mFollowingCursor = false
     private var mKeepScrollPosition = false
     private var mCursorScrollOwed = false
-    private var mFollowAfterResize = false
+    private var mFollowCursorAtIconUpdate = false
     private var mChecklistIconWindow: ChecklistIconWindow? = null
     private var mChecklistViewTreeObserver: ViewTreeObserver? = null
     private var mChecklistIconWindowUpdateQueued = false
@@ -107,7 +107,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
                 // A keyboard opening over a cursor that was in view has to bring it back. The editor is not measured
                 // again for that, so the update below does it.
                 if (isCursorInView(view as NestedScrollView, oldBottom - oldTop)) {
-                    mFollowAfterResize = true
+                    mFollowCursorAtIconUpdate = true
                     mKeepScrollPosition = false
                 }
                 scheduleChecklistIconWindowUpdate()
@@ -260,7 +260,10 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             if (undone != null && keeper.afterUndoOrRedo(id == android.R.id.redo, undone) > 0) {
                 mChecklistAccessibilityHelper?.invalidateRoot()
             }
-            // Boxes an undo or redo brings into view need their icons, whether or not it restored any spans.
+            // Boxes an undo or redo brings into view need their icons, whether or not it restored any spans. Until
+            // they have them the note is shorter, and they can push the cursor out of view as they arrive.
+            mFollowCursorAtIconUpdate = true
+            mKeepScrollPosition = false
             scheduleChecklistIconWindowUpdate()
         }
     }
@@ -473,7 +476,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         mFollowingCursor = false
         mKeepScrollPosition = false
         mCursorScrollOwed = false
-        mFollowAfterResize = false
+        mFollowCursorAtIconUpdate = false
         super.onDetachedFromWindow()
     }
 
@@ -868,9 +871,9 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         // A layout that only the icons ask for must not undo a scroll away from the cursor, even one that has just
         // brought the cursor into view. It follows a cursor that has just changed, and one that is being scrolled to,
         // which has to be aimed again as icons arrive above it.
-        val resized = mFollowAfterResize
-        mFollowAfterResize = false
-        val keepScroll = scrollView != null && isFocused && !resized && !mFollowingCursor && !mCursorScrollOwed &&
+        val followCursor = mFollowCursorAtIconUpdate
+        mFollowCursorAtIconUpdate = false
+        val keepScroll = scrollView != null && isFocused && !followCursor && !mFollowingCursor && !mCursorScrollOwed &&
             !isLayoutRequested
         if (scrollView != null && isCursorInView(scrollView, scrollView.height)) {
             mFollowingCursor = false
@@ -886,7 +889,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             redrawLinesBelowIconChanges(editable)
         }
         mKeepScrollPosition = mKeepScrollPosition or (keepScroll && isLayoutRequested)
-        if (resized && isFocused) {
+        if (followCursor && isFocused) {
             bringPointIntoView(selectionEnd)
         }
     }

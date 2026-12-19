@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.DialogInterface
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -23,14 +24,20 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import java.util.Calendar
 
-class HistoryBottomSheetDialog @JvmOverloads constructor(
-    private val fragment: Fragment,
-    private val listener: HistorySheetListener,
-    private val viewModelProvider: (() -> HistoryBottomSheetViewModel)? = null,
-) : BottomSheetDialogBase() {
+/**
+ * Shows a note's earlier versions in its editor, which holds the preview and is never saved from it. The system can
+ * rebuild the sheet without the editor that opened it: from saved state after the process was killed, or as the
+ * retained instance after a configuration change the activity does not handle, such as dark mode. Such a sheet
+ * closes itself without a dialog and without calling any editor, and the new editor shows the stored note.
+ */
+class HistoryBottomSheetDialog() : BottomSheetDialogBase() {
     private val historyStateObserver = Observer<HistoryUiState> { state -> onHistoryStateChanged(state) }
 
+    private var fragment: Fragment? = null
+    private var listener: HistorySheetListener? = null
+    private var viewModelProvider: (() -> HistoryBottomSheetViewModel)? = null
     private var viewModel: HistoryBottomSheetViewModel? = null
+    private var isWithoutEditor: Boolean = false
     private var noteRevisionsList: ArrayList<Note>? = null
     private var note: Note? = null
     private var historySeekBar: SeekBar? = null
@@ -43,19 +50,65 @@ class HistoryBottomSheetDialog @JvmOverloads constructor(
     private var sliderView: View? = null
     private var didTapButton: Boolean = false
     private var dismissedProgrammatically: Boolean = false
+    private var isDestroyingView: Boolean = false
     private var revisionsRequestGeneration: Long = 0L
     private var activeViewModelRequestId: Long = NO_REQUEST
 
     val isHistoryLoaded: Boolean
         get() = dialog?.isShowing == true && sliderView?.visibility == View.VISIBLE
 
+    @JvmOverloads
+    constructor(
+        fragment: Fragment,
+        listener: HistorySheetListener,
+        viewModelProvider: (() -> HistoryBottomSheetViewModel)? = null,
+    ) : this() {
+        this.fragment = fragment
+        this.listener = listener
+        this.viewModelProvider = viewModelProvider
+    }
+
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+
+        // The editor that showed this sheet is added while the sheet attaches. A rebuilt sheet has no editor, or
+        // keeps the destroyed editor of the activity it outlived.
+        isWithoutEditor = fragment?.isAdded != true
+        if (isWithoutEditor) {
+            fragment = null
+            listener = null
+            showsDialog = false
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // DialogFragment reads showsDialog again from the saved state.
+        if (isWithoutEditor) {
+            showsDialog = false
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+
+        if (isWithoutEditor) {
+            dismissAllowingStateLoss()
+        }
+    }
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
-    ): View {
+    ): View? {
+        val editor = fragment
+        if (isWithoutEditor || editor == null) {
+            return null
+        }
         @SuppressLint("InflateParams")
-        val history = LayoutInflater.from(fragment.requireContext()).inflate(R.layout.bottom_sheet_history, null, false)
+        val history = LayoutInflater.from(editor.requireContext()).inflate(R.layout.bottom_sheet_history, null, false)
         historyDate = history.findViewById(R.id.history_date)
         historySeekBar = history.findViewById(R.id.seek_bar)
         loadingView = history.findViewById(R.id.history_loading_view)
@@ -78,13 +131,13 @@ class HistoryBottomSheetDialog @JvmOverloads constructor(
                 var noteDate: Calendar? = null
                 val currentNote = note
                 if (progress == revisions.size && currentNote != null) {
-                    listener.onHistoryUpdateNote(currentNote.content)
+                    listener?.onHistoryUpdateNote(currentNote.content)
                     noteDate = currentNote.modificationDate
                     buttonRestore?.isEnabled = false
                 } else if (progress < revisions.size) {
                     val revisedNote = revisions[progress]
                     noteDate = revisedNote.modificationDate
-                    listener.onHistoryUpdateNote(revisedNote.content)
+                    listener?.onHistoryUpdateNote(revisedNote.content)
                     buttonRestore?.isEnabled = true
                 }
 
@@ -103,7 +156,7 @@ class HistoryBottomSheetDialog @JvmOverloads constructor(
 
         val closeClickListener = View.OnClickListener {
             didTapButton = true
-            listener.onHistoryCancelClicked()
+            listener?.onHistoryCancelClicked()
         }
         history.findViewById<View>(R.id.cancel_history_button).setOnClickListener(closeClickListener)
         history.findViewById<View>(R.id.history_loading_close_button).setOnClickListener(closeClickListener)
@@ -121,7 +174,7 @@ class HistoryBottomSheetDialog @JvmOverloads constructor(
             setOnClickListener { v ->
                 HapticFeedbackUtils.performConfirm(v)
                 didTapButton = true
-                listener.onHistoryRestoreClicked()
+                listener?.onHistoryRestoreClicked()
             }
         }
 
@@ -161,7 +214,9 @@ class HistoryBottomSheetDialog @JvmOverloads constructor(
     }
 
     override fun onDismiss(dialog: DialogInterface) {
-        val shouldNotifyDismiss = !dismissedProgrammatically && (note != null || activeViewModelRequestId != NO_REQUEST)
+        val shouldNotifyDismiss = !dismissedProgrammatically &&
+            !isDestroyingView &&
+            (note != null || activeViewModelRequestId != NO_REQUEST)
         dismissedProgrammatically = false
         stopHistoryLoad()
         revisionsRequestGeneration++
@@ -169,31 +224,36 @@ class HistoryBottomSheetDialog @JvmOverloads constructor(
         note = null
         super.onDismiss(dialog)
         if (shouldNotifyDismiss) {
-            listener.onHistoryDismissed()
+            listener?.onHistoryDismissed()
         }
     }
 
     override fun onDestroyView() {
-        stopHistoryLoad()
-        historySeekBar = null
-        historyDate = null
-        buttonRestore = null
-        loadingView = null
-        emptyView = null
-        offlineView = null
-        errorView = null
-        sliderView = null
-        super.onDestroyView()
+        isDestroyingView = true
+        try {
+            stopHistoryLoad()
+            historySeekBar = null
+            historyDate = null
+            buttonRestore = null
+            loadingView = null
+            emptyView = null
+            offlineView = null
+            errorView = null
+            sliderView = null
+            super.onDestroyView()
+        } finally {
+            isDestroyingView = false
+        }
     }
 
     fun show(manager: FragmentManager, note: Note) {
-        if (fragment.isAdded) {
+        if (fragment?.isAdded == true) {
             this.note = note
             noteRevisionsList = null
             didTapButton = false
             dismissedProgrammatically = false
             showNow(manager, TAG)
-            listener.onHistoryShown()
+            listener?.onHistoryShown()
         }
     }
 
@@ -213,9 +273,9 @@ class HistoryBottomSheetDialog @JvmOverloads constructor(
         val revisions = noteRevisionsList
 
         if (revisions == null) {
-            listener.onHistoryUpdateNote(updatedNote.content)
+            listener?.onHistoryUpdateNote(updatedNote.content)
         } else if (historySeekBar?.progress == revisions.size) {
-            listener.onHistoryUpdateNote(updatedNote.content)
+            listener?.onHistoryUpdateNote(updatedNote.content)
             historyDate?.text = DateTimeUtils.getDateTextString(requireContext(), updatedNote.modificationDate)
         }
     }
@@ -248,7 +308,7 @@ class HistoryBottomSheetDialog @JvmOverloads constructor(
             return
         }
 
-        if (!fragment.isAdded) {
+        if (fragment?.isAdded != true) {
             return
         }
 

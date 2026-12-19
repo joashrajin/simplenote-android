@@ -71,7 +71,7 @@ class SimperiumCollaboratorsRepository @Inject constructor(
 
     override suspend fun collaboratorsChanged(noteId: String): Flow<Boolean> = callbackFlow {
         val callbackOnSaveObject = Bucket.OnSaveObjectListener<Note> { _, note ->
-            if (note.simperiumKey == noteId) {
+            if (note.simperiumKey == noteId && !note.isSaveWithNothingToSync) {
                 trySend(true).isSuccess
             }
         }

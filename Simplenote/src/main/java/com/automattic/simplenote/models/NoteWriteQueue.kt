@@ -20,7 +20,7 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     Bucket.OnNetworkChangeListener<Note> {
 
     /** [handedOver] is the write the bucket hasn't reported yet, a save unless [isDelete]. */
-    private class Writes(var handedOver: Note, var isDelete: Boolean) {
+    private class Writes(val handedOver: Note, val isDelete: Boolean) {
         // The newest save, which is handedOver itself when none waits. Null once the note is deleted.
         var newest: Note? = null
         var waitingDelete: Note? = null
@@ -41,9 +41,8 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
             return
         }
 
-        // The caller can keep changing its note, so the bucket gets a copy of what was saved. Bucket.sync reports
-        // only modified notes, and the queue needs a report of each.
-        val saved = note.copy(isAlwaysModified = true)
+        // The caller can keep changing its note, so the bucket gets a copy of what was saved.
+        val saved = note.copyForQueue()
         val isNext = synchronized(lock) {
             if (key in deletedKeys) {
                 // Deleted since the check above.

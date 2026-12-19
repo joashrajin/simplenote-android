@@ -77,6 +77,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mSearchMatchIndexes: IntArray? = null
     private var mSearchMatchIndex = 0
 
+    // The editor cleared its search highlights. The launch intent can still hold the search offsets, since the
+    // system rebuilds the activity from the intent it was started with after the process is killed.
+    private var mSearchMatchesCleared = false
+
     @Inject lateinit var notesRepository: NotesRepository
     private var mNoteEditorStreams: NoteEditorStreams? = null
 
@@ -179,6 +183,13 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             isMarkdownEnabled = intent.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false)
             isPreviewEnabled = intent.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false)
         } else {
+            mSearchMatchesCleared = savedInstanceState.getBoolean(STATE_MATCHES_CLEARED, false)
+            if (mSearchMatchesCleared) {
+                // Drop the offsets again, as the editor did before the process was killed, so an editor made here
+                // from the intent does not highlight them either.
+                intent.removeExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)
+            }
+
             // Keep the editor the fragment manager restored. It is the one the pager shows, so
             // search navigation and keyboard shortcuts have to reach it, not a new instance that
             // is never attached. Fall back to a new instance, set up as on a first launch, only
@@ -207,7 +218,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             mSearchMatchIndexes = savedInstanceState.getIntArray(STATE_MATCHES_LOCATIONS)
         }
 
-        if (intent.hasExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)) {
+        if (intent.hasExtra(NoteEditorFragment.ARG_MATCH_OFFSETS) && !mSearchMatchesCleared) {
             isSearchMatch = setUpSearchMatchBar(intent)
         }
 
@@ -327,6 +338,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         outState.putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, isPreviewEnabled)
         outState.putInt(STATE_MATCHES_INDEX, mSearchMatchIndex)
         outState.putIntArray(STATE_MATCHES_LOCATIONS, mSearchMatchIndexes)
+        outState.putBoolean(STATE_MATCHES_CLEARED, mSearchMatchesCleared)
         super.onSaveInstanceState(outState)
     }
 
@@ -504,6 +516,18 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             showTabs()
         } else {
             hideTabs()
+        }
+    }
+
+    /**
+     * The editor cleared its search highlights, after typing, a ticked checkbox or a save that changed the content.
+     * The bar has no matches left to step through, so it hides and stays hidden when the activity is restored.
+     */
+    fun onSearchMatchesCleared() {
+        mSearchMatchesCleared = true
+
+        if (!DisplayUtils.isLargeScreenLandscape(this)) {
+            setSearchMatchBarVisible(false)
         }
     }
 
@@ -688,6 +712,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         private const val STATE_TAB_PREVIEW = "TAB_PREVIEW"
         private const val STATE_MATCHES_INDEX = "MATCHES_INDEX"
         private const val STATE_MATCHES_LOCATIONS = "MATCHES_LOCATIONS"
+        private const val STATE_MATCHES_CLEARED = "MATCHES_CLEARED"
         private const val INDEX_TAB_EDIT = 0
         private const val INDEX_TAB_PREVIEW = 1
     }

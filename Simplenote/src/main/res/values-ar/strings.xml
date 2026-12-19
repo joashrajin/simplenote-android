@@ -233,7 +233,7 @@ Language: ar
     <string name="simperium_hint_email">البريد الإلكتروني</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/‎</string>
     <string name="simperium_footer_signup">يعني إنشاء حساب أنَّك توافق على %1$s%2$s%3$sشروط الخدمة%4$s التي نُقرّها.</string>
-    <string name="simperium_footer_login_url">https://app.simplenote.com/forgot?email=‎%1$s</string>
+    <string name="simperium_footer_login_url">https://app.simplenote.com/forgot?email=%1$s</string>
     <string name="simperium_footer_login">%1$s%2$s%3$sهل نسيت كلمة المرور؟%4$s</string>
     <string name="simperium_error_password">كلمة المرور غير صالحة</string>
     <string name="simperium_error_email">البريد الإلكتروني غير صالح</string>

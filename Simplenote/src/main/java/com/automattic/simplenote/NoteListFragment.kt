@@ -23,7 +23,10 @@ import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.appcompat.widget.PopupMenu
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -31,6 +34,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.AppLog
@@ -50,6 +54,7 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.snackbar.Snackbar
 import com.simperium.client.Bucket
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Collections
 import javax.inject.Inject
@@ -66,6 +71,9 @@ import javax.inject.Inject
 class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listener {
     @Inject
     lateinit var notesBucket: Bucket<Note>
+
+    @Inject
+    lateinit var syncStatusRepository: SyncStatusRepository
 
     internal lateinit var mNotesAdapter: NoteListAdapter
     private var actionMode: ActionMode? = null
@@ -89,6 +97,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private lateinit var suggestionAdapter: SuggestionAdapter
     private lateinit var mViewModel: NoteListViewModel
     private var currentItems: List<NoteListItem> = emptyList()
+    private var unsyncedNoteKeys: Set<String> = emptySet()
     private val selectedKeys = linkedSetOf<String>()
 
     /**
@@ -477,6 +486,18 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
         mViewModel.noteList.observe(viewLifecycleOwner) { update -> onNoteListUpdated(update) }
         mViewModel.suggestions.observe(viewLifecycleOwner) { update -> onSuggestionsUpdated(update) }
+
+        unsyncedNoteKeys = syncStatusRepository.syncState.value.unsyncedNoteKeys
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                syncStatusRepository.syncState.collect { state ->
+                    if (unsyncedNoteKeys != state.unsyncedNoteKeys) {
+                        unsyncedNoteKeys = state.unsyncedNoteKeys
+                        submitAdapterRows()
+                    }
+                }
+            }
+        }
     }
 
     override fun onDestroyView() {
@@ -570,7 +591,14 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             sortOrder,
         )
 
-        val rows = currentItems.map { item -> NoteListRow(item, config, isRowActivated(item.simperiumKey)) }
+        val rows = currentItems.map { item ->
+            NoteListRow(
+                item = item,
+                displayConfig = config,
+                isActivated = isRowActivated(item.simperiumKey),
+                isPendingSync = unsyncedNoteKeys.contains(item.simperiumKey),
+            )
+        }
 
         mNotesAdapter.submitList(rows, this::onRowsCommitted)
     }

@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.os.Looper
 import android.view.View
 import android.widget.TextView
 import androidx.lifecycle.ViewModelProvider
@@ -7,10 +8,13 @@ import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteReference
 import com.automattic.simplenote.screenshottest.AppStyle
+import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
+import com.automattic.simplenote.screenshottest.ScreenshotSyncStatusRepository
 import com.automattic.simplenote.utils.DateTimeUtils
 import com.automattic.simplenote.viewmodels.InfoBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.ReferenceState
+import com.simperium.client.Bucket
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -24,7 +28,9 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.mock
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
@@ -45,11 +51,13 @@ class InfoBottomSheetDialogTest {
 
     @After
     fun tearDown() {
+        ScreenshotDataOverrides.noteSyncTimes = null
+        ScreenshotDataOverrides.syncStatusRepository = null
         TimeZone.setDefault(defaultTimeZone)
     }
 
     @Test
-    fun showPopulatesCountsDatesAndHidesSyncedWhenNotSynced() {
+    fun showPopulatesCountsDatesAndKeepsSyncedRowVisibleWhenNeverSynced() {
         ScreenshotHarness.launchSettled(TagsActivity::class.java, AppStyle.DEFAULT, darkMode = false).use { scenario ->
             scenario.onActivity { activity ->
                 val note = sampleNote()
@@ -70,7 +78,52 @@ class InfoBottomSheetDialogTest {
                     DateTimeUtils.getDateTextString(activity, note.modificationDate),
                     view.findViewById<TextView>(R.id.date_time_modified).text.toString(),
                 )
-                assertEquals(View.GONE, view.findViewById<View>(R.id.date_time_synced_layout).visibility)
+                assertEquals(View.VISIBLE, view.findViewById<View>(R.id.date_time_synced_layout).visibility)
+                assertEquals(
+                    activity.getString(R.string.sync_status_not_synced),
+                    view.findViewById<TextView>(R.id.date_time_synced).text.toString(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun syncedRowObservesLivePendingOfflineAndTimestampUpdates() {
+        val syncTimes = SyncTimes<Note>(hashMapOf("info-note-1" to calendarAt(2024, Calendar.FEBRUARY, 1, 12, 0)))
+        val syncRepository = ScreenshotSyncStatusRepository(syncTimes, initialOnline = false)
+        val bucket = mock<Bucket<Note>>()
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf("info-note-1"))
+        ScreenshotDataOverrides.noteSyncTimes = syncTimes
+        ScreenshotDataOverrides.syncStatusRepository = syncRepository
+
+        ScreenshotHarness.launchSettled(TagsActivity::class.java, AppStyle.DEFAULT, darkMode = false).use { scenario ->
+            scenario.onActivity { activity ->
+                val note = sampleNote()
+                val dialog = InfoBottomSheetDialog()
+                dialog.show(activity.supportFragmentManager, note)
+                shadowOf(Looper.getMainLooper()).idle()
+
+                val view = dialog.requireView()
+                val syncedText = view.findViewById<TextView>(R.id.date_time_synced)
+
+                // Offline + unsynced shows offline pending instead of stale timestamp.
+                assertEquals(View.VISIBLE, view.findViewById<View>(R.id.date_time_synced_layout).visibility)
+                assertEquals(activity.getString(R.string.sync_status_offline_pending), syncedText.text.toString())
+
+                // Reconnecting while still in local queue shows Pending sync.
+                syncRepository.setOnline(true)
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(activity.getString(R.string.sync_status_pending), syncedText.text.toString())
+
+                // Simperium sync completion updates the row live to the verified timestamp.
+                syncTimes.bucketListener.onLocalQueueChange(bucket, emptySet())
+                syncTimes.bucketListener.onSyncObject(bucket, "info-note-1")
+                shadowOf(Looper.getMainLooper()).idle()
+                val expectedTimestamp = DateTimeUtils.getDateTextString(
+                    activity,
+                    syncTimes.getLastSyncTime("info-note-1"),
+                )
+                assertEquals(expectedTimestamp, syncedText.text.toString())
             }
         }
     }

@@ -1135,10 +1135,13 @@ class NoteEditorFragment :
     }
 
     fun showInfo() {
-        DrawableUtils.startAnimatedVectorDrawable(mInformationMenuItem!!.icon)
+        mInformationMenuItem?.icon?.let { DrawableUtils.startAnimatedVectorDrawable(it) }
+        showInfoFromToolbar()
+    }
 
+    fun showInfoFromToolbar() {
         if (mNote != null) {
-            mContentEditText!!.clearFocus()
+            mContentEditText?.clearFocus()
             saveNote()
             showInfoSheet()
         }

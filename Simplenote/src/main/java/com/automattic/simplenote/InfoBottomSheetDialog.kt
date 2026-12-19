@@ -15,13 +15,18 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteReference
+import com.automattic.simplenote.repositories.NoteSyncState
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.utils.DateTimeUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.NoteUtils
@@ -32,6 +37,7 @@ import com.automattic.simplenote.viewmodels.ReferenceState
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import javax.inject.Inject
 
@@ -39,6 +45,9 @@ import javax.inject.Inject
 class InfoBottomSheetDialog : BottomSheetDialogBase() {
     @Inject
     lateinit var noteSyncTimes: SyncTimes<Note>
+
+    @Inject
+    lateinit var syncStatusRepository: SyncStatusRepository
 
     private val referenceObserver = Observer<ReferenceState> { state -> onReferenceStateChanged(state) }
 
@@ -140,12 +149,21 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
             calendarFromMillis(arguments.getLong(ARG_MODIFIED)),
         )
 
-        val sync = noteSyncTimes.getLastSyncTime(key)
-        if (sync != null) {
-            dateTimeSynced?.text = DateTimeUtils.getDateTextString(requireContext(), sync)
-            dateTimeSyncedLayout?.visibility = View.VISIBLE
-        } else {
-            dateTimeSyncedLayout?.visibility = View.GONE
+        dateTimeSyncedLayout?.visibility = View.VISIBLE
+        renderSyncStatus(
+            NoteSyncState(
+                noteKey = key,
+                isSynced = syncStatusRepository.isNoteSynced(key),
+                lastSyncTime = noteSyncTimes.getLastSyncTime(key),
+                isOnline = syncStatusRepository.syncState.value.isOnline,
+            ),
+        )
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                syncStatusRepository.observeNoteSyncState(key).collect { state ->
+                    renderSyncStatus(state)
+                }
+            }
         }
 
         val vm = ViewModelProvider(requireActivity())[InfoBottomSheetViewModel::class.java]
@@ -232,6 +250,18 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
 
     private fun isCurrentRequest(requestId: Long, noteKey: String): Boolean =
         requestId == referenceRequest && noteKey == this.noteKey
+
+    private fun renderSyncStatus(state: NoteSyncState) {
+        val context = context ?: return
+        dateTimeSyncedLayout?.visibility = View.VISIBLE
+        dateTimeSynced?.text = when {
+            !state.isSynced && !state.isOnline -> getString(R.string.sync_status_offline_pending)
+            !state.isSynced -> getString(R.string.sync_status_pending)
+            state.lastSyncTime != null -> DateTimeUtils.getDateTextString(context, state.lastSyncTime)
+            !state.isOnline -> getString(R.string.sync_status_offline)
+            else -> getString(R.string.sync_status_not_synced)
+        }
+    }
 
     private fun calendarFromMillis(millis: Long): Calendar =
         Calendar.getInstance().apply {

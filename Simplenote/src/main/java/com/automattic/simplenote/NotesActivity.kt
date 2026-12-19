@@ -15,8 +15,10 @@ import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResult
@@ -32,9 +34,11 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.core.os.BundleCompat
 import androidx.core.view.GravityCompat
 import androidx.core.view.MenuCompat
+import androidx.core.view.ViewCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.analytics.AnalyticsTracker
@@ -61,6 +65,9 @@ import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.SyncConnectionState
+import com.automattic.simplenote.repositories.SyncStatusRepository
+import com.automattic.simplenote.repositories.SyncStatusState
 import com.automattic.simplenote.search.SearchQueryBuilder.Companion.TAG_PREFIX
 import com.automattic.simplenote.usecases.GetTagsUseCase
 import com.automattic.simplenote.utils.AppLog
@@ -90,6 +97,7 @@ import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
 import org.wordpress.passcodelock.AppLockManager
 import javax.inject.Inject
 
@@ -143,6 +151,17 @@ class NotesActivity :
 
     @Inject
     lateinit var notesRepository: NotesRepository
+
+    @Inject
+    lateinit var syncStatusRepository: SyncStatusRepository
+
+    private var mSyncStatusBanner: View? = null
+    private var mSyncStatusBannerHeader: View? = null
+    private var mSyncStatusBannerIcon: ImageView? = null
+    private var mSyncStatusBannerText: TextView? = null
+    private var mSyncStatusBannerChevron: ImageView? = null
+    private var mSyncStatusBannerDetails: TextView? = null
+    private var mIsSyncBannerExpanded = false
     private var mNavigationTagsStream: NavigationTagsStream? = null
     private var mNotesActivityStreams: NotesActivityStreams? = null
 
@@ -167,6 +186,7 @@ class NotesActivity :
 
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
+        configureSyncStatusBanner()
         configureNavigationDrawer(toolbar)
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
@@ -224,6 +244,87 @@ class NotesActivity :
 
         mSimperium.setOnUserCreatedListener(this)
         mSimperium.setUserStatusChangeListener(this)
+    }
+
+    private fun configureSyncStatusBanner() {
+        mSyncStatusBanner = findViewById(R.id.sync_status_banner)
+        mSyncStatusBannerHeader = findViewById(R.id.sync_status_banner_header)
+        mSyncStatusBannerIcon = findViewById(R.id.sync_status_banner_icon)
+        mSyncStatusBannerText = findViewById(R.id.sync_status_banner_text)
+        mSyncStatusBannerChevron = findViewById(R.id.sync_status_banner_chevron)
+        mSyncStatusBannerDetails = findViewById(R.id.sync_status_banner_details)
+
+        mSyncStatusBannerHeader?.setOnClickListener {
+            mIsSyncBannerExpanded = !mIsSyncBannerExpanded
+            updateSyncBannerExpansion()
+        }
+
+        renderSyncStatusBanner(syncStatusRepository.syncState.value)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                syncStatusRepository.syncState.collect { state ->
+                    renderSyncStatusBanner(state)
+                }
+            }
+        }
+    }
+
+    private fun renderSyncStatusBanner(state: SyncStatusState) {
+        val banner = mSyncStatusBanner ?: return
+        if (!state.shouldShowBanner) {
+            mIsSyncBannerExpanded = false
+            banner.visibility = View.GONE
+            mSyncStatusBannerDetails?.visibility = View.GONE
+            mSyncStatusBannerChevron?.rotation = 0f
+            return
+        }
+
+        banner.visibility = View.VISIBLE
+        val isOffline = state.connectionState == SyncConnectionState.OFFLINE
+        val pendingCount = state.pendingCount
+
+        val headerBgAttr = if (isOffline) R.attr.syncOfflineSurfaceColor else R.attr.colorSecondaryContainer
+        val detailsBgAttr = if (isOffline) R.attr.syncOfflineDetailsSurfaceColor else R.attr.colorSurfaceContainerLow
+        val textColorAttr = if (isOffline) R.attr.syncOfflineOnSurfaceColor else R.attr.colorOnSecondaryContainer
+        val iconColorAttr = if (isOffline) R.attr.syncOfflineIconColor else R.attr.colorOnSecondaryContainer
+
+        val headerBg = ThemeUtils.getColorFromAttribute(this, headerBgAttr)
+        val detailsBg = ThemeUtils.getColorFromAttribute(this, detailsBgAttr)
+        val textColor = ThemeUtils.getColorFromAttribute(this, textColorAttr)
+        val iconColor = ThemeUtils.getColorFromAttribute(this, iconColorAttr)
+
+        mSyncStatusBannerHeader?.setBackgroundColor(headerBg)
+        mSyncStatusBannerDetails?.setBackgroundColor(detailsBg)
+        mSyncStatusBannerText?.setTextColor(textColor)
+        mSyncStatusBannerDetails?.setTextColor(textColor)
+        mSyncStatusBannerIcon?.setImageResource(if (isOffline) R.drawable.ic_cloud_off_16dp else R.drawable.ic_sync_16dp)
+        mSyncStatusBannerIcon?.imageTintList = ColorStateList.valueOf(iconColor)
+        mSyncStatusBannerChevron?.imageTintList = ColorStateList.valueOf(textColor)
+
+        mSyncStatusBannerText?.text = when {
+            isOffline && pendingCount > 0 ->
+                resources.getQuantityString(R.plurals.sync_banner_offline_pending, pendingCount, pendingCount)
+            isOffline ->
+                getString(R.string.sync_banner_offline)
+            else ->
+                resources.getQuantityString(R.plurals.sync_banner_syncing, pendingCount, pendingCount)
+        }
+        mSyncStatusBannerDetails?.setText(
+            if (isOffline) R.string.sync_banner_offline_details else R.string.sync_banner_syncing_details
+        )
+
+        updateSyncBannerExpansion()
+    }
+
+    private fun updateSyncBannerExpansion() {
+        mSyncStatusBannerDetails?.visibility = if (mIsSyncBannerExpanded) View.VISIBLE else View.GONE
+        mSyncStatusBannerChevron?.rotation = if (mIsSyncBannerExpanded) 180f else 0f
+        mSyncStatusBannerHeader?.let { header ->
+            ViewCompat.setStateDescription(
+                header,
+                getString(if (mIsSyncBannerExpanded) R.string.sync_banner_collapse else R.string.sync_banner_expand),
+            )
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

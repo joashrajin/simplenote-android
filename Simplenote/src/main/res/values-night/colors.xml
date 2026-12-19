@@ -22,6 +22,10 @@
     <color name="style_preview_default_title">@color/text_title_dark</color>
     <color name="style_preview_stroke">@color/style_stroke_dark</color>
     <color name="text_button_red">@color/red_20</color>
+    <color name="sync_offline_surface">#3d2814</color>
+    <color name="sync_offline_details_surface">#2e1e0f</color>
+    <color name="sync_offline_on_surface">#ffdcc3</color>
+    <color name="sync_offline_icon">@color/orange_20</color>
 
     <!-- SIMPERIUM -->
     <color name="text_button_disabled">@color/gray_50</color>

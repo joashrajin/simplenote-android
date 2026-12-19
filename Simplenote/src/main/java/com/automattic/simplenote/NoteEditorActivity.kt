@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -14,7 +15,9 @@ import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.RelativeLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.RequiresApi
@@ -26,7 +29,9 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentPagerAdapter
 import androidx.fragment.app.FragmentStatePagerAdapter.BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.viewpager.widget.PagerAdapter
 import androidx.viewpager.widget.ViewPager
 import com.automattic.simplenote.analytics.AnalyticsTracker
@@ -35,7 +40,9 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_NOTE_TAPPED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_TAPPED
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NoteSyncState
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.utils.ActivityTransitions
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
@@ -46,12 +53,17 @@ import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_IN
 import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_START
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.SystemBarUtils
+import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
 import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.automattic.simplenote.widgets.RobotoMediumTextView
 import com.google.android.material.tabs.TabLayout
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import org.wordpress.passcodelock.AppLockManager
 import java.util.Arrays
 import java.util.LinkedHashSet
@@ -78,7 +90,13 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mSearchMatchIndex = 0
 
     @Inject lateinit var notesRepository: NotesRepository
+    @Inject lateinit var syncStatusRepository: SyncStatusRepository
     private var mNoteEditorStreams: NoteEditorStreams? = null
+    private var mSyncStatusChip: View? = null
+    private var mSyncStatusIcon: ImageView? = null
+    private var mSyncStatusText: TextView? = null
+    private var mWasNotSynced = false
+    private var mHideSyncedChipJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -111,6 +129,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
         val intent = intent
         mNoteId = intent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
+
+        configureSyncStatusChip()
 
         mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
 
@@ -262,6 +282,115 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
         mReturnToNoteListOnBack.isEnabled = isTaskRoot
         onBackPressedDispatcher.addCallback(this, mReturnToNoteListOnBack)
+    }
+
+    private fun configureSyncStatusChip() {
+        mSyncStatusChip = findViewById(R.id.editor_sync_status_chip)
+        mSyncStatusIcon = findViewById(R.id.editor_sync_status_icon)
+        mSyncStatusText = findViewById(R.id.editor_sync_status_text)
+
+        mSyncStatusChip?.setOnClickListener {
+            val fragment = mNoteEditorFragment
+            if (fragment != null && fragment.isAdded) {
+                fragment.showInfoFromToolbar()
+            } else {
+                mNote?.let { note ->
+                    if (supportFragmentManager.findFragmentByTag(InfoBottomSheetDialog.TAG) == null) {
+                        InfoBottomSheetDialog().show(supportFragmentManager, note)
+                    }
+                }
+            }
+        }
+
+        val noteId = mNoteId
+        val noteSyncFlow = if (noteId != null) {
+            syncStatusRepository.observeNoteSyncState(noteId)
+        } else {
+            syncStatusRepository.syncState.map { state ->
+                NoteSyncState(
+                    noteKey = "",
+                    isSynced = state.unsyncedNoteKeys.isEmpty(),
+                    lastSyncTime = null,
+                    isOnline = state.isOnline,
+                )
+            }
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                noteSyncFlow.collect { state ->
+                    renderSyncStatusChip(state)
+                }
+            }
+        }
+    }
+
+    private fun renderSyncStatusChip(state: NoteSyncState) {
+        val chip = mSyncStatusChip ?: return
+
+        when {
+            !state.isOnline -> {
+                mHideSyncedChipJob?.cancel()
+                mWasNotSynced = true
+                applyChipStyle(
+                    label = getString(R.string.sync_chip_offline),
+                    iconRes = R.drawable.ic_cloud_off_16dp,
+                    bgColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineSurfaceColor),
+                    textColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineOnSurfaceColor),
+                    iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineIconColor),
+                )
+                chip.visibility = View.VISIBLE
+            }
+            !state.isSynced -> {
+                mHideSyncedChipJob?.cancel()
+                mWasNotSynced = true
+                applyChipStyle(
+                    label = getString(R.string.sync_chip_syncing),
+                    iconRes = R.drawable.ic_sync_16dp,
+                    bgColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorSecondaryContainer),
+                    textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSecondaryContainer),
+                    iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSecondaryContainer),
+                )
+                chip.visibility = View.VISIBLE
+            }
+            mWasNotSynced -> {
+                mHideSyncedChipJob?.cancel()
+                mWasNotSynced = false
+                applyChipStyle(
+                    label = getString(R.string.sync_chip_synced),
+                    iconRes = R.drawable.ic_cloud_done_16dp,
+                    bgColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorSurfaceContainerHigh),
+                    textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
+                    iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
+                )
+                chip.visibility = View.VISIBLE
+                mHideSyncedChipJob = lifecycleScope.launch {
+                    delay(SYNCED_CHIP_DISPLAY_MILLIS)
+                    chip.visibility = View.GONE
+                }
+            }
+            mHideSyncedChipJob?.isActive == true -> {
+                // Keep the transient "Synced" chip visible while the auto-hide timer is running.
+            }
+            else -> {
+                chip.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun applyChipStyle(
+        label: String,
+        iconRes: Int,
+        bgColor: Int,
+        textColor: Int,
+        iconColor: Int,
+    ) {
+        mSyncStatusChip?.backgroundTintList = ColorStateList.valueOf(bgColor)
+        mSyncStatusChip?.contentDescription = getString(R.string.sync_chip_content_description, label)
+        mSyncStatusText?.text = label
+        mSyncStatusText?.setTextColor(textColor)
+        mSyncStatusIcon?.setImageResource(iconRes)
+        mSyncStatusIcon?.imageTintList = ColorStateList.valueOf(iconColor)
     }
 
     // The editor can be the task root when it comes from an action on a widget. In these cases,
@@ -679,5 +808,6 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         private const val STATE_MATCHES_LOCATIONS = "MATCHES_LOCATIONS"
         private const val INDEX_TAB_EDIT = 0
         private const val INDEX_TAB_PREVIEW = 1
+        private const val SYNCED_CHIP_DISPLAY_MILLIS = 2_000L
     }
 }

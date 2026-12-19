@@ -30,7 +30,7 @@ import org.robolectric.annotation.GraphicsMode
  *
  * The note fixture is fully deterministic: fixed content and fixed GMT timestamps (the default
  * time zone is pinned because DateTimeUtils formats in it), and the fake SyncTimes make the note
- * read as never synced, so the Synced row is gone.
+ * read as never synced, so the Synced row stays visible showing "Not yet synced".
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)

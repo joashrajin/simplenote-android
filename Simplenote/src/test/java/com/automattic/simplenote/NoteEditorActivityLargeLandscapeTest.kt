@@ -144,12 +144,11 @@ class NoteEditorActivityLargeLandscapeTest {
     }
 
     @Test
-    @Suppress("DEPRECATION")
     fun preparingAMenuWithoutTheEditorItemsLeavesItEmpty() {
         val activity = open(isFromWidget = true)
         val menu = PopupMenu(activity, activity.window.decorView).menu
 
-        editorFragment().onPrepareOptionsMenu(menu)
+        activity.onPrepareOptionsMenu(menu)
 
         assertEquals(0, menu.size())
     }

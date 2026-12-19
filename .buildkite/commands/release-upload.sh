@@ -1,9 +1,16 @@
 #!/bin/bash -eu
 
 echo "--- :arrow_down: Downloading Artifacts"
-ARTIFACT_PATH='build/simplenote.apk' # Must be the same as release-build.sh
 STEP=build
-buildkite-agent artifact download "$ARTIFACT_PATH" . --step $STEP
+buildkite-agent artifact download "build/simplenote-*.apk" . --step "$STEP"
+
+shopt -s nullglob
+APK_PATHS=(build/simplenote-*.apk)
+if [ "${#APK_PATHS[@]}" -ne 1 ]; then
+  echo "Expected exactly one APK in build/, found ${#APK_PATHS[@]}."
+  exit 1
+fi
+ARTIFACT_PATH="${APK_PATHS[0]}"
 
 echo "--- :rubygems: Setting up Gems"
 install_gems

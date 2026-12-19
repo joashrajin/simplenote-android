@@ -22,7 +22,10 @@ steps:
     command: .buildkite/commands/release-build.sh
     priority: 1
     plugins: [$CI_TOOLKIT_PLUGIN]
-    artifact_paths: ["build/*.apk"]
+    artifact_paths:
+      - "build/simplenote-*.apk"
+      - "build/simplenote-*.apk.sha256"
+      - "build/simplenote-*.provenance.json"
     notify:
       - slack: "#build-and-ship"
 

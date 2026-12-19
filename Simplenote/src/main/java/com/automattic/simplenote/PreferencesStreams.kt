@@ -52,14 +52,11 @@ object PreferencesStreams {
         repository: NotesRepository,
         inFlight: Job?,
         onResult: Consumer<Boolean>,
-    ): Job? {
+    ): Job {
         if (inFlight?.isActive == true) {
             return inFlight
         }
-        if (!importRunning.compareAndSet(false, true)) {
-            return null
-        }
-        val job = scope.launch {
+        return scope.launch {
             val hasUnsyncedNotes = try {
                 repository.hasUnsyncedNotes()
             } catch (e: CancellationException) {

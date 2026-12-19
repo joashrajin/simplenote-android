@@ -35,6 +35,16 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
     val isHistoryLoaded: Boolean
         get() = dialog?.isShowing == true && sliderView?.visibility == View.VISIBLE
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            val vm = ViewModelProvider(requireActivity())[HistoryBottomSheetViewModel::class.java]
+            if (!vm.isSessionActive) {
+                showsDialog = false
+            }
+        }
+    }
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,

@@ -113,6 +113,16 @@ class HistoryBottomSheetViewModel : ViewModel() {
         didTapButton = true
     }
 
+    fun currentPreviewContent(): String? {
+        val state = _uiState.value as? HistoryBottomSheetUiState.Loaded ?: return null
+        val position = state.sliderPosition
+        return if (position < state.revisions.size) {
+            state.revisions[position].content
+        } else {
+            state.note.content
+        }
+    }
+
     fun onDismissed() {
         revisionsRequestGeneration++
         revisions = null

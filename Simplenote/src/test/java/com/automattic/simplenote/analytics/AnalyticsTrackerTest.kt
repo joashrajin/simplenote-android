@@ -79,13 +79,13 @@ class AnalyticsTrackerTest {
 
         analyticsEnabled.set(true)
         AnalyticsTracker.flush()
-        AnalyticsTracker.track(Stat.EDITOR_NOTE_CREATED)
+        AnalyticsTracker.track(Stat.LIST_NOTE_CREATED)
 
         assertEquals(
             listOf(
                 "flush",
                 "metadata:null",
-                "track3:EDITOR_NOTE_CREATED:null:null",
+                "track3:LIST_NOTE_CREATED:null:null",
             ),
             tracker.calls,
         )

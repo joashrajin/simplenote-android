@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -14,17 +15,57 @@ import com.automattic.simplenote.utils.NetworkUtils
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 
-class ShareBottomSheetDialog(
-    private val fragment: Fragment,
-    private val listener: ShareSheetListener
-) : BottomSheetDialogBase() {
+/**
+ * Shows the ways to share a note and reports the choice to the editor that opened it. The system can rebuild the sheet
+ * without that editor: from saved state after the process was killed, or as the retained instance after a
+ * configuration change the activity does not handle, such as dark mode. Such a sheet closes itself without a dialog.
+ */
+class ShareBottomSheetDialog() : BottomSheetDialogBase() {
+    private var fragment: Fragment? = null
+    private var listener: ShareSheetListener? = null
+    private var isWithoutEditor = false
     private lateinit var publishButton: TextView
     private lateinit var unpublishButton: TextView
     private lateinit var wordPressButton: TextView
 
+    constructor(fragment: Fragment, listener: ShareSheetListener) : this() {
+        this.fragment = fragment
+        this.listener = listener
+    }
+
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+
+        // The editor that showed this sheet is added while the sheet attaches. A rebuilt sheet has no editor, or
+        // keeps the destroyed editor of the activity it outlived.
+        isWithoutEditor = fragment?.isAdded != true
+        if (isWithoutEditor) {
+            fragment = null
+            listener = null
+            showsDialog = false
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // DialogFragment reads showsDialog again from the saved state.
+        if (isWithoutEditor) {
+            showsDialog = false
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+
+        if (isWithoutEditor) {
+            dismissAllowingStateLoss()
+        }
+    }
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         dialog?.let { dialog ->
-            dialog.setOnDismissListener { listener.onShareDismissed() }
+            dialog.setOnDismissListener { listener?.onShareDismissed() }
 
             // Expand fully so the default peek height does not clip the action labels in landscape.
             dialog.setOnShowListener { dialogInterface ->
@@ -41,7 +82,7 @@ class ShareBottomSheetDialog(
             unpublishButton = binding.shareUnpublishButton
             wordPressButton = binding.shareWpPost
 
-            collaborateButton.setOnClickListener { listener.onShareCollaborateClicked() }
+            collaborateButton.setOnClickListener { listener?.onShareCollaborateClicked() }
 
             publishButton.setOnClickListener {
                 val context = context ?: return@setOnClickListener
@@ -50,7 +91,7 @@ class ShareBottomSheetDialog(
                     return@setOnClickListener
                 }
 
-                listener.onSharePublishClicked()
+                listener?.onSharePublishClicked()
             }
 
             unpublishButton.setOnClickListener {
@@ -60,13 +101,13 @@ class ShareBottomSheetDialog(
                     return@setOnClickListener
                 }
 
-                listener.onShareUnpublishClicked()
+                listener?.onShareUnpublishClicked()
             }
 
-            wordPressButton.setOnClickListener { listener.onWordPressPostClicked() }
+            wordPressButton.setOnClickListener { listener?.onWordPressPostClicked() }
 
             shareOtherButton.setOnClickListener {
-                listener.onShareOtherClicked()
+                listener?.onShareOtherClicked()
                 dismissAllowingStateLoss()
             }
         }
@@ -75,7 +116,7 @@ class ShareBottomSheetDialog(
     }
 
     fun show(manager: FragmentManager, note: Note?) {
-        if (note == null || !fragment.isAdded || manager.isStateSaved ||
+        if (note == null || fragment?.isAdded != true || manager.isStateSaved ||
             isAdded || manager.findFragmentByTag(TAG) != null
         ) {
             return

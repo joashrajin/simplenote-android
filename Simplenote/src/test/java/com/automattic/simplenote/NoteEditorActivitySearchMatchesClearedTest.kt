@@ -135,8 +135,7 @@ class NoteEditorActivitySearchMatchesClearedTest {
     private fun searchMatchBar(): View = controller.get().findViewById(R.id.search_match_bar)
 
     // Null until the bucket's background store has written the note.
-    private fun storedContent(): String? =
-        runCatching { application.mBuckets.notes.get(NOTE_KEY).content }.getOrNull()
+    private fun storedContent(): String? = runCatching { application.mBuckets.notes.get(NOTE_KEY).content }.getOrNull()
 
     private fun editorText(): String? = editor()?.text?.toString()
 

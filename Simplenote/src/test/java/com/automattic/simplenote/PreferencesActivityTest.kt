@@ -17,7 +17,6 @@ import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -89,9 +88,7 @@ class PreferencesActivityTest {
         assertEquals(R.id.preferences_container, preferences.id)
         assertEquals(R.id.preferences_container, passcode.id)
 
-        val passcodeArgs = passcode.requireArguments()
-        assertEquals(setOf(PasscodePreferenceFragmentCompat.KEY_SHOULD_INFLATE), passcodeArgs.keySet())
-        assertFalse(passcodeArgs.getBoolean(PasscodePreferenceFragmentCompat.KEY_SHOULD_INFLATE, true))
+        assertEquals(null, passcode.arguments)
         assertEquals(null, preferences.arguments)
     }
 

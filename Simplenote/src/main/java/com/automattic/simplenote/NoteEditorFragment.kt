@@ -881,14 +881,7 @@ class NoteEditorFragment :
                 true
             }
             R.id.menu_copy -> {
-                if (BrowserUtils.copyToClipboard(requireContext(), mNote!!.publishedUrl)) {
-                    HapticFeedbackUtils.performConfirm(mRootView)
-                    Snackbar.make(mRootView!!, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
-                } else {
-                    HapticFeedbackUtils.performReject(mRootView)
-                    Snackbar.make(mRootView!!, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
-                }
-
+                copyPublishedLink()
                 true
             }
             R.id.menu_copy_internal -> {
@@ -1654,6 +1647,15 @@ class NoteEditorFragment :
         Toast.makeText(activity, R.string.collaborate_message, Toast.LENGTH_LONG).show()
     }
 
+    override fun onShareCopyLinkClicked(copied: Boolean) {
+        if (!isAdded) {
+            return
+        }
+        val rootView = mRootView ?: return
+        val messageRes = if (copied) R.string.link_copied else R.string.link_copied_failure
+        Snackbar.make(rootView, messageRes, Snackbar.LENGTH_SHORT).show()
+    }
+
     override fun onShareDismissed() {
         dismissBottomSheet(mShareBottomSheet)
     }
@@ -1864,16 +1866,11 @@ class NoteEditorFragment :
 
         if (isSuccess && isAdded) {
             if (mNote!!.isPublished) {
-                if (mHideActionOnSuccess) {
-                    Snackbar.make(mRootView!!, R.string.publish_successful, Snackbar.LENGTH_LONG).show()
-                } else {
-                    Snackbar.make(mRootView!!, R.string.publish_successful, Snackbar.LENGTH_LONG)
-                        .setAction(R.string.undo) {
-                            mHideActionOnSuccess = true
-                            unpublishNote()
-                        }
-                        .show()
-                }
+                Snackbar.make(mRootView!!, R.string.publish_successful, Snackbar.LENGTH_LONG)
+                    .setAction(R.string.copy_link) {
+                        copyPublishedLink()
+                    }
+                    .show()
             } else {
                 if (mHideActionOnSuccess) {
                     Snackbar.make(mRootView!!, R.string.unpublish_successful, Snackbar.LENGTH_LONG).show()
@@ -1906,6 +1903,21 @@ class NoteEditorFragment :
 
         mHideActionOnSuccess = false
         requireActivity().invalidateOptionsMenu()
+    }
+
+    private fun copyPublishedLink() {
+        if (!isAdded) {
+            return
+        }
+        val rootView = mRootView ?: return
+        val url = mNote?.publishedUrl ?: return
+        if (BrowserUtils.copyToClipboard(requireContext(), url)) {
+            HapticFeedbackUtils.performConfirm(rootView)
+            Snackbar.make(rootView, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+        } else {
+            HapticFeedbackUtils.performReject(rootView)
+            Snackbar.make(rootView, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+        }
     }
 
     private fun publishNote() {

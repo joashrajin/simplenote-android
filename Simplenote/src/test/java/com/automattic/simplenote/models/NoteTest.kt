@@ -333,6 +333,23 @@ class NoteTest {
         assertEquals(expectedTags, testNote.tags)
     }
 
+    @Test
+    fun testHasCollaboratorsScansTagsDirectly() {
+        assertEquals(false, note.hasCollaborators())
+
+        note.setTagString("work personal")
+        assertEquals(false, note.hasCollaborators())
+
+        note.setTagString("work teammate@example.com")
+        assertEquals(true, note.hasCollaborators())
+    }
+
+    @Test
+    fun testNumberToDateMillisHandlesSecondsAndMilliseconds() {
+        assertEquals(1_379_018_823_000L, Note.numberToDateMillis(1_379_018_823L))
+        assertEquals(1_500_000_000_000L, Note.numberToDateMillis(1_500_000_000_000.0))
+    }
+
     private companion object {
         private const val CONTENT_PREVIEW = "consectetur adipisicing elit," +
             "sed do eiusmod tempor incididunt ut labore et dolore magna aliqua." +

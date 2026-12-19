@@ -22,6 +22,7 @@ import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTrackerNosara
+import com.automattic.simplenote.models.NoteIndexBackfill
 import com.automattic.simplenote.repositories.AccountStatus
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.utils.AppLog
@@ -72,6 +73,9 @@ class Simplenote : Application(), HeartbeatListener {
     @Inject
     internal lateinit var mBuckets: SimperiumBuckets
 
+    @Inject
+    internal lateinit var noteIndexBackfill: NoteIndexBackfill
+
     override fun onCreate() {
         super.onCreate()
         sInstance = this
@@ -100,6 +104,10 @@ class Simplenote : Application(), HeartbeatListener {
         AppLog.addHeader(AppLog.Type.DEVICE, deviceInfo())
         AppLog.addHeader(AppLog.Type.ACCOUNT) { accountInfo() }
         AppLog.add(AppLog.Type.LAYOUT, DisplayUtils.getDisplaySizeAndOrientation(this))
+
+        if (::noteIndexBackfill.isInitialized) {
+            noteIndexBackfill.backfillIfNeeded()
+        }
     }
 
     override fun onBeat() {

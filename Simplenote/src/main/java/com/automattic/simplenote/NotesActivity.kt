@@ -133,9 +133,10 @@ class NotesActivity :
     private var mTagsAdapter: TagsAdapter? = null
     private var mSelectedTag: TagsAdapter.TagMenuItem? = null
 
-    // Only a fresh start opens the first note in the two-pane layout. A resume or a recreation keeps
-    // the note the pane already shows, which an open history sheet would otherwise restore into.
-    private var mSelectFirstNoteOnInitialTags = false
+    // Only a fresh start or a new login opens the first note in the two-pane layout, once the list has notes: before
+    // the first sync it is empty. A resume or a recreation keeps the note the pane already shows, which an open
+    // history sheet would otherwise restore into.
+    private var mIsFirstNotePending = false
 
     @Inject
     lateinit var getTagsUseCase: GetTagsUseCase
@@ -167,7 +168,7 @@ class NotesActivity :
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         configureNavigationDrawer(toolbar)
-        mSelectFirstNoteOnInitialTags = savedInstanceState == null
+        mIsFirstNotePending = savedInstanceState?.getBoolean(STATE_FIRST_NOTE_PENDING) ?: true
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
             lifecycleScope
@@ -343,6 +344,7 @@ class NotesActivity :
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED, mHasTappedNoteListWidgetButton)
+        outState.putBoolean(STATE_FIRST_NOTE_PENDING, mIsFirstNotePending)
         super.onSaveInstanceState(outState)
     }
 
@@ -476,9 +478,16 @@ class NotesActivity :
     }
 
     private fun reconcileSelectedTagAfterResume() {
-        val selectFirstNote = mSelectFirstNoteOnInitialTags
-        mSelectFirstNoteOnInitialTags = false
-        applySelectedTagFilter(trackSelection = true, revealList = false, fromNavSelect = selectFirstNote)
+        applySelectedTagFilter(trackSelection = true, revealList = false, fromNavSelect = false)
+    }
+
+    // Returns whether the list should open its first note. Asking with notes in the list settles it.
+    fun takePendingFirstNote(hasNotes: Boolean): Boolean {
+        val isPending = mIsFirstNotePending
+        if (hasNotes) {
+            mIsFirstNotePending = false
+        }
+        return isPending
     }
 
     private fun refreshSelectedTagAfterChange() {
@@ -1187,6 +1196,8 @@ class NotesActivity :
         isPreviewEnabled: Boolean,
         activityOptions: ActivityOptionsCompat?
     ) {
+        mIsFirstNotePending = false
+
         if (!DisplayUtils.isLargeScreenLandscape(this)) {
             // Launch the editor activity
             val arguments = Bundle()
@@ -1295,6 +1306,8 @@ class NotesActivity :
     fun startLoginActivity() {
         // Clear account-specific data
         AuthUtils.logOut(this)
+        // The pane still shows a note of the account that just logged out.
+        mIsFirstNotePending = true
 
         // A NOT_AUTHORIZED status can reach here through runOnUiThread after the activity is
         // gone. The login launcher is unregistered once the activity is destroyed, and launching
@@ -1348,6 +1361,7 @@ class NotesActivity :
     }
 
     private fun onLoginResult(result: ActivityResult) {
+        mIsFirstNotePending = true
         invalidateOptionsMenu()
 
         AnalyticsTracker.refreshMetadata(mSimperium.user.email)
@@ -1796,6 +1810,7 @@ class NotesActivity :
         const val KEY_ALREADY_LOGGED_IN = "KEY_ALREADY_LOGGED_IN"
 
         private const val STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED = "STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED"
+        private const val STATE_FIRST_NOTE_PENDING = "STATE_FIRST_NOTE_PENDING"
 
         // Menu drawer
         private const val GROUP_PRIMARY = 100

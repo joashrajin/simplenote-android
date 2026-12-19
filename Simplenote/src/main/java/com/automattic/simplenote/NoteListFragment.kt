@@ -504,7 +504,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         updateEmptyView(currentItems.isEmpty())
 
         if (update.consumeSideEffects()) {
-            if (update.isFromNavSelect && DisplayUtils.isLargeScreenLandscape(activity)) {
+            // Search results never open by themselves; the first note waits until the search closes.
+            val isFirstNotePending = activity is NotesActivity && !mViewModel.isSearching &&
+                activity.takePendingFirstNote(currentItems.isNotEmpty())
+
+            if ((update.isFromNavSelect || isFirstNotePending) && DisplayUtils.isLargeScreenLandscape(activity)) {
                 if (currentItems.isEmpty()) {
                     pendingSelectFirstNote = false
                     if (activity is NotesActivity) {

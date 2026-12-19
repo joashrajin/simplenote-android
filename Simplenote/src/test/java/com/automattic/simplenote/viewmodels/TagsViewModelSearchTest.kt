@@ -170,4 +170,114 @@ class TagsViewModelSearchTest {
             localStore.clear()
         }
     }
+
+    @Test
+    fun rapidSearchAfterStartFiltersCachedSnapshotWithoutRepositoryQueries() = runTest {
+        var allTagsCalls = 0
+        var searchTagsCalls = 0
+        val fakeRepo = object : TagsRepository by tagsRepository {
+            override suspend fun allTags(): List<TagItem> {
+                allTagsCalls++
+                return allTags
+            }
+
+            override suspend fun searchTags(query: String): List<TagItem> {
+                searchTagsCalls++
+                return emptyList()
+            }
+        }
+        val localStore = ViewModelStore()
+        try {
+            val vm = ViewModelProvider(
+                localStore,
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                        return TagsViewModel(fakeRepo, GetTagsUseCase(fakeRepo, collaboratorsRepository)) as T
+                    }
+                }
+            )[TagsViewModel::class.java]
+
+            vm.start()
+            assertEquals(1, allTagsCalls)
+            assertEquals(0, searchTagsCalls)
+
+            vm.search("a")
+            assertEquals(allTags, vm.uiState.value?.tagItems)
+            assertEquals("a", vm.uiState.value?.searchQuery)
+            assertEquals(true, vm.uiState.value?.searchUpdate)
+
+            vm.search("AL")
+            assertEquals(listOf(alpha), vm.uiState.value?.tagItems)
+            assertEquals("AL", vm.uiState.value?.searchQuery)
+            assertEquals(true, vm.uiState.value?.searchUpdate)
+
+            vm.search("be")
+            assertEquals(listOf(beta), vm.uiState.value?.tagItems)
+            assertEquals("be", vm.uiState.value?.searchQuery)
+            assertEquals(true, vm.uiState.value?.searchUpdate)
+
+            vm.closeSearch()
+            assertEquals(allTags, vm.uiState.value?.tagItems)
+            assertNull(vm.uiState.value?.searchQuery)
+            assertEquals(true, vm.uiState.value?.searchUpdate)
+
+            assertEquals(1, allTagsCalls)
+            assertEquals(0, searchTagsCalls)
+        } finally {
+            localStore.clear()
+        }
+    }
+
+    @Test
+    fun burstTagsChangedWhileRefreshInFlightTriggersAtMostOneFollowUpReload() = runTest {
+        val tagsFlow = MutableSharedFlow<Boolean>(extraBufferCapacity = 16)
+        val firstReload = CompletableDeferred<List<TagItem>>()
+        val secondReload = CompletableDeferred<List<TagItem>>()
+        var allTagsCalls = 0
+        val fakeRepo = object : TagsRepository by tagsRepository {
+            override suspend fun allTags(): List<TagItem> {
+                return when (++allTagsCalls) {
+                    1 -> allTags
+                    2 -> firstReload.await()
+                    3 -> secondReload.await()
+                    else -> allTags
+                }
+            }
+
+            override suspend fun tagsChanged() = tagsFlow
+        }
+        val localStore = ViewModelStore()
+        try {
+            val vm = ViewModelProvider(
+                localStore,
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                        return TagsViewModel(fakeRepo, GetTagsUseCase(fakeRepo, collaboratorsRepository)) as T
+                    }
+                }
+            )[TagsViewModel::class.java]
+
+            vm.start()
+            vm.startListeningTagChanges()
+
+            // Trigger first reload and burst 5 additional events while it is in flight
+            tagsFlow.emit(true)
+            repeat(5) {
+                tagsFlow.emit(true)
+            }
+            assertEquals(2, allTagsCalls)
+
+            val updated = listOf(alpha)
+            firstReload.complete(updated)
+            assertEquals(3, allTagsCalls)
+
+            secondReload.complete(allTags)
+            assertEquals(3, allTagsCalls)
+            assertEquals(allTags, vm.uiState.value?.tagItems)
+        } finally {
+            localStore.clear()
+        }
+    }
 }

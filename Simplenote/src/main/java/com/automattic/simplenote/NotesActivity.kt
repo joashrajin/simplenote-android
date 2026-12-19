@@ -328,12 +328,36 @@ class NotesActivity :
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_already_logged_in_title)
             .setMessage(alreadyLoggedInText)
-            .setPositiveButton(R.string.log_out) { _, _ ->
-                AuthUtils.logOut(this@NotesActivity)
-                finish()
-            }
+            .setPositiveButton(R.string.log_out) { _, _ -> logOutUnlessNotesAreUnsynced() }
             .setNegativeButton(R.string.cancel, null)
             .show()
+    }
+
+    private fun logOutUnlessNotesAreUnsynced() {
+        PreferencesStreams.hasUnsyncedNotes(lifecycleScope, notesRepository, null) { hasUnsyncedNotes ->
+            if (isFinishing) {
+                return@hasUnsyncedNotes
+            }
+            if (hasUnsyncedNotes) {
+                showUnsyncedNotesDialog()
+            } else {
+                logOutAndFinish()
+            }
+        }
+    }
+
+    private fun showUnsyncedNotesDialog() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.unsynced_notes)
+            .setMessage(R.string.unsynced_notes_message)
+            .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAndFinish() }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun logOutAndFinish() {
+        AuthUtils.logOut(this)
+        finish()
     }
 
     override fun onPause() {

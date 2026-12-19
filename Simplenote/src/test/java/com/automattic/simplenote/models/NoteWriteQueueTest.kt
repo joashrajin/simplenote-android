@@ -166,10 +166,11 @@ class NoteWriteQueueTest {
     @Test
     fun aDeleteMadeWhileASaveChecksTheNoteWins() {
         fixture.addSyncedNote(KEY, "synced")
+        val note = bucket.get(KEY)
         bucket.get(KEY).delete()
         pool.runAll()
-        fixture.addSyncedNote(KEY, "restored")
-        val note = bucket.get(KEY)
+        // An index download stores the note again without reporting it.
+        fixture.store.rows[KEY] = note.properties.toString()
 
         note.content = "typed"
         fixture.store.afterRead = {

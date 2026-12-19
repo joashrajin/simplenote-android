@@ -9,6 +9,7 @@ import com.simperium.client.BucketObject
 import com.simperium.client.BucketSchema
 import com.simperium.client.Query
 import com.simperium.client.Query.ComparisonType
+import com.simperium.util.JSONDiff
 import com.simperium.util.Uuid
 import org.json.JSONArray
 import org.json.JSONException
@@ -342,6 +343,10 @@ class Note : BucketObject {
         copy.mIsQueued = true
         return copy
     }
+
+    // Numbers that were stored and read back can have another type, so both sides are read back.
+    internal fun hasSameProperties(other: Note): Boolean =
+        JSONDiff.equals(JSONObject(properties.toString()), JSONObject(other.properties.toString()))
 
     internal fun copy(): Note {
         // The constructor copies by writing and parsing JSON, which is slow for a long note. Only the lists can change

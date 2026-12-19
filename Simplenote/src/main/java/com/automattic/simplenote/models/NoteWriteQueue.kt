@@ -17,14 +17,18 @@ import com.simperium.client.BucketObjectMissingException
 class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     Bucket.OnSaveObjectListener<Note>,
     Bucket.OnDeleteObjectListener<Note>,
+    Bucket.OnBeforeUpdateObjectListener<Note>,
     Bucket.OnNetworkChangeListener<Note> {
 
     /** [handedOver] is the write the bucket hasn't reported yet, a save unless [isDelete]. */
     private class Writes(val handedOver: Note, val isDelete: Boolean) {
-        // The newest save, which is handedOver itself when none waits. Null once the note is deleted, until it is
-        // created again.
+        // The newest save, which is handedOver itself when none waits. Null once the bucket's copy is newer, or the
+        // note is deleted and not created again.
         var newest: Note? = null
         var waitingDelete: Note? = null
+
+        val isDeletePending: Boolean
+            get() = isDelete || waitingDelete != null
     }
 
     private val lock = Any()
@@ -96,17 +100,39 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 
     override fun onDeleteObject(bucket: Bucket<Note>?, note: Note?) = onReported(note, isDelete = true)
 
+    /**
+     * [note] is the stored copy that a change from another device is about to be merged into. The bucket reports a save
+     * some time after storing it. If that copy is already the save handed over, the merged one will be newer.
+     */
+    override fun onBeforeUpdateObject(bucket: Bucket<Note>?, note: Note?) {
+        val key = note?.simperiumKey ?: return
+        val handedOver = synchronized(lock) { writes[key]?.newest.takeIf { it === writes[key]?.handedOver } } ?: return
+
+        if (handedOver.hasSameProperties(note)) {
+            synchronized(lock) {
+                writes[key]?.let { if (it.newest === handedOver) it.newest = null }
+            }
+        }
+    }
+
     override fun onNetworkChange(bucket: Bucket<Note>?, type: ChangeType?, key: String?) {
         synchronized(lock) {
-            if (type == ChangeType.REMOVE) {
-                writes[key]?.newest = null
-            } else if (type == ChangeType.RESET) {
-                // Logging out: what still waits belongs to the account that is gone.
-                writes.values.forEach {
-                    it.newest = null
-                    it.waitingDelete = null
+            when (type) {
+                ChangeType.REMOVE -> writes[key]?.newest = null
+                // Another device brought the note back. A delete still on its way removes it again.
+                ChangeType.INSERT, ChangeType.MODIFY ->
+                    if (writes[key]?.isDeletePending != true) {
+                        deletedKeys.remove(key)
+                    }
+                ChangeType.RESET -> {
+                    // Logging out: what still waits belongs to the account that is gone.
+                    writes.values.forEach {
+                        it.newest = null
+                        it.waitingDelete = null
+                    }
+                    deletedKeys.clear()
                 }
-                deletedKeys.clear()
+                else -> Unit
             }
         }
     }
@@ -161,22 +187,28 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
         }
     }
 
-    // A deleted note can come back, e.g. restored on another device. Then the bucket has it again.
+    // A deleted note can also come back without a report, when the bucket downloads its index. Then it is stored again.
     private fun isDeleted(key: String): Boolean {
         val isRemovalPending = synchronized(lock) {
             if (key !in deletedKeys) {
                 return false
             }
 
-            writes[key]?.let { it.isDelete || it.waitingDelete != null } == true
+            writes[key]?.isDeletePending == true
         }
 
         if (isRemovalPending || !isStored(key)) {
             return true
         }
 
-        synchronized(lock) { deletedKeys.remove(key) }
-        return false
+        return synchronized(lock) {
+            // It may have been deleted again during the read.
+            val isDeletedAgain = writes[key]?.isDeletePending == true
+            if (!isDeletedAgain) {
+                deletedKeys.remove(key)
+            }
+            isDeletedAgain
+        }
     }
 
     private fun isStored(key: String) = try {
@@ -193,6 +225,7 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
             val queue = NoteWriteQueue(bucket)
             bucket.addOnSaveObjectListener(queue)
             bucket.addOnDeleteObjectListener(queue)
+            bucket.addOnBeforeUpdateObjectListener(queue)
             bucket.addOnNetworkChangeListener(queue)
             schema.writeQueue = queue
         }

@@ -61,5 +61,37 @@ class SearchQueryBuilder @Inject constructor() {
         const val TAG_PREFIX = "tag:"
         private const val MATCH_OFFSETS_INDEX_NAME = "match_offsets"
         private val TAG_PATTERN = Pattern.compile("$TAG_PREFIX(.*?)( |\$)")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+
+        /**
+         * Separates `tag:<name>` operators from free-text search terms so callers such as
+         * empty-state note creation can use clean note text and apply extracted tags separately.
+         */
+        @JvmStatic
+        fun parse(rawSearch: String?): ParsedSearchQuery {
+            if (rawSearch.isNullOrBlank()) {
+                return ParsedSearchQuery(emptyList(), "")
+            }
+
+            val tags = mutableListOf<String>()
+            val seenLowercase = mutableSetOf<String>()
+            val matcher = TAG_PATTERN.matcher(rawSearch)
+            while (matcher.find()) {
+                val tag = matcher.group(1).orEmpty().trim()
+                if (tag.isNotEmpty() && seenLowercase.add(tag.lowercase())) {
+                    tags.add(tag)
+                }
+            }
+
+            val freeText = matcher.replaceAll("")
+                .trim()
+                .replace(WHITESPACE_REGEX, " ")
+            return ParsedSearchQuery(tags, freeText)
+        }
     }
 }
+
+data class ParsedSearchQuery(
+    val tags: List<String>,
+    val freeText: String,
+)

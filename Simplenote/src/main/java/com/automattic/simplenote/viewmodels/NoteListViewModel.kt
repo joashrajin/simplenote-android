@@ -14,6 +14,7 @@ import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
+import com.automattic.simplenote.search.SearchQueryBuilder
 import com.simperium.client.Bucket
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicBoolean
@@ -22,6 +23,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -49,6 +51,9 @@ class NoteListViewModel @Inject constructor(
     private val _suggestions = MutableLiveData<SuggestionsUpdate>()
     val suggestions: LiveData<SuggestionsUpdate> = _suggestions
 
+    private val _searchScope = MutableLiveData<NoteFilter>(NoteFilter.AllNotes)
+    val searchScope: LiveData<NoteFilter> = _searchScope
+
     var filter: NoteFilter = NoteFilter.AllNotes
         private set
 
@@ -57,6 +62,9 @@ class NoteListViewModel @Inject constructor(
 
     var isSearching: Boolean = false
         private set
+
+    val activeSearchFilter: NoteFilter
+        get() = _searchScope.value ?: filter
 
     private var refreshJob: Job? = null
     private var refreshSequence = 0L
@@ -67,7 +75,9 @@ class NoteListViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             preferencesRepository.preferencesChanged().collect {
-                loadRecentSuggestions()
+                if (!isSearching || searchString.isNullOrEmpty()) {
+                    loadRecentOrTopTagSuggestions()
+                }
             }
         }
     }
@@ -75,26 +85,47 @@ class NoteListViewModel @Inject constructor(
     /**
      * Replaces RefreshListTask. Outside search mode, reproduces queryNotes: the selected filter,
      * pinned ordering first, then the preferred sort. While search mode is active, callbacks
-     * preserve the global, unpinned query shape established by [refreshListForSearch].
+     * preserve the active search scope established by [refreshListForSearch].
      */
     fun refreshList(filter: NoteFilter, fromNavSelect: Boolean) {
         this.filter = filter
         if (isSearching) {
             refreshListForSearch()
         } else {
+            _searchScope.value = filter
             launchRefresh(filter, pinnedFirst = true, fromNavSelect = fromNavSelect)
         }
     }
 
-    fun refreshListForSearch() {
-        launchRefresh(NoteFilter.AllNotes, pinnedFirst = false, fromNavSelect = false)
+    fun refreshListForSearch(debounce: Boolean = false) {
+        launchRefresh(
+            filter = activeSearchFilter,
+            pinnedFirst = false,
+            fromNavSelect = false,
+            debounceMs = if (debounce) SEARCH_DEBOUNCE_MS else 0L,
+        )
     }
 
-    private fun launchRefresh(filter: NoteFilter, pinnedFirst: Boolean, fromNavSelect: Boolean) {
+    fun clearSearchScope() {
+        _searchScope.value = NoteFilter.AllNotes
+        if (isSearching) {
+            refreshListForSearch(debounce = false)
+        }
+    }
+
+    private fun launchRefresh(
+        filter: NoteFilter,
+        pinnedFirst: Boolean,
+        fromNavSelect: Boolean,
+        debounceMs: Long = 0L,
+    ) {
         val search = searchString
         val sequence = ++refreshSequence
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
             val sort = preferencesRepository.sortOrder()
             val result = notesRepository.search(NoteSearchRequest(filter, search, sort, pinnedFirst))
             val update = when (result) {
@@ -187,23 +218,26 @@ class NoteListViewModel @Inject constructor(
     private fun readStringColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): String? =
         if (index >= 0) cursor.getString(index) else null
 
-    fun searchNotes(searchString: String, isSubmit: Boolean) {
+    fun searchNotes(searchString: String, isSubmit: Boolean, initialFilter: NoteFilter? = null) {
+        if (!isSearching) {
+            _searchScope.value = initialFilter ?: filter
+        }
         isSearching = true
         this.searchString = searchString
 
         if (searchString.isEmpty()) {
-            loadRecentSuggestions()
+            loadRecentOrTopTagSuggestions()
         } else {
             loadTagSuggestions(searchString)
         }
 
-        if (isSubmit) {
-            refreshListForSearch()
-        }
+        refreshListForSearch(debounce = !isSubmit)
     }
 
     fun stopSearching() {
         isSearching = false
+        refreshJob?.cancel()
+        _searchScope.value = filter
     }
 
     fun clearSearchQuery() {
@@ -236,25 +270,42 @@ class NoteListViewModel @Inject constructor(
         }
     }
 
-    private fun loadRecentSuggestions() {
+    private fun loadRecentOrTopTagSuggestions() {
         suggestionsJob?.cancel()
         suggestionsJob = viewModelScope.launch {
             val recents = preferencesRepository.recentSearches()
-            _suggestions.value = SuggestionsUpdate(
-                recents.map { recent -> Suggestion(recent, Suggestion.Type.HISTORY) },
-                isRecentSearches = true,
-            )
+            if (recents.isNotEmpty()) {
+                _suggestions.value = SuggestionsUpdate(
+                    recents.map { recent -> Suggestion(recent, Suggestion.Type.HISTORY) },
+                    isRecentSearches = true,
+                )
+            } else {
+                val topTags = tagsRepository.suggestTags(SearchQueryBuilder.TAG_PREFIX)
+                _suggestions.value = SuggestionsUpdate(
+                    topTags.map { tagName -> Suggestion(tagName, Suggestion.Type.TAG) },
+                    isRecentSearches = false,
+                )
+            }
         }
     }
 
     private fun loadTagSuggestions(query: String) {
         suggestionsJob?.cancel()
         suggestionsJob = viewModelScope.launch {
-            val suggestions = mutableListOf(Suggestion(query, Suggestion.Type.QUERY))
-            for (tagName in tagsRepository.suggestTags(query)) {
-                suggestions.add(Suggestion(tagName, Suggestion.Type.TAG))
-            }
+            val tagQuery = extractTagSuggestionQuery(query)
+            val suggestions = tagsRepository.suggestTags(tagQuery)
+                .map { tagName -> Suggestion(tagName, Suggestion.Type.TAG) }
             _suggestions.value = SuggestionsUpdate(suggestions, isRecentSearches = false)
+        }
+    }
+
+    private fun extractTagSuggestionQuery(rawQuery: String): String {
+        val lastToken = rawQuery.substringAfterLast(' ')
+        return when {
+            lastToken.equals(SearchQueryBuilder.TAG_PREFIX, ignoreCase = false) -> SearchQueryBuilder.TAG_PREFIX
+            lastToken.startsWith(SearchQueryBuilder.TAG_PREFIX) ->
+                lastToken.removePrefix(SearchQueryBuilder.TAG_PREFIX)
+            else -> lastToken.ifEmpty { rawQuery }
         }
     }
 
@@ -284,6 +335,7 @@ class NoteListViewModel @Inject constructor(
 
     companion object {
         const val MATCH_OFFSETS_COLUMN = "match_offsets"
+        const val SEARCH_DEBOUNCE_MS = 150L
     }
 }
 

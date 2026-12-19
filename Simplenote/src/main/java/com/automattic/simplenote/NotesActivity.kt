@@ -61,6 +61,8 @@ import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.search.NoteFilter
+import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SearchQueryBuilder.Companion.TAG_PREFIX
 import com.automattic.simplenote.usecases.GetTagsUseCase
 import com.automattic.simplenote.utils.AppLog
@@ -693,9 +695,12 @@ class NotesActivity :
             AnalyticsTracker.CATEGORY_SEARCH,
             "search_empty_tapped_new_note"
         )
+        val rawQuery = if (isSearchQueryNotNull()) mSearchView!!.query.toString() else ""
+        val parsedQuery = SearchQueryBuilder.parse(rawQuery)
         getNoteListFragment().createNewNote(
-            if (isSearchQueryNotNull()) mSearchView!!.query.toString() else "",
-            "new_note_search"
+            parsedQuery.freeText,
+            "new_note_search",
+            parsedQuery.tags
         )
     }
 
@@ -835,24 +840,14 @@ class NotesActivity :
             mSearchView!!.setQuery(searchQuery, false)
             mSearchMenuItem!!.expandActionView()
         } else {
-            // Workaround for setting the search placeholder text color
-            @SuppressLint("ResourceType")
-            val hintHexColor = getString(R.color.text_title_disabled).replace("ff", "")
-            mSearchView!!.setQueryHint(
-                HtmlCompat.fromHtml(
-                    String.format(
-                        "<font color=\"%s\">%s</font>",
-                        hintHexColor,
-                        getString(R.string.search_hint)
-                    )
-                )
-            )
+            updateSearchHint(selectedTag.getFilter())
         }
 
         mSearchView!!.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextChange(newText: String): Boolean {
                 if (mSearchMenuItem!!.isActionViewExpanded) {
                     getNoteListFragment().searchNotes(newText, false)
+                    checkEmptyListText(true)
                 }
 
                 return true
@@ -860,7 +855,9 @@ class NotesActivity :
 
             override fun onQueryTextSubmit(queryText: String): Boolean {
                 getNoteListFragment().searchNotes(queryText, true)
-                getNoteListFragment().addSearchItem(queryText, 0)
+                if (queryText.isNotBlank()) {
+                    getNoteListFragment().addSearchItem(queryText, 0)
+                }
                 checkEmptyListText(true)
                 return true
             }
@@ -869,6 +866,7 @@ class NotesActivity :
         mSearchMenuItem!!.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
             override fun onMenuItemActionExpand(menuItem: MenuItem): Boolean {
                 mDrawerLayout!!.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
+                updateSearchHint(selectedTag.getFilter())
                 getNoteListFragment().searchNotes("", false)
 
                 if (DisplayUtils.isLargeScreenLandscape(this@NotesActivity)) {
@@ -1096,6 +1094,40 @@ class NotesActivity :
             },
             resources.getInteger(R.integer.time_animation).toLong()
         )
+    }
+
+    fun updateSearchHint(scope: NoteFilter) {
+        val searchView = mSearchView ?: return
+        val hintText = when (scope) {
+            is NoteFilter.InTag -> getString(R.string.search_hint_in_scope, scope.tagName)
+            is NoteFilter.Untagged -> getString(R.string.search_hint_in_scope, getString(R.string.untagged_notes))
+            is NoteFilter.Trash -> getString(R.string.search_hint_in_scope, getString(R.string.trash))
+            is NoteFilter.AllNotes -> getString(R.string.search_hint)
+        }
+        // Workaround for setting the search placeholder text color
+        @SuppressLint("ResourceType")
+        val hintHexColor = getString(R.color.text_title_disabled).replace("ff", "")
+        searchView.setQueryHint(
+            HtmlCompat.fromHtml(
+                String.format(
+                    "<font color=\"%s\">%s</font>",
+                    hintHexColor,
+                    hintText
+                )
+            )
+        )
+    }
+
+    fun applySearchChip(selection: String) {
+        val searchView = mSearchView ?: return
+        val query = searchView.query.toString()
+        val updated = when {
+            query.isBlank() -> selection
+            query.endsWith(TAG_PREFIX) -> query.substring(0, query.lastIndexOf(TAG_PREFIX)) + selection
+            query.contains(' ') -> query.substringBeforeLast(' ') + " " + selection
+            else -> selection
+        }
+        searchView.setQuery(updated, false)
     }
 
     fun submitSearch(selection: String) {
@@ -1699,9 +1731,11 @@ class NotesActivity :
 
     fun checkEmptyListText(isSearch: Boolean) {
         if (isSearch) {
+            val rawQuery = if (isSearchQueryNotNull()) mSearchView!!.query.toString() else ""
+            val freeText = SearchQueryBuilder.parse(rawQuery).freeText
             getNoteListFragment().setEmptyListButton(
-                if (isSearchQueryNotNull()) {
-                    getString(R.string.empty_notes_search_button, mSearchView!!.query.toString())
+                if (freeText.isNotEmpty()) {
+                    getString(R.string.empty_notes_search_button, freeText)
                 } else {
                     getString(R.string.empty_notes_search_button_default)
                 }

@@ -261,4 +261,52 @@ class SearchQueryBuilderTest {
             assertEquals(sort.name, listOf("pinned DESCENDING", expectedSorters.getValue(sort)), sortersOf(query))
         }
     }
+
+    @Test
+    fun parseSeparatesTagOperatorsFromFreeText() {
+        assertEquals(
+            ParsedSearchQuery(tags = listOf("work"), freeText = "Q4 roadmap"),
+            SearchQueryBuilder.parse("tag:work Q4 roadmap"),
+        )
+        assertEquals(
+            ParsedSearchQuery(tags = listOf("work"), freeText = "meeting notes"),
+            SearchQueryBuilder.parse("meeting tag:work notes"),
+        )
+        assertEquals(
+            ParsedSearchQuery(tags = listOf("a", "b"), freeText = "note"),
+            SearchQueryBuilder.parse("tag:a tag:b note"),
+        )
+    }
+
+    @Test
+    fun parseTagOnlyQueryLeavesEmptyFreeText() {
+        assertEquals(
+            ParsedSearchQuery(tags = listOf("work"), freeText = ""),
+            SearchQueryBuilder.parse("tag:work"),
+        )
+        assertEquals(
+            ParsedSearchQuery(tags = listOf("work"), freeText = ""),
+            SearchQueryBuilder.parse("tag:work   "),
+        )
+    }
+
+    @Test
+    fun parseIgnoresBlankAndDuplicateTagsAndHandlesEmptyInput() {
+        assertEquals(
+            ParsedSearchQuery(tags = emptyList(), freeText = ""),
+            SearchQueryBuilder.parse(null),
+        )
+        assertEquals(
+            ParsedSearchQuery(tags = emptyList(), freeText = ""),
+            SearchQueryBuilder.parse("   "),
+        )
+        assertEquals(
+            ParsedSearchQuery(tags = emptyList(), freeText = ""),
+            SearchQueryBuilder.parse("tag:"),
+        )
+        assertEquals(
+            ParsedSearchQuery(tags = listOf("work"), freeText = "plan"),
+            SearchQueryBuilder.parse("tag:work tag:WORK plan"),
+        )
+    }
 }

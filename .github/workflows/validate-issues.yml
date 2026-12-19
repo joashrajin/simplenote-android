@@ -4,6 +4,9 @@ on:
   issues:
     types: [opened, labeled, unlabeled]
 
+permissions:
+  contents: read
+
 jobs:
   check-labels-on-issues:
     uses: Automattic/dangermattic/.github/workflows/reusable-check-labels-on-issues.yml@v1

@@ -106,6 +106,9 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Specific test method
 ./gradlew :Simplenote:testDebugUnitTest --tests "com.automattic.simplenote.viewmodels.TagsViewModelTest.testMethodName" --info
+
+# Verify all GitHub Actions workflows pin external references to 40-character commit SHAs
+./tools/check-workflow-pinning.sh
 ```
 
 ### Build Configuration

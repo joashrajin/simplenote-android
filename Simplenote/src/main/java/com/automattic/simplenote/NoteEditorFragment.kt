@@ -774,7 +774,7 @@ class NoteEditorFragment :
         }
 
         val storedNote = try {
-            mNotesBucket.get(note.simperiumKey)
+            mNotesBucket.getNewest(note.simperiumKey)
         } catch (exception: BucketObjectMissingException) {
             return
         }

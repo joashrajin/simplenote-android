@@ -129,6 +129,7 @@ object WidgetUtils {
     ) {
         val component = ComponentName(context, provider)
         val widgetIds = appWidgetManager.getAppWidgetIds(component)
+        if (widgetIds.isEmpty()) return
         val updateIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
             .setComponent(component)
             .putExtra(widgetIdsKey, widgetIds)

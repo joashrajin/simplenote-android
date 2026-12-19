@@ -51,9 +51,23 @@ object NoteUtils {
         return NumberFormat.getInstance().format(content.length.toLong())
     }
 
+    private fun isWordChar(c: Char): Boolean =
+        (c in 'a'..'z') || (c in 'A'..'Z') || (c in '0'..'9') || c == '_'
+
     @JvmStatic
     fun getWordCount(content: String): String {
-        val words = content.trim().split(Regex("([\\W]+)")).count { it.isNotEmpty() }
+        var words = 0
+        var inWord = false
+        for (i in 0 until content.length) {
+            if (isWordChar(content[i])) {
+                if (!inWord) {
+                    words++
+                    inWord = true
+                }
+            } else {
+                inWord = false
+            }
+        }
         return NumberFormat.getInstance().format(words.toLong())
     }
 

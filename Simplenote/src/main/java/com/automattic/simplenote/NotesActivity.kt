@@ -354,6 +354,7 @@ class NotesActivity :
         // A share whose note save had not landed loses its callback with this instance (and a
         // recreated instance does not re-run the share), so the editor will never open.
         clearShareLockExemption()
+        mInvalidateOptionsMenuHandler?.removeCallbacks(mInvalidateOptionsMenuRunnable)
         super.onDestroy()
     }
 
@@ -1810,6 +1811,8 @@ class NotesActivity :
     }
 
     /* Note change stream, collected on Main by NotesActivityStreams */
+    override fun currentNoteKey(): String? = mCurrentNote?.simperiumKey
+
     // the initial network index finished downloading
     override fun onIndexingComplete() {
         setToolbarProgressVisibility(false)
@@ -1824,10 +1827,13 @@ class NotesActivity :
         if (mCurrentNote != null && note.simperiumKey == mCurrentNote!!.simperiumKey) {
             mCurrentNote = note
 
-            Handler(Looper.getMainLooper()).postDelayed(
-                { invalidateOptionsMenu() },
-                resources.getInteger(R.integer.time_animation).toLong()
-            )
+            mInvalidateOptionsMenuHandler?.let { handler ->
+                handler.removeCallbacks(mInvalidateOptionsMenuRunnable)
+                handler.postDelayed(
+                    mInvalidateOptionsMenuRunnable,
+                    resources.getInteger(R.integer.time_animation).toLong()
+                )
+            }
         }
 
         AppLog.add(

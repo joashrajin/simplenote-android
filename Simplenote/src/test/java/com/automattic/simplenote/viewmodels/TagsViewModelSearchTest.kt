@@ -14,6 +14,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -162,6 +164,8 @@ class TagsViewModelSearchTest {
 
             searchResults = listOf(alpha, beta)
             tagsFlow.emit(true)
+            advanceTimeBy(TagsViewModel.TAG_CHANGES_DEBOUNCE_MS)
+            runCurrent()
 
             assertEquals(listOf(alpha, beta), vm.uiState.value?.tagItems)
             assertEquals("a", vm.uiState.value?.searchQuery)

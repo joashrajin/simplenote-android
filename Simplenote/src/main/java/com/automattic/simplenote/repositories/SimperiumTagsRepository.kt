@@ -95,7 +95,7 @@ class SimperiumTagsRepository @Inject constructor(
             tagsBucket.removeOnNetworkChangeListener(callbackOnNetworkChange)
             AppLog.add(AppLog.Type.SYNC, "Removed tag bucket listener (TagsActivity)")
         }
-    }.flowOn(ioDispatcher)
+    }.conflate().flowOn(ioDispatcher)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = callbackFlow {

@@ -17,4 +17,9 @@
         <item quantity="other">@string/references_other</item>
     </plurals>
 
+    <plurals name="delete_notes_dialog_message">
+        <item quantity="one">@string/delete_dialog_message</item>
+        <item quantity="other">@string/delete_dialog_message_multiple</item>
+    </plurals>
+
 </resources>

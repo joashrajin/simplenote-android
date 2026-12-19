@@ -517,8 +517,11 @@ class NotesActivity :
             fragmentTransaction.commitNowAllowingStateLoss()
         }
 
-        // Disable long press on notes when viewing Trash.
-        getNoteListFragment().setLongClickable(mSelectedTag!!.id != TRASH_ID.toLong())
+        val isTrashSelected = mSelectedTag!!.id == TRASH_ID.toLong()
+        val isSearchExpanded = mSearchMenuItem != null && mSearchMenuItem!!.isActionViewExpanded
+        val showNewNoteButton = !isTrashSelected && !isSearchExpanded
+        getNoteListFragment().setFloatingActionButtonVisible(showNewNoteButton)
+        getNoteListFragment().showListPadding(showNewNoteButton)
 
         if (fromNavSelect) {
             getNoteListFragment().refreshListFromNavSelect()
@@ -898,10 +901,11 @@ class NotesActivity :
                     updateActionsForLargeLandscape(menu)
                 }
 
-                // Show floating action button and list bottom padding.
+                // Show floating action button and list bottom padding unless Trash is selected.
                 if (mNoteListFragment != null) {
-                    mNoteListFragment!!.setFloatingActionButtonVisible(true)
-                    mNoteListFragment!!.showListPadding(true)
+                    val showNewNoteButton = mSelectedTag == null || mSelectedTag!!.id != TRASH_ID.toLong()
+                    mNoteListFragment!!.setFloatingActionButtonVisible(showNewNoteButton)
+                    mNoteListFragment!!.showListPadding(showNewNoteButton)
                 }
 
                 mTabletSearchQuery = ""
@@ -1043,6 +1047,7 @@ class NotesActivity :
         val historyItem = menu.findItem(R.id.menu_history)
         val publishItem = menu.findItem(R.id.menu_publish)
         val copyLinkItem = menu.findItem(R.id.menu_copy)
+        val copyInternalItem = menu.findItem(R.id.menu_copy_internal)
         val markdownItem = menu.findItem(R.id.menu_markdown)
         val markdownPreviewItem = menu.findItem(R.id.menu_markdown_preview)
         val collaboratorsItem = menu.findItem(R.id.menu_collaborators)
@@ -1067,6 +1072,7 @@ class NotesActivity :
                 historyItem.setEnabled(false)
                 publishItem.setEnabled(false)
                 copyLinkItem.setEnabled(false)
+                copyInternalItem?.setEnabled(false)
                 markdownItem.setEnabled(false)
                 collaboratorsItem.setEnabled(false)
             } else {
@@ -1075,6 +1081,7 @@ class NotesActivity :
                 historyItem.setEnabled(true)
                 publishItem.setEnabled(true)
                 copyLinkItem.setEnabled(currentNote.isPublished)
+                copyInternalItem?.setEnabled(true)
                 markdownItem.setEnabled(true)
                 collaboratorsItem.setEnabled(true)
             }

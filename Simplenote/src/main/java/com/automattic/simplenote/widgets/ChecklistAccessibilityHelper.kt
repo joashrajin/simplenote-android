@@ -65,7 +65,7 @@ internal class ChecklistAccessibilityHelper(
         node.isCheckable = true
         node.isClickable = true
         node.isFocusable = true
-        node.isEnabled = editText.isEnabled
+        node.isEnabled = editText.isEnabled && !editText.isReadOnly
         node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
         @Suppress("DEPRECATION")
         node.setBoundsInParent(bounds)
@@ -76,7 +76,7 @@ internal class ChecklistAccessibilityHelper(
         action: Int,
         arguments: Bundle?,
     ): Boolean {
-        if (action != AccessibilityNodeInfoCompat.ACTION_CLICK || !editText.isEnabled) {
+        if (action != AccessibilityNodeInfoCompat.ACTION_CLICK || !editText.isEnabled || editText.isReadOnly) {
             return false
         }
         val span = findSpanAt(editText.text, virtualViewId) ?: return false

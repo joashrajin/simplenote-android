@@ -18,6 +18,7 @@ import android.text.Editable
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.method.KeyListener
 import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
@@ -130,6 +131,11 @@ class NoteEditorFragment :
     lateinit var notesRepository: NotesRepository
     private var mRootView: View? = null
     private var mTagPadding: View? = null
+    private var mTagScrollView: View? = null
+    private var mTrashBanner: View? = null
+    private var mTrashBannerRestore: View? = null
+    private var mTrashBannerDelete: View? = null
+    private var mDefaultKeyListener: KeyListener? = null
     private var mContentEditText: SimplenoteEditText? = null
     private var mTagChips: ChipGroup? = null
     private var mTagInput: TagsMultiAutoCompleteTextView? = null
@@ -457,6 +463,7 @@ class NoteEditorFragment :
         mRootView = rootView
         val contentEditText: SimplenoteEditText = rootView.findViewById(R.id.note_content)
         mContentEditText = contentEditText
+        mDefaultKeyListener = contentEditText.keyListener
         // DODROID-884: don't persist the (potentially huge) note body in saved instance
         // state — it overflows the binder transaction limit on activityStopped. The content
         // is restored from Simperium (mNote.getContent()) on resume, so view-state text is
@@ -494,6 +501,30 @@ class NoteEditorFragment :
         tagInput.onFocusChangeListener = this
         mTagChips = rootView.findViewById(R.id.tag_chips)
         mTagPadding = rootView.findViewById(R.id.tag_padding)
+        mTagScrollView = rootView.findViewById(R.id.horizontal_scroll_view)
+        mTrashBanner = rootView.findViewById(R.id.trash_banner)
+        mTrashBannerRestore = rootView.findViewById(R.id.trash_banner_restore)
+        mTrashBannerDelete = rootView.findViewById(R.id.trash_banner_delete)
+        mTrashBannerRestore?.setOnClickListener {
+            if (!isAdded || mNote == null) {
+                return@setOnClickListener
+            }
+
+            HapticFeedbackUtils.performConfirm(mRootView)
+            val hostActivity = activity
+            if (hostActivity is NotesActivity) {
+                hostActivity.trashNote(mNote)
+            } else {
+                deleteNote()
+            }
+        }
+        mTrashBannerDelete?.setOnClickListener {
+            if (!isAdded || mNote == null) {
+                return@setOnClickListener
+            }
+
+            NoteUtils.showDialogDeletePermanently(requireActivity(), mNote)
+        }
         mHighlighter = MatchOffsetHighlighter(mMatchHighlighter!!, contentEditText)
         mPlaceholderView = rootView.findViewById(R.id.placeholder)
         trackKeyboardVisibility()
@@ -1002,6 +1033,8 @@ class NoteEditorFragment :
             val historyItem = menu.findItem(R.id.menu_history)
             val publishItem = menu.findItem(R.id.menu_publish)
             val copyLinkItem = menu.findItem(R.id.menu_copy)
+            val copyInternalItem = menu.findItem(R.id.menu_copy_internal)
+            val collaboratorsItem = menu.findItem(R.id.menu_collaborators)
             val markdownItem = menu.findItem(R.id.menu_markdown)
             val deleteItem = menu.findItem(R.id.menu_delete)
             val trashItem = menu.findItem(R.id.menu_trash)
@@ -1043,6 +1076,8 @@ class NoteEditorFragment :
                 deleteItem.isVisible = false
                 trashItem.setTitle(R.string.trash)
             }
+            copyInternalItem?.isEnabled = !note.isDeleted
+            collaboratorsItem?.isEnabled = !note.isDeleted
         }
 
         DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.toolbarIconColor)
@@ -1067,6 +1102,10 @@ class NoteEditorFragment :
     }
 
     override fun onCheckboxToggled() {
+        if (mNote?.isDeleted == true) {
+            return
+        }
+
         clearSearchMatches()
 
         // Save note (using delay) after toggling a checkbox
@@ -1278,12 +1317,13 @@ class NoteEditorFragment :
                 contentEditText.selectionEnd
             )
             contentEditText.setText(mNote!!.content)
+            updateTrashReadOnlyState(mNote!!.isDeleted)
             // Set the scroll position after the note's content has been rendered
             mRootView!!.post { setScroll() }
 
             // DODROID-884: restore the cursor position persisted across activity recreation,
             // since the EditText no longer saves its own instance state.
-            if (mRestoreCursorPosition >= 0) {
+            if (mRestoreCursorPosition >= 0 && !mNote!!.isDeleted) {
                 if (mRestoreContentFocus) {
                     contentEditText.requestFocus()
                 }
@@ -1300,7 +1340,7 @@ class NoteEditorFragment :
                 showMarkdownActionOrTabs()
 
                 // Save note so any local changes get synced.
-                if (saveUpdate) {
+                if (saveUpdate && !mNote!!.isDeleted) {
                     mNote!!.save()
                 }
 
@@ -1324,6 +1364,42 @@ class NoteEditorFragment :
             afterTextChanged(contentEditText.text)
             contentEditText.processChecklists()
             viewModel!!.update(mNote!!)
+        }
+    }
+
+    private fun updateTrashReadOnlyState(isDeleted: Boolean) {
+        mTrashBanner?.visibility = if (isDeleted) View.VISIBLE else View.GONE
+
+        val contentEditText = mContentEditText
+        if (contentEditText != null) {
+            contentEditText.isReadOnly = isDeleted
+            if (isDeleted) {
+                contentEditText.keyListener = null
+                contentEditText.showSoftInputOnFocus = false
+                contentEditText.isCursorVisible = false
+                contentEditText.setTextIsSelectable(true)
+                contentEditText.movementMethod = SimplenoteMovementMethod.getInstance()
+                if (contentEditText.hasFocus()) {
+                    contentEditText.clearFocus()
+                }
+                DisplayUtils.hideKeyboard(contentEditText)
+            } else {
+                contentEditText.keyListener = mDefaultKeyListener
+                contentEditText.showSoftInputOnFocus = true
+                contentEditText.isCursorVisible = true
+                contentEditText.isFocusable = true
+                contentEditText.isFocusableInTouchMode = true
+                contentEditText.movementMethod = SimplenoteMovementMethod.getInstance()
+            }
+        }
+
+        val tagInput = mTagInput
+        if (tagInput != null) {
+            tagInput.visibility = if (isDeleted) View.GONE else View.VISIBLE
+            tagInput.isEnabled = !isDeleted
+            if (isDeleted && tagInput.hasFocus()) {
+                tagInput.clearFocus()
+            }
         }
     }
 
@@ -1375,7 +1451,7 @@ class NoteEditorFragment :
     override fun onTagAdded(tag: String?) {
         // When a tag is added, it triggers an event that sends an empty tag. For those cases or if the note is null,
         // we avoid updating the UI and the note
-        if (mNote == null || !isAdded || TextUtils.isEmpty(tag)) {
+        if (mNote == null || mNote!!.isDeleted || !isAdded || TextUtils.isEmpty(tag)) {
             return
         }
 
@@ -1722,14 +1798,17 @@ class NoteEditorFragment :
 
     private fun saveNote() {
         try {
-            if (mNote == null || !::mNotesBucket.isInitialized || mContentEditText == null || mIsLoadingNote ||
-                isHistoryPreviewActive()
+            if (mNote == null || mNote!!.isDeleted || !::mNotesBucket.isInitialized || mContentEditText == null ||
+                mIsLoadingNote || isHistoryPreviewActive()
             ) {
                 return
             }
 
             val note: Note = mNotesBucket.get(mNote!!.simperiumKey)
             mNote = note
+            if (note.isDeleted) {
+                return
+            }
             mIsPreviewEnabled = note.isPreviewEnabled
 
             val content = mContentEditText!!.plainTextContent
@@ -2082,7 +2161,7 @@ class NoteEditorFragment :
             setPlaceholderVisible(false)
         }
 
-        if (mNote != null && mNote!!.content.isEmpty()) {
+        if (mNote != null && !mNote!!.isDeleted && mNote!!.content.isEmpty()) {
             // Show soft keyboard
             mContentEditText!!.requestFocus()
 
@@ -2136,8 +2215,10 @@ class NoteEditorFragment :
     }
 
     private fun setChips(tags: List<String>) {
-        mTagPadding!!.visibility = if (tags.isNotEmpty()) View.VISIBLE else View.GONE
+        val isReadOnly = mNote?.isDeleted == true
+        mTagPadding!!.visibility = if (!isReadOnly && tags.isNotEmpty()) View.VISIBLE else View.GONE
         mTagChips!!.visibility = if (tags.isNotEmpty()) View.VISIBLE else View.GONE
+        mTagScrollView?.visibility = if (isReadOnly && tags.isEmpty()) View.GONE else View.VISIBLE
         mTagChips!!.setSingleSelection(true)
         mTagChips!!.removeAllViews()
 
@@ -2147,11 +2228,15 @@ class NoteEditorFragment :
             chip.setCheckedIcon(null)
             chip.setCloseIconVisible(false)
             chip.setStateListAnimator(null)
-            chip.setOnCheckedChangeListener { _, isChecked -> chip.setCloseIconVisible(isChecked) }
-            chip.setOnCloseIconClickListener { view ->
-                if (mNote != null) {
-                    val tagName = (view as Chip).text.toString()
-                    viewModel!!.removeTag(tagName, mNote!!)
+            chip.isCheckable = !isReadOnly
+            chip.isClickable = !isReadOnly
+            if (!isReadOnly) {
+                chip.setOnCheckedChangeListener { _, isChecked -> chip.setCloseIconVisible(isChecked) }
+                chip.setOnCloseIconClickListener { view ->
+                    if (mNote != null && !mNote!!.isDeleted) {
+                        val tagName = (view as Chip).text.toString()
+                        viewModel!!.removeTag(tagName, mNote!!)
+                    }
                 }
             }
             mTagChips!!.addView(chip)

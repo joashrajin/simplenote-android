@@ -282,6 +282,19 @@ class NoteListViewModel @Inject constructor(
         }
     }
 
+    fun permanentlyDeleteNotes(noteIds: List<String>, onComplete: Runnable) {
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                for (noteId in noteIds) {
+                    notesRepository.permanentlyDelete(noteId)
+                }
+            }
+            if (isActive) {
+                onComplete.run()
+            }
+        }
+    }
+
     companion object {
         const val MATCH_OFFSETS_COLUMN = "match_offsets"
     }

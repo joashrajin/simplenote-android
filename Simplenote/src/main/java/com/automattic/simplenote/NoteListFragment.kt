@@ -41,11 +41,13 @@ import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
+import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.automattic.simplenote.viewmodels.SuggestionsUpdate
 import com.automattic.simplenote.widgets.RobotoRegularTextView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.snackbar.Snackbar
 import com.simperium.client.Bucket
@@ -184,13 +186,36 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
         callbacks.onActionModeCreated()
         mode.menuInflater.inflate(R.menu.bulk_edit, menu)
-        DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.colorPrimary)
         actionMode = mode
+        configureBulkEditMenu(menu, isSelectionInTrash())
         updateActionModeTitle()
         return true
     }
 
-    override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+    override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+        configureBulkEditMenu(menu, isSelectionInTrash())
+        return true
+    }
+
+    private fun isSelectionInTrash(): Boolean {
+        if (selectedKeys.isNotEmpty() && currentItems.any { selectedKeys.contains(it.simperiumKey) && it.isDeleted }) {
+            return true
+        }
+        val activity = getActivity()
+        return activity is NotesActivity && activity.selectedTag.id == TagsAdapter.TRASH_ID.toLong()
+    }
+
+    private fun configureBulkEditMenu(menu: Menu, isTrash: Boolean) {
+        menu.findItem(R.id.menu_link)?.isVisible = !isTrash
+        menu.findItem(R.id.menu_pin)?.isVisible = !isTrash
+        menu.findItem(R.id.menu_trash)?.apply {
+            isVisible = true
+            setTitle(if (isTrash) R.string.restore else R.string.trash)
+            setIcon(if (isTrash) R.drawable.ic_restore_24dp else R.drawable.ic_trash_24dp)
+        }
+        menu.findItem(R.id.menu_delete)?.isVisible = isTrash
+        DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.colorPrimary)
+    }
 
     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
         if (selectedKeys.isNotEmpty()) {
@@ -208,6 +233,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
                 R.id.menu_trash -> {
                     trashSelectedNotes()
+                    return true
+                }
+
+                R.id.menu_delete -> {
+                    showDialogDeleteSelectedPermanently(selectedKeys.toList())
                     return true
                 }
 
@@ -259,8 +289,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
         mViewModel.trashNotes(notesToTrash, notesToRestore) {
             val activity = getActivity()
-            if (activity is NotesActivity) {
-                activity.showUndoBarWithNoteIds(deletedNoteIds)
+            if (activity is NotesActivity && notesToTrash.isNotEmpty()) {
+                activity.showUndoBarWithNoteIds(notesToTrash)
             }
 
             if (!isDetached && isAdded) {
@@ -269,6 +299,32 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 refreshList()
             }
         }
+    }
+
+    private fun showDialogDeleteSelectedPermanently(noteIds: List<String>) {
+        if (noteIds.isEmpty() || !isAdded) {
+            return
+        }
+
+        val message = resources.getQuantityString(
+            R.plurals.delete_notes_dialog_message,
+            noteIds.size,
+            noteIds.size,
+        )
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.delete_dialog_title)
+            .setMessage(message)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.delete) { _, _ ->
+                mViewModel.permanentlyDeleteNotes(noteIds) {
+                    if (!isDetached && isAdded) {
+                        updateSelectionAfterTrashAction(noteIds)
+                        actionMode?.finish()
+                        refreshList()
+                    }
+                }
+            }
+            .show()
     }
 
     private fun selectedNoteLinks(): String {
@@ -984,10 +1040,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val popup = PopupMenu(context, view, Gravity.END)
         popup.menuInflater.inflate(R.menu.bulk_edit, popup.menu)
 
-        if (!longClickable) {
+        if (noteItem.isDeleted || !longClickable) {
             popup.menu.removeItem(R.id.menu_pin)
+            popup.menu.removeItem(R.id.menu_link)
             popup.menu.findItem(R.id.menu_trash)?.setTitle(R.string.restore)
+            popup.menu.findItem(R.id.menu_delete)?.isVisible = true
         } else {
+            popup.menu.findItem(R.id.menu_delete)?.isVisible = false
             popup.menu.findItem(R.id.menu_pin)?.setTitle(
                 if (noteItem.isPinned) R.string.unpin_from_top else R.string.pin_to_top,
             )
@@ -1020,6 +1079,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                     if (activity is NotesActivity) {
                         activity.trashNote(noteItem.simperiumKey, !noteItem.isDeleted)
                     }
+                    true
+                }
+
+                R.id.menu_delete -> {
+                    showDialogDeleteSelectedPermanently(listOf(noteItem.simperiumKey))
                     true
                 }
 

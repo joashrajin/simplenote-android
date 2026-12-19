@@ -281,7 +281,7 @@
         <item name="colorPrimaryDark">@color/blue_dark</item>
     </style>
 
-    <style name="Theme.Simplestyle.Passcode" parent="@style/Theme.Material3.Light.NoActionBar" tools:targetApi="o_mr1">
+    <style name="Theme.Simplestyle.Passcode" parent="@style/Theme.Material3.DayNight.NoActionBar" tools:targetApi="o_mr1">
         <item name="android:navigationBarColor">@color/passcodelock_background</item>
         <item name="android:statusBarColor">@color/passcodelock_background</item>
         <item name="android:windowBackground">@color/passcodelock_background</item>

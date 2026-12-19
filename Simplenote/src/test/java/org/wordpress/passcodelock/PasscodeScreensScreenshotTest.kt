@@ -23,10 +23,9 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Goldens for the passcode keypad screens, launched with the theme the Simplenote manifest gives
- * them (Theme.Simplestyle.Passcode). The unlock capture has two digits entered so the pin field's
- * text rendering is pinned too; the manage capture is the change-passcode entry with its custom
- * prompt. Light only: the theme is not style-aware and neither it nor the passcodelock_* colors
- * have a night variant, so a night capture would be the same image.
+ * them (Theme.Simplestyle.Passcode). The unlock captures have two digits entered so the pin field's
+ * text rendering is pinned too; the manage captures are the change-passcode entry with its custom
+ * prompt. Covers both light and dark modes.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -60,16 +59,34 @@ class PasscodeScreensScreenshotTest {
     )
 
     @Test
+    @Config(qualifiers = ScreenshotHarness.NIGHT)
+    fun unlockDark() = capture(
+        Intent(ApplicationProvider.getApplicationContext(), PasscodeUnlockActivity::class.java),
+        goldenName = "passcode_unlock_dark",
+        enteredDigits = listOf(R.id.button1, R.id.button2),
+    )
+
+    @Test
     fun managePasswordLight() = capture(
+        managePasswordIntent(),
+        goldenName = "passcode_manage_password_light",
+    )
+
+    @Test
+    @Config(qualifiers = ScreenshotHarness.NIGHT)
+    fun managePasswordDark() = capture(
+        managePasswordIntent(),
+        goldenName = "passcode_manage_password_dark",
+    )
+
+    private fun managePasswordIntent(): Intent =
         Intent(ApplicationProvider.getApplicationContext(), PasscodeManagePasswordActivity::class.java)
             .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodePreferenceFragmentCompat.CHANGE_PASSWORD)
             .putExtra(
                 AbstractPasscodeKeyboardActivity.KEY_MESSAGE,
                 ApplicationProvider.getApplicationContext<Application>()
                     .getString(R.string.passcode_enter_old_passcode),
-            ),
-        goldenName = "passcode_manage_password_light",
-    )
+            )
 
     private fun capture(intent: Intent, goldenName: String, enteredDigits: List<Int> = emptyList()) {
         ActivityScenario.launch<Activity>(intent).use { scenario ->

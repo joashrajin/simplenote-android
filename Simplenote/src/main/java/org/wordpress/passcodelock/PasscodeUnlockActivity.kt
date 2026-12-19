@@ -58,12 +58,13 @@ class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
         }
     }
 
-    override fun showPasswordError() {
-        val message = keyRecovery.messageRes
+    override fun showPasswordError(@StringRes errorMessageRes: Int?) {
+        val message = errorMessageRes ?: keyRecovery.messageRes
         if (message != null) {
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            announceAccessibilityMessage(getString(message))
         } else {
-            super.showPasswordError()
+            super.showPasswordError(null)
         }
     }
 

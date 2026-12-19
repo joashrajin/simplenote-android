@@ -47,7 +47,7 @@ jobs:
         run: ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
 
       - name: Lint
-        run: ./gradlew --stacktrace lintDebug
+        run: ./gradlew --stacktrace lintDebug lintRelease
 
       - name: Assemble
         run: ./gradlew --stacktrace assembleDebug

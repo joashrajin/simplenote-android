@@ -1,6 +1,7 @@
 package com.automattic.simplenote.models
 
 import com.simperium.client.Bucket
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -8,6 +9,7 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
+import java.util.Calendar
 
 /**
  * Bucket.sync and Bucket.remove run on a pool with several threads, so two writes of one note can be stored in
@@ -150,6 +152,40 @@ class NoteWriteQueueTest {
         assertEquals("saved", fixture.storedContent(KEY))
         assertEquals(listOf("saved"), reported)
     }
+
+    @Test
+    fun pinningOrTaggingANoteAfterSavingItDoesNotChangeWhatIsStored() {
+        fixture.addSyncedNote(KEY, "synced")
+        val note = bucket.get(KEY)
+        note.isMarkdownEnabled = true
+        note.save()
+        note.isPinned = true
+        note.tags = listOf("tag")
+
+        pool.runAll()
+
+        val stored = bucket.get(KEY)
+        assertEquals("[\"markdown\"]", stored.getSystemTags().toString())
+        assertEquals(emptyList<String>(), stored.tags)
+    }
+
+    @Test
+    fun everyFieldOfANoteIsStored() {
+        fixture.addSyncedNote(KEY, "synced")
+        val note = bucket.get(KEY)
+        note.content = "typed"
+        note.tags = listOf("tag", "friend@example.com")
+        note.isPinned = true
+        note.isDeleted = true
+        note.modificationDate = Calendar.getInstance()
+        note.setProperty("unknown", JSONObject().put("kept", 1))
+        note.save()
+        pool.runAll()
+
+        assertEquals(JSONObject(note.properties.toString()).toMap(), bucket.get(KEY).properties.toMap())
+    }
+
+    private fun JSONObject.toMap() = keys().asSequence().associateWith { get(it).toString() }
 
     @Test
     fun savesOfDifferentNotesDoNotWaitForEachOther() {

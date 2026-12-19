@@ -125,6 +125,8 @@ class NoteListFragmentLifecycleTest {
         override suspend fun isAnalyticsEnabled(): Boolean = false
         override suspend fun setAnalyticsEnabled(enabled: Boolean) = Unit
         override fun analyticsEnabledSnapshot(): Boolean = false
+        override suspend fun ensureAnalyticsPreferences() = Unit
+        override suspend fun wasSustainer(): Boolean = false
         override suspend fun recentSearches(): List<String> = emptyList()
         override suspend fun addRecentSearch(query: String, index: Int) = Unit
         override suspend fun removeRecentSearch(query: String): Int = -1

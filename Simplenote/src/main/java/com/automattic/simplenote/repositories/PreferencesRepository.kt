@@ -15,6 +15,15 @@ interface PreferencesRepository {
      */
     fun analyticsEnabledSnapshot(): Boolean
 
+    /**
+     * Creates the Simperium preferences object with analytics enabled when it does not exist yet, as the settings
+     * screen has always done on open. An existing object is left untouched.
+     */
+    suspend fun ensureAnalyticsPreferences()
+
+    /** False while the Simperium preferences object does not exist; never creates it. */
+    suspend fun wasSustainer(): Boolean
+
     suspend fun recentSearches(): List<String>
 
     suspend fun addRecentSearch(query: String, index: Int = 0)

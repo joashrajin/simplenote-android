@@ -42,7 +42,7 @@ This file provides guidance to coding agents when working with code in this repo
 | Instrumented tests                | `Simplenote/src/androidTest/java/.../simplenote/`                |
 | Release config / versioning       | `version.properties` (root)                                      |
 | Fastlane / release automation     | `fastlane/`                                                      |
-| CI pipelines                      | `.buildkite/pipeline.yml`, `.buildkite/release-pipelines/`       |
+| CI pipelines                      | `.github/workflows/android-ci.yml`, `.buildkite/pipeline.yml`, `.buildkite/release-pipelines/` |
 
 ### Key Architectural Patterns
 
@@ -106,6 +106,9 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Specific test method
 ./gradlew :Simplenote:testDebugUnitTest --tests "com.automattic.simplenote.viewmodels.TagsViewModelTest.testMethodName" --info
+
+# Verify release R8 minification (no release signing secrets required)
+./gradlew --stacktrace :Simplenote:minifyReleaseWithR8
 ```
 
 ### Build Configuration

@@ -5,7 +5,9 @@ import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
+import com.automattic.simplenote.models.readAll
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SortOrder
@@ -189,14 +191,12 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     override suspend fun emptyTrash() = withContext(ioDispatcher) {
-        Note.allDeleted(notesBucket).execute().use { cursor ->
-            while (cursor.moveToNext()) {
-                val note = cursor.getObject()
-                val isRestoreUnstored = notesBucket.getUnstored(note.simperiumKey)?.isDeleted == false
+        val trashedNotes = Note.allDeleted(notesBucket).execute().use { it.readAll() }
 
-                if (!isRestoreUnstored) {
-                    note.delete()
-                }
+        trashedNotes.forEach { note ->
+            // It may have been restored, and the restore may not be stored yet.
+            if (notesBucket.getNewest(note).isDeleted) {
+                note.delete()
             }
         }
     }

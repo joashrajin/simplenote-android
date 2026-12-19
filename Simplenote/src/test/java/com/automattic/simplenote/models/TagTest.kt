@@ -11,6 +11,7 @@ import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
@@ -54,20 +55,21 @@ class TagTest {
     }
 
     @Test
-    fun renameToPreservesSaveFailureWhenCursorCloseAlsoFails() {
-        val saveFailure = IllegalStateException("save failed")
+    fun renameToPreservesReadFailureWhenCursorCloseAlsoFails() {
+        val readFailure = IllegalStateException("read failed")
         val closeFailure = IllegalStateException("close failed")
-        doThrow(saveFailure).whenever(note).save()
+        doThrow(readFailure).whenever(cursor).getObject()
         doThrow(closeFailure).whenever(cursor).close()
 
         val thrown = assertThrows(IllegalStateException::class.java) {
             tag.renameTo(OLD_TAG, NEW_TAG, 0, notesBucket)
         }
 
-        assertSame(saveFailure, thrown)
+        assertSame(readFailure, thrown)
         assertEquals(1, thrown.suppressed.size)
         assertSame(closeFailure, thrown.suppressed.single())
         verify(cursor).close()
+        verify(note, never()).save()
     }
 
     @Test

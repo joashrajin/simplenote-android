@@ -190,8 +190,10 @@ class SimperiumTagsRepositoryTest {
         val failure = IllegalStateException("remove failed")
         whenever(tag.name).thenReturn("work")
         whenever(tag.findNotes(notesBucket, "work")).thenReturn(notesCursor)
-        whenever(notesCursor.moveToNext()).thenReturn(true)
+        whenever(notesCursor.moveToNext()).thenReturn(true, false)
         whenever(notesCursor.getObject()).thenReturn(note)
+        whenever(note.simperiumKey).thenReturn("key1")
+        whenever(notesBucket.get("key1")).thenReturn(note)
         whenever(note.removeTag("work")).thenThrow(failure)
 
         val thrown = try {

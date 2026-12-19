@@ -6,6 +6,8 @@ import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.TagItem
+import com.automattic.simplenote.models.getNewest
+import com.automattic.simplenote.models.readAll
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.TagUtils
@@ -71,12 +73,9 @@ class SimperiumTagsRepository @Inject constructor(
     }
 
     private fun deleteTagFromNotes(tag: Tag) {
-        tag.findNotes(notesBucket, tag.name).use { cursor ->
-            while (cursor.moveToNext()) {
-                val note = cursor.getObject()
-                note.removeTag(tag.name)
-            }
-        }
+        val notes = tag.findNotes(notesBucket, tag.name).use { it.readAll() }
+
+        notes.forEach { note -> notesBucket.getNewest(note).removeTag(tag.name) }
     }
 
     override suspend fun tagsChanged(): Flow<Boolean> = callbackFlow {

@@ -236,5 +236,22 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 @Throws(BucketObjectMissingException::class)
 fun Bucket<Note>.getNewest(key: String): Note = getUnstored(key) ?: get(key)
 
+/** [note]'s newest saved copy, which can be newer than [note]. A note the bucket can't get is returned as it is. */
+fun Bucket<Note>.getNewest(note: Note): Note = try {
+    getNewest(note.simperiumKey)
+} catch (_: BucketObjectMissingException) {
+    note
+}
+
+/**
+ * The notes of every row. Read them all before changing any: a stored change can take a note out of the query, and the
+ * cursor fails when it then loads rows that no longer exist.
+ */
+fun Bucket.ObjectCursor<Note>.readAll(): List<Note> = buildList {
+    while (moveToNext()) {
+        add(getObject())
+    }
+}
+
 /** The note's newest save if the bucket hasn't stored it yet, or null. */
 fun Bucket<Note>.getUnstored(key: String?): Note? = key?.let { (schema as? Note.Schema)?.writeQueue?.newest(it) }

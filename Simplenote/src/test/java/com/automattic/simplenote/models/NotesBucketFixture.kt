@@ -2,8 +2,10 @@ package com.automattic.simplenote.models
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.database.sqlite.SQLiteDatabase
 import com.automattic.simplenote.SimperiumBuckets
 import com.simperium.Simperium
+import com.simperium.android.PersistentStore
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketSchema
@@ -20,14 +22,16 @@ import java.util.concurrent.Executor
 
 /**
  * The notes bucket as [SimperiumBuckets] wires it: Simperium's own Bucket over an in-memory store, with the
- * background pool replaced by [pool], so a test decides when and in which order held work runs.
+ * background pool replaced by [pool], so a test decides when and in which order held work runs. With a [database] the
+ * notes are in Simperium's own SQLite store instead, and [store] is unused.
  */
-class NotesBucketFixture {
+class NotesBucketFixture(database: SQLiteDatabase? = null) {
     val pool = HeldPool()
     val store = NoteStore()
     val ghosts = GhostStore()
     val channel = mock<Bucket.Channel>()
     val bucket: Bucket<Note>
+    private lateinit var bucketStore: BucketStore<Note>
 
     init {
         val preferences = mock<SharedPreferences>()
@@ -38,8 +42,10 @@ class NotesBucketFixture {
         whenever(simperium.bucket(any<Note.Schema>())).thenAnswer { call ->
             val schema = call.getArgument<Note.Schema>(0)
             store.schema = schema
-            Bucket(pool, Note.BUCKET_NAME, schema, null, store, ghosts).apply {
+            bucketStore = database?.let { PersistentStore(it).createStore(Note.BUCKET_NAME, schema) } ?: store
+            Bucket(pool, Note.BUCKET_NAME, schema, null, bucketStore, ghosts).apply {
                 setChannel(channel)
+                bucketStore.prepare(this)
             }
         }
         whenever(simperium.bucket(any<Tag.Schema>())).thenReturn(mock<Bucket<Tag>>())
@@ -49,21 +55,24 @@ class NotesBucketFixture {
     }
 
     /** A note stored and synced as [content] before the test starts. */
-    fun addSyncedNote(key: String, content: String) {
+    fun addSyncedNote(key: String, content: String, change: Note.() -> Unit = {}) {
         val note = bucket.newObject(key)
         note.content = content
-        ghosts.saveGhost(bucket, Ghost(key, 1, JSONObject(note.properties.toString())))
-        store.rows[key] = note.properties.toString()
+        note.change()
+        val json = note.properties.toString()
+        ghosts.saveGhost(bucket, Ghost(key, 1, JSONObject(json)))
+        bucketStore.save(note, key, json, bucket.schema.indexesFor(note))
     }
 
     fun storedContent(key: String): String? = store.rows[key]?.let { JSONObject(it).getString(Note.CONTENT_PROPERTY) }
 
-    /** Holds every task until the test runs it. */
+    /** Holds every task until the test runs it, unless [holds] is off. */
     class HeldPool : Executor {
         private val held = ArrayList<Runnable>()
+        var holds = true
 
         override fun execute(task: Runnable) {
-            held.add(task)
+            if (holds) held.add(task) else task.run()
         }
 
         fun runNext() = held.removeAt(0).run()

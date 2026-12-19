@@ -154,6 +154,20 @@ class SimperiumNotesRepositoryUnstoredSaveTest {
     }
 
     @Test
+    fun emptyingTheTrashKeepsANoteWhoseRestoreIsStoredMeanwhile() = runTest {
+        fixture.addSyncedNote(KEY, "synced")
+        repository.setTrashed(listOf(KEY), true)
+        fixture.pool.runAll()
+
+        repository.setTrashed(listOf(KEY), false)
+        fixture.store.afterRead = fixture.pool::runAll
+        repository.emptyTrash()
+        fixture.pool.runAll()
+
+        assertStored("synced") { !it.isDeleted }
+    }
+
+    @Test
     fun aSaveWithNothingToSyncIsNotReportedAsAChange() = runTest {
         fixture.addSyncedNote(KEY, "synced")
         val changes = ArrayList<NoteChange>()

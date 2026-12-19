@@ -195,13 +195,17 @@ class TagsRepositoryTest {
         whenever(tag.findNotes(notesBucket, "work")).thenReturn(notesCursor)
         whenever(notesCursor.moveToNext()).thenReturn(true, true, false)
         whenever(notesCursor.getObject()).thenReturn(note1, note2)
+        whenever(note1.simperiumKey).thenReturn("key1")
+        whenever(note2.simperiumKey).thenReturn("key2")
+        whenever(notesBucket.get("key1")).thenReturn(note1)
+        whenever(notesBucket.get("key2")).thenReturn(note2)
 
         repository.deleteTag(tag)
 
         inOrder(note1, note2, notesCursor, tag) {
+            verify(notesCursor).close()
             verify(note1).removeTag("work")
             verify(note2).removeTag("work")
-            verify(notesCursor).close()
             verify(tag).delete()
         }
     }

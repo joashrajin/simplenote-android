@@ -283,7 +283,6 @@ Language: nl
     <string name="untagged_notes">Niet-getagde notities</string>
     <string name="wpcom_log_in_error_unverified">Activeer je WordPress.com-account via e-mail en probeer het nogmaals.</string>
     <string name="wpcom_log_in_error_generic">Kan niet inloggen via WordPress.com. Probeer het nog eens.</string>
-    <string name="collaborate_message">Voeg een e-mail toe aan het tag-veld om met andere gebruikers samen te werken.</string>
     <string name="collaborate">Samenwerken</string>
     <string name="publishing">Notitie wordt gepubliceerd</string>
     <string name="unpublish">Openbare link verwijderen</string>

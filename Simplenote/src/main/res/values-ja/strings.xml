@@ -283,7 +283,6 @@ Language: ja_JP
     <string name="untagged_notes">タグがつけられていないメモ</string>
     <string name="wpcom_log_in_error_unverified">メールから WordPress.com アカウントを有効にしてから、もう一度試してください。</string>
     <string name="wpcom_log_in_error_generic">WordPress.com にログインできませんでした。もう一度お試しください。</string>
-    <string name="collaborate_message">メールアドレスをタグフィールドに追加すると、他のユーザーと共同作業できます。</string>
     <string name="collaborate">共同編集</string>
     <string name="publishing">ノートを公開しています…</string>
     <string name="unpublish">公開リンクを削除</string>

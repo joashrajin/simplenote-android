@@ -283,7 +283,6 @@ Language: ru
     <string name="untagged_notes">Заметки без меток</string>
     <string name="wpcom_log_in_error_unverified">Активируйте учётную запись WordPress.com по электронной почте и повторите попытку.</string>
     <string name="wpcom_log_in_error_generic">Не удалось войти в систему WordPress.com. Повторите попытку.</string>
-    <string name="collaborate_message">Для совместной работы с другими пользователями укажите адрес электронной почты в поле меток.</string>
     <string name="collaborate">Совместная работа</string>
     <string name="publishing">Публикация заметки…</string>
     <string name="unpublish">Удалить общедоступную ссылку</string>

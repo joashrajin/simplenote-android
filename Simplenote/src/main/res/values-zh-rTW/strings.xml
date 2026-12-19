@@ -283,7 +283,6 @@ Language: zh_TW
     <string name="untagged_notes">未標籤筆記</string>
     <string name="wpcom_log_in_error_unverified">請透過電子郵件啟用你的 WordPress.com 帳號，並再試一次。</string>
     <string name="wpcom_log_in_error_generic">無法透過 WordPress.com 登入。請再試一次。</string>
-    <string name="collaborate_message">在標籤欄位中新增電子郵件，以和其他使用者協作。</string>
     <string name="collaborate">協作</string>
     <string name="publishing">正在發表筆記…</string>
     <string name="unpublish">移除公開連結</string>

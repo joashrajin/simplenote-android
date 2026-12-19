@@ -13,7 +13,6 @@ import com.simperium.client.BucketObjectMissingException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -35,14 +34,11 @@ class NotesChangedInBulkTest {
     @get:Rule
     val coroutinesTestRule = CoroutineTestRule(UnconfinedTestDispatcher())
 
-    private val database = SQLiteDatabase.create(null)
-    private val fixture = NotesBucketFixture(database)
+    // Left open: Simperium's store reads it on a thread of its own a second later.
+    private val fixture = NotesBucketFixture(SQLiteDatabase.create(null))
     private val tagsBucket = mock<Bucket<Tag>>()
     private val tagsRepository =
         SimperiumTagsRepository(tagsBucket, fixture.bucket, coroutinesTestRule.testDispatcher)
-
-    @After
-    fun tearDown() = database.close()
 
     @Test
     fun emptyingALargeTrashDeletesEveryTrashedNoteAndNoOther() = runTest {

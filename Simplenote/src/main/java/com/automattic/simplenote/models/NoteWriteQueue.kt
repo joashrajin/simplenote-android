@@ -244,12 +244,16 @@ fun Bucket<Note>.getNewest(note: Note): Note = try {
 }
 
 /**
- * The notes of every row. Read them all before changing any: a stored change can take a note out of the query, and the
- * cursor fails when it then loads rows that no longer exist.
+ * The notes of every row that [isWanted]. Read them all before changing any: a stored change can take a note out of the
+ * query, and the cursor fails when it then loads rows that no longer exist.
  */
-fun Bucket.ObjectCursor<Note>.readAll(): List<Note> = buildList {
+fun Bucket.ObjectCursor<Note>.readAll(isWanted: (Note) -> Boolean = { true }): List<Note> = buildList {
     while (moveToNext()) {
-        add(getObject())
+        val note = getObject()
+
+        if (isWanted(note)) {
+            add(note)
+        }
     }
 }
 

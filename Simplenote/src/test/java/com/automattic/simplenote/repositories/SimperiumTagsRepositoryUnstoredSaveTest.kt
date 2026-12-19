@@ -69,6 +69,18 @@ class SimperiumTagsRepositoryUnstoredSaveTest {
     }
 
     @Test
+    fun renamingATagKeepsTextThatIsStoredMeanwhile() {
+        fixture.addSyncedNote(KEY, "synced") { tags = listOf("work", "keep") }
+        save { content = "typed" }
+        fixture.store.afterRead = fixture.pool::runAll
+
+        assertTrue(repository.renameTag("Work", workTag()))
+        fixture.pool.runAll()
+
+        assertStored("typed", listOf("keep", "Work"))
+    }
+
+    @Test
     fun deletingATagKeepsTheUnstoredText() = runTest {
         fixture.addSyncedNote(KEY, "synced") { tags = listOf("work", "keep") }
         save { content = "typed" }

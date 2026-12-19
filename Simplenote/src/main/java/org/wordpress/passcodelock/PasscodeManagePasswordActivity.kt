@@ -9,7 +9,22 @@ class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        type = intent.getIntExtra(KEY_TYPE, -1)
+        if (savedInstanceState != null) {
+            type = savedInstanceState.getInt(KEY_TYPE, intent.getIntExtra(KEY_TYPE, -1))
+            unverifiedPasscode = savedInstanceState.getString(STATE_UNVERIFIED_PASSCODE)
+            savedInstanceState.getCharSequence(STATE_PROMPT_TEXT)?.let { prompt ->
+                topMessage.text = prompt
+            }
+        } else {
+            type = intent.getIntExtra(KEY_TYPE, -1)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_TYPE, type)
+        outState.putString(STATE_UNVERIFIED_PASSCODE, unverifiedPasscode)
+        outState.putCharSequence(STATE_PROMPT_TEXT, topMessage.text)
     }
 
     override fun onResume() {
@@ -28,7 +43,7 @@ class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
 
     override fun onPinLockInserted() {
         val passLock = pinCodeField.text.toString()
-        pinCodeField.setText("")
+        clearPinCodeField()
 
         when (type) {
             PasscodePreferenceFragmentCompat.DISABLE_PASSLOCK -> {
@@ -55,7 +70,7 @@ class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
                 } else {
                     unverifiedPasscode = null
                     topMessage.setText(R.string.passcodelock_prompt_message)
-                    authenticationFailed()
+                    authenticationFailed(R.string.passcode_mismatch)
                 }
             }
             PasscodePreferenceFragmentCompat.CHANGE_PASSWORD -> {
@@ -71,5 +86,7 @@ class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
 
     companion object {
         const val KEY_TYPE = "type"
+        private const val STATE_UNVERIFIED_PASSCODE = "unverified_passcode"
+        private const val STATE_PROMPT_TEXT = "prompt_text"
     }
 }

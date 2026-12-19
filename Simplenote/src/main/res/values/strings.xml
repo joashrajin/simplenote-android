@@ -262,6 +262,7 @@
     <string name="restore">Restore</string>
     <string name="history">History</string>
     <string name="error_history">Couldn\'t retrieve history.</string>
+    <string name="note_edits_saved_as_new_note">This note changed elsewhere. Your edits are in a new note.</string>
     <string name="wordpress_post">WordPress Post</string>
     <string name="send_post">Post</string>
     <string name="wordpress_post_draft">Set status to draft</string>

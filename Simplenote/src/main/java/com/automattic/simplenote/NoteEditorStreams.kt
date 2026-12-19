@@ -44,6 +44,7 @@ class NoteEditorStreams @JvmOverloads constructor(
     private val scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    @Volatile
     private var changeCollection: Job? = null
 
     fun loadNote(key: String, onLoaded: Consumer<Note?>) {
@@ -170,6 +171,10 @@ class NoteEditorStreams @JvmOverloads constructor(
             collectChanges(listener)
         }
     }
+
+    /** Whether [startChangeCollection] runs, so the listener hears of changes to its note. */
+    val isCollectingChanges: Boolean
+        get() = changeCollection?.isActive == true
 
     fun stopChangeCollection() {
         changeCollection?.cancel()

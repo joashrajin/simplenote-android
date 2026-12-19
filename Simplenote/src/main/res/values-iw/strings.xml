@@ -229,6 +229,7 @@ Language: he_IL
     <string name="search_hint">לחפש פתקים או תגיות</string>
     <string name="log_out">התנתקות</string>
     <string name="log_in">התחברות</string>
+    <string name="simperium_subtitle">הדרך הפשוטה ביותר לרשום פתקים.</string>
     <string name="simperium_hint_password">סיסמה</string>
     <string name="simperium_hint_email">אימייל</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: he_IL
     <string name="simperium_dialog_message_login">לא ניתן להיכנס באמצעות כתובת האימייל והסיסמה שסופקו.</string>
     <string name="simperium_button_signup">הרשמה</string>
     <string name="simperium_button_login_other">התחברות באמצעות WordPress.com</string>
+    <string name="simperium_button_login_email">התחברות באמצעות אימייל</string>
     <string name="simperium_button_login">התחברות</string>
     <string name="theme_system">ברירת המחדל לפי המערכת</string>
     <string name="toggle_checklist">לשנות את רשימת המשימות</string>

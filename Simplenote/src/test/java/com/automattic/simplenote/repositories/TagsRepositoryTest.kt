@@ -154,7 +154,7 @@ class TagsRepositoryTest {
     }
 
     @Test
-    fun renameTagUsesTheOldTagIndexWhenItHasOne() {
+    fun renameTagUsesTheOldTagIndexWhenItHasOne() = runTest {
         val oldTag = mock<Tag>()
         whenever(oldTag.name).thenReturn("old")
         whenever(oldTag.hasIndex()).thenReturn(true)
@@ -166,7 +166,7 @@ class TagsRepositoryTest {
     }
 
     @Test
-    fun renameTagFallsBackToTheBucketCountWhenTheOldTagHasNoIndex() {
+    fun renameTagFallsBackToTheBucketCountWhenTheOldTagHasNoIndex() = runTest {
         val oldTag = mock<Tag>()
         whenever(oldTag.name).thenReturn("old")
         whenever(tagsBucket.count()).thenReturn(9)
@@ -176,7 +176,7 @@ class TagsRepositoryTest {
     }
 
     @Test
-    fun renameTagReturnsFalseWhenTheBucketRejectsTheName() {
+    fun renameTagReturnsFalseWhenTheBucketRejectsTheName() = runTest {
         val oldTag = mock<Tag>()
         whenever(oldTag.name).thenReturn("old")
         whenever(oldTag.renameTo(any(), any(), any(), eq(notesBucket)))

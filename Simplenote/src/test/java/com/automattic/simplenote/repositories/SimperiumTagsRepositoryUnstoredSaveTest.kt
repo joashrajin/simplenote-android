@@ -5,13 +5,18 @@ import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NotesBucketFixture
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -34,7 +39,7 @@ class SimperiumTagsRepositoryUnstoredSaveTest {
     private val repository = SimperiumTagsRepository(tagsBucket, fixture.bucket, coroutinesTestRule.testDispatcher)
 
     @Test
-    fun renamingATagKeepsTheUnstoredText() {
+    fun renamingATagKeepsTheUnstoredText() = runTest {
         whenever(tagsBucket.getObject(TagUtils.hashTag("job"))).thenThrow(BucketObjectMissingException())
         whenever(tagsBucket.newObject(TagUtils.hashTag("job"))).thenReturn(mock())
         fixture.addSyncedNote(KEY, "synced") { tags = listOf("work", "keep") }
@@ -47,7 +52,7 @@ class SimperiumTagsRepositoryUnstoredSaveTest {
     }
 
     @Test
-    fun changingTheCaseOfATagKeepsTheUnstoredText() {
+    fun changingTheCaseOfATagKeepsTheUnstoredText() = runTest {
         fixture.addSyncedNote(KEY, "synced") { tags = listOf("work") }
         save { content = "typed" }
 
@@ -58,7 +63,7 @@ class SimperiumTagsRepositoryUnstoredSaveTest {
     }
 
     @Test
-    fun renamingATagLeavesANoteAloneThatNoLongerHasIt() {
+    fun renamingATagLeavesANoteAloneThatNoLongerHasIt() = runTest {
         fixture.addSyncedNote(KEY, "synced") { tags = listOf("work", "keep") }
         save { tags = listOf("keep") }
 
@@ -69,7 +74,7 @@ class SimperiumTagsRepositoryUnstoredSaveTest {
     }
 
     @Test
-    fun renamingATagKeepsTextThatIsStoredMeanwhile() {
+    fun renamingATagKeepsTextThatIsStoredMeanwhile() = runTest {
         fixture.addSyncedNote(KEY, "synced") { tags = listOf("work", "keep") }
         save { content = "typed" }
         fixture.store.afterRead = fixture.pool::runAll
@@ -78,6 +83,23 @@ class SimperiumTagsRepositoryUnstoredSaveTest {
         fixture.pool.runAll()
 
         assertStored("typed", listOf("keep", "Work"))
+    }
+
+    @Test
+    fun renamingATagRunsInTheBackgroundAndFinishesAfterItsDialogCloses() = runTest {
+        val background = StandardTestDispatcher(testScheduler)
+        val backgroundRepository = SimperiumTagsRepository(tagsBucket, fixture.bucket, background)
+        fixture.addSyncedNote(KEY, "synced") { tags = listOf("work") }
+
+        val dialog = launch(UnconfinedTestDispatcher(testScheduler)) {
+            backgroundRepository.renameTag("Work", workTag())
+        }
+        dialog.cancel()
+        assertNull(fixture.bucket.getUnstored(KEY))
+        runCurrent()
+        fixture.pool.runAll()
+
+        assertStored("synced", listOf("Work"))
     }
 
     @Test

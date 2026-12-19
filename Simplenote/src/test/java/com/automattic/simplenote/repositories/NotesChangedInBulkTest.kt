@@ -54,7 +54,7 @@ class NotesChangedInBulkTest {
     }
 
     @Test
-    fun renamingATagOfManyNotesRenamesItOnEveryNote() {
+    fun renamingATagOfManyNotesRenamesItOnEveryNote() = runTest {
         whenever(tagsBucket.getObject(TagUtils.hashTag("job"))).thenThrow(BucketObjectMissingException())
         whenever(tagsBucket.newObject(TagUtils.hashTag("job"))).thenReturn(mock())
         addNotes { tags = listOf("work", "keep") }

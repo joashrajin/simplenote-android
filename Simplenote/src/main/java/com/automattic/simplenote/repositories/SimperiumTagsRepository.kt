@@ -16,6 +16,7 @@ import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -56,8 +57,9 @@ class SimperiumTagsRepository @Inject constructor(
         return TagUtils.getCanonicalFromLexical(tagsBucket, tagName) ?: tagName
     }
 
-    override fun renameTag(tagName: String, oldTag: Tag): Boolean {
-        return try {
+    // The dialog that asked for it can close meanwhile, and some notes must not be left with the old tag.
+    override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = withContext(NonCancellable + ioDispatcher) {
+        try {
             val index = (if (oldTag.hasIndex()) oldTag.index else null) ?: tagsBucket.count()
             oldTag.renameTo(oldTag.name, tagName, index, notesBucket)
             true

@@ -74,6 +74,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Characterizes PreferencesFragment as hosted by PreferencesActivity: the preference click and change handlers, the
@@ -718,6 +720,40 @@ class PreferencesFragmentTest {
     }
 
     @Test
+    fun logOutIsBlockedWhileAnImportStartedBeforeSettingsWasReopenedRuns() {
+        val blocked = blockedImport()
+        notesRepository.stub { onBlocking { hasUnsyncedNotes() } doReturn false }
+        mockStatic(AuthUtils::class.java).use { authUtils ->
+            try {
+                startImportThenReopenSettings(blocked)
+
+                assertTrue(click("pref_key_authenticate"))
+                idle()
+
+                authUtils.verify({ AuthUtils.logOut(any()) }, never())
+                assertFalse(activity.isFinishing)
+            } finally {
+                blocked.finish()
+            }
+        }
+    }
+
+    @Test
+    fun aSecondImportIsBlockedWhileTheFirstRunsAfterSettingsWasReopened() {
+        val blocked = blockedImport()
+        try {
+            startImportThenReopenSettings(blocked)
+
+            assertTrue(click("pref_key_import"))
+            idle()
+
+            assertNull(shadowOf(activity).peekNextStartedActivityForResult())
+        } finally {
+            blocked.finish()
+        }
+    }
+
+    @Test
     fun exportResultWritesEveryNote() {
         val active = note("a", "Alpha", tags = listOf("b", "A"), pinned = true, markdown = true, url = "https://x")
         val trashed = note("t", "Trashed", deleted = true)
@@ -838,6 +874,41 @@ class PreferencesFragmentTest {
 
     private fun <T : Preference> preference(key: String): T = fragment.findPreference(key)!!
 
+    // An import whose first saved note waits until finish(), so it is still running while Settings is reopened.
+    private class BlockedImport {
+        val saving = CountDownLatch(1)
+        private val release = CountDownLatch(1)
+
+        fun awaitRelease() {
+            saving.countDown()
+            release.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        }
+
+        fun finish() {
+            release.countDown()
+        }
+    }
+
+    private fun blockedImport(): BlockedImport {
+        val blocked = BlockedImport()
+        val note = mock<Note> { on { tags } doReturn arrayListOf() }
+        whenever(notesRepository.noteForImport("imported note\n")).thenReturn(note)
+        notesRepository.stub {
+            on { saveImportedNote(any()) }.thenAnswer { blocked.awaitRelease() }
+        }
+        return blocked
+    }
+
+    private fun startImportThenReopenSettings(blocked: BlockedImport) {
+        launch(needsAuthorization = false)
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        assertTrue(blocked.saving.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+
+        controller.pause().stop().destroy()
+        launch(needsAuthorization = false)
+    }
+
     private fun click(key: String): Boolean {
         val preference = preference<Preference>(key)
         return preference.onPreferenceClickListener!!.onPreferenceClick(preference)
@@ -908,6 +979,7 @@ class PreferencesFragmentTest {
         const val EMAIL = "user@example.com"
         const val TOKEN = "token"
         const val DOCUMENTS_AUTHORITY = "com.automattic.simplenote.test.documents"
+        const val IMPORT_TIMEOUT_SECONDS = 5L
         val COMPONENT_PACKAGE =
             if (BuildConfig.DEBUG) "com.automattic.simplenote.debug" else "com.automattic.simplenote"
     }

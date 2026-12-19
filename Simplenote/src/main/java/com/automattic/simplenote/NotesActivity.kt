@@ -90,6 +90,7 @@ import com.automattic.simplenote.utils.TagsAdapter.Companion.TRASH_ID
 import com.automattic.simplenote.utils.TagsAdapter.Companion.UNTAGGED_NOTES_ID
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.UndoBarController
+import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -180,6 +181,7 @@ class NotesActivity :
         registerForActivityResult(StartActivityForResult()) { result -> onLoginResult(result) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onCreate(savedInstanceState)
 
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NotesActivity))
@@ -336,6 +338,7 @@ class NotesActivity :
     }
 
     override fun onNewIntent(intent: Intent) {
+        WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onNewIntent(intent)
         checkForSharedContent(intent)
     }

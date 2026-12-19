@@ -1,0 +1,125 @@
+package com.automattic.simplenote.utils
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.preference.PreferenceManager
+import com.automattic.simplenote.R
+import com.automattic.simplenote.utils.ThemeUtils.STYLE_DEFAULT
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+
+/**
+ * Typed access to the settings screen's preferences in the default SharedPreferences, with the storage types and
+ * defaults of res/xml/preferences.xml and PrefUtils: theme, sort order and font size are string-backed, the style
+ * index is an Int, the rest are Booleans. Reads never write, and a value of an unexpected type reads as its default.
+ *
+ * Defaults are the XML ones, so [detectLinks] defaults to true while the editor (PrefUtils.getBoolPref) still treats
+ * an unwritten value as false until the settings screen has persisted it.
+ */
+class SettingsPrefsStore(
+    private val preferences: SharedPreferences,
+    private val defaultFontSize: Int,
+) {
+    constructor(context: Context) : this(
+        PreferenceManager.getDefaultSharedPreferences(context),
+        context.resources.getInteger(R.integer.default_font_size),
+    )
+
+    var condensedList: Boolean
+        get() = bool(PrefUtils.PREF_CONDENSED_LIST, DEFAULT_CONDENSED_LIST)
+        set(value) = putBool(PrefUtils.PREF_CONDENSED_LIST, value)
+
+    var sortOrder: Int
+        get() = stringInt(PrefUtils.PREF_SORT_ORDER, DEFAULT_SORT_ORDER)
+        set(value) = putStringInt(PrefUtils.PREF_SORT_ORDER, value)
+
+    var sortTagsAlphabetically: Boolean
+        get() = bool(PrefUtils.PREF_SORT_TAGS_ALPHA, DEFAULT_SORT_TAGS_ALPHA)
+        set(value) = putBool(PrefUtils.PREF_SORT_TAGS_ALPHA, value)
+
+    var theme: Int
+        get() = stringInt(PrefUtils.PREF_THEME, DEFAULT_THEME)
+        set(value) = putStringInt(PrefUtils.PREF_THEME, value)
+
+    var styleIndex: Int
+        get() = try {
+            preferences.getInt(PrefUtils.PREF_STYLE_INDEX, DEFAULT_STYLE_INDEX)
+        } catch (e: ClassCastException) {
+            DEFAULT_STYLE_INDEX
+        }
+        set(value) = preferences.edit().putInt(PrefUtils.PREF_STYLE_INDEX, value).apply()
+
+    var sustainerIcon: Boolean
+        get() = bool(KEY_SUSTAINER_ICON, DEFAULT_SUSTAINER_ICON)
+        set(value) = putBool(KEY_SUSTAINER_ICON, value)
+
+    var fontSize: Int
+        get() = stringInt(KEY_FONT_SIZE, defaultFontSize)
+        set(value) = putStringInt(KEY_FONT_SIZE, value)
+
+    var detectLinks: Boolean
+        get() = bool(PrefUtils.PREF_DETECT_LINKS, DEFAULT_DETECT_LINKS)
+        set(value) = putBool(PrefUtils.PREF_DETECT_LINKS, value)
+
+    /** Emits after any of the settings keys is written, including by other code, and when the file is cleared. */
+    val changes: Flow<Unit> = callbackFlow {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key in KEYS) {
+                trySend(Unit)
+            }
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        awaitClose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.conflate()
+
+    private fun bool(key: String, default: Boolean): Boolean = try {
+        preferences.getBoolean(key, default)
+    } catch (e: ClassCastException) {
+        default
+    }
+
+    private fun stringInt(key: String, default: Int): Int {
+        val stored = try {
+            preferences.getString(key, default.toString())
+        } catch (e: ClassCastException) {
+            default.toString()
+        }
+        return StrUtils.strToInt(stored, default)
+    }
+
+    private fun putBool(key: String, value: Boolean) {
+        preferences.edit().putBoolean(key, value).apply()
+    }
+
+    private fun putStringInt(key: String, value: Int) {
+        preferences.edit().putString(key, value.toString()).apply()
+    }
+
+    companion object {
+        const val KEY_SUSTAINER_ICON = "pref_key_sustainer_icon"
+
+        // PrefUtils keeps its font size key private; PrefUtils.setFontSize is the public way to write it.
+        private const val KEY_FONT_SIZE = "pref_key_font_size"
+
+        const val DEFAULT_CONDENSED_LIST = false
+        const val DEFAULT_SORT_ORDER = PrefUtils.DATE_MODIFIED_DESCENDING
+        const val DEFAULT_SORT_TAGS_ALPHA = false
+        const val DEFAULT_THEME = 2
+        const val DEFAULT_STYLE_INDEX = STYLE_DEFAULT
+        const val DEFAULT_SUSTAINER_ICON = false
+        const val DEFAULT_DETECT_LINKS = true
+
+        private val KEYS = setOf(
+            PrefUtils.PREF_CONDENSED_LIST,
+            PrefUtils.PREF_SORT_ORDER,
+            PrefUtils.PREF_SORT_TAGS_ALPHA,
+            PrefUtils.PREF_THEME,
+            PrefUtils.PREF_STYLE_INDEX,
+            KEY_SUSTAINER_ICON,
+            KEY_FONT_SIZE,
+            PrefUtils.PREF_DETECT_LINKS,
+        )
+    }
+}

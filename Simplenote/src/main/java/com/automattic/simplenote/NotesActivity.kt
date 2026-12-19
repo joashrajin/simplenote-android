@@ -138,6 +138,10 @@ class NotesActivity :
     private var mTagsAdapter: TagsAdapter? = null
     private var mSelectedTag: TagsAdapter.TagMenuItem? = null
 
+    // Only a fresh start opens the first note in the two-pane layout. A resume or a recreation keeps
+    // the note the pane already shows, which an open history sheet would otherwise restore into.
+    private var mSelectFirstNoteOnInitialTags = false
+
     @Inject
     lateinit var getTagsUseCase: GetTagsUseCase
 
@@ -168,6 +172,7 @@ class NotesActivity :
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         configureNavigationDrawer(toolbar)
+        mSelectFirstNoteOnInitialTags = savedInstanceState == null
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
             lifecycleScope
@@ -492,7 +497,9 @@ class NotesActivity :
     }
 
     private fun reconcileSelectedTagAfterResume() {
-        applySelectedTagFilter(trackSelection = true, revealList = false, fromNavSelect = true)
+        val selectFirstNote = mSelectFirstNoteOnInitialTags
+        mSelectFirstNoteOnInitialTags = false
+        applySelectedTagFilter(trackSelection = true, revealList = false, fromNavSelect = selectFirstNote)
     }
 
     private fun refreshSelectedTagAfterChange() {
@@ -914,7 +921,8 @@ class NotesActivity :
 
         mSearchMenuItem!!.setOnMenuItemClickListener {
             if (!mSearchMenuItem!!.isActionViewExpanded) {
-                showDetailPlaceholder()
+                // Opening search updates the menu itself. A rebuild would close the search that is just opening.
+                emptyDetailPane()
             }
             false
         }
@@ -1015,7 +1023,15 @@ class NotesActivity :
             alert.setPositiveButton(R.string.empty) { _, _ ->
                 // The menu rebuilt after the icon animation must not reseed from the pre-empty count.
                 mLastTrashedNoteCount = 0
-                mNotesActivityStreams!!.emptyTrash { showDetailPlaceholder() }
+                // The pane's note is among those being purged: leave it before the purge's refreshes arrive.
+                mNoteListFragment?.beginLocalRemoval(null)
+                showDetailPlaceholder()
+                mNotesActivityStreams!!.emptyTrash {
+                    // The pane showed the placeholder before the purge; leave a note the user opened meanwhile.
+                    if (mNoteListFragment?.hasSelection() != true) {
+                        showDetailPlaceholder()
+                    }
+                }
                 setIconAfterAnimation(item, R.drawable.ic_trash_disabled_24dp, R.string.empty_trash)
                 AnalyticsTracker.track(
                     LIST_TRASH_EMPTIED,
@@ -1736,14 +1752,50 @@ class NotesActivity :
         }
     }
 
-    fun showDetailPlaceholder() {
-        if (DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment != null) {
-            mCurrentNote = null
-            mNoteEditorFragment!!.setPlaceholderVisible(true)
-            mNoteEditorFragment!!.clearMarkdown()
-            mNoteEditorFragment!!.hideMarkdown()
-            mIsShowingMarkdown = false
+    // The user deletes [key] for good from here. Returns the note to open once it is gone, for large landscape.
+    fun beginLocalPermanentDelete(key: String): String? = mNoteListFragment?.beginLocalRemoval(listOf(key))
+
+    fun finishLocalPermanentDelete(noteToOpen: String?) {
+        val noteListFragment = mNoteListFragment
+        if (noteListFragment != null) {
+            noteListFragment.finishLocalRemoval(noteToOpen)
+        } else {
+            showDetailPlaceholder()
         }
+    }
+
+    // True while the user types in the two-pane editor.
+    fun isEditingInPane(): Boolean =
+        DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment?.isEditing() == true
+
+    /**
+     * The pane's note was trashed or deleted elsewhere while the user types in it. Show the placeholder rather
+     * than another note, so the next keystrokes cannot land in a note the user did not pick.
+     */
+    fun leaveRemovedNoteInPane() {
+        mNoteEditorFragment?.leaveRemovedNote()
+        showDetailPlaceholder()
+    }
+
+    fun showDetailPlaceholder() {
+        if (emptyDetailPane()) {
+            // The menu still holds the note's items, e.g. in an overflow menu that is open.
+            invalidateOptionsMenu()
+        }
+    }
+
+    // Returns false if there is no two-pane editor to empty.
+    private fun emptyDetailPane(): Boolean {
+        if (!DisplayUtils.isLargeScreenLandscape(this) || mNoteEditorFragment == null) {
+            return false
+        }
+
+        mCurrentNote = null
+        mNoteEditorFragment!!.setPlaceholderVisible(true)
+        mNoteEditorFragment!!.clearMarkdown()
+        mNoteEditorFragment!!.hideMarkdown()
+        mIsShowingMarkdown = false
+        return true
     }
 
     /**

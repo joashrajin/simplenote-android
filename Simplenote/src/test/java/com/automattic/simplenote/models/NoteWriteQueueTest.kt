@@ -1,6 +1,7 @@
 package com.automattic.simplenote.models
 
 import com.simperium.client.Bucket
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -8,6 +9,7 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
+import java.util.Calendar
 
 /**
  * Bucket.sync and Bucket.remove run on a pool with several threads, so two writes of one note can be stored in
@@ -104,6 +106,41 @@ class NoteWriteQueueTest {
     }
 
     @Test
+    fun aNoteCreatedAgainAfterADeleteIsStored() {
+        fixture.addSyncedNote(KEY, "synced")
+        bucket.get(KEY).delete()
+        pool.runAll()
+
+        create("created again")
+        pool.runAll()
+
+        assertEquals("created again", fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aNoteCreatedAgainWhileItsDeleteWaitsIsStored() {
+        fixture.addSyncedNote(KEY, "synced")
+        save("typed")
+        bucket.get(KEY).delete()
+
+        create("created again")
+        pool.runAll()
+
+        assertEquals("created again", fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun readingADeletedNoteWhoseRowStillExistsDoesNotLetItBeSaved() {
+        fixture.addSyncedNote(KEY, "synced")
+        bucket.get(KEY).delete()
+
+        save("typed after the delete")
+        pool.runAll()
+
+        assertNull(fixture.storedContent(KEY))
+    }
+
+    @Test
     fun aRemoteDeleteDropsTheWaitingSave() {
         fixture.addSyncedNote(KEY, "synced")
         save("first")
@@ -152,6 +189,40 @@ class NoteWriteQueueTest {
     }
 
     @Test
+    fun pinningOrTaggingANoteAfterSavingItDoesNotChangeWhatIsStored() {
+        fixture.addSyncedNote(KEY, "synced")
+        val note = bucket.get(KEY)
+        note.isMarkdownEnabled = true
+        note.save()
+        note.isPinned = true
+        note.tags = listOf("tag")
+
+        pool.runAll()
+
+        val stored = bucket.get(KEY)
+        assertEquals("[\"markdown\"]", stored.getSystemTags().toString())
+        assertEquals(emptyList<String>(), stored.tags)
+    }
+
+    @Test
+    fun everyFieldOfANoteIsStored() {
+        fixture.addSyncedNote(KEY, "synced")
+        val note = bucket.get(KEY)
+        note.content = "typed"
+        note.tags = listOf("tag", "friend@example.com")
+        note.isPinned = true
+        note.isDeleted = true
+        note.modificationDate = Calendar.getInstance()
+        note.setProperty("unknown", JSONObject().put("kept", 1))
+        note.save()
+        pool.runAll()
+
+        assertEquals(JSONObject(note.properties.toString()).toMap(), bucket.get(KEY).properties.toMap())
+    }
+
+    private fun JSONObject.toMap() = keys().asSequence().associateWith { get(it).toString() }
+
+    @Test
     fun savesOfDifferentNotesDoNotWaitForEachOther() {
         fixture.addSyncedNote(KEY, "synced")
         fixture.addSyncedNote(OTHER_KEY, "other synced")
@@ -176,6 +247,12 @@ class NoteWriteQueueTest {
 
         verify(plainBucket).sync(note)
         verify(plainBucket).remove(note)
+    }
+
+    private fun create(content: String) {
+        val note = bucket.newObject(KEY)
+        note.content = content
+        note.save()
     }
 
     private fun save(content: String, key: String = KEY) {

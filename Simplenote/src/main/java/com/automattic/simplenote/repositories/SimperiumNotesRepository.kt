@@ -261,7 +261,9 @@ class SimperiumNotesRepository @Inject constructor(
             trySend(NoteChange.NetworkChanged(type, key))
         }
         val saveListener = Bucket.OnSaveObjectListener<Note> { _, note ->
-            trySend(NoteChange.Saved(note.simperiumKey))
+            if (!note.isSaveWithNothingToSync) {
+                trySend(NoteChange.Saved(note.simperiumKey))
+            }
         }
         val deleteListener = Bucket.OnDeleteObjectListener<Note> { _, note ->
             trySend(NoteChange.Deleted(note.simperiumKey))

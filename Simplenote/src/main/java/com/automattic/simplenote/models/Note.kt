@@ -29,8 +29,15 @@ class Note : BucketObject {
 
     constructor(key: String?, properties: JSONObject) : super(key, properties)
 
-    // See copy().
-    private var mIsAlwaysModified = false
+    // Set on the copy NoteWriteQueue hands to the bucket.
+    private var mIsQueued = false
+
+    /**
+     * True when the bucket reports a save of this note that equals its synced copy. Simperium reports no such save
+     * itself: it does so for [NoteWriteQueue], and other listeners have nothing to do.
+     */
+    var isSaveWithNothingToSync = false
+        private set
 
     internal var mTitle: String? = null
     internal var mContentPreview: String? = null
@@ -326,14 +333,26 @@ class Note : BucketObject {
 
     private fun getWriteQueue(): NoteWriteQueue? = (bucket?.schema as? Schema)?.writeQueue
 
-    override fun isModified(): Boolean = mIsAlwaysModified || super.isModified()
+    override fun isModified(): Boolean = mIsQueued || super.isModified()
 
-    /** An independent copy. With [isAlwaysModified], the bucket reports its save even if it has nothing to sync. */
-    internal fun copy(isAlwaysModified: Boolean = false): Note {
-        val copy = Note(simperiumKey, properties)
+    /** A copy whose save the bucket always reports, which it otherwise does only for a modified note. */
+    internal fun copyForQueue(): Note {
+        val copy = copy()
+        copy.isSaveWithNothingToSync = !copy.isModified
+        copy.mIsQueued = true
+        return copy
+    }
+
+    internal fun copy(): Note {
+        // The constructor copies by writing and parsing JSON, which is slow for a long note. Only the lists can change
+        // in place.
+        val copy = Note(simperiumKey)
+        for (name in properties.keys()) {
+            val value = properties.get(name)
+            copy.setProperty(name, if (value is JSONArray) JSONArray(value.toString()) else value)
+        }
         copy.setBucket(bucket)
         copy.setGhost(ghost)
-        copy.mIsAlwaysModified = isAlwaysModified
         return copy
     }
 
@@ -614,6 +633,15 @@ class Note : BucketObject {
         override fun getRemoteName(): String = Note.BUCKET_NAME
 
         override fun build(key: String?, properties: JSONObject): Note = Note(key, properties)
+
+        override fun buildWithDefaults(key: String, properties: JSONObject): Note {
+            // Bucket.newObject builds from nothing, while a stored note has properties.
+            if (properties.length() == 0) {
+                writeQueue?.onCreated(key)
+            }
+
+            return super.buildWithDefaults(key, properties)
+        }
 
         override fun update(note: Note, properties: JSONObject) {
             note.properties = properties

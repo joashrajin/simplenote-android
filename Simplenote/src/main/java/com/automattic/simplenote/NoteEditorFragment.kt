@@ -193,6 +193,9 @@ class NoteEditorFragment :
     // Held from a save until the two above describe it.
     private val mSaveLock = Any()
 
+    // Changes with each save of the editor, so a read can tell whether one happened meanwhile. Needs mSaveLock.
+    private var mSaveCount = 0
+
     private var mError: LinearLayout? = null
     private var mNoteMarkdownFragment: NoteMarkdownFragment? = null
     private var mPreferences: SharedPreferences? = null
@@ -757,9 +760,9 @@ class NoteEditorFragment :
             return
         }
 
-        val contentBeforeRead = mSyncedStoredContent
+        val saveCountBeforeRead = synchronized(mSaveLock) { mSaveCount }
         mNoteEditorStreams!!.loadNote(openNote.simperiumKey) { storedNote ->
-            val isSavedSinceRead = synchronized(mSaveLock) { mSyncedStoredContent != contentBeforeRead }
+            val isSavedSinceRead = synchronized(mSaveLock) { mSaveCount != saveCountBeforeRead }
 
             if (isSavedSinceRead) {
                 // The editor saved during the read, which may predate that save.
@@ -1840,6 +1843,7 @@ class NoteEditorFragment :
                 note.isMarkdownEnabled = mIsMarkdownEnabled
                 note.isPreviewEnabled = mIsPreviewEnabled
                 note.save()
+                mSaveCount++
 
                 AnalyticsTracker.track(
                     EDITOR_NOTE_EDITED,

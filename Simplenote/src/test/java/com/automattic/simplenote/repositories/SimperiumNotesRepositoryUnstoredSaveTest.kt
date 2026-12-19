@@ -6,7 +6,9 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NotesBucketFixture
 import com.automattic.simplenote.search.SearchQueryBuilder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -64,6 +66,9 @@ class SimperiumNotesRepositoryUnstoredSaveTest {
         fixture.addSyncedNote(KEY, "synced")
         save("typed")
         repository.permanentlyDelete(KEY)
+
+        // The bucket still has the row until it removes it.
+        assertEquals("synced", repository.getNote(KEY)?.content)
         fixture.pool.runAll()
 
         assertNull(repository.getNote(KEY))
@@ -146,6 +151,26 @@ class SimperiumNotesRepositoryUnstoredSaveTest {
         fixture.pool.runAll()
 
         assertStored("synced") { !it.isDeleted }
+    }
+
+    @Test
+    fun aSaveWithNothingToSyncIsNotReportedAsAChange() = runTest {
+        fixture.addSyncedNote(KEY, "synced")
+        val changes = ArrayList<NoteChange>()
+        val collection = launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.noteChanges().collect { changes.add(it) }
+        }
+
+        save("synced")
+        fixture.pool.runAll()
+        runCurrent()
+        assertEquals(emptyList<NoteChange>(), changes)
+
+        save("typed")
+        fixture.pool.runAll()
+        runCurrent()
+        assertEquals(listOf(NoteChange.Saved(KEY)), changes)
+        collection.cancel()
     }
 
     private fun assertStored(content: String, hasFlag: (Note) -> Boolean) {

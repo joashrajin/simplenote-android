@@ -5,18 +5,26 @@ import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.R
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.models.TagItem
 import com.automattic.simplenote.repositories.SimperiumCollaboratorsRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.usecases.ValidateTagUseCase
 import com.automattic.simplenote.utils.getLocalRandomStringOfLen
 import com.simperium.client.Bucket
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.Mockito.mock
+import org.mockito.kotlin.any
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
 @ExperimentalCoroutinesApi
@@ -86,7 +94,6 @@ class TagDialogViewModelTest {
     fun validateTagIsCollaborator() {
         val tagName = "tag1@email.com"
         whenever(fakeTagsRepository.isTagValid(tagName)).thenReturn(true)
-        whenever(fakeTagsRepository.isTagMissing(tagName)).thenReturn(true)
 
         viewModel.updateUiState(tagName)
 
@@ -94,14 +101,15 @@ class TagDialogViewModelTest {
     }
 
     @Test
-    fun validateValidTag() {
+    fun validateValidTag() = runTest {
         val hewTagName = "tag2"
         whenever(fakeTagsRepository.isTagValid(hewTagName)).thenReturn(true)
-        whenever(fakeTagsRepository.isTagConflict(hewTagName, tagName)).thenReturn(false)
 
         viewModel.updateUiState(hewTagName)
 
         assertNull(viewModel.uiState.value?.errorMsg)
+        verify(fakeTagsRepository, never()).isTagMissing(any())
+        verify(fakeTagsRepository, never()).isTagConflict(any(), any())
     }
 
     @Test
@@ -114,7 +122,7 @@ class TagDialogViewModelTest {
     }
 
     @Test
-    fun editTagWithNewName() {
+    fun editTagWithNewName() = runTest {
         val newTagName = "tag2"
         viewModel.updateUiState(newTagName)
         whenever(fakeTagsRepository.isTagConflict(newTagName, tagName)).thenReturn(false)
@@ -127,7 +135,7 @@ class TagDialogViewModelTest {
     }
 
     @Test
-    fun editTagWithConflict() {
+    fun editTagWithConflict() = runTest {
         val newTagName = "tag2"
         viewModel.updateUiState(newTagName)
         whenever(fakeTagsRepository.isTagConflict(newTagName, tagName)).thenReturn(true)
@@ -142,7 +150,7 @@ class TagDialogViewModelTest {
     }
 
     @Test
-    fun editTagWithError() {
+    fun editTagWithError() = runTest {
         val newTagName = "tag2"
         viewModel.updateUiState(newTagName)
         whenever(fakeTagsRepository.isTagConflict(newTagName, tagName)).thenReturn(false)
@@ -155,7 +163,7 @@ class TagDialogViewModelTest {
     }
 
     @Test
-    fun renameTagValid() {
+    fun renameTagValid() = runTest {
         val newTagName = "tag2"
         viewModel.updateUiState(newTagName)
         whenever(fakeTagsRepository.renameTag(newTagName, tag)).thenReturn(true)
@@ -167,7 +175,7 @@ class TagDialogViewModelTest {
     }
 
     @Test
-    fun renameTagError() {
+    fun renameTagError() = runTest {
         val newTagName = "tag2"
         viewModel.updateUiState(newTagName)
         whenever(fakeTagsRepository.renameTag(newTagName, tag)).thenReturn(false)
@@ -176,5 +184,83 @@ class TagDialogViewModelTest {
 
         assertEquals(viewModel.uiState.value?.tagName, newTagName)
         assertTrue(viewModel.event.value is TagDialogEvent.ShowErrorEvent)
+    }
+
+    @Test
+    fun renameTagIfValidRejectsDuplicateTapsWhileInFlight() = runTest {
+        val conflictGate = CompletableDeferred<Boolean>()
+        val renameGate = CompletableDeferred<Boolean>()
+        val gatingRepo = GatingTagsRepository(conflictGate = conflictGate, renameGate = renameGate)
+        val vm = TagDialogViewModel(gatingRepo, ValidateTagUseCase(gatingRepo, collaboratorsRepository))
+        vm.start(tag)
+        vm.updateUiState("tag2")
+
+        vm.renameTagIfValid()
+        vm.renameTagIfValid()
+        vm.renameTag()
+
+        assertEquals(1, gatingRepo.conflictCalls)
+        assertEquals(0, gatingRepo.renameCalls)
+
+        conflictGate.complete(false)
+        assertEquals(1, gatingRepo.renameCalls)
+
+        vm.renameTagIfValid()
+        assertEquals(1, gatingRepo.conflictCalls)
+        assertEquals(1, gatingRepo.renameCalls)
+
+        renameGate.complete(true)
+        assertTrue(vm.event.value is TagDialogEvent.FinishEvent)
+    }
+
+    @Test
+    fun renameTagRejectsDuplicateTapsUntilActiveRenameCompletes() = runTest {
+        val firstGate = CompletableDeferred<Boolean>()
+        val secondGate = CompletableDeferred<Boolean>()
+        val gatingRepo = GatingTagsRepository(renameGates = ArrayDeque(listOf(firstGate, secondGate)))
+        val vm = TagDialogViewModel(gatingRepo, ValidateTagUseCase(gatingRepo, collaboratorsRepository))
+        vm.start(tag)
+        vm.updateUiState("tag2")
+
+        vm.renameTag()
+        vm.renameTag()
+        assertEquals(1, gatingRepo.renameCalls)
+
+        firstGate.complete(false)
+        assertTrue(vm.event.value is TagDialogEvent.ShowErrorEvent)
+
+        vm.renameTag()
+        assertEquals(2, gatingRepo.renameCalls)
+        secondGate.complete(true)
+        assertTrue(vm.event.value is TagDialogEvent.FinishEvent)
+    }
+
+    private class GatingTagsRepository(
+        private val conflictGate: CompletableDeferred<Boolean>? = null,
+        private val renameGate: CompletableDeferred<Boolean>? = null,
+        private val renameGates: ArrayDeque<CompletableDeferred<Boolean>> = ArrayDeque(),
+    ) : TagsRepository {
+        var conflictCalls = 0
+        var renameCalls = 0
+
+        override fun saveTag(tagName: String): Boolean = true
+        override suspend fun saveTagAsync(tagName: String): Boolean = true
+        override fun isTagValid(tagName: String): Boolean = true
+        override suspend fun isTagMissing(tagName: String): Boolean = true
+        override suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean {
+            conflictCalls++
+            return conflictGate?.await() ?: false
+        }
+        override suspend fun getCanonicalTagName(tagName: String): String = tagName
+        override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean {
+            renameCalls++
+            return renameGates.removeFirstOrNull()?.await() ?: renameGate?.await() ?: true
+        }
+        override suspend fun allTags(): List<TagItem> = emptyList()
+        override suspend fun searchTags(query: String): List<TagItem> = emptyList()
+        override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = emptyFlow()
+        override suspend fun suggestTags(query: String): List<String> = emptyList()
+        override suspend fun deleteTag(tag: Tag) = Unit
+        override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
     }
 }

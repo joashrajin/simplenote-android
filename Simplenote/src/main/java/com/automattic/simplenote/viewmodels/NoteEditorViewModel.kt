@@ -29,7 +29,7 @@ class NoteEditorViewModel @Inject constructor(
     }
 
     fun addTag(tagName: String, note: Note) {
-        when (val result = validateTagUseCase.isTagValid(tagName)) {
+        when (val result = validateTagUseCase.validateTagFormat(tagName)) {
             TagValidationResult.TagEmpty,
             TagValidationResult.TagTooLong,
             TagValidationResult.TagWithSpaces -> _event.value = NoteEditorEvent.InvalidTag

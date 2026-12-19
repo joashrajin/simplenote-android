@@ -37,25 +37,29 @@ class SimperiumTagsRepository @Inject constructor(
         }
     }
 
+    override suspend fun saveTagAsync(tagName: String): Boolean = withContext(ioDispatcher) {
+        saveTag(tagName)
+    }
+
     override fun isTagValid(tagName: String): Boolean {
         return TagUtils.hashTagValid(tagName)
     }
 
-    override fun isTagMissing(tagName: String): Boolean {
-        return TagUtils.isTagMissing(tagsBucket, tagName)
+    override suspend fun isTagMissing(tagName: String): Boolean = withContext(ioDispatcher) {
+        TagUtils.isTagMissing(tagsBucket, tagName)
     }
 
-    override fun isTagConflict(tagName: String, oldTagName: String): Boolean {
-        val isRenamingToLexical = TagUtils.hashTag(tagName).equals(TagUtils.hashTag(oldTagName))
-        return !isRenamingToLexical && !isTagMissing(tagName)
+    override suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean = withContext(ioDispatcher) {
+        val isRenamingToLexical = TagUtils.hashTag(tagName) == TagUtils.hashTag(oldTagName)
+        !isRenamingToLexical && !TagUtils.isTagMissing(tagsBucket, tagName)
     }
 
-    override fun getCanonicalTagName(tagName: String): String {
-        return TagUtils.getCanonicalFromLexical(tagsBucket, tagName) ?: tagName
+    override suspend fun getCanonicalTagName(tagName: String): String = withContext(ioDispatcher) {
+        TagUtils.getCanonicalFromLexical(tagsBucket, tagName) ?: tagName
     }
 
-    override fun renameTag(tagName: String, oldTag: Tag): Boolean {
-        return try {
+    override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = withContext(ioDispatcher) {
+        try {
             val index = (if (oldTag.hasIndex()) oldTag.index else null) ?: tagsBucket.count()
             oldTag.renameTo(oldTag.name, tagName, index, notesBucket)
             true

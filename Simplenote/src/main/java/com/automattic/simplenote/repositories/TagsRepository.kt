@@ -6,11 +6,12 @@ import kotlinx.coroutines.flow.Flow
 
 interface TagsRepository {
     fun saveTag(tagName: String): Boolean
+    suspend fun saveTagAsync(tagName: String): Boolean
     fun isTagValid(tagName: String): Boolean
-    fun isTagMissing(tagName: String): Boolean
-    fun isTagConflict(tagName: String, oldTagName: String): Boolean
-    fun getCanonicalTagName(tagName: String): String
-    fun renameTag(tagName: String, oldTag: Tag): Boolean
+    suspend fun isTagMissing(tagName: String): Boolean
+    suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean
+    suspend fun getCanonicalTagName(tagName: String): String
+    suspend fun renameTag(tagName: String, oldTag: Tag): Boolean
     suspend fun allTags(): List<TagItem>
     suspend fun searchTags(query: String): List<TagItem>
 

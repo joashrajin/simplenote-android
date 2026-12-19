@@ -8,6 +8,7 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.viewmodels.NoteListViewModel
@@ -126,6 +127,97 @@ class NotesActivityTabletResumeSelectionTest {
 
         assertEquals(FIRST_CONTENT, settledStoredContent(FIRST_KEY))
         assertEquals(NEWER_REVISION, settledStoredContent(SECOND_KEY))
+    }
+
+    @Test
+    fun aFreshStartWithAnEmptyListOpensTheFirstNoteOnceNotesArrive() {
+        openNotesWithAnEmptyList()
+
+        saveNote(FIRST_KEY, FIRST_CONTENT, minutesAgo = 1)
+
+        waitUntil("the pane opens the arriving note") { paneKey() == FIRST_KEY && paneText() == FIRST_CONTENT }
+        waitUntil("the list activates the arriving note") { activatedKey() == FIRST_KEY }
+    }
+
+    @Test
+    fun notesArrivingWhileAwayFromAnEmptyFreshStartOpenOnReturn() {
+        openNotesWithAnEmptyList()
+        controller.pause()
+        idle()
+        controller.stop()
+        saveNote(FIRST_KEY, FIRST_CONTENT, minutesAgo = 1)
+        waitUntil("the arriving note is stored") { storedContent(FIRST_KEY) == FIRST_CONTENT }
+
+        controller.restart().resume()
+
+        waitUntil("the pane opens the arriving note") { paneKey() == FIRST_KEY && paneText() == FIRST_CONTENT }
+        waitUntil("the list activates the arriving note") { activatedKey() == FIRST_KEY }
+    }
+
+    @Test
+    fun notesArrivingDuringASearchOpenOnlyOnceTheSearchCloses() {
+        openNotesWithAnEmptyList()
+        noteListFragment().searchNotes("note", true)
+        saveNote(FIRST_KEY, FIRST_CONTENT, minutesAgo = 1)
+        waitUntil("the search finds the arriving note") { listKeys() == listOf(FIRST_KEY) }
+        settle()
+        assertEquals(null, paneKey())
+        assertEquals(true, pane().isPlaceholderVisible())
+
+        noteListFragment().clearSearch()
+
+        waitUntil("the pane opens the first note") { paneKey() == FIRST_KEY && activatedKey() == FIRST_KEY }
+    }
+
+    @Test
+    fun anEmptyTagDoesNotMakeTheNextSearchOpenItsFirstResult() {
+        openNotes()
+        // Search shows the placeholder and drops the selection, as the search menu item does.
+        controller.get().showDetailPlaceholder()
+        noteListFragment().clearActivatedNote()
+        val viewModel: NoteListViewModel = ReflectionHelpers.getField(noteListFragment(), "mViewModel")
+        viewModel.refreshList(NoteFilter.InTag("no-such-tag"), true)
+        waitUntil("the empty tag shows") { listKeys().isEmpty() }
+
+        noteListFragment().searchNotes("note", true)
+        waitUntil("the search shows its results") { listKeys().size == 3 }
+        settle()
+
+        assertEquals(null, paneKey())
+        assertEquals(true, pane().isPlaceholderVisible())
+    }
+
+    @Test
+    fun loggingInAgainDropsTheOldNoteAndOpensTheFirstNewOne() {
+        openNotes()
+        selectInList(SECOND_KEY)
+
+        controller.get().startLoginActivity()
+        controller.pause()
+        idle()
+        controller.stop()
+        waitUntil("the old account's notes are gone") { application.mBuckets.notes.count() == 0 }
+        settle()
+        controller.restart().resume()
+        waitUntil("the pane leaves the old account's note") { paneKey() == null && pane().isPlaceholderVisible() }
+
+        saveNote(NEW_ACCOUNT_KEY, FIRST_CONTENT, minutesAgo = 1)
+
+        waitUntil("the new account's first note opens") {
+            paneKey() == NEW_ACCOUNT_KEY && activatedKey() == NEW_ACCOUNT_KEY
+        }
+    }
+
+    // Before the first sync after logging in: the list is empty when the activity starts.
+    private fun openNotesWithAnEmptyList() {
+        val notes = application.mBuckets.notes
+        listOf(FIRST_KEY, SECOND_KEY, THIRD_KEY).forEach { notes.get(it).delete() }
+        waitUntil("the notes are removed") { notes.count() == 0 }
+        settle()
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        settle()
+        assertEquals(emptyList<String>(), listKeys())
+        assertEquals(true, pane().isPlaceholderVisible())
     }
 
     private fun openNotes() {
@@ -258,6 +350,7 @@ class NotesActivityTabletResumeSelectionTest {
         private const val FIRST_KEY = "tablet-resume-first-note"
         private const val SECOND_KEY = "tablet-resume-second-note"
         private const val THIRD_KEY = "tablet-resume-third-note"
+        private const val NEW_ACCOUNT_KEY = "tablet-resume-new-account-note"
         private const val FIRST_CONTENT = "First note"
         private const val SECOND_CONTENT = "Second note"
         private const val THIRD_CONTENT = "Third note"

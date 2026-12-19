@@ -689,7 +689,7 @@ class NotesActivityTabletTrashedNoteTest {
         runCatching { application.mBuckets.notes.get(key).isMarkdownEnabled }.getOrNull()
 
     private fun storedModification(key: String): Long? =
-        runCatching { application.mBuckets.notes.get(key).modificationDate?.timeInMillis }.getOrNull()
+        runCatching { application.mBuckets.notes.get(key).modificationDate.timeInMillis }.getOrNull()
 
     // What the Empty Trash menu item and its confirmation do.
     private fun emptyTrashFromMenu() {

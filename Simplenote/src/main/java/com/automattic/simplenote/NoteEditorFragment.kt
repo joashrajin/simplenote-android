@@ -70,7 +70,6 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
-import com.automattic.simplenote.utils.AutoBullet
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.ContextUtils
 import com.automattic.simplenote.utils.DisplayUtils
@@ -92,6 +91,7 @@ import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel.NoteEditorEvent
+import com.automattic.simplenote.widgets.ChecklistTyping
 import com.automattic.simplenote.widgets.SimplenoteEditText
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
@@ -167,7 +167,7 @@ class NoteEditorFragment :
     private var mMatchOffsets: String? = null
     private var mSearchMatchIndexedContent: String? = null
     private val mSearchMatchCharacterLocations = SparseIntArray()
-    private var mCurrentCursorPosition = 0
+    private var mChecklistTyping: ChecklistTyping? = null
     private var mHistoryBottomSheet: HistoryBottomSheetDialog? = null
 
     // A remote update of the open note arrived while the history sheet was showing a revision in the editor.
@@ -472,6 +472,7 @@ class NoteEditorFragment :
         mRootView = rootView
         val contentEditText: SimplenoteEditText = rootView.findViewById(R.id.note_content)
         mContentEditText = contentEditText
+        mChecklistTyping = ChecklistTyping(contentEditText)
         // DODROID-884: don't persist the (potentially huge) note body in saved instance
         // state — it overflows the binder transaction limit on activityStopped. The content
         // is restored from Simperium (mNote.getContent()) on resume, so view-state text is
@@ -1470,7 +1471,7 @@ class NoteEditorFragment :
             }
 
             afterTextChanged(contentEditText.text)
-            contentEditText.processChecklists()
+            contentEditText.processChecklistsOutsideUndoHistory()
             viewModel!!.update(mNote!!)
             mHasTypedSinceShown = false
         }
@@ -1536,7 +1537,7 @@ class NoteEditorFragment :
     }
 
     override fun afterTextChanged(editable: Editable) {
-        attemptAutoList(editable)
+        mChecklistTyping?.afterTextChanged(editable)
         setTitleSpan(editable)
     }
 
@@ -1551,10 +1552,7 @@ class NoteEditorFragment :
 
         clearSearchMatches()
 
-        // Temporarily remove the text watcher as we process checklists to prevent callback looping
-        mContentEditText!!.removeTextChangedListener(this)
-        mContentEditText!!.processChecklists(start, count)
-        mContentEditText!!.addTextChangedListener(this)
+        mChecklistTyping?.onTextChanged(this, start, count)
     }
 
     private fun clearSearchMatches() {
@@ -1602,13 +1600,6 @@ class NoteEditorFragment :
         val titleEndPosition = if (newLinePosition > 0) newLinePosition else editable.length
         editable.setSpan(RelativeSizeSpan(1.3f), 0, titleEndPosition, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
         editable.setSpan(StyleSpan(Typeface.BOLD), 0, titleEndPosition, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
-    }
-
-    private fun attemptAutoList(editable: Editable) {
-        val oldCursorPosition = mCurrentCursorPosition
-        mCurrentCursorPosition = mContentEditText!!.selectionStart
-        AutoBullet.apply(editable, oldCursorPosition, mCurrentCursorPosition)
-        mCurrentCursorPosition = mContentEditText!!.selectionStart
     }
 
     private fun saveAndSyncNote() {
@@ -1946,7 +1937,7 @@ class NoteEditorFragment :
     // Checks if cursor is at a URL when the selection changes
     // If it is a URL, show the contextual action bar
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
-        mCurrentCursorPosition = selEnd
+        mChecklistTyping?.cursorPosition = selEnd
 
         if (selStart == selEnd) {
             val noteContent = mContentEditText!!.text ?: return

@@ -114,6 +114,9 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Ruby lint (matches Dangerfile)
 bundle exec rubocop --force-exclusion
+
+# Verify all GitHub Actions workflows pin external references to 40-character commit SHAs
+./tools/check-workflow-pinning.sh
 ```
 
 ### Formatting & Lint Checks

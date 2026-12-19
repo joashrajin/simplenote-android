@@ -1,0 +1,191 @@
+package com.automattic.simplenote.models
+
+import com.simperium.client.Bucket
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
+
+/**
+ * Bucket.sync and Bucket.remove run on a pool with several threads, so two writes of one note can be stored in
+ * reverse. These tests hold that pool and run its work in the order that loses data without the queue.
+ */
+class NoteWriteQueueTest {
+    // A removal blocks its pool thread while Simperium still holds a save of the note.
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(20)
+
+    private val fixture = NotesBucketFixture()
+    private val bucket = fixture.bucket
+    private val pool = fixture.pool
+
+    @Test
+    fun theNewerOfTwoSavesWinsWhenThePoolRunsTheNewestFirst() {
+        fixture.addSyncedNote(KEY, "synced")
+
+        save("first")
+        save("second")
+        pool.runAllNewestFirst()
+
+        assertEquals("second", fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aSaveMadeBetweenStoresStillWins() {
+        fixture.addSyncedNote(KEY, "synced")
+
+        save("first")
+        save("second")
+        pool.runNext()
+        save("third")
+        pool.runAllNewestFirst()
+
+        assertEquals("third", fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aSaveEqualToTheSyncedCopyDoesNotHoldBackTheNextOne() {
+        fixture.addSyncedNote(KEY, "synced")
+
+        // Simperium reports no save whose content equals the copy it last synced.
+        save("synced")
+        save("typed")
+        pool.runAllNewestFirst()
+        save("typed again")
+        pool.runAllNewestFirst()
+
+        assertEquals("typed again", fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aDeletedNoteStaysDeletedWhenItsSavesAreStoredLate() {
+        fixture.addSyncedNote(KEY, "synced")
+
+        save("first")
+        save("second")
+        pool.runNext()
+        bucket.get(KEY).delete()
+        // Another pool thread removes the note before the second save is stored.
+        pool.runNewest()
+        pool.runAll()
+
+        assertNull(fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aSaveAfterADeleteDoesNotBringTheNoteBack() {
+        fixture.addSyncedNote(KEY, "synced")
+        val held = bucket.get(KEY)
+
+        bucket.get(KEY).delete()
+        pool.runAll()
+        held.content = "typed after the delete"
+        held.save()
+        pool.runAll()
+
+        assertNull(fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aNoteThatCameBackAfterADeleteCanBeSaved() {
+        fixture.addSyncedNote(KEY, "synced")
+        bucket.get(KEY).delete()
+        pool.runAll()
+
+        // Another device restored it.
+        fixture.addSyncedNote(KEY, "restored")
+        save("typed")
+        pool.runAll()
+
+        assertEquals("typed", fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aRemoteDeleteDropsTheWaitingSave() {
+        fixture.addSyncedNote(KEY, "synced")
+        save("first")
+        save("second")
+
+        fixture.store.rows.remove(KEY)
+        fixture.ghosts.deleteGhost(bucket, KEY)
+        bucket.notifyOnNetworkChangeListeners(Bucket.ChangeType.REMOVE, KEY)
+        pool.runNext()
+        // Only the save already with the bucket ran.
+        fixture.store.rows.remove(KEY)
+        pool.runAll()
+
+        assertNull(fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aLogoutDropsTheWaitingSave() {
+        fixture.addSyncedNote(KEY, "synced")
+        save("first")
+        save("second")
+
+        bucket.reset()
+        pool.runNext()
+        // Only the save already with the bucket ran.
+        fixture.store.rows.clear()
+        pool.runAll()
+
+        assertNull(fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun changingANoteAfterSavingItDoesNotChangeWhatIsStoredOrReported() {
+        fixture.addSyncedNote(KEY, "synced")
+        val reported = ArrayList<String>()
+        bucket.addOnSaveObjectListener { _, note -> reported.add(note.content) }
+        val note = bucket.get(KEY)
+
+        note.content = "saved"
+        note.save()
+        note.content = "still being typed"
+        pool.runAll()
+
+        assertEquals("saved", fixture.storedContent(KEY))
+        assertEquals(listOf("saved"), reported)
+    }
+
+    @Test
+    fun savesOfDifferentNotesDoNotWaitForEachOther() {
+        fixture.addSyncedNote(KEY, "synced")
+        fixture.addSyncedNote(OTHER_KEY, "other synced")
+
+        save("typed")
+        save("other typed", OTHER_KEY)
+        // The newest task is the other note's save; the first note's is still held.
+        pool.runNewest()
+
+        assertEquals("other typed", fixture.storedContent(OTHER_KEY))
+        assertEquals("synced", fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aNoteOfABucketWithoutAQueueIsSavedDirectly() {
+        val plainBucket = mock<Bucket<Note>>()
+        val note = Note(KEY)
+        note.setBucket(plainBucket)
+
+        note.save()
+        note.delete()
+
+        verify(plainBucket).sync(note)
+        verify(plainBucket).remove(note)
+    }
+
+    private fun save(content: String, key: String = KEY) {
+        val note = bucket.get(key)
+        note.content = content
+        note.save()
+    }
+
+    companion object {
+        private const val KEY = "note"
+        private const val OTHER_KEY = "other-note"
+    }
+}

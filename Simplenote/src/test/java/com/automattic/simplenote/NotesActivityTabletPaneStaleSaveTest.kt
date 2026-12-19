@@ -8,6 +8,11 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.PrefUtils
+import com.simperium.client.Ghost
+import com.simperium.client.GhostStorageProvider
+import com.simperium.client.RemoteChange
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -195,6 +200,93 @@ class NotesActivityTabletPaneStaleSaveTest {
         assertTrue(stored.tags.contains(TAG))
         assertEquals(TYPED_CONTENT, paneText())
     }
+
+    @Test
+    fun anUnstoredWidgetEditMadeWhileAwayIsShownAndNotOverwritten() {
+        openNotes()
+        lateinit var store: LaggingStore
+
+        awayFromNotes {
+            store = lagNotesStore()
+            val note: Note = application.mBuckets.notes.get(OPEN_KEY)
+            note.content = WIDGET_CONTENT
+            note.save()
+        }
+        assertEquals(WIDGET_CONTENT, paneText())
+
+        // A whole-note save from the pane must not write its old text over the edit.
+        pane().onTagAdded(TAG)
+        runAutosave()
+        store.catchUp()
+
+        assertEquals(WIDGET_CONTENT, settledStoredContent(OPEN_KEY))
+        assertEquals(WIDGET_CONTENT, paneText())
+    }
+
+    @Test
+    fun aRemoteChangeThatArrivesBeforeTheOwnSaveIsStoredIsKept() {
+        markSynced(OPEN_KEY, version = 1)
+        openNotes()
+        editor().setText(TYPED_CONTENT)
+        val store = lagNotesStore()
+        runAutosave()
+
+        applyRemoteTag(OPEN_KEY, TAG, sourceVersion = 1)
+        settle()
+        store.catchUp()
+        settle()
+
+        val stored: Note = application.mBuckets.notes.get(OPEN_KEY)
+        assertEquals(TYPED_CONTENT, stored.content)
+        assertEquals(listOf(TAG), stored.tags)
+        assertEquals(TYPED_CONTENT, paneText())
+    }
+
+    @Test
+    fun historyOpensOnceTheEditorsSaveSyncedAsTheSecondVersion() {
+        markSynced(OPEN_KEY, version = 1)
+        openNotes()
+        editor().setText(TYPED_CONTENT)
+        runAutosave()
+        waitUntil("the typing is stored") { storedContent(OPEN_KEY) == TYPED_CONTENT }
+
+        // The server accepts the save.
+        application.mBuckets.notes.acknowledgeChange(
+            remoteChange(OPEN_KEY, sourceVersion = 1, JSONObject()),
+            null
+        )
+        pane().showHistory()
+        idle()
+
+        assertEquals(null, ShadowToast.getTextOfLatestToast())
+        assertTrue(pane().parentFragmentManager.fragments.any { it is HistoryBottomSheetDialog })
+    }
+
+    // What the first sync of a note leaves behind: its stored copy is the server's at [version].
+    private fun markSynced(key: String, version: Int) {
+        val bucket = application.mBuckets.notes
+        val synced = JSONObject(bucket.get(key).properties.toString())
+        ReflectionHelpers.getField<GhostStorageProvider>(bucket, "mGhostStore")
+            .saveGhost(bucket, Ghost(key, version, synced))
+    }
+
+    private fun applyRemoteTag(key: String, tag: String, sourceVersion: Int) {
+        val replaceTags = JSONObject().put("o", "r").put("v", JSONArray(listOf(tag)))
+        application.mBuckets.notes.applyRemoteChange(
+            remoteChange(key, sourceVersion, JSONObject().put(Note.TAGS_PROPERTY, replaceTags))
+        )
+    }
+
+    private fun remoteChange(key: String, sourceVersion: Int, patch: JSONObject) = RemoteChange(
+        "another-device",
+        key,
+        JSONArray(listOf("change-id")),
+        "change-version",
+        sourceVersion,
+        sourceVersion + 1,
+        RemoteChange.OPERATION_MODIFY,
+        patch
+    )
 
     private fun openNotes() {
         controller = Robolectric.buildActivity(NotesActivity::class.java).setup()

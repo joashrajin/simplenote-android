@@ -553,7 +553,8 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             lifecycleScope,
             importNotesJob,
             { Importer.fromUri(appContext, uri, notesRepo, tagsRepo) },
-            ::onImportResult
+            ::onImportResult,
+            onFinished = { logImportResult(it) },
         )
         if (job == null) {
             AppLog.add(AppLog.Type.IMPORT, "Another import is still running.")
@@ -565,23 +566,11 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
 
     private fun onImportResult(result: PreferencesStreams.ImportResult) {
         when (result) {
-            PreferencesStreams.ImportResult.Success -> {
-                toast(R.string.import_message_success)
-                AppLog.add(AppLog.Type.IMPORT, "Notes imported correctly!")
-            }
+            PreferencesStreams.ImportResult.Success -> toast(R.string.import_message_success)
             is PreferencesStreams.ImportResult.Failure -> when (result.reason) {
-                Importer.FailureReason.FileError -> {
-                    AppLog.add(AppLog.Type.IMPORT, "File error while importing note. Exception: " + result.message)
-                    toast(R.string.import_error_file)
-                }
-                Importer.FailureReason.ParseError -> {
-                    AppLog.add(AppLog.Type.IMPORT, "Parse error while importing note. Exception: " + result.message)
-                    toast(R.string.import_error_parse)
-                }
-                Importer.FailureReason.UnknownExportType -> {
-                    AppLog.add(AppLog.Type.IMPORT, "Unknown error while importing note. Exception: " + result.message)
-                    toast(R.string.import_unknown)
-                }
+                Importer.FailureReason.FileError -> toast(R.string.import_error_file)
+                Importer.FailureReason.ParseError -> toast(R.string.import_error_parse)
+                Importer.FailureReason.UnknownExportType -> toast(R.string.import_unknown)
             }
         }
     }
@@ -662,6 +651,22 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     companion object {
+        // Runs for every import, also when Settings closed before it ended, so it must not touch the fragment.
+        private fun logImportResult(result: PreferencesStreams.ImportResult) {
+            val message = when (result) {
+                PreferencesStreams.ImportResult.Success -> "Notes imported correctly!"
+                is PreferencesStreams.ImportResult.Failure -> when (result.reason) {
+                    Importer.FailureReason.FileError ->
+                        "File error while importing note. Exception: " + result.message
+                    Importer.FailureReason.ParseError ->
+                        "Parse error while importing note. Exception: " + result.message
+                    Importer.FailureReason.UnknownExportType ->
+                        "Unknown error while importing note. Exception: " + result.message
+                }
+            }
+            AppLog.add(AppLog.Type.IMPORT, message)
+        }
+
         // "wt" truncates a larger existing file; some providers reject it, and "w" is still better than failing.
         @VisibleForTesting
         @JvmStatic

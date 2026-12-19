@@ -97,7 +97,9 @@ object PreferencesStreams {
     /**
      * Returns [inFlight] untouched while it is still active, and null while an import started anywhere else is
      * running, so overlapping imports do not run. [isImportRunning] stays set until the returned job completes.
-     * [import] runs off Main under [NonCancellable] and must not touch fragment lifecycle.
+     * [import] runs off Main under [NonCancellable] and must not touch fragment lifecycle. [onFinished] gets the
+     * result on that same thread, also when the scope was cancelled first, while [onResult] only gets it on a live
+     * scope.
      */
     @JvmOverloads
     fun importNotes(
@@ -106,6 +108,7 @@ object PreferencesStreams {
         import: suspend () -> Unit,
         onResult: Consumer<ImportResult>,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        onFinished: Consumer<ImportResult> = Consumer {},
     ): Job? {
         if (inFlight?.isActive == true) {
             return inFlight
@@ -115,7 +118,7 @@ object PreferencesStreams {
         }
         val job = scope.launch {
             val result = withContext(NonCancellable + ioDispatcher) {
-                try {
+                val finished: ImportResult = try {
                     import()
                     ImportResult.Success
                 } catch (e: CancellationException) {
@@ -125,6 +128,8 @@ object PreferencesStreams {
                 } catch (e: Exception) {
                     ImportResult.Failure(Importer.FailureReason.FileError, e.message)
                 }
+                onFinished.accept(finished)
+                finished
             }
             if (isActive) {
                 onResult.accept(result)

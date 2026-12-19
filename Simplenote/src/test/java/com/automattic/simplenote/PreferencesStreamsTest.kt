@@ -513,4 +513,28 @@ class PreferencesStreamsTest {
         assertFalse(imported)
         assertFalse(PreferencesStreams.isImportRunning)
     }
+
+    @Test
+    fun onFinishedGetsTheResultEvenWhenTheScopeWasCancelledDuringTheImport() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val gate = CompletableDeferred<Unit>()
+        val finished = mutableListOf<PreferencesStreams.ImportResult>()
+        val results = mutableListOf<PreferencesStreams.ImportResult>()
+
+        PreferencesStreams.importNotes(
+            scope,
+            null,
+            { gate.await() },
+            { results.add(it) },
+            StandardTestDispatcher(testScheduler),
+            { finished.add(it) },
+        )
+        runCurrent()
+        scope.cancel()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf(PreferencesStreams.ImportResult.Success), finished)
+        assertTrue(results.isEmpty())
+    }
 }

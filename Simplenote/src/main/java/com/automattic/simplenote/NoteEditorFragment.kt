@@ -895,7 +895,9 @@ class NoteEditorFragment :
                 true
             }
             R.id.menu_copy -> {
-                if (BrowserUtils.copyToClipboard(requireContext(), mNote!!.publishedUrl)) {
+                // A menu opened before the pane lost its note can still offer the item.
+                val note = mNote ?: return true
+                if (BrowserUtils.copyToClipboard(requireContext(), note.publishedUrl)) {
                     HapticFeedbackUtils.performConfirm(mRootView)
                     Snackbar.make(mRootView!!, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
                 } else {
@@ -906,12 +908,13 @@ class NoteEditorFragment :
                 true
             }
             R.id.menu_copy_internal -> {
+                val note = mNote ?: return true
                 AnalyticsTracker.track(
                     AnalyticsTracker.Stat.INTERNOTE_LINK_COPIED,
                     AnalyticsTracker.CATEGORY_LINK,
                     "internote_link_copied_editor"
                 )
-                val noteLink = SimplenoteLinkify.getNoteLinkWithTitle(mNote!!.title, mNote!!.simperiumKey)
+                val noteLink = SimplenoteLinkify.getNoteLinkWithTitle(note.title, note.simperiumKey)
                 if (BrowserUtils.copyToClipboard(requireContext(), noteLink)) {
                     HapticFeedbackUtils.performConfirm(mRootView)
                     Snackbar.make(mRootView!!, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
@@ -942,7 +945,8 @@ class NoteEditorFragment :
             R.id.menu_pin -> {
                 HapticFeedbackUtils.performConfirm(mRootView)
                 NoteUtils.setNotePin(mNote, !item.isChecked, requireActivity()) { refreshed ->
-                    if (refreshed != null) {
+                    // The pane may show another note by the time the pin is stored.
+                    if (refreshed != null && refreshed.simperiumKey == mNote?.simperiumKey) {
                         mNote = refreshed
                     }
 
@@ -1208,12 +1212,14 @@ class NoteEditorFragment :
     fun setNote(noteID: String?, matchOffsets: String?) {
         mAutoSaveHandler?.removeCallbacks(mAutoSaveRunnable)
 
-        if (noteID != mNote?.simperiumKey) {
-            closeSheetsBeforeNoteChange()
-        }
+        val endedHistoryPreview = noteID != mNote?.simperiumKey && closeSheetsBeforeNoteChange()
 
         mPlaceholderView!!.visibility = View.GONE
-        saveNote()
+        // The editor's own edits were saved when History opened, and since then it held a revision and maybe an
+        // update it never applied. Saving now could write that older copy over the stored note.
+        if (!endedHistoryPreview) {
+            saveNote()
+        }
         setMatchOffsets(matchOffsets)
         loadNote(noteID)
     }
@@ -1276,8 +1282,10 @@ class NoteEditorFragment :
     /**
      * Closes the history and share sheets before the pane shows another note or none. Each sheet was opened for
      * the note the pane showed then, and must not restore a revision into, publish or share a different one.
+     * Returns true if this ended a History preview, after which the note being left must not be saved.
      */
-    private fun closeSheetsBeforeNoteChange() {
+    private fun closeSheetsBeforeNoteChange(): Boolean {
+        val endsHistoryPreview = isHistoryPreviewActive()
         // A remote update held while History showed belongs to the note the pane leaves; applying it now would
         // make that note current again, e.g. over the placeholder.
         mHasRemoteUpdateDuringHistory = false
@@ -1293,6 +1301,7 @@ class NoteEditorFragment :
         mPublishResultSnackbar = null
         mPublishNoteKey = null
         mHideActionOnSuccess = false
+        return endsHistoryPreview
     }
 
     // True while the user is typing in this editor: its content or tag field has the focus.
@@ -1313,7 +1322,7 @@ class NoteEditorFragment :
     fun leaveRemovedNote() {
         val note = mNote ?: return
         mAutoSaveHandler?.removeCallbacks(mAutoSaveRunnable)
-        closeSheetsBeforeNoteChange()
+        val endedHistoryPreview = closeSheetsBeforeNoteChange()
 
         val isStillStored = try {
             mNotesBucket.get(note.simperiumKey)
@@ -1324,7 +1333,10 @@ class NoteEditorFragment :
 
         val content = mContentEditText?.plainTextContent ?: ""
         val message = if (isStillStored) {
-            saveNote()
+            // As in setNote: after a History preview there is nothing of the editor's own left to save.
+            if (!endedHistoryPreview) {
+                saveNote()
+            }
             R.string.note_trashed_elsewhere_while_editing
         } else if (mHasTypedSinceShown && !mIsLoadingNote && content.isNotBlank()) {
             saveAsNewNote(note, content)
@@ -1978,7 +1990,8 @@ class NoteEditorFragment :
             mPublishNoteKey = mNote!!.simperiumKey
 
             mNoteEditorStreams!!.setPublished(mNote!!.simperiumKey, isPublished) { refreshed ->
-                if (refreshed != null) {
+                // The pane may show another note by the time the publish is stored.
+                if (refreshed != null && refreshed.simperiumKey == mNote?.simperiumKey) {
                     mNote = refreshed
                 }
             }
@@ -2048,6 +2061,11 @@ class NoteEditorFragment :
     }
 
     private fun publishNote() {
+        // A menu opened before the pane lost its note can still offer Publish.
+        if (mNote == null) {
+            return
+        }
+
         if (!NetworkUtils.isNetworkAvailable(requireContext())) {
             Toast.makeText(requireContext(), R.string.error_network_required, Toast.LENGTH_LONG).show()
             return
@@ -2063,6 +2081,10 @@ class NoteEditorFragment :
     }
 
     private fun unpublishNote() {
+        if (mNote == null) {
+            return
+        }
+
         if (!NetworkUtils.isNetworkAvailable(requireContext())) {
             Toast.makeText(requireContext(), R.string.error_network_required, Toast.LENGTH_LONG).show()
             return

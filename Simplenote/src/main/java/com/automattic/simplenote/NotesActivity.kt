@@ -1025,7 +1025,12 @@ class NotesActivity :
                 // The pane's note is among those being purged: leave it before the purge's refreshes arrive.
                 mNoteListFragment?.beginLocalRemoval(null)
                 showDetailPlaceholder()
-                mNotesActivityStreams!!.emptyTrash { showDetailPlaceholder() }
+                mNotesActivityStreams!!.emptyTrash {
+                    // The pane showed the placeholder before the purge; leave a note the user opened meanwhile.
+                    if (mNoteListFragment?.hasSelection() != true) {
+                        showDetailPlaceholder()
+                    }
+                }
                 setIconAfterAnimation(item, R.drawable.ic_trash_disabled_24dp, R.string.empty_trash)
                 AnalyticsTracker.track(
                     LIST_TRASH_EMPTIED,
@@ -1778,6 +1783,8 @@ class NotesActivity :
             mNoteEditorFragment!!.clearMarkdown()
             mNoteEditorFragment!!.hideMarkdown()
             mIsShowingMarkdown = false
+            // The menu still holds the note's items, e.g. in an overflow menu that is open.
+            invalidateOptionsMenu()
         }
     }
 

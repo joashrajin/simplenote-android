@@ -382,6 +382,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         return noteToOpen?.simperiumKey
     }
 
+    // True while the list has a note selected for the pane, or is about to select one.
+    fun hasSelection(): Boolean = activatedNoteId != null || pendingSelectedNoteId != null || pendingSelectFirstNote
+
     // After [beginLocalRemoval]: opens the note it returned if the list still has it, else the placeholder.
     fun finishLocalRemoval(noteToOpen: String?) {
         val activity = getActivity()

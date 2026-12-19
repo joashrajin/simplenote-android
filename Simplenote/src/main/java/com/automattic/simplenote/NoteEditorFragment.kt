@@ -135,7 +135,6 @@ class NoteEditorFragment :
     private var mTagInput: TagsMultiAutoCompleteTextView? = null
     private var mAutoSaveHandler: Handler? = null
     private var mPublishTimeoutHandler: Handler? = null
-    private var mHistoryTimeoutHandler: Handler? = null
     private var mPlaceholderView: LinearLayout? = null
     private var mLinkAutocompleteAdapter: CursorAdapter? = null
     private var mTagAutocompleteAdapter: CursorAdapter? = null
@@ -192,24 +191,6 @@ class NoteEditorFragment :
 
     private var mNoteEditorStreams: NoteEditorStreams? = null
 
-    // Hides the history bottom sheet if no revisions are loaded
-    private val mHistoryTimeoutRunnable = Runnable {
-        if (!isAdded) {
-            return@Runnable
-        }
-
-        requireActivity().runOnUiThread {
-            val historyBottomSheet = mHistoryBottomSheet!!
-            val dialog = historyBottomSheet.dialog
-
-            if (dialog != null && dialog.isShowing && !historyBottomSheet.isHistoryLoaded) {
-                historyBottomSheet.dismiss()
-                Toast.makeText(activity, R.string.error_history, Toast.LENGTH_LONG).show()
-                refreshRemoteUpdateHeldDuringHistory()
-                mIsHistoryPreviewActive = false
-            }
-        }
-    }
     private var mInfoBottomSheet: InfoBottomSheetDialog? = null
     private var mShareBottomSheet: ShareBottomSheetDialog? = null
 
@@ -369,7 +350,6 @@ class NoteEditorFragment :
 
         mAutoSaveHandler = Handler()
         mPublishTimeoutHandler = Handler()
-        mHistoryTimeoutHandler = Handler()
 
         mMatchHighlighter = TextHighlighter(
             requireActivity(),
@@ -815,8 +795,6 @@ class NoteEditorFragment :
 
         mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
 
-        mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
-
         mHighlighter!!.stop()
         saveNote()
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)")
@@ -1125,12 +1103,9 @@ class NoteEditorFragment :
     }
 
     fun showHistory() {
-        if (mNote != null && mNote!!.version > 1) {
+        if (mNote != null) {
             mContentEditText!!.clearFocus()
-            mHistoryTimeoutHandler!!.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
             showHistorySheet()
-        } else {
-            Toast.makeText(activity, R.string.error_history, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1265,7 +1240,6 @@ class NoteEditorFragment :
         showNoteAfterHistory()
         mIsHistoryPreviewActive = false
         historyBottomSheet.dismissAllowingStateLoss()
-        mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
     }
 
     private fun refreshContent(isNoteUpdate: Boolean, saveUpdate: Boolean = true) {
@@ -1708,8 +1682,6 @@ class NoteEditorFragment :
         mIsHistoryPreviewActive = false
 
         dismissBottomSheet(mHistoryBottomSheet)
-
-        mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
     }
 
     override fun onHistoryUpdateNote(content: String) {
@@ -1967,11 +1939,6 @@ class NoteEditorFragment :
     private fun showHistorySheet() {
         val historyBottomSheet = mHistoryBottomSheet
         if (isAdded && historyBottomSheet != null && !historyBottomSheet.isAdded) {
-            // Request revisions for the current note
-            val revisionsRequestGeneration = historyBottomSheet.beginRevisionsRequest()
-            mNoteEditorStreams!!.getRevisions(mNote!!.simperiumKey, MAX_REVISIONS) { result ->
-                mHistoryBottomSheet!!.onRevisionsResult(revisionsRequestGeneration, result)
-            }
             saveNote()
 
             historyBottomSheet.show(requireFragmentManager(), mNote!!)
@@ -2174,8 +2141,6 @@ class NoteEditorFragment :
         private const val STATE_CONTENT_HAS_FOCUS = "state_content_has_focus"
         private const val STATE_KEYBOARD_DISMISSED = "state_keyboard_dismissed"
         private const val AUTOSAVE_DELAY_MILLIS = 2000L
-        private const val MAX_REVISIONS = 30
         private const val PUBLISH_TIMEOUT = 20000L
-        private const val HISTORY_TIMEOUT = 10000L
     }
 }

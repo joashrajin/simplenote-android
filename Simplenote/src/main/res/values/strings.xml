@@ -263,6 +263,13 @@
     <string name="restore">Restore</string>
     <string name="history">History</string>
     <string name="error_history">Couldn\'t retrieve history.</string>
+    <string name="history_close">Close</string>
+    <string name="history_empty_title">No history yet</string>
+    <string name="history_empty_message">Previous versions will appear here after you edit and sync this note.</string>
+    <string name="history_offline_title">You\'re offline</string>
+    <string name="history_offline_message">Connect to a network to load note history.</string>
+    <string name="history_error_title">Couldn\'t load history</string>
+    <string name="history_error_message">Something went wrong while loading note history. Try again.</string>
     <string name="wordpress_post">WordPress Post</string>
     <string name="send_post">Post</string>
     <string name="wordpress_post_draft">Set status to draft</string>

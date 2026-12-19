@@ -439,6 +439,24 @@ class SimperiumNotesRepositoryWritesTest {
     }
 
     @Test
+    fun getRevisionsTimesOutWhenCallbacksStallPastTenSeconds() = runTest {
+        val note = mock<Note>()
+        whenever(notesBucket.get("key1")).thenReturn(note)
+
+        val result = async(coroutinesTestRule.testDispatcher) { repository.getRevisions("key1", 30) }
+        runCurrent()
+        val callbacks = revisionCallbacks(note)
+
+        coroutinesTestRule.testDispatcher.scheduler.advanceTimeBy(SimperiumNotesRepository.REVISIONS_TIMEOUT_MS)
+        runCurrent()
+
+        assertEquals(RevisionsResult.Timeout, result.await())
+        // Late callbacks after timeout must be ignored safely.
+        callbacks.onComplete(linkedMapOf(1 to note))
+        callbacks.onError(RuntimeException("late error"))
+    }
+
+    @Test
     fun noteChangesMapsEachBucketListenerCallback() = runTest {
         val events = mutableListOf<NoteChange>()
         val job = launch(coroutinesTestRule.testDispatcher) { repository.noteChanges().collect { events.add(it) } }

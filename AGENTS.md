@@ -20,7 +20,7 @@ This file provides guidance to coding agents when working with code in this repo
 
 ```
 :Simplenote       — Main application (com.automattic.simplenote)
-:PasscodeLock     — Passcode lock library (org.wordpress.passcodelock)
+:baselineprofile  — Baseline profile generator (com.automattic.simplenote.baselineprofile)
 ```
 
 ### Code Navigation (package: `com.automattic.simplenote`)
@@ -70,8 +70,11 @@ Based on recent merged PRs:
 
 ```bash
 bundle install
+git config core.hooksPath .githooks
 a8c-secrets decrypt
 ```
+
+Enabling `.githooks` activates `.githooks/pre-commit`, which checks staged files for `.editorconfig` rules (LF line endings, final newlines, trailing whitespace, and 120-character max lines for `.kt`/`.kts`) and runs `bundle exec rubocop --force-exclusion` on staged Ruby files.
 
 Secrets decrypt to `~/.a8c-secrets/<repo-id>/`, where `<repo-id>` is the content of `.a8c-secrets/repo-id`.
 Without them, debug builds fall back to `Simplenote/secrets.properties-example` and logging in fails; release builds refuse to run.
@@ -84,7 +87,6 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Build individual modules
 ./gradlew :Simplenote:assembleDebug
-./gradlew :PasscodeLock:assembleDebug
 
 # Install on device
 ./gradlew :Simplenote:installDebug
@@ -101,12 +103,24 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 # Unit tests (Simplenote only — where most tests live)
 ./gradlew :Simplenote:testDebugUnitTest
 
+# Screenshot verification (matches CI)
+./gradlew :Simplenote:verifyRoborazziDebug
+
 # Specific test class
 ./gradlew :Simplenote:testDebugUnitTest --tests "com.automattic.simplenote.viewmodels.TagsViewModelTest" --info
 
 # Specific test method
 ./gradlew :Simplenote:testDebugUnitTest --tests "com.automattic.simplenote.viewmodels.TagsViewModelTest.testMethodName" --info
+
+# Ruby lint (matches Dangerfile)
+bundle exec rubocop --force-exclusion
 ```
+
+### Formatting & Lint Checks
+
+- **Git pre-commit hook** (`.githooks/pre-commit`, enabled via `git config core.hooksPath .githooks`): enforces `.editorconfig` rules on staged text files (LF line endings, final newlines, trimmed trailing whitespace, 120-character max lines for `.kt`/`.kts`) and runs `bundle exec rubocop --force-exclusion` on staged Ruby files (`*.rb`, `Fastfile`, `Gemfile`, `Dangerfile`).
+- **Ruby lint**: `bundle exec rubocop --force-exclusion` (uses `.rubocop.yml`, matching `Dangerfile`).
+- **Android CI parity**: `.github/workflows/android-ci.yml` runs `:Simplenote:testDebugUnitTest`, `:Simplenote:verifyRoborazziDebug`, `lintDebug`, and `assembleDebug`.
 
 ### Build Configuration
 

@@ -53,9 +53,9 @@ class SimplenoteCrashLoggingDataProvider @Inject constructor(
     }
 
     // This provider is built during application field injection, before the injected bucket holder
-    // is assigned, so the repository (a Provider: the binding is unscoped, and a cached instance
-    // would freeze the snapshot) can only be resolved once the holder exists. Until then, preserve
-    // the legacy pre-init default of enabled analytics.
+    // is assigned, so the singleton repository is injected via Provider and only resolved once the
+    // holder exists (avoiding premature bucket construction or circular injection). Until then,
+    // preserve the legacy pre-init default of enabled analytics.
     internal fun analyticsEnabledForCrashLogging(): Boolean {
         if (!app.bucketsAreInitialized()) {
             return true

@@ -1,0 +1,372 @@
+package com.automattic.simplenote
+
+import android.os.Looper
+import android.view.View
+import android.widget.EditText
+import android.widget.SeekBar
+import androidx.preference.PreferenceManager
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.search.NoteFilter
+import com.automattic.simplenote.repositories.RevisionsResult
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.viewmodels.NoteListViewModel
+import org.junit.After
+import org.junit.AfterClass
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.BeforeClass
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
+import java.util.Calendar
+
+/**
+ * A large screen in landscape shows the note list and the editor pane side by side. A fresh NotesActivity opens
+ * the first note of the list in the pane. Coming back to it (Home and back, or another activity closing) or
+ * recreating it must keep the note the user opened instead: the navigation tags stream emits again on every
+ * resume, and when that emission selected the first note, the pane switched notes under an open history sheet,
+ * whose Restore then wrote the other note's old revision into the first note. The production Simplenote
+ * application runs, because the editor loads its notes from the application's notes bucket. Robolectric's Bouncy
+ * Castle refuses version 1 BKS key stores unless told otherwise, and the Simperium client loads one for its
+ * pinned certificates.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "large-land")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class NotesActivityTabletResumeSelectionTest {
+    private lateinit var application: Simplenote
+    private lateinit var controller: ActivityController<NotesActivity>
+
+    @Before
+    fun storeNotes() {
+        application = ApplicationProvider.getApplicationContext()
+        // The application cancels its sync worker when an activity resumes.
+        WorkManagerTestInitHelper.initializeTestWorkManager(application)
+        PreferenceManager.getDefaultSharedPreferences(application).edit()
+            .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
+            .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, false)
+            .commit()
+        // Newest first, so the list shows them in this order.
+        saveNote(FIRST_KEY, FIRST_CONTENT, minutesAgo = 1)
+        saveNote(SECOND_KEY, SECOND_CONTENT, minutesAgo = 2)
+        saveNote(THIRD_KEY, THIRD_CONTENT, minutesAgo = 3)
+        // Bucket.sync stores in the background, and the list only sees notes once they are stored.
+        waitUntil("the notes are stored") {
+            application.mBuckets.notes.count() == 3 &&
+                storedContent(FIRST_KEY) == FIRST_CONTENT &&
+                storedContent(SECOND_KEY) == SECOND_CONTENT &&
+                storedContent(THIRD_KEY) == THIRD_CONTENT
+        }
+        // The bucket tells its save listeners after storing. A late save event would reach the activity's note
+        // stream and refresh the list again, cancelling the first-note selection of a fresh start.
+        settle()
+    }
+
+    @After
+    fun closeNotes() {
+        runCatching { controller.pause().stop().destroy() }
+    }
+
+    @Test
+    fun aFreshStartOpensTheFirstNoteInThePane() {
+        openNotes()
+
+        assertEquals(listOf(FIRST_KEY, SECOND_KEY, THIRD_KEY), listKeys())
+        assertEquals(FIRST_KEY, activatedKey())
+        assertEquals(FIRST_KEY, paneKey())
+        assertEquals(FIRST_CONTENT, paneText())
+    }
+
+    @Test
+    fun returningToNotesKeepsTheSelectedNoteInThePane() {
+        openNotes()
+        selectInList(SECOND_KEY)
+
+        returnFromHome()
+
+        assertEquals(SECOND_KEY, activatedKey())
+        assertEquals(SECOND_KEY, paneKey())
+        assertEquals(SECOND_CONTENT, paneText())
+        assertEquals(FIRST_CONTENT, settledStoredContent(FIRST_KEY))
+    }
+
+    @Test
+    fun recreatingNotesKeepsTheRestoredNoteInThePane() {
+        openNotes()
+        selectInList(SECOND_KEY)
+
+        controller.recreate()
+        waitUntil("the recreated pane loads a note") { paneKey() != null }
+        settle()
+
+        assertEquals(SECOND_KEY, activatedKey())
+        assertEquals(SECOND_KEY, paneKey())
+        assertEquals(SECOND_CONTENT, paneText())
+    }
+
+    @Test
+    fun restoringARevisionAfterReturningLeavesTheFirstNoteAlone() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        val sheet = previewOlderRevisionOfThePaneNote()
+        assertEquals(OLDER_REVISION, paneText())
+
+        returnFromHome()
+        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 1
+        idle()
+        sheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
+
+        assertEquals(FIRST_CONTENT, settledStoredContent(FIRST_KEY))
+        assertEquals(NEWER_REVISION, settledStoredContent(SECOND_KEY))
+    }
+
+    @Test
+    fun aFreshStartWithAnEmptyListOpensTheFirstNoteOnceNotesArrive() {
+        openNotesWithAnEmptyList()
+
+        saveNote(FIRST_KEY, FIRST_CONTENT, minutesAgo = 1)
+
+        waitUntil("the pane opens the arriving note") { paneKey() == FIRST_KEY && paneText() == FIRST_CONTENT }
+        waitUntil("the list activates the arriving note") { activatedKey() == FIRST_KEY }
+    }
+
+    @Test
+    fun notesArrivingWhileAwayFromAnEmptyFreshStartOpenOnReturn() {
+        openNotesWithAnEmptyList()
+        controller.pause()
+        idle()
+        controller.stop()
+        saveNote(FIRST_KEY, FIRST_CONTENT, minutesAgo = 1)
+        waitUntil("the arriving note is stored") { storedContent(FIRST_KEY) == FIRST_CONTENT }
+
+        controller.restart().resume()
+
+        waitUntil("the pane opens the arriving note") { paneKey() == FIRST_KEY && paneText() == FIRST_CONTENT }
+        waitUntil("the list activates the arriving note") { activatedKey() == FIRST_KEY }
+    }
+
+    @Test
+    fun notesArrivingDuringASearchOpenOnlyOnceTheSearchCloses() {
+        openNotesWithAnEmptyList()
+        noteListFragment().searchNotes("note", true)
+        saveNote(FIRST_KEY, FIRST_CONTENT, minutesAgo = 1)
+        waitUntil("the search finds the arriving note") { listKeys() == listOf(FIRST_KEY) }
+        settle()
+        assertEquals(null, paneKey())
+        assertEquals(true, pane().isPlaceholderVisible())
+
+        noteListFragment().clearSearch()
+
+        waitUntil("the pane opens the first note") { paneKey() == FIRST_KEY && activatedKey() == FIRST_KEY }
+    }
+
+    @Test
+    fun anEmptyTagDoesNotMakeTheNextSearchOpenItsFirstResult() {
+        openNotes()
+        // Search shows the placeholder and drops the selection, as the search menu item does.
+        controller.get().showDetailPlaceholder()
+        noteListFragment().clearActivatedNote()
+        val viewModel: NoteListViewModel = ReflectionHelpers.getField(noteListFragment(), "mViewModel")
+        viewModel.refreshList(NoteFilter.InTag("no-such-tag"), true)
+        waitUntil("the empty tag shows") { listKeys().isEmpty() }
+
+        noteListFragment().searchNotes("note", true)
+        waitUntil("the search shows its results") { listKeys().size == 3 }
+        settle()
+
+        assertEquals(null, paneKey())
+        assertEquals(true, pane().isPlaceholderVisible())
+    }
+
+    @Test
+    fun loggingInAgainDropsTheOldNoteAndOpensTheFirstNewOne() {
+        openNotes()
+        selectInList(SECOND_KEY)
+
+        controller.get().startLoginActivity()
+        controller.pause()
+        idle()
+        controller.stop()
+        waitUntil("the old account's notes are gone") { application.mBuckets.notes.count() == 0 }
+        settle()
+        controller.restart().resume()
+        waitUntil("the pane leaves the old account's note") { paneKey() == null && pane().isPlaceholderVisible() }
+
+        saveNote(NEW_ACCOUNT_KEY, FIRST_CONTENT, minutesAgo = 1)
+
+        waitUntil("the new account's first note opens") {
+            paneKey() == NEW_ACCOUNT_KEY && activatedKey() == NEW_ACCOUNT_KEY
+        }
+    }
+
+    // Before the first sync after logging in: the list is empty when the activity starts.
+    private fun openNotesWithAnEmptyList() {
+        val notes = application.mBuckets.notes
+        listOf(FIRST_KEY, SECOND_KEY, THIRD_KEY).forEach { notes.get(it).delete() }
+        waitUntil("the notes are removed") { notes.count() == 0 }
+        settle()
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        settle()
+        assertEquals(emptyList<String>(), listKeys())
+        assertEquals(true, pane().isPlaceholderVisible())
+    }
+
+    private fun openNotes() {
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        waitUntil("the pane shows the first note") { paneKey() == FIRST_KEY && paneText() == FIRST_CONTENT }
+        waitUntil("the list activates the first note") { activatedKey() == FIRST_KEY }
+    }
+
+    private fun selectInList(key: String) {
+        val rows = noteListFragment().mNotesAdapter.currentList
+        val position = rows.indexOfFirst { it.item.simperiumKey == key }
+        noteListFragment().onNoteClick(rows[position].item, position)
+        waitUntil("the pane shows $key") { paneKey() == key && activatedKey() == key }
+    }
+
+    // Two older revisions of the pane's note, with the slider on the oldest, as the history sheet shows them.
+    private fun previewOlderRevisionOfThePaneNote(): HistoryBottomSheetDialog {
+        val pane = pane()
+        val sheet: HistoryBottomSheetDialog = ReflectionHelpers.getField(pane, "mHistoryBottomSheet")
+        sheet.show(pane.parentFragmentManager, ReflectionHelpers.getField<Note>(pane, "mNote"))
+        val revisions = listOf(OLDER_REVISION, NEWER_REVISION).map { content ->
+            Note(SECOND_KEY).apply {
+                this.content = content
+                modificationDate = Calendar.getInstance()
+            }
+        }
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(revisions))
+        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        idle()
+        return sheet
+    }
+
+    // The user presses Home and comes back; the tags stream emits again once the activity resumes.
+    private fun returnFromHome() {
+        val refreshesBefore = refreshSequence()
+        // The pane's pause autosave runs before the activity stops, as it does on a device.
+        controller.pause()
+        idle()
+        controller.stop()
+        // Away for a while: whatever the pause stored lands before the activity starts again.
+        settle()
+        controller.restart().resume()
+        // The list's own resume refresh and the one the tags stream's first emission asks for.
+        waitUntil("the list refreshed for the resume and the tags") { refreshSequence() >= refreshesBefore + 2 }
+        settle()
+    }
+
+    private fun saveNote(key: String, content: String, minutesAgo: Int) {
+        val note: Note = application.mBuckets.notes.newObject(key)
+        note.content = content
+        note.creationDate = Calendar.getInstance().apply { add(Calendar.MINUTE, -minutesAgo) }
+        note.modificationDate = note.creationDate
+        note.save()
+    }
+
+    private fun noteListFragment(): NoteListFragment = controller.get().getNoteListFragment()
+
+    private fun pane(): NoteEditorFragment =
+        controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
+
+    private fun paneKey(): String? = ReflectionHelpers.getField<Note?>(pane(), "mNote")?.simperiumKey
+
+    private fun paneText(): String = ReflectionHelpers.getField<EditText>(pane(), "mContentEditText").text.toString()
+
+    private fun listKeys(): List<String> = noteListFragment().mNotesAdapter.currentList.map { it.item.simperiumKey }
+
+    private fun activatedKey(): String? =
+        noteListFragment().mNotesAdapter.currentList.singleOrNull { it.isActivated }?.item?.simperiumKey
+
+    private fun refreshSequence(): Long {
+        val viewModel: NoteListViewModel = ReflectionHelpers.getField(noteListFragment(), "mViewModel")
+        return ReflectionHelpers.getField(viewModel, "refreshSequence")
+    }
+
+    // Null until the bucket's background store has written the note.
+    private fun storedContent(key: String): String? =
+        runCatching { application.mBuckets.notes.get(key).content }.getOrNull()
+
+    // Runs any pending autosave, then lets the bucket's background store finish.
+    private fun settledStoredContent(key: String): String? {
+        settle()
+        return storedContent(key)
+    }
+
+    // Lets the list query, a selection it triggers and the pane's note load run on their background threads.
+    private fun settle() {
+        val deadline = System.currentTimeMillis() + SETTLE_MILLIS
+        while (System.currentTimeMillis() < deadline) {
+            idle()
+            Thread.sleep(20)
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+    }
+
+    private fun waitUntil(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            idle()
+            if (condition()) {
+                return
+            }
+
+            Thread.sleep(20)
+        }
+
+        throw AssertionError("Timed out waiting until $what (${screenState()})")
+    }
+
+    private fun screenState(): String {
+        if (!::controller.isInitialized) {
+            return "no activity"
+        }
+
+        return runCatching {
+            val viewModel: NoteListViewModel = ReflectionHelpers.getField(noteListFragment(), "mViewModel")
+            val update = viewModel.noteList.value
+            "list=${listKeys()} activated=${activatedKey()} pane=${paneKey()} " +
+                "placeholder=${pane().isPlaceholderVisible()} refreshes=${refreshSequence()} " +
+                "lastUpdateFromNav=${update?.isFromNavSelect} lastUpdateItems=${update?.items?.size}"
+        }.getOrElse { "state unavailable: $it" }
+    }
+
+    private fun idle() {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+    }
+
+    companion object {
+        private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
+        private const val SETTLE_MILLIS = 1_500L
+        private const val FIRST_KEY = "tablet-resume-first-note"
+        private const val SECOND_KEY = "tablet-resume-second-note"
+        private const val THIRD_KEY = "tablet-resume-third-note"
+        private const val NEW_ACCOUNT_KEY = "tablet-resume-new-account-note"
+        private const val FIRST_CONTENT = "First note"
+        private const val SECOND_CONTENT = "Second note"
+        private const val THIRD_CONTENT = "Third note"
+        private const val OLDER_REVISION = "Second note, oldest revision"
+        private const val NEWER_REVISION = "Second note, newer revision"
+
+        @JvmStatic
+        @BeforeClass
+        fun allowSimperiumTrustStore() {
+            System.setProperty(BKS_V1_PROPERTY, "true")
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun restoreTrustStoreDefault() {
+            System.clearProperty(BKS_V1_PROPERTY)
+        }
+    }
+}

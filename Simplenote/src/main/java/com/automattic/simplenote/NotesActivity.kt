@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -82,6 +83,7 @@ import com.automattic.simplenote.utils.TagsAdapter.Companion.TRASH_ID
 import com.automattic.simplenote.utils.TagsAdapter.Companion.UNTAGGED_NOTES_ID
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.UndoBarController
+import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -90,6 +92,7 @@ import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
 import org.wordpress.passcodelock.AppLockManager
 import javax.inject.Inject
 
@@ -159,6 +162,7 @@ class NotesActivity :
         registerForActivityResult(StartActivityForResult()) { result -> onLoginResult(result) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onCreate(savedInstanceState)
 
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NotesActivity))
@@ -233,6 +237,7 @@ class NotesActivity :
     }
 
     override fun onNewIntent(intent: Intent) {
+        WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onNewIntent(intent)
         checkForSharedContent(intent)
     }
@@ -331,15 +336,48 @@ class NotesActivity :
                 "<b>$email</b>"
             )
         )
-        MaterialAlertDialogBuilder(this)
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_already_logged_in_title)
             .setMessage(alreadyLoggedInText)
-            .setPositiveButton(R.string.log_out) { _, _ ->
-                AuthUtils.logOut(this@NotesActivity)
-                finish()
-            }
+            .setPositiveButton(R.string.log_out, null)
             .setNegativeButton(R.string.cancel, null)
             .show()
+
+        // The dialog stays open during the check, so that nothing is written behind it that the check would miss.
+        var unsyncedNotesCheck: Job? = null
+        dialog.setOnDismissListener { unsyncedNotesCheck?.cancel() }
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener { button ->
+            button.isEnabled = false
+            unsyncedNotesCheck = PreferencesStreams.hasUnsyncedNotes(
+                lifecycleScope,
+                notesRepository,
+                unsyncedNotesCheck
+            ) { hasUnsyncedNotes ->
+                if (!dialog.isShowing) {
+                    return@hasUnsyncedNotes
+                }
+                dialog.dismiss()
+                if (hasUnsyncedNotes) {
+                    showUnsyncedNotesDialog()
+                } else {
+                    logOutAndFinish()
+                }
+            }
+        }
+    }
+
+    private fun showUnsyncedNotesDialog() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.unsynced_notes)
+            .setMessage(R.string.unsynced_notes_message)
+            .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAndFinish() }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun logOutAndFinish() {
+        AuthUtils.logOut(this)
+        finish()
     }
 
     override fun onPause() {
@@ -930,7 +968,8 @@ class NotesActivity :
 
         mSearchMenuItem!!.setOnMenuItemClickListener {
             if (!mSearchMenuItem!!.isActionViewExpanded) {
-                showDetailPlaceholder()
+                // Opening search updates the menu itself. A rebuild would close the search that is just opening.
+                emptyDetailPane()
             }
             false
         }
@@ -1031,7 +1070,15 @@ class NotesActivity :
             alert.setPositiveButton(R.string.empty) { _, _ ->
                 // The menu rebuilt after the icon animation must not reseed from the pre-empty count.
                 mLastTrashedNoteCount = 0
-                mNotesActivityStreams!!.emptyTrash { showDetailPlaceholder() }
+                // The pane's note is among those being purged: leave it before the purge's refreshes arrive.
+                mNoteListFragment?.beginLocalRemoval(null)
+                showDetailPlaceholder()
+                mNotesActivityStreams!!.emptyTrash {
+                    // The pane showed the placeholder before the purge; leave a note the user opened meanwhile.
+                    if (mNoteListFragment?.hasSelection() != true) {
+                        showDetailPlaceholder()
+                    }
+                }
                 setIconAfterAnimation(item, R.drawable.ic_trash_disabled_24dp, R.string.empty_trash)
                 AnalyticsTracker.track(
                     LIST_TRASH_EMPTIED,
@@ -1757,14 +1804,50 @@ class NotesActivity :
         }
     }
 
-    fun showDetailPlaceholder() {
-        if (DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment != null) {
-            mCurrentNote = null
-            mNoteEditorFragment!!.setPlaceholderVisible(true)
-            mNoteEditorFragment!!.clearMarkdown()
-            mNoteEditorFragment!!.hideMarkdown()
-            mIsShowingMarkdown = false
+    // The user deletes [key] for good from here. Returns the note to open once it is gone, for large landscape.
+    fun beginLocalPermanentDelete(key: String): String? = mNoteListFragment?.beginLocalRemoval(listOf(key))
+
+    fun finishLocalPermanentDelete(noteToOpen: String?) {
+        val noteListFragment = mNoteListFragment
+        if (noteListFragment != null) {
+            noteListFragment.finishLocalRemoval(noteToOpen)
+        } else {
+            showDetailPlaceholder()
         }
+    }
+
+    // True while the user types in the two-pane editor.
+    fun isEditingInPane(): Boolean =
+        DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment?.isEditing() == true
+
+    /**
+     * The pane's note was trashed or deleted elsewhere while the user types in it. Show the placeholder rather
+     * than another note, so the next keystrokes cannot land in a note the user did not pick.
+     */
+    fun leaveRemovedNoteInPane() {
+        mNoteEditorFragment?.leaveRemovedNote()
+        showDetailPlaceholder()
+    }
+
+    fun showDetailPlaceholder() {
+        if (emptyDetailPane()) {
+            // The menu still holds the note's items, e.g. in an overflow menu that is open.
+            invalidateOptionsMenu()
+        }
+    }
+
+    // Returns false if there is no two-pane editor to empty.
+    private fun emptyDetailPane(): Boolean {
+        if (!DisplayUtils.isLargeScreenLandscape(this) || mNoteEditorFragment == null) {
+            return false
+        }
+
+        mCurrentNote = null
+        mNoteEditorFragment!!.setPlaceholderVisible(true)
+        mNoteEditorFragment!!.clearMarkdown()
+        mNoteEditorFragment!!.hideMarkdown()
+        mIsShowingMarkdown = false
+        return true
     }
 
     /**

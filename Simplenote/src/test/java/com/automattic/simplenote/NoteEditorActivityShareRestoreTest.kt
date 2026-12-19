@@ -1,0 +1,165 @@
+package com.automattic.simplenote
+
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.Bundle
+import android.os.Looper
+import android.view.View
+import android.widget.EditText
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.automattic.simplenote.models.Note
+import org.junit.After
+import org.junit.AfterClass
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.BeforeClass
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
+
+/**
+ * The share sheet calls the editor that opened it. When the system rebuilds NoteEditorActivity with the sheet open,
+ * after the process was killed in the background or after a configuration change the activity does not handle (dark
+ * mode), the sheet must close itself without a crash, and Share must work again in the new editor. The production
+ * Simplenote application runs, because the editor loads its note from the application's notes bucket. Robolectric's
+ * Bouncy Castle refuses version 1 BKS key stores unless told otherwise, and the Simperium client loads one for its
+ * pinned certificates when the application starts.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class NoteEditorActivityShareRestoreTest {
+    private lateinit var application: Simplenote
+    private lateinit var controller: ActivityController<NoteEditorActivity>
+
+    @Before
+    fun openNoteAndShareSheet() {
+        application = ApplicationProvider.getApplicationContext()
+        // The application cancels its sync worker when an activity resumes.
+        WorkManagerTestInitHelper.initializeTestWorkManager(application)
+        val note: Note = application.mBuckets.notes.newObject(NOTE_KEY)
+        note.content = CONTENT
+        note.save()
+        waitUntil("the note is stored") {
+            runCatching { application.mBuckets.notes.get(NOTE_KEY).content }.getOrNull() == CONTENT
+        }
+
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent()).setup()
+        waitUntil("the editor shows the note") { editor()?.text?.toString() == CONTENT }
+        assertTrue(openShareSheet().requireDialog().isShowing)
+    }
+
+    @After
+    fun closeEditor() {
+        runCatching { controller.pause().stop().destroy() }
+    }
+
+    @Test
+    fun returningAfterProcessDeathClosesTheSheetAndShareWorksAgain() {
+        // The system saves the activity's state when it stops, then kills the process in the background.
+        val savedState = Bundle()
+        controller.pause().stop().saveInstanceState(savedState).destroy()
+
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent())
+            .create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
+
+        assertTheSheetClosedAndShareWorksAgain()
+    }
+
+    @Test
+    fun switchingDarkModeClosesTheSheetAndShareWorksAgain() {
+        val activityBefore = controller.get()
+
+        RuntimeEnvironment.setQualifiers("+night")
+        controller.configurationChange(Configuration(application.resources.configuration))
+
+        // NoteEditorActivity does not handle a uiMode change, so the system rebuilds it.
+        assertNotSame(activityBefore, controller.get())
+        assertTheSheetClosedAndShareWorksAgain()
+    }
+
+    private fun assertTheSheetClosedAndShareWorksAgain() {
+        waitUntil("the editor shows the note") { editor()?.text?.toString() == CONTENT }
+
+        assertNull(controller.get().supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG))
+        assertTrue("a sheet is still showing", ShadowDialog.getShownDialogs().none { it.isShowing })
+
+        openShareSheet().requireDialog().findViewById<View>(R.id.share_other_button).performClick()
+        idle()
+
+        val chooser = shadowOf(controller.get()).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        @Suppress("DEPRECATION")
+        val shared: Intent = chooser.getParcelableExtra(Intent.EXTRA_INTENT)!!
+        assertEquals(CONTENT, shared.getStringExtra(Intent.EXTRA_TEXT))
+    }
+
+    private fun openShareSheet(): ShareBottomSheetDialog {
+        val fragment = editorFragment()
+        fragment.shareNote()
+        idle()
+        return ReflectionHelpers.getField(fragment, "mShareBottomSheet")
+    }
+
+    private fun editorIntent(): Intent = Intent(application, NoteEditorActivity::class.java)
+        .putExtra(NoteEditorFragment.ARG_ITEM_ID, NOTE_KEY)
+
+    private fun editor(): EditText? = controller.get().supportFragmentManager.fragments
+        .filterIsInstance<NoteEditorFragment>()
+        .singleOrNull { it.view != null }
+        ?.requireView()
+        ?.findViewById(R.id.note_content)
+
+    private fun editorFragment(): NoteEditorFragment =
+        controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
+
+    private fun waitUntil(what: String, condition: () -> Boolean) {
+        // The editor loads its note on a background thread and reports back on the main thread.
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            idle()
+            if (condition()) {
+                return
+            }
+
+            Thread.sleep(20)
+        }
+
+        throw AssertionError("Timed out waiting until $what")
+    }
+
+    private fun idle() {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+    }
+
+    companion object {
+        private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
+        private const val NOTE_KEY = "share-restore-test-note"
+        private const val CONTENT = "Shared note text"
+
+        @JvmStatic
+        @BeforeClass
+        fun allowSimperiumTrustStore() {
+            System.setProperty(BKS_V1_PROPERTY, "true")
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun restoreTrustStoreDefault() {
+            System.clearProperty(BKS_V1_PROPERTY)
+        }
+    }
+}

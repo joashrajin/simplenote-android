@@ -100,17 +100,35 @@ class HistoryBottomSheetDialogTest {
     @Test
     fun currentVisibleErrorReplacesLoadingState() {
         val dialog = mock(Dialog::class.java)
-        val progress = mock(View::class.java)
+        val loading = mock(View::class.java)
         val error = mock(View::class.java)
         `when`(dialog.isShowing).thenReturn(true)
         ReflectionHelpers.setField(sheet, "mDialog", dialog)
-        ReflectionHelpers.setField(sheet, "progressBar", progress)
-        ReflectionHelpers.setField(sheet, "errorText", error)
+        ReflectionHelpers.setField(sheet, "loadingView", loading)
+        ReflectionHelpers.setField(sheet, "errorView", error)
 
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Failure)
 
-        verify(progress).visibility = View.GONE
+        verify(loading).visibility = View.GONE
         verify(error).visibility = View.VISIBLE
+    }
+
+    @Test
+    fun emptyRevisionsResultHidesLoadingAndShowsEmptyView() {
+        val dialog = mock(Dialog::class.java)
+        val loading = mock(View::class.java)
+        val empty = mock(View::class.java)
+        val currentNote = mock(Note::class.java)
+        `when`(dialog.isShowing).thenReturn(true)
+        ReflectionHelpers.setField(sheet, "note", currentNote)
+        ReflectionHelpers.setField(sheet, "mDialog", dialog)
+        ReflectionHelpers.setField(sheet, "loadingView", loading)
+        ReflectionHelpers.setField(sheet, "emptyView", empty)
+
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(emptyList()))
+
+        verify(loading).visibility = View.GONE
+        verify(empty).visibility = View.VISIBLE
     }
 
     private fun revisionsResult(revision: Note): RevisionsResult = RevisionsResult.Success(listOf(revision))

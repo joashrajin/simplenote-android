@@ -1,93 +1,361 @@
 <?xml version="1.0" encoding="utf-8"?>
 
-<FrameLayout
+<LinearLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/history_view"
     android:layout_height="wrap_content"
     android:layout_width="match_parent"
-    android:orientation="vertical">
+    android:orientation="vertical"
+    android:paddingBottom="@dimen/padding_small"
+    android:paddingTop="@dimen/padding_small">
 
-    <LinearLayout
-        android:id="@+id/history_loading_view"
-        android:layout_gravity="center"
-        android:layout_height="wrap_content"
-        android:layout_width="wrap_content"
-        android:orientation="vertical">
+    <View
+        android:id="@+id/history_drag_handle"
+        android:background="@drawable/bg_bottom_sheet_drag_handle"
+        android:importantForAccessibility="no"
+        android:layout_gravity="center_horizontal"
+        android:layout_height="4dp"
+        android:layout_marginBottom="@dimen/padding_medium"
+        android:layout_marginTop="@dimen/padding_extra_small"
+        android:layout_width="32dp">
+    </View>
 
-        <ProgressBar
-            android:id="@+id/history_progress_bar"
-            android:layout_height="wrap_content"
-            android:layout_width="wrap_content"
-            android:indeterminate="true">
-        </ProgressBar>
-
-        <com.automattic.simplenote.widgets.RobotoRegularTextView
-            android:id="@+id/history_error_text"
-            android:layout_height="wrap_content"
-            android:layout_width="wrap_content"
-            android:text="@string/error_history"
-            android:textSize="14sp"
-            android:visibility="gone">
-        </com.automattic.simplenote.widgets.RobotoRegularTextView>
-
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/history_slider_view"
+    <com.automattic.simplenote.widgets.RobotoMediumTextView
+        android:id="@+id/history_title"
         android:layout_height="wrap_content"
         android:layout_width="match_parent"
-        android:orientation="vertical"
-        android:visibility="invisible"
-        tools:visibility="visible">
+        android:paddingEnd="@dimen/padding_extra_large"
+        android:paddingStart="@dimen/padding_extra_large"
+        android:text="@string/history"
+        android:textColor="?attr/colorOnSurface"
+        android:textSize="18sp">
+    </com.automattic.simplenote.widgets.RobotoMediumTextView>
 
-        <com.automattic.simplenote.widgets.RobotoRegularTextView
-            android:id="@+id/history_date"
-            android:layout_height="wrap_content"
-            android:layout_width="match_parent"
-            tools:text="Jan 27, 2020, 13:37"
-            style="@style/Simplestyle.BottomSheetRow.Label">
-        </com.automattic.simplenote.widgets.RobotoRegularTextView>
-
-        <SeekBar
-            android:id="@+id/seek_bar"
-            android:contentDescription="@string/history"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="@dimen/padding_extra_small"
-            android:layout_marginStart="@dimen/padding_extra_small"
-            android:layout_width="match_parent"
-            android:paddingBottom="@dimen/padding_small"
-            android:paddingTop="@dimen/padding_extra_large"
-            android:thumbTint="?attr/colorAccent">
-        </SeekBar>
+    <FrameLayout
+        android:layout_height="wrap_content"
+        android:layout_width="match_parent">
 
         <LinearLayout
-            android:layout_gravity="end"
+            android:id="@+id/history_loading_view"
             android:layout_height="wrap_content"
-            android:layout_width="wrap_content"
-            android:orientation="horizontal"
-            android:paddingBottom="@dimen/padding_small"
-            android:paddingEnd="@dimen/padding_large"
-            android:paddingStart="@dimen/padding_large">
+            android:layout_width="match_parent"
+            android:orientation="vertical"
+            android:visibility="visible">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/cancel_history_button"
+            <ProgressBar
+                android:id="@+id/history_progress_bar"
+                android:indeterminate="true"
+                android:layout_gravity="center_horizontal"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/padding_extra_extra_large"
+                android:layout_marginTop="@dimen/padding_extra_extra_large"
+                android:layout_width="wrap_content">
+            </ProgressBar>
+
+            <LinearLayout
+                android:layout_gravity="end"
                 android:layout_height="wrap_content"
                 android:layout_width="wrap_content"
-                android:text="@string/cancel"
-                style="@style/Button.Flat">
-            </com.google.android.material.button.MaterialButton>
+                android:orientation="horizontal"
+                android:paddingEnd="@dimen/padding_large"
+                android:paddingStart="@dimen/padding_large">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/restore_history_button"
-                android:layout_height="wrap_content"
-                android:layout_width="wrap_content"
-                android:text="@string/restore"
-                style="@style/Button.Flat">
-            </com.google.android.material.button.MaterialButton>
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/history_loading_close_button"
+                    android:layout_height="wrap_content"
+                    android:layout_width="wrap_content"
+                    android:text="@string/history_close"
+                    style="@style/Button.Flat">
+                </com.google.android.material.button.MaterialButton>
+
+            </LinearLayout>
 
         </LinearLayout>
 
-    </LinearLayout>
+        <LinearLayout
+            android:id="@+id/history_empty_view"
+            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:orientation="vertical"
+            android:visibility="gone">
 
-</FrameLayout>
+            <LinearLayout
+                android:gravity="center_horizontal"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/padding_large"
+                android:layout_marginTop="@dimen/padding_large"
+                android:layout_width="match_parent"
+                android:orientation="vertical"
+                android:paddingEnd="@dimen/padding_extra_extra_large"
+                android:paddingStart="@dimen/padding_extra_extra_large">
+
+                <ImageView
+                    android:contentDescription="@null"
+                    android:importantForAccessibility="no"
+                    android:layout_height="40dp"
+                    android:layout_marginBottom="@dimen/padding_large"
+                    android:layout_width="40dp"
+                    android:src="@drawable/ic_history_24dp"
+                    app:tint="?attr/colorOnSurfaceVariant">
+                </ImageView>
+
+                <com.automattic.simplenote.widgets.RobotoMediumTextView
+                    android:id="@+id/history_empty_title"
+                    android:gravity="center"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="@dimen/padding_extra_small"
+                    android:layout_width="match_parent"
+                    android:text="@string/history_empty_title"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="@dimen/text_bottom_sheet">
+                </com.automattic.simplenote.widgets.RobotoMediumTextView>
+
+                <com.automattic.simplenote.widgets.RobotoRegularTextView
+                    android:id="@+id/history_empty_message"
+                    android:gravity="center"
+                    android:layout_height="wrap_content"
+                    android:layout_width="match_parent"
+                    android:text="@string/history_empty_message"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="@dimen/text_content">
+                </com.automattic.simplenote.widgets.RobotoRegularTextView>
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_gravity="end"
+                android:layout_height="wrap_content"
+                android:layout_width="wrap_content"
+                android:orientation="horizontal"
+                android:paddingEnd="@dimen/padding_large"
+                android:paddingStart="@dimen/padding_large">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/history_empty_close_button"
+                    android:layout_height="wrap_content"
+                    android:layout_width="wrap_content"
+                    android:text="@string/history_close"
+                    style="@style/Button.Flat">
+                </com.google.android.material.button.MaterialButton>
+
+            </LinearLayout>
+
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/history_offline_view"
+            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:orientation="vertical"
+            android:visibility="gone"
+            tools:visibility="visible">
+
+            <LinearLayout
+                android:gravity="center_horizontal"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/padding_large"
+                android:layout_marginTop="@dimen/padding_large"
+                android:layout_width="match_parent"
+                android:orientation="vertical"
+                android:paddingEnd="@dimen/padding_extra_extra_large"
+                android:paddingStart="@dimen/padding_extra_extra_large">
+
+                <ImageView
+                    android:contentDescription="@null"
+                    android:importantForAccessibility="no"
+                    android:layout_height="40dp"
+                    android:layout_marginBottom="@dimen/padding_large"
+                    android:layout_width="40dp"
+                    android:src="@drawable/ic_cloud_off_24dp"
+                    app:tint="?attr/colorOnSurfaceVariant">
+                </ImageView>
+
+                <com.automattic.simplenote.widgets.RobotoMediumTextView
+                    android:id="@+id/history_offline_title"
+                    android:gravity="center"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="@dimen/padding_extra_small"
+                    android:layout_width="match_parent"
+                    android:text="@string/history_offline_title"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="@dimen/text_bottom_sheet">
+                </com.automattic.simplenote.widgets.RobotoMediumTextView>
+
+                <com.automattic.simplenote.widgets.RobotoRegularTextView
+                    android:id="@+id/history_offline_message"
+                    android:gravity="center"
+                    android:layout_height="wrap_content"
+                    android:layout_width="match_parent"
+                    android:text="@string/history_offline_message"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="@dimen/text_content">
+                </com.automattic.simplenote.widgets.RobotoRegularTextView>
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_gravity="end"
+                android:layout_height="wrap_content"
+                android:layout_width="wrap_content"
+                android:orientation="horizontal"
+                android:paddingEnd="@dimen/padding_large"
+                android:paddingStart="@dimen/padding_large">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/history_offline_close_button"
+                    android:layout_height="wrap_content"
+                    android:layout_width="wrap_content"
+                    android:text="@string/history_close"
+                    style="@style/Button.Flat">
+                </com.google.android.material.button.MaterialButton>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/history_offline_retry_button"
+                    android:layout_height="wrap_content"
+                    android:layout_width="wrap_content"
+                    android:text="@string/retry"
+                    style="@style/Button.Flat">
+                </com.google.android.material.button.MaterialButton>
+
+            </LinearLayout>
+
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/history_error_view"
+            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:gravity="center_horizontal"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="@dimen/padding_large"
+                android:layout_marginTop="@dimen/padding_large"
+                android:layout_width="match_parent"
+                android:orientation="vertical"
+                android:paddingEnd="@dimen/padding_extra_extra_large"
+                android:paddingStart="@dimen/padding_extra_extra_large">
+
+                <ImageView
+                    android:contentDescription="@null"
+                    android:importantForAccessibility="no"
+                    android:layout_height="40dp"
+                    android:layout_marginBottom="@dimen/padding_large"
+                    android:layout_width="40dp"
+                    android:src="@drawable/ic_warning_24dp"
+                    app:tint="?attr/colorOnSurfaceVariant">
+                </ImageView>
+
+                <com.automattic.simplenote.widgets.RobotoMediumTextView
+                    android:id="@+id/history_error_title"
+                    android:gravity="center"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="@dimen/padding_extra_small"
+                    android:layout_width="match_parent"
+                    android:text="@string/history_error_title"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="@dimen/text_bottom_sheet">
+                </com.automattic.simplenote.widgets.RobotoMediumTextView>
+
+                <com.automattic.simplenote.widgets.RobotoRegularTextView
+                    android:id="@+id/history_error_text"
+                    android:gravity="center"
+                    android:layout_height="wrap_content"
+                    android:layout_width="match_parent"
+                    android:text="@string/history_error_message"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="@dimen/text_content">
+                </com.automattic.simplenote.widgets.RobotoRegularTextView>
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_gravity="end"
+                android:layout_height="wrap_content"
+                android:layout_width="wrap_content"
+                android:orientation="horizontal"
+                android:paddingEnd="@dimen/padding_large"
+                android:paddingStart="@dimen/padding_large">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/history_error_close_button"
+                    android:layout_height="wrap_content"
+                    android:layout_width="wrap_content"
+                    android:text="@string/history_close"
+                    style="@style/Button.Flat">
+                </com.google.android.material.button.MaterialButton>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/history_error_retry_button"
+                    android:layout_height="wrap_content"
+                    android:layout_width="wrap_content"
+                    android:text="@string/retry"
+                    style="@style/Button.Flat">
+                </com.google.android.material.button.MaterialButton>
+
+            </LinearLayout>
+
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/history_slider_view"
+            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <com.automattic.simplenote.widgets.RobotoRegularTextView
+                android:id="@+id/history_date"
+                android:layout_height="wrap_content"
+                android:layout_width="match_parent"
+                tools:text="Jan 27, 2020, 13:37"
+                style="@style/Simplestyle.BottomSheetRow.Label">
+            </com.automattic.simplenote.widgets.RobotoRegularTextView>
+
+            <SeekBar
+                android:id="@+id/seek_bar"
+                android:contentDescription="@string/history"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="@dimen/padding_extra_small"
+                android:layout_marginStart="@dimen/padding_extra_small"
+                android:layout_width="match_parent"
+                android:paddingBottom="@dimen/padding_small"
+                android:paddingTop="@dimen/padding_extra_large"
+                android:thumbTint="?attr/colorAccent">
+            </SeekBar>
+
+            <LinearLayout
+                android:layout_gravity="end"
+                android:layout_height="wrap_content"
+                android:layout_width="wrap_content"
+                android:orientation="horizontal"
+                android:paddingEnd="@dimen/padding_large"
+                android:paddingStart="@dimen/padding_large">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/cancel_history_button"
+                    android:layout_height="wrap_content"
+                    android:layout_width="wrap_content"
+                    android:text="@string/cancel"
+                    style="@style/Button.Flat">
+                </com.google.android.material.button.MaterialButton>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/restore_history_button"
+                    android:layout_height="wrap_content"
+                    android:layout_width="wrap_content"
+                    android:text="@string/restore"
+                    style="@style/Button.Flat">
+                </com.google.android.material.button.MaterialButton>
+
+            </LinearLayout>
+
+        </LinearLayout>
+
+    </FrameLayout>
+
+</LinearLayout>

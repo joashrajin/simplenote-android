@@ -17,6 +17,7 @@ import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,6 +30,7 @@ import org.mockito.MockedStatic
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.robolectric.Robolectric
@@ -64,7 +66,7 @@ class NotesActivityLoginLinkLogoutTest {
 
     @Test
     fun unsyncedNotesAreWarnedAboutBeforeLoggingOut() = mockStatic(AuthUtils::class.java).use { authUtils ->
-        val activity = launchFromLoginLink(hasUnsyncedNotes = true)
+        val activity = launchFromLoginLink { true }
 
         clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
 
@@ -82,7 +84,7 @@ class NotesActivityLoginLinkLogoutTest {
 
     @Test
     fun cancellingTheWarningKeepsTheAccountSignedIn() = mockStatic(AuthUtils::class.java).use { authUtils ->
-        val activity = launchFromLoginLink(hasUnsyncedNotes = true)
+        val activity = launchFromLoginLink { true }
 
         clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
         clickLatestDialogButton(DialogInterface.BUTTON_NEGATIVE)
@@ -93,11 +95,44 @@ class NotesActivityLoginLinkLogoutTest {
 
     @Test
     fun syncedNotesLogOutWithoutAWarning() = mockStatic(AuthUtils::class.java).use { authUtils ->
-        val activity = launchFromLoginLink(hasUnsyncedNotes = false)
+        val activity = launchFromLoginLink { false }
 
         clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
 
         assertLoggedOut(authUtils, activity)
+    }
+
+    @Test
+    fun theDialogStaysOpenWhileNotesAreChecked() = mockStatic(AuthUtils::class.java).use { authUtils ->
+        val check = CompletableDeferred<Boolean>()
+        val activity = launchFromLoginLink { check.await() }
+        val dialog = latestDialog()
+
+        clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
+
+        // Nothing can be written behind the dialog, and a second tap cannot start a second check.
+        assertTrue(dialog.isShowing)
+        assertFalse(dialog.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled)
+
+        check.complete(false)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(dialog.isShowing)
+        assertLoggedOut(authUtils, activity)
+    }
+
+    @Test
+    fun cancellingDuringTheCheckKeepsTheAccountSignedIn() = mockStatic(AuthUtils::class.java).use { authUtils ->
+        val check = CompletableDeferred<Boolean>()
+        val activity = launchFromLoginLink { check.await() }
+
+        clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
+        clickLatestDialogButton(DialogInterface.BUTTON_NEGATIVE)
+        check.complete(false)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        assertFalse(activity.isFinishing)
     }
 
     private fun assertLoggedOut(authUtils: MockedStatic<AuthUtils>, activity: NotesActivity) {
@@ -112,7 +147,7 @@ class NotesActivityLoginLinkLogoutTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
-    private fun launchFromLoginLink(hasUnsyncedNotes: Boolean): NotesActivity {
+    private fun launchFromLoginLink(checkUnsyncedNotes: suspend () -> Boolean): NotesActivity {
         val signedInUser = mock<User> { on { email } doReturn "user@example.com" }
         val intent = Intent(ApplicationProvider.getApplicationContext(), NotesActivity::class.java)
             .putExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, true)
@@ -123,7 +158,7 @@ class NotesActivityLoginLinkLogoutTest {
             on { user } doReturn signedInUser
         }
         activity.notesRepository = mock<NotesRepository> {
-            onBlocking { hasUnsyncedNotes() } doReturn hasUnsyncedNotes
+            onBlocking { hasUnsyncedNotes() } doSuspendableAnswer { checkUnsyncedNotes() }
         }
         controller.start().resume().visible()
         shadowOf(Looper.getMainLooper()).idle()

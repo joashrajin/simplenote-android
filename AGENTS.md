@@ -106,6 +106,12 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Specific test method
 ./gradlew :Simplenote:testDebugUnitTest --tests "com.automattic.simplenote.viewmodels.TagsViewModelTest.testMethodName" --info
+
+# Lint Ruby files (matches GitHub Actions RuboCop check)
+bundle exec rubocop
+
+# Run Danger PR checks locally
+bundle exec danger local
 ```
 
 ### Build Configuration

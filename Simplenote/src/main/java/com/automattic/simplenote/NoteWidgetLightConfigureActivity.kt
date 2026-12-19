@@ -56,6 +56,7 @@ class NoteWidgetLightConfigureActivity : AppCompatActivity() {
     lateinit var simperium: Simperium
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onCreate(savedInstanceState)
 
         // Set the result to CANCELED.  This will cause the widget host to cancel

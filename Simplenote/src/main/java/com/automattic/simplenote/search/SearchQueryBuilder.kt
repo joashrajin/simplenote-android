@@ -24,13 +24,11 @@ class SearchQueryBuilder @Inject constructor() {
             query.include(Query.FullTextOffsets(MATCH_OFFSETS_INDEX_NAME))
             query.include(Query.FullTextSnippet(Note.MATCHED_TITLE_INDEX_NAME, Note.TITLE_INDEX_NAME))
             query.include(Query.FullTextSnippet(Note.MATCHED_CONTENT_INDEX_NAME, Note.CONTENT_PROPERTY))
-            query.include(Note.TITLE_INDEX_NAME, Note.CONTENT_PREVIEW_INDEX_NAME)
-        } else {
-            query.include(Note.TITLE_INDEX_NAME, Note.CONTENT_PREVIEW_INDEX_NAME)
         }
 
+        query.include(*METADATA_COLUMNS)
+
         if (request.pinnedFirst) {
-            query.include(Note.PINNED_INDEX_NAME)
             query.order(Note.PINNED_INDEX_NAME, Query.SortType.DESCENDING)
         }
 
@@ -61,5 +59,17 @@ class SearchQueryBuilder @Inject constructor() {
         const val TAG_PREFIX = "tag:"
         private const val MATCH_OFFSETS_INDEX_NAME = "match_offsets"
         private val TAG_PATTERN = Pattern.compile("$TAG_PREFIX(.*?)( |\$)")
+        private val METADATA_COLUMNS = arrayOf(
+            Note.TITLE_INDEX_NAME,
+            Note.CONTENT_PREVIEW_INDEX_NAME,
+            Note.PINNED_INDEX_NAME,
+            Note.MODIFIED_INDEX_NAME,
+            Note.CREATED_INDEX_NAME,
+            Note.DELETED_PROPERTY,
+            Note.HAS_COLLABORATORS_INDEX_NAME,
+            Note.PUBLISHED_INDEX_NAME,
+            Note.MARKDOWN_INDEX_NAME,
+            Note.PREVIEW_INDEX_NAME,
+        )
     }
 }

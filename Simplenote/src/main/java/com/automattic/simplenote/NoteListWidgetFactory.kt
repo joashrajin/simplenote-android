@@ -45,20 +45,55 @@ class NoteListWidgetFactory(
 
         val currentCursor = cursor
         if (currentCursor != null && !currentCursor.isClosed && currentCursor.moveToPosition(position)) {
-            val note = currentCursor.getObject()
+            val titleIndex = currentCursor.getColumnIndex(Note.TITLE_INDEX_NAME)
+            val contentPreviewIndex = currentCursor.getColumnIndex(Note.CONTENT_PREVIEW_INDEX_NAME)
+            val pinnedIndex = currentCursor.getColumnIndex(Note.PINNED_INDEX_NAME)
+            val publishedIndex = currentCursor.getColumnIndex(Note.PUBLISHED_INDEX_NAME)
+            val markdownIndex = currentCursor.getColumnIndex(Note.MARKDOWN_INDEX_NAME)
+            val previewIndex = currentCursor.getColumnIndex(Note.PREVIEW_INDEX_NAME)
 
-            views.setTextViewText(R.id.note_title, note.title)
-            var contentSpan = SpannableStringBuilder(note.contentPreview)
+            val cursorKey = currentCursor.simperiumKey
+            val cursorTitle = readStringColumn(currentCursor, titleIndex)
+            val cursorContentPreview = readStringColumn(currentCursor, contentPreviewIndex)
+            val cursorPinned = readBooleanColumn(currentCursor, pinnedIndex)
+            val cursorPublished = readBooleanColumn(currentCursor, publishedIndex)
+            val cursorMarkdown = readBooleanColumn(currentCursor, markdownIndex)
+            val cursorPreview = readBooleanColumn(currentCursor, previewIndex)
+
+            val needsFallback = cursorKey == null ||
+                cursorTitle == null ||
+                cursorContentPreview == null ||
+                cursorPinned == null ||
+                cursorPublished == null ||
+                cursorMarkdown == null ||
+                cursorPreview == null
+
+            val note = if (needsFallback) currentCursor.getObject() else null
+
+            val key = if (needsFallback) note?.simperiumKey ?: cursorKey else cursorKey
+            val title = if (needsFallback) note?.title ?: cursorTitle.orEmpty() else cursorTitle!!
+            val contentPreview = if (needsFallback) {
+                note?.contentPreview ?: cursorContentPreview.orEmpty()
+            } else {
+                cursorContentPreview!!
+            }
+            val isPinned = if (needsFallback) note?.isPinned == true else cursorPinned!!
+            val isPublished = if (needsFallback) note?.isPublished == true else cursorPublished!!
+            val isMarkdownEnabled = if (needsFallback) note?.isMarkdownEnabled == true else cursorMarkdown!!
+            val isPreviewEnabled = if (needsFallback) note?.isPreviewEnabled == true else cursorPreview!!
+
+            views.setTextViewText(R.id.note_title, title)
+            var contentSpan = SpannableStringBuilder(contentPreview)
             contentSpan = ChecklistUtils.addChecklistUnicodeSpansForRegex(
                 contentSpan,
                 ChecklistUtils.CHECKLIST_REGEX,
             ) as SpannableStringBuilder
             views.setTextViewText(R.id.note_content, contentSpan)
-            views.setViewVisibility(R.id.note_pinned, if (note.isPinned) View.VISIBLE else View.GONE)
-            views.setViewVisibility(R.id.note_published, if (note.isPublished) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.note_pinned, if (isPinned) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.note_published, if (isPublished) View.VISIBLE else View.GONE)
             views.setViewVisibility(
                 R.id.note_status,
-                if (note.isPinned || note.isPublished) View.VISIBLE else View.GONE,
+                if (isPinned || isPublished) View.VISIBLE else View.GONE,
             )
 
             val isCondensed = PrefUtils.getBoolPref(context, PrefUtils.PREF_CONDENSED_LIST, false)
@@ -68,9 +103,9 @@ class NoteListWidgetFactory(
             val intent = Intent(context, NoteEditorActivity::class.java).apply {
                 putExtra(KEY_LIST_WIDGET_CLICK, NOTE_LIST_WIDGET_NOTE_TAPPED)
                 putExtra(NoteEditorFragment.ARG_IS_FROM_WIDGET, true)
-                putExtra(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey)
-                putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled)
-                putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled)
+                putExtra(NoteEditorFragment.ARG_ITEM_ID, key)
+                putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, isMarkdownEnabled)
+                putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, isPreviewEnabled)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             views.setOnClickFillInIntent(R.id.widget_item, intent)
@@ -78,6 +113,12 @@ class NoteListWidgetFactory(
 
         return views
     }
+
+    private fun readStringColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): String? =
+        if (index >= 0 && !cursor.isNull(index)) cursor.getString(index) else null
+
+    private fun readBooleanColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): Boolean? =
+        if (index >= 0 && !cursor.isNull(index)) cursor.getInt(index) != 0 else null
 
     override fun getViewTypeCount(): Int = 1
 

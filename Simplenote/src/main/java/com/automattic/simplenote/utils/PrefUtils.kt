@@ -67,6 +67,9 @@ object PrefUtils {
     // string. Store notes linked to note widget instances.
     const val PREF_NOTE_WIDGET_NOTE = "pref_key_note_widget_"
 
+    // int. Tracks the last completed NoteIndexer schema version for one-time upgrade backfill.
+    const val PREF_NOTE_INDEX_VERSION = "pref_key_note_index_version"
+
     const val ALPHABETICAL_ASCENDING_LABEL = "alphabetical_az"
     const val ALPHABETICAL_DESCENDING_LABEL = "alphabetical_za"
     const val DATE_CREATED_ASCENDING_LABEL = "created_oldest"

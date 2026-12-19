@@ -16,13 +16,17 @@ class NoteIndexer : Indexer<Note> {
             Index(
                 Note.CREATED_INDEX_NAME,
                 getDateIndex(note, Note.CREATION_DATE_PROPERTY, Note.MODIFICATION_DATE_PROPERTY)
-            )
+            ),
+            Index(Note.HAS_COLLABORATORS_INDEX_NAME, note.hasCollaborators()),
+            Index(Note.PUBLISHED_INDEX_NAME, note.isPublished),
+            Index(Note.MARKDOWN_INDEX_NAME, note.isMarkdownEnabled),
+            Index(Note.PREVIEW_INDEX_NAME, note.isPreviewEnabled),
         )
 
     private fun getDateIndex(note: Note, primaryProperty: String, fallbackProperty: String): Long {
         val date = (note.getProperty(primaryProperty) as? Number)
             ?: (note.getProperty(fallbackProperty) as? Number)
             ?: return 0L
-        return Note.numberToDate(date).timeInMillis
+        return Note.numberToDateMillis(date)
     }
 }

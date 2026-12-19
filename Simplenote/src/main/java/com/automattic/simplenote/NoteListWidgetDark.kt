@@ -186,10 +186,10 @@ class NoteListWidgetDark : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.empty_notes_widget))
             views.setViewVisibility(R.id.widget_text, View.GONE)
             views.setViewVisibility(R.id.widget_list, View.VISIBLE)
-
-            appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_list)
         }
 
+        // Also when signed out, so the previous account's rows are dropped before another account signs in.
+        appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_list)
         appWidgetManager.updateAppWidget(appWidgetId, views)
     }
 

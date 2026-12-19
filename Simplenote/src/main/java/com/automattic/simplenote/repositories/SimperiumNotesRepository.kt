@@ -64,6 +64,17 @@ class SimperiumNotesRepository @Inject constructor(
         getOrSkip(key)
     }
 
+    // The LoadNoteTask fallback: a note the bucket cannot get yet may still sit in the object store.
+    private fun scanObjectStore(key: String): Note? = notesBucket.allObjects().use { cursor ->
+        while (cursor.moveToNext()) {
+            val note = cursor.getObject()
+            if (note != null && note.simperiumKey == key) {
+                return@use note
+            }
+        }
+        null
+    }
+
     override suspend fun trashedNoteCount(): Int = withContext(ioDispatcher) {
         Note.allDeleted(notesBucket).count()
     }
@@ -261,12 +272,8 @@ class SimperiumNotesRepository @Inject constructor(
     // accept its pin/trash/preview/delete writes.
     private fun getOrSkip(key: String): Note? = try {
         notesBucket.get(key)
-    } catch (_: BucketObjectMissingException) {
-        try {
-            notesBucket.getObject(key)
-        } catch (_: BucketObjectMissingException) {
-            null
-        }
+    } catch (exception: BucketObjectMissingException) {
+        scanObjectStore(key)
     }
 
     private fun applySortOrder(query: Query<Note>, sort: SortOrder) {

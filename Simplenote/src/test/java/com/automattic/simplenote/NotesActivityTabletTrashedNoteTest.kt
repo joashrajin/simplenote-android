@@ -12,6 +12,7 @@ import android.widget.EditText
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.SearchView
 import androidx.preference.PreferenceManager
 import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ApplicationProvider
@@ -560,6 +561,46 @@ class NotesActivityTabletTrashedNoteTest {
         assertEquals(SECOND_CONTENT, paneText())
         assertFalse(pane().isPlaceholderVisible())
     }
+
+    @Test
+    fun tappingTheSearchIconOpensSearch() {
+        openNotes()
+
+        // Through the icon itself: expanding the item in code skips its click listener.
+        controller.get().findViewById<View>(R.id.toolbar).findViewById<View>(R.id.menu_search).performClick()
+        settle()
+
+        assertEquals(true, searchItem().isActionViewExpanded)
+        assertEquals(true, pane().isPlaceholderVisible())
+    }
+
+    @Test
+    fun aNoteTrashedElsewhereDuringAnEmptySearchKeepsSearchOpen() {
+        openNotes()
+        searchItem().expandActionView()
+        settle()
+        trashWhileOnScreen(SECOND_KEY)
+        settle()
+
+        assertEquals(true, searchItem().isActionViewExpanded)
+    }
+
+    @Test
+    fun theOpenNoteTrashedElsewhereDuringASearchKeepsSearchOpen() {
+        openNotes()
+        searchItem().expandActionView()
+        ReflectionHelpers.getField<SearchView>(controller.get(), "mSearchView").setQuery("note", true)
+        settle()
+        selectInList(SECOND_KEY)
+        settle()
+        assertEquals(true, searchItem().isActionViewExpanded)
+        trashWhileOnScreen(SECOND_KEY)
+        settle()
+
+        assertEquals(true, searchItem().isActionViewExpanded)
+    }
+
+    private fun searchItem(): MenuItem = ReflectionHelpers.getField(controller.get(), "mSearchMenuItem")
 
     private fun openNotes(firstKey: String? = FIRST_KEY) {
         controller = Robolectric.buildActivity(NotesActivity::class.java).setup()

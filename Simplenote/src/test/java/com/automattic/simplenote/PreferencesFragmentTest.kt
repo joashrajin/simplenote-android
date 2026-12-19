@@ -29,6 +29,7 @@ import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.utils.AccountNetworkUtils
+import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DeleteAccountRequestHandler
@@ -745,6 +746,21 @@ class PreferencesFragmentTest {
             idle()
             authUtils.verify { AuthUtils.logOut(any()) }
         }
+    }
+
+    @Test
+    fun theImportResultIsLoggedWhenSettingsClosedBeforeTheImportEnded() {
+        val blocked = blockedImport()
+        launch()
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        assertTrue(blocked.saving.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        controller.pause().stop().destroy()
+        AppLog.clearForTesting()
+
+        finishImport(blocked)
+
+        assertTrue(AppLog.get(), AppLog.get().contains("Notes imported correctly!"))
     }
 
     @Test

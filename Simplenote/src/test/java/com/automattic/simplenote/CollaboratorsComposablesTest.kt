@@ -101,12 +101,18 @@ class CollaboratorsComposablesTest {
         var dismissed = 0
         composeRule.setContent {
             SimplenoteTheme {
-                RemoveCollaboratorDialog(onConfirm = { confirmed++ }, onDismiss = { dismissed++ })
+                RemoveCollaboratorDialog(
+                    collaborator = "ada@example.com",
+                    onConfirm = { confirmed++ },
+                    onDismiss = { dismissed++ },
+                )
             }
         }
 
         node(R.string.remove_collaborator).assertIsDisplayed()
-        node(R.string.remove_collaborator_message).assertIsDisplayed()
+        composeRule.onNodeWithText(
+            context.getString(R.string.remove_collaborator_message_with_email, "ada@example.com")
+        ).assertIsDisplayed()
         node(R.string.remove).performClick()
         node(R.string.cancel).performClick()
 

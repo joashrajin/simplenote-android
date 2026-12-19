@@ -1,6 +1,5 @@
 package com.automattic.simplenote
 
-import android.app.Activity.RESULT_OK
 import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.Intent
@@ -22,7 +21,6 @@ import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreferenceCompat
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
-import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
 import com.automattic.simplenote.repositories.NotesRepository
@@ -34,9 +32,11 @@ import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DeleteAccountRequestHandler
 import com.automattic.simplenote.utils.DialogUtils
 import com.automattic.simplenote.utils.HtmlCompat
+import com.automattic.simplenote.utils.LogoutSafetyUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
+import com.automattic.simplenote.utils.destructiveAlertDialogBuilder
 import com.automattic.simplenote.utils.locale.AppLanguage
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.simperium.Simperium
@@ -46,10 +46,7 @@ import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.lang.ref.WeakReference
 import javax.inject.Inject
 
@@ -108,11 +105,17 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             if (mSimperium.needsAuthorization()) {
                 loginLauncher.launch(Intent(activity, SimplenoteAuthenticationActivity::class.java))
             } else {
-                unsyncedNotesCheck = PreferencesStreams.hasUnsyncedNotes(
-                    viewLifecycleOwner.lifecycleScope,
-                    notesRepository,
-                    unsyncedNotesCheck,
-                    ::onUnsyncedNotesChecked
+                unsyncedNotesCheck = LogoutSafetyUtils.checkUnsyncedNotesAndLogOut(
+                    context = requireContext(),
+                    scope = viewLifecycleOwner.lifecycleScope,
+                    repository = notesRepository,
+                    inFlight = unsyncedNotesCheck,
+                    onExportUnsynced = {
+                        exportUnsyncedLauncher.launch(
+                            LogoutSafetyUtils.createExportDocumentIntent(requireContext())
+                        )
+                    },
+                    onLogOut = ::logOut,
                 )
             }
             true
@@ -160,7 +163,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         }
 
         requirePreference<Preference>("pref_key_export").setOnPreferenceClickListener {
-            exportLauncher.launch(createExportDocumentIntent())
+            exportLauncher.launch(LogoutSafetyUtils.createExportDocumentIntent(requireContext()))
             true
         }
 
@@ -263,11 +266,6 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         }
     }
 
-    private fun createExportDocumentIntent(): Intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
-        .addCategory(Intent.CATEGORY_OPENABLE)
-        .setType("application/json")
-        .putExtra(Intent.EXTRA_TITLE, getString(R.string.export_file))
-
     private fun toggleSustainerAppIcon(enabled: Boolean) {
         val packageManager = context?.packageManager ?: return
         val componentPackage = if (BuildConfig.DEBUG) "com.automattic.simplenote.debug" else "com.automattic.simplenote"
@@ -309,7 +307,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         val deleteAccountHandler: DeleteAccountRequestHandler = DeleteAccountRequestHandlerImpl(this)
 
         val userEmail = mSimperium.user.email
-        MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
+        destructiveAlertDialogBuilder(context)
             .setTitle(R.string.delete_account)
             .setMessage(getString(R.string.delete_account_email_message, userEmail))
             .setPositiveButton(R.string.delete_account) { _, _ ->
@@ -378,38 +376,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     private fun onDocumentResult(result: ActivityResult, onDocument: (Uri) -> Unit) {
-        val resultData = result.data
-        if (result.resultCode != RESULT_OK || resultData == null) {
-            return
-        }
-
-        val uri = resultData.data
-        if (uri == null) {
-            toast(R.string.export_message_failure)
-            return
-        }
-
-        onDocument(uri)
-    }
-
-    // LogOutTask's onPostExecute: the view lifecycle scope cancels this delivery when the view
-    // dies, which is when the legacy WeakReference guard returned early.
-    private fun onUnsyncedNotesChecked(hasUnsyncedNotes: Boolean) {
-        // Safety first! Check if any notes are unsynced and warn the user if so.
-        if (!hasUnsyncedNotes) {
-            logOut()
-            return
-        }
-
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.unsynced_notes)
-            .setMessage(R.string.unsynced_notes_message)
-            .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOut() }
-            .setNeutralButton(R.string.export_unsynced_notes) { _, _ ->
-                exportUnsyncedLauncher.launch(createExportDocumentIntent())
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
+        LogoutSafetyUtils.handleExportDocumentResult(requireContext(), result, onDocument)
     }
 
     private fun logOut() {
@@ -451,74 +418,13 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     private fun exportData(uri: Uri, isUnsyncedNotes: Boolean) {
-        // The resolver is captured while the fragment is attached; the write itself must not
-        // touch fragment lifecycle, since it completes even when the fragment dies mid-export.
-        val resolver = requireContext().contentResolver
-        PreferencesStreams.exportNotes(
-            lifecycleScope,
-            notesRepository,
-            { notes -> writeExportedNotes(resolver, uri, isUnsyncedNotes, notes) },
-            { success -> toast(if (success) R.string.export_message_success else R.string.export_message_failure) }
+        LogoutSafetyUtils.exportNotes(
+            context = requireContext(),
+            scope = lifecycleScope,
+            repository = notesRepository,
+            uri = uri,
+            isUnsyncedNotes = isUnsyncedNotes,
         )
-    }
-
-    private fun writeExportedNotes(
-        resolver: ContentResolver,
-        uri: Uri,
-        isUnsyncedNotes: Boolean,
-        notes: List<Note>
-    ): Boolean {
-        return try {
-            val activeNotes = JSONArray()
-            val trashedNotes = JSONArray()
-
-            for (note in notes) {
-                if (isUnsyncedNotes && !note.isNew && !note.isModified) {
-                    continue
-                }
-
-                val noteJson = JSONObject()
-                noteJson.put("id", note.simperiumKey)
-                noteJson.put("content", note.content)
-                noteJson.put("creationDate", note.creationDateString)
-                noteJson.put("lastModified", note.modificationDateString)
-
-                if (note.isPinned) {
-                    noteJson.put("pinned", true)
-                }
-
-                if (note.isMarkdownEnabled) {
-                    noteJson.put("markdown", true)
-                }
-
-                val tags = note.tags
-                if (tags.isNotEmpty()) {
-                    noteJson.put("tags", JSONArray(tags.sortedWith(String.CASE_INSENSITIVE_ORDER)))
-                }
-
-                if (note.publishedUrl.isNotEmpty()) {
-                    noteJson.put("publicURL", note.publishedUrl)
-                }
-
-                if (note.isDeleted) {
-                    trashedNotes.put(noteJson)
-                } else {
-                    activeNotes.put(noteJson)
-                }
-            }
-
-            val account = JSONObject()
-            account.put("activeNotes", activeNotes)
-            account.put("trashedNotes", trashedNotes)
-
-            openForOverwrite(resolver, uri)?.use { parcelFileDescriptor ->
-                FileOutputStream(parcelFileDescriptor.fileDescriptor)
-                    .write(account.toString(2).replace("\\/", "/").toByteArray())
-                true
-            } ?: false
-        } catch (e: Exception) {
-            false
-        }
     }
 
     private fun importData(uri: Uri) {
@@ -634,14 +540,6 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         @JvmStatic
         @Throws(FileNotFoundException::class)
         internal fun openForOverwrite(resolver: ContentResolver, uri: Uri): ParcelFileDescriptor? =
-            try {
-                resolver.openFileDescriptor(uri, "wt")
-            } catch (e: FileNotFoundException) {
-                resolver.openFileDescriptor(uri, "w")
-            } catch (e: IllegalArgumentException) {
-                resolver.openFileDescriptor(uri, "w")
-            } catch (e: UnsupportedOperationException) {
-                resolver.openFileDescriptor(uri, "w")
-            }
+            LogoutSafetyUtils.openForOverwrite(resolver, uri)
     }
 }

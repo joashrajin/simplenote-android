@@ -24,16 +24,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -90,7 +91,10 @@ private val TitleKeylinePadding = 20.dp
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TagsScreen(viewModel: TagsViewModel) {
+fun TagsScreen(
+    viewModel: TagsViewModel,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+) {
     val uiState by viewModel.uiState.observeAsState()
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -116,6 +120,7 @@ fun TagsScreen(viewModel: TagsViewModel) {
         contentWindowInsets = WindowInsets.safeDrawing,
         // Every app style pins colorSurface to the window background this screen used to show.
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TagsTopBar(
                 searchExpanded = searchExpanded,
@@ -161,29 +166,24 @@ fun TagsScreen(viewModel: TagsViewModel) {
     }
 }
 
-/**
- * Delete-tag confirmation, previously a MaterialAlertDialogBuilder block in the activity.
- * Strings are unchanged: title Delete Tag, message, Yes / No buttons.
- */
 @Composable
 fun DeleteTagDialog(
+    tagItem: TagItem,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.delete_tag)) },
-        text = { Text(stringResource(R.string.confirm_delete_tag)) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(stringResource(R.string.yes))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.no))
-            }
-        },
+    DestructiveAlertDialog(
+        title = stringResource(R.string.delete_tag),
+        message = pluralStringResource(
+            R.plurals.confirm_delete_tag_notes,
+            tagItem.noteCount,
+            tagItem.tag.name,
+            tagItem.noteCount,
+        ),
+        confirmText = stringResource(R.string.delete),
+        dismissText = stringResource(R.string.cancel),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
     )
 }
 

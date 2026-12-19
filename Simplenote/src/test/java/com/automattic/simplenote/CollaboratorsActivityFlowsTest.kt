@@ -106,18 +106,19 @@ class CollaboratorsActivityFlowsTest {
     @Test
     fun removeAsksFirstAndOnlyConfirmedRemovalsLeaveTheList() {
         launch()
+        val expectedMessage = context.getString(R.string.remove_collaborator_message_with_email, FIRST_COLLABORATOR)
 
         removeButtonFor(0).performClick()
-        node(R.string.remove_collaborator_message).assertIsDisplayed()
+        composeRule.onNodeWithText(expectedMessage).assertIsDisplayed()
         node(R.string.cancel).performClick()
-        node(R.string.remove_collaborator_message).assertDoesNotExist()
+        composeRule.onNodeWithText(expectedMessage).assertDoesNotExist()
         composeRule.onNodeWithText(FIRST_COLLABORATOR).assertIsDisplayed()
 
         removeButtonFor(0).performClick()
         node(R.string.remove).performClick()
         composeRule.waitForIdle()
 
-        node(R.string.remove_collaborator_message).assertDoesNotExist()
+        composeRule.onNodeWithText(expectedMessage).assertDoesNotExist()
         composeRule.onNodeWithText(FIRST_COLLABORATOR).assertDoesNotExist()
     }
 

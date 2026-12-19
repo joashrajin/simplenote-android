@@ -10,6 +10,7 @@ import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
+import com.simperium.client.BucketObjectMissingException
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -134,7 +135,11 @@ class NoteEditorActivitySearchMatchesClearedTest {
 
     private fun searchMatchBar(): View = controller.get().findViewById(R.id.search_match_bar)
 
-    private fun storedContent(): String = application.mBuckets.notes.get(NOTE_KEY).content
+    private fun storedContent(): String? = try {
+        application.mBuckets.notes.get(NOTE_KEY).content
+    } catch (_: BucketObjectMissingException) {
+        null
+    }
 
     private fun editorText(): String? = editor()?.text?.toString()
 

@@ -29,20 +29,58 @@ class SimperiumPreferencesRepository @Inject constructor(
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : PreferencesRepository {
 
-    // The repository is deliberately left unscoped in DataModule (unlike its singleton siblings),
-    // so a per-instance bucket listener would leak on every injection. Instead of listening, the
-    // snapshot is read from the bucket once at construction (matching the one legacy read each
-    // static analyticsIsEnabled() call performed) and refreshed by every suspend read and write.
-    // The construction-time read is guarded so dependency injection never fails: any failure falls
-    // back to the legacy pre-init default of enabled analytics.
-    private val analyticsSnapshot = AtomicBoolean(
-        try {
-            readAnalyticsEnabled()
-        } catch (exception: RuntimeException) {
-            Log.w(Simplenote.TAG, "Unable to read the analytics preference; defaulting to enabled", exception)
-            DEFAULT_ANALYTICS_ENABLED
+    // Scoped as a singleton in DataModule: the snapshot is initialized once at construction with a
+    // guarded bucket read (falling back to the pre-init default of enabled analytics on failure)
+    // and kept fresh by a process-lifetime bucket listener across local saves, deletions, remote
+    // sync changes, and logout resets.
+    private val analyticsSnapshot = AtomicBoolean(readAnalyticsEnabledOrDefault())
+
+    private val analyticsBucketListener = object : Bucket.Listener<Preferences> {
+        override fun onSaveObject(bucket: Bucket<Preferences>?, preferences: Preferences?) {
+            if (preferences?.simperiumKey == PREFERENCES_OBJECT_KEY) {
+                analyticsSnapshot.set(preferences.analyticsEnabled)
+            }
         }
-    )
+
+        override fun onDeleteObject(bucket: Bucket<Preferences>?, preferences: Preferences?) {
+            if (preferences?.simperiumKey == PREFERENCES_OBJECT_KEY) {
+                analyticsSnapshot.set(DEFAULT_ANALYTICS_ENABLED)
+            }
+        }
+
+        override fun onNetworkChange(
+            bucket: Bucket<Preferences>?,
+            changeType: Bucket.ChangeType?,
+            key: String?,
+        ) {
+            when (changeType) {
+                Bucket.ChangeType.RESET -> analyticsSnapshot.set(DEFAULT_ANALYTICS_ENABLED)
+                Bucket.ChangeType.REMOVE -> {
+                    if (key == PREFERENCES_OBJECT_KEY) {
+                        analyticsSnapshot.set(DEFAULT_ANALYTICS_ENABLED)
+                    }
+                }
+                Bucket.ChangeType.INDEX -> analyticsSnapshot.set(readAnalyticsEnabledOrDefault())
+                Bucket.ChangeType.INSERT,
+                Bucket.ChangeType.MODIFY -> {
+                    if (key == PREFERENCES_OBJECT_KEY) {
+                        analyticsSnapshot.set(readAnalyticsEnabledOrDefault())
+                    }
+                }
+                else -> Unit
+            }
+        }
+
+        override fun onBeforeUpdateObject(bucket: Bucket<Preferences>?, preferences: Preferences?) = Unit
+
+        override fun onLocalQueueChange(bucket: Bucket<Preferences>?, queuedObjects: Set<String?>?) = Unit
+
+        override fun onSyncObject(bucket: Bucket<Preferences>?, key: String?) = Unit
+    }
+
+    init {
+        preferencesBucket.addListener(analyticsBucketListener)
+    }
 
     override suspend fun isAnalyticsEnabled(): Boolean = withContext(ioDispatcher) {
         readAnalyticsEnabled().also(analyticsSnapshot::set)
@@ -107,6 +145,13 @@ class SimperiumPreferencesRepository @Inject constructor(
     private fun readAnalyticsEnabled(): Boolean = try {
         preferencesBucket.get(PREFERENCES_OBJECT_KEY).analyticsEnabled
     } catch (exception: BucketObjectMissingException) {
+        DEFAULT_ANALYTICS_ENABLED
+    }
+
+    private fun readAnalyticsEnabledOrDefault(): Boolean = try {
+        readAnalyticsEnabled()
+    } catch (exception: RuntimeException) {
+        Log.w(Simplenote.TAG, "Unable to read the analytics preference; defaulting to enabled", exception)
         DEFAULT_ANALYTICS_ENABLED
     }
 

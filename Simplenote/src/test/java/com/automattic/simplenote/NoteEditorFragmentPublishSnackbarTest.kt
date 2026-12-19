@@ -72,6 +72,7 @@ class NoteEditorFragmentPublishSnackbarTest {
         }
         val rootView = ReflectionHelpers.getField<View>(fragment, "mRootView")
         ReflectionHelpers.setField(fragment, "mNote", publishedNote)
+        ReflectionHelpers.setField(fragment, "mPublishNoteKey", publishedNote.simperiumKey)
         ReflectionHelpers.setField(
             fragment,
             "mPublishingSnackbar",
@@ -108,6 +109,7 @@ class NoteEditorFragmentPublishSnackbarTest {
         }
         val rootView = ReflectionHelpers.getField<View>(fragment, "mRootView")
         ReflectionHelpers.setField(fragment, "mNote", unpublishedNote)
+        ReflectionHelpers.setField(fragment, "mPublishNoteKey", unpublishedNote.simperiumKey)
         ReflectionHelpers.setField(
             fragment,
             "mPublishingSnackbar",

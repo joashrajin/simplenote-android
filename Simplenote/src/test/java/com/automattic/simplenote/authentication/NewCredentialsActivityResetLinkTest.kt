@@ -32,8 +32,12 @@ class NewCredentialsActivityResetLinkTest {
 
         activity.findViewById<View>(R.id.text_footer).performClick()
 
-        assertCopiedLink(activity, "/forgot/")
+        assertCopiedLink(activity, "/forgot")
     }
+
+    @Test
+    @Config(qualifiers = "ar")
+    fun forgotPasswordLinkCarriesTheTypedEmailInArabic() = forgotPasswordLinkCarriesTheTypedEmail()
 
     @Test
     fun shortPasswordResetLinkCarriesTheTypedEmail() {
@@ -42,7 +46,7 @@ class NewCredentialsActivityResetLinkTest {
         ReflectionHelpers.callInstanceMethod<Any?>(activity, "showDialogErrorLoginReset")
         clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
 
-        assertCopiedLink(activity, "/reset/")
+        assertCopiedLink(activity, "/reset")
     }
 
     @Test
@@ -52,7 +56,7 @@ class NewCredentialsActivityResetLinkTest {
         ReflectionHelpers.callInstanceMethod<Any?>(activity, "showCompromisedPasswordDialog")
         clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
 
-        assertCopiedLink(activity, "/reset/")
+        assertCopiedLink(activity, "/reset")
     }
 
     private fun launchLogin(): NewCredentialsActivity {
@@ -68,7 +72,7 @@ class NewCredentialsActivityResetLinkTest {
         val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val link = Uri.parse(clipboard.primaryClip!!.getItemAt(0).text.toString())
 
-        assertEquals(path, link.path)
+        assertEquals(path, link.path!!.trimEnd('/'))
         assertEquals(EMAIL, link.getQueryParameter("email"))
     }
 

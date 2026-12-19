@@ -5311,9 +5311,9 @@ HSPLcom/automattic/simplenote/repositories/SimperiumAccountRepository$logout$2;-
 Lcom/automattic/simplenote/repositories/SimperiumCollaboratorsRepository;
 HSPLcom/automattic/simplenote/repositories/SimperiumCollaboratorsRepository;-><clinit>()V
 HSPLcom/automattic/simplenote/repositories/SimperiumCollaboratorsRepository;-><init>(Lcom/simperium/client/Bucket;Lkotlinx/coroutines/CoroutineDispatcher;)V
-Lcom/automattic/simplenote/repositories/SimperiumCollaboratorsRepository$addCollaborator$1;
+Lcom/automattic/simplenote/repositories/SimperiumCollaboratorsRepository$addCollaborator$2;
 Lcom/automattic/simplenote/repositories/SimperiumCollaboratorsRepository$getCollaborators$1;
-Lcom/automattic/simplenote/repositories/SimperiumCollaboratorsRepository$removeCollaborator$1;
+Lcom/automattic/simplenote/repositories/SimperiumCollaboratorsRepository$removeCollaborator$2;
 Lcom/automattic/simplenote/repositories/SimperiumNotesRepository;
 HSPLcom/automattic/simplenote/repositories/SimperiumNotesRepository;-><clinit>()V
 HSPLcom/automattic/simplenote/repositories/SimperiumNotesRepository;-><init>(Lcom/simperium/client/Bucket;Lcom/automattic/simplenote/search/SearchQueryBuilder;Lkotlinx/coroutines/CoroutineDispatcher;)V

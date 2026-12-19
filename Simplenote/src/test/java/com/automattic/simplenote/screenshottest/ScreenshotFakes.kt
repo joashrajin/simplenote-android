@@ -97,7 +97,20 @@ class ScreenshotNotesRepository : NotesRepository {
     override suspend fun referencesTo(key: String): List<NoteReference> = emptyList()
     override suspend fun hasUnsyncedNotes(): Boolean = false
     override suspend fun allNotesForExport(): List<Note> = emptyList()
-    override suspend fun createNote(content: String, key: String?): Note = Note(key ?: "screenshot-note")
+    override suspend fun createNote(
+        content: String,
+        key: String?,
+        isMarkdownEnabled: Boolean,
+        tagString: String?,
+    ): Note = Note(key ?: "screenshot-note").apply {
+        this.content = content
+        if (isMarkdownEnabled) {
+            this.isMarkdownEnabled = true
+        }
+        if (!tagString.isNullOrEmpty()) {
+            setTagString(tagString)
+        }
+    }
     override suspend fun saveNote(note: Note) = Unit
     override fun noteForImport(content: String): Note = Note("screenshot-import")
     override fun noteForImport(exportedJson: JSONObject): Note = Note("screenshot-import")

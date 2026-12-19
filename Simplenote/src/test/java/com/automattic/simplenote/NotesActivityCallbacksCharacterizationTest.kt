@@ -19,6 +19,7 @@ import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.screenshottest.AppStyle
+import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.screenshottest.ScreenshotNotesRepository
 import com.automattic.simplenote.utils.PrefUtils
@@ -85,6 +86,7 @@ class NotesActivityCallbacksCharacterizationTest {
     fun tearDown() {
         AnalyticsTracker.isAnalyticsEnabled = { Simplenote.analyticsIsEnabled() }
         trackers().clear()
+        ScreenshotDataOverrides.notesRepository = null
         NoteListAdapter.setDiffExecutorForTesting(null)
         activityControllers.asReversed().forEach { it.destroy() }
         activityControllers.clear()
@@ -106,14 +108,15 @@ class NotesActivityCallbacksCharacterizationTest {
 
     @Test
     fun listWidgetButtonCreatesOneNoteAndTheFlagSurvivesSavedState() {
+        stubNewNote("widget-note")
         val controller = launchController()
         val activity = controller.get()
-        stubNewNote(activity, "widget-note")
         tracker.calls.clear()
 
         activity.intent = Intent(activity.intent)
             .putExtra(WidgetUtils.KEY_LIST_WIDGET_CLICK, Stat.NOTE_LIST_WIDGET_BUTTON_TAPPED)
         controller.pause().resume()
+        ScreenshotHarness.settle()
 
         assertEquals(listOf(LIST_WIDGET_BUTTON_TAPPED, NOTE_CREATED_FROM_LIST_WIDGET), widgetCalls())
         assertFalse(activity.intent.hasExtra(WidgetUtils.KEY_LIST_WIDGET_CLICK))
@@ -370,11 +373,19 @@ class NotesActivityCallbacksCharacterizationTest {
             if (text != null) putExtra(Intent.EXTRA_TEXT, text)
         }
 
-    private fun stubNewNote(activity: NotesActivity, key: String) {
+    private fun stubNewNote(key: String) {
         val note = mock<Note> {
             on { simperiumKey } doReturn key
         }
-        whenever(activity.getNoteListFragment().notesBucket.newObject()).thenReturn(note)
+        val delegate = ScreenshotNotesRepository()
+        ScreenshotDataOverrides.notesRepository = object : NotesRepository by delegate {
+            override suspend fun createNote(
+                content: String,
+                key: String?,
+                isMarkdownEnabled: Boolean,
+                tagString: String?,
+            ): Note = note
+        }
     }
 
     private fun recordStreams(activity: NotesActivity): RecordingNotesRepository {
@@ -451,9 +462,14 @@ class NotesActivityCallbacksCharacterizationTest {
         val created = mutableListOf<String>()
         val trashed = mutableListOf<Pair<List<String>, Boolean>>()
 
-        override suspend fun createNote(content: String, key: String?): Note {
+        override suspend fun createNote(
+            content: String,
+            key: String?,
+            isMarkdownEnabled: Boolean,
+            tagString: String?,
+        ): Note {
             created += content
-            return delegate.createNote(content, key)
+            return delegate.createNote(content, key, isMarkdownEnabled, tagString)
         }
 
         override suspend fun setTrashed(keys: List<String>, trashed: Boolean): List<Note> {

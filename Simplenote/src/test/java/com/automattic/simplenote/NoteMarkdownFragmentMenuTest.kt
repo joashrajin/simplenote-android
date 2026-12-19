@@ -291,7 +291,12 @@ class NoteMarkdownFragmentMenuTest {
             NoteQueryResult.InvalidQuery
         override fun noteChanges(): Flow<NoteChange> = changes
         override suspend fun search(request: NoteSearchRequest): NoteQueryResult = error("unused")
-        override suspend fun createNote(content: String, key: String?): Note = error("unused")
+        override suspend fun createNote(
+            content: String,
+            key: String?,
+            isMarkdownEnabled: Boolean,
+            tagString: String?,
+        ): Note = error("unused")
         override suspend fun saveNote(note: Note) = error("unused")
         override suspend fun emptyTrash() = error("unused")
         override suspend fun trashedNoteCount(): Int = error("unused")

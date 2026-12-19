@@ -63,6 +63,7 @@ class NoteListViewModel @Inject constructor(
     private var suggestionsJob: Job? = null
     private val recentSearchMutex = Mutex()
     private var removedRecentSearchIndex = 0
+    private var isCreatingNote = false
 
     init {
         viewModelScope.launch {
@@ -256,6 +257,35 @@ class NoteListViewModel @Inject constructor(
             }
             _suggestions.value = SuggestionsUpdate(suggestions, isRecentSearches = false)
         }
+    }
+
+    fun createNote(
+        content: String,
+        isMarkdownEnabled: Boolean,
+        tagString: String?,
+        onCreated: (Note) -> Unit,
+    ): Boolean {
+        if (isCreatingNote) {
+            return false
+        }
+        isCreatingNote = true
+        viewModelScope.launch {
+            try {
+                val note = withContext(NonCancellable) {
+                    notesRepository.createNote(
+                        content = content,
+                        isMarkdownEnabled = isMarkdownEnabled,
+                        tagString = tagString,
+                    )
+                }
+                if (isActive) {
+                    onCreated(note)
+                }
+            } finally {
+                isCreatingNote = false
+            }
+        }
+        return true
     }
 
     fun pinNotes(notesToPin: List<String>, notesToUnpin: List<String>, onComplete: Runnable) {

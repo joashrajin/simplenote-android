@@ -92,6 +92,31 @@ class SimperiumNotesRepositoryWritesTest {
     }
 
     @Test
+    fun createNoteWithMarkdownAndTagSetsFieldsBeforeSaving() = runTest {
+        val creationDate = Calendar.getInstance()
+        val note = mock<Note>()
+        whenever(note.creationDate).thenReturn(creationDate)
+        whenever(notesBucket.newObject()).thenReturn(note)
+
+        val created = repository.createNote(
+            content = "Groceries",
+            isMarkdownEnabled = true,
+            tagString = "shopping",
+        )
+
+        assertSame(note, created)
+        inOrder(notesBucket, note) {
+            verify(notesBucket).newObject()
+            verify(note).creationDate = any()
+            verify(note).modificationDate = creationDate
+            verify(note).content = "Groceries"
+            verify(note).isMarkdownEnabled = true
+            verify(note).setTagString("shopping")
+            verify(note).save()
+        }
+    }
+
+    @Test
     fun noteForImportFromContentReproducesTheLegacyFactoryWithoutSaving() {
         val note = mock<Note>()
         whenever(note.creationDate).thenReturn(Calendar.getInstance())

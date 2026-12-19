@@ -646,10 +646,62 @@ class NoteListViewModelTest {
         return cursor
     }
 
+    @Test
+    fun createNotePersistsViaRepositoryAndGuardsAgainstRapidDoubleTap() {
+        val gate = CompletableDeferred<Note>()
+        notesRepository.createNoteGate = gate
+        val created = mutableListOf<Note>()
+
+        val firstStarted = viewModel.createNote(
+            content = "Groceries",
+            isMarkdownEnabled = true,
+            tagString = "shopping",
+        ) { created.add(it) }
+        val secondStarted = viewModel.createNote(
+            content = "Duplicate",
+            isMarkdownEnabled = false,
+            tagString = null,
+        ) { created.add(it) }
+        runCurrent()
+
+        assertTrue(firstStarted)
+        assertFalse("Second rapid tap while creation is in flight must be ignored", secondStarted)
+        assertEquals(listOf("createNote(Groceries, null, true, shopping)"), notesRepository.createdCalls)
+
+        val expectedNote = Note("created-1")
+        gate.complete(expectedNote)
+        advanceUntilIdle()
+
+        assertEquals(listOf(expectedNote), created)
+        // After completion, a subsequent tap is allowed.
+        val thirdStarted = viewModel.createNote("Next", false, null) { created.add(it) }
+        advanceUntilIdle()
+        assertTrue(thirdStarted)
+        assertEquals(2, created.size)
+    }
+
+    @Test
+    fun createNoteSurvivesViewModelClearButSkipsCallback() {
+        val gate = CompletableDeferred<Note>()
+        notesRepository.createNoteGate = gate
+        val created = mutableListOf<Note>()
+
+        viewModel.createNote("Durable", false, null) { created.add(it) }
+        runCurrent()
+        viewModelStore.clear()
+        gate.complete(Note("durable-1"))
+        advanceUntilIdle()
+
+        assertEquals(listOf("createNote(Durable, null, false, null)"), notesRepository.createdCalls)
+        assertTrue(created.isEmpty())
+    }
+
     private class FakeNotesRepository : NotesRepository {
         val requests = mutableListOf<NoteSearchRequest>()
         val results = ArrayDeque<NoteQueryResult>()
         val gates = ArrayDeque<CompletableDeferred<NoteQueryResult>>()
+        val createdCalls = mutableListOf<String>()
+        var createNoteGate: CompletableDeferred<Note>? = null
         var resultSwallowingCancellation: NoteQueryResult? = null
         var echoSearchSnapshot = false
         var cancelledSearches = 0
@@ -694,7 +746,20 @@ class NoteListViewModelTest {
         override suspend fun referencesTo(key: String): List<NoteReference> = emptyList()
         override suspend fun hasUnsyncedNotes(): Boolean = false
         override suspend fun allNotesForExport(): List<Note> = emptyList()
-        override suspend fun createNote(content: String, key: String?): Note = Note(key ?: "fake")
+        override suspend fun createNote(
+            content: String,
+            key: String?,
+            isMarkdownEnabled: Boolean,
+            tagString: String?,
+        ): Note {
+            createdCalls.add("createNote($content, $key, $isMarkdownEnabled, $tagString)")
+            val gate = createNoteGate
+            if (gate != null) {
+                createNoteGate = null
+                return gate.await()
+            }
+            return Note(key ?: "fake")
+        }
         override suspend fun saveNote(note: Note) = Unit
         override suspend fun emptyTrash() = Unit
         override suspend fun permanentlyDelete(key: String) = Unit

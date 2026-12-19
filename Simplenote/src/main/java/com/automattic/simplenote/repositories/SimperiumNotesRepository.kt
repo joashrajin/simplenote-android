@@ -13,6 +13,7 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -145,11 +146,22 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    override suspend fun createNote(content: String, key: String?): Note = withContext(ioDispatcher) {
+    override suspend fun createNote(
+        content: String,
+        key: String?,
+        isMarkdownEnabled: Boolean,
+        tagString: String?,
+    ): Note = withContext(NonCancellable + ioDispatcher) {
         val note = if (key == null) notesBucket.newObject() else notesBucket.newObject(key)
         note.creationDate = Calendar.getInstance()
         note.modificationDate = note.creationDate
         note.content = content
+        if (isMarkdownEnabled) {
+            note.isMarkdownEnabled = true
+        }
+        if (!tagString.isNullOrEmpty()) {
+            note.setTagString(tagString)
+        }
         if (key != null) {
             // The welcome-note path primes the lazy title before the first save.
             note.title

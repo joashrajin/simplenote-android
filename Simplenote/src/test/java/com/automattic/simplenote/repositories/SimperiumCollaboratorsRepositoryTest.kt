@@ -5,7 +5,10 @@ import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -163,5 +166,76 @@ class SimperiumCollaboratorsRepositoryTest {
 
         val expected = CollaboratorsActionResult.NoteDeleted
         assertEquals(expected, result)
+    }
+
+    @Test
+    fun addCollaboratorRunsLookupAndSaveOnIoDispatcher() = runTest {
+        val ioDispatcher = RecordingDispatcher(StandardTestDispatcher(testScheduler))
+        var getOnIo = false
+        var saveOnIo = false
+        val bucket = mock(Bucket::class.java) as Bucket<Note>
+        val targetNote = Note(noteId).apply {
+            content = "Hello World"
+            tags = listOf("tag1")
+            this.bucket = bucket
+        }
+        whenever(bucket.get(noteId)).thenAnswer {
+            getOnIo = ioDispatcher.inDispatch
+            targetNote
+        }
+        whenever(bucket.sync(any())).thenAnswer {
+            saveOnIo = ioDispatcher.inDispatch
+            Unit
+        }
+        val repo = SimperiumCollaboratorsRepository(bucket, ioDispatcher)
+
+        val result = repo.addCollaborator(noteId, "new@example.com")
+
+        assertTrue("notesBucket.get() must run on ioDispatcher", getOnIo)
+        assertTrue("note.save() must run on ioDispatcher", saveOnIo)
+        assertEquals(CollaboratorsActionResult.CollaboratorsList(listOf("new@example.com")), result)
+    }
+
+    @Test
+    fun removeCollaboratorRunsLookupAndSaveOnIoDispatcher() = runTest {
+        val ioDispatcher = RecordingDispatcher(StandardTestDispatcher(testScheduler))
+        var getOnIo = false
+        var saveOnIo = false
+        val bucket = mock(Bucket::class.java) as Bucket<Note>
+        val targetNote = Note(noteId).apply {
+            content = "Hello World"
+            tags = listOf("tag1", "old@example.com")
+            this.bucket = bucket
+        }
+        whenever(bucket.get(noteId)).thenAnswer {
+            getOnIo = ioDispatcher.inDispatch
+            targetNote
+        }
+        whenever(bucket.sync(any())).thenAnswer {
+            saveOnIo = ioDispatcher.inDispatch
+            Unit
+        }
+        val repo = SimperiumCollaboratorsRepository(bucket, ioDispatcher)
+
+        val result = repo.removeCollaborator(noteId, "old@example.com")
+
+        assertTrue("notesBucket.get() must run on ioDispatcher", getOnIo)
+        assertTrue("note.save() must run on ioDispatcher", saveOnIo)
+        assertEquals(CollaboratorsActionResult.CollaboratorsList(emptyList()), result)
+    }
+
+    private class RecordingDispatcher(private val delegate: CoroutineDispatcher) : CoroutineDispatcher() {
+        var inDispatch = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            delegate.dispatch(context) {
+                inDispatch = true
+                try {
+                    block.run()
+                } finally {
+                    inDispatch = false
+                }
+            }
+        }
     }
 }

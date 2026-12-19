@@ -106,7 +106,12 @@ class NoteListFragmentLifecycleTest {
         override suspend fun referencesTo(key: String): List<NoteReference> = emptyList()
         override suspend fun hasUnsyncedNotes(): Boolean = false
         override suspend fun allNotesForExport(): List<Note> = emptyList()
-        override suspend fun createNote(content: String, key: String?): Note = Note(key ?: "fixture")
+        override suspend fun createNote(
+            content: String,
+            key: String?,
+            isMarkdownEnabled: Boolean,
+            tagString: String?,
+        ): Note = Note(key ?: "fixture")
         override suspend fun saveNote(note: Note) = Unit
         override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = emptyList<Note>()
         override suspend fun emptyTrash() = Unit

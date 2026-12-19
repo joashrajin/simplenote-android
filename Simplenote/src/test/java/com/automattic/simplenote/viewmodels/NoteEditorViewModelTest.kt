@@ -11,15 +11,20 @@ import com.automattic.simplenote.usecases.GetTagsUseCase
 import com.automattic.simplenote.usecases.ValidateTagUseCase
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel.NoteEditorEvent
 import com.simperium.client.Bucket
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.kotlin.any
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
 @ExperimentalCoroutinesApi
@@ -37,7 +42,12 @@ class NoteEditorViewModelTest {
     )
     private val getTagsUseCase = GetTagsUseCase(tagsRepository, collaboratorsRepository)
     private val validateTagUseCase = ValidateTagUseCase(tagsRepository, collaboratorsRepository)
-    private val viewModel = NoteEditorViewModel(getTagsUseCase, validateTagUseCase)
+    private val viewModel = NoteEditorViewModel(
+        getTagsUseCase,
+        validateTagUseCase,
+        tagsRepository,
+        coroutinesTestRule.testDispatcher,
+    )
 
     private val note = Note("key1").also {
         it.content = "Hello World"
@@ -49,6 +59,7 @@ class NoteEditorViewModelTest {
     fun setup() {
         whenever(tagsRepository.isTagValid(any())).thenReturn(true)
         whenever(tagsRepository.isTagMissing(any())).thenReturn(true)
+        whenever(tagsRepository.getCanonicalTagName(any())).thenAnswer { it.getArgument<String>(0) }
     }
 
     @Test
@@ -138,5 +149,74 @@ class NoteEditorViewModelTest {
 
         assertEquals(listOf("tag1"), viewModel.uiState.value?.tags)
         assertEquals(listOf("tag1", "name@test.com"), note.tags)
+    }
+
+    @Test
+    fun addTagRunsCanonicalizationAndSaveOnIoDispatcher() = runTest {
+        val ioDispatcher = RecordingDispatcher(StandardTestDispatcher(testScheduler))
+        var canonicalOnIo = false
+        var saveOnIo = false
+        whenever(tagsRepository.getCanonicalTagName("TAG3")).thenAnswer {
+            canonicalOnIo = ioDispatcher.inDispatch
+            "Tag3"
+        }
+        val recordingBucket = mock(Bucket::class.java) as Bucket<Note>
+        whenever(recordingBucket.sync(any())).thenAnswer {
+            saveOnIo = ioDispatcher.inDispatch
+            Unit
+        }
+        val testNote = Note("key2").also {
+            it.content = "Hello"
+            it.tags = listOf("tag1")
+            it.bucket = recordingBucket
+        }
+        val vm = NoteEditorViewModel(getTagsUseCase, validateTagUseCase, tagsRepository, ioDispatcher)
+
+        vm.addTag("TAG3", testNote)
+        testScheduler.advanceUntilIdle()
+
+        assertTrue("Canonicalization must run on ioDispatcher", canonicalOnIo)
+        assertTrue("note.save() must run on ioDispatcher", saveOnIo)
+        assertEquals(listOf("tag1", "Tag3"), vm.uiState.value?.tags)
+        verify(recordingBucket).sync(testNote)
+    }
+
+    @Test
+    fun removeTagRunsSaveOnIoDispatcher() = runTest {
+        val ioDispatcher = RecordingDispatcher(StandardTestDispatcher(testScheduler))
+        var saveOnIo = false
+        val recordingBucket = mock(Bucket::class.java) as Bucket<Note>
+        whenever(recordingBucket.sync(any())).thenAnswer {
+            saveOnIo = ioDispatcher.inDispatch
+            Unit
+        }
+        val testNote = Note("key2").also {
+            it.content = "Hello"
+            it.tags = listOf("tag1", "tag2")
+            it.bucket = recordingBucket
+        }
+        val vm = NoteEditorViewModel(getTagsUseCase, validateTagUseCase, tagsRepository, ioDispatcher)
+
+        vm.removeTag("tag2", testNote)
+        testScheduler.advanceUntilIdle()
+
+        assertTrue("note.save() must run on ioDispatcher", saveOnIo)
+        assertEquals(listOf("tag1"), vm.uiState.value?.tags)
+        verify(recordingBucket).sync(testNote)
+    }
+
+    private class RecordingDispatcher(private val delegate: CoroutineDispatcher) : CoroutineDispatcher() {
+        var inDispatch = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            delegate.dispatch(context) {
+                inDispatch = true
+                try {
+                    block.run()
+                } finally {
+                    inDispatch = false
+                }
+            }
+        }
     }
 }

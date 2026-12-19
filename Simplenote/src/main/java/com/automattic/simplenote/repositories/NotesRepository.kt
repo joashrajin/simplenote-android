@@ -43,7 +43,12 @@ interface NotesRepository {
     suspend fun allNotesForExport(): List<Note>
 
     // A non-null key can throw BucketObjectNameInvalid; the caller owns key validity.
-    suspend fun createNote(content: String = "", key: String? = null): Note
+    suspend fun createNote(
+        content: String = "",
+        key: String? = null,
+        isMarkdownEnabled: Boolean = false,
+        tagString: String? = null,
+    ): Note
     suspend fun saveNote(note: Note)
 
     /** An unsaved note built exactly as Note.fromContent built the txt/md imports. */

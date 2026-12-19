@@ -28,15 +28,16 @@ object NoteUtils {
     }
 
     @JvmStatic
-    fun deleteNote(note: Note?, activity: Activity?) {
+    @JvmOverloads
+    fun deleteNote(note: Note?, activity: Activity?, streams: NoteEditorStreams? = null) {
         if (note != null) {
             val isDeleted = !note.isDeleted
-            NoteEditorStreams.from(activity!!).setTrashed(note.simperiumKey, isDeleted)
+            (streams ?: NoteEditorStreams.from(activity!!)).setTrashed(note.simperiumKey, isDeleted)
             val resultIntent = Intent()
             if (isDeleted) {
                 resultIntent.putExtra(Simplenote.DELETED_NOTE_ID, note.simperiumKey)
             }
-            activity.setResult(Activity.RESULT_OK, resultIntent)
+            activity!!.setResult(Activity.RESULT_OK, resultIntent)
 
             AnalyticsTracker.track(
                 AnalyticsTracker.Stat.EDITOR_NOTE_DELETED,

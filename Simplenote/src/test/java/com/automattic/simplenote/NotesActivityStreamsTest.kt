@@ -358,7 +358,12 @@ class NotesActivityStreamsTest {
             return notes[key]
         }
 
-        override suspend fun createNote(content: String, key: String?): Note {
+        override suspend fun createNote(
+            content: String,
+            key: String?,
+            isMarkdownEnabled: Boolean,
+            tagString: String?,
+        ): Note {
             createNoteFailure?.let { failure -> throw failure }
             record("createNote($content, $key)")
             return Note(key ?: "generated")

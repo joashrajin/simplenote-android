@@ -86,13 +86,22 @@ class NoteEditorStreamsTest {
     @Test
     fun saveRunsOnTheIoDispatcherAndCompletesBeforeTheCallback() = runTest {
         val ioDispatcher = RecordingDispatcher(StandardTestDispatcher(testScheduler))
+        repository.notes["a"] = Note("a").apply { content = "old" }
         val streams = NoteEditorStreams(repository, backgroundScope, ioDispatcher)
         val order = mutableListOf<String>()
+        repository.onOperation = { order.add(it) }
 
-        streams.saveNote({ order.add("saved") }, { order.add("callback") })
+        streams.saveNote(
+            NoteSaveSnapshot(
+                simperiumKey = "a",
+                plainTextContent = "new",
+                isMarkdownEnabled = false,
+                isPreviewEnabled = false,
+            )
+        ) { order.add("callback") }
         runCurrent()
 
-        assertEquals(listOf("saved", "callback"), order)
+        assertEquals(listOf("saveNote(a:new)", "callback"), order)
         assertTrue(ioDispatcher.dispatched)
     }
 
@@ -104,16 +113,100 @@ class NoteEditorStreamsTest {
         val scopeDispatcher = UnconfinedTestDispatcher(testScheduler)
         val scope = CoroutineScope(SupervisorJob() + scopeDispatcher)
         val ioDispatcher = StandardTestDispatcher(testScheduler)
+        repository.notes["a"] = Note("a").apply { content = "old" }
         val streams = NoteEditorStreams(repository, scope, ioDispatcher)
-        var saved = false
         var callbackRan = false
 
-        streams.saveNote({ saved = true }, { callbackRan = true })
+        streams.saveNote(
+            NoteSaveSnapshot(
+                simperiumKey = "a",
+                plainTextContent = "persisted-after-cancel",
+                isMarkdownEnabled = false,
+                isPreviewEnabled = false,
+            )
+        ) { callbackRan = true }
         scope.cancel()
         runCurrent()
 
-        assertTrue(saved)
+        assertEquals(listOf("saveNote(a:persisted-after-cancel)"), repository.operations)
         assertFalse(callbackRan)
+    }
+
+    @Test
+    fun concurrentSavesExecuteInStrictFifoOrder() = runTest {
+        repository.notes["a"] = Note("a").apply { content = "initial" }
+        val firstSaveGate = CompletableDeferred<Unit>()
+        repository.saveNoteGates.add(firstSaveGate)
+        val streams = NoteEditorStreams(repository, backgroundScope, StandardTestDispatcher(testScheduler))
+        val completions = mutableListOf<String>()
+
+        streams.saveNote(
+            NoteSaveSnapshot("a", "first", isMarkdownEnabled = false, isPreviewEnabled = false)
+        ) { completions.add("first") }
+        streams.saveNote(
+            NoteSaveSnapshot("a", "second", isMarkdownEnabled = false, isPreviewEnabled = false)
+        ) { completions.add("second") }
+        runCurrent()
+
+        assertEquals(listOf("saveNote(a:first)"), repository.operations)
+        assertTrue(completions.isEmpty())
+
+        firstSaveGate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("saveNote(a:first)", "saveNote(a:second)"), repository.operations)
+        assertEquals(listOf("first", "second"), completions)
+        assertEquals("second", repository.notes["a"]?.content)
+    }
+
+    @Test
+    fun deleteNoteFlushesPendingSaveBeforeSetTrashed() = runTest {
+        repository.notes["a"] = Note("a").apply { content = "before-edit" }
+        val saveGate = CompletableDeferred<Unit>()
+        repository.saveNoteGates.add(saveGate)
+        val streams = NoteEditorStreams(repository, backgroundScope, StandardTestDispatcher(testScheduler))
+
+        streams.saveNote(
+            NoteSaveSnapshot("a", "edited-before-trash", isMarkdownEnabled = false, isPreviewEnabled = false)
+        )
+        streams.setTrashed("a", true)
+        runCurrent()
+
+        assertEquals(listOf("saveNote(a:edited-before-trash)"), repository.operations)
+
+        saveGate.complete(Unit)
+        runCurrent()
+
+        assertEquals(
+            listOf("saveNote(a:edited-before-trash)", "setTrashed([a], true)"),
+            repository.operations
+        )
+    }
+
+    @Test
+    fun setNotePersistsOutgoingSaveBeforeLoadingIncomingNote() = runTest {
+        repository.notes["outgoing"] = Note("outgoing").apply { content = "old" }
+        repository.notes["incoming"] = Note("incoming").apply { content = "next" }
+        val saveGate = CompletableDeferred<Unit>()
+        repository.saveNoteGates.add(saveGate)
+        val streams = NoteEditorStreams(repository, backgroundScope, StandardTestDispatcher(testScheduler))
+        val loaded = mutableListOf<Note?>()
+
+        streams.saveNote(
+            NoteSaveSnapshot("outgoing", "updated", isMarkdownEnabled = false, isPreviewEnabled = false)
+        )
+        streams.loadNote("incoming") { note -> loaded.add(note) }
+        runCurrent()
+
+        assertEquals(listOf("outgoing"), repository.lookups)
+        assertTrue(loaded.isEmpty())
+
+        saveGate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("outgoing", "incoming"), repository.lookups)
+        assertEquals(listOf("saveNote(outgoing:updated)"), repository.operations)
+        assertEquals(listOf<Note?>(repository.notes["incoming"]), loaded)
     }
 
     @Test
@@ -501,6 +594,7 @@ class NoteEditorStreamsTest {
         val operations = mutableListOf<String>()
         var onOperation: (String) -> Unit = {}
         var getNoteGate: CompletableDeferred<Unit>? = null
+        val saveNoteGates = ArrayDeque<CompletableDeferred<Unit>>()
         var revisionsResult: RevisionsResult = RevisionsResult.Failure
         var references: List<NoteReference> = emptyList()
         var interlinkResult: NoteQueryResult = NoteQueryResult.InvalidQuery
@@ -560,10 +654,18 @@ class NoteEditorStreamsTest {
         override suspend fun search(request: NoteSearchRequest): NoteQueryResult =
             error("unused in these tests")
 
-        override suspend fun createNote(content: String, key: String?): Note =
-            error("unused in these tests")
+        override suspend fun createNote(
+            content: String,
+            key: String?,
+            isMarkdownEnabled: Boolean,
+            tagString: String?,
+        ): Note = error("unused in these tests")
 
-        override suspend fun saveNote(note: Note) = error("unused in these tests")
+        override suspend fun saveNote(note: Note) {
+            record("saveNote(${note.simperiumKey}:${note.content})")
+            notes[note.simperiumKey] = note
+            saveNoteGates.removeFirstOrNull()?.await()
+        }
 
         override suspend fun emptyTrash() = error("unused in these tests")
 

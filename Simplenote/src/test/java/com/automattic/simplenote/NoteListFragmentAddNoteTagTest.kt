@@ -4,8 +4,11 @@ import android.content.Context
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.screenshottest.AppStyle
+import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
+import com.automattic.simplenote.screenshottest.ScreenshotNotesRepository
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.TagUtils
@@ -39,8 +42,31 @@ class NoteListFragmentAddNoteTagTest {
 
     private val activityControllers = mutableListOf<ActivityController<NotesActivity>>()
 
+    private val createdNotes = mutableListOf<Note>()
+
     @Before
     fun setUp() {
+        createdNotes.clear()
+        ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
+            override suspend fun createNote(
+                content: String,
+                key: String?,
+                isMarkdownEnabled: Boolean,
+                tagString: String?,
+            ): Note {
+                val note = Note(key ?: "new-note").apply {
+                    this.content = content
+                    if (isMarkdownEnabled) {
+                        this.isMarkdownEnabled = true
+                    }
+                    if (!tagString.isNullOrEmpty()) {
+                        setTagString(tagString)
+                    }
+                }
+                createdNotes += note
+                return note
+            }
+        }
         NoteListAdapter.setDiffExecutorForTesting(Executor(Runnable::run))
         hiltRule.inject()
         ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
@@ -56,6 +82,7 @@ class NoteListFragmentAddNoteTagTest {
         NoteListAdapter.setDiffExecutorForTesting(null)
         activityControllers.asReversed().forEach { it.destroy() }
         activityControllers.clear()
+        ScreenshotDataOverrides.notesRepository = null
     }
 
     @Test
@@ -125,12 +152,12 @@ class NoteListFragmentAddNoteTagTest {
 
     private fun addNote(activity: NotesActivity): Note {
         val fragment = activity.getNoteListFragment()
-        val note = Note("new-note").apply { setBucket(fragment.notesBucket) }
-        whenever(fragment.notesBucket.newObject()).thenReturn(note)
+        val beforeCount = createdNotes.size
 
         fragment.addNote("Groceries")
+        ScreenshotHarness.settle()
 
-        return note
+        return createdNotes[beforeCount]
     }
 
     private fun appContext(): Context = ApplicationProvider.getApplicationContext()

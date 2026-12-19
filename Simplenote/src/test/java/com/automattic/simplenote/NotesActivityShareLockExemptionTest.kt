@@ -182,10 +182,15 @@ class NotesActivityShareLockExemptionTest {
         val gate = CompletableDeferred<Unit>()
         val created = mutableListOf<String>()
 
-        override suspend fun createNote(content: String, key: String?): Note {
+        override suspend fun createNote(
+            content: String,
+            key: String?,
+            isMarkdownEnabled: Boolean,
+            tagString: String?,
+        ): Note {
             gate.await()
             created += content
-            return delegate.createNote(content, key)
+            return delegate.createNote(content, key, isMarkdownEnabled, tagString)
         }
     }
 }

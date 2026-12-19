@@ -774,45 +774,50 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     fun addNote(title: String) {
         val notesActivity = requireActivity() as NotesActivity
-
-        if (!DisplayUtils.isLargeScreenLandscape(notesActivity)) {
-            notesActivity.muteNoteChanges()
-        }
-
-        val note = notesBucket.newObject()
-        note.content = title
-        note.creationDate = Calendar.getInstance()
-        note.modificationDate = note.creationDate
-        note.isMarkdownEnabled = PrefUtils.getBoolPref(getActivity(), PrefUtils.PREF_MARKDOWN_ENABLED, false)
+        val isLargeScreenLandscape = DisplayUtils.isLargeScreenLandscape(notesActivity)
+        val isMarkdownEnabled = PrefUtils.getBoolPref(notesActivity, PrefUtils.PREF_MARKDOWN_ENABLED, false)
 
         // Tag the note only when a custom tag is selected. Go by the filter, not the display name, so a
         // custom tag named like "Trash" or "All Notes" is still applied.
         val selectedTagFilter = notesActivity.selectedTag.getFilter()
-        if (selectedTagFilter is NoteFilter.InTag) {
-            note.setTagString(selectedTagFilter.tagName)
+        val tagString = (selectedTagFilter as? NoteFilter.InTag)?.tagName
+
+        val started = mViewModel.createNote(
+            content = title,
+            isMarkdownEnabled = isMarkdownEnabled,
+            tagString = tagString,
+        ) { note ->
+            val currentActivity = activity as? NotesActivity ?: return@createNote
+            if (!isAdded) {
+                return@createNote
+            }
+
+            if (DisplayUtils.isLargeScreenLandscape(currentActivity)) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (isAdded) {
+                        callbacks.onNoteSelected(
+                            note.simperiumKey,
+                            null,
+                            note.isMarkdownEnabled,
+                            note.isPreviewEnabled,
+                        )
+                    }
+                }, 50)
+            } else {
+                val arguments = Bundle()
+                arguments.putString(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey)
+                arguments.putBoolean(NoteEditorFragment.ARG_NEW_NOTE, true)
+                arguments.putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled)
+                arguments.putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled)
+                val editNoteIntent = Intent(currentActivity, NoteEditorActivity::class.java)
+                editNoteIntent.putExtras(arguments)
+
+                currentActivity.launchNoteEditor(editNoteIntent)
+            }
         }
 
-        note.save()
-
-        if (DisplayUtils.isLargeScreenLandscape(notesActivity)) {
-            Handler(Looper.getMainLooper()).postDelayed({
-                callbacks.onNoteSelected(
-                    note.simperiumKey,
-                    null,
-                    note.isMarkdownEnabled,
-                    note.isPreviewEnabled,
-                )
-            }, 50)
-        } else {
-            val arguments = Bundle()
-            arguments.putString(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey)
-            arguments.putBoolean(NoteEditorFragment.ARG_NEW_NOTE, true)
-            arguments.putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled)
-            arguments.putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled)
-            val editNoteIntent = Intent(notesActivity, NoteEditorActivity::class.java)
-            editNoteIntent.putExtras(arguments)
-
-            notesActivity.launchNoteEditor(editNoteIntent)
+        if (started && !isLargeScreenLandscape) {
+            notesActivity.muteNoteChanges()
         }
     }
 

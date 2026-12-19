@@ -417,7 +417,12 @@ class NoteMarkdownFragmentTest {
 
         override suspend fun search(request: NoteSearchRequest): NoteQueryResult = error("unused")
 
-        override suspend fun createNote(content: String, key: String?): Note = error("unused")
+        override suspend fun createNote(
+            content: String,
+            key: String?,
+            isMarkdownEnabled: Boolean,
+            tagString: String?,
+        ): Note = error("unused")
 
         override suspend fun saveNote(note: Note) = error("unused")
 

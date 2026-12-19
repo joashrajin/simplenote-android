@@ -4,6 +4,7 @@ import android.app.Activity
 import androidx.core.util.Consumer
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteChange
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -11,33 +12,50 @@ import com.automattic.simplenote.repositories.NoteReference
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.SortOrder
+import com.automattic.simplenote.utils.AppLog
+import com.automattic.simplenote.utils.NoteUtils
 import com.simperium.client.Bucket
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import java.util.Calendar
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * The coroutine seam between the Java editor classes — NoteEditorFragment, NoteEditorActivity,
+ * Immutable snapshot of editor state captured on the main thread before dispatching persistence
+ * onto the serialized IO pipeline.
+ */
+data class NoteSaveSnapshot(
+    val simperiumKey: String,
+    val plainTextContent: String,
+    val isMarkdownEnabled: Boolean,
+    val isPreviewEnabled: Boolean,
+    val logEditedAction: Boolean = false,
+    val initialNoteTitle: String? = null,
+    val initialNoteContent: String? = null,
+)
+
+/**
+ * The coroutine seam between the editor classes — NoteEditorFragment, NoteEditorActivity,
  * NoteUtils, SimplenoteLinkify — and [NotesRepository]. It carries the editor's note load/save
- * data access that used to run on AsyncTasks or synchronously on Main: [loadNote] replaces
- * LoadNoteTask's bucket read (the repository owns its missing-key fallback scan), [saveNote]
- * SaveNoteTask's background execution of the fragment's synchronous save, and the mutation
- * methods the direct get-mutate-save sequences in NoteEditorActivity and NoteUtils.
+ * data access on a serialized [NonCancellable] + [ioDispatcher] pipeline backed by [saveMutex],
+ * preserving strict FIFO write ordering, flush-before-trash ordering, and
+ * outgoing-save-before-incoming-load ordering.
  *
- * Writes run inside [NonCancellable] because every legacy counterpart — an AsyncTask already
- * started, or a synchronous call on Main — always ran to completion once begun. Callbacks run
- * on Main and are skipped once the scope dies, like the legacy post steps behind their
- * activity-gone guards.
+ * Writes run inside [NonCancellable] so fragment or activity destruction during `onPause()` never
+ * cancels an in-flight or queued write. Callbacks run on Main and are skipped once the scope dies.
  */
 class NoteEditorStreams @JvmOverloads constructor(
     private val notesRepository: NotesRepository,
@@ -45,24 +63,94 @@ class NoteEditorStreams @JvmOverloads constructor(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private var changeCollection: Job? = null
+    private var loadJob: Job? = null
+    private val saveMutex = Mutex()
 
     fun loadNote(key: String, onLoaded: Consumer<Note?>) {
-        scope.launch {
-            val note = notesRepository.getNote(key)
+        loadJob?.cancel()
+        loadJob = scope.launch {
+            val note = saveMutex.withLock {
+                notesRepository.getNote(key)
+            }
             if (isActive) {
                 onLoaded.accept(note)
             }
         }
     }
 
-    /** [save] is NoteEditorFragment.saveNote, still synchronous and bucket-based this phase. */
-    fun saveNote(save: Runnable, onSaved: Runnable) {
-        scope.launch {
-            withContext(NonCancellable + ioDispatcher) {
-                save.run()
+    fun saveNote(snapshot: NoteSaveSnapshot, onSaved: Consumer<Note?> = Consumer {}) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val savedNote = withContext(NonCancellable) {
+                saveMutex.withLock {
+                    withContext(ioDispatcher) {
+                        if (snapshot.logEditedAction) {
+                            val initialContent = snapshot.initialNoteContent ?: snapshot.plainTextContent
+                            val initialTitle = snapshot.initialNoteTitle ?: ""
+                            AppLog.add(
+                                AppLog.Type.ACTION,
+                                "Edited note (ID: " + snapshot.simperiumKey +
+                                    " / Title: " + initialTitle +
+                                    " / Characters: " + NoteUtils.getCharactersCount(initialContent) +
+                                    " / Words: " + NoteUtils.getWordCount(initialContent) + ")"
+                            )
+                        }
+
+                        val note = notesRepository.getNote(snapshot.simperiumKey) ?: return@withContext null
+                        val previewEnabled = note.isPreviewEnabled
+
+                        if (note.hasChanges(
+                                snapshot.plainTextContent,
+                                note.isPinned,
+                                snapshot.isMarkdownEnabled,
+                                previewEnabled
+                            )
+                        ) {
+                            note.content = snapshot.plainTextContent
+                            note.modificationDate = Calendar.getInstance()
+                            note.isMarkdownEnabled = snapshot.isMarkdownEnabled
+                            note.isPreviewEnabled = previewEnabled
+                            notesRepository.saveNote(note)
+
+                            AnalyticsTracker.track(
+                                AnalyticsTracker.Stat.EDITOR_NOTE_EDITED,
+                                AnalyticsTracker.CATEGORY_NOTE,
+                                "editor_save"
+                            )
+
+                            AppLog.add(
+                                AppLog.Type.SYNC,
+                                "Saved note locally in NoteEditorFragment (ID: " + note.simperiumKey +
+                                    " / Title: " + note.title +
+                                    " / Characters: " + NoteUtils.getCharactersCount(snapshot.plainTextContent) +
+                                    " / Words: " + NoteUtils.getWordCount(snapshot.plainTextContent) + ")"
+                            )
+                        }
+                        note
+                    }
+                }
             }
             if (isActive) {
-                onSaved.run()
+                onSaved.accept(savedNote)
+            }
+        }
+    }
+
+    fun saveExistingNote(note: Note) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) {
+                saveMutex.withLock {
+                    withContext(ioDispatcher) {
+                        notesRepository.saveNote(note)
+                    }
+                }
+            }
+        }
+    }
+
+    fun logAsync(type: AppLog.Type, messageProvider: () -> String) {
+        scope.launch {
+            withContext(NonCancellable + ioDispatcher) {
+                AppLog.add(type, messageProvider())
             }
         }
     }
@@ -74,9 +162,11 @@ class NoteEditorStreams @JvmOverloads constructor(
      * instead can return the copy from before the write, and the editor would save that over it.
      */
     fun setPreviewEnabled(key: String, enabled: Boolean, onComplete: Consumer<Note?>) {
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val saved = withContext(NonCancellable) {
-                notesRepository.setPreviewEnabled(key, enabled)
+                saveMutex.withLock {
+                    notesRepository.setPreviewEnabled(key, enabled)
+                }
             }
             if (isActive) {
                 onComplete.accept(saved)
@@ -85,9 +175,11 @@ class NoteEditorStreams @JvmOverloads constructor(
     }
 
     fun setPinned(key: String, pinned: Boolean, onComplete: Consumer<Note?>) {
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val saved = withContext(NonCancellable) {
-                notesRepository.setPinned(listOf(key), pinned).firstOrNull()
+                saveMutex.withLock {
+                    notesRepository.setPinned(listOf(key), pinned).firstOrNull()
+                }
             }
             if (isActive) {
                 onComplete.accept(saved)
@@ -96,9 +188,11 @@ class NoteEditorStreams @JvmOverloads constructor(
     }
 
     fun setPublished(key: String, published: Boolean, onComplete: Consumer<Note?>) {
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val saved = withContext(NonCancellable) {
-                notesRepository.setPublished(key, published)
+                saveMutex.withLock {
+                    notesRepository.setPublished(key, published)
+                }
             }
             if (isActive) {
                 onComplete.accept(saved)
@@ -208,9 +302,11 @@ class NoteEditorStreams @JvmOverloads constructor(
     }
 
     fun setTrashed(key: String, trashed: Boolean) {
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             withContext(NonCancellable) {
-                notesRepository.setTrashed(listOf(key), trashed)
+                saveMutex.withLock {
+                    notesRepository.setTrashed(listOf(key), trashed)
+                }
             }
         }
     }

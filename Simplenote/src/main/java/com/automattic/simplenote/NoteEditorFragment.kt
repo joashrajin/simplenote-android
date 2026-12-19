@@ -60,9 +60,9 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_NOTE
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_CHECKLIST_INSERTED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_CONTENT_SHARED
-import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_EDITED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUBLISHED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
+import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -99,8 +99,8 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import dagger.hilt.android.AndroidEntryPoint
-import java.util.Calendar
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineDispatcher
 
 @AndroidEntryPoint
 class NoteEditorFragment :
@@ -128,6 +128,10 @@ class NoteEditorFragment :
 
     @Inject
     lateinit var notesRepository: NotesRepository
+
+    @Inject
+    @IoDispatcher
+    lateinit var ioDispatcher: CoroutineDispatcher
     private var mRootView: View? = null
     private var mTagPadding: View? = null
     private var mContentEditText: SimplenoteEditText? = null
@@ -348,7 +352,7 @@ class NoteEditorFragment :
         viewModel = ViewModelProvider(this)[NoteEditorViewModel::class.java]
         setObservers()
 
-        mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
+        mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope, ioDispatcher)
 
         val iconContext = requireActivity()
         mCallIcon = DrawableUtils.tintDrawableWithAttribute(
@@ -487,7 +491,6 @@ class NoteEditorFragment :
         contentEditText.setAdapter(mLinkAutocompleteAdapter!!)
         val tagInput: TagsMultiAutoCompleteTextView = rootView.findViewById(R.id.tag_input)
         mTagInput = tagInput
-        tagInput.setBucketTag(mTagsBucket)
         tagInput.setDropDownBackgroundResource(R.drawable.bg_list_popup)
         tagInput.setTokenizer(SpaceTokenizer())
         tagInput.setAdapter(mTagAutocompleteAdapter!!)
@@ -808,10 +811,7 @@ class NoteEditorFragment :
 
         mTagInput!!.setOnTagAddedListener(null)
 
-        mAutoSaveHandler?.let { handler ->
-            handler.removeCallbacks(mAutoSaveRunnable)
-            handler.post(mAutoSaveRunnable)
-        }
+        mAutoSaveHandler?.removeCallbacks(mAutoSaveRunnable)
 
         mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
 
@@ -1080,7 +1080,7 @@ class NoteEditorFragment :
         // Flush pending edits before the trash write moves to the IO dispatcher, so the
         // onPause save that follows finish() has nothing left to race it with.
         saveNote()
-        NoteUtils.deleteNote(mNote, activity)
+        NoteUtils.deleteNote(mNote, activity, mNoteEditorStreams)
         requireActivity().finish()
     }
 
@@ -1301,7 +1301,7 @@ class NoteEditorFragment :
 
                 // Save note so any local changes get synced.
                 if (saveUpdate) {
-                    mNote!!.save()
+                    mNoteEditorStreams!!.saveExistingNote(mNote!!)
                 }
 
                 // Update current note object on large screen devices in landscape orientation. A NoteEditorActivity
@@ -1461,18 +1461,10 @@ class NoteEditorFragment :
     }
 
     private fun saveAndSyncNote() {
-        val note = mNote ?: return
-
-        AppLog.add(
-            Type.ACTION,
-            "Edited note (ID: " + note.simperiumKey +
-                " / Title: " + note.title +
-                " / Characters: " + NoteUtils.getCharactersCount(note.content) +
-                " / Words: " + NoteUtils.getWordCount(note.content) + ")"
-        )
-        mNoteEditorStreams!!.saveNote({ saveNote() }) {
+        val openKey = mNote?.simperiumKey ?: return
+        saveNote(logEditedAction = true) {
             val hostActivity = activity
-            if (hostActivity != null && !hostActivity.isFinishing) {
+            if (hostActivity != null && !hostActivity.isFinishing && mNote?.simperiumKey == openKey) {
                 // Update links
                 linkifyEditorContent()
                 updateMarkdownView()
@@ -1720,46 +1712,39 @@ class NoteEditorFragment :
         bottomSheet?.dismiss()
     }
 
-    private fun saveNote() {
-        try {
-            if (mNote == null || !::mNotesBucket.isInitialized || mContentEditText == null || mIsLoadingNote ||
-                isHistoryPreviewActive()
-            ) {
-                return
+    private fun captureSaveSnapshot(logEditedAction: Boolean = false): NoteSaveSnapshot? {
+        val openNote = mNote
+        val contentEditText = mContentEditText
+        if (openNote == null || !::mNotesBucket.isInitialized || contentEditText == null || mIsLoadingNote ||
+            isHistoryPreviewActive() || mHistoryBottomSheet?.dialog?.isShowing == true
+        ) {
+            return null
+        }
+
+        val content = contentEditText.plainTextContent
+        if (!TextUtils.equals(openNote.content, content)) {
+            clearSearchMatches()
+        }
+
+        return NoteSaveSnapshot(
+            simperiumKey = openNote.simperiumKey,
+            plainTextContent = content,
+            isMarkdownEnabled = mIsMarkdownEnabled,
+            isPreviewEnabled = mIsPreviewEnabled,
+            logEditedAction = logEditedAction,
+            initialNoteTitle = if (logEditedAction) openNote.title else null,
+            initialNoteContent = if (logEditedAction) openNote.content else null,
+        )
+    }
+
+    private fun saveNote(logEditedAction: Boolean = false, onSaved: ((Note?) -> Unit)? = null) {
+        val snapshot = captureSaveSnapshot(logEditedAction = logEditedAction) ?: return
+        mNoteEditorStreams?.saveNote(snapshot) { savedNote ->
+            if (isAdded && savedNote != null && mNote?.simperiumKey == snapshot.simperiumKey) {
+                mNote = savedNote
+                mIsPreviewEnabled = savedNote.isPreviewEnabled
             }
-
-            val note: Note = mNotesBucket.get(mNote!!.simperiumKey)
-            mNote = note
-            mIsPreviewEnabled = note.isPreviewEnabled
-
-            val content = mContentEditText!!.plainTextContent
-
-            if (note.hasChanges(content, note.isPinned, mIsMarkdownEnabled, mIsPreviewEnabled)) {
-                if (!TextUtils.equals(note.content, content)) {
-                    clearSearchMatches()
-                }
-                note.content = content
-                note.modificationDate = Calendar.getInstance()
-                note.isMarkdownEnabled = mIsMarkdownEnabled
-                note.isPreviewEnabled = mIsPreviewEnabled
-                note.save()
-
-                AnalyticsTracker.track(
-                    EDITOR_NOTE_EDITED,
-                    CATEGORY_NOTE,
-                    "editor_save"
-                )
-
-                AppLog.add(
-                    Type.SYNC,
-                    "Saved note locally in NoteEditorFragment (ID: " + note.simperiumKey +
-                        " / Title: " + note.title +
-                        " / Characters: " + NoteUtils.getCharactersCount(content) +
-                        " / Words: " + NoteUtils.getWordCount(content) + ")"
-                )
-            }
-        } catch (exception: BucketObjectMissingException) {
-            exception.printStackTrace()
+            onSaved?.invoke(savedNote)
         }
     }
 
@@ -1998,13 +1983,15 @@ class NoteEditorFragment :
             AppLog.add(Type.SYNC, "Removed note bucket listener (NoteEditorFragment)")
         }
 
-        AppLog.add(
-            Type.SYNC,
-            "Saved note callback in NoteEditorFragment (ID: " + note.simperiumKey +
-                " / Title: " + note.title +
-                " / Characters: " + NoteUtils.getCharactersCount(note.content) +
-                " / Words: " + NoteUtils.getWordCount(note.content) + ")"
-        )
+        val key = note.simperiumKey
+        val title = note.title
+        val content = note.content
+        mNoteEditorStreams?.logAsync(Type.SYNC) {
+            "Saved note callback in NoteEditorFragment (ID: " + key +
+                " / Title: " + title +
+                " / Characters: " + NoteUtils.getCharactersCount(content) +
+                " / Words: " + NoteUtils.getWordCount(content) + ")"
+        }
     }
 
     override fun onBeforeUpdateObject(bucket: Bucket<Note>?, note: Note?) {
@@ -2043,6 +2030,12 @@ class NoteEditorFragment :
             return
         }
 
+        if (isHistoryPreviewActive() && note != null && note.simperiumKey == mNote?.simperiumKey) {
+            mNote = note
+            mIsLoadingNote = false
+            return
+        }
+
         if (note != null) {
             mNote = note
 
@@ -2054,13 +2047,15 @@ class NoteEditorFragment :
             // Set markdown and preview flags for current note
             mIsMarkdownEnabled = note.isMarkdownEnabled
             mIsPreviewEnabled = note.isPreviewEnabled
-            AppLog.add(
-                Type.SYNC,
-                "Loaded note (ID: " + note.simperiumKey +
-                    " / Title: " + note.title +
-                    " / Characters: " + NoteUtils.getCharactersCount(note.content) +
-                    " / Words: " + NoteUtils.getWordCount(note.content) + ")"
-            )
+            val loadedKey = note.simperiumKey
+            val loadedTitle = note.title
+            val loadedContent = note.content
+            mNoteEditorStreams?.logAsync(Type.SYNC) {
+                "Loaded note (ID: " + loadedKey +
+                    " / Title: " + loadedTitle +
+                    " / Characters: " + NoteUtils.getCharactersCount(loadedContent) +
+                    " / Words: " + NoteUtils.getWordCount(loadedContent) + ")"
+            }
         }
 
         refreshContent(false)

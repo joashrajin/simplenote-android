@@ -17,8 +17,11 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.screenshottest.AppStyle
+import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
+import com.automattic.simplenote.screenshottest.ScreenshotNotesRepository
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.TagsAdapter
@@ -92,6 +95,7 @@ class NotesActivityResultTest {
         NoteListAdapter.setDiffExecutorForTesting(null)
         activityControllers.asReversed().forEach { it.destroy() }
         activityControllers.clear()
+        ScreenshotDataOverrides.notesRepository = null
     }
 
     @Test
@@ -268,16 +272,24 @@ class NotesActivityResultTest {
 
     @Test
     fun newNoteFromTheListOpensTheEditorForAResultThatTheActivityHandles() {
-        val activity = launchActivity()
-        val fragment = activity.getNoteListFragment()
         val note = mock<Note> {
             on { simperiumKey } doReturn "new-note"
             on { isMarkdownEnabled } doReturn true
             on { isPreviewEnabled } doReturn false
         }
-        whenever(fragment.notesBucket.newObject()).thenReturn(note)
+        ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
+            override suspend fun createNote(
+                content: String,
+                key: String?,
+                isMarkdownEnabled: Boolean,
+                tagString: String?,
+            ): Note = note
+        }
+        val activity = launchActivity()
+        val fragment = activity.getNoteListFragment()
 
         fragment.addNote("Groceries")
+        ScreenshotHarness.settle()
         val request = nextRequest(activity)
 
         assertEquals(NoteEditorActivity::class.java.name, request.intent.component?.className)

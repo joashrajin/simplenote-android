@@ -1,0 +1,31 @@
+name: Check Workflow Pinning
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/**'
+      - 'tools/check-workflow-pinning.sh'
+  push:
+    branches:
+      - trunk
+    paths:
+      - '.github/workflows/**'
+      - 'tools/check-workflow-pinning.sh'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check-pinning:
+    name: Check GitHub Actions SHA pinning
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify external actions are pinned to 40-character commit SHAs
+        run: ./tools/check-workflow-pinning.sh

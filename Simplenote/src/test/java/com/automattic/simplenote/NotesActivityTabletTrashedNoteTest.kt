@@ -595,6 +595,8 @@ class NotesActivityTabletTrashedNoteTest {
     @Test
     fun aNoteTrashedElsewhereDuringAnEmptySearchKeepsSearchOpen() {
         openNotes()
+        // A late report of the open note's save rebuilds the menu, which closes an empty search.
+        settle()
         searchItem().expandActionView()
         settle()
         trashWhileOnScreen(SECOND_KEY)

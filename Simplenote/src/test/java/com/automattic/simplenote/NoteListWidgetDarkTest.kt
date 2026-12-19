@@ -1,11 +1,125 @@
 package com.automattic.simplenote
 
+import android.app.Application
+import android.appwidget.AppWidgetManager
+import android.os.Bundle
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ListView
+import android.widget.RemoteViews
+import android.widget.TextView
+import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.di.AppEntryPoint
+import com.automattic.simplenote.models.Account
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Preferences
+import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.repositories.NotesRepository
+import com.simperium.Simperium
+import com.simperium.client.Bucket
+import com.simperium.client.User
+import dagger.hilt.internal.GeneratedComponent
+import dagger.hilt.internal.GeneratedComponentManager
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(application = NoteListWidgetDarkTest.WidgetTestApplication::class, sdk = [35])
 class NoteListWidgetDarkTest {
+    private lateinit var app: WidgetTestApplication
+    private lateinit var appWidgetManager: AppWidgetManager
+    private val provider = NoteListWidgetDark()
+
+    @Before
+    fun setUp() {
+        app = ApplicationProvider.getApplicationContext()
+        app.reset()
+        appWidgetManager = mock {
+            on { getAppWidgetOptions(any()) } doReturn Bundle()
+        }
+    }
+
     @Test
     fun testKeyListWidgetIdsDarkConstant() {
         assertEquals("key_list_widget_ids_dark", NoteListWidgetDark.KEY_LIST_WIDGET_IDS_DARK)
+    }
+
+    @Test
+    fun onUpdateAuthorizedSkipsRepositorySearchConfiguresEmptyViewAndNotifiesDataChanged() = runTest {
+        app.userStatus = User.Status.AUTHORIZED
+
+        provider.onUpdate(app, appWidgetManager, intArrayOf(WIDGET_ID))
+
+        verify(app.notesRepository, never()).search(any())
+        verify(appWidgetManager).notifyAppWidgetViewDataChanged(WIDGET_ID, R.id.widget_list)
+
+        val viewsCaptor = argumentCaptor<RemoteViews>()
+        verify(appWidgetManager).updateAppWidget(eq(WIDGET_ID), viewsCaptor.capture())
+        val inflated = viewsCaptor.firstValue.apply(app, FrameLayout(app))
+        val listView = inflated.findViewById<ListView>(R.id.widget_list)
+        val emptyText = inflated.findViewById<TextView>(R.id.widget_text)
+        assertSame(emptyText, listView.emptyView)
+        assertEquals(app.getString(R.string.empty_notes_widget), emptyText.text.toString())
+    }
+
+    @Test
+    fun onUpdateUnauthorizedSkipsRepositorySearchAndSkipsNotifyDataChanged() = runTest {
+        app.userStatus = User.Status.NOT_AUTHORIZED
+
+        provider.onUpdate(app, appWidgetManager, intArrayOf(WIDGET_ID))
+
+        verify(app.notesRepository, never()).search(any())
+        verify(appWidgetManager, never()).notifyAppWidgetViewDataChanged(any<Int>(), any<Int>())
+
+        val viewsCaptor = argumentCaptor<RemoteViews>()
+        verify(appWidgetManager).updateAppWidget(eq(WIDGET_ID), viewsCaptor.capture())
+        val inflated = viewsCaptor.firstValue.apply(app, FrameLayout(app))
+        val listView = inflated.findViewById<ListView>(R.id.widget_list)
+        val emptyText = inflated.findViewById<TextView>(R.id.widget_text)
+        assertEquals(View.GONE, listView.visibility)
+        assertEquals(View.VISIBLE, emptyText.visibility)
+        assertEquals(app.getString(R.string.log_in_use_widget), emptyText.text.toString())
+    }
+
+    class WidgetTestApplication : Application(), GeneratedComponentManager<Any> {
+        var userStatus: User.Status = User.Status.AUTHORIZED
+        lateinit var notesRepository: NotesRepository
+
+        private val userMock = mock<User> { on { status } doAnswer { userStatus } }
+        private val simperiumMock = mock<Simperium> { on { user } doReturn userMock }
+
+        fun reset() {
+            userStatus = User.Status.AUTHORIZED
+            notesRepository = mock()
+        }
+
+        private val component = object : GeneratedComponent, AppEntryPoint, NotesRepositoryEntryPoint {
+            override fun simperium(): Simperium = simperiumMock
+            override fun notesBucket(): Bucket<Note> = mock()
+            override fun tagsBucket(): Bucket<Tag> = mock()
+            override fun preferencesBucket(): Bucket<Preferences> = mock()
+            override fun accountBucket(): Bucket<Account> = mock()
+            override fun notesRepository(): NotesRepository = notesRepository
+        }
+
+        override fun generatedComponent(): Any = component
+    }
+
+    private companion object {
+        const val WIDGET_ID = 10
     }
 }

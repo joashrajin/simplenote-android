@@ -277,6 +277,32 @@ class SimplenoteEditTextScrollPositionTest {
     }
 
     @Test
+    fun undoAtTheEndOfALongChecklistKeepsTheCursorInView() {
+        val (scroll, editor) = longChecklistAfterEnterNearTheEnd()
+
+        editor.onTextContextMenuItem(android.R.id.undo)
+        drawTheFrameBeforeTheIconUpdate(scroll)
+        settle(scroll)
+
+        assertEquals(LONG_LINES, checkboxes(editor))
+        assertCursorInView(scroll, editor)
+    }
+
+    @Test
+    fun redoAtTheEndOfALongChecklistKeepsTheCursorInView() {
+        val (scroll, editor) = longChecklistAfterEnterNearTheEnd()
+        editor.onTextContextMenuItem(android.R.id.undo)
+        settle(scroll)
+
+        editor.onTextContextMenuItem(android.R.id.redo)
+        drawTheFrameBeforeTheIconUpdate(scroll)
+        settle(scroll)
+
+        assertEquals(LONG_LINES + 1, checkboxes(editor))
+        assertCursorInView(scroll, editor)
+    }
+
+    @Test
     fun theChecklistButtonOnTheBottomLineKeepsTheCursorInView() {
         val (scroll, editor) = focusedEditor((1..LINES).joinToString("\n") {
             if (it % 2 == 0 && it != BOTTOM_LINE + 1) "- [ ] item $it" else "plain $it"
@@ -509,6 +535,51 @@ class SimplenoteEditTextScrollPositionTest {
         })
     }
 
+    private fun longChecklistAfterEnterNearTheEnd(): Pair<NestedScrollView, SimplenoteEditText> {
+        val (scroll, editor) = focusedEditor((1..LONG_LINES).joinToString("\n") { "- [ ] item $it" })
+        typeAsTheFragmentDoes(editor)
+        editor.setSelection(requireNotNull(editor.layout).getLineEnd(LONG_LINES - 5) - 1)
+        settle(scroll)
+        requireNotNull(editor.text).insert(editor.selectionEnd, "\n")
+        settle(scroll)
+        assertEquals(LONG_LINES + 1, checkboxes(editor))
+        assertCursorInView(scroll, editor)
+        return scroll to editor
+    }
+
+    private fun checkboxes(editor: SimplenoteEditText): Int {
+        val text = requireNotNull(editor.text)
+        return text.getSpans(0, text.length, CheckableSpan::class.java).size
+    }
+
+    /**
+     * An undo or redo replaces the whole note, so it has no icons and is shorter until the icon update runs. On a
+     * device a frame is drawn before that: the scroll view clamps its scroll, and the cursor is in view there.
+     */
+    private fun drawTheFrameBeforeTheIconUpdate(scroll: NestedScrollView) {
+        scroll.measure(
+            View.MeasureSpec.makeMeasureSpec(scroll.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(scroll.height, View.MeasureSpec.EXACTLY)
+        )
+        scroll.layout(0, 0, scroll.measuredWidth, scroll.measuredHeight)
+        scroll.viewTreeObserver.dispatchOnPreDraw()
+    }
+
+    /** Continues and converts checklists outside undo and redo, as the note editor does. */
+    private fun typeAsTheFragmentDoes(editor: SimplenoteEditText) {
+        editor.processChecklistsOutsideUndoHistory()
+        val typing = ChecklistTyping(editor)
+        editor.addOnSelectionChangedListener { _, selEnd -> typing.cursorPosition = selEnd }
+        editor.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) = Unit
+
+            override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) =
+                typing.onTextChanged(this, start, count)
+
+            override fun afterTextChanged(editable: Editable) = typing.afterTextChanged(editable)
+        })
+    }
+
     /** Starts the smooth scroll to a cursor moved far away, and leaves it running. */
     private fun followUnderWay(scroll: NestedScrollView, editor: SimplenoteEditText) {
         editor.setSelection(editor.length())
@@ -537,6 +608,7 @@ class SimplenoteEditTextScrollPositionTest {
 
     private companion object {
         const val LINES = 90
+        const val LONG_LINES = 1000
         const val WIDTH = 400
         const val HEIGHT = 300
         const val STEPS = 8

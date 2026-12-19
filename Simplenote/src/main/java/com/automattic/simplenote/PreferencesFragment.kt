@@ -70,6 +70,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     private lateinit var analyticsSwitch: SwitchPreferenceCompat
     private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
     private var unsyncedNotesCheck: Job? = null
+    private var importNotesJob: Job? = null
 
     // Registered as properties so they exist before the fragment is STARTED. The document intents are built by
     // hand rather than through OpenDocument/CreateDocument, which would drop CATEGORY_OPENABLE.
@@ -522,31 +523,44 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     private fun importData(uri: Uri) {
-        try {
-            AppLog.add(AppLog.Type.IMPORT, "Importing notes from $uri.")
+        if (importNotesJob?.isActive == true) {
+            return
+        }
 
-            val activity = activity
-            if (activity == null) {
-                AppLog.add(AppLog.Type.IMPORT, "Could not import notes since activity is null")
-                return
+        AppLog.add(AppLog.Type.IMPORT, "Importing notes from $uri.")
+
+        // Capture applicationContext and repositories while the fragment is attached; the import
+        // itself must not hold a reference to the fragment or activity since it completes under
+        // NonCancellable even if the fragment is destroyed mid-import.
+        val appContext = requireContext().applicationContext
+        val notesRepo = notesRepository
+        val tagsRepo = tagsRepository
+
+        importNotesJob = PreferencesStreams.importNotes(
+            lifecycleScope,
+            importNotesJob,
+            { Importer.fromUri(appContext, uri, notesRepo, tagsRepo) },
+            ::onImportResult
+        )
+    }
+
+    private fun onImportResult(result: PreferencesStreams.ImportResult) {
+        when (result) {
+            PreferencesStreams.ImportResult.Success -> {
+                toast(R.string.import_message_success)
+                AppLog.add(AppLog.Type.IMPORT, "Notes imported correctly!")
             }
-
-            Importer.fromUri(activity, uri, notesRepository, tagsRepository)
-            toast(R.string.import_message_success)
-
-            AppLog.add(AppLog.Type.IMPORT, "Notes imported correctly!")
-        } catch (e: Importer.ImportException) {
-            when (e.reason) {
+            is PreferencesStreams.ImportResult.Failure -> when (result.reason) {
                 Importer.FailureReason.FileError -> {
-                    AppLog.add(AppLog.Type.IMPORT, "File error while importing note. Exception: " + e.message)
+                    AppLog.add(AppLog.Type.IMPORT, "File error while importing note. Exception: " + result.message)
                     toast(R.string.import_error_file)
                 }
                 Importer.FailureReason.ParseError -> {
-                    AppLog.add(AppLog.Type.IMPORT, "Parse error while importing note. Exception: " + e.message)
+                    AppLog.add(AppLog.Type.IMPORT, "Parse error while importing note. Exception: " + result.message)
                     toast(R.string.import_error_parse)
                 }
                 Importer.FailureReason.UnknownExportType -> {
-                    AppLog.add(AppLog.Type.IMPORT, "Unknown error while importing note. Exception: " + e.message)
+                    AppLog.add(AppLog.Type.IMPORT, "Unknown error while importing note. Exception: " + result.message)
                     toast(R.string.import_unknown)
                 }
             }

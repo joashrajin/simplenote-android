@@ -41,6 +41,7 @@ import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -651,6 +652,7 @@ class PreferencesFragmentTest {
 
         click("pref_key_import")
         deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        awaitToast()
 
         verify(notesRepository).saveImportedNote(note)
         assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
@@ -666,12 +668,53 @@ class PreferencesFragmentTest {
         )
 
         failures.forEach { (uri, message) ->
+            ShadowToast.reset()
             click("pref_key_import")
             deliver(shadowOf(activity).nextStartedActivityForResult.intent, uri)
+            awaitToast()
 
             assertEquals(activity.getString(message), ShadowToast.getTextOfLatestToast())
         }
         verify(notesRepository, never()).saveImportedNote(any())
+    }
+
+    @Test
+    fun importResultLargeJsonExportRunsOffMainThread() {
+        val noteCount = 1_000
+        val tagsPerNote = listOf("tag1", "tag2", "tag3", "tag4", "tag5")
+        val activeNotes = JSONArray()
+        repeat(noteCount) { index ->
+            activeNotes.put(
+                JSONObject()
+                    .put("content", "Note $index")
+                    .put("tags", JSONArray(tagsPerNote))
+            )
+        }
+        val exportJson = JSONObject().put("activeNotes", activeNotes).toString()
+        val uri = fileUri("large-export.json", exportJson)
+
+        val mainThread = Thread.currentThread()
+        val saveThreads = java.util.Collections.synchronizedList(mutableListOf<Thread>())
+        val mockNote = mock<Note> { on { tags } doReturn ArrayList(tagsPerNote) }
+        whenever(notesRepository.noteForImport(any<JSONObject>())).thenReturn(mockNote)
+        whenever(tagsRepository.saveTag(any())).thenReturn(true)
+        notesRepository.stub {
+            on { saveImportedNote(any()) }.thenAnswer {
+                saveThreads.add(Thread.currentThread())
+            }
+        }
+        launch()
+
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, uri)
+        awaitToast()
+
+        assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+        assertEquals(noteCount, saveThreads.size)
+        assertTrue(
+            "Expected all saveImportedNote calls off main thread ($mainThread), saw: ${saveThreads.toSet()}",
+            saveThreads.none { it == mainThread },
+        )
     }
 
     @Test

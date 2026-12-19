@@ -16,14 +16,22 @@ import kotlinx.coroutines.withContext
 
 /**
  * The coroutine seam between PreferencesFragment and [NotesRepository]: the logout unsynced-notes
- * check that LogOutTask ran on an AsyncTask, and the export scan-and-write that ran synchronously
+ * check that LogOutTask ran on an AsyncTask, and the export/import I/O that ran synchronously
  * on Main. The unsynced-notes result dies with the scope the way the legacy WeakReference guard
- * dropped work for a dead fragment; the export's fetch and file write run under [NonCancellable]
- * because the legacy write could never be lost once the user had picked a file — only its toast
+ * dropped work for a dead fragment; the export and import work run under [NonCancellable]
+ * because the legacy operation could never be lost once the user had picked a file — only its toast
  * is lifecycle-bound. Both fail closed: a failed check reports unsynced notes so the user still gets
- * the warning, and a failed export reports failure through the toast.
+ * the warning, and failed exports/imports report failure through the toast.
  */
 object PreferencesStreams {
+
+    sealed interface ImportResult {
+        data object Success : ImportResult
+        data class Failure(
+            val reason: Importer.FailureReason,
+            val message: String? = null,
+        ) : ImportResult
+    }
 
     /** Returns [inFlight] untouched while it is still active, so a repeated logout tap runs one check. */
     @JvmStatic
@@ -70,6 +78,40 @@ object PreferencesStreams {
             }
             if (isActive) {
                 onToast.accept(success)
+            }
+        }
+    }
+
+    /**
+     * Returns [inFlight] untouched while it is still active, so overlapping imports do not run.
+     * [import] runs off Main under [NonCancellable] and must not touch fragment lifecycle.
+     */
+    @JvmOverloads
+    fun importNotes(
+        scope: CoroutineScope,
+        inFlight: Job?,
+        import: suspend () -> Unit,
+        onResult: Consumer<ImportResult>,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): Job {
+        if (inFlight?.isActive == true) {
+            return inFlight
+        }
+        return scope.launch {
+            val result = withContext(NonCancellable + ioDispatcher) {
+                try {
+                    import()
+                    ImportResult.Success
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Importer.ImportException) {
+                    ImportResult.Failure(e.reason, e.message)
+                } catch (e: Exception) {
+                    ImportResult.Failure(Importer.FailureReason.FileError, e.message)
+                }
+            }
+            if (isActive) {
+                onResult.accept(result)
             }
         }
     }

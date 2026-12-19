@@ -8,6 +8,7 @@ package com.automattic.simplenote.utils
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.annotation.IntDef
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.R
@@ -225,7 +226,9 @@ object PrefUtils {
 
     @JvmStatic
     fun setStyleIndex(context: Context, index: Int) {
-        getPrefs(context).edit().putInt(PREF_STYLE_INDEX, index).apply()
+        getPrefs(context).edit {
+            putInt(PREF_STYLE_INDEX, index)
+        }
     }
 
     @JvmStatic

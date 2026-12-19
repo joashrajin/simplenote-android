@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import java.util.concurrent.Executor
+import com.automattic.simplenote.databinding.NoteListRowBinding
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.utils.ChecklistUtils
 import com.automattic.simplenote.utils.DateTimeUtils
@@ -61,8 +62,8 @@ class NoteListAdapter @JvmOverloads constructor(
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): NoteViewHolder {
-        val view = LayoutInflater.from(parent.context).inflate(R.layout.note_list_row, parent, false)
-        return NoteViewHolder(view)
+        val binding = NoteListRowBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+        return NoteViewHolder(binding)
     }
 
     override fun onBindViewHolder(holder: NoteViewHolder, position: Int) {
@@ -77,14 +78,14 @@ class NoteListAdapter @JvmOverloads constructor(
         super.onBindViewHolder(holder, position, payloads)
     }
 
-    inner class NoteViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
-        private val titleView: TextView = itemView.findViewById(R.id.note_title)
-        private val contentView: TextView = itemView.findViewById(R.id.note_content)
-        private val dateView: TextView = itemView.findViewById(R.id.note_date)
-        private val sharedView: ImageView = itemView.findViewById(R.id.note_shared)
-        private val pinnedView: ImageView = itemView.findViewById(R.id.note_pinned)
-        private val publishedView: ImageView = itemView.findViewById(R.id.note_published)
-        private val statusView: View = itemView.findViewById(R.id.note_status)
+    inner class NoteViewHolder(private val binding: NoteListRowBinding) : RecyclerView.ViewHolder(binding.root) {
+        private val titleView: TextView = binding.noteTitle
+        private val contentView: TextView = binding.noteContent
+        private val dateView: TextView = binding.noteDate
+        private val sharedView: ImageView = binding.noteShared
+        private val pinnedView: ImageView = binding.notePinned
+        private val publishedView: ImageView = binding.notePublished
+        private val statusView: View = binding.noteStatus
 
         private var boundTitleFontSize: Int = -1
         private var boundPreviewFontSize: Int = -1

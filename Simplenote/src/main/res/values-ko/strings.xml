@@ -20,15 +20,12 @@ Language: ko_KR
     <string name="magic_link_complete_login_expired_code_error_message">링크가 더 이상 유효하지 않음</string>
     <string name="magic_link_complete_login_loading_message">로그인 중</string>
     <string name="magic_link_error_too_many_requests_enter_password_message">이메일로 로그인하지 못했습니다. 비밀번호를 입력해 주세요.</string>
-    <string name="magic_link_error_too_many_requests_message">요청이 너무 많습니다. 나중에 다시 시도하세요.</string>
     <string name="magic_link_request_error_message">매직 링크 요청 중 오류 발생</string>
     <string name="magic_link_request_login_loading_message">로그인 링크 요청 중</string>
     <string name="magic_link_general_error">문제가 발생했습니다. 잠시 후 다시 시도해 주세요.</string>
-    <string name="login_with_password">비밀번호로 로그인</string>
     <string name="login_screen_title">로그인</string>
     <string name="magic_link_login">이메일로 로그인</string>
     <string name="magic_link_request_login_dialog">계정이 있다면 %1$s 주소로 로그인용 링크가 포함된 이메일이 전송되었을 것입니다.</string>
-    <string name="magic_link_request_login_dialog_title">이메일을 확인하세요</string>
     <string name="sustainer_app_icon">지지자 앱 아이콘</string>
     <string name="simperium_too_many_attempts">로그인을 너무 많이 시도했습니다. 나중에 다시 시도하세요.</string>
     <string name="simperium_change_password">비밀번호 변경</string>
@@ -46,7 +43,6 @@ Language: ko_KR
     <string name="remove">제거</string>
     <string name="collaborators">공동 작업자</string>
     <string name="remove_collaborator">공동 작업자 제거</string>
-    <string name="loading_collaborators">로드 중…</string>
     <string name="add_email_collaborator_message">이메일 주소를 추가하여 이 메모를 다른 사람과 공유하면 두 사람 모두 내용을 변경할 수 있습니다. 공동 작업자를 추가하면 공동 작업자에게 이메일로 통보됩니다.</string>
     <string name="add_collaborator">공동 작업자 추가</string>
     <string name="note_shared">메모 공유됨</string>
@@ -55,7 +51,6 @@ Language: ko_KR
     <string name="tag_added_as_collaborator">%1$s이(가) 공동 작업자로 추가되었습니다.</string>
     <string name="invalid_tag">유효하지 않은 태그</string>
     <string name="simperium_okay">확인</string>
-    <string name="simperium_account_verification_url">https://app.simplenote.com/account/verify-email/%1$s</string>
     <string name="simperium_account_verification_message">계정에 로그인하기 전에 이메일을 확인해야 합니다.</string>
     <string name="simperium_account_verification">계정 확인 필요</string>
     <string name="import_setting">데이터 가져오기</string>
@@ -85,7 +80,6 @@ Language: ko_KR
     <string name="sort_newest_created">생성됨: 최신순</string>
     <string name="sort_oldest_modified">수정됨: 오래된 항목</string>
     <string name="sort_newest_modified">수정됨: 최신순</string>
-    <string name="sort_by">정렬 기준</string>
     <string name="toast_email_sent">이메일 보냄</string>
     <string name="fullscreen_verify_email_button_secondary">이메일 다시 보내기</string>
     <string name="fullscreen_verify_email_title">이메일 확인</string>
@@ -157,9 +151,6 @@ Language: ko_KR
     <string name="export_file">simplenote.json</string>
     <string name="rename_tag_message_length">태그 길이가 너무 깁니다. 이름 길이를 줄여 다시 시도해 보세요. 문제가 계속되는 경우 %1$s%2$s%3$s%4$s%5$s에 문의하여 도움을 요청하세요.</string>
     <string name="rename_tag_message">태그 이름을 변경하는 중 오류가 발생했습니다. 다시 시도해 주세요. 문제가 계속되는 경우 %1$s%2$s%3$s%4$s%5$s에 문의하여 도움을 요청하세요.</string>
-    <string name="rename_tag_error_spaces">태그에 공백을 입력할 수 없습니다.</string>
-    <string name="rename_tag_error_length">태그 길이가 너무 깁니다.</string>
-    <string name="rename_tag_error_empty">태그를 비워둘 수 없습니다.</string>
     <string name="simperium_url">http://simplenote.com</string>
     <string name="simperium_error_browser_copy_success">URL이 클립보드에 복사되었습니다.</string>
     <string name="simperium_error_browser_copy_failure">URL을 클립보드에 복사할 수 없습니다.</string>
@@ -233,15 +224,11 @@ Language: ko_KR
     <string name="empty_notes_tag">\"%1$s\" 태그가 추가된 메모 없음</string>
     <string name="empty_notes_search">메모를 찾을 수 없음</string>
     <string name="empty_notes_all">첫 메모 작성</string>
-    <string name="description_up">위로</string>
-    <string name="description_sort">정렬</string>
-    <string name="description_down">아래로</string>
     <string name="description_delete_item">항목 삭제</string>
     <string name="welcome_note">Simplenote Android를 시작합니다.\n지침을 보려면 이 메모를 여세요.\n\n새 메모를 만들려면 더하기 아이콘이 있는 \"새 메모\" 버튼을 누르세요.\n\n메모를 검색하려면 돋보기 아이콘이 있는 \"검색\" 버튼을 누르고 텍스트를 입력하세요. Simplenote는 텍스트를 입력하는 동안 처음에 최근 검색 내역과 제안 검색 내역을 보여줍니다. 검색이 제출되면 입력한 텍스트와 일치하는 메모가 표시됩니다.\n\n정말 중요한 메모가 있나요? 메모 목록 맨 위에 고정하세요. 두 가지 방법으로 메모를 고정할 수 있습니다. 목록에서 메모를 길게 누르고 핀 아이콘이 있는 \"상단에 고정\" 버튼을 누릅니다. 메모를 확인하면서 세로로 된 세 점 아이콘이 있는 \"추가 옵션\" 버튼을 누르고 \"고정\" 상자를 선택하세요.\n\n태그를 이용하면 메모를 손쉽게 정리할 수 있습니다. 태그는 \"태그 추가\" 버튼을 사용하여 \"태그 편집\" 화면에서 만들거나 메모 하단의 \"태그 추가…\" 필드에서 만듭니다. 이메일 주소를 태그로 추가해서 다른 사람과 메모를 공유할 수도 있습니다.\n\n메모를 확인하면서 \"추가 옵션\" 메뉴의 \"공유\"를 눌러 다른 Android 앱과 메모를 간편하게 공유할 수 있습니다.\n\n삭제된 메모는 휴지통으로 이동합니다. 원하는 경우 삭제한 메모를 복구하거나 휴지통을 비워 영원히 제거할 수 있습니다.\n\n웹과 다른 기기에서 메모를 확인할 수 있습니다. 시작하려면 http://simplenote.com으로 이동하세요.\n\nSimplenote를 유용하게 활용하시기 바랍니다.</string>
     <string name="search_hint">메모 또는 태그 검색</string>
     <string name="log_out">로그아웃</string>
     <string name="log_in">로그인</string>
-    <string name="simperium_subtitle">메모를 보관하는 가장 간단한 방법입니다.</string>
     <string name="simperium_hint_password">비밀번호</string>
     <string name="simperium_hint_email">이메일</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -259,7 +246,6 @@ Language: ko_KR
     <string name="simperium_dialog_message_login">입력하신 이메일 주소와 비밀번호로 로그인할 수 없습니다.</string>
     <string name="simperium_button_signup">가입</string>
     <string name="simperium_button_login_other">워드프레스닷컴으로 로그인</string>
-    <string name="simperium_button_login_email">이메일로 로그인</string>
     <string name="simperium_button_login">로그인</string>
     <string name="theme_system">시스템 기본값</string>
     <string name="toggle_checklist">체크리스트 전환</string>
@@ -288,7 +274,6 @@ Language: ko_KR
     <string name="wordpress_post_draft">상태를 임시글로 설정</string>
     <string name="send_post">글</string>
     <string name="wordpress_post">워드프레스 글</string>
-    <string name="theme_auto">한밤중에만</string>
     <string name="notes">메모</string>
     <string name="share_analytics_summary">사용 데이터를 분석 도구와 공유하여 Simplenote를 개선하도록 도와주세요. %1$s더 알아보기%2$s</string>
     <string name="share_analytics">분석 공유</string>
@@ -353,8 +338,6 @@ Language: ko_KR
     <string name="undo">실행 취소</string>
     <string name="trash">휴지통</string>
     <string name="sort_order">정렬 순서</string>
-    <string name="word">단어</string>
-    <string name="character">문자</string>
     <string name="no">아니요</string>
     <string name="yes">예</string>
     <string name="empty_trash">휴지통 비우기</string>

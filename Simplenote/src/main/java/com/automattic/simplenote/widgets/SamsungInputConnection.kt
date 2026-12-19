@@ -152,7 +152,7 @@ class SamsungInputConnection(
             if (newCursorPosition > editable.length) cursorPosition = editable.length
             Selection.setSelection(editable, cursorPosition)
 
-            (text as Spanned).getSpans(0, text.length, SuggestionSpan::class.java).forEach {
+            text.getSpans(0, text.length, SuggestionSpan::class.java).forEach {
                 val st: Int = text.getSpanStart(it)
                 val en: Int = text.getSpanEnd(it)
                 val fl: Int = text.getSpanFlags(it)

@@ -108,12 +108,12 @@ class NoteListFragmentLifecycleTest {
         override suspend fun allNotesForExport(): List<Note> = emptyList()
         override suspend fun createNote(content: String, key: String?): Note = Note(key ?: "fixture")
         override suspend fun saveNote(note: Note) = Unit
-        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = Unit
+        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = emptyList<Note>()
         override suspend fun emptyTrash() = Unit
-        override suspend fun setPinned(keys: List<String>, pinned: Boolean) = Unit
+        override suspend fun setPinned(keys: List<String>, pinned: Boolean) = emptyList<Note>()
         override suspend fun permanentlyDelete(key: String) = Unit
-        override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = Unit
-        override suspend fun setPublished(key: String, published: Boolean) = Unit
+        override suspend fun setPreviewEnabled(key: String, enabled: Boolean): Note? = null
+        override suspend fun setPublished(key: String, published: Boolean): Note? = null
         override suspend fun getRevisions(key: String, max: Int): RevisionsResult = RevisionsResult.Failure
         override fun noteChanges(): Flow<NoteChange> = emptyFlow()
         override fun noteForImport(content: String): Note = Note("fixture-import")

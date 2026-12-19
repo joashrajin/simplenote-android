@@ -1,8 +1,14 @@
 package com.automattic.simplenote.analytics
 
+import androidx.annotation.VisibleForTesting
 import com.automattic.simplenote.Simplenote
 
 object AnalyticsTracker {
+    // Kotlin reaches Simplenote.analyticsIsEnabled through its companion, which a static mock cannot intercept.
+    @VisibleForTesting
+    @Volatile
+    internal var isAnalyticsEnabled: () -> Boolean = { Simplenote.analyticsIsEnabled() }
+
     private val LOCK = Any()
     private val TRACKERS = ArrayList<Tracker>()
     private var pendingUsername: String? = null
@@ -41,7 +47,7 @@ object AnalyticsTracker {
             pendingUsername = username
             hasPendingMetadata = true
 
-            if (Simplenote.analyticsIsEnabled()) {
+            if (isAnalyticsEnabled()) {
                 applyPendingMetadataLocked()
             }
         }
@@ -50,7 +56,7 @@ object AnalyticsTracker {
     @JvmStatic
     fun flush() {
         synchronized(LOCK) {
-            if (!Simplenote.analyticsIsEnabled()) {
+            if (!isAnalyticsEnabled()) {
                 return
             }
 
@@ -72,7 +78,7 @@ object AnalyticsTracker {
 
     private fun trackIfEnabled(action: (Tracker) -> Unit) {
         synchronized(LOCK) {
-            if (!Simplenote.analyticsIsEnabled()) {
+            if (!isAnalyticsEnabled()) {
                 return
             }
 

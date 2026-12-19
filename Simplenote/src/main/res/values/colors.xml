@@ -5,42 +5,25 @@
     <!-- APPLICATION -->
     <color name="blue">@color/simplenote_blue_50</color>
     <color name="blue_dark">@color/simplenote_blue_60</color>
-    <color name="blue_light">@color/simplenote_blue_0</color>
     <color name="gray">@color/gray_50</color>
     <color name="green">@color/green_50</color>
     <color name="orange">@color/orange_50</color>
     <color name="red">@color/red_50</color>
-    <color name="yellow">@color/yellow_20</color>
 
     <!-- ELEVATION -->
     <color name="background_dark_0">#121416</color>
     <color name="background_dark_1">#1f2123</color>
-    <color name="background_dark_2">#242628</color>
-    <color name="background_dark_3">#27292b</color>
     <color name="background_dark_4">#2a2c2e</color>
-    <color name="background_dark_6">#2f3133</color>
     <color name="background_dark_8">#323436</color>
-    <color name="background_dark_12">#37393b</color>
     <color name="background_dark_16">#3a3c3e</color>
     <color name="background_dark_24">#3d3f41</color>
-    <color name="background_dark_black_0">#000000</color>
     <color name="background_dark_black_1">#000000</color>
     <color name="background_dark_black_2">#242628</color>
-    <color name="background_dark_black_3">#27292b</color>
-    <color name="background_dark_black_4">#2a2c2e</color>
-    <color name="background_dark_black_6">#2f3133</color>
     <color name="background_dark_black_8">#323436</color>
-    <color name="background_dark_black_12">#37393b</color>
-    <color name="background_dark_black_16">#3a3c3e</color>
     <color name="background_dark_black_24">#3d3f41</color>
-    <color name="background_dark_sepia_0">#1c1a17</color>
     <color name="background_dark_sepia_1">#23211f</color>
-    <color name="background_dark_sepia_2">#282624</color>
-    <color name="background_dark_sepia_3">#2b2927</color>
-    <color name="background_dark_sepia_6">#33302e</color>
     <color name="background_dark_sepia_8">#343230</color>
     <color name="background_dark_sepia_12">#393735</color>
-    <color name="background_dark_sepia_16">#3f3d3b</color>
     <color name="background_dark_sepia_24">#42403e</color>
 
     <!-- PASSCODE -->
@@ -48,13 +31,11 @@
     <color name="passcodelock_button_image_color">@color/simplenote_blue_10</color>
     <color name="passcodelock_button_text_color">@android:color/white</color>
     <color name="passcodelock_divider">@color/simplenote_blue_40</color>
-    <color name="passcodelock_field_background_color">@android:color/transparent</color>
     <color name="passcodelock_field_hint_text_color">@android:color/transparent</color>
     <color name="passcodelock_field_text_color">@android:color/white</color>
     <color name="passcodelock_prompt_text_color">@android:color/white</color>
 
     <!-- SEMANTIC -->
-    <color name="authentication_logo">@color/simplenote_blue_50</color>
     <color name="background_dark">@color/background_dark_1</color>
     <color name="background_dark_highlight">@color/background_dark_8</color>
     <color name="background_dark_highlight_drawer">#4d5152</color>
@@ -79,10 +60,6 @@
     <color name="background_list_publication_ripple">@color/red_0</color>
     <color name="background_list_sepia_activated">@color/orange_5</color>
     <color name="background_list_sepia_ripple">@color/orange_0</color>
-    <color name="chip_dark_checked_off">#24ffffff</color>
-    <color name="chip_dark_checked_on">#33ffffff</color>
-    <color name="chip_light_checked_off">#24000000</color>
-    <color name="chip_light_checked_on">#33000000</color>
     <color name="divider_dark">@color/gray_60</color>
     <color name="divider_light">@color/gray_5</color>
     <color name="empty_dark">@color/gray_60</color>
@@ -113,8 +90,6 @@
     <color name="secondary_container_publication_light">#33d63638</color>
     <color name="secondary_container_sepia_dark">#33faa754</color>
     <color name="secondary_container_sepia_light">#33b26200</color>
-    <color name="status_negative">@color/red</color>
-    <color name="status_positive">@color/green</color>
     <color name="style_preview_black_content">@android:color/black</color>
     <color name="style_preview_black_title">@android:color/black</color>
     <color name="style_preview_default_content">@color/text_content_light</color>
@@ -122,8 +97,6 @@
     <color name="style_preview_stroke">@color/style_stroke_light</color>
     <color name="style_stroke_dark">@color/gray_70</color>
     <color name="style_stroke_light">@color/gray_5</color>
-    <color name="text_blue_dark">@color/simplenote_blue_10</color>
-    <color name="text_blue_light">@color/simplenote_blue_60</color>
     <color name="text_body_dark">@color/gray_10</color>
     <color name="text_body_light">@color/gray_50</color>
     <color name="text_content_dark">@color/gray_20</color>
@@ -134,14 +107,8 @@
     <color name="text_button_red">@color/red_50</color>
 
     <!-- SIMPERIUM -->
-    <color name="background">@color/background_light</color>
-    <color name="background_button_disabled">@color/gray_20</color>
-    <color name="background_button_primary">@color/simplenote_blue_50</color>
-    <color name="background_button_secondary">@color/wordpress_blue_50</color>
     <color name="text_button_disabled">@color/gray_20</color>
     <color name="text_button_primary">@android:color/white</color>
-    <color name="text_button_secondary">@android:color/white</color>
-    <color name="text_button_tertiary">@color/simplenote_blue_60</color>
     <color name="text_link">@color/simplenote_blue_50</color>
     <color name="text_subtitle">@color/gray_100</color>
     <color name="text_title">@color/gray_100</color>
@@ -149,16 +116,10 @@
     <!-- STUDIO 2.3.1 -->
     <color name="blue_0">#e9eff5</color>
     <color name="blue_5">#c5d9ed</color>
-    <color name="blue_10">#9ec2e6</color>
     <color name="blue_20">#72aee6</color>
-    <color name="blue_30">#5198d9</color>
-    <color name="blue_40">#3582c4</color>
     <color name="blue_50">#2271b1</color>
     <color name="blue_60">#135e96</color>
     <color name="blue_70">#0a4b78</color>
-    <color name="blue_80">#043959</color>
-    <color name="blue_90">#01263a</color>
-    <color name="blue_100">#00131c</color>
     <color name="gray_0">#f6f7f7</color>
     <color name="gray_5">#dcdcde</color>
     <color name="gray_10">#c3c4c7</color>
@@ -168,80 +129,30 @@
     <color name="gray_60">#50575e</color>
     <color name="gray_70">#3c434a</color>
     <color name="gray_80">#2c3338</color>
-    <color name="gray_90">#1d2327</color>
     <color name="gray_100">#101517</color>
     <color name="green_0">#e6f2e8</color>
     <color name="green_5">#b8e6bf</color>
-    <color name="green_10">#68de86</color>
     <color name="green_20">#1ed15a</color>
-    <color name="green_30">#00ba37</color>
-    <color name="green_40">#00a32a</color>
     <color name="green_50">#008a20</color>
     <color name="green_60">#007017</color>
-    <color name="green_70">#005c12</color>
-    <color name="green_80">#00450c</color>
-    <color name="green_90">#003008</color>
-    <color name="green_100">#001c05</color>
     <color name="green_sustainer">#328a19</color>
     <color name="orange_0">#f5ece6</color>
     <color name="orange_5">#f7dcc6</color>
-    <color name="orange_10">#ffbf86</color>
     <color name="orange_20">#faa754</color>
-    <color name="orange_30">#e68b28</color>
-    <color name="orange_40">#d67709</color>
     <color name="orange_50">#b26200</color>
     <color name="orange_60">#8a4d00</color>
-    <color name="orange_70">#704000</color>
-    <color name="orange_80">#543100</color>
-    <color name="orange_90">#361f00</color>
-    <color name="orange_100">#1f1200</color>
     <color name="red_0">#f7ebec</color>
     <color name="red_5">#facfd2</color>
     <color name="red_10">#ffabaf</color>
     <color name="red_20">#ff8085</color>
-    <color name="red_30">#f86368</color>
-    <color name="red_40">#e65054</color>
     <color name="red_50">#d63638</color>
     <color name="red_60">#b32d2e</color>
-    <color name="red_70">#8a2424</color>
-    <color name="red_80">#691c1c</color>
-    <color name="red_90">#451313</color>
-    <color name="red_100">#240a0a</color>
-    <color name="simplenote_blue_0">#e9ecf5</color>
     <color name="simplenote_blue_5">#ced9f2</color>
     <color name="simplenote_blue_10">#abc1f5</color>
     <color name="simplenote_blue_20">#84a4f0</color>
-    <color name="simplenote_blue_30">#618df2</color>
     <color name="simplenote_blue_40">#4678eb</color>
     <color name="simplenote_blue_50">#3361cc</color>
     <color name="simplenote_blue_60">#1d4fc4</color>
-    <color name="simplenote_blue_70">#113ead</color>
-    <color name="simplenote_blue_80">#0d2f85</color>
-    <color name="simplenote_blue_90">#09205c</color>
-    <color name="simplenote_blue_100">#05102e</color>
-    <color name="wordpress_blue_0">#e6f1f5</color>
-    <color name="wordpress_blue_5">#bedae6</color>
-    <color name="wordpress_blue_10">#98c6d9</color>
-    <color name="wordpress_blue_20">#6ab3d0</color>
-    <color name="wordpress_blue_30">#3895ba</color>
-    <color name="wordpress_blue_40">#187aa2</color>
     <color name="wordpress_blue_50">#006088</color>
-    <color name="wordpress_blue_60">#004e6e</color>
-    <color name="wordpress_blue_70">#003c56</color>
-    <color name="wordpress_blue_80">#002c40</color>
-    <color name="wordpress_blue_90">#001d2d</color>
-    <color name="wordpress_blue_100">#00101c</color>
-    <color name="yellow_0">#f5f1e1</color>
-    <color name="yellow_5">#f5e6b3</color>
-    <color name="yellow_10">#f2d76b</color>
-    <color name="yellow_20">#f0c930</color>
-    <color name="yellow_30">#deb100</color>
-    <color name="yellow_40">#c08c00</color>
-    <color name="yellow_50">#9d6e00</color>
-    <color name="yellow_60">#7d5600</color>
-    <color name="yellow_70">#674600</color>
-    <color name="yellow_80">#4f3500</color>
-    <color name="yellow_90">#332200</color>
-    <color name="yellow_100">#1c1300</color>
 
 </resources>

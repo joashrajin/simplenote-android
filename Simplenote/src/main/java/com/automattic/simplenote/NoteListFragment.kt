@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import android.view.ActionMode
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -30,6 +31,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
+import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
@@ -397,7 +399,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
-    protected fun getPrefs() {
+    fun getPrefs() {
         isCondensedNoteList = PrefUtils.getBoolPref(getActivity(), PrefUtils.PREF_CONDENSED_LIST, false)
         titleFontSize = PrefUtils.getFontSize(getActivity())
         previewFontSize = titleFontSize - 2
@@ -783,22 +785,17 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         note.modificationDate = note.creationDate
         note.isMarkdownEnabled = PrefUtils.getBoolPref(getActivity(), PrefUtils.PREF_MARKDOWN_ENABLED, false)
 
-        val selectedTag = notesActivity.selectedTag
-        if (selectedTag != null && selectedTag.name != null) {
-            val tagName = selectedTag.name
-
-            if (tagName != getString(R.string.all_notes) &&
-                tagName != getString(R.string.trash) &&
-                tagName != getString(R.string.untagged_notes)
-            ) {
-                note.setTagString(tagName)
-            }
+        // Tag the note only when a custom tag is selected. Go by the filter, not the display name, so a
+        // custom tag named like "Trash" or "All Notes" is still applied.
+        val selectedTagFilter = notesActivity.selectedTag.getFilter()
+        if (selectedTagFilter is NoteFilter.InTag) {
+            note.setTagString(selectedTagFilter.tagName)
         }
 
         note.save()
 
         if (DisplayUtils.isLargeScreenLandscape(notesActivity)) {
-            Handler().postDelayed({
+            Handler(Looper.getMainLooper()).postDelayed({
                 callbacks.onNoteSelected(
                     note.simperiumKey,
                     null,
@@ -815,7 +812,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             val editNoteIntent = Intent(notesActivity, NoteEditorActivity::class.java)
             editNoteIntent.putExtras(arguments)
 
-            requireActivity().startActivityForResult(editNoteIntent, Simplenote.INTENT_EDIT_NOTE)
+            notesActivity.launchNoteEditor(editNoteIntent)
         }
     }
 

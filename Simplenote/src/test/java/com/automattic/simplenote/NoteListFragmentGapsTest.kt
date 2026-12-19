@@ -25,6 +25,8 @@ import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.automattic.simplenote.viewmodels.SuggestionsUpdate
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import dagger.hilt.android.internal.managers.ActivityComponentManager
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -212,47 +214,48 @@ class NoteListFragmentGapsTest {
         assertNull(clipboardText(activity))
     }
 
-    // Search suggestions
+    // Inline search filter chips
 
     @Test
-    fun typingShowsTheQueryAndMatchingTagSuggestions() {
+    fun typingShowsMatchingTagChipsWhileKeepingNoteListVisible() {
         val (_, fragment) = launch()
+        deliver(fragment, listOf(first))
 
         fragment.searchNotes("re", isSubmit = false)
         idle()
 
-        assertEquals(View.VISIBLE, suggestionLayout(fragment).visibility)
-        val rows = suggestionRows(fragment)
-        assertEquals("re", rows.first().text)
-        assertEquals(SearchQueryBuilder.TAG_PREFIX + "Recipes", rows[1].text)
-        assertTrue(rows.all { it.deleteVisibility == View.GONE })
+        assertEquals(View.VISIBLE, searchChipStrip(fragment).visibility)
+        assertEquals(View.VISIBLE, fragment.requireView().findViewById<View>(android.R.id.list).visibility)
+        val chips = searchChips(fragment)
+        assertEquals(SearchQueryBuilder.TAG_PREFIX + "Recipes", chips.first().text.toString())
+        assertTrue(chips.all { !it.isCloseIconVisible })
     }
 
     @Test
-    fun submittingOrClearingTheSearchHidesTheSuggestions() {
+    fun clearingTheSearchHidesTheFilterChipStrip() {
         val (_, fragment) = launch()
         fragment.searchNotes("re", isSubmit = false)
         idle()
+        assertEquals(View.VISIBLE, searchChipStrip(fragment).visibility)
 
-        fragment.searchNotes("re", isSubmit = true)
-        assertEquals(View.GONE, suggestionLayout(fragment).visibility)
-
-        fragment.searchNotes("re", isSubmit = false)
         fragment.clearSearch()
-        assertEquals(View.GONE, suggestionLayout(fragment).visibility)
+        idle()
+        assertEquals(View.GONE, searchChipStrip(fragment).visibility)
     }
 
     @Test
-    fun recentSearchRowsCanBeDeletedWithAnUndoableSnackbar() {
+    fun recentSearchChipsCanBeDeletedWithAnUndoableSnackbar() {
         val (activity, fragment) = launch()
+        fragment.searchNotes("", isSubmit = false)
         postSuggestions(fragment, SuggestionsUpdate(listOf(Suggestion("groceries", Suggestion.Type.HISTORY)), true))
         idle()
 
-        val row = suggestionRows(fragment).single()
-        assertEquals("groceries", row.text)
-        assertEquals(View.VISIBLE, row.deleteVisibility)
+        val chip = searchChips(fragment).single()
+        assertEquals("groceries", chip.text.toString())
+        assertTrue(chip.isCloseIconVisible)
+        assertEquals(activity.getString(R.string.description_delete_item), chip.closeIconContentDescription?.toString())
 
-        row.view.findViewById<ImageButton>(R.id.suggestion_delete).performClick()
+        chip.performCloseIconClick()
         idle()
 
         val snackbarText = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
@@ -261,35 +264,25 @@ class NoteListFragmentGapsTest {
     }
 
     @Test
-    fun longPressingTheDeleteButtonExplainsIt() {
-        val (activity, fragment) = launch()
-        postSuggestions(fragment, SuggestionsUpdate(listOf(Suggestion("groceries", Suggestion.Type.HISTORY)), true))
-        idle()
-
-        suggestionRows(fragment).single().view.findViewById<ImageButton>(R.id.suggestion_delete).performLongClick()
-
-        assertEquals(activity.getString(R.string.description_delete_item), ShadowToast.getTextOfLatestToast())
-    }
-
-    @Test
-    fun tappingARecentSearchIsTrackedButAQueryRowIsNot() {
+    fun tappingARecentSearchChipIsTrackedButATagChipIsNot() {
         val (_, fragment) = launch()
+        fragment.searchNotes("", isSubmit = false)
         postSuggestions(
             fragment,
             SuggestionsUpdate(
-                listOf(Suggestion("groceries", Suggestion.Type.HISTORY), Suggestion("gro", Suggestion.Type.QUERY)),
+                listOf(Suggestion("groceries", Suggestion.Type.HISTORY), Suggestion("Recipes", Suggestion.Type.TAG)),
                 isRecentSearches = false,
             ),
         )
         idle()
 
-        suggestionRows(fragment)[1].view.performClick()
+        searchChips(fragment)[1].performClick()
         analytics.verify(
             { AnalyticsTracker.track(eq(AnalyticsTracker.Stat.RECENT_SEARCH_TAPPED), any(), any()) },
             never(),
         )
 
-        suggestionRows(fragment)[0].view.performClick()
+        searchChips(fragment)[0].performClick()
         analytics.verify {
             AnalyticsTracker.track(
                 AnalyticsTracker.Stat.RECENT_SEARCH_TAPPED,
@@ -358,20 +351,12 @@ class NoteListFragmentGapsTest {
         return list.findViewHolderForAdapterPosition(position)!!.itemView
     }
 
-    private fun suggestionLayout(fragment: NoteListFragment): View =
-        fragment.requireView().findViewById(R.id.suggestion_layout)
+    private fun searchChipStrip(fragment: NoteListFragment): View =
+        fragment.requireView().findViewById(R.id.search_chip_strip)
 
-    private fun suggestionRows(fragment: NoteListFragment): List<SuggestionRow> {
-        val list = fragment.requireView().findViewById<RecyclerView>(R.id.suggestion_list)
-        layOut(list)
-        return (0 until list.adapter!!.itemCount).map { position ->
-            val view = list.findViewHolderForAdapterPosition(position)!!.itemView
-            SuggestionRow(
-                view,
-                view.findViewById<TextView>(R.id.suggestion_text).text.toString(),
-                view.findViewById<View>(R.id.suggestion_delete).visibility,
-            )
-        }
+    private fun searchChips(fragment: NoteListFragment): List<Chip> {
+        val group = fragment.requireView().findViewById<ChipGroup>(R.id.search_chip_group)
+        return (0 until group.childCount).map { group.getChildAt(it) as Chip }
     }
 
     private fun layOut(list: RecyclerView) {

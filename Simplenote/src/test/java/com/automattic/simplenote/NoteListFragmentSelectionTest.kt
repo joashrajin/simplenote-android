@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.content.DialogInterface
 import android.os.Bundle
 import android.os.Looper
 import android.view.ActionMode
@@ -7,6 +8,8 @@ import android.view.Menu
 import android.view.MenuInflater
 import android.view.View
 import android.widget.PopupMenu
+import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.MutableLiveData
 import androidx.recyclerview.widget.RecyclerView
@@ -34,6 +37,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -157,6 +161,52 @@ class NoteListFragmentSelectionTest {
         assertEquals(1, activity.actionModeDestroyedCount)
         assertTrue(fragment.selectedNoteKeys.isEmpty())
         assertEquals(listOf(false, false, false), fragment.mNotesAdapter.currentList.map { it.isActivated })
+    }
+
+    @Test
+    fun trashActionModeHidesPinAndLinkAndShowsRestoreAndDeletePermanently() {
+        val (activity, fragment) = launchFragment()
+        val first = NoteListItem(simperiumKey = "t1", title = "Deleted 1", contentPreview = "", isDeleted = true)
+        val second = NoteListItem(simperiumKey = "t2", title = "Deleted 2", contentPreview = "", isDeleted = true)
+        deliverNotes(fragment, listOf(first, second))
+
+        assertTrue(fragment.onNoteLongClick(first, 0))
+        idle()
+
+        val actionMode = requireNotNull(activity.activeActionMode)
+        val menu = actionMode.menu
+        assertFalse(menu.findItem(R.id.menu_pin).isVisible)
+        assertFalse(menu.findItem(R.id.menu_link).isVisible)
+        assertTrue(menu.findItem(R.id.menu_trash).isVisible)
+        assertEquals(activity.getString(R.string.restore), menu.findItem(R.id.menu_trash).title)
+        assertTrue(menu.findItem(R.id.menu_delete).isVisible)
+
+        // Single-note Delete Permanently opens confirmation dialog with singular message.
+        assertTrue(fragment.onActionItemClicked(actionMode, menu.findItem(R.id.menu_delete)))
+        idle()
+        val singleDialog = ShadowDialog.getLatestDialog() as? AlertDialog
+        assertNotNull(singleDialog)
+        assertEquals(
+            activity.getString(R.string.delete_dialog_message),
+            singleDialog!!.findViewById<TextView>(android.R.id.message)?.text?.toString(),
+        )
+        singleDialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+        idle()
+
+        // Selecting a second trashed note shows the plural message on Delete Permanently.
+        fragment.onNoteClick(second, 1)
+        idle()
+        assertTrue(fragment.onActionItemClicked(actionMode, menu.findItem(R.id.menu_delete)))
+        idle()
+        val multiDialog = ShadowDialog.getLatestDialog() as? AlertDialog
+        assertNotNull(multiDialog)
+        assertEquals(
+            activity.resources.getQuantityString(R.plurals.delete_notes_dialog_message, 2, 2),
+            multiDialog!!.findViewById<TextView>(android.R.id.message)?.text?.toString(),
+        )
+        multiDialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        idle()
+        assertFalse(fragment.isInActionMode)
     }
 
     @Test

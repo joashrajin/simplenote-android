@@ -49,7 +49,9 @@
     <string name="delete">Delete</string>
     <string name="delete_dialog_error_message">An error occurred deleting the note. Please, try again. If the problem continues, contact us at %1$s%2$s%3$s%4$s%5$s for help.</string>
     <string name="delete_dialog_message">Do you want to permanently delete this note? This action cannot be undone.</string>
+    <string name="delete_dialog_message_multiple">Do you want to permanently delete these %d notes? This action cannot be undone.</string>
     <string name="delete_dialog_title">Delete Permanently</string>
+    <string name="trash_banner_label">Note in Trash · Read-only</string>
     <string name="trash">Trash</string>
     <string name="untagged_notes">Untagged Notes</string>
     <string name="information">Information</string>

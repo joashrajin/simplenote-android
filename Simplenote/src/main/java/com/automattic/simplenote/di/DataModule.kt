@@ -101,11 +101,10 @@ abstract class DataModule {
     @Singleton
     abstract fun bindsNotesRepository(repository: SimperiumNotesRepository): NotesRepository
 
-    // Deliberately unscoped: the repository reads its analytics snapshot from the bucket at
-    // construction, so per-injection construction is what keeps the synchronous analytics gate
-    // (Simplenote.analyticsIsEnabled, SimplenoteCrashLoggingDataProvider) fresh. See the
-    // analyticsSnapshot comment in SimperiumPreferencesRepository before scoping this.
+    // Singleton with a process-lifetime bucket listener that keeps analyticsSnapshot fresh across
+    // local saves, remote syncs, deletions, and logout resets.
     @Binds
+    @Singleton
     abstract fun bindsPreferencesRepository(repository: SimperiumPreferencesRepository): PreferencesRepository
 
     @Binds

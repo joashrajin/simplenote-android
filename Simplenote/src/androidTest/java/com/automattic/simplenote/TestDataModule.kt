@@ -103,9 +103,8 @@ object TestDataModule {
     @Singleton
     fun providesNotesRepository(repository: SimperiumNotesRepository): NotesRepository = repository
 
-    // Unscoped, mirroring DataModule: the analytics snapshot freshness relies on per-injection
-    // construction.
     @Provides
+    @Singleton
     fun providesPreferencesRepository(repository: SimperiumPreferencesRepository): PreferencesRepository = repository
 
     @Provides

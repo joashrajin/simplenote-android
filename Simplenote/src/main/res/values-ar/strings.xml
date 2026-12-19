@@ -229,11 +229,12 @@ Language: ar
     <string name="search_hint">البحث عن الملحوظات أو الوسوم</string>
     <string name="log_out">تسجيل الخروج</string>
     <string name="log_in">تسجيل الدخول</string>
+    <string name="simperium_subtitle">الطريقة الأسهل للاحتفاظ بالملحوظات.</string>
     <string name="simperium_hint_password">كلمة المرور</string>
     <string name="simperium_hint_email">البريد الإلكتروني</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/‎</string>
     <string name="simperium_footer_signup">يعني إنشاء حساب أنَّك توافق على %1$s%2$s%3$sشروط الخدمة%4$s التي نُقرّها.</string>
-    <string name="simperium_footer_login_url">https://app.simplenote.com/forgot?email=‎%1$s</string>
+    <string name="simperium_footer_login_url">https://app.simplenote.com/forgot?email=%1$s</string>
     <string name="simperium_footer_login">%1$s%2$s%3$sهل نسيت كلمة المرور؟%4$s</string>
     <string name="simperium_error_password">كلمة المرور غير صالحة</string>
     <string name="simperium_error_email">البريد الإلكتروني غير صالح</string>
@@ -246,6 +247,7 @@ Language: ar
     <string name="simperium_dialog_message_login">يتعذر تسجيل الدخول باستخدام عنوان البريد الإلكتروني وكلمة المرور اللذين تم إدخالهما.</string>
     <string name="simperium_button_signup">التسجيل</string>
     <string name="simperium_button_login_other">تسجيل الدخول باستخدام وردبرس.كوم</string>
+    <string name="simperium_button_login_email">تسجيل الدخول باستخدام البريد الإلكتروني</string>
     <string name="simperium_button_login">تسجيل الدخول</string>
     <string name="theme_system">الإعداد الافتراضي للنظام</string>
     <string name="toggle_checklist">تبديل قائمة الاختيار</string>
@@ -283,7 +285,6 @@ Language: ar
     <string name="untagged_notes">ملحوظات غير مميزة</string>
     <string name="wpcom_log_in_error_unverified">يمكنك تفعيل حسابك على ووردبريس.كوم من خلال البريد الإلكتروني والمحاولة مجددًا.</string>
     <string name="wpcom_log_in_error_generic">تعذر تسجيل الدخول باستخدام ووردبريس.كوم. يُرجى المحاولة مجددًا.</string>
-    <string name="collaborate_message">إضافة بريد إلكتروني في حقل العلامة للتعاون مع مستخدمين آخرين.</string>
     <string name="collaborate">تعاون</string>
     <string name="publishing">جارٍ نشر الملحوظة…</string>
     <string name="unpublish">إزالة الرابط العام</string>

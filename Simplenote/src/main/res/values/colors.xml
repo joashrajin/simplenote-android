@@ -111,8 +111,17 @@
     <color name="sync_offline_icon">#904d00</color>
 
     <!-- SIMPERIUM -->
+    <!-- These override the Simperium library's colors, which its sign-in layouts use, so some look unused to lint but
+         are not. -->
+    <color name="authentication_logo">@color/simplenote_blue_50</color>
+    <color name="background">@color/background_light</color>
+    <color name="background_button_disabled">@color/gray_20</color>
+    <color name="background_button_primary">@color/simplenote_blue_50</color>
+    <color name="background_button_secondary">@color/wordpress_blue_50</color>
     <color name="text_button_disabled">@color/gray_20</color>
     <color name="text_button_primary">@android:color/white</color>
+    <color name="text_button_secondary">@android:color/white</color>
+    <color name="text_button_tertiary">@color/simplenote_blue_60</color>
     <color name="text_link">@color/simplenote_blue_50</color>
     <color name="text_subtitle">@color/gray_100</color>
     <color name="text_title">@color/gray_100</color>
@@ -129,6 +138,7 @@
     <color name="gray_10">#c3c4c7</color>
     <color name="gray_20">#a7aaad</color>
     <color name="gray_30">#8c8f94</color>
+    <color name="gray_40">#787c82</color>
     <color name="gray_50">#646970</color>
     <color name="gray_60">#50575e</color>
     <color name="gray_70">#3c434a</color>
@@ -157,6 +167,7 @@
     <color name="simplenote_blue_40">#4678eb</color>
     <color name="simplenote_blue_50">#3361cc</color>
     <color name="simplenote_blue_60">#1d4fc4</color>
+    <color name="wordpress_blue_20">#6ab3d0</color>
     <color name="wordpress_blue_50">#006088</color>
 
 </resources>

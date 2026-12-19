@@ -9,8 +9,10 @@ import com.automattic.simplenote.models.TagItem
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.usecases.GetTagsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -37,11 +39,16 @@ class TagsViewModel @Inject constructor(
         requestUiState()
     }
 
+    @OptIn(FlowPreview::class)
     fun startListeningTagChanges() {
+        jobTagsFlow?.cancel()
         jobTagsFlow = viewModelScope.launch {
-            tagsRepository.tagsChanged().collect {
-                requestUiState()
-            }
+            tagsRepository.tagsChanged()
+                .conflate()
+                .debounce(TAG_CHANGES_DEBOUNCE_MS)
+                .collect {
+                    requestUiState()
+                }
         }
     }
 
@@ -122,6 +129,10 @@ class TagsViewModel @Inject constructor(
     }
 
     data class UiState(val tagItems: List<TagItem>, val searchUpdate: Boolean = false, val searchQuery: String? = null)
+
+    companion object {
+        const val TAG_CHANGES_DEBOUNCE_MS = 200L
+    }
 }
 
 sealed class TagsEvent {

@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -23,6 +25,8 @@ import org.mockito.Mockito.mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.stub
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
 
 
 @ExperimentalCoroutinesApi
@@ -103,11 +107,39 @@ class TagsViewModelTest {
             onBlocking { allTags() }.doReturn(variableTagItems)
         }
         tagsFlow.emit(true)
+        advanceTimeBy(TagsViewModel.TAG_CHANGES_DEBOUNCE_MS)
+        runCurrent()
 
         val expectedVariableTags = expectedTagItems + listOf(newTag)
         assertEquals(viewModel.uiState.value?.tagItems, expectedVariableTags)
         assertEquals(viewModel.uiState.value?.searchUpdate, false)
         assertNull(viewModel.uiState.value?.searchQuery)
+    }
+
+    @Test
+    fun burstOf20TagChangesTriggersSingleAllTagsReload() = runTest {
+        fakeTagsRepository.stub {
+            onBlocking { allTags() }.doReturn(tagItems)
+        }
+        val tagsFlow = MutableSharedFlow<Boolean>()
+        fakeTagsRepository.stub {
+            onBlocking { tagsChanged() }.doReturn(tagsFlow)
+        }
+
+        viewModel.startListeningTagChanges()
+
+        repeat(20) {
+            tagsFlow.emit(true)
+            advanceTimeBy(5)
+        }
+        runCurrent()
+        verify(fakeTagsRepository, times(0)).allTags()
+
+        advanceTimeBy(TagsViewModel.TAG_CHANGES_DEBOUNCE_MS)
+        runCurrent()
+
+        verify(fakeTagsRepository, times(1)).allTags()
+        assertEquals(expectedTagItems, viewModel.uiState.value?.tagItems)
     }
 
     @Test

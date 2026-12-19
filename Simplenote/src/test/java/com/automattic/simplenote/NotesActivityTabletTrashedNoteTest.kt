@@ -517,6 +517,22 @@ class NotesActivityTabletTrashedNoteTest {
     }
 
     @Test
+    fun theNewNoteForANoteDeletedWhileTypingKeepsItsTagsButNotItsCollaborators() {
+        val note: Note = application.mBuckets.notes.get(FIRST_KEY)
+        note.tags = listOf("work", "friend@example.com")
+        note.save()
+        waitUntil("the tags are stored") { storedTags(FIRST_KEY) == listOf("work", "friend@example.com") }
+        settle()
+        openNotes()
+        typeInPane(TYPED_CONTENT)
+
+        deleteWhileOnScreen(FIRST_KEY)
+        waitUntil("the typing is saved as a new note") { storedNoteKeyWithContent(TYPED_CONTENT) != null }
+
+        assertEquals(listOf("work"), storedTags(storedNoteKeyWithContent(TYPED_CONTENT)!!))
+    }
+
+    @Test
     fun aNoteThatTheSearchLeavesOutStaysInThePane() {
         openNotes()
         selectInList(SECOND_KEY)

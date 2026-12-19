@@ -10,11 +10,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.SeekBar
+import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.PreferenceManager
+import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
@@ -22,6 +25,7 @@ import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.google.android.material.navigation.NavigationView
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -65,6 +69,7 @@ class NotesActivityTabletTrashedNoteTest {
     private lateinit var application: Simplenote
     private lateinit var controller: ActivityController<NotesActivity>
     private var heldStore: HeldStore? = null
+    private var heldRepository: HeldRepository? = null
 
     @Before
     fun storeNotes() {
@@ -95,6 +100,7 @@ class NotesActivityTabletTrashedNoteTest {
             store.release()
             ReflectionHelpers.setField(application.mBuckets.notes, "mExecutor", store.original)
         }
+        heldRepository?.releaseAll()
         runCatching { controller.pause().stop().destroy() }
     }
 
@@ -335,6 +341,127 @@ class NotesActivityTabletTrashedNoteTest {
     }
 
     @Test
+    fun anUpdateHeldDuringHistoryIsNotSavedBackWhenThePaneMoves() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        previewOlderRevisionOfThePaneNote(SECOND_KEY)
+        assertEquals(false, storedMarkdown(SECOND_KEY))
+        val modifiedBefore = storedModification(SECOND_KEY)
+
+        // Another device turns Markdown on for the note while History shows one of its revisions.
+        val bucket = application.mBuckets.notes
+        val incoming: Note = bucket.get(SECOND_KEY)
+        incoming.isMarkdownEnabled = true
+        pane().onBeforeUpdateObject(bucket, incoming)
+        incoming.save()
+        waitUntil("the remote Markdown change is stored") { storedMarkdown(SECOND_KEY) == true }
+        pane().onNoteModifiedRemotely(bucket.get(SECOND_KEY))
+        idle()
+        assertTrue(ReflectionHelpers.getField<Boolean>(pane(), "mHasRemoteUpdateDuringHistory"))
+
+        trashWhileOnScreen(SECOND_KEY)
+        waitUntil("the pane leaves the trashed note") { paneKey() != SECOND_KEY }
+        settle()
+        runAutosave()
+
+        assertEquals(THIRD_KEY, paneKey())
+        assertEquals(true, storedMarkdown(SECOND_KEY))
+        assertEquals(modifiedBefore, storedModification(SECOND_KEY))
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun copyingALinkAfterThePaneLostItsLastNoteDoesNotCrash() {
+        openNotes()
+        trashInBucket(SECOND_KEY)
+        trashInBucket(THIRD_KEY)
+        waitUntil("the list keeps only the open note") { listKeys() == listOf(FIRST_KEY) }
+        settle()
+
+        trashWhileOnScreen(FIRST_KEY)
+        waitUntil("the pane shows the placeholder") { pane().isPlaceholderVisible() }
+        settle()
+        // The overflow menu was already open, so it still offers the old note's items.
+        pane().onOptionsItemSelected(menuItem(R.id.menu_copy_internal))
+        pane().onOptionsItemSelected(menuItem(R.id.menu_copy))
+        idle()
+
+        assertTrue(pane().isPlaceholderVisible())
+        assertEquals(emptyList<String>(), snackbarTexts())
+    }
+
+    @Test
+    fun publishingAfterThePaneLostItsLastNoteShowsNoSnackbar() {
+        openNotes()
+        goOnline()
+        trashInBucket(SECOND_KEY)
+        trashInBucket(THIRD_KEY)
+        waitUntil("the list keeps only the open note") { listKeys() == listOf(FIRST_KEY) }
+        settle()
+
+        trashWhileOnScreen(FIRST_KEY)
+        waitUntil("the pane shows the placeholder") { pane().isPlaceholderVisible() }
+        settle()
+        // The overflow menu was already open, so it still offers Publish.
+        pane().onOptionsItemSelected(menuItem(R.id.menu_publish))
+        idle()
+
+        assertEquals(null, ReflectionHelpers.getField<Any?>(pane(), "mPublishingSnackbar"))
+        assertEquals(emptyList<String>(), snackbarTexts())
+        assertFalse(isMarkedForPublishing(FIRST_KEY))
+    }
+
+    @Test
+    fun aPublishThatFinishesAfterThePaneMovedLeavesTheNewNoteOpen() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        goOnline()
+        val repository = holdPaneRepository()
+        pane().onOptionsItemSelected(menuItem(R.id.menu_publish))
+        idle()
+
+        trashWhileOnScreen(SECOND_KEY)
+        waitUntil("the pane leaves the trashed note") { paneKey() != SECOND_KEY }
+        settle()
+        assertEquals(THIRD_KEY, paneKey())
+        // The slow publish of the note the pane left finishes now, and then the editor saves.
+        repository.publish.complete(Unit)
+        waitUntil("the publish is stored") { isMarkedForPublishing(SECOND_KEY) }
+        settle()
+        runAutosave()
+
+        assertEquals(THIRD_KEY, paneKey())
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+        assertEquals(THIRD_CONTENT, storedContent(THIRD_KEY))
+    }
+
+    @Test
+    fun aNoteOpenedWhileTheTrashEmptiesStaysInThePane() {
+        trashInBucket(SECOND_KEY)
+        trashInBucket(THIRD_KEY)
+        openNotes()
+        val repository = holdActivityRepository()
+        selectTrashInDrawer(trashedNotes = 2)
+        selectInList(SECOND_KEY)
+
+        emptyTrashFromMenu()
+        settle()
+        assertTrue(pane().isPlaceholderVisible())
+        // While the purge runs, the user goes back to All Notes, which opens its first note.
+        selectAllNotesInDrawer()
+        waitUntil("the pane shows the first note") { paneKey() == FIRST_KEY && activatedKey() == FIRST_KEY }
+        settle()
+        repository.emptyTrash.complete(Unit)
+        waitUntil("the trash is empty") { application.mBuckets.notes.count() == 1 }
+        settle()
+
+        assertEquals(FIRST_KEY, paneKey())
+        assertEquals(FIRST_CONTENT, paneText())
+        assertFalse(pane().isPlaceholderVisible())
+        assertEquals(FIRST_KEY, activatedKey())
+    }
+
+    @Test
     fun aNoteTrashedByASyncWhileTypingKeepsTheTypingOutOfOtherNotes() {
         openNotes()
         selectInList(SECOND_KEY)
@@ -521,17 +648,52 @@ class NotesActivityTabletTrashedNoteTest {
         waitUntil("$key is deleted") { storedContent(key) == null }
     }
 
-    private fun selectTrashInDrawer() {
+    private fun selectTrashInDrawer(trashedNotes: Int = 3) {
         controller.get().findViewById<NavigationView>(R.id.navigation_view).menu
             .performIdentifierAction(TagsAdapter.TRASH_ID, 0)
-        waitUntil("the list shows the trash") { activatedKey() != null && listKeys().size == 3 }
+        waitUntil("the list shows the trash") { activatedKey() != null && listKeys().size == trashedNotes }
         settle()
     }
 
+    private fun selectAllNotesInDrawer() {
+        controller.get().findViewById<NavigationView>(R.id.navigation_view).menu
+            .performIdentifierAction(TagsAdapter.ALL_NOTES_ID, 0)
+    }
+
+    private fun menuItem(id: Int): MenuItem = mock { on { itemId } doReturn id }
+
+    // The texts of the snackbars on screen.
+    private fun snackbarTexts(): List<String> = viewsWithId(com.google.android.material.R.id.snackbar_text)
+        .map { (it as TextView).text.toString() }
+
+    // NotesActivity's own streams, e.g. Empty Trash, from now on go through the returned repository.
+    private fun holdActivityRepository(): HeldRepository {
+        val streams: NotesActivityStreams = ReflectionHelpers.getField(controller.get(), "mNotesActivityStreams")
+        val repository = HeldRepository(ReflectionHelpers.getField(streams, "notesRepository"))
+        ReflectionHelpers.setField(streams, "notesRepository", repository)
+        heldRepository = repository
+        return repository
+    }
+
+    // The pane's own writes, e.g. a publish, from now on go through the returned repository.
+    private fun holdPaneRepository(): HeldRepository {
+        val pane = pane()
+        val streams: NoteEditorStreams = ReflectionHelpers.getField(pane, "mNoteEditorStreams")
+        val repository = HeldRepository(ReflectionHelpers.getField(streams, "notesRepository"))
+        ReflectionHelpers.setField(pane, "mNoteEditorStreams", NoteEditorStreams(repository, pane.lifecycleScope))
+        heldRepository = repository
+        return repository
+    }
+
+    private fun storedMarkdown(key: String): Boolean? =
+        runCatching { application.mBuckets.notes.get(key).isMarkdownEnabled }.getOrNull()
+
+    private fun storedModification(key: String): Long? =
+        runCatching { application.mBuckets.notes.get(key).modificationDate?.timeInMillis }.getOrNull()
+
     // What the Empty Trash menu item and its confirmation do.
     private fun emptyTrashFromMenu() {
-        val item: MenuItem = mock { on { itemId } doReturn R.id.menu_empty_trash }
-        assertTrue(controller.get().onOptionsItemSelected(item))
+        assertTrue(controller.get().onOptionsItemSelected(menuItem(R.id.menu_empty_trash)))
         idle()
         (ShadowDialog.getLatestDialog() as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
         idle()
@@ -547,20 +709,22 @@ class NotesActivityTabletTrashedNoteTest {
     }
 
     // The actions of the snackbars on screen, e.g. Undo after a publish or Retry after a failed one.
-    private fun snackbarActions(): List<View> {
-        val actions = ArrayList<View>()
+    private fun snackbarActions(): List<View> = viewsWithId(com.google.android.material.R.id.snackbar_action)
+
+    private fun viewsWithId(id: Int): List<View> {
+        val views = ArrayList<View>()
         val pending = ArrayDeque<View>()
         pending.add(controller.get().window.decorView)
         while (pending.isNotEmpty()) {
             val view = pending.removeFirst()
-            if (view.id == com.google.android.material.R.id.snackbar_action && view.visibility == View.VISIBLE) {
-                actions.add(view)
+            if (view.id == id && view.visibility == View.VISIBLE) {
+                views.add(view)
             }
             if (view is ViewGroup) {
                 (0 until view.childCount).forEach { pending.add(view.getChildAt(it)) }
             }
         }
-        return actions
+        return views
     }
 
     private fun currentNoteOfTheActivity(): Note? = ReflectionHelpers.getField(controller.get(), "mCurrentNote")
@@ -689,6 +853,30 @@ class NotesActivityTabletTrashedNoteTest {
 
     private fun idle() {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+    }
+
+    /**
+     * The notes repository with its Empty Trash and publish held until the test lets them run, as a slow purge or
+     * a slow network leaves them.
+     */
+    private class HeldRepository(private val real: NotesRepository) : NotesRepository by real {
+        val emptyTrash = CompletableDeferred<Unit>()
+        val publish = CompletableDeferred<Unit>()
+
+        override suspend fun emptyTrash() {
+            emptyTrash.await()
+            real.emptyTrash()
+        }
+
+        override suspend fun setPublished(key: String, published: Boolean): Note? {
+            publish.await()
+            return real.setPublished(key, published)
+        }
+
+        fun releaseAll() {
+            emptyTrash.complete(Unit)
+            publish.complete(Unit)
+        }
     }
 
     /**

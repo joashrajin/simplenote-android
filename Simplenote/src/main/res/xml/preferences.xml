@@ -145,7 +145,7 @@
     </PreferenceCategory>
 
     <PreferenceCategory
-        android:title="Privacy">
+        android:title="@string/privacy">
 
         <SwitchPreferenceCompat
             android:key="pref_key_analytics_switch"

@@ -283,7 +283,6 @@ Language: id
     <string name="untagged_notes">Catatan Tanpa Tag</string>
     <string name="wpcom_log_in_error_unverified">Aktifkan akun WordPress.com melalui email dan coba lagi.</string>
     <string name="wpcom_log_in_error_generic">Tidak dapat login dengan WordPress.com. Coba lagi.</string>
-    <string name="collaborate_message">Tambahkan email di bidang tag untuk berkolaborasi dengan pengguna lain.</string>
     <string name="collaborate">Kolaborasi</string>
     <string name="publishing">Menerbitkan catatan…</string>
     <string name="unpublish">Hapus tautan publik</string>

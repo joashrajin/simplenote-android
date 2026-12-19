@@ -283,7 +283,6 @@ Language: fr
     <string name="untagged_notes">Notes non étiquetées</string>
     <string name="wpcom_log_in_error_unverified">Activez votre compte WordPress.com par e-mail et réessayez.</string>
     <string name="wpcom_log_in_error_generic">Impossible de se connecter à WordPress.com. Veuillez réessayer.</string>
-    <string name="collaborate_message">Ajoutez un e-mail dans le champ des balises pour collaborer avec d’autres utilisateurs.</string>
     <string name="collaborate">Collaborer</string>
     <string name="publishing">Publication de la note en cours…</string>
     <string name="unpublish">Supprimer le lien public</string>

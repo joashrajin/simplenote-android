@@ -42,7 +42,7 @@ This file provides guidance to coding agents when working with code in this repo
 | Instrumented tests                | `Simplenote/src/androidTest/java/.../simplenote/`                |
 | Release config / versioning       | `version.properties` (root)                                      |
 | Fastlane / release automation     | `fastlane/`                                                      |
-| CI pipelines                      | `.buildkite/pipeline.yml`, `.buildkite/release-pipelines/`       |
+| CI pipelines                      | `.github/workflows/android-ci.yml`, `.buildkite/pipeline.yml`, `.buildkite/release-pipelines/` |
 
 ### Key Architectural Patterns
 
@@ -112,6 +112,9 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 # Specific test method
 ./gradlew :Simplenote:testDebugUnitTest --tests "com.automattic.simplenote.viewmodels.TagsViewModelTest.testMethodName" --info
 
+# Verify release R8 minification (no release signing secrets required)
+./gradlew --stacktrace :Simplenote:minifyReleaseWithR8
+
 # Ruby lint (matches Dangerfile)
 bundle exec rubocop --force-exclusion
 
@@ -123,7 +126,7 @@ bundle exec rubocop --force-exclusion
 
 - **Git pre-commit hook** (`.githooks/pre-commit`, enabled via `git config core.hooksPath .githooks`): enforces `.editorconfig` rules on staged text files (LF line endings, final newlines, trimmed trailing whitespace, 120-character max lines for `.kt`/`.kts`) and runs `bundle exec rubocop --force-exclusion` on staged Ruby files (`*.rb`, `Fastfile`, `Gemfile`, `Dangerfile`).
 - **Ruby lint**: `bundle exec rubocop --force-exclusion` (uses `.rubocop.yml`, matching `Dangerfile`).
-- **Android CI parity**: `.github/workflows/android-ci.yml` runs `:Simplenote:testDebugUnitTest`, `:Simplenote:verifyRoborazziDebug`, `lintDebug`, and `assembleDebug`.
+- **Android CI parity**: `.github/workflows/android-ci.yml` runs `:Simplenote:testDebugUnitTest`, `:Simplenote:verifyRoborazziDebug`, `:Simplenote:minifyReleaseWithR8`, `lintDebug`, and `assembleDebug`.
 
 ### Build Configuration
 

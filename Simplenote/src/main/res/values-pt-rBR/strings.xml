@@ -283,7 +283,6 @@ Language: pt_BR
     <string name="untagged_notes">Anotações sem tags</string>
     <string name="wpcom_log_in_error_unverified">Ative sua conta do WordPress.com por e-mail e tente novamente.</string>
     <string name="wpcom_log_in_error_generic">Não foi possível fazer login usando o WordPress.com. Tente novamente.</string>
-    <string name="collaborate_message">Adicione um email ao campo da tag para colaborar com outros usuários.</string>
     <string name="collaborate">Colaborar</string>
     <string name="publishing">Publicando anotação…</string>
     <string name="unpublish">Remover link público</string>

@@ -283,7 +283,6 @@ Language: tr
     <string name="untagged_notes">Etiketsiz Notlar</string>
     <string name="wpcom_log_in_error_unverified">WordPress.com hesabınızı e-posta aracılığıyla etkinleştirin ve tekrar deneyin.</string>
     <string name="wpcom_log_in_error_generic">WordPress.com ile giriş yapılamadı. Lütfen yeniden deneyin.</string>
-    <string name="collaborate_message">Diğer kullanıcılarla iş birliği yapmak için etiket alanına bir e-posta girin.</string>
     <string name="collaborate">İşbirliği Yap</string>
     <string name="publishing">Not yayınlanıyor…</string>
     <string name="unpublish">Herkese açık bağlantıyı kaldır</string>

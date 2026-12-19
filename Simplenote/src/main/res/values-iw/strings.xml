@@ -283,7 +283,6 @@ Language: he_IL
     <string name="untagged_notes">הסרת התגיות מהערות</string>
     <string name="wpcom_log_in_error_unverified">יש להפעיל את החשבון שלך ב-WordPress.com באמצעות האימייל ולנסות שוב.</string>
     <string name="wpcom_log_in_error_generic">לא ניתן היה להתחבר עם WordPress.com. יש לנסות שוב.</string>
-    <string name="collaborate_message">הוספת אימייל בשדה \'תגית\' לצורך שיתוף פעולה בעריכה עם משתמשים אחרים.</string>
     <string name="collaborate">שיתוף פעולה בעריכה</string>
     <string name="publishing">מפרסם פתק…</string>
     <string name="unpublish">הסרת קישור ציבורי</string>

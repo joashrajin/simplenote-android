@@ -793,16 +793,20 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             return
         }
 
-        sortSpans(editable)
-
+        var hasMatches = false
         mIsConvertingChecklists = true
         try {
             ChecklistUtils.addEditorChecklistSpans(
                 context,
                 editable,
                 ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorAccent),
-                ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorOnSurfaceVariant)
-            )
+                ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorOnSurfaceVariant),
+                paraStart,
+                paraEnd
+            ) {
+                hasMatches = true
+                sortSpans(editable)
+            }
         } catch (e: Exception) {
             if (!mHasReportedChecklistException) {
                 mHasReportedChecklistException = true
@@ -812,9 +816,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             mIsConvertingChecklists = false
         }
 
-        discardLayoutIfOutOfSync()
+        if (hasMatches) {
+            discardLayoutIfOutOfSync()
+            mChecklistAccessibilityHelper?.invalidateRoot()
+        }
         scheduleChecklistIconWindowUpdate()
-        mChecklistAccessibilityHelper?.invalidateRoot()
     }
 
     /**

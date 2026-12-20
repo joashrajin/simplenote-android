@@ -164,6 +164,7 @@ class TagRenameBenchmarkTest {
             // dispatcher thread so measurement reflects steady-state main-thread stall rather than
             // one-time JVM classloading.
             val warmupTag = mock<Tag>()
+            whenever(warmupTag.simperiumKey).thenReturn("warmup")
             whenever(warmupTag.name).thenReturn("warmup")
             whenever(warmupTag.hasIndex()).thenReturn(true)
             whenever(warmupTag.index).thenReturn(0)

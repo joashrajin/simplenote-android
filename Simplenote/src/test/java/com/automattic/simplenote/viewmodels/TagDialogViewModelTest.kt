@@ -310,6 +310,7 @@ class TagDialogViewModelTest {
         override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = emptyFlow()
         override suspend fun suggestTags(query: String): List<String> = emptyList()
         override suspend fun deleteTag(tag: Tag) = Unit
+        override suspend fun isTagOnNotes(tag: Tag): Boolean = false
         override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
     }
 }

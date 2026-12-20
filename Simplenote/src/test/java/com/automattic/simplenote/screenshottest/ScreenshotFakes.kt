@@ -50,6 +50,7 @@ class ScreenshotTagsRepository : TagsRepository {
         ScreenshotHarness.SAMPLE_TAG_ITEMS.map { it.tag.name }
 
     override suspend fun deleteTag(tag: Tag) = Unit
+    override suspend fun isTagOnNotes(tag: Tag): Boolean = false
     override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
 }
 

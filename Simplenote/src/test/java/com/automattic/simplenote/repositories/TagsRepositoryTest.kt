@@ -24,6 +24,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.inOrder
@@ -45,6 +46,8 @@ class TagsRepositoryTest {
     @Before
     fun setUp() {
         repository = SimperiumTagsRepository(tagsBucket, notesBucket, coroutinesTestRule.testDispatcher)
+        // The repository listens for the end of a tag change from the start.
+        clearInvocations(tagsBucket)
         whenever(tagsBucket.query()).thenAnswer { Query<Tag>(tagsBucket) }
         whenever(notesBucket.query()).thenAnswer { Query<Note>(notesBucket) }
         whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
@@ -157,6 +160,7 @@ class TagsRepositoryTest {
     @Test
     fun renameTagUsesTheOldTagIndexWhenItHasOne() = runTest {
         val oldTag = mock<Tag>()
+        whenever(oldTag.simperiumKey).thenReturn("old")
         whenever(oldTag.name).thenReturn("old")
         whenever(oldTag.hasIndex()).thenReturn(true)
         whenever(oldTag.index).thenReturn(7)
@@ -169,6 +173,7 @@ class TagsRepositoryTest {
     @Test
     fun renameTagFallsBackToTheBucketCountWhenTheOldTagHasNoIndex() = runTest {
         val oldTag = mock<Tag>()
+        whenever(oldTag.simperiumKey).thenReturn("old")
         whenever(oldTag.name).thenReturn("old")
         whenever(tagsBucket.count()).thenReturn(9)
 
@@ -179,6 +184,7 @@ class TagsRepositoryTest {
     @Test
     fun renameTagReturnsFalseWhenTheBucketRejectsTheName() = runTest {
         val oldTag = mock<Tag>()
+        whenever(oldTag.simperiumKey).thenReturn("old")
         whenever(oldTag.name).thenReturn("old")
         whenever(oldTag.renameTo(any(), any(), any(), eq(notesBucket)))
             .thenThrow(BucketObjectNameInvalid("new"))
@@ -228,6 +234,7 @@ class TagsRepositoryTest {
             ioRepo.saveTagAsync("created")
 
             val oldTag = mock<Tag>()
+            whenever(oldTag.simperiumKey).thenReturn("old")
             whenever(oldTag.name).thenReturn("old")
             whenever(oldTag.hasIndex()).thenReturn(false)
             ioRepo.renameTag("renamed", oldTag)
@@ -245,6 +252,7 @@ class TagsRepositoryTest {
         val note1 = mock<Note>()
         val note2 = mock<Note>()
         val notesCursor = mock<Bucket.ObjectCursor<Note>>()
+        whenever(tag.simperiumKey).thenReturn("work")
         whenever(tag.name).thenReturn("work")
         val notesQuery = mock<Query<Note>>()
         whenever(tag.findNotes(notesBucket, "work")).thenReturn(notesQuery)

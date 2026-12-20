@@ -36,8 +36,9 @@ open class Tag : BucketObject {
         }
     }
 
+    /** Returns whether this tag is deleted, as another one took its place. The bucket can still be storing that. */
     @Throws(BucketObjectNameInvalid::class)
-    fun renameTo(tagOld: String, tagNew: String, index: Int, notesBucket: Bucket<Note>) {
+    fun renameTo(tagOld: String, tagNew: String, index: Int, notesBucket: Bucket<Note>): Boolean {
         val tagOldHash = TagUtils.hashTag(tagOld)
         val tagNewHash = TagUtils.hashTag(tagNew)
         // When old tag ID is equal to new tag hash, tag is being renamed to lexical variation.
@@ -105,9 +106,12 @@ open class Tag : BucketObject {
             isFinished = renameOnNotes(notesBucket.query())
         }
 
-        if (isFinished && !isOldIdEqualToNewHash) {
+        val isReplaced = isFinished && !isOldIdEqualToNewHash
+        if (isReplaced) {
             delete()
         }
+
+        return isReplaced
     }
 
     private fun Note.hasTagWithHash(hash: String) = tags.any { TagUtils.hashTag(it) == hash }

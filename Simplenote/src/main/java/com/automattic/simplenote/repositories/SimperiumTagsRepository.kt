@@ -6,6 +6,9 @@ import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.TagItem
+import com.automattic.simplenote.models.anyNote
+import com.automattic.simplenote.models.changeNotes
+import com.automattic.simplenote.models.resetCount
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.TagUtils
@@ -14,12 +17,18 @@ import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
@@ -28,6 +37,26 @@ class SimperiumTagsRepository @Inject constructor(
     private val notesBucket: Bucket<Note>,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : TagsRepository {
+    /** A rename or delete of the tag [key], which gives its notes the tag [newKey] if there is one. */
+    private class TagChange(val key: String, val newKey: String?)
+
+    private val tagChanges = MutableStateFlow(emptyList<TagChange>())
+
+    // One change at a time: a tag can be renamed again or deleted while notes are still being given it.
+    private val tagChangeMutex = Mutex()
+
+    init {
+        tagsBucket.addOnDeleteObjectListener { _, tag ->
+            tagChanges.update { changes -> changes.filter { it.key != tag.simperiumKey } }
+        }
+        tagsBucket.addOnNetworkChangeListener { _, type, _ ->
+            // Logging out. A delete that isn't stored yet won't be reported.
+            if (type == Bucket.ChangeType.RESET) {
+                tagChanges.value = emptyList()
+            }
+        }
+    }
+
     override fun saveTag(tagName: String): Boolean {
         return try {
             TagUtils.createTagIfMissing(tagsBucket, tagName)
@@ -54,29 +83,65 @@ class SimperiumTagsRepository @Inject constructor(
         return TagUtils.getCanonicalFromLexical(tagsBucket, tagName) ?: tagName
     }
 
-    override fun renameTag(tagName: String, oldTag: Tag): Boolean {
-        return try {
-            val index = (if (oldTag.hasIndex()) oldTag.index else null) ?: tagsBucket.count()
-            oldTag.renameTo(oldTag.name, tagName, index, notesBucket)
-            true
-        } catch (e: BucketObjectNameInvalid) {
-            Log.e(Simplenote.TAG, "Unable to rename tag", e)
-            false
-        }
-    }
-
-    override suspend fun deleteTag(tag: Tag) = withContext(ioDispatcher) {
-        deleteTagFromNotes(tag)
-        tag.delete()
-    }
-
-    private fun deleteTagFromNotes(tag: Tag) {
-        tag.findNotes(notesBucket, tag.name).use { cursor ->
-            while (cursor.moveToNext()) {
-                val note = cursor.getObject()
-                note.removeTag(tag.name)
+    override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean {
+        var isRenamed = false
+        changeTagOnNotes(TagChange(oldTag.simperiumKey, TagUtils.hashTag(tagName))) {
+            try {
+                val index = (if (oldTag.hasIndex()) oldTag.index else null) ?: tagsBucket.count()
+                val isOldTagDeleted = oldTag.renameTo(oldTag.name, tagName, index, notesBucket)
+                isRenamed = true
+                isOldTagDeleted
+            } catch (e: BucketObjectNameInvalid) {
+                Log.e(Simplenote.TAG, "Unable to rename tag", e)
+                false
             }
         }
+        return isRenamed
+    }
+
+    override suspend fun deleteTag(tag: Tag) = changeTagOnNotes(TagChange(tag.simperiumKey, newKey = null)) {
+        val isFinished = notesBucket.changeNotes(
+            tag.findNotes(notesBucket, tag.name),
+            includeUnstored = true,
+            isWanted = { it.hasTagLike(tag) },
+            change = { it.removeTag(tag.name) },
+        )
+
+        if (isFinished) {
+            tag.delete()
+        }
+
+        isFinished
+    }
+
+    override suspend fun isTagOnNotes(tag: Tag): Boolean = withContext(ioDispatcher) {
+        notesBucket.anyNote(tag.findNotes(notesBucket, tag.name)) { it.hasTagLike(tag) }
+    }
+
+    private fun Note.hasTagLike(tag: Tag) = TagUtils.findTagsMatch(tags, tag.name).isNotEmpty()
+
+    /** Calls [change], which returns whether it deleted the tag. If so, the change ends when the bucket reports it. */
+    private suspend fun changeTagOnNotes(tagChange: TagChange, change: () -> Boolean) {
+        val resetCount = notesBucket.resetCount
+        var isTagDeleted = false
+        tagChanges.update { it + tagChange }
+        try {
+            // The screen that asked for it can close meanwhile, and some notes must not be left with the old tag.
+            withContext(NonCancellable + ioDispatcher) {
+                tagChangeMutex.withLock {
+                    // After a logout the tag would be changed in the next account.
+                    isTagDeleted = notesBucket.resetCount == resetCount && change()
+                }
+            }
+        } finally {
+            if (!isTagDeleted) {
+                tagChanges.update { it - tagChange }
+            }
+        }
+    }
+
+    override fun tagsBeingChanged(): Flow<Set<String>> = tagChanges.map { changes ->
+        changes.flatMapTo(HashSet()) { listOfNotNull(it.key, it.newKey) }
     }
 
     override suspend fun tagsChanged(): Flow<Boolean> = callbackFlow {

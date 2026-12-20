@@ -1,6 +1,7 @@
 package com.automattic.simplenote.di
 
 import android.content.Context
+import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.SimperiumBuckets
 import com.automattic.simplenote.SyncTimes
@@ -22,6 +23,7 @@ import com.automattic.simplenote.repositories.SimperiumTagsRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.utils.crashlogging.CrashLoggingInitializer
 import com.simperium.Simperium
+import com.simperium.android.AndroidClient
 import com.simperium.client.Bucket
 import dagger.Binds
 import dagger.Module
@@ -46,10 +48,11 @@ abstract class DataModule {
         fun providesSimperium(
             @ApplicationContext context: Context,
             crashLoggingInitializer: CrashLoggingInitializer,
+            backgroundWrites: BackgroundWrites,
         ): Simperium = Simperium.newClient(
             BuildConfig.SIMPERIUM_APP_ID,
             BuildConfig.SIMPERIUM_APP_KEY,
-            context,
+            backgroundWrites.guard(AndroidClient(context)),
         ).apply {
             setAuthProvider(SIMPERIUM_AUTH_PROVIDER)
         }

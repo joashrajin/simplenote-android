@@ -279,7 +279,10 @@ class Note : BucketObject {
         tags.removeAll(tagsMatched)
 
         this.tags = tags
-        modificationDate = Calendar.getInstance()
+        if (!isDeleted) {
+            // Emptying the trash takes a later date for a note trashed since.
+            modificationDate = Calendar.getInstance()
+        }
 
         save()
     }
@@ -330,6 +333,11 @@ class Note : BucketObject {
         val writeQueue = getWriteQueue()
 
         if (writeQueue == null) super.delete() else writeQueue.delete(this)
+    }
+
+    /** The bucket won't report this copy's save or delete, as the user logged out before it was stored. */
+    internal fun onWriteDiscarded() {
+        getWriteQueue()?.onDiscarded(this)
     }
 
     private fun getWriteQueue(): NoteWriteQueue? = (bucket?.schema as? Schema)?.writeQueue

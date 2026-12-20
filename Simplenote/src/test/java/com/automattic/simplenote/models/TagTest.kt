@@ -10,6 +10,7 @@ import org.junit.Before
 import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doThrow
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -33,6 +34,8 @@ class TagTest {
         whenever(cursor.moveToNext()).thenReturn(true, false)
         whenever(cursor.getObject()).thenReturn(note)
         whenever(note.tags).thenReturn(listOf(OLD_TAG))
+        whenever(note.simperiumKey).thenReturn("key")
+        whenever(notesBucket.get("key")).thenReturn(note)
 
         tag = Tag(TagUtils.hashTag(NEW_TAG)).apply {
             setBucket(tagsBucket)
@@ -54,20 +57,13 @@ class TagTest {
     }
 
     @Test
-    fun renameToPreservesSaveFailureWhenCursorCloseAlsoFails() {
-        val saveFailure = IllegalStateException("save failed")
-        val closeFailure = IllegalStateException("close failed")
-        doThrow(saveFailure).whenever(note).save()
-        doThrow(closeFailure).whenever(cursor).close()
+    fun renameToClosesNotesCursorBeforeItSavesANote() {
+        tag.renameTo(OLD_TAG, NEW_TAG, 0, notesBucket)
 
-        val thrown = assertThrows(IllegalStateException::class.java) {
-            tag.renameTo(OLD_TAG, NEW_TAG, 0, notesBucket)
+        inOrder(cursor, note) {
+            verify(cursor).close()
+            verify(note).save()
         }
-
-        assertSame(saveFailure, thrown)
-        assertEquals(1, thrown.suppressed.size)
-        assertSame(closeFailure, thrown.suppressed.single())
-        verify(cursor).close()
     }
 
     @Test

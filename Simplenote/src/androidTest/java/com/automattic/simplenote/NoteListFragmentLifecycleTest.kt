@@ -138,7 +138,7 @@ class NoteListFragmentLifecycleTest {
         override fun isTagMissing(tagName: String): Boolean = false
         override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
         override fun getCanonicalTagName(tagName: String): String = tagName
-        override fun renameTag(tagName: String, oldTag: Tag): Boolean = false
+        override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = false
         override suspend fun allTags(): List<TagItem> = emptyList()
         override suspend fun searchTags(query: String): List<TagItem> = emptyList()
         override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = flowOf(emptyList())

@@ -7,6 +7,7 @@ import android.widget.SeekBar
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.repositories.RevisionsResult
 import org.junit.After
 import org.junit.AfterClass
@@ -110,7 +111,7 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
         val newer: Note = application.mBuckets.notes.get(NOTE_KEY)
         newer.content = NEWER
         newer.save()
-        waitUntil("the newer text is stored") { storedContent() == NEWER }
+        waitUntil("the newer text is stored") { isStored(NEWER) }
 
         val rereadNotes = spyOnNotesReadByTheEditor()
 
@@ -249,13 +250,17 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
         fragment.onBeforeUpdateObject(application.mBuckets.notes, incoming)
         val merged = incoming.content
         incoming.save()
-        waitUntil("the update is stored") { storedContent() == merged }
+        waitUntil("the update is stored") { isStored(merged) }
         fragment.onNoteModifiedRemotely(application.mBuckets.notes.get(NOTE_KEY))
         idle()
         return incoming
     }
 
     private fun storedContent(): String = application.mBuckets.notes.get(NOTE_KEY).content
+
+    // The bucket reports a save shortly after storing it. Until then the editor gets its own copy of that save.
+    private fun isStored(content: String): Boolean =
+        storedContent() == content && application.mBuckets.notes.getUnstored(NOTE_KEY) == null
 
     // Runs the editor's pending autosave, then lets the bucket's background store finish.
     private fun settledStoredContent(): String {

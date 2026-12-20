@@ -2,6 +2,7 @@ package com.automattic.simplenote.viewmodels
 
 import android.content.Context
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.SimperiumAccountRepository
@@ -41,6 +42,7 @@ class AddCollaboratorViewModelTest {
         mock(),
         mock(),
         mock(),
+        BackgroundWrites(),
         coroutinesTestRule.testDispatcher,
         coroutinesTestRule.testDispatcher,
         Mockito.mock(Context::class.java)

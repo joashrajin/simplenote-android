@@ -2,8 +2,11 @@ package com.automattic.simplenote.models
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.database.sqlite.SQLiteDatabase
+import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.SimperiumBuckets
 import com.simperium.Simperium
+import com.simperium.android.PersistentStore
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketSchema
@@ -11,6 +14,7 @@ import com.simperium.client.Ghost
 import com.simperium.client.GhostMissingException
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.Query
+import com.simperium.client.User
 import com.simperium.storage.StorageProvider.BucketStore
 import org.json.JSONObject
 import org.mockito.kotlin.any
@@ -20,14 +24,17 @@ import java.util.concurrent.Executor
 
 /**
  * The notes bucket as [SimperiumBuckets] wires it: Simperium's own Bucket over an in-memory store, with the
- * background pool replaced by [pool], so a test decides when and in which order held work runs.
+ * background pool replaced by [pool], so a test decides when and in which order held work runs. With a [database] the
+ * notes are in Simperium's own SQLite store instead, and [store] is unused. [backgroundWrites] guards the bucket as in
+ * the app.
  */
-class NotesBucketFixture {
+class NotesBucketFixture(database: SQLiteDatabase? = null, backgroundWrites: BackgroundWrites = BackgroundWrites()) {
     val pool = HeldPool()
     val store = NoteStore()
     val ghosts = GhostStore()
     val channel = mock<Bucket.Channel>()
     val bucket: Bucket<Note>
+    private lateinit var bucketStore: BucketStore<Note>
 
     init {
         val preferences = mock<SharedPreferences>()
@@ -38,8 +45,19 @@ class NotesBucketFixture {
         whenever(simperium.bucket(any<Note.Schema>())).thenAnswer { call ->
             val schema = call.getArgument<Note.Schema>(0)
             store.schema = schema
-            Bucket(pool, Note.BUCKET_NAME, schema, null, store, ghosts).apply {
+            bucketStore = backgroundWrites.guard(
+                database?.let { PersistentStore(it).createStore(Note.BUCKET_NAME, schema) } ?: store
+            )
+            Bucket(
+                backgroundWrites.guard(pool),
+                Note.BUCKET_NAME,
+                schema,
+                User().apply { accessToken = "token" },
+                bucketStore,
+                backgroundWrites.guard(ghosts),
+            ).apply {
                 setChannel(channel)
+                bucketStore.prepare(this)
             }
         }
         whenever(simperium.bucket(any<Tag.Schema>())).thenReturn(mock<Bucket<Tag>>())
@@ -49,21 +67,24 @@ class NotesBucketFixture {
     }
 
     /** A note stored and synced as [content] before the test starts. */
-    fun addSyncedNote(key: String, content: String) {
+    fun addSyncedNote(key: String, content: String, change: Note.() -> Unit = {}) {
         val note = bucket.newObject(key)
         note.content = content
-        ghosts.saveGhost(bucket, Ghost(key, 1, JSONObject(note.properties.toString())))
-        store.rows[key] = note.properties.toString()
+        note.change()
+        val json = note.properties.toString()
+        ghosts.saveGhost(bucket, Ghost(key, 1, JSONObject(json)))
+        bucketStore.save(note, key, json, bucket.schema.indexesFor(note))
     }
 
     fun storedContent(key: String): String? = store.rows[key]?.let { JSONObject(it).getString(Note.CONTENT_PROPERTY) }
 
-    /** Holds every task until the test runs it. */
+    /** Holds every task until the test runs it, unless [holds] is off. */
     class HeldPool : Executor {
         private val held = ArrayList<Runnable>()
+        var holds = true
 
         override fun execute(task: Runnable) {
-            held.add(task)
+            if (holds) held.add(task) else task.run()
         }
 
         fun runNext() = held.removeAt(0).run()
@@ -125,21 +146,40 @@ class NotesBucketFixture {
     class GhostStore : GhostStorageProvider {
         private val ghosts = HashMap<String, Ghost>()
 
-        override fun hasChangeVersion(bucket: Bucket<*>?) = false
-        override fun hasChangeVersion(bucket: Bucket<*>?, version: String?) = false
-        override fun getChangeVersion(bucket: Bucket<*>?): String? = null
-        override fun setChangeVersion(bucket: Bucket<*>?, version: String?) = Unit
+        /** Runs before each read of a ghost. A cursor reads one for each of its notes. */
+        var beforeRead: () -> Unit = {}
+
+        /** Runs at the end of each write of a ghost. */
+        var afterSave: () -> Unit = {}
+
+        private var changeVersion: String? = null
+
+        override fun hasChangeVersion(bucket: Bucket<*>?) = changeVersion != null
+        override fun hasChangeVersion(bucket: Bucket<*>?, version: String?) = changeVersion == version
+        override fun getChangeVersion(bucket: Bucket<*>?): String? = changeVersion
+        override fun setChangeVersion(bucket: Bucket<*>?, version: String?) {
+            changeVersion = version
+        }
+
         override fun hasGhost(bucket: Bucket<*>?, key: String) = key in ghosts
-        override fun getGhost(bucket: Bucket<*>?, key: String): Ghost = ghosts[key] ?: throw GhostMissingException()
+        override fun getGhost(bucket: Bucket<*>?, key: String): Ghost {
+            beforeRead()
+            return ghosts[key] ?: throw GhostMissingException()
+        }
+
         override fun getGhostVersion(bucket: Bucket<*>?, key: String): Int = getGhost(bucket, key).version
         override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost) {
             ghosts[ghost.simperiumKey] = ghost
+            afterSave()
         }
 
         override fun deleteGhost(bucket: Bucket<*>?, key: String) {
             ghosts.remove(key)
         }
 
-        override fun resetBucket(bucket: Bucket<*>?) = ghosts.clear()
+        override fun resetBucket(bucket: Bucket<*>?) {
+            ghosts.clear()
+            changeVersion = null
+        }
     }
 }

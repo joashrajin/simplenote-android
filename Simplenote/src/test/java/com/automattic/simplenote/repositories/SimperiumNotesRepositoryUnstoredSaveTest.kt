@@ -5,12 +5,14 @@ import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NotesBucketFixture
 import com.automattic.simplenote.search.SearchQueryBuilder
+import com.simperium.client.Bucket
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -18,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.Calendar
 
 /** The repository over Simperium's own bucket, while the bucket's pool still holds a save. */
 @ExperimentalCoroutinesApi
@@ -151,6 +154,136 @@ class SimperiumNotesRepositoryUnstoredSaveTest {
         fixture.pool.runAll()
 
         assertStored("synced") { !it.isDeleted }
+    }
+
+    @Test
+    fun emptyingTheTrashKeepsANoteWhoseRestoreIsStoredMeanwhile() = runTest {
+        fixture.addSyncedNote(KEY, "synced")
+        repository.setTrashed(listOf(KEY), true)
+        fixture.pool.runAll()
+
+        repository.setTrashed(listOf(KEY), false)
+        fixture.store.afterRead = fixture.pool::runAll
+        repository.emptyTrash()
+        fixture.pool.runAll()
+
+        assertStored("synced") { !it.isDeleted }
+    }
+
+    @Test
+    fun emptyingTheTrashKeepsANoteThatIsTrashedMeanwhile() = runTest {
+        fixture.addSyncedNote("trashed", "trashed") { isDeleted = true }
+        fixture.addSyncedNote(KEY, "synced")
+        fixture.store.afterRead = {
+            fixture.store.afterRead = {}
+            // Dates have whole seconds.
+            Thread.sleep(1_100)
+            fixture.addSyncedNote(KEY, "synced") {
+                isDeleted = true
+                modificationDate = Calendar.getInstance()
+            }
+        }
+
+        repository.emptyTrash()
+        fixture.pool.runAll()
+
+        assertEquals(setOf(KEY), fixture.store.rows.keys)
+    }
+
+    @Test
+    fun emptyingTheTrashDeletesANoteWhoseTagIsRemovedMeanwhile() = runTest {
+        fixture.addSyncedNote(KEY, "synced") {
+            isDeleted = true
+            tags = listOf("work")
+            modificationDate = Calendar.getInstance().apply { add(Calendar.HOUR, -1) }
+        }
+        fixture.store.afterRead = {
+            fixture.store.afterRead = {}
+            // Dates have whole seconds.
+            Thread.sleep(1_100)
+            fixture.bucket.get(KEY).removeTag("work")
+        }
+
+        repository.emptyTrash()
+        fixture.pool.runAll()
+
+        assertTrue(fixture.store.rows.isEmpty())
+    }
+
+    @Test
+    fun emptyingTheTrashDeletesANoteThatAnotherDeviceDatesMeanwhile() = runTest {
+        fixture.addSyncedNote(KEY, "synced") {
+            isDeleted = true
+            modificationDate = Calendar.getInstance().apply { add(Calendar.HOUR, -1) }
+        }
+        fixture.store.afterRead = {
+            fixture.store.afterRead = {}
+            // Dates have whole seconds.
+            Thread.sleep(1_100)
+            fixture.addSyncedNote(KEY, "synced") {
+                isDeleted = true
+                modificationDate = Calendar.getInstance()
+            }
+        }
+
+        repository.emptyTrash()
+        fixture.pool.runAll()
+
+        assertTrue(fixture.store.rows.isEmpty())
+    }
+
+    @Test
+    fun aDeletedNoteThatAnIndexDownloadStoredAgainCanBeRead() = runTest {
+        fixture.addSyncedNote(KEY, "synced")
+        val row = fixture.store.rows.getValue(KEY)
+        repository.permanentlyDelete(KEY)
+        fixture.pool.runAll()
+        assertNull(repository.getNote(KEY))
+
+        // The server confirming the delete then removes only the ghost.
+        fixture.store.rows[KEY] = row
+        fixture.ghosts.deleteGhost(fixture.bucket, KEY)
+        fixture.bucket.notifyOnNetworkChangeListeners(Bucket.ChangeType.INDEX)
+
+        assertEquals("synced", repository.getNote(KEY)?.content)
+    }
+
+    @Test
+    fun emptyingTheTrashDeletesANoteDatedByAFastClock() = runTest {
+        fixture.addSyncedNote(KEY, "synced") {
+            isDeleted = true
+            modificationDate = Calendar.getInstance().apply { add(Calendar.HOUR, 1) }
+        }
+
+        repository.emptyTrash()
+        fixture.pool.runAll()
+
+        assertTrue(fixture.store.rows.isEmpty())
+    }
+
+    @Test
+    fun anUnstoredSaveIsAnUnsyncedNote() = runTest {
+        fixture.addSyncedNote(KEY, "synced")
+        assertFalse(repository.hasUnsyncedNotes())
+
+        save("typed")
+
+        assertTrue(repository.hasUnsyncedNotes())
+    }
+
+    @Test
+    fun anExportHasTheUnstoredSaves() = runTest {
+        fixture.addSyncedNote("other", "other")
+        fixture.addSyncedNote(KEY, "synced")
+        fixture.addSyncedNote("deleted", "deleted")
+        save("typed")
+        repository.createNote("new", "new")
+        repository.permanentlyDelete("deleted")
+
+        val exported = repository.allNotesForExport()
+
+        assertEquals(listOf("other", "typed", "new"), exported.map { it.content })
+        assertEquals(listOf(false, true, true), exported.map { it.isModified })
     }
 
     @Test

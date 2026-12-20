@@ -5,9 +5,12 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.automattic.simplenote.di.IoDispatcher
+import com.automattic.simplenote.models.MAX_READ_ATTEMPTS
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
+import com.automattic.simplenote.models.READ_RETRY_DELAY_MILLIS
 import com.automattic.simplenote.models.Suggestion
+import com.automattic.simplenote.models.isCausedByChangedRows
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
@@ -22,6 +25,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -96,29 +100,40 @@ class NoteListViewModel @Inject constructor(
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             val sort = preferencesRepository.sortOrder()
-            val result = notesRepository.search(NoteSearchRequest(filter, search, sort, pinnedFirst))
-            val update = when (result) {
-                is NoteQueryResult.Notes -> {
-                    if (sequence != refreshSequence) {
-                        result.cursor.close()
-                        return@launch
-                    }
-                    val items = readCursorItems(result.cursor)
-                    if (sequence != refreshSequence) {
-                        return@launch
-                    }
-                    NoteListUpdate(items, result.searchSnapshot, fromNavSelect)
-                }
+            val request = NoteSearchRequest(filter, search, sort, pinnedFirst)
+            var attempt = 1
+            var update: NoteListUpdate? = null
 
-                NoteQueryResult.InvalidQuery -> {
-                    if (sequence != refreshSequence) {
-                        return@launch
+            while (update == null && sequence == refreshSequence) {
+                try {
+                    update = loadList(request, sequence, fromNavSelect)
+                } catch (exception: RuntimeException) {
+                    if (!exception.isCausedByChangedRows() || attempt++ == MAX_READ_ATTEMPTS) {
+                        throw exception
                     }
-                    NoteListUpdate(emptyList(), null, fromNavSelect)
+                    delay(READ_RETRY_DELAY_MILLIS)
                 }
             }
-            _noteList.value = update
+
+            update?.let { _noteList.value = it }
         }
+    }
+
+    /** Returns null if a newer refresh started meanwhile. */
+    private suspend fun loadList(request: NoteSearchRequest, sequence: Long, fromNavSelect: Boolean): NoteListUpdate? {
+        val update = when (val result = notesRepository.search(request)) {
+            is NoteQueryResult.Notes -> {
+                if (sequence != refreshSequence) {
+                    result.cursor.close()
+                    return null
+                }
+                NoteListUpdate(readCursorItems(result.cursor), result.searchSnapshot, fromNavSelect)
+            }
+
+            NoteQueryResult.InvalidQuery -> NoteListUpdate(emptyList(), null, fromNavSelect)
+        }
+
+        return update.takeIf { sequence == refreshSequence }
     }
 
     internal suspend fun readCursorItems(cursor: Bucket.ObjectCursor<Note>): List<NoteListItem> {

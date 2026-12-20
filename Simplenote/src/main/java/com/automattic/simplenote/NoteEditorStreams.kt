@@ -46,6 +46,7 @@ class NoteEditorStreams @JvmOverloads constructor(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
+    @Volatile
     private var changeCollection: Job? = null
     private var linkifyJob: Job? = null
 
@@ -174,6 +175,10 @@ class NoteEditorStreams @JvmOverloads constructor(
         }
     }
 
+    /** Whether [startChangeCollection] runs, so the listener hears of changes to its note. */
+    val isCollectingChanges: Boolean
+        get() = changeCollection?.isActive == true
+
     fun stopChangeCollection() {
         changeCollection?.cancel()
         changeCollection = null
@@ -192,7 +197,9 @@ class NoteEditorStreams @JvmOverloads constructor(
                 is NoteChange.NetworkChanged -> {
                     val key = change.key
                     if (change.type == Bucket.ChangeType.MODIFY && key != null && key == listener.currentNoteKey()) {
-                        val refreshed = notesRepository.getNote(key)
+                        // The stored copy has the change merged in. A save of this editor that isn't stored yet
+                        // doesn't, and the editor saves the merged note after it.
+                        val refreshed = notesRepository.getStoredNote(key)
                         // The read suspends; on a two-pane tablet another note may have opened meanwhile.
                         if (refreshed != null && key == listener.currentNoteKey()) {
                             listener.onNoteModifiedRemotely(refreshed)

@@ -3,12 +3,14 @@ package com.automattic.simplenote.viewmodels
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.automattic.simplenote.R
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.usecases.ValidateTagUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
@@ -61,6 +63,10 @@ class TagDialogViewModel @Inject constructor(
             return
         }
 
+        if (currentState.isRenaming) {
+            return
+        }
+
         // If the tag did not changed, do not anything
         if (currentState.tagName == currentState.oldTag.name) {
             _event.postValue(TagDialogEvent.FinishEvent)
@@ -86,20 +92,34 @@ class TagDialogViewModel @Inject constructor(
             return
         }
 
-        val result = tagsRepository.renameTag(currentState.tagName, currentState.oldTag)
-        if (result) {
-            _event.postValue(TagDialogEvent.FinishEvent)
-            AnalyticsTracker.track(
-                    AnalyticsTracker.Stat.TAG_EDITOR_ACCESSED,
-                    AnalyticsTracker.CATEGORY_TAG,
-                    "tag_alert_edit_box"
-            )
-        } else {
-            _event.postValue(TagDialogEvent.ShowErrorEvent)
+        if (currentState.isRenaming) {
+            return
+        }
+
+        _uiState.value = currentState.copy(isRenaming = true)
+        viewModelScope.launch {
+            val result = tagsRepository.renameTag(currentState.tagName, currentState.oldTag)
+            _uiState.value = _uiState.value?.copy(isRenaming = false)
+
+            if (result) {
+                _event.postValue(TagDialogEvent.FinishEvent)
+                AnalyticsTracker.track(
+                        AnalyticsTracker.Stat.TAG_EDITOR_ACCESSED,
+                        AnalyticsTracker.CATEGORY_TAG,
+                        "tag_alert_edit_box"
+                )
+            } else {
+                _event.postValue(TagDialogEvent.ShowErrorEvent)
+            }
         }
     }
 
-    data class UiState(val tagName: String, val oldTag: Tag, val errorMsg: Int? = null)
+    data class UiState(
+        val tagName: String,
+        val oldTag: Tag,
+        val errorMsg: Int? = null,
+        val isRenaming: Boolean = false,
+    )
 }
 
 sealed class TagDialogEvent {

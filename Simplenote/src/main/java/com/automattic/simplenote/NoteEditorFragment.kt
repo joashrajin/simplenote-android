@@ -64,6 +64,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_EDI
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUBLISHED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
@@ -98,6 +99,7 @@ import com.google.android.material.chip.ChipGroup
 import com.google.android.material.snackbar.Snackbar
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.GhostMissingException
 import com.simperium.client.Query
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Calendar
@@ -180,6 +182,22 @@ class NoteEditorFragment :
     // the dialog hidden. Read on Simperium's and the save's background threads.
     @Volatile
     private var mIsHistoryPreviewActive = false
+
+    // The editor text and the stored content of the open note when the two last matched: after a load, a refresh
+    // or a save. Text equal to the first has no local edits; stored content other than the second changed
+    // elsewhere. A stopped editor hears of no changes, so it compares them before saving and when it resumes.
+    // Written on the save's background thread.
+    @Volatile
+    private var mSyncedEditorContent: String? = null
+
+    @Volatile
+    private var mSyncedStoredContent: String? = null
+
+    // Held from a save until the two above describe it.
+    private val mSaveLock = Any()
+
+    // Changes with each save of the editor, so a read can tell whether one happened meanwhile. Needs mSaveLock.
+    private var mSaveCount = 0
 
     private var mError: LinearLayout? = null
     private var mNoteMarkdownFragment: NoteMarkdownFragment? = null
@@ -747,6 +765,7 @@ class NoteEditorFragment :
         AppLog.add(Type.SYNC, "Added note bucket listener (NoteEditorFragment)")
         refreshTagsChangedElsewhere()
         mTagInput!!.setOnTagAddedListener(this)
+        showNoteChangedWhileAway()
 
         val contentEditText = mContentEditText
         if (contentEditText != null) {
@@ -758,17 +777,32 @@ class NoteEditorFragment :
         }
     }
 
-    // The Collaborators and Edit Tags screens save tags through their own copy of the note. Adding or removing a tag
-    // here saves the whole list, so it has to start from the stored one. This reads on the main thread, as onPause()
-    // does, so that no tag can be added before the list is current.
     private fun refreshTagsChangedElsewhere() {
         val note = mNote ?: return
         if (mIsLoadingNote) {
             return
         }
 
+        readTagsChangedElsewhere(note)
+
+        // The save on pause can have read the new tags already, without showing them.
+        if (viewModel!!.isShowingTagsOf(note)) {
+            return
+        }
+
+        val typedTag = mTagInput!!.text.toString()
+        viewModel!!.update(note)
+        mTagInput!!.setText(typedTag)
+        mTagInput!!.setSelection(mTagInput!!.length())
+    }
+
+    // The Collaborators and Edit Tags screens save tags through their own copy of the note, and a rename started in
+    // Edit Tags can still be running while the editor is open. Adding or removing a tag here saves the whole list, so
+    // it has to start from the newest one. This reads on the main thread, as onPause() does, so that no tag can be
+    // added before the list is current.
+    private fun readTagsChangedElsewhere(note: Note) {
         val storedNote = try {
-            mNotesBucket.get(note.simperiumKey)
+            mNotesBucket.getNewest(note.simperiumKey)
         } catch (exception: BucketObjectMissingException) {
             return
         }
@@ -777,15 +811,65 @@ class NoteEditorFragment :
         // the editor's own: it came from a device whose clock runs ahead.
         val isOwnSavePending = storedNote.modificationDate.before(note.modificationDate) &&
             !note.modificationDate.after(Calendar.getInstance())
-        if (isOwnSavePending || storedNote.tags == note.tags) {
+        if (isOwnSavePending) {
             return
         }
 
-        note.tags = storedNote.tags
-        val typedTag = mTagInput!!.text.toString()
-        viewModel!!.update(note)
-        mTagInput!!.setText(typedTag)
-        mTagInput!!.setSelection(mTagInput!!.length())
+        if (storedNote.tags != note.tags) {
+            note.tags = storedNote.tags
+        }
+    }
+
+    /**
+     * A paused editor stops hearing of changes to its note once anything saves, so an edit synced from another
+     * device or made in another editor, e.g. one a widget opened, never reached it. Its own edits were saved on
+     * pause. Show the stored note when only it changed, rather than letting the next save write the old text
+     * over it. The note is read off the main thread.
+     */
+    private fun showNoteChangedWhileAway() {
+        val openNote = mNote ?: return
+
+        if (mContentEditText == null || mIsLoadingNote) {
+            return
+        }
+
+        val saveCountBeforeRead = synchronized(mSaveLock) { mSaveCount }
+        mNoteEditorStreams!!.loadNote(openNote.simperiumKey) { storedNote ->
+            val isSavedSinceRead = synchronized(mSaveLock) { mSaveCount != saveCountBeforeRead }
+
+            if (isSavedSinceRead) {
+                // The editor saved during the read, which may predate that save.
+                showNoteChangedWhileAway()
+            } else if (storedNote != null) {
+                showStoredNoteChangedWhileAway(storedNote)
+            }
+        }
+    }
+
+    private fun showStoredNoteChangedWhileAway(storedNote: Note) {
+        val contentEditText = mContentEditText ?: return
+
+        if (!isResumed || mIsLoadingNote || mNote?.simperiumKey != storedNote.simperiumKey) {
+            return
+        }
+
+        if (storedNote.content == mSyncedStoredContent) {
+            return
+        }
+
+        if (isHistoryPreviewActive()) {
+            // The sheet takes it as its newest version, and the editor shows it when the sheet closes.
+            updateNote(storedNote)
+            return
+        }
+
+        val editorContent = contentEditText.plainTextContent
+        if (editorContent == mSyncedEditorContent || editorContent == storedNote.content) {
+            mNote = storedNote
+            refreshContent(isNoteUpdate = true, saveUpdate = false)
+        } else {
+            keepEditsChangedElsewhere(storedNote, editorContent)
+        }
     }
 
     private fun checkWebView() {
@@ -1191,13 +1275,20 @@ class NoteEditorFragment :
     }
 
     fun showHistory() {
-        if (mNote != null && mNote!!.version > 1) {
+        if (mNote != null && hasOlderVersions(mNote!!)) {
             mContentEditText!!.clearFocus()
             mHistoryTimeoutHandler!!.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
             showHistorySheet()
         } else {
             Toast.makeText(activity, R.string.error_history, Toast.LENGTH_LONG).show()
         }
+    }
+
+    // The open note can predate the sync of its own last save, which the bucket knows about.
+    private fun hasOlderVersions(note: Note): Boolean = note.version > 1 || try {
+        mNotesBucket.getKeyVersion(note.simperiumKey) > 1
+    } catch (exception: GhostMissingException) {
+        false
     }
 
     fun showInfo() {
@@ -1302,9 +1393,9 @@ class NoteEditorFragment :
         val note = mNote ?: return true
 
         // Simperium stored the update before reporting it, and the note may have been saved again since, e.g. by
-        // another editor. Show the stored note and save nothing, so the held copy cannot overwrite newer content.
+        // another editor. Show the newest save and save nothing, so the held copy cannot overwrite newer content.
         try {
-            mNote = mNotesBucket.get(note.simperiumKey)
+            mNote = mNotesBucket.getNewest(note.simperiumKey)
         } catch (exception: BucketObjectMissingException) {
             exception.printStackTrace()
         }
@@ -1490,9 +1581,15 @@ class NoteEditorFragment :
 
             afterTextChanged(contentEditText.text)
             contentEditText.processChecklistsOutsideUndoHistory()
+            recordSyncedContent(contentEditText.plainTextContent, mNote!!.content)
             viewModel!!.update(mNote!!)
             mHasTypedSinceShown = false
         }
+    }
+
+    private fun recordSyncedContent(editorContent: String?, storedContent: String?) {
+        mSyncedEditorContent = editorContent
+        mSyncedStoredContent = storedContent
     }
 
     private fun updateTagList(tags: List<String>) {
@@ -1543,11 +1640,13 @@ class NoteEditorFragment :
     override fun onTagAdded(tag: String?) {
         // When a tag is added, it triggers an event that sends an empty tag. For those cases or if the note is null,
         // we avoid updating the UI and the note
-        if (mNote == null || !isAdded || TextUtils.isEmpty(tag)) {
+        val note = mNote
+        if (note == null || !isAdded || TextUtils.isEmpty(tag)) {
             return
         }
 
-        viewModel!!.addTag(tag!!, mNote!!)
+        readTagsChangedElsewhere(note)
+        viewModel!!.addTag(tag!!, note)
     }
 
     override fun beforeTextChanged(charSequence: CharSequence, i: Int, i2: Int, i3: Int) {
@@ -1663,8 +1762,10 @@ class NoteEditorFragment :
             // When the tag field looses focus, if it is not empty, the tag is added. The trim matches
             // java.lang.String.trim(), which strips every character up to U+0020.
             val tag = mTagInput!!.text.toString().trim { it <= ' ' }
-            if (tag.isNotEmpty() && mNote != null) {
-                viewModel!!.addTag(tag, mNote!!)
+            val note = mNote
+            if (tag.isNotEmpty() && note != null) {
+                readTagsChangedElsewhere(note)
+                viewModel!!.addTag(tag, note)
             }
         }
 
@@ -1863,6 +1964,8 @@ class NoteEditorFragment :
         val isRevisionShown = mIsHistoryPreviewActive
         mIsHistoryPreviewActive = false
         dismissBottomSheet(mHistoryBottomSheet)
+        // The restored revision is the user's choice even when it matches the text the editor last saved.
+        mSyncedEditorContent = null
 
         if (!isRevisionShown) {
             mHasRemoteUpdateDuringHistory = false
@@ -1909,7 +2012,7 @@ class NoteEditorFragment :
         bottomSheet?.dismiss()
     }
 
-    private fun saveNote() {
+    private fun saveNote() = synchronized(mSaveLock) {
         try {
             if (mNote == null || !::mNotesBucket.isInitialized || mContentEditText == null || mIsLoadingNote ||
                 isHistoryPreviewActive()
@@ -1917,11 +2020,25 @@ class NoteEditorFragment :
                 return
             }
 
-            val note: Note = mNotesBucket.get(mNote!!.simperiumKey)
+            val note: Note = mNotesBucket.getNewest(mNote!!.simperiumKey)
             mNote = note
             mIsPreviewEnabled = note.isPreviewEnabled
 
-            val content = mContentEditText!!.plainTextContent
+            val editorContent = mContentEditText!!.plainTextContent
+            val hasLocalEdits = editorContent != mSyncedEditorContent
+            val changedElsewhere = note.content != mSyncedStoredContent
+
+            if (changedElsewhere && hasLocalEdits && editorContent != note.content &&
+                !mNoteEditorStreams!!.isCollectingChanges
+            ) {
+                keepEditsChangedElsewhere(note, editorContent)
+                return
+            }
+
+            // With no local edits, text that differs from a note changed elsewhere is out of date: keep the stored
+            // content, which the editor shows when it next refreshes.
+            val isEditorOutOfDate = changedElsewhere && !hasLocalEdits
+            val content = if (isEditorOutOfDate) note.content else editorContent
 
             if (note.hasChanges(content, note.isPinned, mIsMarkdownEnabled, mIsPreviewEnabled)) {
                 if (!TextUtils.equals(note.content, content)) {
@@ -1932,6 +2049,7 @@ class NoteEditorFragment :
                 note.isMarkdownEnabled = mIsMarkdownEnabled
                 note.isPreviewEnabled = mIsPreviewEnabled
                 note.save()
+                mSaveCount++
 
                 AnalyticsTracker.track(
                     EDITOR_NOTE_EDITED,
@@ -1947,8 +2065,39 @@ class NoteEditorFragment :
                         " / Words: " + NoteUtils.getWordCount(content) + ")"
                 )
             }
+
+            if (!isEditorOutOfDate) {
+                recordSyncedContent(content, content)
+            }
         } catch (exception: BucketObjectMissingException) {
             exception.printStackTrace()
+        }
+    }
+
+    /**
+     * Both the editor and the stored note changed while the editor heard of no changes, e.g. typing in a paused
+     * multi-window editor after another device edited the note. Neither side may overwrite the other: the stored
+     * note stays, the editor's text becomes a new note with the same tags, and the editor shows the stored note.
+     * Runs on the main thread or the save's background thread.
+     */
+    private fun keepEditsChangedElsewhere(storedNote: Note, editorContent: String) {
+        val copy = mNotesBucket.newObject()
+        copy.content = editorContent
+        copy.creationDate = Calendar.getInstance()
+        copy.modificationDate = copy.creationDate
+        copy.tags = storedNote.tags
+        copy.isMarkdownEnabled = mIsMarkdownEnabled
+        copy.save()
+        recordSyncedContent(editorContent, mSyncedStoredContent)
+
+        Handler(Looper.getMainLooper()).post {
+            if (!isAdded || mNote?.simperiumKey != storedNote.simperiumKey) {
+                return@post
+            }
+
+            mNote = storedNote
+            refreshContent(isNoteUpdate = true, saveUpdate = false)
+            Toast.makeText(requireContext(), R.string.note_edits_saved_as_new_note, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -2270,6 +2419,10 @@ class NoteEditorFragment :
                     " / Characters: " + NoteUtils.getCharactersCount(note.content) +
                     " / Words: " + NoteUtils.getWordCount(note.content) + ")"
             )
+        } else if (mNote == null) {
+            // It was deleted since it was tapped. An editor without a note would drop what is typed in it.
+            onNoteMissing(hostActivity)
+            return
         }
 
         refreshContent(false)
@@ -2311,6 +2464,18 @@ class NoteEditorFragment :
         requireActivity().invalidateOptionsMenu()
         linkifyEditorContent()
         mIsLoadingNote = false
+    }
+
+    private fun onNoteMissing(hostActivity: Activity) {
+        Toast.makeText(hostActivity, R.string.open_note_error, Toast.LENGTH_SHORT).show()
+
+        if (hostActivity is NotesActivity) {
+            mIsLoadingNote = false
+            mContentEditText!!.addTextChangedListener(this)
+            setPlaceholderVisible(true)
+        } else {
+            hostActivity.finish()
+        }
     }
 
     private fun markLinksDirty() {
@@ -2396,9 +2561,10 @@ class NoteEditorFragment :
             chip.setStateListAnimator(null)
             chip.setOnCheckedChangeListener { _, isChecked -> chip.setCloseIconVisible(isChecked) }
             chip.setOnCloseIconClickListener { view ->
-                if (mNote != null) {
+                mNote?.let { note ->
                     val tagName = (view as Chip).text.toString()
-                    viewModel!!.removeTag(tagName, mNote!!)
+                    readTagsChangedElsewhere(note)
+                    viewModel!!.removeTag(tagName, note)
                 }
             }
             mTagChips!!.addView(chip)

@@ -71,6 +71,11 @@ android {
         unitTests.all {
             // Robolectric's native graphics runtime needs more than the default 512m test heap.
             maxHeapSize = "2g"
+            // Recycle worker JVMs before Robolectric native graphics state exhausts the 2g heap.
+            forkEvery = 50
+            // Cap parallel test workers at 2 so daemon (4g + 1g metaspace) plus workers stay within
+            // 16 GB CI runner memory while keeping 1- and 2-core machines at a single worker.
+            maxParallelForks = Math.min(2, Math.max(1, Runtime.runtime.availableProcessors().intdiv(2)))
         }
         // Disable animations in order to enter text in the text inputs in the
         // Espresso tests

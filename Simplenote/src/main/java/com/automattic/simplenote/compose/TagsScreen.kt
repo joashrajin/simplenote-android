@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -82,6 +83,9 @@ private val ListBottomPadding = 88.dp
 // places the title right after the 48dp navigation slot + 4dp window padding, so 20dp closes
 // the gap to the keyline.
 private val TitleKeylinePadding = 20.dp
+
+// Material 3's opacity for disabled content.
+private const val DISABLED_ALPHA = 0.38f
 
 /**
  * Compose port of the Tags screen, driven by the frozen [TagsViewModel] (whose single sanctioned
@@ -159,6 +163,7 @@ fun TagsScreen(viewModel: TagsViewModel) {
             )
             else -> TagsList(
                 tagItems = state.tagItems,
+                tagsBeingChanged = state.tagsBeingChanged,
                 listState = listState,
                 innerPadding = innerPadding,
                 onEditClick = viewModel::clickEditTag,
@@ -449,6 +454,7 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit) {
 @Composable
 private fun TagsList(
     tagItems: List<TagItem>,
+    tagsBeingChanged: Set<String>,
     listState: LazyListState,
     innerPadding: PaddingValues,
     onEditClick: (TagItem) -> Unit,
@@ -474,6 +480,7 @@ private fun TagsList(
         items(items = tagItems, key = { it.tag.simperiumKey }) { tagItem ->
             TagRow(
                 tagItem = tagItem,
+                enabled = tagItem.tag.simperiumKey !in tagsBeingChanged,
                 onEditClick = onEditClick,
                 onDeleteClick = onDeleteClick,
                 onDeleteLongClick = onDeleteLongClick,
@@ -486,6 +493,7 @@ private fun TagsList(
 @Composable
 private fun TagRow(
     tagItem: TagItem,
+    enabled: Boolean,
     onEditClick: (TagItem) -> Unit,
     onDeleteClick: (TagItem) -> Unit,
     onDeleteLongClick: (TagItem) -> Unit,
@@ -494,7 +502,9 @@ private fun TagRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp) // minimum_target
-            .clickable { onEditClick(tagItem) }, // selectableItemBackground on the View row
+            .alpha(if (enabled) 1f else DISABLED_ALPHA)
+            // selectableItemBackground on the View row
+            .clickable(enabled = enabled) { onEditClick(tagItem) },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -520,6 +530,7 @@ private fun TagRow(
                     interactionSource = remember { MutableInteractionSource() },
                     // actionBarItemBackground in the View row: an unbounded ripple.
                     indication = ripple(bounded = false, radius = 24.dp),
+                    enabled = enabled,
                     role = Role.Button,
                     onLongClick = { onDeleteLongClick(tagItem) },
                     onClick = { onDeleteClick(tagItem) },

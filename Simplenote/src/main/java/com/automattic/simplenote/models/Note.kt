@@ -335,6 +335,11 @@ class Note : BucketObject {
         if (writeQueue == null) super.delete() else writeQueue.delete(this)
     }
 
+    /** The bucket won't report this copy's save or delete, as the user logged out before it was stored. */
+    internal fun onWriteDiscarded() {
+        getWriteQueue()?.onDiscarded(this)
+    }
+
     private fun getWriteQueue(): NoteWriteQueue? = (bucket?.schema as? Schema)?.writeQueue
 
     override fun isModified(): Boolean = mIsQueued || super.isModified()

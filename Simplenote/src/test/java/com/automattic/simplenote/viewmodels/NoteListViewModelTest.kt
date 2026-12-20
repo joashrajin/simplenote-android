@@ -777,5 +777,6 @@ class NoteListViewModelTest {
         override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> = emptyList()
         override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = flowOf(emptyList())
         override suspend fun deleteTag(tag: Tag) = Unit
+        override suspend fun isTagOnNotes(tag: Tag): Boolean = false
     }
 }

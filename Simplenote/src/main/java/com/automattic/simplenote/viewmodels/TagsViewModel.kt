@@ -26,7 +26,9 @@ class TagsViewModel @Inject constructor(
     val event: LiveData<TagsEvent> = _event
 
     private var jobTagsFlow: Job? = null
+    private var jobTagsBeingChanged: Job? = null
     private var jobUiState: Job? = null
+    private var tagsBeingChanged = emptySet<String>()
     private var activeSearchQuery: String? = null
     private var sortAlphabetically = false
     private var pendingSearchUpdate = false
@@ -52,6 +54,22 @@ class TagsViewModel @Inject constructor(
                 requestUiState()
             }
         }
+        jobTagsBeingChanged = viewModelScope.launch {
+            tagsRepository.tagsBeingChanged().collect(::showTagsBeingChanged)
+        }
+    }
+
+    private fun showTagsBeingChanged(keys: Set<String>) {
+        if (keys == tagsBeingChanged) {
+            return
+        }
+
+        tagsBeingChanged = keys
+        // Rows are disabled at once, and enabled with the new note counts.
+        _uiState.value = _uiState.value?.let {
+            it.copy(searchUpdate = false, tagsBeingChanged = it.tagsBeingChanged + keys)
+        }
+        requestUiState()
     }
 
     private fun requestUiState(searchUpdate: Boolean = false) {
@@ -67,7 +85,7 @@ class TagsViewModel @Inject constructor(
             if (sequence == uiStateSequence) {
                 val deliverSearchUpdate = pendingSearchUpdate
                 pendingSearchUpdate = false
-                _uiState.value = UiState(tagItems, deliverSearchUpdate, searchQuery)
+                _uiState.value = UiState(tagItems, deliverSearchUpdate, searchQuery, tagsBeingChanged)
             }
         }
     }
@@ -98,6 +116,7 @@ class TagsViewModel @Inject constructor(
         // When the job for tagsFlow is cancelled, the awaitClose block is called
         // This remove the listeners for the tags bucket
         jobTagsFlow?.cancel()
+        jobTagsBeingChanged?.cancel()
     }
 
     fun updateOnResult() {
@@ -105,14 +124,29 @@ class TagsViewModel @Inject constructor(
     }
 
     fun clickEditTag(tagItem: TagItem) {
+        if (isBeingChanged(tagItem)) {
+            return
+        }
+
         _event.postValue(TagsEvent.EditTagEvent(tagItem))
     }
 
     fun clickDeleteTag(tagItem: TagItem) {
+        if (isBeingChanged(tagItem)) {
+            return
+        }
+
         if (tagItem.noteCount > 0) {
             _event.postValue(TagsEvent.DeleteTagEvent(tagItem))
-        } else {
-            deleteTag(tagItem)
+            return
+        }
+
+        viewModelScope.launch {
+            if (tagsRepository.isTagOnNotes(tagItem.tag)) {
+                _event.postValue(TagsEvent.DeleteTagEvent(tagItem))
+            } else {
+                deleteTag(tagItem)
+            }
         }
     }
 
@@ -131,7 +165,15 @@ class TagsViewModel @Inject constructor(
         }
     }
 
-    data class UiState(val tagItems: List<TagItem>, val searchUpdate: Boolean = false, val searchQuery: String? = null)
+    private fun isBeingChanged(tagItem: TagItem) =
+        tagItem.tag.simperiumKey in _uiState.value?.tagsBeingChanged.orEmpty()
+
+    data class UiState(
+        val tagItems: List<TagItem>,
+        val searchUpdate: Boolean = false,
+        val searchQuery: String? = null,
+        val tagsBeingChanged: Set<String> = emptySet(),
+    )
 }
 
 sealed class TagsEvent {

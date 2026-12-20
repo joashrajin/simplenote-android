@@ -9,20 +9,26 @@ import com.automattic.simplenote.repositories.SimperiumCollaboratorsRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.usecases.GetTagsUseCase
 import com.simperium.client.Bucket
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.never
 import org.mockito.kotlin.stub
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 
 @ExperimentalCoroutinesApi
@@ -41,6 +47,7 @@ class TagsViewModelTest {
     private val fakeTagsRepository = mock(TagsRepository::class.java)
     private val getTagsUseCase: GetTagsUseCase = GetTagsUseCase(fakeTagsRepository, collaboratorsRepository)
     private val viewModel = TagsViewModel(fakeTagsRepository, getTagsUseCase)
+    private val tagsBeingChanged = MutableStateFlow(emptySet<String>())
     private val tagItems = listOf(
         TagItem(Tag("tag1").apply { bucket = tagsBucket }, 0),
         TagItem(Tag("tag2").apply { bucket = tagsBucket }, 2),
@@ -61,6 +68,78 @@ class TagsViewModelTest {
         TagItem(Tag("tag5").apply { bucket = tagsBucket }, 0),
         TagItem(Tag("あいうえお@example.com").apply { bucket = tagsBucket }, 1),
     )
+
+    @Before
+    fun setUp() {
+        whenever(fakeTagsRepository.tagsBeingChanged()).thenReturn(tagsBeingChanged)
+    }
+
+    @Test
+    fun aTagBeingChangedCannotBeEditedOrDeletedUntilTheChangeEnds() = runTest {
+        fakeTagsRepository.stub {
+            onBlocking { allTags() }.doReturn(tagItems)
+            onBlocking { tagsChanged() }.doReturn(emptyFlow())
+        }
+        viewModel.start()
+        viewModel.startListeningTagChanges()
+
+        // tag1 has no count, so a tap on delete would not ask first.
+        tagsBeingChanged.value = setOf("tag1", "tag2")
+        assertEquals(setOf("tag1", "tag2"), viewModel.uiState.value?.tagsBeingChanged)
+        viewModel.clickDeleteTag(tagItems[0])
+        viewModel.clickDeleteTag(tagItems[1])
+        viewModel.clickEditTag(tagItems[1])
+        verify(fakeTagsRepository, never()).deleteTag(any())
+        assertNull(viewModel.event.value)
+
+        // The counts of the notes are read again.
+        val recounted = listOf(TagItem(tagItems[0].tag, 7))
+        fakeTagsRepository.stub {
+            onBlocking { allTags() }.doReturn(recounted)
+        }
+        tagsBeingChanged.value = emptySet()
+        assertEquals(emptySet<String>(), viewModel.uiState.value?.tagsBeingChanged)
+        assertEquals(recounted, viewModel.uiState.value?.tagItems)
+        viewModel.clickDeleteTag(recounted[0])
+        assertEquals(TagsEvent.DeleteTagEvent(recounted[0]), viewModel.event.value)
+    }
+
+    @Test
+    fun aRowIsEnabledOnlyWithItsNewNoteCount() = runTest {
+        val recount = CompletableDeferred<List<TagItem>>()
+        val repository = object : TagsRepository by fakeTagsRepository {
+            var isCounted = true
+
+            override suspend fun allTags(sortAlphabetically: Boolean) = if (isCounted) tagItems else recount.await()
+            override suspend fun tagsChanged() = emptyFlow<Boolean>()
+        }
+        val viewModel = TagsViewModel(repository, GetTagsUseCase(repository, collaboratorsRepository))
+        viewModel.start()
+        viewModel.startListeningTagChanges()
+        tagsBeingChanged.value = setOf("tag1")
+        repository.isCounted = false
+
+        tagsBeingChanged.value = emptySet()
+        assertEquals(setOf("tag1"), viewModel.uiState.value?.tagsBeingChanged)
+        viewModel.clickDeleteTag(tagItems[0])
+        verify(fakeTagsRepository, never()).deleteTag(any())
+
+        recount.complete(listOf(TagItem(tagItems[0].tag, 7)))
+        assertEquals(emptySet<String>(), viewModel.uiState.value?.tagsBeingChanged)
+        assertEquals(listOf(7), viewModel.uiState.value?.tagItems?.map { it.noteCount })
+    }
+
+    @Test
+    fun deletingATagAsksFirstWhenItsNotesAreNotCountedYet() = runTest {
+        fakeTagsRepository.stub {
+            onBlocking { isTagOnNotes(any()) }.doReturn(true)
+        }
+
+        viewModel.clickDeleteTag(tagItems[0])
+
+        assertEquals(TagsEvent.DeleteTagEvent(tagItems[0]), viewModel.event.value)
+        verify(fakeTagsRepository, never()).deleteTag(any())
+    }
 
     @Test
     fun startShouldSetupUiState() = runTest {
@@ -242,6 +321,7 @@ class TagsViewModelTest {
     @Test
     fun clickDeleteTagOfTagWithoutNotesShouldDeleteTagDirectly() = runTest {
         fakeTagsRepository.stub {
+            onBlocking { isTagOnNotes(any()) }.doReturn(false)
             onBlocking { deleteTag(any()) }.doReturn(Unit)
         }
         fakeTagsRepository.stub {
@@ -252,6 +332,7 @@ class TagsViewModelTest {
             onBlocking { allTags() }.doReturn(updatedTags)
         }
         viewModel.clickDeleteTag(tagItems[0])
+        verify(fakeTagsRepository).deleteTag(tagItems[0].tag)
         fakeTagsRepository.stub {
             onBlocking { allTags() }.doReturn(updatedTags)
         }

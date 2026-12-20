@@ -5,6 +5,7 @@ import com.simperium.client.RemoteChange
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -253,6 +254,27 @@ class NoteWriteQueueTest {
         pool.runAll()
 
         assertNull(fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun onlyChangesThatHaveToBeSyncedAreUnstoredChanges() {
+        fixture.addSyncedNote(KEY, "synced")
+        assertFalse(bucket.hasUnstoredChanges())
+
+        save("synced")
+        assertFalse(bucket.hasUnstoredChanges())
+
+        save("typed")
+        assertTrue(bucket.hasUnstoredChanges())
+
+        pool.runAll()
+        assertFalse(bucket.hasUnstoredChanges())
+
+        bucket.get(KEY).delete()
+        assertTrue(bucket.hasUnstoredChanges())
+
+        pool.runAll()
+        assertFalse(bucket.hasUnstoredChanges())
     }
 
     @Test

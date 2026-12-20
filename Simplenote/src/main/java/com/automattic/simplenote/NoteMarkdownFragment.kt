@@ -1,8 +1,7 @@
 package com.automattic.simplenote
 
-import android.content.Context
+import android.annotation.SuppressLint
 import android.content.Intent
-import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +9,7 @@ import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
@@ -20,16 +20,17 @@ import androidx.core.view.MenuCompat
 import androidx.core.view.MenuProvider
 import androidx.core.view.get
 import androidx.core.view.size
+import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import com.automattic.simplenote.Simplenote.Companion.SCROLL_POSITION_PREFERENCES
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_NOTE
 import com.automattic.simplenote.databinding.FragmentNoteErrorBinding
 import com.automattic.simplenote.databinding.FragmentNoteMarkdownBinding
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.ScrollPositionStore
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
@@ -77,9 +78,14 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
     }
 
     @Inject lateinit var notesRepository: NotesRepository
+    @Inject lateinit var scrollPositionStore: ScrollPositionStore
     private lateinit var mNoteEditorStreams: NoteEditorStreams
     private var mNote: Note? = null
-    private var mPreferences: SharedPreferences? = null
+    private var mScrollView: NestedScrollView? = null
+    private var mIsRestoringScroll = false
+    private var mRestoreTargetY = 0
+    private val mScrollRestoreHandler = Handler(Looper.getMainLooper())
+    private var mScrollRestoreRunnable: Runnable? = null
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
     private var mIsLoadingNote = false
@@ -199,9 +205,9 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         }
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         AppLog.add(Type.SCREEN, "Created (NoteMarkdownFragment)")
-        mPreferences = requireContext().getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE)
 
         mNoteEditorStreams = NoteEditorStreams(notesRepository, viewLifecycleOwner.lifecycleScope)
 
@@ -224,10 +230,24 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
 
         if (BrowserUtils.isWebViewInstalled(requireContext())) {
             val markdownBinding = FragmentNoteMarkdownBinding.inflate(inflater, container, false)
-            layout = markdownBinding.root
-            markdownBinding.root.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                mNote?.let { note ->
-                    mPreferences?.edit()?.putInt(note.simperiumKey, scrollY)?.apply()
+            val scrollView = markdownBinding.root
+            layout = scrollView
+            mScrollView = scrollView
+            scrollView.setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    mIsRestoringScroll = false
+                }
+                false
+            }
+            scrollView.setOnScrollChangeListener { view, _, scrollY, _, _ ->
+                if (mIsRestoringScroll) {
+                    if (scrollY == mRestoreTargetY || !view.canScrollVertically(1)) {
+                        mIsRestoringScroll = false
+                    }
+                    return@setOnScrollChangeListener
+                }
+                mNote?.simperiumKey?.let { key ->
+                    scrollPositionStore.record(key, scrollY)
                 }
             }
             mMarkdown = markdownBinding.markdown
@@ -237,13 +257,22 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
 
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        mNote?.let { note ->
-                            note.simperiumKey?.let { key ->
-                                markdownBinding.root.smoothScrollTo(0, mPreferences?.getInt(key, 0) ?: 0)
+                    mScrollRestoreRunnable?.let { mScrollRestoreHandler.removeCallbacks(it) }
+                    val restoreRunnable = Runnable {
+                        val currentScrollView = mScrollView ?: return@Runnable
+                        val key = mNote?.simperiumKey ?: return@Runnable
+                        val targetY = scrollPositionStore.get(key)
+                        if (targetY != currentScrollView.scrollY) {
+                            mIsRestoringScroll = true
+                            mRestoreTargetY = targetY
+                            currentScrollView.smoothScrollTo(0, targetY)
+                            if (!currentScrollView.canScrollVertically(1) && !currentScrollView.canScrollVertically(-1)) {
+                                mIsRestoringScroll = false
                             }
                         }
-                    }, delay)
+                    }
+                    mScrollRestoreRunnable = restoreRunnable
+                    mScrollRestoreHandler.postDelayed(restoreRunnable, delay)
                 }
 
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -297,8 +326,24 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         requireActivity().finish()
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (::scrollPositionStore.isInitialized) {
+            scrollPositionStore.flush()
+        }
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
+        mScrollRestoreRunnable?.let { mScrollRestoreHandler.removeCallbacks(it) }
+        mScrollRestoreRunnable = null
+        mIsRestoringScroll = false
+        mScrollView?.setOnScrollChangeListener(null as NestedScrollView.OnScrollChangeListener?)
+        mScrollView?.setOnTouchListener(null)
+        mScrollView = null
+        if (::scrollPositionStore.isInitialized) {
+            scrollPositionStore.flush()
+        }
         if (::mNoteEditorStreams.isInitialized) {
             mNoteEditorStreams.stopChangeCollection()
         }

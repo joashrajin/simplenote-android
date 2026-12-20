@@ -1,5 +1,6 @@
 package com.automattic.simplenote.screenshottest
 
+import android.content.Context
 import com.automattic.simplenote.SimperiumBuckets
 import com.automattic.simplenote.SyncTimes
 import com.automattic.simplenote.di.DataModule
@@ -12,16 +13,20 @@ import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.MagicLinkRepository
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
+import com.automattic.simplenote.repositories.ScrollPositionStore
+import com.automattic.simplenote.repositories.SharedPreferencesScrollPositionStore
 import com.automattic.simplenote.repositories.TagsRepository
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.Module
 import dagger.Provides
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dagger.hilt.testing.TestInstallIn
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import javax.inject.Singleton
 
 /**
  * Replaces [DataModule] for every @HiltAndroidTest in this compilation unit (the screenshot tests
@@ -81,6 +86,11 @@ object ScreenshotDataModule {
     // screenshot note reads as never synced.
     @Provides
     fun providesNoteSyncTimes(): SyncTimes<Note> = SyncTimes(emptyMap())
+
+    @Provides
+    @Singleton
+    fun providesScrollPositionStore(@ApplicationContext context: Context): ScrollPositionStore =
+        ScreenshotDataOverrides.scrollPositionStore ?: SharedPreferencesScrollPositionStore(context)
 }
 
 /**
@@ -93,4 +103,7 @@ object ScreenshotDataOverrides {
 
     @Volatile
     var notesRepository: NotesRepository? = null
+
+    @Volatile
+    var scrollPositionStore: ScrollPositionStore? = null
 }

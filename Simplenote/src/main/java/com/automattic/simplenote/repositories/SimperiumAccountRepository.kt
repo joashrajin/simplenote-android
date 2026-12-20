@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.BackgroundWrites
-import com.automattic.simplenote.Simplenote.Companion.SCROLL_POSITION_PREFERENCES
 import com.automattic.simplenote.Simplenote.Companion.SYNC_TIME_PREFERENCES
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.di.MainDispatcher
@@ -46,7 +45,31 @@ class SimperiumAccountRepository @Inject constructor(
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     @MainDispatcher private val mainDispatcher: CoroutineDispatcher,
     @ApplicationContext private val context: Context,
+    private val scrollPositionStore: ScrollPositionStore,
 ) : AccountRepository {
+
+    internal constructor(
+        simperium: Simperium,
+        accountBucket: Bucket<Account>,
+        notesBucket: Bucket<Note>,
+        tagsBucket: Bucket<Tag>,
+        preferencesBucket: Bucket<Preferences>,
+        backgroundWrites: BackgroundWrites,
+        ioDispatcher: CoroutineDispatcher,
+        mainDispatcher: CoroutineDispatcher,
+        context: Context,
+    ) : this(
+        simperium = simperium,
+        accountBucket = accountBucket,
+        notesBucket = notesBucket,
+        tagsBucket = tagsBucket,
+        preferencesBucket = preferencesBucket,
+        backgroundWrites = backgroundWrites,
+        ioDispatcher = ioDispatcher,
+        mainDispatcher = mainDispatcher,
+        context = context,
+        scrollPositionStore = SharedPreferencesScrollPositionStore(context),
+    )
 
     override fun session(): UserSession {
         val currentUser = simperium.user ?: return UserSession.UnauthorizedUser
@@ -111,9 +134,7 @@ class SimperiumAccountRepository @Inject constructor(
         }
 
         // Remove note scroll positions
-        context.getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE).edit {
-            clear()
-        }
+        scrollPositionStore.clear()
 
         // Remove note last sync times
         context.getSharedPreferences(SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE).edit {

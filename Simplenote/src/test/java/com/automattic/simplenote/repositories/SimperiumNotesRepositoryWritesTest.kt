@@ -188,6 +188,27 @@ class SimperiumNotesRepositoryWritesTest {
     }
 
     @Test
+    fun permanentlyDeleteRemovesNoteKeyFromScrollPositionStore() = runTest {
+        val scrollStore = mock<ScrollPositionStore>()
+        val repoWithStore = SimperiumNotesRepository(
+            notesBucket,
+            SearchQueryBuilder(),
+            coroutinesTestRule.testDispatcher,
+            scrollStore,
+        )
+        val note = mock<Note>()
+        whenever(notesBucket.get("deleted-key")).thenReturn(note)
+
+        repoWithStore.permanentlyDelete("deleted-key")
+
+        inOrder(note, scrollStore) {
+            verify(note).delete()
+            verify(scrollStore).remove("deleted-key")
+            verify(scrollStore).flush()
+        }
+    }
+
+    @Test
     fun setTrashedWithFalseRestoresTheNote() = runTest {
         val note = mock<Note>()
         whenever(note.isDeleted).thenReturn(true)

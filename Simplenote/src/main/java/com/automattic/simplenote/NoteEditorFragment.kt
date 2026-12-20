@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.database.Cursor
 import android.graphics.Typeface
@@ -68,6 +67,7 @@ import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.ScrollPositionStore
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
@@ -131,6 +131,9 @@ class NoteEditorFragment :
 
     @Inject
     lateinit var notesRepository: NotesRepository
+
+    @Inject
+    lateinit var scrollPositionStore: ScrollPositionStore
     private var mRootView: View? = null
     private var mTagPadding: View? = null
     private var mContentEditText: SimplenoteEditText? = null
@@ -199,7 +202,10 @@ class NoteEditorFragment :
 
     private var mError: LinearLayout? = null
     private var mNoteMarkdownFragment: NoteMarkdownFragment? = null
-    private var mPreferences: SharedPreferences? = null
+    private var mIsRestoringScroll = false
+    private var mScrollRestoreGeneration = 0
+    private val mMarkdownScrollRestoreHandler = Handler(Looper.getMainLooper())
+    private var mMarkdownScrollRestoreRunnable: Runnable? = null
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
     private var mIsPaused = false
@@ -370,10 +376,6 @@ class NoteEditorFragment :
         super.onCreate(savedInstanceState)
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(requireContext()))
         AppLog.add(Type.SCREEN, "Created (NoteEditorFragment)")
-        mPreferences = requireContext().getSharedPreferences(
-            Simplenote.SCROLL_POSITION_PREFERENCES,
-            Context.MODE_PRIVATE
-        )
         mInfoBottomSheet = InfoBottomSheetDialog()
         mShareBottomSheet = ShareBottomSheetDialog(this, this)
         mHistoryBottomSheet = HistoryBottomSheetDialog(this, this)
@@ -543,15 +545,21 @@ class NoteEditorFragment :
                     override fun onPageFinished(view: WebView, url: String) {
                         super.onPageFinished(view, url)
                         if (mMarkdown!!.visibility == View.VISIBLE) {
-                            Handler().postDelayed(
-                                {
-                                    if (mNote != null && mNote!!.simperiumKey != null) {
-                                        (mRootView as NestedScrollView).scrollTo(
-                                            0,
-                                            mPreferences!!.getInt(mNote!!.simperiumKey, 0)
-                                        )
-                                    }
-                                },
+                            mMarkdownScrollRestoreRunnable?.let { mMarkdownScrollRestoreHandler.removeCallbacks(it) }
+                            val restoreRunnable = Runnable {
+                                val scrollView = mRootView as? NestedScrollView ?: return@Runnable
+                                val key = mNote?.simperiumKey ?: return@Runnable
+                                if (!::scrollPositionStore.isInitialized) return@Runnable
+                                mIsRestoringScroll = true
+                                try {
+                                    scrollView.scrollTo(0, scrollPositionStore.get(key))
+                                } finally {
+                                    mIsRestoringScroll = false
+                                }
+                            }
+                            mMarkdownScrollRestoreRunnable = restoreRunnable
+                            mMarkdownScrollRestoreHandler.postDelayed(
+                                restoreRunnable,
                                 requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
                             )
                         }
@@ -722,18 +730,33 @@ class NoteEditorFragment :
 
             mContentEditText!!.scrollViewportToOffset(mRootView as NestedScrollView, matchLocation, true)
         } else if (mNote != null && mNote!!.simperiumKey != null) {
-            val savedScroll = mPreferences!!.getInt(mNote!!.simperiumKey, 0)
-            mContentEditText!!.scrollViewportTo(mRootView as NestedScrollView, savedScroll)
-            mRootView!!.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                if (mNote != null) {
-                    mPreferences!!.edit().putInt(mNote!!.simperiumKey, scrollY).apply()
+            val scrollView = mRootView as NestedScrollView
+            val savedScroll = scrollPositionStore.get(mNote!!.simperiumKey!!)
+            val generation = ++mScrollRestoreGeneration
+            mIsRestoringScroll = true
+            mContentEditText!!.scrollViewportTo(scrollView, savedScroll) {
+                if (mScrollRestoreGeneration == generation) {
+                    mIsRestoringScroll = false
+                }
+            }
+            scrollView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+                if (mIsRestoringScroll) {
+                    return@setOnScrollChangeListener
+                }
+                mNote?.simperiumKey?.let { key ->
+                    scrollPositionStore.record(key, scrollY)
                 }
             }
         }
     }
 
     fun removeScrollListener() {
-        mRootView!!.setOnScrollChangeListener(null)
+        ++mScrollRestoreGeneration
+        mIsRestoringScroll = false
+        if (::scrollPositionStore.isInitialized) {
+            scrollPositionStore.flush()
+        }
+        (mRootView as? NestedScrollView)?.setOnScrollChangeListener(null as NestedScrollView.OnScrollChangeListener?)
     }
 
     fun scrollToMatch(location: Int) {
@@ -949,12 +972,23 @@ class NoteEditorFragment :
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
 
         mHighlighter!!.stop()
+        if (::scrollPositionStore.isInitialized) {
+            scrollPositionStore.flush()
+        }
         saveNote()
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)")
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
+        mMarkdownScrollRestoreRunnable?.let { mMarkdownScrollRestoreHandler.removeCallbacks(it) }
+        mMarkdownScrollRestoreRunnable = null
+        ++mScrollRestoreGeneration
+        mIsRestoringScroll = false
+        if (::scrollPositionStore.isInitialized) {
+            scrollPositionStore.flush()
+        }
+        (mRootView as? NestedScrollView)?.setOnScrollChangeListener(null as NestedScrollView.OnScrollChangeListener?)
         mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
         removeWindowFocusListener()
         removeKeyboardStateFocusListener()

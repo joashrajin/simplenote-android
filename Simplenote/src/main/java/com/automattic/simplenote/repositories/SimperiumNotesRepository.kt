@@ -41,7 +41,19 @@ class SimperiumNotesRepository @Inject constructor(
     private val notesBucket: Bucket<Note>,
     private val searchQueryBuilder: SearchQueryBuilder,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    private val scrollPositionStore: ScrollPositionStore,
 ) : NotesRepository {
+
+    internal constructor(
+        notesBucket: Bucket<Note>,
+        searchQueryBuilder: SearchQueryBuilder,
+        ioDispatcher: CoroutineDispatcher,
+    ) : this(
+        notesBucket = notesBucket,
+        searchQueryBuilder = searchQueryBuilder,
+        ioDispatcher = ioDispatcher,
+        scrollPositionStore = NoOpScrollPositionStore,
+    )
 
     override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
         var cursor: Bucket.ObjectCursor<Note>? = null
@@ -219,8 +231,12 @@ class SimperiumNotesRepository @Inject constructor(
             isWanted = { it.isDeleted && !isTrashedSinceStart(it) },
             // It was in the trash, whatever gave it a new date since.
             isStillWanted = { it.isDeleted },
-            change = { it.delete() },
+            change = {
+                it.delete()
+                it.simperiumKey?.let(scrollPositionStore::remove)
+            },
         )
+        scrollPositionStore.flush()
         Unit
     }
 
@@ -240,6 +256,8 @@ class SimperiumNotesRepository @Inject constructor(
         withContext(ioDispatcher) {
             // A key absent from the bucket and the object store is already the sought outcome.
             getOrSkip(key)?.delete()
+            scrollPositionStore.remove(key)
+            scrollPositionStore.flush()
         }
     }
 

@@ -15,6 +15,8 @@ import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.MagicLinkRepository
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
+import com.automattic.simplenote.repositories.ScrollPositionStore
+import com.automattic.simplenote.repositories.SharedPreferencesScrollPositionStore
 import com.automattic.simplenote.repositories.SimperiumAccountRepository
 import com.automattic.simplenote.repositories.SimperiumCollaboratorsRepository
 import com.automattic.simplenote.repositories.SimperiumNotesRepository
@@ -111,4 +113,8 @@ abstract class DataModule {
     @Binds
     @Singleton
     abstract fun bindsAccountRepository(repository: SimperiumAccountRepository): AccountRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindsScrollPositionStore(store: SharedPreferencesScrollPositionStore): ScrollPositionStore
 }

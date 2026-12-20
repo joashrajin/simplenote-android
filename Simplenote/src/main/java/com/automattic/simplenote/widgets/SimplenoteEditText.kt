@@ -966,13 +966,19 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     }
 
     /** Scrolls [viewport] to the saved position [scrollY], with the icons above it in place first. */
-    fun scrollViewportTo(viewport: NestedScrollView, scrollY: Int) {
+    fun scrollViewportTo(viewport: NestedScrollView, scrollY: Int, onScrolled: (() -> Unit)? = null) {
         val editable: Editable? = text
         val scrollView = findChecklistScrollView()
         if (editable != null && editable.length > 0 && layout != null && scrollView != null) {
             holdChecklistIcons(checklistIconLimitAt(scrollView, scrollY, editable.length))
         }
-        viewport.post { scrollViewport(viewport, scrollY, false) }
+        viewport.post {
+            try {
+                scrollViewport(viewport, scrollY, false)
+            } finally {
+                onScrolled?.invoke()
+            }
+        }
     }
 
     private fun scrollViewport(viewport: NestedScrollView, y: Int, animate: Boolean) {

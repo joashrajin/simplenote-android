@@ -219,6 +219,45 @@ class SimperiumAccountRepositoryTest {
     }
 
     @Test
+    fun logoutClearsBothInMemoryScrollPositionStoreAndSharedPreferences() = runTest {
+        val tokenStore = tokenStore(cleared = true)
+        val scrollPrefs = ScrollPositionStoreTest.CountingSharedPreferences(mutableMapOf("persisted" to 240))
+        val scrollStore = SharedPreferencesScrollPositionStore(
+            preferencesProvider = { scrollPrefs },
+            scheduler = object : ScrollFlushScheduler {
+                override fun schedule(delayMs: Long, action: Runnable) = Unit
+                override fun cancel(action: Runnable) = Unit
+            },
+        )
+        scrollStore.record("in-memory", 520)
+        val syncPreferences = preferencesWith(editor())
+        whenever(context.getSharedPreferences(Simplenote.SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE))
+            .thenReturn(syncPreferences)
+        val repoWithStore = SimperiumAccountRepository(
+            simperium,
+            accountBucket,
+            notesBucket,
+            tagsBucket,
+            preferencesBucket,
+            BackgroundWrites(),
+            coroutinesTestRule.testDispatcher,
+            coroutinesTestRule.testDispatcher,
+            context,
+            scrollStore,
+        )
+
+        mockLogoutStatics(tokenStore, preferencesWith(editor())).use {
+            repoWithStore.logout()
+        }
+
+        assertEquals(0, scrollStore.get("persisted"))
+        assertEquals(0, scrollStore.get("in-memory"))
+        assertTrue(scrollPrefs.all.isEmpty())
+        assertEquals(1, scrollPrefs.clearCount)
+        assertEquals(1, scrollPrefs.applyCount)
+    }
+
+    @Test
     fun logoutRunsTheFullSequenceAgainOnASecondCall() = runTest {
         val tokenStore = tokenStore(cleared = true)
         stubNamedPreferences(editor(), editor())

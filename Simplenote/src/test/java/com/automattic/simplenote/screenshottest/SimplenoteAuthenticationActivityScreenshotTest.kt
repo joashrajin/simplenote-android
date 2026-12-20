@@ -9,6 +9,7 @@ import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -19,6 +20,7 @@ import org.robolectric.annotation.GraphicsMode
  * logo, colors and text by overriding the library's resources by name. App code never references those overrides,
  * so they look unused; without them the screen shows Simperium's own logo, gray buttons and subtitle.
  */
+@Category(ScreenshotTestCategory::class)
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

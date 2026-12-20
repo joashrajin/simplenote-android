@@ -9,6 +9,7 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -20,6 +21,7 @@ import org.robolectric.annotation.GraphicsMode
  * CollaboratorsActivity so SimplenoteTheme resolves from the persisted style like production.
  * [ScreenshotCollaboratorsRepository] serves the deterministic fixture per launched note id.
  */
+@Category(ScreenshotTestCategory::class)
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

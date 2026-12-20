@@ -13,6 +13,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -32,6 +33,7 @@ import org.robolectric.annotation.GraphicsMode
  * time zone is pinned because DateTimeUtils formats in it), and the fake SyncTimes make the note
  * read as never synced, so the Synced row is gone.
  */
+@Category(ScreenshotTestCategory::class)
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

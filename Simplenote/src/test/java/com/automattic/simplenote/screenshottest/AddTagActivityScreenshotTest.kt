@@ -17,6 +17,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -31,6 +32,7 @@ import java.time.Duration
  * manifest theme is fixed to Theme.Transparent.Dialog (the Default style family) regardless of the
  * premium style preference, so the matrix is {light, dark} only.
  */
+@Category(ScreenshotTestCategory::class)
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

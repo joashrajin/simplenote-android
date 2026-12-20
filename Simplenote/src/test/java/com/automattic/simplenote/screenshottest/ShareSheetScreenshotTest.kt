@@ -10,6 +10,7 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -21,6 +22,7 @@ import org.robolectric.annotation.GraphicsMode
  * unpublished, so the Publish row shows and Unpublish hides — the same visibility fork
  * NoteEditorFragment drives in the real flow. Proof matrix: {light, dark} x Default.
  */
+@Category(ScreenshotTestCategory::class)
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

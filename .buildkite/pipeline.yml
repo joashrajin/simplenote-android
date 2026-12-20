@@ -16,7 +16,8 @@ steps:
   - wait
 
   # :Simplenote:verifyRoborazziDebug runs :Simplenote:testDebugUnitTest with Roborazzi verification
-  # enabled, covering all unit tests and screenshot goldens in one pass.
+  # enabled, covering all unit tests and screenshot goldens in one pass (with forkEvery = 50 in
+  # Simplenote/build.gradle recycling the test worker JVM to avoid heap exhaustion).
   - label: ":hammer_and_pick: Build and Test"
     command: ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
     plugins: [$CI_TOOLKIT_PLUGIN]

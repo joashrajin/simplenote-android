@@ -38,9 +38,10 @@ enum class AppStyle(val prefIndex: Int) {
  * no-ops), and only record/verify goldens when run through recordRoborazziDebug or
  * verifyRoborazziDebug. Goldens live in Simplenote/src/test/screenshots.
  *
- * Test classes must be annotated with @GraphicsMode(GraphicsMode.Mode.NATIVE) and
- * @Config(qualifiers = [DEVICE]); dark-mode test methods add @Config(qualifiers = [NIGHT]) so the
- * Robolectric configuration matches the persisted in-app theme preference.
+ * Test classes must be annotated with @Category(ScreenshotTestCategory::class),
+ * @GraphicsMode(GraphicsMode.Mode.NATIVE), and @Config(qualifiers = [DEVICE]); dark-mode test
+ * methods add @Config(qualifiers = [NIGHT]) so the Robolectric configuration matches the persisted
+ * in-app theme preference.
  */
 object ScreenshotHarness {
     /** Fixed portrait-phone configuration so goldens are stable across host machines. */

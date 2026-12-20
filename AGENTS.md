@@ -95,10 +95,16 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 # Lint (individual modules)
 ./gradlew :Simplenote:lintDebug
 
-# Unit tests and Roborazzi screenshot verification in one pass (matches CI)
+# Unit tests only (matches the unit-tests CI job; excludes @Category(ScreenshotTestCategory::class))
+./gradlew --stacktrace :Simplenote:testDebugUnitTest -PtestSuite=unit
+
+# Roborazzi screenshot verification only (matches the screenshot-tests CI job)
+./gradlew --stacktrace :Simplenote:verifyRoborazziDebug -PtestSuite=screenshots
+
+# Full combined suite (unit tests and Roborazzi screenshot verification in one pass)
 ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
 
-# Unit tests (all modules)
+# Unit tests (all modules, including screenshot tests as no-op captures)
 ./gradlew --stacktrace testDebugUnitTest
 
 # Unit tests (Simplenote only — where most tests live)

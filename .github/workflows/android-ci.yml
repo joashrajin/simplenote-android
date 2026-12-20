@@ -17,8 +17,8 @@ permissions:
 # when ~/.configure/simplenote-android/secrets/secrets.properties is absent.
 
 jobs:
-  test-and-screenshots:
-    name: Unit tests and screenshots
+  unit-tests:
+    name: Unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -43,11 +43,10 @@ jobs:
           key: robolectric-v2-${{ hashFiles('build.gradle') }}
           restore-keys: robolectric-v2-
 
-      # verifyRoborazziDebug runs :Simplenote:testDebugUnitTest with Roborazzi verification enabled,
-      # executing all unit tests and screenshot goldens in a single pass.
-      - name: Unit tests and screenshot verification
-        run: ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
+      - name: Unit tests
+        run: ./gradlew --stacktrace :Simplenote:testDebugUnitTest -PtestSuite=unit
 
+      # unit-tests exercises every Robolectric SDK level in the suite, so it saves the complete jar set.
       - name: Save Robolectric jars cache
         if: ${{ success() && steps.robolectric-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
@@ -61,6 +60,41 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unit-test-reports
+          path: |
+            */build/reports/tests/
+            */build/test-results/
+          if-no-files-found: ignore
+
+  screenshot-tests:
+    name: Screenshot tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Restore Robolectric jars cache
+        id: robolectric-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-v2-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-v2-
+
+      - name: Screenshot verification
+        run: ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug -PtestSuite=screenshots
+
+      - name: Upload screenshot test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshot-test-reports
           path: |
             */build/reports/tests/
             */build/test-results/
@@ -105,18 +139,18 @@ jobs:
             */build/reports/lint-results-*.html
           if-no-files-found: ignore
 
-  # Preserves the legacy required status check name on trunk while running tests and lint/build in parallel.
+  # Preserves the legacy required status check name on trunk while running unit tests, screenshots, and lint/build in parallel.
   build-test-lint:
     name: Unit tests, lint, screenshots, build
-    needs: [test-and-screenshots, lint-and-build]
+    needs: [unit-tests, screenshot-tests, lint-and-build]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check required job results
         run: |
-          if [ "${{ needs.test-and-screenshots.result }}" != "success" ] || [ "${{ needs.lint-and-build.result }}" != "success" ]; then
-            echo "::error::test-and-screenshots=${{ needs.test-and-screenshots.result }}, lint-and-build=${{ needs.lint-and-build.result }}"
+          if [ "${{ needs.unit-tests.result }}" != "success" ] || [ "${{ needs.screenshot-tests.result }}" != "success" ] || [ "${{ needs.lint-and-build.result }}" != "success" ]; then
+            echo "::error::unit-tests=${{ needs.unit-tests.result }}, screenshot-tests=${{ needs.screenshot-tests.result }}, lint-and-build=${{ needs.lint-and-build.result }}"
             exit 1
           fi
 

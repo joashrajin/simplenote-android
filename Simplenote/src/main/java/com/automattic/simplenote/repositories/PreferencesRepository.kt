@@ -11,7 +11,8 @@ interface PreferencesRepository {
 
     /**
      * Lock-free cached read for synchronous callers such as the static [com.automattic.simplenote.Simplenote.analyticsIsEnabled]
-     * bridge. Initialized from the bucket at construction and refreshed by [isAnalyticsEnabled] and [setAnalyticsEnabled].
+     * bridge. Initialized from the bucket at singleton construction and kept fresh by a process-lifetime bucket
+     * listener as well as [isAnalyticsEnabled] and [setAnalyticsEnabled].
      */
     fun analyticsEnabledSnapshot(): Boolean
 

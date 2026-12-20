@@ -152,7 +152,7 @@ class NotesActivity :
     private var mIsLoginScreenOpen = false
     private var mIsRejectedLoginPostponed = false
     private var mIsExportingUnsyncedNotes = false
-    private var mRejectedLoginCheck: Job? = null
+    private var mIsCheckingUnsyncedNotes = false
     private var mUnsyncedNotesDialog: AlertDialog? = null
 
     @Inject
@@ -258,6 +258,14 @@ class NotesActivity :
         super.onResume()
         mIsResumed = true
         val intent = this.intent
+
+        // Settings takes over Simperium's one status listener and does not give it back.
+        mSimperium.setUserStatusChangeListener(this)
+
+        // E.g. a login link for the same account logged in again while the note list was away.
+        if (mUnsyncedNotesDialog?.isShowing == true && !isLoginRejected()) {
+            mUnsyncedNotesDialog?.dismiss()
+        }
 
         // Ensure user has valid authorization
         if (userAuthenticationIsInvalid()) {
@@ -401,31 +409,37 @@ class NotesActivity :
      */
     private fun onLoginRejected() {
         if (!mIsResumed || mIsLoginScreenOpen || mIsRejectedLoginPostponed || mIsExportingUnsyncedNotes ||
-            mUnsyncedNotesDialog?.isShowing == true || mRejectedLoginCheck?.isActive == true
+            mUnsyncedNotesDialog?.isShowing == true || mIsCheckingUnsyncedNotes
         ) {
             return
         }
 
         // The two-pane editor saves its text first, so that the check sees it.
-        if (DisplayUtils.isLargeScreenLandscape(this)) {
-            mNoteEditorFragment?.saveNoteNow()
-        }
+        val paneSavesBeforeCheck = saveEditorPane()
 
-        mRejectedLoginCheck = PreferencesStreams.hasUnsyncedNotes(
-            lifecycleScope,
-            notesRepository,
-            null
-        ) { hasUnsyncedNotes ->
+        mIsCheckingUnsyncedNotes = true
+        PreferencesStreams.hasUnsyncedNotes(lifecycleScope, notesRepository, null) { hasUnsyncedNotes ->
+            mIsCheckingUnsyncedNotes = false
             // Another screen came on top during the check: onResume asks again.
             if (!mIsResumed || !isLoginRejected()) {
                 return@hasUnsyncedNotes
             }
             if (hasUnsyncedNotes) {
                 showRejectedLoginWarning()
+            } else if (saveEditorPane() != paneSavesBeforeCheck) {
+                // The pane saved text typed during the check, which the check did not see.
+                onLoginRejected()
             } else {
                 logOutAfterRejectedLogin()
             }
         }
+    }
+
+    // Returns the two-pane editor's save count, or null without a two-pane editor.
+    private fun saveEditorPane(): Int? = if (DisplayUtils.isLargeScreenLandscape(this)) {
+        mNoteEditorFragment?.saveNoteNow()
+    } else {
+        null
     }
 
     private fun showRejectedLoginWarning() {
@@ -471,6 +485,11 @@ class NotesActivity :
     }
 
     private fun logOutAfterRejectedLogin() {
+        // The login may be accepted again by the time Log out anyway is tapped.
+        if (!isLoginRejected()) {
+            return
+        }
+
         // An import from Settings keeps saving notes after logout empties the store, so it has to finish first.
         if (PreferencesStreams.isImportRunning) {
             Toast.makeText(this, R.string.import_in_progress_log_out, Toast.LENGTH_SHORT).show()

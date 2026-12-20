@@ -14,6 +14,7 @@ import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.simperium.Simperium
 import dagger.hilt.android.AndroidEntryPoint
 import net.openid.appauth.RedirectUriReceiverActivity
 import java.lang.IllegalArgumentException
@@ -25,6 +26,8 @@ const val TAG = "DeepLinkActivity"
 @AndroidEntryPoint
 class DeepLinkActivity : AppCompatActivity() {
     @Inject lateinit var accountRepository: AccountRepository
+
+    @Inject lateinit var simperium: Simperium
 
     private var loginLinkDialog: AlertDialog? = null
 
@@ -64,6 +67,8 @@ class DeepLinkActivity : AppCompatActivity() {
                         email.lowercase() != accountRepository.userEmail()?.lowercase()
                     ) {
                         intent.putExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, true)
+                    } else if (isForAnotherStoredAccount(email)) {
+                        Log.w(TAG, "Ignoring login link for another account while a rejected login is stored")
                     } else if (token.isNullOrBlank()) {
                         Log.w(TAG, "Ignoring login link without a token")
                     } else if (accountRepository.isLoggedIn()) {
@@ -143,7 +148,11 @@ class DeepLinkActivity : AppCompatActivity() {
         }
         val authCode = uri?.getQueryParameter(AUTH_CODE_QUERY)
         val username = decodedUsername
-        if (!username.isNullOrBlank() && !authCode.isNullOrBlank()) {
+        if (!username.isNullOrBlank() && !authCode.isNullOrBlank() && isForAnotherStoredAccount(username)) {
+            Log.w(TAG, "Ignoring login link for another account while a rejected login is stored")
+            startNotesActivity(IntentUtils.maybeAliasedIntent(applicationContext))
+            return false
+        } else if (!username.isNullOrBlank() && !authCode.isNullOrBlank()) {
 
             val intent = Intent(this, SimplenoteAuthenticationActivity::class.java)
             intent.putExtra(SimplenoteAuthenticationActivity.KEY_IS_MAGIC_LINK, true);
@@ -168,6 +177,16 @@ class DeepLinkActivity : AppCompatActivity() {
             SimplenoteAuthenticationActivity.startNotesActivity(applicationContext, false);
             return false
         }
+    }
+
+    /**
+     * A rejected login keeps the old account's token and notes until the note list logs out, though the account is
+     * not logged in. A link for another account opens the note list instead, so that the warning about unsynced notes
+     * and the logout come first, and the link's account cannot log in on top of the old notes.
+     */
+    private fun isForAnotherStoredAccount(email: String): Boolean {
+        val user = simperium.user
+        return !accountRepository.isLoggedIn() && user.hasAccessToken() && !email.equals(user.email, ignoreCase = true)
     }
 
     private fun handlePasswordReset() {

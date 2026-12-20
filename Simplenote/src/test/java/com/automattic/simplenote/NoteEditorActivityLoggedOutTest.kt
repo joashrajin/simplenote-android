@@ -7,6 +7,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.PrefUtils
+import com.simperium.Simperium
+import com.simperium.client.User
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -17,6 +19,9 @@ import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -28,13 +33,22 @@ import org.robolectric.annotation.Config
  * leaves it open on the old account's note. When it comes back with no user while an account is required, it closes
  * and opens the note list, which asks for a login. The production Simplenote application runs, because the editor
  * loads its note from the application's notes bucket. Robolectric's Bouncy Castle refuses version 1 BKS key stores
- * unless told otherwise, and the Simperium client loads one for its pinned certificates.
+ * unless told otherwise, and the Simperium client loads one for its pinned certificates. The editor's session is a
+ * mock: a token on the real client would make the buckets, which start when an activity resumes, try to connect.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class NoteEditorActivityLoggedOutTest {
     private lateinit var application: Simplenote
     private var controller: ActivityController<NoteEditorActivity>? = null
+
+    // A user with no token reports NOT_AUTHORIZED, and so does a rejected token until the note list logs out.
+    private var hasToken = false
+    private val user = mock<User> {
+        on { status } doReturn User.Status.NOT_AUTHORIZED
+        on { hasAccessToken() } doAnswer { hasToken }
+    }
+    private val simperium = mock<Simperium> { on { user } doReturn user }
 
     @Before
     fun storeNote() {
@@ -49,19 +63,18 @@ class NoteEditorActivityLoggedOutTest {
     @After
     fun closeEditor() {
         runCatching { controller?.pause()?.stop()?.destroy() }
-        application.mSimperium.user.accessToken = null
     }
 
     @Test
     fun anEditorThatComesBackAfterALogoutClosesAndOpensTheNoteList() {
         setAccountRequired(true)
-        signIn()
+        hasToken = true
         val controller = open()
         assertFalse(controller.get().isFinishing)
         controller.pause().stop()
 
         // Settings, or a passcode reset, logged out in another task.
-        application.mSimperium.user.accessToken = null
+        hasToken = false
         controller.restart().resume()
         idle()
 
@@ -85,7 +98,7 @@ class NoteEditorActivityLoggedOutTest {
     @Test
     fun anEditorStaysOpenWhileTheLoginIsRejected() {
         setAccountRequired(true)
-        signIn()
+        hasToken = true
 
         val controller = open()
 
@@ -93,15 +106,12 @@ class NoteEditorActivityLoggedOutTest {
         assertNull(shadowOf(controller.get()).nextStartedActivity)
     }
 
-    // A fresh Simperium client with no token reports NOT_AUTHORIZED, which is also what a rejected token leaves.
-    private fun signIn() {
-        application.mSimperium.user.accessToken = "token"
-    }
-
     private fun open(): ActivityController<NoteEditorActivity> {
         val intent = Intent(application, NoteEditorActivity::class.java)
             .putExtra(NoteEditorFragment.ARG_ITEM_ID, NOTE_KEY)
-        val opened = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
+        val opened = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).create()
+        opened.get().mSimperium = simperium
+        opened.start().postCreate(null).resume().visible()
         controller = opened
         idle()
         return opened

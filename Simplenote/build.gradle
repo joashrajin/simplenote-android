@@ -71,6 +71,9 @@ android {
         unitTests.all {
             // Robolectric's native graphics runtime needs more than the default 512m test heap.
             maxHeapSize = "2g"
+            // Fork the test worker periodically so accumulated Robolectric CppAssetManager2
+            // theme allocations do not exhaust the 2g heap across the full unit + Roborazzi suite.
+            forkEvery = 50
         }
         // Disable animations in order to enter text in the text inputs in the
         // Espresso tests

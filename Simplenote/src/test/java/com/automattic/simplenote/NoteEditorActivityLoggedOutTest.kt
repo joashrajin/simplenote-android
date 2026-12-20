@@ -25,6 +25,7 @@ import org.junit.runner.RunWith
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.reset
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -63,7 +64,11 @@ class NoteEditorActivityLoggedOutTest {
     @After
     fun tearDown() {
         runCatching { controller?.pause()?.stop()?.destroy() }
+        controller = null
         ScreenshotDataOverrides.simperium = null
+        // The user mock's answer holds this test, which holds the mocks, so they would keep their calls, and the
+        // activity with them, for the rest of the test run.
+        reset(user, simperium)
     }
 
     @Test

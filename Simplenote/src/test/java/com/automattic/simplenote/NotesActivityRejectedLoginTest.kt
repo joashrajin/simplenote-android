@@ -47,6 +47,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.reset
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -81,6 +82,7 @@ class NotesActivityRejectedLoginTest {
     private var hasToken = true
     private var checkUnsyncedNotes: suspend () -> Boolean = { false }
     private var notesForExport: List<Note> = emptyList()
+    private var pane: NoteEditorFragment? = null
 
     private val user = mock<User> {
         on { status } doAnswer { userStatus }
@@ -121,6 +123,12 @@ class NotesActivityRejectedLoginTest {
         controllers.asReversed().forEach { runCatching { it.pause().stop().destroy() } }
         controllers.clear()
         authUtils.close()
+        // The mocks' answers hold this test, which holds the mocks, and the inline mock maker keeps a mock's
+        // stubbings and calls, among them the activity, for as long as the mock lives: without a reset, every
+        // activity of this class stays in memory for the rest of the test run.
+        reset(user, simperium)
+        pane?.let { reset(it) }
+        pane = null
         ScreenshotDataOverrides.simperium = null
         ScreenshotDataOverrides.notesRepository = null
         NoteListAdapter.setDiffExecutorForTesting(null)
@@ -369,12 +377,13 @@ class NotesActivityRejectedLoginTest {
      * place and a mock stands in for the pane.
      */
     private fun showEditorPane(activity: NotesActivity) {
-        val pane = mock<NoteEditorFragment>()
-        doAnswer { events += "save pane" }.whenever(pane).saveNoteNow()
-        doAnswer { events += "clear pane" }.whenever(pane).setPlaceholderVisible(true)
+        val editorPane = mock<NoteEditorFragment>()
+        pane = editorPane
+        doAnswer { events += "save pane" }.whenever(editorPane).saveNoteNow()
+        doAnswer { events += "clear pane" }.whenever(editorPane).setPlaceholderVisible(true)
         NotesActivity::class.java.getDeclaredField("mNoteEditorFragment")
             .apply { isAccessible = true }
-            .set(activity, pane)
+            .set(activity, editorPane)
         val landscape = Configuration(activity.resources.configuration)
         landscape.orientation = Configuration.ORIENTATION_LANDSCAPE
         @Suppress("DEPRECATION")

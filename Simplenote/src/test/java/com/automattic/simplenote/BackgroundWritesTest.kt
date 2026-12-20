@@ -1,0 +1,223 @@
+package com.automattic.simplenote
+
+import android.app.Application
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.NotesBucketFixture
+import com.automattic.simplenote.models.getUnstored
+import com.automattic.simplenote.models.hasUnstoredChanges
+import com.simperium.client.Channel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.clearInvocations
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/** Logging out over Simperium's own bucket, while the bucket's pool still holds writes. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class BackgroundWritesTest {
+    private val backgroundWrites = BackgroundWrites()
+    private val fixture = NotesBucketFixture(backgroundWrites = backgroundWrites)
+    private val bucket = fixture.bucket
+    private lateinit var logoutThread: Thread
+
+    @Test
+    fun aSaveStillWaitingAtTheLogoutIsNotStoredSentOrReported() {
+        fixture.addSyncedNote(KEY, "synced")
+        val reported = ArrayList<String>()
+        bucket.addOnSaveObjectListener { _, note -> reported.add(note.content) }
+        save("typed")
+        clearInvocations(fixture.channel)
+
+        logOut()
+        fixture.pool.runAll()
+
+        assertTrue(fixture.store.rows.isEmpty())
+        assertEquals(emptyList<String>(), reported)
+        verify(fixture.channel, never()).queueLocalChange(any())
+    }
+
+    @Test
+    fun aSaveMadeWhileTheBucketIsBeingEmptiedIsNotStored() {
+        fixture.addSyncedNote(KEY, "synced")
+        val note = bucket.get(KEY).apply { content = "typed" }
+
+        backgroundWrites.discardDuring {
+            bucket.reset()
+            note.save()
+        }
+        fixture.pool.runAll()
+
+        assertTrue(fixture.store.rows.isEmpty())
+        assertNull(bucket.getUnstored(KEY))
+        assertFalse(bucket.hasUnstoredChanges())
+        fixture.addSyncedNote(KEY, "synced")
+        save("after the login")
+        fixture.pool.runAll()
+        assertEquals("after the login", fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aTaskThatStartsDuringTheLogoutWaitsForItAndWritesNothing() {
+        val isDone = CountDownLatch(1)
+        lateinit var taskThread: Thread
+        val executor = backgroundWrites.guard { task -> taskThread = thread { task.run() } }
+        val store = backgroundWrites.guard(fixture.store)
+        val note = Note(KEY)
+
+        backgroundWrites.discardDuring {
+            executor.execute {
+                try {
+                    store.save(note, KEY, note.properties.toString(), emptyList())
+                } finally {
+                    isDone.countDown()
+                }
+            }
+            val deadline = System.currentTimeMillis() + 5_000
+            while (taskThread.state != Thread.State.WAITING) {
+                assertTrue("The write didn't wait", taskThread.isAlive && System.currentTimeMillis() < deadline)
+                Thread.sleep(5)
+            }
+        }
+
+        assertTrue(isDone.await(5, TimeUnit.SECONDS))
+        assertTrue(fixture.store.rows.isEmpty())
+    }
+
+    @Test
+    fun aNoteDownloadThatIsDiscardedDoesNotStopTheNextLoginFromSyncing() {
+        val serializer = mock<Channel.Serializer> { on { restore(any()) } doReturn Channel.SerializedQueue() }
+        val channel = Channel(fixture.pool, "app", "session", bucket, serializer, mock())
+        bucket.setChannel(channel)
+        downloadTheNote(channel)
+
+        logOut()
+        fixture.pool.runAll()
+        assertTrue(fixture.store.rows.isEmpty())
+        // With a version, the next login asks only for later changes.
+        assertNull(fixture.ghosts.getChangeVersion(bucket))
+
+        channel.onDisconnect()
+        downloadTheNote(channel)
+        fixture.pool.runAll()
+
+        assertEquals("downloaded", fixture.storedContent(KEY))
+        assertTrue(channel.haveCompleteIndex())
+        assertEquals("cv", fixture.ghosts.getChangeVersion(bucket))
+    }
+
+    @Test
+    fun aNoteDownloadCutOffHalfwayDoesNotStopTheNextLoginFromSyncing() {
+        val serializer = mock<Channel.Serializer> { on { restore(any()) } doReturn Channel.SerializedQueue() }
+        val channel = Channel(fixture.pool, "app", "session", bucket, serializer, mock())
+        bucket.setChannel(channel)
+        downloadTheNote(channel)
+        var isLoggedOut = false
+        fixture.ghosts.afterSave = {
+            if (!isLoggedOut) {
+                isLoggedOut = true
+                // From the main thread, which waits for the write in progress.
+                logoutThread = thread { logOut() }
+                while (logoutThread.state != Thread.State.WAITING) {
+                    assertTrue("The logout didn't wait", logoutThread.isAlive)
+                    Thread.sleep(5)
+                }
+            }
+        }
+
+        fixture.pool.runAll()
+        logoutThread.join(5_000)
+        assertTrue(isLoggedOut)
+        assertTrue(fixture.store.rows.isEmpty())
+
+        channel.onDisconnect()
+        downloadTheNote(channel)
+        fixture.pool.runAll()
+
+        assertEquals("downloaded", fixture.storedContent(KEY))
+        assertTrue(channel.haveCompleteIndex())
+    }
+
+    private fun downloadTheNote(channel: Channel) {
+        channel.onConnect()
+        channel.start()
+        channel.receiveMessage("""i:{"current":"cv","index":[{"id":"$KEY","v":1}]}""")
+        channel.receiveMessage("e:$KEY.1\n" + """{"data":{"content":"downloaded"}}""")
+    }
+
+    @Test
+    fun whatADiscardedTaskHandsOverIsDiscardedToo() {
+        val ran = ArrayList<String>()
+        val executor = backgroundWrites.guard(fixture.pool)
+        val store = backgroundWrites.guard(fixture.store)
+        executor.execute {
+            ran.add("outer")
+            executor.execute {
+                ran.add("inner")
+                store.delete(Note(KEY))
+                ran.add("after its write")
+            }
+        }
+
+        logOut()
+        fixture.pool.runAll()
+
+        assertEquals(listOf("outer", "inner"), ran)
+    }
+
+    @Test
+    fun theSameNoteCanBeSavedAndDeletedAfterLoggingInAgain() {
+        fixture.addSyncedNote(KEY, "synced")
+        save("before the logout")
+        logOut()
+        fixture.pool.runAll()
+
+        fixture.addSyncedNote(KEY, "synced")
+        save("after the login")
+        fixture.pool.runAll()
+        assertEquals("after the login", fixture.storedContent(KEY))
+
+        bucket.get(KEY).delete()
+        // Simperium makes a delete wait while the note is locked by a save. Were it still locked, this would hang.
+        val delete = thread { fixture.pool.runAll() }
+        delete.join(5_000)
+        assertTrue(fixture.store.rows.isEmpty())
+    }
+
+    @Test
+    fun theSameNoteCanBeSavedAgainBeforeTheOldSavesHaveRun() {
+        fixture.addSyncedNote(KEY, "synced")
+        save("before the logout")
+        logOut()
+
+        fixture.addSyncedNote(KEY, "synced")
+        save("after the login")
+        fixture.pool.runAll()
+
+        assertEquals("after the login", fixture.storedContent(KEY))
+    }
+
+    private fun logOut() = backgroundWrites.discardDuring { bucket.reset() }
+
+    private fun save(content: String) {
+        val note: Note = bucket.get(KEY)
+        note.content = content
+        note.save()
+    }
+
+    companion object {
+        private const val KEY = "note"
+    }
+}

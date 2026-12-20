@@ -62,6 +62,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.USER_SIGNED_IN
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.models.hasUnstoredChanges
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.search.SearchQueryBuilder.Companion.TAG_PREFIX
 import com.automattic.simplenote.usecases.GetTagsUseCase
@@ -153,6 +154,7 @@ class NotesActivity :
     private var mIsRejectedLoginPostponed = false
     private var mIsExportingUnsyncedNotes = false
     private var mIsCheckingUnsyncedNotes = false
+    private var mNoteSavesDuringCheck: NoteSaves? = null
     private var mUnsyncedNotesDialog: AlertDialog? = null
 
     @Inject
@@ -416,21 +418,50 @@ class NotesActivity :
 
         // The two-pane editor saves its text first, so that the check sees it.
         val paneSavesBeforeCheck = saveEditorPane()
+        // A note saved during the check, e.g. a tag or a pin, can land in a row the check has already read.
+        val noteSaves = NoteSaves().also { mNoteSavesDuringCheck = it }
+        mNotesBucket.addOnSaveObjectListener(noteSaves)
 
         mIsCheckingUnsyncedNotes = true
         PreferencesStreams.hasUnsyncedNotes(lifecycleScope, notesRepository, null) { hasUnsyncedNotes ->
             mIsCheckingUnsyncedNotes = false
             // Another screen came on top during the check: onResume asks again.
             if (!mIsResumed || !isLoginRejected()) {
+                stopWatchingNoteSaves()
                 return@hasUnsyncedNotes
             }
             if (hasUnsyncedNotes) {
+                stopWatchingNoteSaves()
                 showRejectedLoginWarning()
-            } else if (saveEditorPane() != paneSavesBeforeCheck) {
-                // The pane saved text typed during the check, which the check did not see.
+                return@hasUnsyncedNotes
+            }
+
+            val isPaneSaved = saveEditorPane() != paneSavesBeforeCheck
+            stopWatchingNoteSaves()
+            // The bucket reports a save once it is stored, so a save not stored yet counts too. No changes arrive
+            // from the server while the login is rejected, so checking again ends.
+            if (isPaneSaved || noteSaves.isSaved || mNotesBucket.hasUnstoredChanges()) {
                 onLoginRejected()
             } else {
                 logOutAfterRejectedLogin()
+            }
+        }
+    }
+
+    private fun stopWatchingNoteSaves() {
+        mNoteSavesDuringCheck?.let { mNotesBucket.removeOnSaveObjectListener(it) }
+        mNoteSavesDuringCheck = null
+    }
+
+    /** Whether the bucket stored a note save with changes to sync since it started listening. */
+    private class NoteSaves : Bucket.OnSaveObjectListener<Note> {
+        @Volatile
+        var isSaved = false
+            private set
+
+        override fun onSaveObject(bucket: Bucket<Note>?, note: Note?) {
+            if (note != null && !note.isSaveWithNothingToSync) {
+                isSaved = true
             }
         }
     }
@@ -533,6 +564,7 @@ class NotesActivity :
         clearShareLockExemption()
         // A recreated activity shows the warning again when it resumes.
         mUnsyncedNotesDialog?.dismiss()
+        stopWatchingNoteSaves()
         super.onDestroy()
     }
 

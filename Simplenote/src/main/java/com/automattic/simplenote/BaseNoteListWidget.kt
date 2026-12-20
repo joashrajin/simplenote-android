@@ -21,14 +21,11 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGE
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_SIGN_IN_TAPPED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_TAPPED
 import com.automattic.simplenote.di.AppEntryPoint
-import com.automattic.simplenote.models.Note
-import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.WidgetUtils.MINIMUM_HEIGHT_FOR_BUTTON
 import com.automattic.simplenote.utils.WidgetUtils.MINIMUM_WIDTH_FOR_BUTTON
 import com.automattic.simplenote.utils.WidgetUtils.getNoteListWidgetButtonPendingIntent
 import com.automattic.simplenote.utils.WidgetUtils.getNoteListWidgetLayoutPendingIntent
-import com.simperium.client.Bucket.ObjectCursor
 import com.simperium.client.User
 import dagger.hilt.android.EntryPointAccessors
 
@@ -96,14 +93,9 @@ abstract class BaseNoteListWidget : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        // The note-count query behind each update ran synchronously on Main; goAsync keeps the
-        // broadcast alive while the whole update runs on IO instead.
-        val pendingResult = goAsync()
-        WidgetStreams.runAsync(pendingResult) {
-            for (appWidgetId in appWidgetIds) {
-                val appWidgetOptions = appWidgetManager.getAppWidgetOptions(appWidgetId)
-                updateWidget(context, appWidgetManager, appWidgetId, appWidgetOptions)
-            }
+        for (appWidgetId in appWidgetIds) {
+            val appWidgetOptions = appWidgetManager.getAppWidgetOptions(appWidgetId)
+            updateWidget(context, appWidgetManager, appWidgetId, appWidgetOptions)
         }
     }
 
@@ -162,85 +154,49 @@ abstract class BaseNoteListWidget : AppWidgetProvider() {
             views.setViewVisibility(R.id.widget_list, View.GONE)
             views.setViewVisibility(R.id.widget_button, View.GONE)
         } else {
-            val repository = WidgetStreams.notesRepository(context)
-            val result = WidgetStreams.searchBlocking(repository, WidgetStreams.widgetListRequest(context))
-            var hasNotes = false
+            // Create intent to navigate to notes activity on widget click while loading
+            views.setOnClickPendingIntent(
+                R.id.widget_layout,
+                getNoteListWidgetLayoutPendingIntent(context, appWidgetId, NOTE_LIST_WIDGET_TAPPED)
+            )
 
-            if (result is NoteQueryResult.Notes) {
-                val cursor: ObjectCursor<Note> = result.cursor
-                try {
-                    hasNotes = cursor.count > 0
-                } finally {
-                    cursor.close()
-                }
-            }
+            // Create intent for note list widget service
+            val intent = Intent(context, serviceClass)
+            intent.putExtra(NoteListWidgetFactory.EXTRA_IS_LIGHT, isLight)
+            intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            views.setRemoteAdapter(R.id.widget_list, intent)
 
-            if (hasNotes) {
-                // Create intent to navigate to notes activity on widget click while loading
-                views.setOnClickPendingIntent(
-                    R.id.widget_layout,
-                    getNoteListWidgetLayoutPendingIntent(context, appWidgetId, NOTE_LIST_WIDGET_TAPPED)
+            // Create intent to navigate to note editor on note list item click
+            val intentItem = Intent(context, NoteEditorActivity::class.java)
+            val pendingIntentItem: PendingIntent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.getActivity(
+                    context,
+                    appWidgetId,
+                    intentItem,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
                 )
-
-                // Create intent for note list widget service
-                val intent = Intent(context, serviceClass)
-                intent.putExtra(NoteListWidgetFactory.EXTRA_IS_LIGHT, isLight)
-                intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-                views.setRemoteAdapter(R.id.widget_list, intent)
-
-                // Create intent to navigate to note editor on note list item click
-                val intentItem = Intent(context, NoteEditorActivity::class.java)
-                val pendingIntentItem: PendingIntent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    PendingIntent.getActivity(
-                        context,
-                        appWidgetId,
-                        intentItem,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-                    )
-                } else {
-                    // Pre-S PendingIntents are mutable by default, which this template requires so each
-                    // row's fillInIntent can merge; FLAG_MUTABLE cannot be passed below API 31.
-                    PendingIntent.getActivity(context, appWidgetId, intentItem, PendingIntent.FLAG_UPDATE_CURRENT)
-                }
-                views.setPendingIntentTemplate(R.id.widget_list, pendingIntentItem)
-
-                // Create intent to navigate to note editor on note list add button click
-                views.setOnClickPendingIntent(
-                    R.id.widget_button,
-                    getNoteListWidgetButtonPendingIntent(context, appWidgetId, NOTE_LIST_WIDGET_BUTTON_TAPPED)
-                )
-
-                views.setEmptyView(R.id.widget_list, R.id.widget_text)
-                views.setTextColor(
-                    R.id.widget_text,
-                    context.resources.getColor(titleColorRes, context.theme)
-                )
-                views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.empty_notes_widget))
-                views.setViewVisibility(R.id.widget_text, View.GONE)
-                views.setViewVisibility(R.id.widget_list, View.VISIBLE)
             } else {
-                // Create intent to navigate to notes activity on widget click
-                views.setOnClickPendingIntent(
-                    R.id.widget_layout,
-                    getNoteListWidgetLayoutPendingIntent(context, appWidgetId, NOTE_LIST_WIDGET_TAPPED)
-                )
-
-                // Create intent to navigate to note editor on note list add button click
-                views.setOnClickPendingIntent(
-                    R.id.widget_button,
-                    getNoteListWidgetButtonPendingIntent(context, appWidgetId, NOTE_LIST_WIDGET_BUTTON_TAPPED)
-                )
-
-                views.setTextColor(
-                    R.id.widget_text,
-                    context.resources.getColor(titleColorRes, context.theme)
-                )
-                views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.empty_notes_widget))
-                views.setViewVisibility(R.id.widget_text, View.VISIBLE)
-                views.setViewVisibility(R.id.widget_list, View.GONE)
+                // Pre-S PendingIntents are mutable by default, which this template requires so each
+                // row's fillInIntent can merge; FLAG_MUTABLE cannot be passed below API 31.
+                PendingIntent.getActivity(context, appWidgetId, intentItem, PendingIntent.FLAG_UPDATE_CURRENT)
             }
+            views.setPendingIntentTemplate(R.id.widget_list, pendingIntentItem)
+
+            // Create intent to navigate to note editor on note list add button click
+            views.setOnClickPendingIntent(
+                R.id.widget_button,
+                getNoteListWidgetButtonPendingIntent(context, appWidgetId, NOTE_LIST_WIDGET_BUTTON_TAPPED)
+            )
+
+            views.setEmptyView(R.id.widget_list, R.id.widget_text)
+            views.setTextColor(
+                R.id.widget_text,
+                context.resources.getColor(titleColorRes, context.theme)
+            )
+            views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.empty_notes_widget))
         }
 
+        // Also when signed out, so the previous account's rows are dropped before another account signs in.
         appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_list)
         appWidgetManager.updateAppWidget(appWidgetId, views)
     }

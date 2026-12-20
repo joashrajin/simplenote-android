@@ -279,7 +279,10 @@ class Note : BucketObject {
         tags.removeAll(tagsMatched)
 
         this.tags = tags
-        modificationDate = Calendar.getInstance()
+        if (!isDeleted) {
+            // Emptying the trash takes a later date for a note trashed since.
+            modificationDate = Calendar.getInstance()
+        }
 
         save()
     }

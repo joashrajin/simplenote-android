@@ -2398,6 +2398,10 @@ class NoteEditorFragment :
                     " / Characters: " + NoteUtils.getCharactersCount(note.content) +
                     " / Words: " + NoteUtils.getWordCount(note.content) + ")"
             )
+        } else if (mNote == null) {
+            // It was deleted since it was tapped. An editor without a note would drop what is typed in it.
+            onNoteMissing(hostActivity)
+            return
         }
 
         refreshContent(false)
@@ -2439,6 +2443,18 @@ class NoteEditorFragment :
         requireActivity().invalidateOptionsMenu()
         linkifyEditorContent()
         mIsLoadingNote = false
+    }
+
+    private fun onNoteMissing(hostActivity: Activity) {
+        Toast.makeText(hostActivity, R.string.open_note_error, Toast.LENGTH_SHORT).show()
+
+        if (hostActivity is NotesActivity) {
+            mIsLoadingNote = false
+            mContentEditText!!.addTextChangedListener(this)
+            setPlaceholderVisible(true)
+        } else {
+            hostActivity.finish()
+        }
     }
 
     private fun linkifyEditorContent() {

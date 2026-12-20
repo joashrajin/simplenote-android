@@ -134,12 +134,19 @@ class NotesBucketFixture(database: SQLiteDatabase? = null) {
     class GhostStore : GhostStorageProvider {
         private val ghosts = HashMap<String, Ghost>()
 
+        /** Runs before each read of a ghost. A cursor reads one for each of its notes. */
+        var beforeRead: () -> Unit = {}
+
         override fun hasChangeVersion(bucket: Bucket<*>?) = false
         override fun hasChangeVersion(bucket: Bucket<*>?, version: String?) = false
         override fun getChangeVersion(bucket: Bucket<*>?): String? = null
         override fun setChangeVersion(bucket: Bucket<*>?, version: String?) = Unit
         override fun hasGhost(bucket: Bucket<*>?, key: String) = key in ghosts
-        override fun getGhost(bucket: Bucket<*>?, key: String): Ghost = ghosts[key] ?: throw GhostMissingException()
+        override fun getGhost(bucket: Bucket<*>?, key: String): Ghost {
+            beforeRead()
+            return ghosts[key] ?: throw GhostMissingException()
+        }
+
         override fun getGhostVersion(bucket: Bucket<*>?, key: String): Int = getGhost(bucket, key).version
         override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost) {
             ghosts[ghost.simperiumKey] = ghost

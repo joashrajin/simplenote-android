@@ -15,6 +15,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -43,13 +44,11 @@ class NotesChangedInBulkTest {
 
     @Test
     fun emptyingALargeTrashDeletesEveryTrashedNoteAndNoOther() = runTest {
-        val repository =
-            SimperiumNotesRepository(fixture.bucket, SearchQueryBuilder(), coroutinesTestRule.testDispatcher)
         addNotes { isDeleted = true }
         fixture.addSyncedNote("kept", "kept")
         fixture.pool.holds = false
 
-        repository.emptyTrash()
+        notesRepository().emptyTrash()
 
         assertEquals(listOf("kept"), storedNotes().map { it.simperiumKey })
     }
@@ -116,6 +115,47 @@ class NotesChangedInBulkTest {
         assertEquals(listOf("kept"), storedNotes().map { it.simperiumKey })
     }
 
+    @Test
+    fun aNoteDeletedFromTheTrashIsGoneWithoutReadingEveryNote() = runTest {
+        addNotes { isDeleted = true }
+        storedNotes().forEach { it.delete() }
+        fixture.pool.runNext()
+        var ghostReads = 0
+        fixture.ghosts.beforeRead = { ghostReads++ }
+
+        assertNull(notesRepository().getNote("note0"))
+
+        assertEquals(1, ghostReads)
+    }
+
+    @Test
+    fun aNoteWithoutAGhostIsFoundWhileTheTrashIsEmptied() = runTest {
+        addTrashAndKeptNote()
+        fixture.ghosts.deleteGhost(fixture.bucket, LAST_KEY)
+        // The first read looks for the note's own ghost, the second is for the first row.
+        emptyTheTrashAtGhostRead(2)
+
+        assertEquals("kept", notesRepository().getNote(LAST_KEY)?.content)
+    }
+
+    private fun notesRepository() =
+        SimperiumNotesRepository(fixture.bucket, SearchQueryBuilder(), coroutinesTestRule.testDispatcher)
+
+    private fun addTrashAndKeptNote() {
+        addNotes { isDeleted = true }
+        fixture.addSyncedNote(LAST_KEY, "kept")
+        storedNotes().filter { it.isDeleted }.drop(NOTE_COUNT / 4).forEach { it.delete() }
+    }
+
+    private fun emptyTheTrashAtGhostRead(number: Int) {
+        var reads = 0
+        fixture.ghosts.beforeRead = {
+            if (++reads == number) {
+                fixture.pool.runAll()
+            }
+        }
+    }
+
     private fun addNotes(change: Note.() -> Unit) {
         val text = "x".repeat(NOTE_LENGTH)
         repeat(NOTE_COUNT) { fixture.addSyncedNote("note$it", text, change) }
@@ -140,5 +180,8 @@ class NotesChangedInBulkTest {
     companion object {
         private const val NOTE_COUNT = 300
         private const val NOTE_LENGTH = 20_000
+
+        // Rows are read in the order of their keys.
+        private const val LAST_KEY = "zzz"
     }
 }

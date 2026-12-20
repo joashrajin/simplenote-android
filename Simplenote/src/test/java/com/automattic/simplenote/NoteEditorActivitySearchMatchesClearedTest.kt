@@ -25,6 +25,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 import java.time.Duration
 
 /**
@@ -111,6 +112,18 @@ class NoteEditorActivitySearchMatchesClearedTest {
             scrollView.scrollY < scrolledDown
         )
         assertEquals("1", controller.get().findViewById<TextView>(R.id.text_position).text.toString())
+    }
+
+    @Test
+    fun theEditorClosesWhenItsNoteWasDeletedSinceItWasTapped() {
+        controller.pause().stop().destroy()
+        (application.mBuckets.notes.get(NOTE_KEY) as Note).delete()
+        waitUntil("the note is deleted") { storedContent() == null }
+
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, searchIntent()).setup()
+        waitUntil("the editor closes") { controller.get().isFinishing }
+
+        assertEquals(application.getString(R.string.open_note_error), ShadowToast.getTextOfLatestToast())
     }
 
     // The system saves the activity's state when it stops, kills the process in the background, and later rebuilds

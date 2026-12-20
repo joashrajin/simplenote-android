@@ -1,0 +1,135 @@
+package com.automattic.simplenote
+
+import android.content.Intent
+import android.os.Looper
+import androidx.preference.PreferenceManager
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.utils.PrefUtils
+import org.junit.After
+import org.junit.AfterClass
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.BeforeClass
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+
+/**
+ * An editor opened from a widget or a link can sit in a task of its own, so a logout elsewhere, e.g. from Settings,
+ * leaves it open on the old account's note. When it comes back with no user while an account is required, it closes
+ * and opens the note list, which asks for a login. The production Simplenote application runs, because the editor
+ * loads its note from the application's notes bucket. Robolectric's Bouncy Castle refuses version 1 BKS key stores
+ * unless told otherwise, and the Simperium client loads one for its pinned certificates.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class NoteEditorActivityLoggedOutTest {
+    private lateinit var application: Simplenote
+    private var controller: ActivityController<NoteEditorActivity>? = null
+
+    @Before
+    fun storeNote() {
+        application = ApplicationProvider.getApplicationContext()
+        // The application cancels its sync worker when an activity resumes.
+        WorkManagerTestInitHelper.initializeTestWorkManager(application)
+        val note: Note = application.mBuckets.notes.newObject(NOTE_KEY)
+        note.content = "Old account's note"
+        note.save()
+    }
+
+    @After
+    fun closeEditor() {
+        runCatching { controller?.pause()?.stop()?.destroy() }
+        application.mSimperium.user.accessToken = null
+    }
+
+    @Test
+    fun anEditorThatComesBackAfterALogoutClosesAndOpensTheNoteList() {
+        setAccountRequired(true)
+        signIn()
+        val controller = open()
+        assertFalse(controller.get().isFinishing)
+        controller.pause().stop()
+
+        // Settings, or a passcode reset, logged out in another task.
+        application.mSimperium.user.accessToken = null
+        controller.restart().resume()
+        idle()
+
+        assertTrue(controller.get().isFinishing)
+        val noteList = checkNotNull(shadowOf(controller.get()).nextStartedActivity)
+        assertEquals(Intent.FLAG_ACTIVITY_CLEAR_TOP, noteList.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        assertEquals(application.packageName, noteList.component?.packageName)
+    }
+
+    @Test
+    fun anEditorWithoutAnAccountStaysOpen() {
+        setAccountRequired(false)
+
+        val controller = open()
+
+        assertFalse(controller.get().isFinishing)
+        assertNull(shadowOf(controller.get()).nextStartedActivity)
+    }
+
+    // The note list handles a rejected login once the user is back on it, after the editor saved its text.
+    @Test
+    fun anEditorStaysOpenWhileTheLoginIsRejected() {
+        setAccountRequired(true)
+        signIn()
+
+        val controller = open()
+
+        assertFalse(controller.get().isFinishing)
+        assertNull(shadowOf(controller.get()).nextStartedActivity)
+    }
+
+    // A fresh Simperium client with no token reports NOT_AUTHORIZED, which is also what a rejected token leaves.
+    private fun signIn() {
+        application.mSimperium.user.accessToken = "token"
+    }
+
+    private fun open(): ActivityController<NoteEditorActivity> {
+        val intent = Intent(application, NoteEditorActivity::class.java)
+            .putExtra(NoteEditorFragment.ARG_ITEM_ID, NOTE_KEY)
+        val opened = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
+        controller = opened
+        idle()
+        return opened
+    }
+
+    private fun setAccountRequired(required: Boolean) {
+        PreferenceManager.getDefaultSharedPreferences(application).edit()
+            .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
+            .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, required)
+            .commit()
+    }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    companion object {
+        private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
+        private const val NOTE_KEY = "logged-out-editor-note"
+
+        @JvmStatic
+        @BeforeClass
+        fun allowSimperiumTrustStore() {
+            System.setProperty(BKS_V1_PROPERTY, "true")
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun restoreTrustStoreDefault() {
+            System.clearProperty(BKS_V1_PROPERTY)
+        }
+    }
+}

@@ -23,9 +23,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.never
+import org.mockito.kotlin.stub
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyBlocking
 import org.mockito.kotlin.whenever
+import org.mockito.kotlin.wheneverBlocking
 
 @ExperimentalCoroutinesApi
 class TagDialogViewModelTest {
@@ -126,7 +130,7 @@ class TagDialogViewModelTest {
         val newTagName = "tag2"
         viewModel.updateUiState(newTagName)
         whenever(fakeTagsRepository.isTagConflict(newTagName, tagName)).thenReturn(false)
-        whenever(fakeTagsRepository.renameTag(newTagName, tag)).thenReturn(true)
+        wheneverBlocking { fakeTagsRepository.renameTag(newTagName, tag) }.thenReturn(true)
 
         viewModel.renameTagIfValid()
 
@@ -154,7 +158,7 @@ class TagDialogViewModelTest {
         val newTagName = "tag2"
         viewModel.updateUiState(newTagName)
         whenever(fakeTagsRepository.isTagConflict(newTagName, tagName)).thenReturn(false)
-        whenever(fakeTagsRepository.renameTag(newTagName, tag)).thenReturn(false)
+        wheneverBlocking { fakeTagsRepository.renameTag(newTagName, tag) }.thenReturn(false)
 
         viewModel.renameTagIfValid()
 
@@ -166,7 +170,7 @@ class TagDialogViewModelTest {
     fun renameTagValid() = runTest {
         val newTagName = "tag2"
         viewModel.updateUiState(newTagName)
-        whenever(fakeTagsRepository.renameTag(newTagName, tag)).thenReturn(true)
+        wheneverBlocking { fakeTagsRepository.renameTag(newTagName, tag) }.thenReturn(true)
 
         viewModel.renameTag()
 
@@ -178,7 +182,7 @@ class TagDialogViewModelTest {
     fun renameTagError() = runTest {
         val newTagName = "tag2"
         viewModel.updateUiState(newTagName)
-        whenever(fakeTagsRepository.renameTag(newTagName, tag)).thenReturn(false)
+        wheneverBlocking { fakeTagsRepository.renameTag(newTagName, tag) }.thenReturn(false)
 
         viewModel.renameTag()
 
@@ -233,6 +237,51 @@ class TagDialogViewModelTest {
         assertEquals(2, gatingRepo.renameCalls)
         secondGate.complete(true)
         assertTrue(vm.event.value is TagDialogEvent.FinishEvent)
+    }
+
+    @Test
+    fun aSecondRenameIsIgnoredWhileOneIsRunning() {
+        val rename = startRename("tag2")
+
+        viewModel.renameTag()
+        viewModel.renameTagIfValid()
+
+        assertNull(viewModel.event.value)
+        rename.complete(true)
+        verifyBlocking(fakeTagsRepository) { renameTag(any(), any()) }
+        assertTrue(viewModel.event.value is TagDialogEvent.FinishEvent)
+    }
+
+    @Test
+    fun typingDuringARenameDoesNotAllowAnother() {
+        val rename = startRename("tag2")
+
+        viewModel.updateUiState("tag3")
+
+        assertEquals(true, viewModel.uiState.value?.isRenaming)
+        rename.complete(true)
+        assertEquals(false, viewModel.uiState.value?.isRenaming)
+    }
+
+    @Test
+    fun aFailedRenameCanBeTriedAgain() {
+        startRename("tag2").complete(false)
+        assertTrue(viewModel.event.value is TagDialogEvent.ShowErrorEvent)
+
+        startRename("tag3").complete(true)
+
+        assertTrue(viewModel.event.value is TagDialogEvent.FinishEvent)
+    }
+
+    private fun startRename(newTagName: String): CompletableDeferred<Boolean> {
+        val result = CompletableDeferred<Boolean>()
+        fakeTagsRepository.stub {
+            onBlocking { renameTag(newTagName, tag) } doSuspendableAnswer { result.await() }
+        }
+        viewModel.updateUiState(newTagName)
+        viewModel.renameTag()
+        assertEquals(true, viewModel.uiState.value?.isRenaming)
+        return result
     }
 
     private class GatingTagsRepository(

@@ -5,10 +5,11 @@ import android.database.CharArrayBuffer
 import com.simperium.client.*
 import org.json.JSONArray
 import java.util.*
+import java.util.concurrent.CopyOnWriteArrayList
 
 abstract class TestBucket<T : BucketObject>(name: String) : Bucket<T>(null, name, null, null, null, null) {
-    // Store objects in memory
-    private val objects: MutableList<T> = mutableListOf()
+    // Store objects in memory. A test can read them while the app changes them in the background.
+    private val objects: MutableList<T> = CopyOnWriteArrayList()
     var newObjectShouldFail = false
 
     private val onSaveListeners = Collections.synchronizedSet(HashSet<OnSaveObjectListener<T>>())
@@ -39,6 +40,7 @@ abstract class TestBucket<T : BucketObject>(name: String) : Bucket<T>(null, name
 
         val o = build(key)
         o.bucket = this
+        setGhost.invoke(o, Ghost(key))
 
         objects.add(o)
 
@@ -63,6 +65,8 @@ abstract class TestBucket<T : BucketObject>(name: String) : Bucket<T>(null, name
     override fun get(uuid: String?): T {
         return getObject(uuid)
     }
+
+    override fun containsKey(key: String?): Boolean = objects.any { it.simperiumKey == key }
 
     override fun sync(`object`: T?) {
         `object`?.let { o ->
@@ -110,6 +114,11 @@ abstract class TestBucket<T : BucketObject>(name: String) : Bucket<T>(null, name
         objects.clear()
     }
 
+    companion object {
+        // The real bucket gives each object a ghost. Kotlin can't call this from here.
+        private val setGhost = Syncable::class.java.getDeclaredMethod("setGhost", Ghost::class.java)
+            .apply { isAccessible = true }
+    }
 }
 
 class TestObjectCursor<T : BucketObject>(private val objects: MutableList<T>) : AbstractCursor(), Bucket.ObjectCursor<T> {

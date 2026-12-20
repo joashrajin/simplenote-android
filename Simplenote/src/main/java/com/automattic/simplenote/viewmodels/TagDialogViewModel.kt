@@ -70,6 +70,10 @@ class TagDialogViewModel @Inject constructor(
             return
         }
 
+        if (currentState.isRenaming) {
+            return
+        }
+
         // If the tag did not changed, do not anything
         if (currentState.tagName == currentState.oldTag.name) {
             _event.postValue(TagDialogEvent.FinishEvent)
@@ -101,13 +105,23 @@ class TagDialogViewModel @Inject constructor(
             return
         }
 
+        if (currentState.isRenaming) {
+            return
+        }
+
         renameJob = viewModelScope.launch {
             performRename(currentState)
         }
     }
 
     private suspend fun performRename(currentState: UiState) {
-        val result = tagsRepository.renameTag(currentState.tagName, currentState.oldTag)
+        _uiState.value = (_uiState.value ?: currentState).copy(isRenaming = true)
+        val result = try {
+            tagsRepository.renameTag(currentState.tagName, currentState.oldTag)
+        } finally {
+            _uiState.value = _uiState.value?.copy(isRenaming = false)
+        }
+
         if (result) {
             _event.postValue(TagDialogEvent.FinishEvent)
             AnalyticsTracker.track(
@@ -120,7 +134,12 @@ class TagDialogViewModel @Inject constructor(
         }
     }
 
-    data class UiState(val tagName: String, val oldTag: Tag, val errorMsg: Int? = null)
+    data class UiState(
+        val tagName: String,
+        val oldTag: Tag,
+        val errorMsg: Int? = null,
+        val isRenaming: Boolean = false,
+    )
 }
 
 sealed class TagDialogEvent {

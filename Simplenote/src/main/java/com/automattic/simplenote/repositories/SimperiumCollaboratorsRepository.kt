@@ -2,6 +2,7 @@ package com.automattic.simplenote.repositories
 
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.utils.Either
 import com.automattic.simplenote.utils.StrUtils.isEmail
 import com.simperium.client.Bucket
@@ -99,7 +100,7 @@ class SimperiumCollaboratorsRepository @Inject constructor(
 
     private suspend fun getNote(noteId: String) = withContext(ioDispatcher) {
         return@withContext try {
-            val note = notesBucket.get(noteId)
+            val note = notesBucket.getNewest(noteId)
             when (note.isDeleted) {
                 true -> Either.Left(CollaboratorsActionResult.NoteInTrash)
                 false -> Either.Right(note)

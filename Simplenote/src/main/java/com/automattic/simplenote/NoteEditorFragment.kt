@@ -1372,9 +1372,9 @@ class NoteEditorFragment :
         val note = mNote ?: return true
 
         // Simperium stored the update before reporting it, and the note may have been saved again since, e.g. by
-        // another editor. Show the stored note and save nothing, so the held copy cannot overwrite newer content.
+        // another editor. Show the newest save and save nothing, so the held copy cannot overwrite newer content.
         try {
-            mNote = mNotesBucket.get(note.simperiumKey)
+            mNote = mNotesBucket.getNewest(note.simperiumKey)
         } catch (exception: BucketObjectMissingException) {
             exception.printStackTrace()
         }

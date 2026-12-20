@@ -3,7 +3,6 @@ package com.automattic.simplenote.models
 import com.automattic.simplenote.models.Note.Companion.TAGS_PROPERTY
 import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
-import com.simperium.client.Bucket.ObjectCursor
 import com.simperium.client.BucketObject
 import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.BucketSchema
@@ -63,56 +62,40 @@ open class Tag : BucketObject {
         }
 
         // Get all notes with old tag to update.
-        val renamedNotes = findNotes(notesBucket, tagOld).use {
-            renameOnNotes(it, tagOldHash, tagNewHash, tagNewOnNotes)
+        val renameOnNotes = { notes: Query<Note> ->
+            // The query is only a pre-filter: skip notes that don't hold the old tag in any case.
+            notesBucket.changeNotes(notes, includeUnstored = true, { it.hasTagWithHash(tagOldHash) }) { note ->
+                // Create list of note's tags excluding every case variant of old tag.
+                val tagsNew = note.tags.filterTo(ArrayList<String>()) { TagUtils.hashTag(it) != tagOldHash }
+
+                // Add new tag if note doesn't already have same hashed tag.
+                if (tagsNew.none { TagUtils.hashTag(it) == tagNewHash }) {
+                    tagsNew.add(tagNewOnNotes)
+                }
+
+                // Add new tags to note and save it.
+                note.tags = tagsNew
+                note.save()
+            }
         }
+        var isFinished = renameOnNotes(findNotes(notesBucket, tagOld))
 
         // LIKE folds ASCII case only, so it misses notes holding a non-ASCII case or normalization variant of the
-        // old tag. Scan every note before the old tag can be deleted out from under them. The scan runs on the
-        // caller's thread, so skip it for ASCII names, which LIKE already matches in every case.
-        if (renamedNotes == 0 && tagOld.any { it.code > ASCII_MAX }) {
-            notesBucket.query().execute().use { renameOnNotes(it, tagOldHash, tagNewHash, tagNewOnNotes) }
+        // old tag. Scan every note before the old tag can be deleted out from under them. The scan reads the whole
+        // library, so skip it for ASCII names, which LIKE already matches in every case.
+        if (isFinished && tagOld.any { it.code > ASCII_MAX }) {
+            isFinished = renameOnNotes(notesBucket.query())
         }
 
-        if (!isOldIdEqualToNewHash) {
+        if (isFinished && !isOldIdEqualToNewHash) {
             delete()
         }
     }
 
-    private fun renameOnNotes(
-        notes: ObjectCursor<Note>,
-        tagOldHash: String,
-        tagNewHash: String,
-        tagNewOnNotes: String,
-    ): Int {
-        var renamed = 0
-        while (notes.moveToNext()) {
-            val note = notes.getObject()
-            val tags = note.tags
+    private fun Note.hasTagWithHash(hash: String) = tags.any { TagUtils.hashTag(it) == hash }
 
-            // The cursor is only a pre-filter: skip notes that don't hold the old tag in any case.
-            if (tags.none { TagUtils.hashTag(it) == tagOldHash }) {
-                continue
-            }
-
-            // Create list of note's tags excluding every case variant of old tag.
-            val tagsNew = tags.filterTo(ArrayList<String>()) { TagUtils.hashTag(it) != tagOldHash }
-
-            // Add new tag if note doesn't already have same hashed tag.
-            if (tagsNew.none { TagUtils.hashTag(it) == tagNewHash }) {
-                tagsNew.add(tagNewOnNotes)
-            }
-
-            // Add new tags to note and save it.
-            note.tags = tagsNew
-            note.save()
-            renamed++
-        }
-        return renamed
-    }
-
-    fun findNotes(notesBucket: Bucket<Note>, name: String): ObjectCursor<Note> =
-        notesBucket.query().where(TAGS_PROPERTY, ComparisonType.LIKE, name).execute()
+    fun findNotes(notesBucket: Bucket<Note>, name: String): Query<Note> =
+        notesBucket.query().where(TAGS_PROPERTY, ComparisonType.LIKE, name)
 
     class Schema : BucketSchema<Tag>() {
         init {

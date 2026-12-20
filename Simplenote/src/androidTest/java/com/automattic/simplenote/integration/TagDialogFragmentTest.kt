@@ -1,5 +1,6 @@
 package com.automattic.simplenote.integration
 
+import android.os.SystemClock
 import androidx.fragment.app.DialogFragment
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions
@@ -55,6 +56,7 @@ class TagDialogFragmentTest : BaseUITest() {
                 .check(matches(isDisplayed()))
                 .perform(click())
 
+        waitUntil("tag1 is renamed") { getTag("tag1") == null }
         val tag1 = getTag("tag1")
         val tag5 = getTag("tag5")
 
@@ -212,6 +214,7 @@ class TagDialogFragmentTest : BaseUITest() {
                 .check(matches(isDisplayed()))
                 .perform(click())
 
+        waitUntil("tag2 is renamed") { getTag("tag2") == null }
         val tag1 = getTag("tag1")
         val tag2 = getTag("tag2")
         val tag3 = getTag("tag3")
@@ -334,6 +337,7 @@ class TagDialogFragmentTest : BaseUITest() {
         onView(withText(mergeText))
                 .perform(click())
 
+        waitUntil("tag2 is merged") { getTag("tag2") == null }
         val tag1 = getTag("tag1")
         val tag2 = getTag("tag2")
         val tag3 = getTag("tag3")
@@ -377,6 +381,9 @@ class TagDialogFragmentTest : BaseUITest() {
                 .perform(click())
 
         val okText = getResourceString(android.R.string.ok)
+        waitUntil("the error shows") {
+            runCatching { onView(withText(okText)).check(matches(isDisplayed())) }.isSuccess
+        }
         onView(withText(okText))
                 .check(matches(isDisplayed()))
                 .perform(click())
@@ -388,6 +395,15 @@ class TagDialogFragmentTest : BaseUITest() {
         assertNull(tag5)
         assertEquals(tagsBucket.count(), 1)
         assertEquals(note.tags, listOf("tag1"))
+    }
+
+    // The rename runs in the background, where Espresso doesn't wait for it.
+    private fun waitUntil(what: String, condition: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (!condition()) {
+            assertTrue("Timed out waiting until $what", SystemClock.uptimeMillis() < deadline)
+            SystemClock.sleep(50)
+        }
     }
 
     private fun launchFragment(tagName: String) {

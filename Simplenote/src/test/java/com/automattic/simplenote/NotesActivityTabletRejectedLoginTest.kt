@@ -43,7 +43,8 @@ import java.util.Calendar
 
 /**
  * A rejected login on a large screen, with the real two-pane editor and notes bucket. Text typed in the pane, before
- * the rejection or while the unsynced-notes check runs, counts as unsynced: the warning shows and nothing is deleted.
+ * the rejection or while the unsynced-notes check runs, counts as unsynced, and so does a tag added in the pane while
+ * the check runs: the warning shows and nothing is deleted.
  * The production Simplenote application runs, because the editor loads its notes from the application's notes
  * bucket. Robolectric's Bouncy Castle refuses version 1 BKS key stores unless told otherwise, and the Simperium client
  * loads one for its pinned certificates. The note list's session is a mock, so the real client has no token and its
@@ -89,10 +90,13 @@ class NotesActivityTabletRejectedLoginTest {
 
     @After
     fun closeNotes() {
-        runCatching { controller.pause().stop().destroy() }
-        authUtils.close()
+        // These come first, as a setup that failed leaves authUtils unset.
         reset(rejectedUser, rejectedSession)
         dropApplicationTrackers()
+        runCatching { controller.pause().stop().destroy() }
+        if (::authUtils.isInitialized) {
+            authUtils.close()
+        }
     }
 
     @Test
@@ -116,6 +120,24 @@ class NotesActivityTabletRejectedLoginTest {
         waitUntil("the warning shows") { isWarningShowing() }
 
         assertNothingDeleted()
+    }
+
+    @Test
+    fun aTagAddedInThePaneWhileTheCheckRunsGetsTheWarning() {
+        openNotes()
+
+        // The check reads the store off the main thread and its answer waits for the main thread, so the tag comes
+        // after the check has read every note.
+        rejectLogin()
+        Thread.sleep(CHECK_MILLIS)
+        pane().onTagAdded(ADDED_TAG)
+        waitUntil("the warning shows") { isWarningShowing() }
+
+        settle()
+        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        assertEquals(2, application.mBuckets.notes.count())
+        assertEquals(OPEN_CONTENT, storedContent(OPEN_KEY))
+        assertTrue(application.mBuckets.notes.get(OPEN_KEY).tags.contains(ADDED_TAG))
     }
 
     private fun assertNothingDeleted() {
@@ -209,6 +231,8 @@ class NotesActivityTabletRejectedLoginTest {
     companion object {
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val SETTLE_MILLIS = 1_500L
+        private const val CHECK_MILLIS = 1_000L
+        private const val ADDED_TAG = "added-during-check"
         private const val OPEN_KEY = "tablet-rejected-login-open-note"
         private const val OTHER_KEY = "tablet-rejected-login-other-note"
         private const val OPEN_CONTENT = "Open note"

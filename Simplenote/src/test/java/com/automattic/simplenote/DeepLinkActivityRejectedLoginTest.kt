@@ -15,7 +15,6 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -24,6 +23,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.reset
@@ -45,10 +45,12 @@ class DeepLinkActivityRejectedLoginTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
 
+    private var storedStatus = User.Status.NOT_AUTHORIZED
+    private var storedEmail: String? = STORED_EMAIL
     private val user = mock<User> {
-        on { status } doReturn User.Status.NOT_AUTHORIZED
+        on { status } doAnswer { storedStatus }
         on { hasAccessToken() } doReturn true
-        on { email } doReturn STORED_EMAIL
+        on { email } doAnswer { storedEmail }
     }
     private val simperium = mock<Simperium> { on { user } doReturn user }
 
@@ -78,6 +80,44 @@ class DeepLinkActivityRejectedLoginTest {
         val activity = launch(authCodeLink(OTHER_EMAIL_BASE64))
 
         assertOpenedTheNoteListWithoutLoggingIn(activity)
+    }
+
+    @Test
+    fun aTokenLinkWithNoStoredEmailOpensTheNoteListWithoutLoggingIn() {
+        storedEmail = null
+
+        val activity = launch(tokenLink(OTHER_EMAIL_BASE64))
+
+        assertOpenedTheNoteListWithoutLoggingIn(activity)
+    }
+
+    @Test
+    fun anAuthCodeLinkWithNoStoredEmailOpensTheNoteListWithoutTheCodeLogin() {
+        storedEmail = null
+
+        val activity = launch(authCodeLink(OTHER_EMAIL_BASE64))
+
+        assertOpenedTheNoteListWithoutLoggingIn(activity)
+    }
+
+    // After a cold start the stored login counts as logged out until the server accepts it, though it isn't rejected.
+    // A link for another account then says that an account is already logged in, as it does once the login is accepted.
+    @Test
+    fun aTokenLinkForAnotherAccountWhileTheStoredLoginIsUncheckedSaysAnAccountIsLoggedIn() {
+        storedStatus = User.Status.UNKNOWN
+
+        val activity = launch(tokenLink(OTHER_EMAIL_BASE64))
+
+        assertOpenedTheNoteListWithoutLoggingIn(activity, isAlreadyLoggedInShown = true)
+    }
+
+    @Test
+    fun anAuthCodeLinkForAnotherAccountWhileTheStoredLoginIsUncheckedSaysAnAccountIsLoggedIn() {
+        storedStatus = User.Status.UNKNOWN
+
+        val activity = launch(authCodeLink(OTHER_EMAIL_BASE64))
+
+        assertOpenedTheNoteListWithoutLoggingIn(activity, isAlreadyLoggedInShown = true)
     }
 
     @Test
@@ -114,13 +154,16 @@ class DeepLinkActivityRejectedLoginTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
-    private fun assertOpenedTheNoteListWithoutLoggingIn(activity: DeepLinkActivity) {
+    private fun assertOpenedTheNoteListWithoutLoggingIn(
+        activity: DeepLinkActivity,
+        isAlreadyLoggedInShown: Boolean = false
+    ) {
         assertNull(ShadowDialog.getLatestDialog()?.takeIf { it.isShowing })
         assertTrue(ScreenshotAccountRepository.tokenLogins.isEmpty())
         val started = shadowOf(activity).nextStartedActivity
         assertNotNull(started)
         assertNotEquals(SimplenoteAuthenticationActivity::class.java.name, started.component?.className)
-        assertFalse(started.getBooleanExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, false))
+        assertEquals(isAlreadyLoggedInShown, started.getBooleanExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, false))
         assertNull(shadowOf(activity).nextStartedActivity)
         assertTrue(activity.isFinishing)
     }

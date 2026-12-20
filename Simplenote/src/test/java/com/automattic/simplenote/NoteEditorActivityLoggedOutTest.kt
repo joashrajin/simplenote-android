@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.content.Intent
+import android.os.Bundle
 import android.os.Looper
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
@@ -45,9 +46,12 @@ class NoteEditorActivityLoggedOutTest {
 
     // A user with no token reports NOT_AUTHORIZED, and so does a rejected token until the note list logs out.
     private var hasToken = false
+    private var userStatus = User.Status.NOT_AUTHORIZED
+    private var userEmail: String? = null
     private val user = mock<User> {
-        on { status } doReturn User.Status.NOT_AUTHORIZED
+        on { status } doAnswer { userStatus }
         on { hasAccessToken() } doAnswer { hasToken }
+        on { email } doAnswer { userEmail }
     }
     private val simperium = mock<Simperium> { on { user } doReturn user }
 
@@ -111,12 +115,78 @@ class NoteEditorActivityLoggedOutTest {
         assertNull(shadowOf(controller.get()).nextStartedActivity)
     }
 
-    private fun open(): ActivityController<NoteEditorActivity> {
+    // Another account logged in elsewhere, e.g. from the note list after a logout, while a widget's editor waited.
+    @Test
+    fun anEditorFromAnotherAccountClosesWhenItComesBack() {
+        signIn(ACCOUNT_A)
+        val controller = open()
+        controller.pause().stop()
+
+        signIn(ACCOUNT_B)
+        controller.restart().resume()
+        idle()
+
+        assertTrue(controller.get().isFinishing)
+        assertEquals(application.packageName, shadowOf(controller.get()).nextStartedActivity?.component?.packageName)
+    }
+
+    @Test
+    fun anEditorRecreatedFromItsSavedStateStillKnowsItsAccount() {
+        signIn(ACCOUNT_A)
+        val first = open()
+        val savedState = Bundle()
+        first.pause().stop().saveInstanceState(savedState).destroy()
+
+        signIn(ACCOUNT_B)
+        val recreated = open(savedState)
+
+        assertTrue(recreated.get().isFinishing)
+    }
+
+    // Notes written without an account are kept when one logs in, so the editor goes on with its note.
+    @Test
+    fun anEditorOpenedWithoutAnAccountStaysOpenAfterALogin() {
+        val controller = open()
+        controller.pause().stop()
+
+        signIn(ACCOUNT_B)
+        controller.restart().resume()
+        idle()
+
+        assertFalse(controller.get().isFinishing)
+        assertNull(shadowOf(controller.get()).nextStartedActivity)
+    }
+
+    @Test
+    fun anEditorStaysOpenForTheSameAccountInAnotherCase() {
+        signIn(ACCOUNT_A)
+        val controller = open()
+        controller.pause().stop()
+
+        signIn(ACCOUNT_A.uppercase())
+        controller.restart().resume()
+        idle()
+
+        assertFalse(controller.get().isFinishing)
+        assertNull(shadowOf(controller.get()).nextStartedActivity)
+    }
+
+    private fun signIn(email: String) {
+        hasToken = true
+        userStatus = User.Status.AUTHORIZED
+        userEmail = email
+    }
+
+    private fun open(savedState: Bundle? = null): ActivityController<NoteEditorActivity> {
         val intent = Intent(application, NoteEditorActivity::class.java)
             .putExtra(NoteEditorFragment.ARG_ITEM_ID, NOTE_KEY)
-        val opened = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).create()
+        val opened = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).create(savedState)
         opened.get().mSimperium = simperium
-        opened.start().postCreate(null).resume().visible()
+        opened.start()
+        if (savedState != null) {
+            opened.restoreInstanceState(savedState)
+        }
+        opened.postCreate(savedState).resume().visible()
         controller = opened
         idle()
         return opened
@@ -134,6 +204,8 @@ class NoteEditorActivityLoggedOutTest {
     companion object {
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val NOTE_KEY = "logged-out-editor-note"
+        private const val ACCOUNT_A = "a@example.com"
+        private const val ACCOUNT_B = "b@example.com"
 
         @JvmStatic
         @BeforeClass

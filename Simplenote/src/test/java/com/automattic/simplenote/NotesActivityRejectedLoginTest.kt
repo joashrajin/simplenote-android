@@ -317,8 +317,59 @@ class NotesActivityRejectedLoginTest {
 
         rejectLogin(activity, times = 1)
 
-        assertEquals(listOf("save pane", "check", "clear pane", "logout"), events)
+        // Saved again after the check, so that text typed during the check is not logged out.
+        assertEquals(listOf("save pane", "check", "save pane", "clear pane", "logout"), events)
         assertEquals(1, loginRequests(activity))
+    }
+
+    @Test
+    fun aWarningForALoginNoLongerRejectedClosesOnResume() {
+        checkUnsyncedNotes = { true }
+        val controller = launch()
+        assertEquals(1, showingDialogs().size)
+
+        // E.g. a login link for the same account logged in again meanwhile.
+        userStatus = User.Status.AUTHORIZED
+        controller.pause().resume()
+        idle()
+
+        assertEquals(0, showingDialogs().size)
+        assertFalse("logout" in events)
+    }
+
+    @Test
+    fun logOutAnywayDoesNothingOnceTheLoginIsNoLongerRejected() {
+        checkUnsyncedNotes = { true }
+        val activity = launch().get()
+        val dialog = warning()
+
+        userStatus = User.Status.AUTHORIZED
+        click(dialog, DialogInterface.BUTTON_POSITIVE)
+
+        assertFalse("logout" in events)
+        assertEquals(0, loginRequests(activity))
+    }
+
+    // Settings takes over Simperium's one status listener and never gives it back.
+    @Test
+    fun aRejectedLoginAfterAVisitToSettingsStillReachesTheNoteList() {
+        val listener = arrayOfNulls<User.StatusChangeListener>(1)
+        doAnswer { invocation ->
+            listener[0] = invocation.getArgument(0)
+            null
+        }.whenever(simperium).setUserStatusChangeListener(any())
+        userStatus = User.Status.AUTHORIZED
+        val controller = launch()
+        simperium.setUserStatusChangeListener { }
+
+        controller.pause().resume()
+        idle()
+        userStatus = User.Status.NOT_AUTHORIZED
+        listener[0]!!.onUserStatusChange(User.Status.NOT_AUTHORIZED)
+        idle()
+
+        assertEquals(listOf("check", "logout"), events)
+        assertEquals(1, loginRequests(controller.get()))
     }
 
     @Test
@@ -379,7 +430,11 @@ class NotesActivityRejectedLoginTest {
     private fun showEditorPane(activity: NotesActivity) {
         val editorPane = mock<NoteEditorFragment>()
         pane = editorPane
-        doAnswer { events += "save pane" }.whenever(editorPane).saveNoteNow()
+        // The pane saves nothing new: its save count stays the same.
+        doAnswer {
+            events += "save pane"
+            0
+        }.whenever(editorPane).saveNoteNow()
         doAnswer { events += "clear pane" }.whenever(editorPane).setPlaceholderVisible(true)
         NotesActivity::class.java.getDeclaredField("mNoteEditorFragment")
             .apply { isAccessible = true }

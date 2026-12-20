@@ -52,6 +52,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowActivity.IntentForResult
+import java.time.Duration
 
 /**
  * Pins what NotesActivity launches for a result and what it does when each result comes back:
@@ -87,6 +88,7 @@ class NotesActivityResultTest {
 
     @After
     fun tearDown() {
+        ScreenshotHarness.settle()
         AnalyticsTracker.isAnalyticsEnabled = { Simplenote.analyticsIsEnabled() }
         trackers().clear()
         NoteListAdapter.setDiffExecutorForTesting(null)
@@ -156,7 +158,7 @@ class NotesActivityResultTest {
         val data = Intent().putExtra(Simplenote.DELETED_NOTE_ID, "note-1")
 
         shadowOf(activity).receiveResult(openEditor(activity).intent, Activity.RESULT_OK, data)
-        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
 
         assertEquals(appContext().getString(R.string.note_deleted), undoBarText(activity))
     }
@@ -228,7 +230,7 @@ class NotesActivityResultTest {
         val data = selectedNoteResult().putExtra(Simplenote.DELETED_NOTE_ID, "note-1")
 
         shadowOf(activity).receiveResult(request.intent, Activity.RESULT_OK, data)
-        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
 
         assertEquals(appContext().getString(R.string.note_deleted), undoBarText(activity))
         verify(editor, never()).setNote(any(), anyOrNull())
@@ -261,7 +263,7 @@ class NotesActivityResultTest {
 
         val data = Intent().putExtra(Simplenote.DELETED_NOTE_ID, "note-1")
         shadowOf(activity).receiveResult(request.intent, Activity.RESULT_OK, data)
-        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
 
         assertEquals(appContext().getString(R.string.note_deleted), undoBarText(activity))
     }
@@ -290,7 +292,7 @@ class NotesActivityResultTest {
 
         val data = Intent().putExtra(Simplenote.DELETED_NOTE_ID, "new-note")
         shadowOf(activity).receiveResult(request.intent, Activity.RESULT_OK, data)
-        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
 
         assertEquals(appContext().getString(R.string.note_deleted), undoBarText(activity))
     }
@@ -306,7 +308,7 @@ class NotesActivityResultTest {
         val recreated = controller.get()
         val data = Intent().putExtra(Simplenote.DELETED_NOTE_ID, "note-1")
         shadowOf(recreated).callOnActivityResult(requestCode, Activity.RESULT_OK, data)
-        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
 
         assertEquals(appContext().getString(R.string.note_deleted), undoBarText(recreated))
     }

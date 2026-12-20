@@ -25,6 +25,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 
 /**
  * Dispatches system-bar and IME insets to the editor's root and checks that the toolbar and the
@@ -142,15 +143,21 @@ class NoteEditorActivityInsetsTest {
         layOut(root, HEIGHT, WIDTH)
 
         // The editor shows its snackbars from inside the pager, so they are added to the root.
-        Snackbar.make(activity.findViewById(R.id.pager), "Link copied", Snackbar.LENGTH_INDEFINITE).show()
-        shadowOf(Looper.getMainLooper()).idle()
-        val snackbar = (root as ViewGroup).getChildAt(root.childCount - 1)
-        ViewCompat.dispatchApplyWindowInsets(root, insets)
-        layOut(root, HEIGHT, WIDTH)
+        val bottomBar = Snackbar.make(activity.findViewById(R.id.pager), "Link copied", Snackbar.LENGTH_INDEFINITE)
+        bottomBar.show()
+        try {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+            val snackbar = (root as ViewGroup).getChildAt(root.childCount - 1)
+            ViewCompat.dispatchApplyWindowInsets(root, insets)
+            layOut(root, HEIGHT, WIDTH)
 
-        // The root's padding already keeps the snackbar off the bar: the gap on the bar's side matches the other.
-        val bounds = snackbar.boundsIn(root)
-        assertEquals(bounds.left, HEIGHT - navigationBar - bounds.right)
+            // The root's padding already keeps the snackbar off the bar: the gap on the bar's side matches the other.
+            val bounds = snackbar.boundsIn(root)
+            assertEquals(bounds.left, HEIGHT - navigationBar - bounds.right)
+        } finally {
+            bottomBar.dismiss()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+        }
     }
 
     private fun launch(withSearchMatches: Boolean = false): NoteEditorActivity {

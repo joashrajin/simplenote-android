@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
+import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.viewmodels.NoteListUpdate
@@ -54,6 +55,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
+import java.time.Duration
 import java.util.concurrent.Executor
 
 /**
@@ -84,6 +86,7 @@ class NoteListFragmentGapsTest {
 
     @After
     fun tearDown() {
+        ScreenshotHarness.settle()
         analytics.close()
         NoteListAdapter.setDiffExecutorForTesting(null)
         controllers.asReversed().forEach { it.pause().stop().destroy() }
@@ -253,7 +256,7 @@ class NoteListFragmentGapsTest {
         assertEquals(View.VISIBLE, row.deleteVisibility)
 
         row.view.findViewById<ImageButton>(R.id.suggestion_delete).performClick()
-        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
 
         val snackbarText = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
         assertNotNull(snackbarText)

@@ -46,7 +46,7 @@ class ScreenshotTagsRepository : TagsRepository {
     override fun isTagMissing(tagName: String): Boolean = false
     override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
     override fun getCanonicalTagName(tagName: String): String = tagName
-    override fun renameTag(tagName: String, oldTag: Tag): Boolean = true
+    override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = true
     override suspend fun allTags(): List<TagItem> = ScreenshotHarness.SAMPLE_TAG_ITEMS
     override suspend fun searchTags(query: String): List<TagItem> =
         ScreenshotHarness.SAMPLE_TAG_ITEMS.filter { it.tag.name.contains(query, ignoreCase = true) }
@@ -59,6 +59,7 @@ class ScreenshotTagsRepository : TagsRepository {
         ScreenshotHarness.SAMPLE_TAG_ITEMS.map { it.tag.name }
 
     override suspend fun deleteTag(tag: Tag) = Unit
+    override suspend fun isTagOnNotes(tag: Tag): Boolean = false
     override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
 }
 

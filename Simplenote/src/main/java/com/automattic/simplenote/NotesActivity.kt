@@ -477,6 +477,11 @@ class NotesActivity :
     }
 
     private fun logOutAndFinish() {
+        // An import from Settings keeps saving notes after logout empties the store, so it has to finish first.
+        if (PreferencesStreams.isImportRunning) {
+            Toast.makeText(this, R.string.import_in_progress_log_out, Toast.LENGTH_SHORT).show()
+            return
+        }
         AuthUtils.logOut(this)
         finish()
     }

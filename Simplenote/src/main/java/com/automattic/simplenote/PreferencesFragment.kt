@@ -70,6 +70,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     private lateinit var analyticsSwitch: SwitchPreferenceCompat
     private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
     private var unsyncedNotesCheck: Job? = null
+    private var importNotesJob: Job? = null
 
     // Registered as properties so they exist before the fragment is STARTED. The document intents are built by
     // hand rather than through OpenDocument/CreateDocument, which would drop CATEGORY_OPENABLE.
@@ -107,6 +108,8 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
 
             if (mSimperium.needsAuthorization()) {
                 loginLauncher.launch(Intent(activity, SimplenoteAuthenticationActivity::class.java))
+            } else if (PreferencesStreams.isImportRunning) {
+                toast(R.string.import_in_progress_log_out)
             } else {
                 unsyncedNotesCheck = PreferencesStreams.hasUnsyncedNotes(
                     viewLifecycleOwner.lifecycleScope,
@@ -150,6 +153,11 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
                 AnalyticsTracker.CATEGORY_NOTE,
                 "preferences_import_data_button"
             )
+
+            if (PreferencesStreams.isImportRunning) {
+                toast(R.string.import_in_progress)
+                return@setOnPreferenceClickListener true
+            }
 
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
@@ -413,6 +421,12 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     private fun logOut() {
+        // The import keeps saving notes after logout empties the store, so it has to finish first.
+        if (PreferencesStreams.isImportRunning) {
+            toast(R.string.import_in_progress_log_out)
+            return
+        }
+
         AppLog.add(AppLog.Type.ACTION, "Tapped logout button (PreferencesFragment)")
         AnalyticsTracker.track(
             AnalyticsTracker.Stat.USER_SIGNED_OUT,
@@ -522,33 +536,41 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     private fun importData(uri: Uri) {
-        try {
-            AppLog.add(AppLog.Type.IMPORT, "Importing notes from $uri.")
+        if (importNotesJob?.isActive == true) {
+            return
+        }
 
-            val activity = activity
-            if (activity == null) {
-                AppLog.add(AppLog.Type.IMPORT, "Could not import notes since activity is null")
-                return
-            }
+        AppLog.add(AppLog.Type.IMPORT, "Importing notes from $uri.")
 
-            Importer.fromUri(activity, uri, notesRepository, tagsRepository)
-            toast(R.string.import_message_success)
+        // Capture applicationContext and repositories while the fragment is attached; the import
+        // itself must not hold a reference to the fragment or activity since it completes under
+        // NonCancellable even if the fragment is destroyed mid-import.
+        val appContext = requireContext().applicationContext
+        val notesRepo = notesRepository
+        val tagsRepo = tagsRepository
 
-            AppLog.add(AppLog.Type.IMPORT, "Notes imported correctly!")
-        } catch (e: Importer.ImportException) {
-            when (e.reason) {
-                Importer.FailureReason.FileError -> {
-                    AppLog.add(AppLog.Type.IMPORT, "File error while importing note. Exception: " + e.message)
-                    toast(R.string.import_error_file)
-                }
-                Importer.FailureReason.ParseError -> {
-                    AppLog.add(AppLog.Type.IMPORT, "Parse error while importing note. Exception: " + e.message)
-                    toast(R.string.import_error_parse)
-                }
-                Importer.FailureReason.UnknownExportType -> {
-                    AppLog.add(AppLog.Type.IMPORT, "Unknown error while importing note. Exception: " + e.message)
-                    toast(R.string.import_unknown)
-                }
+        val job = PreferencesStreams.importNotes(
+            lifecycleScope,
+            importNotesJob,
+            { Importer.fromUri(appContext, uri, notesRepo, tagsRepo) },
+            ::onImportResult,
+            onFinished = { logImportResult(it) },
+        )
+        if (job == null) {
+            AppLog.add(AppLog.Type.IMPORT, "Another import is still running.")
+            toast(R.string.import_in_progress)
+            return
+        }
+        importNotesJob = job
+    }
+
+    private fun onImportResult(result: PreferencesStreams.ImportResult) {
+        when (result) {
+            PreferencesStreams.ImportResult.Success -> toast(R.string.import_message_success)
+            is PreferencesStreams.ImportResult.Failure -> when (result.reason) {
+                Importer.FailureReason.FileError -> toast(R.string.import_error_file)
+                Importer.FailureReason.ParseError -> toast(R.string.import_error_parse)
+                Importer.FailureReason.UnknownExportType -> toast(R.string.import_unknown)
             }
         }
     }
@@ -629,6 +651,22 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     companion object {
+        // Runs for every import, also when Settings closed before it ended, so it must not touch the fragment.
+        private fun logImportResult(result: PreferencesStreams.ImportResult) {
+            val message = when (result) {
+                PreferencesStreams.ImportResult.Success -> "Notes imported correctly!"
+                is PreferencesStreams.ImportResult.Failure -> when (result.reason) {
+                    Importer.FailureReason.FileError ->
+                        "File error while importing note. Exception: " + result.message
+                    Importer.FailureReason.ParseError ->
+                        "Parse error while importing note. Exception: " + result.message
+                    Importer.FailureReason.UnknownExportType ->
+                        "Unknown error while importing note. Exception: " + result.message
+                }
+            }
+            AppLog.add(AppLog.Type.IMPORT, message)
+        }
+
         // "wt" truncates a larger existing file; some providers reject it, and "w" is still better than failing.
         @VisibleForTesting
         @JvmStatic

@@ -6,6 +6,7 @@ import com.automattic.simplenote.models.Account
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteCountIndexer
 import com.automattic.simplenote.models.NoteTagger
+import com.automattic.simplenote.models.NoteWriteQueue
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Tag
 import com.simperium.Simperium
@@ -34,7 +35,9 @@ class SimperiumBuckets(context: Context, simperium: Simperium) {
         noteSyncTimes.addListener(syncTimePersister)
 
         try {
-            notes = simperium.bucket(Note.Schema())
+            val noteSchema = Note.Schema()
+            notes = simperium.bucket(noteSchema)
+            NoteWriteQueue.attachTo(notes, noteSchema)
             notes.addListener(noteSyncTimes.bucketListener)
             val tagSchema = Tag.Schema()
             tagSchema.addIndex(NoteCountIndexer(notes))

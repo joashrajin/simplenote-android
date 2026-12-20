@@ -2,21 +2,29 @@ package com.automattic.simplenote
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.text.Editable
+import android.text.SpanWatcher
+import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.view.ContextThemeWrapper
+import android.view.inputmethod.EditorInfo
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.ThemeUtils
+import com.automattic.simplenote.widgets.CenteredImageSpan
+import com.automattic.simplenote.widgets.ChecklistTyping
 import com.automattic.simplenote.widgets.SimplenoteEditText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -135,6 +143,225 @@ class NoteEditorFragmentCharacterizationTest {
         assertFalse(editable.getSpans(0, editable.length, StyleSpan::class.java).contains(staleStyle))
         assertTrue(editable.getSpans(0, editable.length, TypefaceSpan::class.java).contains(typeface))
         assertTitleSpans(editable, 0, 5)
+    }
+
+    @Test
+    fun bodyTypingSkipsTitleSpanMutationsWithManyCenteredImageSpans() {
+        val checklistCount = 400
+        val bodyEdits = 200
+        val editable = SpannableStringBuilder("Title\n")
+        val icon = ColorDrawable(Color.BLACK).apply { setBounds(0, 0, 16, 16) }
+        repeat(checklistCount) { index ->
+            val iconStart = editable.length
+            editable.append("\u00a0 item $index\n")
+            editable.setSpan(
+                CenteredImageSpan(app, icon),
+                iconStart,
+                iconStart + 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+
+        setTitleSpan(editable)
+        val initialSizeSpan = editable.getSpans(0, editable.length, RelativeSizeSpan::class.java).single()
+        val initialStyleSpan = editable.getSpans(0, editable.length, StyleSpan::class.java).single()
+
+        var addedCount = 0
+        var removedCount = 0
+        var changedCount = 0
+        val watcher = object : SpanWatcher {
+            override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
+                if (what !== this) addedCount++
+            }
+
+            override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) {
+                if (what !== this) removedCount++
+            }
+
+            override fun onSpanChanged(
+                text: Spannable,
+                what: Any,
+                ostart: Int,
+                oend: Int,
+                nstart: Int,
+                nend: Int
+            ) {
+                if (what !== this) changedCount++
+            }
+        }
+        editable.setSpan(watcher, 0, editable.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+
+        val startNanos = System.nanoTime()
+        repeat(bodyEdits) {
+            val insertAt = editable.length
+            editable.insert(insertAt, "a")
+            fragment.onTextChanged(editable, insertAt, 0, 1)
+            fragment.afterTextChanged(editable)
+        }
+        repeat(50) {
+            val deleteAt = editable.length - 1
+            editable.delete(deleteAt, deleteAt + 1)
+            fragment.onTextChanged(editable, deleteAt, 1, 0)
+            fragment.afterTextChanged(editable)
+        }
+        val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000.0
+        println("Body keystroke timing ($checklistCount CenteredImageSpans, ${bodyEdits + 50} edits): $elapsedMs ms")
+
+        assertEquals(0, addedCount)
+        assertEquals(0, removedCount)
+        assertEquals(0, changedCount)
+        assertTitleSpans(editable, 0, 5)
+        assertSame(initialSizeSpan, editable.getSpans(0, editable.length, RelativeSizeSpan::class.java).single())
+        assertSame(initialStyleSpan, editable.getSpans(0, editable.length, StyleSpan::class.java).single())
+        assertEquals(checklistCount, editable.getSpans(0, editable.length, CenteredImageSpan::class.java).size)
+    }
+
+    @Test
+    fun titleEditingUpdatesTitleSpansAndReusesInstances() {
+        val editable = SpannableStringBuilder("Title\nBody")
+        setTitleSpan(editable)
+        val initialSizeSpan = editable.getSpans(0, editable.length, RelativeSizeSpan::class.java).single()
+        val initialStyleSpan = editable.getSpans(0, editable.length, StyleSpan::class.java).single()
+
+        editable.insert(0, "X")
+        fragment.onTextChanged(editable, 0, 0, 1)
+        fragment.afterTextChanged(editable)
+        assertTitleSpans(editable, 0, 6)
+
+        editable.insert(3, "Y")
+        fragment.onTextChanged(editable, 3, 0, 1)
+        fragment.afterTextChanged(editable)
+        assertTitleSpans(editable, 0, 7)
+
+        editable.insert(7, "Z")
+        fragment.onTextChanged(editable, 7, 0, 1)
+        fragment.afterTextChanged(editable)
+        assertTitleSpans(editable, 0, 8)
+
+        assertSame(initialSizeSpan, editable.getSpans(0, editable.length, RelativeSizeSpan::class.java).single())
+        assertSame(initialStyleSpan, editable.getSpans(0, editable.length, StyleSpan::class.java).single())
+    }
+
+    @Test
+    fun newlineInsertionAndDeletionUpdateTitleSpans() {
+        val editable = SpannableStringBuilder("Title\nBody")
+        setTitleSpan(editable)
+
+        // Insert newline inside title -> "Ti\ntle\nBody"
+        editable.insert(2, "\n")
+        fragment.onTextChanged(editable, 2, 0, 1)
+        fragment.afterTextChanged(editable)
+        assertTitleSpans(editable, 0, 2)
+
+        // Delete inserted newline -> "Title\nBody"
+        editable.delete(2, 3)
+        fragment.onTextChanged(editable, 2, 1, 0)
+        fragment.afterTextChanged(editable)
+        assertTitleSpans(editable, 0, 5)
+
+        // Delete separator newline -> "TitleBody"
+        editable.delete(5, 6)
+        fragment.onTextChanged(editable, 5, 1, 0)
+        fragment.afterTextChanged(editable)
+        assertTitleSpans(editable, 0, 9)
+
+        // Insert leading newline -> "\nTitleBody"
+        editable.insert(0, "\n")
+        fragment.onTextChanged(editable, 0, 0, 1)
+        fragment.afterTextChanged(editable)
+        assertEquals(0, editable.getSpans(0, editable.length, RelativeSizeSpan::class.java).size)
+        assertEquals(0, editable.getSpans(0, editable.length, StyleSpan::class.java).size)
+    }
+
+    @Test
+    fun richTextPasteInBodyStripsPastedStylesWithoutMutatingTitleOrOtherSpans() {
+        val editable = SpannableStringBuilder("Title\nBody ")
+        val icon = ColorDrawable(Color.BLACK).apply { setBounds(0, 0, 16, 16) }
+        val checklistSpan = CenteredImageSpan(app, icon)
+        editable.setSpan(checklistSpan, 6, 7, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setTitleSpan(editable)
+        val initialSizeSpan = editable.getSpans(0, editable.length, RelativeSizeSpan::class.java).single()
+        val initialStyleSpan = editable.getSpans(0, editable.length, StyleSpan::class.java).single()
+
+        val pasted = SpannableStringBuilder("styled paste")
+        val pastedSize = RelativeSizeSpan(2.0f)
+        val pastedStyle = StyleSpan(Typeface.ITALIC)
+        val pastedTypeface = TypefaceSpan("monospace")
+        pasted.setSpan(pastedSize, 0, pasted.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        pasted.setSpan(pastedStyle, 0, pasted.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        pasted.setSpan(pastedTypeface, 0, pasted.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+        val pasteStart = editable.length
+        editable.insert(pasteStart, pasted)
+        fragment.onTextChanged(editable, pasteStart, 0, pasted.length)
+        fragment.afterTextChanged(editable)
+
+        assertTitleSpans(editable, 0, 5)
+        assertSame(initialSizeSpan, editable.getSpans(0, editable.length, RelativeSizeSpan::class.java).single())
+        assertSame(initialStyleSpan, editable.getSpans(0, editable.length, StyleSpan::class.java).single())
+        assertTrue(editable.getSpans(0, editable.length, TypefaceSpan::class.java).contains(pastedTypeface))
+        assertTrue(editable.getSpans(0, editable.length, CenteredImageSpan::class.java).contains(checklistSpan))
+    }
+
+    @Test
+    fun undoAndRedoPreserveTitleSpansAcrossBodyAndTitleEdits() {
+        val editor = setEditor("Title\nBody")
+        fragment.afterTextChanged(editor.text!!)
+        editor.addTextChangedListener(fragment)
+
+        val connection = editor.onCreateInputConnection(EditorInfo())!!
+
+        // Edit body
+        editor.setSelection(editor.length())
+        connection.commitText(" more", 1)
+        assertTitleSpans(editor.text!!, 0, 5)
+
+        // Edit title
+        editor.setSelection(5)
+        connection.commitText("!", 1)
+        assertTitleSpans(editor.text!!, 0, 6)
+
+        // Undo title edit
+        assertTrue(editor.onTextContextMenuItem(android.R.id.undo))
+        assertEquals("Title\nBody more", editor.text.toString())
+        assertTitleSpans(editor.text!!, 0, 5)
+
+        // Redo title edit
+        assertTrue(editor.onTextContextMenuItem(android.R.id.redo))
+        assertEquals("Title!\nBody more", editor.text.toString())
+        assertTitleSpans(editor.text!!, 0, 6)
+    }
+
+    @Test
+    fun switchingToNewEditableAttachesReusedTitleSpans() {
+        val first = SpannableStringBuilder("First\nBody")
+        setTitleSpan(first)
+        val firstSize = first.getSpans(0, first.length, RelativeSizeSpan::class.java).single()
+        val firstStyle = first.getSpans(0, first.length, StyleSpan::class.java).single()
+
+        val second = SpannableStringBuilder("Second\nNote")
+        fragment.onTextChanged(second, 7, 0, 4)
+        fragment.afterTextChanged(second)
+
+        assertTitleSpans(second, 0, 6)
+        assertSame(firstSize, second.getSpans(0, second.length, RelativeSizeSpan::class.java).single())
+        assertSame(firstStyle, second.getSpans(0, second.length, StyleSpan::class.java).single())
+    }
+
+    @Test
+    fun nestedEditFromChecklistTypingFallsBackSafely() {
+        val editor = setEditor("Title\n- item")
+        val typing = ChecklistTyping(editor)
+        ReflectionHelpers.setField(fragment, "mChecklistTyping", typing)
+        editor.addOnSelectionChangedListener { _, selEnd -> typing.cursorPosition = selEnd }
+        fragment.afterTextChanged(editor.text!!)
+        editor.addTextChangedListener(fragment)
+
+        editor.setSelection(editor.length())
+        editor.onCreateInputConnection(EditorInfo())!!.commitText("\n", 1)
+
+        assertEquals("Title\n- item\n- ", editor.text.toString())
+        assertTitleSpans(editor.text!!, 0, 5)
     }
 
     @Test

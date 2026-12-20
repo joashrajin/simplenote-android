@@ -18,7 +18,6 @@ import android.text.Editable
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.text.style.URLSpan
@@ -170,6 +169,11 @@ class NoteEditorFragment :
     private var mSearchMatchIndexedContent: String? = null
     private val mSearchMatchCharacterLocations = SparseIntArray()
     private var mChecklistTyping: ChecklistTyping? = null
+    private val mTitleSizeSpan = RelativeSizeSpan(1.3f)
+    private val mTitleStyleSpan = StyleSpan(Typeface.BOLD)
+    private var mHasPendingEditRange = false
+    private var mPendingEditStart = 0
+    private var mPendingEditEnd = 0
     private var mHistoryBottomSheet: HistoryBottomSheetDialog? = null
 
     // A remote update of the open note arrived while the history sheet was showing a revision in the editor.
@@ -1637,7 +1641,19 @@ class NoteEditorFragment :
 
     override fun afterTextChanged(editable: Editable) {
         mChecklistTyping?.afterTextChanged(editable)
-        setTitleSpan(editable)
+
+        val hasPendingEditRange = mHasPendingEditRange
+        val editStart = mPendingEditStart
+        val editEnd = mPendingEditEnd
+        mHasPendingEditRange = false
+        mPendingEditStart = 0
+        mPendingEditEnd = 0
+
+        if (hasPendingEditRange) {
+            updateTitleSpanForEdit(editable, editStart, editEnd)
+        } else {
+            setTitleSpan(editable)
+        }
     }
 
     override fun onTextChanged(charSequence: CharSequence, start: Int, before: Int, count: Int) {
@@ -1650,6 +1666,10 @@ class NoteEditorFragment :
         }
 
         clearSearchMatches()
+
+        mHasPendingEditRange = true
+        mPendingEditStart = start
+        mPendingEditEnd = start + count
 
         mChecklistTyping?.onTextChanged(this, start, count)
     }
@@ -1669,33 +1689,88 @@ class NoteEditorFragment :
         (activity as? NoteEditorActivity)?.onSearchMatchesCleared()
     }
 
-    /**
-     * Set the note title to be a larger size and bold style.
-     *
-     * Remove all existing spans before applying spans or performance issues will occur.  Since both
-     * [RelativeSizeSpan] and [StyleSpan] inherit from [MetricAffectingSpan], all
-     * spans are removed when [MetricAffectingSpan] is removed.
-     */
-    private fun setTitleSpan(editable: Editable?) {
-        if (editable == null || editable.length == 0) {
+    private fun updateTitleSpanForEdit(editable: Editable, editStart: Int, editEnd: Int) {
+        if (editable.isEmpty()) {
             return
         }
 
-        for (span in editable.getSpans(0, editable.length, MetricAffectingSpan::class.java)) {
-            if (span is RelativeSizeSpan || span is StyleSpan) {
-                editable.removeSpan(span)
+        val titleEnd = editable.getSpanEnd(mTitleSizeSpan)
+        if (titleEnd > 0 &&
+            titleEnd < editable.length &&
+            editable[titleEnd] == '\n' &&
+            editStart > titleEnd &&
+            hasExactTitleSpan(editable, mTitleSizeSpan, titleEnd) &&
+            hasExactTitleSpan(editable, mTitleStyleSpan, titleEnd)
+        ) {
+            if (editEnd > editStart) {
+                val clampedStart = editStart.coerceAtMost(editable.length)
+                val clampedEnd = editEnd.coerceAtMost(editable.length)
+                removeForeignTitleSpans(editable, clampedStart, clampedEnd)
             }
+            return
         }
+
+        setTitleSpan(editable)
+    }
+
+    /**
+     * Set the note title to be a larger size and bold style.
+     *
+     * Reuses a single [RelativeSizeSpan] and [StyleSpan] instance and removes only foreign
+     * instances so unrelated spans such as checklist icons are left untouched.
+     */
+    private fun setTitleSpan(editable: Editable?) {
+        if (editable == null || editable.isEmpty()) {
+            return
+        }
+
+        removeForeignTitleSpans(editable, 0, editable.length)
 
         val newLinePosition = TextUtils.indexOf(editable, '\n')
 
         if (newLinePosition == 0) {
+            removeSpanIfAttached(editable, mTitleSizeSpan)
+            removeSpanIfAttached(editable, mTitleStyleSpan)
             return
         }
 
         val titleEndPosition = if (newLinePosition > 0) newLinePosition else editable.length
-        editable.setSpan(RelativeSizeSpan(1.3f), 0, titleEndPosition, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
-        editable.setSpan(StyleSpan(Typeface.BOLD), 0, titleEndPosition, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
+        applyTitleSpan(editable, mTitleSizeSpan, titleEndPosition)
+        applyTitleSpan(editable, mTitleStyleSpan, titleEndPosition)
+    }
+
+    private fun hasExactTitleSpan(editable: Editable, span: Any, titleEnd: Int): Boolean {
+        return editable.getSpanStart(span) == 0 &&
+            editable.getSpanEnd(span) == titleEnd &&
+            editable.getSpanFlags(span) == Spanned.SPAN_INCLUSIVE_EXCLUSIVE
+    }
+
+    private fun applyTitleSpan(editable: Editable, span: Any, titleEndPosition: Int) {
+        if (!hasExactTitleSpan(editable, span, titleEndPosition)) {
+            editable.setSpan(span, 0, titleEndPosition, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    private fun removeSpanIfAttached(editable: Editable, span: Any) {
+        if (editable.getSpanStart(span) != -1) {
+            editable.removeSpan(span)
+        }
+    }
+
+    private fun removeForeignTitleSpans(editable: Editable, start: Int, end: Int) {
+        if (start >= end) {
+            return
+        }
+        for (span in editable.getSpans(start, end, RelativeSizeSpan::class.java)) {
+            if (span !== mTitleSizeSpan) {
+                editable.removeSpan(span)
+            }
+        }
+        for (span in editable.getSpans(start, end, StyleSpan::class.java)) {
+            if (span !== mTitleStyleSpan) {
+                editable.removeSpan(span)
+            }
+        }
     }
 
     private fun saveAndSyncNote() {

@@ -5,6 +5,7 @@ import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SortOrder
@@ -61,6 +62,14 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     override suspend fun getNote(key: String): Note? = withContext(ioDispatcher) {
+        try {
+            notesBucket.getNewest(key)
+        } catch (exception: BucketObjectMissingException) {
+            scanObjectStore(key)
+        }
+    }
+
+    override suspend fun getStoredNote(key: String): Note? = withContext(ioDispatcher) {
         getOrSkip(key)
     }
 
@@ -250,7 +259,9 @@ class SimperiumNotesRepository @Inject constructor(
             trySend(NoteChange.NetworkChanged(type, key))
         }
         val saveListener = Bucket.OnSaveObjectListener<Note> { _, note ->
-            trySend(NoteChange.Saved(note.simperiumKey))
+            if (!note.isSaveWithNothingToSync) {
+                trySend(NoteChange.Saved(note.simperiumKey))
+            }
         }
         val deleteListener = Bucket.OnDeleteObjectListener<Note> { _, note ->
             trySend(NoteChange.Deleted(note.simperiumKey))

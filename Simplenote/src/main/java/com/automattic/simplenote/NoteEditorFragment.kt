@@ -1737,6 +1737,15 @@ class NoteEditorFragment :
         }
     }
 
+    /**
+     * Saves the editor's text now, for a host that is about to check for unsynced notes. Returns a count of the
+     * editor's saves, which differs between two calls when the editor saved anything in between.
+     */
+    fun saveNoteNow(): Int = synchronized(mSaveLock) {
+        saveNote()
+        mSaveCount
+    }
+
     fun isPlaceholderVisible(): Boolean {
         val placeholderView = mPlaceholderView
         return if (placeholderView != null) {
@@ -2088,6 +2097,7 @@ class NoteEditorFragment :
         copy.tags = storedNote.tags
         copy.isMarkdownEnabled = mIsMarkdownEnabled
         copy.save()
+        mSaveCount++
         recordSyncedContent(editorContent, mSyncedStoredContent)
 
         Handler(Looper.getMainLooper()).post {

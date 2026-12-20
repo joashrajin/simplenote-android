@@ -69,11 +69,9 @@ android {
         // because Robolectric replaces the stubbed android.jar with its own runtime.
         unitTests.includeAndroidResources = true
         unitTests.all {
-            // Robolectric's native graphics runtime needs more than the default 512m test heap.
-            maxHeapSize = "2g"
-            // Recycle the test worker JVM periodically so accumulated Robolectric SDK sandboxes
-            // and background threads from full-Application tests do not exhaust the 2g heap.
-            forkEvery = 80
+            // Robolectric's native graphics runtime needs more than the default 512m test heap, and the memory the
+            // tests keep in use climbs across the whole suite, so the suite needs more than 2g to finish.
+            maxHeapSize = "3g"
         }
         // Disable animations in order to enter text in the text inputs in the
         // Espresso tests

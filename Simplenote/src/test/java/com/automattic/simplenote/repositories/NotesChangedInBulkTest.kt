@@ -15,6 +15,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -136,6 +137,27 @@ class NotesChangedInBulkTest {
         emptyTheTrashAtGhostRead(2)
 
         assertEquals("kept", notesRepository().getNote(LAST_KEY)?.content)
+    }
+
+    @Test
+    fun aTagIsNotOnNotesWithATagThatOnlyLooksLikeIt() = runTest {
+        // SQLite's LIKE takes an underscore for any character.
+        fixture.addSyncedNote("other", "other") { tags = listOf("to-do") }
+
+        assertFalse(tagsRepository.isTagOnNotes(tag("to_do")))
+        assertTrue(tagsRepository.isTagOnNotes(tag("to-do")))
+    }
+
+    @Test
+    fun aTagIsOnNotesWhetherOrNotTheyAreStored() = runTest {
+        fixture.addSyncedNote("other", "other") { tags = listOf("home") }
+        assertFalse(tagsRepository.isTagOnNotes(workTag()))
+
+        fixture.bucket.get("other").apply { tags = listOf("Work") }.save()
+        assertTrue(tagsRepository.isTagOnNotes(workTag()))
+
+        fixture.pool.runAll()
+        assertTrue(tagsRepository.isTagOnNotes(workTag()))
     }
 
     private fun notesRepository() =

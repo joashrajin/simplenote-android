@@ -23,6 +23,7 @@ import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeastOnce
+import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -56,6 +57,8 @@ class SimperiumTagsRepositoryTest {
         whenever(tagsBucket.query()).thenAnswer { Query<Tag>(tagsBucket) }
         whenever(tagsBucket.searchObjects(any())).thenReturn(cursor)
         repository = SimperiumTagsRepository(tagsBucket, notesBucket, coroutinesTestRule.testDispatcher)
+        // The repository listens for the end of a tag change from the start.
+        clearInvocations(tagsBucket)
     }
 
     private fun cursorReturns(vararg tagKeys: String) {
@@ -188,6 +191,7 @@ class SimperiumTagsRepositoryTest {
         val note = mock<Note>()
         val notesCursor = mock<Bucket.ObjectCursor<Note>>()
         val failure = IllegalStateException("remove failed")
+        whenever(tag.simperiumKey).thenReturn("work")
         whenever(tag.name).thenReturn("work")
         val notesQuery = mock<Query<Note>>()
         whenever(tag.findNotes(notesBucket, "work")).thenReturn(notesQuery)
@@ -306,6 +310,7 @@ class SimperiumTagsRepositoryTest {
     fun navigationTagsConflatesABurstBeforeRunningItsQueryOnIo() = runTest {
         val ioDispatcher = QueueingDispatcher()
         val queuedRepository = SimperiumTagsRepository(tagsBucket, notesBucket, ioDispatcher)
+        clearInvocations(tagsBucket)
         whenever(cursor.moveToNext()).thenReturn(false)
         val snapshots = mutableListOf<List<Tag>>()
         val job = backgroundScope.launch {

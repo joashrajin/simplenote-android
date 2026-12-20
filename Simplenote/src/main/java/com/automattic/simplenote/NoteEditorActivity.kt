@@ -45,6 +45,7 @@ import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_COUNT
 import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_START
 import com.automattic.simplenote.utils.NetworkUtils
+import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SystemBarUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
@@ -52,6 +53,8 @@ import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
 import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.automattic.simplenote.widgets.RobotoMediumTextView
 import com.google.android.material.tabs.TabLayout
+import com.simperium.Simperium
+import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import org.wordpress.passcodelock.AppLockManager
 import java.util.Arrays
@@ -83,6 +86,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mSearchMatchesCleared = false
 
     @Inject lateinit var notesRepository: NotesRepository
+
+    @Inject lateinit var mSimperium: Simperium
     private var mNoteEditorStreams: NoteEditorStreams? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -313,9 +318,25 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+
+        // Opened from a widget or a link, the editor can sit in a task of its own and outlive a logout elsewhere.
+        // Its note belongs to the account that logged out, so the note list, which asks for a login, takes its place.
+        if (isLoggedOutWhileAccountRequired()) {
+            AppLog.add(Type.ACCOUNT, "Closed editor with no logged-in user (NoteEditorActivity)")
+            openNoteList()
+            return
+        }
+
         disableScreenshotsIfLocked(this)
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NoteEditorActivity))
         AppLog.add(Type.SCREEN, "Resumed (NoteEditorActivity)")
+    }
+
+    // A rejected token is still there until the note list logs out, so the editor stays open for that one.
+    private fun isLoggedOutWhileAccountRequired(): Boolean {
+        val user = mSimperium.user
+        return PrefUtils.getBoolPref(this, PrefUtils.PREF_ACCOUNT_REQUIRED, false) &&
+            user.status == User.Status.NOT_AUTHORIZED && !user.hasAccessToken()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

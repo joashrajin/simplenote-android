@@ -52,6 +52,7 @@ import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_COUNT
 import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_START
 import com.automattic.simplenote.utils.NetworkUtils
+import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SystemBarUtils
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
@@ -60,6 +61,8 @@ import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
 import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.automattic.simplenote.widgets.RobotoMediumTextView
 import com.google.android.material.tabs.TabLayout
+import com.simperium.Simperium
+import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -96,6 +99,12 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     @Inject lateinit var notesRepository: NotesRepository
     @Inject lateinit var syncStatusRepository: SyncStatusRepository
+
+    @Inject lateinit var mSimperium: Simperium
+
+    // The account the editor opened with, read on its first resume. Null when there was none.
+    private var mAccountEmail: String? = null
+    private var mIsAccountEmailKnown = false
     private var mNoteEditorStreams: NoteEditorStreams? = null
     private var mSyncStatusChip: View? = null
     private var mSyncStatusIcon: ImageView? = null
@@ -106,6 +115,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val isWidgetClickDropped = WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onCreate(savedInstanceState)
+        mIsAccountEmailKnown = savedInstanceState?.getBoolean(STATE_ACCOUNT_EMAIL_KNOWN) ?: false
+        mAccountEmail = savedInstanceState?.getString(STATE_ACCOUNT_EMAIL)
 
         if (isWidgetClickDropped && !intent.hasExtra(NoteEditorFragment.ARG_ITEM_ID)) {
             // The note to open was lost with the click.
@@ -442,9 +453,48 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+
+        // Opened from a widget or a link, the editor can sit in a task of its own and outlive a logout elsewhere.
+        // Its note belongs to the account that logged out, so the note list, which asks for a login, takes its place.
+        if (isLoggedOutWhileAccountRequired()) {
+            AppLog.add(Type.ACCOUNT, "Closed editor with no logged-in user (NoteEditorActivity)")
+            openNoteList()
+            return
+        }
+
+        // Another account logged in elsewhere meanwhile. The note is the old account's, and a tag added to it would
+        // save the whole note into the new account.
+        if (isFromAnotherAccount()) {
+            AppLog.add(Type.ACCOUNT, "Closed editor opened with another account (NoteEditorActivity)")
+            openNoteList()
+            return
+        }
+
         disableScreenshotsIfLocked(this)
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NoteEditorActivity))
         AppLog.add(Type.SCREEN, "Resumed (NoteEditorActivity)")
+    }
+
+    // A rejected token is still there until the note list logs out, so the editor stays open for that one.
+    private fun isLoggedOutWhileAccountRequired(): Boolean {
+        val user = mSimperium.user
+        return PrefUtils.getBoolPref(this, PrefUtils.PREF_ACCOUNT_REQUIRED, false) &&
+            user.status == User.Status.NOT_AUTHORIZED && !user.hasAccessToken()
+    }
+
+    // Notes written without an account are kept when one logs in, so an editor opened without one stays open.
+    private fun isFromAnotherAccount(): Boolean {
+        val user = mSimperium.user
+        val currentEmail = if (user.hasAccessToken()) user.email else null
+
+        if (!mIsAccountEmailKnown) {
+            mAccountEmail = currentEmail
+            mIsAccountEmailKnown = true
+            return false
+        }
+
+        val openedEmail = mAccountEmail ?: return false
+        return currentEmail != null && !currentEmail.equals(openedEmail, ignoreCase = true)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -473,6 +523,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         outState.putInt(STATE_MATCHES_INDEX, mSearchMatchIndex)
         outState.putIntArray(STATE_MATCHES_LOCATIONS, mSearchMatchIndexes)
         outState.putBoolean(STATE_MATCHES_CLEARED, mSearchMatchesCleared)
+        outState.putBoolean(STATE_ACCOUNT_EMAIL_KNOWN, mIsAccountEmailKnown)
+        outState.putString(STATE_ACCOUNT_EMAIL, mAccountEmail)
         super.onSaveInstanceState(outState)
     }
 
@@ -843,6 +895,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         private const val STATE_MATCHES_INDEX = "MATCHES_INDEX"
         private const val STATE_MATCHES_LOCATIONS = "MATCHES_LOCATIONS"
         private const val STATE_MATCHES_CLEARED = "MATCHES_CLEARED"
+        private const val STATE_ACCOUNT_EMAIL_KNOWN = "ACCOUNT_EMAIL_KNOWN"
+        private const val STATE_ACCOUNT_EMAIL = "ACCOUNT_EMAIL"
         private const val INDEX_TAB_EDIT = 0
         private const val INDEX_TAB_PREVIEW = 1
         private const val SYNCED_CHIP_DISPLAY_MILLIS = 2_000L

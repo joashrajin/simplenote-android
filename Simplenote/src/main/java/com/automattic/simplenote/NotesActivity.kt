@@ -84,6 +84,7 @@ import com.automattic.simplenote.utils.TagsAdapter.Companion.TRASH_ID
 import com.automattic.simplenote.utils.TagsAdapter.Companion.UNTAGGED_NOTES_ID
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.UndoBarController
+import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
 import com.automattic.simplenote.utils.destructiveAlertDialogBuilder
@@ -175,6 +176,7 @@ class NotesActivity :
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onCreate(savedInstanceState)
 
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NotesActivity))
@@ -249,6 +251,7 @@ class NotesActivity :
     }
 
     override fun onNewIntent(intent: Intent) {
+        WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onNewIntent(intent)
         checkForSharedContent(intent)
     }
@@ -390,6 +393,11 @@ class NotesActivity :
     }
 
     private fun logOutAndFinish() {
+        // An import from Settings keeps saving notes after logout empties the store, so it has to finish first.
+        if (PreferencesStreams.isImportRunning) {
+            Toast.makeText(this, R.string.import_in_progress_log_out, Toast.LENGTH_SHORT).show()
+            return
+        }
         AuthUtils.logOut(this)
         finish()
     }

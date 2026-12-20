@@ -1,18 +1,15 @@
 package com.automattic.simplenote
 
 import android.content.ComponentName
-import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.ParcelFileDescriptor
 import android.widget.Toast
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.annotation.StringRes
-import androidx.annotation.VisibleForTesting
 import androidx.core.app.ShareCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.ListPreference
@@ -46,7 +43,6 @@ import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
-import java.io.FileNotFoundException
 import java.lang.ref.WeakReference
 import javax.inject.Inject
 
@@ -171,7 +167,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         }
 
         requirePreference<Preference>("pref_key_export").setOnPreferenceClickListener {
-            exportLauncher.launch(LogoutSafetyUtils.createExportDocumentIntent(requireContext()))
+            exportLauncher.launch(NotesExport.createDocumentIntent(requireContext()))
             true
         }
 
@@ -432,12 +428,14 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     private fun exportData(uri: Uri, isUnsyncedNotes: Boolean) {
-        LogoutSafetyUtils.exportNotes(
-            context = requireContext(),
-            scope = lifecycleScope,
-            repository = notesRepository,
-            uri = uri,
-            isUnsyncedNotes = isUnsyncedNotes,
+        // The resolver is captured while the fragment is attached; the write itself must not
+        // touch fragment lifecycle, since it completes even when the fragment dies mid-export.
+        val resolver = requireContext().contentResolver
+        PreferencesStreams.exportNotes(
+            lifecycleScope,
+            notesRepository,
+            { notes -> NotesExport.write(resolver, uri, isUnsyncedNotes, notes) },
+            { success -> toast(if (success) R.string.export_message_success else R.string.export_message_failure) }
         )
     }
 
@@ -572,12 +570,5 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             }
             AppLog.add(AppLog.Type.IMPORT, message)
         }
-
-        // "wt" truncates a larger existing file; some providers reject it, and "w" is still better than failing.
-        @VisibleForTesting
-        @JvmStatic
-        @Throws(FileNotFoundException::class)
-        internal fun openForOverwrite(resolver: ContentResolver, uri: Uri): ParcelFileDescriptor? =
-            LogoutSafetyUtils.openForOverwrite(resolver, uri)
     }
 }

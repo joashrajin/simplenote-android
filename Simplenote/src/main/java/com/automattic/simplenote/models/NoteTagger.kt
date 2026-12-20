@@ -13,6 +13,55 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class NoteTagger(private val tagsBucket: Bucket<Tag>) : Bucket.Listener<Note> {
     private val tagsBeforeUpdate = ConcurrentHashMap<String, Set<String>>()
+    private val knownTags = ConcurrentHashMap<String, String>()
+    private val knownTagsLock = Any()
+
+    @Volatile
+    private var invalidationEpoch = 0L
+
+    val tagsBucketListener: Bucket.Listener<Tag> = object : Bucket.Listener<Tag> {
+        override fun onSaveObject(bucket: Bucket<Tag>?, tag: Tag?) {
+            val key = tag?.simperiumKey ?: return
+            @Suppress("USELESS_ELVIS")
+            val name = tag.name ?: return
+            synchronized(knownTagsLock) {
+                knownTags[name] = key
+            }
+        }
+
+        override fun onDeleteObject(bucket: Bucket<Tag>?, tag: Tag?) {
+            val key = tag?.simperiumKey
+            if (key != null) {
+                invalidateTag(key)
+            } else {
+                clearKnownTags()
+            }
+        }
+
+        override fun onNetworkChange(bucket: Bucket<Tag>?, changeType: Bucket.ChangeType?, key: String?) {
+            when (changeType) {
+                Bucket.ChangeType.REMOVE -> {
+                    if (key != null) {
+                        invalidateTag(key)
+                    } else {
+                        clearKnownTags()
+                    }
+                }
+                Bucket.ChangeType.RESET -> clearKnownTags()
+                Bucket.ChangeType.INDEX -> Unit
+                else -> Unit
+            }
+        }
+
+        override fun onBeforeUpdateObject(bucket: Bucket<Tag>?, tag: Tag?) {
+        }
+
+        override fun onLocalQueueChange(bucket: Bucket<Tag>?, queuedObjects: Set<String?>?) {
+        }
+
+        override fun onSyncObject(bucket: Bucket<Tag>?, key: String?) {
+        }
+    }
 
     /*
      * When a note is saved check its array of tags to make sure there is a corresponding tag
@@ -24,8 +73,20 @@ class NoteTagger(private val tagsBucket: Bucket<Tag>) : Bucket.Listener<Note> {
         }
 
         for (name in note.tags) {
+            if (knownTags.containsKey(name)) {
+                continue
+            }
+
+            val epoch = invalidationEpoch
             try {
                 TagUtils.createTagIfMissing(tagsBucket, name)
+                @Suppress("USELESS_ELVIS")
+                val hashedKey = TagUtils.hashTag(name) ?: continue
+                synchronized(knownTagsLock) {
+                    if (invalidationEpoch == epoch) {
+                        knownTags[name] = hashedKey
+                    }
+                }
             } catch (e: BucketObjectNameInvalid) {
                 Log.e("Simplenote.NoteTagger", "Invalid tag name \"$name\"", e)
             }
@@ -101,5 +162,24 @@ class NoteTagger(private val tagsBucket: Bucket<Tag>) : Bucket.Listener<Note> {
 
     private fun refreshTagObservers() {
         tagsBucket.notifyOnNetworkChangeListeners(Bucket.ChangeType.INDEX)
+    }
+
+    private fun invalidateTag(key: String) {
+        synchronized(knownTagsLock) {
+            invalidationEpoch++
+            val iterator = knownTags.entries.iterator()
+            while (iterator.hasNext()) {
+                if (iterator.next().value == key) {
+                    iterator.remove()
+                }
+            }
+        }
+    }
+
+    private fun clearKnownTags() {
+        synchronized(knownTagsLock) {
+            invalidationEpoch++
+            knownTags.clear()
+        }
     }
 }

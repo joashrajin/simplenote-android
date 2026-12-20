@@ -107,4 +107,15 @@ class SimperiumBucketsTest {
         assertEquals("Could not create bucket", exception.message)
         assertTrue(exception.cause is BucketNameInvalid)
     }
+
+    @Test
+    fun noteTaggerTagsListenerIsRegisteredOnTagsBucket() {
+        SimperiumBuckets(context, simperium)
+
+        val noteTaggerCaptor = argumentCaptor<NoteTagger>()
+        verify(notesBucket).addListener(noteTaggerCaptor.capture())
+        val noteTagger = noteTaggerCaptor.firstValue
+
+        verify(tagsBucket).addListener(noteTagger.tagsBucketListener)
+    }
 }

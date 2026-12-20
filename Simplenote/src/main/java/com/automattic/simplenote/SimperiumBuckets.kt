@@ -45,7 +45,9 @@ class SimperiumBuckets(context: Context, simperium: Simperium) {
             preferences = simperium.bucket(Preferences.Schema())
             account = simperium.bucket(Account.Schema())
             // Every time a note changes or is deleted we need to reindex the tag counts
-            notes.addListener(NoteTagger(tags))
+            val noteTagger = NoteTagger(tags)
+            notes.addListener(noteTagger)
+            tags.addListener(noteTagger.tagsBucketListener)
         } catch (e: BucketNameInvalid) {
             throw RuntimeException("Could not create bucket", e)
         }

@@ -1718,6 +1718,11 @@ class NoteEditorFragment :
         }
     }
 
+    /** Saves the editor's text now, for a host that is about to check for unsynced notes. */
+    fun saveNoteNow() {
+        saveNote()
+    }
+
     fun isPlaceholderVisible(): Boolean {
         val placeholderView = mPlaceholderView
         return if (placeholderView != null) {

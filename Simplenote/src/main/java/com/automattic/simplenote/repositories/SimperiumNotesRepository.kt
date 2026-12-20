@@ -157,7 +157,9 @@ class SimperiumNotesRepository @Inject constructor(
             val notes = mutableListOf<Note>()
             while (cursor.moveToNext()) {
                 val note = cursor.getObject()
-                notes.add(unstored.remove(note.simperiumKey) ?: note)
+                val key = note.simperiumKey
+                val newest = unstored.remove(key) ?: note.takeUnless { notesBucket.hasDeleted(key) }
+                newest?.let(notes::add)
             }
             notes + unstored.values
         }

@@ -31,6 +31,7 @@ class BackgroundWritesTest {
     private val backgroundWrites = BackgroundWrites()
     private val fixture = NotesBucketFixture(backgroundWrites = backgroundWrites)
     private val bucket = fixture.bucket
+    private lateinit var logoutThread: Thread
 
     @Test
     fun aSaveStillWaitingAtTheLogoutIsNotStoredSentOrReported() {
@@ -115,6 +116,38 @@ class BackgroundWritesTest {
         assertEquals("downloaded", fixture.storedContent(KEY))
         assertTrue(channel.haveCompleteIndex())
         assertEquals("cv", fixture.ghosts.getChangeVersion(bucket))
+    }
+
+    @Test
+    fun aNoteDownloadCutOffHalfwayDoesNotStopTheNextLoginFromSyncing() {
+        val serializer = mock<Channel.Serializer> { on { restore(any()) } doReturn Channel.SerializedQueue() }
+        val channel = Channel(fixture.pool, "app", "session", bucket, serializer, mock())
+        bucket.setChannel(channel)
+        downloadTheNote(channel)
+        var isLoggedOut = false
+        fixture.ghosts.afterSave = {
+            if (!isLoggedOut) {
+                isLoggedOut = true
+                // From the main thread, which waits for the write in progress.
+                logoutThread = thread { logOut() }
+                while (logoutThread.state != Thread.State.WAITING) {
+                    assertTrue("The logout didn't wait", logoutThread.isAlive)
+                    Thread.sleep(5)
+                }
+            }
+        }
+
+        fixture.pool.runAll()
+        logoutThread.join(5_000)
+        assertTrue(isLoggedOut)
+        assertTrue(fixture.store.rows.isEmpty())
+
+        channel.onDisconnect()
+        downloadTheNote(channel)
+        fixture.pool.runAll()
+
+        assertEquals("downloaded", fixture.storedContent(KEY))
+        assertTrue(channel.haveCompleteIndex())
     }
 
     private fun downloadTheNote(channel: Channel) {

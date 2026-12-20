@@ -275,8 +275,10 @@ class SimperiumNotesRepositoryUnstoredSaveTest {
     fun anExportHasTheUnstoredSaves() = runTest {
         fixture.addSyncedNote("other", "other")
         fixture.addSyncedNote(KEY, "synced")
+        fixture.addSyncedNote("deleted", "deleted")
         save("typed")
         repository.createNote("new", "new")
+        repository.permanentlyDelete("deleted")
 
         val exported = repository.allNotesForExport()
 

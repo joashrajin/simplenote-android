@@ -149,6 +149,9 @@ class NotesBucketFixture(database: SQLiteDatabase? = null, backgroundWrites: Bac
         /** Runs before each read of a ghost. A cursor reads one for each of its notes. */
         var beforeRead: () -> Unit = {}
 
+        /** Runs at the end of each write of a ghost. */
+        var afterSave: () -> Unit = {}
+
         private var changeVersion: String? = null
 
         override fun hasChangeVersion(bucket: Bucket<*>?) = changeVersion != null
@@ -167,6 +170,7 @@ class NotesBucketFixture(database: SQLiteDatabase? = null, backgroundWrites: Bac
         override fun getGhostVersion(bucket: Bucket<*>?, key: String): Int = getGhost(bucket, key).version
         override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost) {
             ghosts[ghost.simperiumKey] = ghost
+            afterSave()
         }
 
         override fun deleteGhost(bucket: Bucket<*>?, key: String) {

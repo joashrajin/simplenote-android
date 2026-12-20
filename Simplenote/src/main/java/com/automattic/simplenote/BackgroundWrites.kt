@@ -77,21 +77,25 @@ class BackgroundWrites @Inject constructor() {
 
     internal fun <T : Syncable> guard(store: BucketStore<T>): BucketStore<T> = object : BucketStore<T> by store {
         override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) =
-            writeUnlessLoggedOut(onDiscarded = { endLocalChange(note) }) { store.save(note, key, json, indexes) }
+            writeUnlessLoggedOut({ endLocalChange(note) }) { store.save(note, key, json, indexes) }
 
         override fun delete(note: T) =
-            writeUnlessLoggedOut(onDiscarded = { endLocalChange(note) }) { store.delete(note) }
+            writeUnlessLoggedOut({ endLocalChange(note) }) { store.delete(note) }
     }
 
     internal fun guard(ghosts: GhostStorageProvider): GhostStorageProvider = object : GhostStorageProvider by ghosts {
-        // A task that stores a ghost has downloaded the note. The channel counts these tasks, and after the next login
-        // waits for every one before it syncs, so it must end normally.
-        override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost?) =
-            writeUnlessLoggedOut(onDiscarded = { it.isDownload = true }) { ghosts.saveGhost(bucket, ghost) }
+        // A task that stores a ghost first has downloaded the note. The channel counts these tasks, and after the next
+        // login waits for every one before it syncs, so it must end normally, also when the logout comes halfway.
+        override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost?) {
+            currentTask.get()?.isDownload = true
+            writeUnlessLoggedOut { ghosts.saveGhost(bucket, ghost) }
+        }
 
         // The last of them stores the version it downloaded. The next login would then download only later changes.
-        override fun setChangeVersion(bucket: Bucket<*>?, version: String?) =
-            writeUnlessLoggedOut(onDiscarded = { it.isDownload = true }) { ghosts.setChangeVersion(bucket, version) }
+        override fun setChangeVersion(bucket: Bucket<*>?, version: String?) {
+            currentTask.get()?.isDownload = true
+            writeUnlessLoggedOut { ghosts.setChangeVersion(bucket, version) }
+        }
     }
 
     private fun guard(stores: StorageProvider) = object : StorageProvider {
@@ -99,7 +103,7 @@ class BackgroundWrites @Inject constructor() {
             guard(stores.createStore(name, schema))
     }
 
-    private fun writeUnlessLoggedOut(onDiscarded: (Task) -> Unit, write: () -> Unit) {
+    private fun writeUnlessLoggedOut(onLocalChangeDiscarded: () -> Unit = {}, write: () -> Unit) {
         val task = currentTask.get()
 
         if (task == null) {
@@ -113,7 +117,7 @@ class BackgroundWrites @Inject constructor() {
         }
 
         if (!isWritten && !task.isDownload) {
-            onDiscarded(task)
+            onLocalChangeDiscarded()
         }
     }
 

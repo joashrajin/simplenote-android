@@ -1,9 +1,12 @@
 package com.automattic.simplenote.models
 
+import android.database.sqlite.SQLiteException
 import android.util.Log
 import com.simperium.client.Bucket
 import com.simperium.client.Bucket.ChangeType
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.Query
+import java.util.concurrent.CancellationException
 
 /**
  * Stores the saves and deletes of each note one at a time and in order. Bucket.sync and Bucket.remove run on a pool
@@ -35,8 +38,24 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     private val writes = HashMap<String, Writes>()
     private val deletedKeys = HashSet<String>()
 
+    // Deleted before the bucket downloaded its index, which can store a note again without a report.
+    private val keysBeforeIndex = HashSet<String>()
+
+    /** How often the bucket was emptied, which logging out does. */
+    @Volatile
+    internal var resetCount = 0
+        private set
+
     /** A copy of the newest save of [key] that isn't stored yet, or null if the bucket's copy is the newest. */
     fun newest(key: String): Note? = synchronized(lock) { writes[key]?.newest }?.copy()
+
+    /** Copies of the saves that aren't stored yet, the newest of each note. */
+    internal fun allNewest(): List<Note> =
+        synchronized(lock) { writes.values.mapNotNull { it.newest } }.map { it.copy() }
+
+    /** Whether [key] was deleted here and can't have come back. False when that isn't certain. */
+    internal fun hasDeleted(key: String): Boolean =
+        synchronized(lock) { key in deletedKeys && key !in keysBeforeIndex }
 
     internal fun save(note: Note) {
         val key = note.simperiumKey
@@ -75,6 +94,7 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
         val isNext = synchronized(lock) {
             val pending = writes[key]
             deletedKeys.add(key)
+            keysBeforeIndex.remove(key)
 
             if (pending == null) {
                 writes[key] = Writes(note, isDelete = true)
@@ -125,13 +145,16 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
                         deletedKeys.remove(key)
                     }
                 ChangeType.RESET -> {
+                    resetCount++
                     // Logging out: what still waits belongs to the account that is gone.
                     writes.values.forEach {
                         it.newest = null
                         it.waitingDelete = null
                     }
                     deletedKeys.clear()
+                    keysBeforeIndex.clear()
                 }
+                ChangeType.INDEX -> keysBeforeIndex.addAll(deletedKeys)
                 else -> Unit
             }
         }
@@ -235,6 +258,96 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 /** The note's newest saved copy, stored or not. */
 @Throws(BucketObjectMissingException::class)
 fun Bucket<Note>.getNewest(key: String): Note = getUnstored(key) ?: get(key)
+
+/**
+ * Calls [change] with the newest saved copy of every note the query finds that [isWanted], and with
+ * [includeUnstored] also of those that are only wanted since a save that isn't stored yet. The notes are all read
+ * before the first change, which can take a note out of the query. A note deleted meanwhile is skipped, and so is one
+ * that isn't [isStillWanted] just before its change. Returns false if the bucket was emptied meanwhile: the notes left
+ * belong to the account that is gone.
+ */
+fun Bucket<Note>.changeNotes(
+    query: Query<Note>,
+    includeUnstored: Boolean,
+    isWanted: (Note) -> Boolean,
+    isStillWanted: (Note) -> Boolean = isWanted,
+    change: (Note) -> Unit,
+): Boolean {
+    val queue = (schema as? Note.Schema)?.writeQueue
+    val resetCount = queue?.resetCount
+    // Before the query, so that a save stored in between is in one of the two.
+    val unstored = if (includeUnstored) queue?.allNewest().orEmpty().filter(isWanted) else emptyList()
+    val notes = (unstored + query.readAll(isWanted)).distinctBy { it.simperiumKey }
+    // The bucket finds these in a query but can't get them, so they are no sign of a deleted note.
+    val keysWithoutGhost = notes.filter { it.isNew && !containsKey(it.simperiumKey) }.map { it.simperiumKey }.toSet()
+
+    for (note in notes) {
+        if (queue?.resetCount != resetCount) {
+            return false
+        }
+
+        val newest = try {
+            getNewest(note.simperiumKey)
+        } catch (_: BucketObjectMissingException) {
+            note.takeIf { it.simperiumKey in keysWithoutGhost }
+        }
+
+        // What was saved since the read can have made the note unwanted.
+        newest?.takeIf(isStillWanted)?.let(change)
+    }
+
+    return queue?.resetCount == resetCount
+}
+
+/** The notes of every row that [isWanted]. */
+private fun Query<Note>.readAll(isWanted: (Note) -> Boolean): List<Note> {
+    val notes = LinkedHashMap<String, Note>()
+
+    readAgainWhileRowsChange {
+        execute().use { cursor ->
+            while (cursor.moveToNext()) {
+                val note = cursor.getObject()
+
+                if (isWanted(note)) {
+                    notes[note.simperiumKey] = note
+                }
+            }
+        }
+    }
+
+    return notes.values.toList()
+}
+
+/** Calls [read], which must run its query itself, until no other write fails it: see [isCausedByChangedRows]. */
+internal fun <T> readAgainWhileRowsChange(read: () -> T): T {
+    var attempt = 1
+
+    while (true) {
+        try {
+            return read()
+        } catch (exception: RuntimeException) {
+            if (!exception.isCausedByChangedRows() || attempt++ == MAX_READ_ATTEMPTS) {
+                throw exception
+            }
+            Thread.sleep(READ_RETRY_DELAY_MILLIS)
+        }
+    }
+}
+
+/**
+ * Whether reading a cursor can have failed because rows left its query. The cursor loads a window of rows at a time
+ * by running the query again, and fails on the rows that no longer exist. A new query works once the writes are done.
+ */
+fun RuntimeException.isCausedByChangedRows(): Boolean =
+    this is SQLiteException || this is IllegalStateException && this !is CancellationException
+
+const val READ_RETRY_DELAY_MILLIS = 250L
+
+// Changing thousands of notes can take well over ten seconds.
+const val MAX_READ_ATTEMPTS = 120
+
+/** Whether this app deleted the note, stored or not. False when the note can have come back. */
+fun Bucket<Note>.hasDeleted(key: String): Boolean = (schema as? Note.Schema)?.writeQueue?.hasDeleted(key) == true
 
 /** The note's newest save if the bucket hasn't stored it yet, or null. */
 fun Bucket<Note>.getUnstored(key: String?): Note? = key?.let { (schema as? Note.Schema)?.writeQueue?.newest(it) }

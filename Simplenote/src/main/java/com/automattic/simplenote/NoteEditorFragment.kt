@@ -764,15 +764,30 @@ class NoteEditorFragment :
         }
     }
 
-    // The Collaborators and Edit Tags screens save tags through their own copy of the note. Adding or removing a tag
-    // here saves the whole list, so it has to start from the stored one. This reads on the main thread, as onPause()
-    // does, so that no tag can be added before the list is current.
     private fun refreshTagsChangedElsewhere() {
         val note = mNote ?: return
         if (mIsLoadingNote) {
             return
         }
 
+        readTagsChangedElsewhere(note)
+
+        // The save on pause can have read the new tags already, without showing them.
+        if (viewModel!!.isShowingTagsOf(note)) {
+            return
+        }
+
+        val typedTag = mTagInput!!.text.toString()
+        viewModel!!.update(note)
+        mTagInput!!.setText(typedTag)
+        mTagInput!!.setSelection(mTagInput!!.length())
+    }
+
+    // The Collaborators and Edit Tags screens save tags through their own copy of the note, and a rename started in
+    // Edit Tags can still be running while the editor is open. Adding or removing a tag here saves the whole list, so
+    // it has to start from the newest one. This reads on the main thread, as onPause() does, so that no tag can be
+    // added before the list is current.
+    private fun readTagsChangedElsewhere(note: Note) {
         val storedNote = try {
             mNotesBucket.getNewest(note.simperiumKey)
         } catch (exception: BucketObjectMissingException) {
@@ -790,16 +805,6 @@ class NoteEditorFragment :
         if (storedNote.tags != note.tags) {
             note.tags = storedNote.tags
         }
-
-        // The save on pause can have read the new tags already, without showing them.
-        if (viewModel!!.isShowingTagsOf(note)) {
-            return
-        }
-
-        val typedTag = mTagInput!!.text.toString()
-        viewModel!!.update(note)
-        mTagInput!!.setText(typedTag)
-        mTagInput!!.setSelection(mTagInput!!.length())
     }
 
     /**
@@ -1617,11 +1622,13 @@ class NoteEditorFragment :
     override fun onTagAdded(tag: String?) {
         // When a tag is added, it triggers an event that sends an empty tag. For those cases or if the note is null,
         // we avoid updating the UI and the note
-        if (mNote == null || !isAdded || TextUtils.isEmpty(tag)) {
+        val note = mNote
+        if (note == null || !isAdded || TextUtils.isEmpty(tag)) {
             return
         }
 
-        viewModel!!.addTag(tag!!, mNote!!)
+        readTagsChangedElsewhere(note)
+        viewModel!!.addTag(tag!!, note)
     }
 
     override fun beforeTextChanged(charSequence: CharSequence, i: Int, i2: Int, i3: Int) {
@@ -1735,8 +1742,10 @@ class NoteEditorFragment :
             // When the tag field looses focus, if it is not empty, the tag is added. The trim matches
             // java.lang.String.trim(), which strips every character up to U+0020.
             val tag = mTagInput!!.text.toString().trim { it <= ' ' }
-            if (tag.isNotEmpty() && mNote != null) {
-                viewModel!!.addTag(tag, mNote!!)
+            val note = mNote
+            if (tag.isNotEmpty() && note != null) {
+                readTagsChangedElsewhere(note)
+                viewModel!!.addTag(tag, note)
             }
         }
 
@@ -2389,6 +2398,10 @@ class NoteEditorFragment :
                     " / Characters: " + NoteUtils.getCharactersCount(note.content) +
                     " / Words: " + NoteUtils.getWordCount(note.content) + ")"
             )
+        } else if (mNote == null) {
+            // It was deleted since it was tapped. An editor without a note would drop what is typed in it.
+            onNoteMissing(hostActivity)
+            return
         }
 
         refreshContent(false)
@@ -2430,6 +2443,18 @@ class NoteEditorFragment :
         requireActivity().invalidateOptionsMenu()
         linkifyEditorContent()
         mIsLoadingNote = false
+    }
+
+    private fun onNoteMissing(hostActivity: Activity) {
+        Toast.makeText(hostActivity, R.string.open_note_error, Toast.LENGTH_SHORT).show()
+
+        if (hostActivity is NotesActivity) {
+            mIsLoadingNote = false
+            mContentEditText!!.addTextChangedListener(this)
+            setPlaceholderVisible(true)
+        } else {
+            hostActivity.finish()
+        }
     }
 
     private fun linkifyEditorContent() {
@@ -2477,9 +2502,10 @@ class NoteEditorFragment :
             chip.setStateListAnimator(null)
             chip.setOnCheckedChangeListener { _, isChecked -> chip.setCloseIconVisible(isChecked) }
             chip.setOnCloseIconClickListener { view ->
-                if (mNote != null) {
+                mNote?.let { note ->
                     val tagName = (view as Chip).text.toString()
-                    viewModel!!.removeTag(tagName, mNote!!)
+                    readTagsChangedElsewhere(note)
+                    viewModel!!.removeTag(tagName, note)
                 }
             }
             mTagChips!!.addView(chip)

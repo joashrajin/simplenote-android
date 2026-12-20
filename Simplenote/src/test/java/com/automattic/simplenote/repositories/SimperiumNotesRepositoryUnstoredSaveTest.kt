@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -258,6 +259,29 @@ class SimperiumNotesRepositoryUnstoredSaveTest {
         fixture.pool.runAll()
 
         assertTrue(fixture.store.rows.isEmpty())
+    }
+
+    @Test
+    fun anUnstoredSaveIsAnUnsyncedNote() = runTest {
+        fixture.addSyncedNote(KEY, "synced")
+        assertFalse(repository.hasUnsyncedNotes())
+
+        save("typed")
+
+        assertTrue(repository.hasUnsyncedNotes())
+    }
+
+    @Test
+    fun anExportHasTheUnstoredSaves() = runTest {
+        fixture.addSyncedNote("other", "other")
+        fixture.addSyncedNote(KEY, "synced")
+        save("typed")
+        repository.createNote("new", "new")
+
+        val exported = repository.allNotesForExport()
+
+        assertEquals(listOf("other", "typed", "new"), exported.map { it.content })
+        assertEquals(listOf(false, true, true), exported.map { it.isModified })
     }
 
     @Test

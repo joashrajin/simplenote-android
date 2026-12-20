@@ -272,6 +272,25 @@ class NotesActivityStreamsTest {
     }
 
     @Test
+    fun aSharedNoteCreationFailureDeliversTheErrorCallback() = runTest {
+        val failure = IllegalStateException("bucket closed")
+        repository.createNoteFailure = failure
+        val streams = NotesActivityStreams(repository, backgroundScope)
+        val received = mutableListOf<Note>()
+        val errors = mutableListOf<Throwable>()
+
+        streams.createNoteFromShare(
+            content = "shared text",
+            onCreated = { note -> received.add(note) },
+            onError = { error -> errors.add(error) },
+        )
+        runCurrent()
+
+        assertTrue(received.isEmpty())
+        assertEquals(listOf<Throwable>(failure), errors)
+    }
+
+    @Test
     fun trashedNoteCountDeliversTheRepositoryCount() = runTest {
         repository.trashedCount = 3
         val streams = NotesActivityStreams(repository, backgroundScope)

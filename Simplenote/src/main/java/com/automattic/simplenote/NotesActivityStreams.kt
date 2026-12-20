@@ -150,12 +150,34 @@ class NotesActivityStreams(
      * the legacy select-new-note state died with the instance.
      */
     fun createNoteFromShare(content: String, onCreated: Consumer<Note>) {
+        createNoteFromShare(content, onCreated, null)
+    }
+
+    /**
+     * The share-intent note with an error callback. Both [onCreated] and [onError] run on Main
+     * and are skipped when the activity is already gone.
+     */
+    fun createNoteFromShare(
+        content: String,
+        onCreated: Consumer<Note>,
+        onError: Consumer<Throwable>?,
+    ) {
         scope.launch {
-            val note = withContext(NonCancellable) {
-                notesRepository.createNote(content)
+            val result = withContext(NonCancellable) {
+                try {
+                    Result.success(notesRepository.createNote(content))
+                } catch (exception: kotlinx.coroutines.CancellationException) {
+                    throw exception
+                } catch (exception: Exception) {
+                    AppLog.add(Type.SYNC, "Failed to create note from share: ${exception.message}")
+                    Result.failure(exception)
+                }
             }
             if (isActive) {
-                onCreated.accept(note)
+                result.fold(
+                    onSuccess = { note -> onCreated.accept(note) },
+                    onFailure = { error -> onError?.accept(error) },
+                )
             }
         }
     }

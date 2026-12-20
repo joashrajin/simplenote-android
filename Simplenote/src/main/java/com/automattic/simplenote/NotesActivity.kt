@@ -73,7 +73,11 @@ import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
+import com.automattic.simplenote.utils.PendingShareStore
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.ShareIntentHandler
+import com.automattic.simplenote.utils.ShareParseResult
+import com.automattic.simplenote.utils.SharePayload
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.utils.TagsAdapter.Companion.ALL_NOTES_ID
@@ -93,6 +97,7 @@ import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import org.wordpress.passcodelock.AppLockManager
 import javax.inject.Inject
 
@@ -119,6 +124,7 @@ class NotesActivity :
     // True from the share flow's lock exemption until NoteEditorActivity is launched to clear it.
     // Reset in the same main-thread pass as the launch, so the onStop it causes keeps the exemption.
     private var mIsShareLockExemptionPending = false
+    private var mIsStagingPendingShare = false
 
     private var mMenu: Menu? = null
     private var mTabletSearchQuery: String? = null
@@ -151,6 +157,12 @@ class NotesActivity :
 
     @Inject
     lateinit var notesRepository: NotesRepository
+
+    @Inject
+    lateinit var shareIntentHandler: ShareIntentHandler
+
+    @Inject
+    lateinit var pendingShareStore: PendingShareStore
     private var mNavigationTagsStream: NavigationTagsStream? = null
     private var mNotesActivityStreams: NotesActivityStreams? = null
 
@@ -248,7 +260,9 @@ class NotesActivity :
 
         // Ensure user has valid authorization
         if (userAuthenticationIsInvalid()) {
-            startLoginActivity()
+            if (!mIsStagingPendingShare) {
+                startLoginActivity()
+            }
 
             if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.extras != null &&
                 BundleCompat.getSerializable(intent.extras!!, KEY_WIDGET_CLICK, Stat::class.java)
@@ -271,6 +285,8 @@ class NotesActivity :
                     "note_list_widget_sign_in_tapped"
                 )
             }
+        } else {
+            consumePendingShareIfAny()
         }
 
         if (intent.getBooleanExtra(KEY_ALREADY_LOGGED_IN, false)) {
@@ -620,56 +636,132 @@ class NotesActivity :
     }
 
     private fun checkForSharedContent(intent: Intent) {
-        if (intent.hasExtra(Intent.EXTRA_TEXT)) {
-            // Check share action
-            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
-            var text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        val syncResult = shareIntentHandler.parseSyncIfPossible(intent)
+        if (syncResult != null) {
+            handleShareParseResult(syncResult)
+            return
+        }
 
-            // Don't add the 'Note to self' subject or open the note if this was shared from a voice search
-            val intentAction = StrUtils.notNullStr(intent.action)
-            val isVoiceShare = intentAction == "com.google.android.gm.action.AUTO_SEND"
-            if (!TextUtils.isEmpty(text)) {
-                if (!TextUtils.isEmpty(subject) && !isVoiceShare) {
-                    text = "$subject\n\n$text"
-                }
+        val isVoiceShare = shareIntentHandler.isVoiceShare(intent)
+        val requiresLogin = userAuthenticationIsInvalid()
+        if (requiresLogin) {
+            mIsStagingPendingShare = true
+        } else if (!isVoiceShare) {
+            applyShareLockExemptionIfNeeded()
+        }
 
-                // The exemption depends only on the intent, and the lock check runs at the
-                // resume dispatch this same main-thread pass; it cannot wait for the note.
-                if (!DisplayUtils.isLargeScreenLandscape(this)) {
-                    // Disable the lock screen when sharing content and opening NoteEditorActivity
-                    // Lock screen activities are enabled again in NoteEditorActivity.onPause()
-                    if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
-                        AppLockManager.getInstance().getAppLock()!!.setExemptActivities(
-                            arrayOf(
-                                "com.automattic.simplenote.NotesActivity",
-                                "com.automattic.simplenote.NoteEditorActivity"
-                            )
-                        )
-                        AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
-                        mIsShareLockExemptionPending = true
-                    }
-                }
-
-                mNotesActivityStreams!!.createNoteFromShare(text!!) { note -> onSharedNoteCreated(note) }
+        lifecycleScope.launch {
+            val result = shareIntentHandler.parse(intent)
+            mIsStagingPendingShare = false
+            handleShareParseResult(result)
+            if (requiresLogin && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                userAuthenticationIsInvalid()
+            ) {
+                startLoginActivity()
             }
         }
     }
 
-    private fun onSharedNoteCreated(note: Note) {
-        setCurrentNote(note)
-        mShouldSelectNewNote = true
+    private fun handleShareParseResult(result: ShareParseResult) {
+        when (result) {
+            ShareParseResult.NotAShare -> return
+            ShareParseResult.Empty -> {
+                clearShareLockExemption()
+                showShareFeedback(R.string.share_error_empty)
+            }
+            ShareParseResult.FileTooLarge -> {
+                clearShareLockExemption()
+                showShareFeedback(R.string.share_error_file_too_large)
+            }
+            ShareParseResult.Unreadable -> {
+                clearShareLockExemption()
+                showShareFeedback(R.string.share_error_unreadable_file)
+            }
+            ShareParseResult.UnsupportedBinary -> {
+                clearShareLockExemption()
+                showShareFeedback(R.string.share_error_unsupported_file)
+            }
+            is ShareParseResult.Success -> {
+                if (userAuthenticationIsInvalid()) {
+                    clearShareLockExemption()
+                    pendingShareStore.save(result.payload)
+                    showShareFeedback(R.string.share_sign_in_required, Toast.LENGTH_LONG)
+                } else {
+                    createNoteFromSharedPayload(result.payload)
+                }
+            }
+        }
+    }
 
+    private fun createNoteFromSharedPayload(payload: SharePayload) {
+        if (!payload.isVoiceShare) {
+            applyShareLockExemptionIfNeeded()
+        } else {
+            clearShareLockExemption()
+        }
+
+        mNotesActivityStreams!!.createNoteFromShare(
+            content = payload.content,
+            onCreated = { note -> onSharedNoteCreated(note, payload.isVoiceShare) },
+            onError = { onShareNoteCreationFailed() },
+        )
+    }
+
+    private fun applyShareLockExemptionIfNeeded() {
+        // The exemption depends only on the intent, and the lock check runs at the
+        // resume dispatch this same main-thread pass; it cannot wait for the note.
+        if (mIsShareLockExemptionPending || DisplayUtils.isLargeScreenLandscape(this)) {
+            return
+        }
+        // Disable the lock screen when sharing content and opening NoteEditorActivity
+        // Lock screen activities are enabled again in NoteEditorActivity.onPause()
+        if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
+            AppLockManager.getInstance().getAppLock()!!.setExemptActivities(
+                arrayOf(
+                    "com.automattic.simplenote.NotesActivity",
+                    "com.automattic.simplenote.NoteEditorActivity"
+                )
+            )
+            AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
+            mIsShareLockExemptionPending = true
+        }
+    }
+
+    private fun onSharedNoteCreated(note: Note, isVoiceShare: Boolean) {
         AnalyticsTracker.track(
             LIST_NOTE_CREATED,
             CATEGORY_NOTE,
             "external_share"
         )
 
+        if (isVoiceShare) {
+            clearShareLockExemption()
+            showShareFeedback(R.string.share_voice_note_saved)
+            return
+        }
+
+        setCurrentNote(note)
+        mShouldSelectNewNote = true
+
         // The legacy creation finished before onResume picked the selection flag up; when the
         // asynchronous save lands after onResume has already run, the selection happens here.
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             selectNewNoteIfNeeded()
         }
+    }
+
+    private fun onShareNoteCreationFailed() {
+        clearShareLockExemption()
+        showShareFeedback(R.string.share_error_create_note_failed)
+    }
+
+    private fun consumePendingShareIfAny() {
+        val pendingPayload = pendingShareStore.consume() ?: return
+        createNoteFromSharedPayload(pendingPayload)
+    }
+
+    private fun showShareFeedback(@StringRes messageRes: Int, duration: Int = Toast.LENGTH_SHORT) {
+        Toast.makeText(this, messageRes, duration).show()
     }
 
     private fun selectNewNoteIfNeeded() {
@@ -1476,6 +1568,7 @@ class NotesActivity :
         )
 
         if (result.resultCode == Activity.RESULT_CANCELED && userAuthenticationIsInvalid()) {
+            pendingShareStore.clear()
             finish()
         }
     }

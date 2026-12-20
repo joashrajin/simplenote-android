@@ -71,6 +71,9 @@ android {
         unitTests.all {
             // Robolectric's native graphics runtime needs more than the default 512m test heap.
             maxHeapSize = "2g"
+            // Temporary: log collections and test starts to find what fills the heap.
+            jvmArgs("-Xlog:gc:stderr", "-Xlog:gc+classhisto=trace:stderr")
+            testLogging { events("started") }
         }
         // Disable animations in order to enter text in the text inputs in the
         // Espresso tests

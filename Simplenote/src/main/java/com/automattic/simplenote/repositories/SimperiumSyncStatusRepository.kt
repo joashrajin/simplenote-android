@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,9 +34,11 @@ class SimperiumSyncStatusRepository internal constructor(
     private val noteSyncTimes: SyncTimes<Note>,
     initialNetworkAvailable: Boolean,
     registerNetworkCallback: ((onAvailabilityChanged: (Boolean) -> Unit) -> Unit)?,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val debounceMillis: Long = DEBOUNCE_MILLIS,
 ) : SyncStatusRepository {
+
+    private var unregisterNetworkCallback: (() -> Unit)? = null
 
     @Inject
     constructor(
@@ -44,12 +47,14 @@ class SimperiumSyncStatusRepository internal constructor(
     ) : this(
         noteSyncTimes = noteSyncTimes,
         initialNetworkAvailable = NetworkUtils.isNetworkAvailable(context),
-        registerNetworkCallback = { onAvailabilityChanged ->
-            registerSystemNetworkCallback(context, onAvailabilityChanged)
-        },
+        registerNetworkCallback = null,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         debounceMillis = DEBOUNCE_MILLIS,
-    )
+    ) {
+        unregisterNetworkCallback = registerSystemNetworkCallback(context) { available ->
+            onSystemNetworkAvailabilityChanged(available)
+        }
+    }
 
     private val isNetworkConnected = MutableStateFlow(initialNetworkAvailable)
     private val isHeartbeatHealthy = MutableStateFlow(true)
@@ -120,13 +125,24 @@ class SimperiumSyncStatusRepository internal constructor(
     init {
         noteSyncTimes.addListener(syncTimeListener)
         registerNetworkCallback?.invoke { available ->
-            isNetworkConnected.value = available
-            if (available) {
-                // Reset stale heartbeat timeout when system connectivity returns; if the socket
-                // remains unhealthy, the next heartbeat timeout will flip it back to false.
-                isHeartbeatHealthy.value = true
-            }
+            onSystemNetworkAvailabilityChanged(available)
         }
+    }
+
+    private fun onSystemNetworkAvailabilityChanged(available: Boolean) {
+        isNetworkConnected.value = available
+        if (available) {
+            // Reset stale heartbeat timeout when system connectivity returns; if the socket
+            // remains unhealthy, the next heartbeat timeout will flip it back to false.
+            isHeartbeatHealthy.value = true
+        }
+    }
+
+    internal fun close() {
+        noteSyncTimes.removeListener(syncTimeListener)
+        unregisterNetworkCallback?.invoke()
+        unregisterNetworkCallback = null
+        scope.cancel()
     }
 
     override fun observeNoteSyncState(noteKey: String): Flow<NoteSyncState> = combine(
@@ -174,9 +190,9 @@ class SimperiumSyncStatusRepository internal constructor(
         private fun registerSystemNetworkCallback(
             context: Context,
             onAvailabilityChanged: (Boolean) -> Unit,
-        ) {
+        ): (() -> Unit)? {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return
+                ?: return null
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     val capabilities = cm.getNetworkCapabilities(network)
@@ -199,7 +215,7 @@ class SimperiumSyncStatusRepository internal constructor(
                 }
             }
 
-            try {
+            return try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     cm.registerDefaultNetworkCallback(callback)
                 } else {
@@ -208,8 +224,16 @@ class SimperiumSyncStatusRepository internal constructor(
                         .build()
                     cm.registerNetworkCallback(request, callback)
                 }
+                {
+                    try {
+                        cm.unregisterNetworkCallback(callback)
+                    } catch (_: RuntimeException) {
+                        // Ignore if already unregistered or unavailable in test environments.
+                    }
+                }
             } catch (_: RuntimeException) {
                 // Ignore in restricted or test environments where network callbacks are unavailable.
+                null
             }
         }
     }

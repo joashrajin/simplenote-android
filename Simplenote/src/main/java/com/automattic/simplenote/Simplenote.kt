@@ -24,6 +24,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTrackerNosara
 import com.automattic.simplenote.repositories.AccountStatus
 import com.automattic.simplenote.repositories.PreferencesRepository
+import com.automattic.simplenote.repositories.SimperiumSyncStatusRepository
 import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.DisplayUtils
@@ -107,6 +108,16 @@ class Simplenote : Application(), HeartbeatListener {
         AppLog.addHeader(AppLog.Type.DEVICE, deviceInfo())
         AppLog.addHeader(AppLog.Type.ACCOUNT) { accountInfo() }
         AppLog.add(AppLog.Type.LAYOUT, DisplayUtils.getDisplaySizeAndOrientation(this))
+    }
+
+    override fun onTerminate() {
+        if (::heartbeatHandler.isInitialized) {
+            heartbeatHandler.removeCallbacks(heartbeatRunnable)
+        }
+        if (::syncStatusRepository.isInitialized) {
+            (syncStatusRepository as? SimperiumSyncStatusRepository)?.close()
+        }
+        super.onTerminate()
     }
 
     override fun onBeat() {

@@ -84,6 +84,7 @@ class TagsActivity : ThemedAppCompatActivity() {
                         onConfirmMerge = tagDialogViewModel::renameTag,
                         onBackFromConflict = { tagConflict = null },
                         onDismiss = tagDialogViewModel::close,
+                        isRenaming = editState?.isRenaming == true,
                     )
                 }
 

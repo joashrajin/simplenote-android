@@ -58,12 +58,17 @@ class NoteEditorTagInputTest {
         val fragment = NoteEditorFragment()
         val chipGroup = ChipGroup(themedContext)
         val paddingView = View(themedContext)
-        val note = Note("note-1")
+        val note = Note("note-1").apply {
+            tags = listOf("books", "work")
+        }
         val viewModel = mock<NoteEditorViewModel>()
+        val notesBucket = mock<Bucket<Note>>()
+        whenever(notesBucket.get(any())).thenReturn(note)
 
         ReflectionHelpers.setField(fragment, "mTagChips", chipGroup)
         ReflectionHelpers.setField(fragment, "mTagPadding", paddingView)
         ReflectionHelpers.setField(fragment, "mNote", note)
+        ReflectionHelpers.setField(fragment, "mNotesBucket", notesBucket)
         ReflectionHelpers.setField(fragment, "viewModel", viewModel)
         ReflectionHelpers.setField(fragment, "mLayoutInflater", LayoutInflater.from(themedContext))
 

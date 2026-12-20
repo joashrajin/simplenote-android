@@ -240,6 +240,7 @@ fun RenameTagDialog(
     onConfirmMerge: () -> Unit,
     onBackFromConflict: () -> Unit,
     onDismiss: () -> Unit,
+    isRenaming: Boolean = false,
 ) {
     if (conflict != null) {
         AlertDialog(
@@ -256,12 +257,12 @@ fun RenameTagDialog(
                 )
             },
             confirmButton = {
-                TextButton(onClick = onConfirmMerge) {
+                TextButton(onClick = onConfirmMerge, enabled = !isRenaming) {
                     Text(stringResource(R.string.dialog_tag_conflict_button_positive))
                 }
             },
             dismissButton = {
-                TextButton(onClick = onBackFromConflict) {
+                TextButton(onClick = onBackFromConflict, enabled = !isRenaming) {
                     Text(stringResource(R.string.back))
                 }
             },
@@ -269,7 +270,7 @@ fun RenameTagDialog(
         return
     }
 
-    val canSave = errorMsg == null
+    val canSave = errorMsg == null && !isRenaming
     val focusRequester = remember { FocusRequester() }
     var textFieldValue by remember {
         mutableStateOf(TextFieldValue(text = tagName, selection = TextRange(tagName.length)))

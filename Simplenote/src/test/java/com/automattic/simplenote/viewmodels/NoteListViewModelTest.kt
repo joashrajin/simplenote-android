@@ -252,6 +252,28 @@ class NoteListViewModelTest {
     }
 
     @Test
+    fun theListIsReadAgainWhenItsRowsChangedDuringTheRead() {
+        val failingCursor = mock<Bucket.ObjectCursor<Note>>()
+        whenever(failingCursor.getColumnIndex(any())).thenReturn(-1)
+        whenever(failingCursor.moveToNext()).thenReturn(true)
+        whenever(failingCursor.getObject()).thenThrow(IllegalStateException("Couldn't read row 33, col 2"))
+        val cursor = cursorWithRows(
+            listOf(CursorRow(key = "note", note = mockNote("note"), title = "Note", contentPreview = "")),
+            includeSearchColumns = false,
+        )
+        notesRepository.results.add(NoteQueryResult.Notes(failingCursor, null))
+        notesRepository.results.add(NoteQueryResult.Notes(cursor, null))
+
+        viewModel.refreshList(NoteFilter.AllNotes, false)
+        advanceUntilIdle()
+
+        assertEquals(listOf("note"), requireNotNull(viewModel.noteList.value).items.map { it.simperiumKey })
+        assertEquals(2, notesRepository.requests.size)
+        verify(failingCursor).close()
+        verify(cursor).close()
+    }
+
+    @Test
     fun aNewerRefreshCancelsTheSuspendedOneAndOnlyTheNewerResultArrives() {
         val gate = CompletableDeferred<NoteQueryResult>()
         notesRepository.gates.add(gate)
@@ -749,7 +771,7 @@ class NoteListViewModelTest {
         override fun isTagMissing(tagName: String): Boolean = false
         override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
         override fun getCanonicalTagName(tagName: String): String = tagName
-        override fun renameTag(tagName: String, oldTag: Tag): Boolean = true
+        override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = true
         override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
         override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = emptyList()
         override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> = emptyList()

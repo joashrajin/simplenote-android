@@ -36,7 +36,7 @@ class ScreenshotTagsRepository : TagsRepository {
     override fun isTagMissing(tagName: String): Boolean = false
     override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
     override fun getCanonicalTagName(tagName: String): String = tagName
-    override fun renameTag(tagName: String, oldTag: Tag): Boolean = true
+    override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = true
     override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> =
         if (sortAlphabetically) {
             ScreenshotHarness.SAMPLE_TAG_ITEMS.sortedBy { it.tag.name.lowercase() }

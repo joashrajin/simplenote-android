@@ -10,7 +10,8 @@ interface TagsRepository {
     fun isTagMissing(tagName: String): Boolean
     fun isTagConflict(tagName: String, oldTagName: String): Boolean
     fun getCanonicalTagName(tagName: String): String
-    fun renameTag(tagName: String, oldTag: Tag): Boolean
+    /** Saves every note that has [oldTag], so it can take seconds. Returns false if [tagName] can't be a tag. */
+    suspend fun renameTag(tagName: String, oldTag: Tag): Boolean
     suspend fun allTags(sortAlphabetically: Boolean = false): List<TagItem>
     suspend fun searchTags(query: String, sortAlphabetically: Boolean = false): List<TagItem>
 

@@ -24,8 +24,17 @@
     <color name="text_button_red">@color/red_20</color>
 
     <!-- SIMPERIUM -->
+    <!-- These override the Simperium library's colors, which its sign-in layouts use, so some look unused to lint but
+         are not. -->
+    <color name="authentication_logo">@color/simplenote_blue_20</color>
+    <color name="background">@color/background_dark</color>
+    <color name="background_button_disabled">@color/gray_50</color>
+    <color name="background_button_primary">@color/simplenote_blue_20</color>
+    <color name="background_button_secondary">@color/wordpress_blue_20</color>
     <color name="text_button_disabled">@color/gray_50</color>
     <color name="text_button_primary">@color/gray_100</color>
+    <color name="text_button_secondary">@color/gray_100</color>
+    <color name="text_button_tertiary">@color/simplenote_blue_10</color>
     <color name="text_link">@color/simplenote_blue_20</color>
     <color name="text_subtitle">@android:color/white</color>
     <color name="text_title">@android:color/white</color>

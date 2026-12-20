@@ -30,6 +30,8 @@ class NoteEditorViewModel @Inject constructor(
         _uiState.value = UiState(tags)
     }
 
+    fun isShowingTagsOf(note: Note): Boolean = _uiState.value?.tags == getTagsUseCase.getTags(note)
+
     fun addTag(tagName: String, note: Note) {
         when (val result = validateTagUseCase.isTagValid(tagName)) {
             TagValidationResult.TagEmpty -> _event.value = NoteEditorEvent.InvalidTag(R.string.tag_error_empty)

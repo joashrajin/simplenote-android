@@ -35,7 +35,12 @@ import java.util.Calendar
  */
 interface NotesRepository {
     suspend fun search(request: NoteSearchRequest): NoteQueryResult
+
+    /** The note as last saved, even if the bucket hasn't stored that save yet. */
     suspend fun getNote(key: String): Note?
+
+    /** The note as the bucket has it, without saves it hasn't stored yet. */
+    suspend fun getStoredNote(key: String): Note? = getNote(key)
     suspend fun trashedNoteCount(): Int
     suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult
     suspend fun referencesTo(key: String): List<NoteReference>

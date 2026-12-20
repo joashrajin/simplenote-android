@@ -40,6 +40,7 @@ class HistoryBottomSheetDialog() : BottomSheetDialogBase() {
     private var isWithoutEditor: Boolean = false
     private var noteRevisionsList: ArrayList<Note>? = null
     private var note: Note? = null
+    private var noteVersion: Int = 0
     private var historySeekBar: SeekBar? = null
     private var historyDate: TextView? = null
     private var buttonRestore: View? = null
@@ -198,7 +199,10 @@ class HistoryBottomSheetDialog() : BottomSheetDialogBase() {
 
         val currentNote = note
         if (currentNote != null) {
-            activeViewModelRequestId = vm.loadHistory(currentNote.simperiumKey, currentNote.version)
+            activeViewModelRequestId = vm.loadHistory(
+                currentNote.simperiumKey,
+                maxOf(currentNote.version, noteVersion)
+            )
         }
         vm.uiState.observe(viewLifecycleOwner, historyStateObserver)
     }
@@ -222,6 +226,7 @@ class HistoryBottomSheetDialog() : BottomSheetDialogBase() {
         revisionsRequestGeneration++
         noteRevisionsList = null
         note = null
+        noteVersion = 0
         super.onDismiss(dialog)
         if (shouldNotifyDismiss) {
             listener?.onHistoryDismissed()
@@ -246,9 +251,11 @@ class HistoryBottomSheetDialog() : BottomSheetDialogBase() {
         }
     }
 
-    fun show(manager: FragmentManager, note: Note) {
+    @JvmOverloads
+    fun show(manager: FragmentManager, note: Note, noteVersion: Int = note.version) {
         if (fragment?.isAdded == true) {
             this.note = note
+            this.noteVersion = maxOf(note.version, noteVersion)
             noteRevisionsList = null
             didTapButton = false
             dismissedProgrammatically = false
@@ -270,6 +277,7 @@ class HistoryBottomSheetDialog() : BottomSheetDialogBase() {
         }
 
         note = updatedNote
+        noteVersion = maxOf(noteVersion, updatedNote.version)
         val revisions = noteRevisionsList
 
         if (revisions == null) {
@@ -342,7 +350,10 @@ class HistoryBottomSheetDialog() : BottomSheetDialogBase() {
         noteRevisionsList = null
         revisionsRequestGeneration++
         vm.uiState.removeObserver(historyStateObserver)
-        activeViewModelRequestId = vm.loadHistory(currentNote.simperiumKey, currentNote.version)
+        activeViewModelRequestId = vm.loadHistory(
+            currentNote.simperiumKey,
+            maxOf(currentNote.version, noteVersion)
+        )
         vm.uiState.observe(viewLifecycleOwner, historyStateObserver)
     }
 

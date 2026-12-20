@@ -5,6 +5,11 @@ import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.changeNotes
+import com.automattic.simplenote.models.getNewest
+import com.automattic.simplenote.models.getUnstored
+import com.automattic.simplenote.models.hasDeleted
+import com.automattic.simplenote.models.readAgainWhileRowsChange
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SortOrder
@@ -65,15 +70,21 @@ class SimperiumNotesRepository @Inject constructor(
         getOrSkip(key)
     }
 
+    override suspend fun getStoredNote(key: String): Note? = withContext(ioDispatcher) {
+        getStoredOrSkip(key)
+    }
+
     // The LoadNoteTask fallback: a note the bucket cannot get yet may still sit in the object store.
-    private fun scanObjectStore(key: String): Note? = notesBucket.allObjects().use { cursor ->
-        while (cursor.moveToNext()) {
-            val note = cursor.getObject()
-            if (note != null && note.simperiumKey == key) {
-                return@use note
+    private fun scanObjectStore(key: String): Note? = readAgainWhileRowsChange {
+        notesBucket.allObjects().use { cursor ->
+            while (cursor.moveToNext()) {
+                val note = cursor.getObject()
+                if (note != null && note.simperiumKey == key) {
+                    return@use note
+                }
             }
+            null
         }
-        null
     }
 
     override suspend fun trashedNoteCount(): Int = withContext(ioDispatcher) {
@@ -185,11 +196,24 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     override suspend fun emptyTrash() = withContext(ioDispatcher) {
-        Note.allDeleted(notesBucket).execute().use { cursor ->
-            while (cursor.moveToNext()) {
-                cursor.getObject().delete()
-            }
+        // The read can take a while when other writes fail it, and a note trashed meanwhile wasn't in the trash that
+        // is being emptied. A later date than now is from a device whose clock runs ahead.
+        val startedAt = Calendar.getInstance()
+        val isTrashedSinceStart = { note: Note ->
+            // A note without a date reads as modified now.
+            note.getProperty(Note.MODIFICATION_DATE_PROPERTY) != null &&
+                note.modificationDate in startedAt..Calendar.getInstance()
         }
+
+        notesBucket.changeNotes(
+            Note.allDeleted(notesBucket),
+            includeUnstored = false,
+            isWanted = { it.isDeleted && !isTrashedSinceStart(it) },
+            // It was in the trash, whatever gave it a new date since.
+            isStillWanted = { it.isDeleted },
+            change = { it.delete() },
+        )
+        Unit
     }
 
     override suspend fun setPinned(keys: List<String>, pinned: Boolean) = withContext(ioDispatcher) {
@@ -226,7 +250,8 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     override suspend fun getRevisions(key: String, max: Int): RevisionsResult = withContext(ioDispatcher) {
-        val note = getOrSkip(key) ?: return@withContext RevisionsResult.Failure
+        // The stored copy has the version the server last accepted, which the request needs.
+        val note = getStoredOrSkip(key) ?: return@withContext RevisionsResult.Failure
         withTimeoutOrNull(REVISIONS_TIMEOUT_MS) {
             suspendCancellableCoroutine<RevisionsResult> { continuation ->
                 notesBucket.getRevisions(note, max, object : Bucket.RevisionsRequestCallbacks<Note> {
@@ -253,7 +278,9 @@ class SimperiumNotesRepository @Inject constructor(
             trySend(NoteChange.NetworkChanged(type, key))
         }
         val saveListener = Bucket.OnSaveObjectListener<Note> { _, note ->
-            trySend(NoteChange.Saved(note.simperiumKey))
+            if (!note.isSaveWithNothingToSync) {
+                trySend(NoteChange.Saved(note.simperiumKey))
+            }
         }
         val deleteListener = Bucket.OnDeleteObjectListener<Note> { _, note ->
             trySend(NoteChange.Deleted(note.simperiumKey))
@@ -270,13 +297,16 @@ class SimperiumNotesRepository @Inject constructor(
         // callback, so the stream buffers losslessly instead of conflating.
     }.buffer(Channel.UNLIMITED).flowOn(ioDispatcher)
 
+    // The newest save, stored or not: a flag written to an older copy would bring the older text back.
+    private fun getOrSkip(key: String): Note? = notesBucket.getUnstored(key) ?: getStoredOrSkip(key)
+
     // Writes get the same missing-ghost fallback as reads: the legacy callers mutated held
     // instances, which worked without a ghost entry, so a note the editor can open must also
     // accept its pin/trash/preview/delete writes.
-    private fun getOrSkip(key: String): Note? = try {
+    private fun getStoredOrSkip(key: String): Note? = try {
         notesBucket.get(key)
     } catch (exception: BucketObjectMissingException) {
-        scanObjectStore(key)
+        if (notesBucket.hasDeleted(key)) null else scanObjectStore(key)
     }
 
     private fun applySortOrder(query: Query<Note>, sort: SortOrder) {

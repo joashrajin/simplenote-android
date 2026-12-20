@@ -154,7 +154,7 @@ class TagsRepositoryTest {
     }
 
     @Test
-    fun renameTagUsesTheOldTagIndexWhenItHasOne() {
+    fun renameTagUsesTheOldTagIndexWhenItHasOne() = runTest {
         val oldTag = mock<Tag>()
         whenever(oldTag.name).thenReturn("old")
         whenever(oldTag.hasIndex()).thenReturn(true)
@@ -166,7 +166,7 @@ class TagsRepositoryTest {
     }
 
     @Test
-    fun renameTagFallsBackToTheBucketCountWhenTheOldTagHasNoIndex() {
+    fun renameTagFallsBackToTheBucketCountWhenTheOldTagHasNoIndex() = runTest {
         val oldTag = mock<Tag>()
         whenever(oldTag.name).thenReturn("old")
         whenever(tagsBucket.count()).thenReturn(9)
@@ -176,7 +176,7 @@ class TagsRepositoryTest {
     }
 
     @Test
-    fun renameTagReturnsFalseWhenTheBucketRejectsTheName() {
+    fun renameTagReturnsFalseWhenTheBucketRejectsTheName() = runTest {
         val oldTag = mock<Tag>()
         whenever(oldTag.name).thenReturn("old")
         whenever(oldTag.renameTo(any(), any(), any(), eq(notesBucket)))
@@ -192,16 +192,24 @@ class TagsRepositoryTest {
         val note2 = mock<Note>()
         val notesCursor = mock<Bucket.ObjectCursor<Note>>()
         whenever(tag.name).thenReturn("work")
-        whenever(tag.findNotes(notesBucket, "work")).thenReturn(notesCursor)
+        val notesQuery = mock<Query<Note>>()
+        whenever(tag.findNotes(notesBucket, "work")).thenReturn(notesQuery)
+        whenever(notesQuery.execute()).thenReturn(notesCursor)
+        whenever(note1.tags).thenReturn(listOf("work"))
+        whenever(note2.tags).thenReturn(listOf("work"))
         whenever(notesCursor.moveToNext()).thenReturn(true, true, false)
         whenever(notesCursor.getObject()).thenReturn(note1, note2)
+        whenever(note1.simperiumKey).thenReturn("key1")
+        whenever(note2.simperiumKey).thenReturn("key2")
+        whenever(notesBucket.get("key1")).thenReturn(note1)
+        whenever(notesBucket.get("key2")).thenReturn(note2)
 
         repository.deleteTag(tag)
 
         inOrder(note1, note2, notesCursor, tag) {
+            verify(notesCursor).close()
             verify(note1).removeTag("work")
             verify(note2).removeTag("work")
-            verify(notesCursor).close()
             verify(tag).delete()
         }
     }

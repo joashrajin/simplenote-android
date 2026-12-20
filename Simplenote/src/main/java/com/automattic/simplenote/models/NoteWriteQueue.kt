@@ -53,6 +53,11 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     internal fun allNewest(): List<Note> =
         synchronized(lock) { writes.values.mapNotNull { it.newest } }.map { it.copy() }
 
+    /** Whether a change to a note isn't stored yet, so that the bucket can't tell it has to be synced. */
+    internal fun hasUnstoredChanges(): Boolean = synchronized(lock) {
+        writes.values.any { it.isDeletePending || it.newest?.isSaveWithNothingToSync == false }
+    }
+
     /** Whether [key] was deleted here and can't have come back. False when that isn't certain. */
     internal fun hasDeleted(key: String): Boolean =
         synchronized(lock) { key in deletedKeys && key !in keysBeforeIndex }
@@ -146,16 +151,23 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
                     }
                 ChangeType.RESET -> {
                     resetCount++
-                    // Logging out: what still waits belongs to the account that is gone.
-                    writes.values.forEach {
-                        it.newest = null
-                        it.waitingDelete = null
-                    }
+                    // Logging out: these belong to the account that is gone, and the bucket won't report the ones it
+                    // has, which BackgroundWrites discards.
+                    writes.clear()
                     deletedKeys.clear()
                     keysBeforeIndex.clear()
                 }
                 ChangeType.INDEX -> keysBeforeIndex.addAll(deletedKeys)
                 else -> Unit
+            }
+        }
+    }
+
+    /** [note] was saved or deleted while the bucket was being emptied, which can be after its [ChangeType.RESET]. */
+    internal fun onDiscarded(note: Note) {
+        synchronized(lock) {
+            if (writes[note.simperiumKey]?.handedOver === note) {
+                writes.remove(note.simperiumKey)
             }
         }
     }
@@ -348,6 +360,12 @@ const val MAX_READ_ATTEMPTS = 120
 
 /** Whether this app deleted the note, stored or not. False when the note can have come back. */
 fun Bucket<Note>.hasDeleted(key: String): Boolean = (schema as? Note.Schema)?.writeQueue?.hasDeleted(key) == true
+
+/** Copies of the saves that aren't stored yet, the newest of each note. */
+internal fun Bucket<Note>.getAllUnstored(): List<Note> = (schema as? Note.Schema)?.writeQueue?.allNewest().orEmpty()
+
+/** Whether a save or delete of a note isn't stored yet. */
+fun Bucket<Note>.hasUnstoredChanges(): Boolean = (schema as? Note.Schema)?.writeQueue?.hasUnstoredChanges() == true
 
 /** The note's newest save if the bucket hasn't stored it yet, or null. */
 fun Bucket<Note>.getUnstored(key: String?): Note? = key?.let { (schema as? Note.Schema)?.writeQueue?.newest(it) }

@@ -259,9 +259,12 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 @Throws(BucketObjectMissingException::class)
 fun Bucket<Note>.getNewest(key: String): Note = getUnstored(key) ?: get(key)
 
-/** Whether a note [isWanted] since a save that isn't stored yet. */
-fun Bucket<Note>.anyUnstored(isWanted: (Note) -> Boolean): Boolean =
-    (schema as? Note.Schema)?.writeQueue?.allNewest().orEmpty().any(isWanted)
+/** Whether [isWanted] is true for a note the query finds, or for one since a save that isn't stored yet. */
+fun Bucket<Note>.anyNote(query: Query<Note>, isWanted: (Note) -> Boolean): Boolean {
+    // Before the query, so that a save stored in between is in one of the two.
+    val unstored = (schema as? Note.Schema)?.writeQueue?.allNewest().orEmpty()
+    return unstored.any(isWanted) || query.readAll(isWanted).isNotEmpty()
+}
 
 /** How often the bucket was emptied, which logging out does. */
 val Bucket<Note>.resetCount: Int

@@ -140,6 +140,15 @@ class NotesChangedInBulkTest {
     }
 
     @Test
+    fun aTagIsNotOnNotesWithATagThatOnlyLooksLikeIt() = runTest {
+        // SQLite's LIKE takes an underscore for any character.
+        fixture.addSyncedNote("other", "other") { tags = listOf("to-do") }
+
+        assertFalse(tagsRepository.isTagOnNotes(tag("to_do")))
+        assertTrue(tagsRepository.isTagOnNotes(tag("to-do")))
+    }
+
+    @Test
     fun aTagIsOnNotesWhetherOrNotTheyAreStored() = runTest {
         fixture.addSyncedNote("other", "other") { tags = listOf("home") }
         assertFalse(tagsRepository.isTagOnNotes(workTag()))

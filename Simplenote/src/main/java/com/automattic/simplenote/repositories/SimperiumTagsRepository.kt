@@ -6,7 +6,7 @@ import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.TagItem
-import com.automattic.simplenote.models.anyUnstored
+import com.automattic.simplenote.models.anyNote
 import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.models.resetCount
 import com.automattic.simplenote.search.SearchQueryBuilder
@@ -115,8 +115,7 @@ class SimperiumTagsRepository @Inject constructor(
     }
 
     override suspend fun isTagOnNotes(tag: Tag): Boolean = withContext(ioDispatcher) {
-        // Asked first, as a save can be stored meanwhile.
-        notesBucket.anyUnstored { it.hasTagLike(tag) } || tag.findNotes(notesBucket, tag.name).count() > 0
+        notesBucket.anyNote(tag.findNotes(notesBucket, tag.name)) { it.hasTagLike(tag) }
     }
 
     private fun Note.hasTagLike(tag: Tag) = TagUtils.findTagsMatch(tags, tag.name).isNotEmpty()

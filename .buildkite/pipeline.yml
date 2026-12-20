@@ -15,9 +15,13 @@ steps:
 
   - wait
 
+  # :Simplenote:verifyRoborazziDebug runs :Simplenote:testDebugUnitTest with Roborazzi verification
+  # enabled, covering all unit tests and screenshot goldens in one pass.
   - label: ":hammer_and_pick: Build and Test"
-    command: ./gradlew --stacktrace testDebugUnitTest
+    command: ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
     plugins: [$CI_TOOLKIT_PLUGIN]
+    artifact_paths:
+      - "Simplenote/build/outputs/roborazzi/**/*"
     notify:
       - github_commit_status:
           context: Build and Test
@@ -42,14 +46,12 @@ steps:
       - github_commit_status:
           context: Lint
 
-  - label: ":camera_with_flash: Screenshot Verification"
-    command: ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
+  - label: ":package: Release R8 Minification"
+    command: ./gradlew --stacktrace :Simplenote:minifyReleaseWithR8
     plugins: [$CI_TOOLKIT_PLUGIN]
-    artifact_paths:
-      - "Simplenote/build/outputs/roborazzi/**/*"
     notify:
       - github_commit_status:
-          context: Screenshot Verification
+          context: Release R8 Minification
 
   # On demand, so that an agent doesn't build a prototype for every push to a PR.
   # The group keeps the input from blocking the steps that follow it.

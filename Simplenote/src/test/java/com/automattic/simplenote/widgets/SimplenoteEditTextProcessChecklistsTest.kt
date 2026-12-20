@@ -24,8 +24,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * Pins processChecklists. The range gate of processChecklists(start, count) only bails out when the paragraphs touched
- * by the edit contain no '['; otherwise ChecklistUtils converts every checklist in the note.
+ * Pins processChecklists. processChecklists(start, count) scans and converts checklists only within the paragraphs
+ * touched by the edit, skipping span sorting and layout/accessibility invalidation when no checklist matches.
  *
  * processChecklists posts its icon window update instead of running it inline, so tests idle the main looper before
  * reading icons, except those that pin that the conversion itself has already added them.
@@ -65,14 +65,70 @@ class SimplenoteEditTextProcessChecklistsTest {
     }
 
     @Test
-    fun bracketInEditedParagraphConvertsChecklistsInOtherParagraphs() {
+    fun bracketInEditedParagraphLeavesChecklistsInOtherParagraphs() {
         val editText = editText("- [x] Done\nSee [link]")
 
         editText.processChecklists(15, 1)
         idleIconWindow()
 
-        assertEquals("\u00a0 Done\nSee [link]", editText.text.toString())
-        assertEquals(listOf(0 to true), checkboxes(editText))
+        assertEquals("- [x] Done\nSee [link]", editText.text.toString())
+        assertEquals(emptyList<Pair<Int, Boolean>>(), checkboxes(editText))
+    }
+
+    @Test
+    fun bracketInEditedParagraphWithoutChecklistSkipsSortSpansAndSpanMutations() {
+        val editText = editText("- [x] Earlier\nSee [link] here\n- [ ] Later")
+        val text = editText.text!!
+        var spanEvents = 0
+        var textChanges = 0
+        text.setSpan(
+            object : SpanWatcher {
+                override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
+                    spanEvents++
+                }
+
+                override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) {
+                    spanEvents++
+                }
+
+                override fun onSpanChanged(
+                    text: Spannable,
+                    what: Any,
+                    ostart: Int,
+                    oend: Int,
+                    nstart: Int,
+                    nend: Int
+                ) {
+                    spanEvents++
+                }
+            },
+            0,
+            text.length,
+            Spanned.SPAN_INCLUSIVE_INCLUSIVE
+        )
+        editText.addTextChangedListener(afterEachChange { textChanges++ })
+        spanEvents = 0
+
+        editText.processChecklists(18, 1)
+
+        assertEquals(0, spanEvents)
+        assertEquals(0, textChanges)
+        assertEquals("- [x] Earlier\nSee [link] here\n- [ ] Later", text.toString())
+        assertEquals(emptyList<Pair<Int, Boolean>>(), checkboxes(editText))
+    }
+
+    @Test
+    fun rangeScopedConversionPreservesChainedAndEmptyBracketsAtNonZeroOffset() {
+        val content = "- [ ] Before\n- [x] - [ ] b\n- [] Empty\n- [x] After"
+        val editText = editText(content)
+        val rangeStart = content.indexOf("- [x] - [ ] b")
+        val rangeEnd = content.indexOf("- [] Empty") + "- [] Empty".length
+
+        editText.processChecklists(rangeStart, rangeEnd - rangeStart)
+        idleIconWindow()
+
+        assertEquals("- [ ] Before\n\u00a0 \u00a0 b\n\u00a0 Empty\n- [x] After", editText.text.toString())
+        assertEquals(listOf(13 to true, 15 to false, 19 to false), checkboxes(editText))
     }
 
     @Test

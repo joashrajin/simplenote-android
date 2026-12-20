@@ -6,6 +6,7 @@ import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NotesBucketFixture
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
@@ -75,6 +76,46 @@ class NotesChangedInBulkTest {
         assertEveryNoteHasTags(listOf("keep"))
     }
 
+    @Test
+    fun anUnstoredSaveDoesNotHideOtherNotesWithAnotherSpellingOfTheTag() = runTest {
+        whenever(tagsBucket.getObject(TagUtils.hashTag("school"))).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(TagUtils.hashTag("school"))).thenReturn(mock())
+        // An E and a separate accent, which SQLite's LIKE does not match with the tag's single letter.
+        fixture.addSyncedNote("typed", "synced") { tags = listOf("E\u0301cole") }
+        fixture.addSyncedNote("other", "synced") { tags = listOf("E\u0301cole") }
+        fixture.bucket.get("typed").apply { content = "typed" }.save()
+
+        assertTrue(tagsRepository.renameTag("school", tag("\u00c9cole")))
+        fixture.pool.runAll()
+
+        assertEquals(List(2) { listOf("school") }, storedNotes().map { it.tags })
+    }
+
+    @Test
+    fun aReadStartsAgainWhenAnotherEmptyTrashDeletesTheNotesItIsReading() {
+        addNotes { isDeleted = true }
+        fixture.addSyncedNote("kept", "kept")
+        storedNotes().filter { it.isDeleted }.drop(NOTE_COUNT / 4).forEach { it.delete() }
+        var isFirstRow = true
+
+        val isFinished = fixture.bucket.changeNotes(
+            Note.allDeleted(fixture.bucket),
+            includeUnstored = false,
+            isWanted = { note ->
+                if (isFirstRow) {
+                    isFirstRow = false
+                    fixture.pool.runAll()
+                    fixture.pool.holds = false
+                }
+                note.isDeleted
+            },
+            change = { it.delete() },
+        )
+
+        assertTrue(isFinished)
+        assertEquals(listOf("kept"), storedNotes().map { it.simperiumKey })
+    }
+
     private fun addNotes(change: Note.() -> Unit) {
         val text = "x".repeat(NOTE_LENGTH)
         repeat(NOTE_COUNT) { fixture.addSyncedNote("note$it", text, change) }
@@ -88,9 +129,11 @@ class NotesChangedInBulkTest {
         buildList { while (cursor.moveToNext()) add(cursor.getObject()) }
     }
 
-    private fun workTag() = Tag(TagUtils.hashTag("work")).apply {
+    private fun workTag() = tag("work")
+
+    private fun tag(tagName: String) = Tag(TagUtils.hashTag(tagName)).apply {
         setBucket(tagsBucket)
-        name = "work"
+        name = tagName
         setIndex(0)
     }
 

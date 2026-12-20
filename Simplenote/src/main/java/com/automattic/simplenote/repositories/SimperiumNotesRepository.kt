@@ -5,9 +5,9 @@ import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
-import com.automattic.simplenote.models.readAll
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SortOrder
@@ -191,14 +191,22 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     override suspend fun emptyTrash() = withContext(ioDispatcher) {
-        val trashedNotes = Note.allDeleted(notesBucket).execute().use { it.readAll() }
-
-        trashedNotes.forEach { note ->
-            // It may have been restored, and the restore may not be stored yet.
-            if (notesBucket.getNewest(note).isDeleted) {
-                note.delete()
-            }
+        // The read can take a while when other writes fail it, and a note trashed meanwhile wasn't in the trash that
+        // is being emptied. A later date than now is from a device whose clock runs ahead.
+        val startedAt = Calendar.getInstance()
+        val isTrashedSinceStart = { note: Note ->
+            // A note without a date reads as modified now.
+            note.getProperty(Note.MODIFICATION_DATE_PROPERTY) != null &&
+                note.modificationDate in startedAt..Calendar.getInstance()
         }
+
+        notesBucket.changeNotes(
+            Note.allDeleted(notesBucket),
+            includeUnstored = false,
+            isWanted = { it.isDeleted && !isTrashedSinceStart(it) },
+            change = { it.delete() },
+        )
+        Unit
     }
 
     override suspend fun setPinned(keys: List<String>, pinned: Boolean) = withContext(ioDispatcher) {

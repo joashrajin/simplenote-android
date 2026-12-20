@@ -18,6 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.Calendar
 
 /** The repository over Simperium's own bucket, while the bucket's pool still holds a save. */
 @ExperimentalCoroutinesApi
@@ -165,6 +166,39 @@ class SimperiumNotesRepositoryUnstoredSaveTest {
         fixture.pool.runAll()
 
         assertStored("synced") { !it.isDeleted }
+    }
+
+    @Test
+    fun emptyingTheTrashKeepsANoteThatIsTrashedMeanwhile() = runTest {
+        fixture.addSyncedNote("trashed", "trashed") { isDeleted = true }
+        fixture.addSyncedNote(KEY, "synced")
+        fixture.store.afterRead = {
+            fixture.store.afterRead = {}
+            // Dates have whole seconds.
+            Thread.sleep(1_100)
+            fixture.addSyncedNote(KEY, "synced") {
+                isDeleted = true
+                modificationDate = Calendar.getInstance()
+            }
+        }
+
+        repository.emptyTrash()
+        fixture.pool.runAll()
+
+        assertEquals(setOf(KEY), fixture.store.rows.keys)
+    }
+
+    @Test
+    fun emptyingTheTrashDeletesANoteDatedByAFastClock() = runTest {
+        fixture.addSyncedNote(KEY, "synced") {
+            isDeleted = true
+            modificationDate = Calendar.getInstance().apply { add(Calendar.HOUR, 1) }
+        }
+
+        repository.emptyTrash()
+        fixture.pool.runAll()
+
+        assertTrue(fixture.store.rows.isEmpty())
     }
 
     @Test

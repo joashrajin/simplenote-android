@@ -6,8 +6,7 @@ import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.TagItem
-import com.automattic.simplenote.models.getNewest
-import com.automattic.simplenote.models.readAll
+import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.TagUtils
@@ -23,6 +22,8 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
@@ -57,8 +58,7 @@ class SimperiumTagsRepository @Inject constructor(
         return TagUtils.getCanonicalFromLexical(tagsBucket, tagName) ?: tagName
     }
 
-    // The dialog that asked for it can close meanwhile, and some notes must not be left with the old tag.
-    override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = withContext(NonCancellable + ioDispatcher) {
+    override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = changeTagOnNotes {
         try {
             val index = (if (oldTag.hasIndex()) oldTag.index else null) ?: tagsBucket.count()
             oldTag.renameTo(oldTag.name, tagName, index, notesBucket)
@@ -69,15 +69,23 @@ class SimperiumTagsRepository @Inject constructor(
         }
     }
 
-    override suspend fun deleteTag(tag: Tag) = withContext(ioDispatcher) {
-        deleteTagFromNotes(tag)
-        tag.delete()
+    override suspend fun deleteTag(tag: Tag) = changeTagOnNotes {
+        val isFinished = notesBucket.changeNotes(
+            tag.findNotes(notesBucket, tag.name),
+            includeUnstored = true,
+            isWanted = { TagUtils.findTagsMatch(it.tags, tag.name).isNotEmpty() },
+            change = { it.removeTag(tag.name) },
+        )
+
+        if (isFinished) {
+            tag.delete()
+        }
     }
 
-    private fun deleteTagFromNotes(tag: Tag) {
-        val notes = tag.findNotes(notesBucket, tag.name).use { it.readAll() }
-
-        notes.forEach { note -> notesBucket.getNewest(note).removeTag(tag.name) }
+    // The screen that asked for it can close meanwhile, and some notes must not be left with the old tag. One change at
+    // a time: a tag can be renamed again or deleted while notes are still being given it.
+    private suspend fun <T> changeTagOnNotes(change: () -> T): T = withContext(NonCancellable + ioDispatcher) {
+        tagChangeMutex.withLock { change() }
     }
 
     override suspend fun tagsChanged(): Flow<Boolean> = callbackFlow {
@@ -172,5 +180,10 @@ class SimperiumTagsRepository @Inject constructor(
                     .count()
             TagItem(tag, noteCount)
         }
+    }
+
+    companion object {
+        // Every screen has a repository of its own.
+        private val tagChangeMutex = Mutex()
     }
 }

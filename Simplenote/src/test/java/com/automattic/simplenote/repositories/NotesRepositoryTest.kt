@@ -106,8 +106,11 @@ class NotesRepositoryTest {
     fun emptyTrashClosesTheCursorWhenDeletingANoteFails() {
         val note = mock<Note>()
         val failure = IllegalStateException("delete failed")
-        whenever(cursor.moveToNext()).thenReturn(true)
+        whenever(cursor.moveToNext()).thenReturn(true, false)
         whenever(cursor.getObject()).thenReturn(note)
+        whenever(note.simperiumKey).thenReturn("key1")
+        whenever(note.isDeleted).thenReturn(true)
+        whenever(notesBucket.get("key1")).thenReturn(note)
         whenever(note.delete()).thenThrow(failure)
 
         val thrown = assertThrows(IllegalStateException::class.java) {

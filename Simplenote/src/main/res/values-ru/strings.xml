@@ -229,6 +229,7 @@ Language: ru
     <string name="search_hint">Поиск заметок или меток</string>
     <string name="log_out">Выйти</string>
     <string name="log_in">Войти</string>
+    <string name="simperium_subtitle">Простой способ хранить заметки.</string>
     <string name="simperium_hint_password">Пароль</string>
     <string name="simperium_hint_email">Электронная почта</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: ru
     <string name="simperium_dialog_message_login">Не удалось войти с указанным адресом эл. почты и паролем.</string>
     <string name="simperium_button_signup">Регистрация</string>
     <string name="simperium_button_login_other">Войти через WordPress.com</string>
+    <string name="simperium_button_login_email">Войти через эл. почту</string>
     <string name="simperium_button_login">Вход</string>
     <string name="theme_system">Системные параметры по умолчанию</string>
     <string name="toggle_checklist">Сменить список проверки</string>
@@ -283,7 +285,6 @@ Language: ru
     <string name="untagged_notes">Заметки без меток</string>
     <string name="wpcom_log_in_error_unverified">Активируйте учётную запись WordPress.com по электронной почте и повторите попытку.</string>
     <string name="wpcom_log_in_error_generic">Не удалось войти в систему WordPress.com. Повторите попытку.</string>
-    <string name="collaborate_message">Для совместной работы с другими пользователями укажите адрес электронной почты в поле меток.</string>
     <string name="collaborate">Совместная работа</string>
     <string name="publishing">Публикация заметки…</string>
     <string name="unpublish">Удалить общедоступную ссылку</string>

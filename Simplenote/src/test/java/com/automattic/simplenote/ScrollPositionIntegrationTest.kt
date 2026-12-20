@@ -72,6 +72,7 @@ class ScrollPositionIntegrationTest {
     @After
     fun tearDown() {
         controller?.let { runCatching { if (!it.get().isDestroyed) it.pause().stop().destroy() } }
+        controller = null
         ShadowWebView.setCurrentWebViewPackage(null)
         BrowserUtils.resetIsWebViewInstalledForTesting()
     }
@@ -220,8 +221,11 @@ class ScrollPositionIntegrationTest {
         }
 
         activity.supportFragmentManager.beginTransaction()
-            .add(containerId, editorFragment, "edit")
             .add(containerId, markdownFragment, "preview")
+            .commitNow()
+        ReflectionHelpers.setField(editorFragment, "mNoteMarkdownFragment", markdownFragment)
+        activity.supportFragmentManager.beginTransaction()
+            .add(containerId, editorFragment, "edit")
             .commitNow()
         shadowOf(Looper.getMainLooper()).idle()
 

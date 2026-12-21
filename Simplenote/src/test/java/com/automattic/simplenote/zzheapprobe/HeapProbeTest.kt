@@ -1,22 +1,15 @@
-package com.automattic.simplenote.heapprobe
+package com.automattic.simplenote.zzheapprobe
 
 import org.junit.Test
 import java.io.File
 import java.lang.management.ManagementFactory
 import javax.management.ObjectName
 
-// Temporary: writes what the unit test JVM still holds when it exits. The next commits revert it.
+// Temporary: writes what the unit test JVM holds when this test runs, which is meant to be last (its package sorts
+// last). A heap dump written at exit was cut off when the test JVM stopped. A later commit reverts it.
 class HeapProbeTest {
     @Test
-    fun registerExitReport() {
-        synchronized(HeapProbeTest::class.java) {
-            if (registered) return
-            registered = true
-        }
-        Runtime.getRuntime().addShutdownHook(Thread { writeReport() })
-    }
-
-    private fun writeReport() {
+    fun writeReport() {
         val dir = File("build/heap-probe").apply { mkdirs() }
         val server = ManagementFactory.getPlatformMBeanServer()
         val command = ObjectName("com.sun.management:type=DiagnosticCommand")
@@ -48,9 +41,5 @@ class HeapProbeTest {
             arrayOf<Any>(File(dir, "heap.hprof").absolutePath, true),
             arrayOf("java.lang.String", "boolean")
         )
-    }
-
-    private companion object {
-        var registered = false
     }
 }

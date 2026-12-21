@@ -66,23 +66,26 @@ jobs:
             */build/test-results/
           if-no-files-found: ignore
 
-      # Temporary: the heap the unit test JVM still held when it exited.
+      # Temporary: the heap the unit test JVM still held when it exited, and what kept it.
       - name: Show heap probe
         if: ${{ !cancelled() }}
         run: |
           ls -la Simplenote/build/heap-probe || true
           cat Simplenote/build/heap-probe/report.txt || true
-          gzip -1 Simplenote/build/heap-probe/heap.hprof || true
-
-      - name: Upload heap probe files
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: heap-probe
-          path: Simplenote/build/heap-probe/
-          retention-days: 2
-          compression-level: 0
-          if-no-files-found: ignore
+          ./gradlew --stop || true
+          mkdir -p /tmp/shark && cd /tmp/shark
+          for jar in com/squareup/leakcanary/shark/2.14/shark-2.14.jar \
+            com/squareup/leakcanary/shark-graph/2.14/shark-graph-2.14.jar \
+            com/squareup/leakcanary/shark-hprof/2.14/shark-hprof-2.14.jar \
+            com/squareup/leakcanary/shark-log/2.14/shark-log-2.14.jar \
+            com/squareup/okio/okio/2.2.2/okio-2.2.2.jar \
+            org/jetbrains/kotlin/kotlin-stdlib/2.1.0/kotlin-stdlib-2.1.0.jar; do
+            curl -sSfLO "https://repo1.maven.org/maven2/$jar"
+          done
+          cd "$GITHUB_WORKSPACE"
+          timeout 20m java -Xmx12g -Dstdout.encoding=UTF-8 -cp "/tmp/shark/*" .github/heap-probe/HeapPaths.java \
+            Simplenote/build/heap-probe/heap.hprof com.automattic.simplenote.Simplenote \
+            com.automattic.simplenote.NotesActivity com.automattic.simplenote.NoteEditorActivity || true
 
       - name: Upload Roborazzi diffs
         if: ${{ failure() }}

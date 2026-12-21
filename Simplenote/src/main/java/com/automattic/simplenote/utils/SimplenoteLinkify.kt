@@ -42,7 +42,9 @@ object SimplenoteLinkify {
             return linked
         } else {
             val spannable = SpannableString.valueOf(content)
-            if (Linkify.addLinks(spannable, mask)) {
+            val linked = Linkify.addLinks(spannable, mask)
+            val noteLinked = Linkify.addLinks(spannable, SIMPLENOTE_LINK_PATTERN, SIMPLENOTE_SCHEME)
+            if (linked || noteLinked) {
                 text.text = spannable
                 return true
             }
@@ -90,7 +92,11 @@ object SimplenoteLinkify {
 
         when (activity) {
             is NotesActivity -> {
-                activity.selectDefaultTag()
+                if (note.isDeleted) {
+                    activity.selectTrashTag()
+                } else {
+                    activity.selectDefaultTag()
+                }
                 activity.onNoteSelected(
                     note.simperiumKey,
                     null,
@@ -105,10 +111,12 @@ object SimplenoteLinkify {
                     putExtra(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey)
                     putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled)
                     putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled)
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 }
+                val isSameNote = note.simperiumKey != null && note.simperiumKey == activity.currentNoteId
                 activity.startActivity(intent)
-                activity.finish()
+                if (isSameNote) {
+                    activity.finish()
+                }
             }
             else -> {
                 Toast.makeText(activity, R.string.open_note_error, Toast.LENGTH_SHORT).show()

@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -301,7 +302,11 @@ class NoteEditorFragment :
                             val uri = Uri.parse(mLinkUrl!!)
                             val i = Intent(Intent.ACTION_VIEW)
                             i.data = uri
-                            startActivity(i)
+                            try {
+                                startActivity(i)
+                            } catch (_: ActivityNotFoundException) {
+                                BrowserUtils.showDialogErrorException(requireContext(), mLinkUrl!!)
+                            }
                         }
 
                         mode.finish() // Action picked, so close the CAB

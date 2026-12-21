@@ -74,6 +74,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mNumberPosition: RobotoMediumTextView? = null
     private var mNumberTotal: RobotoMediumTextView? = null
     private var mNoteId: String? = null
+    val currentNoteId: String?
+        get() = mNoteId ?: intent?.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
     private var mTabLayout: TabLayout? = null
     private var isMarkdownEnabled = false
     private var isPreviewEnabled = false

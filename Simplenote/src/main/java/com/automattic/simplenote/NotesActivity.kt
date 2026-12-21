@@ -76,6 +76,7 @@ import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.utils.TagsAdapter.Companion.ALL_NOTES_ID
@@ -253,6 +254,9 @@ class NotesActivity :
     override fun onNewIntent(intent: Intent) {
         WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onNewIntent(intent)
+        if (intent.hasExtra(KEY_OPEN_NOTE_ID)) {
+            setIntent(intent)
+        }
         checkForSharedContent(intent)
     }
 
@@ -354,6 +358,15 @@ class NotesActivity :
             ft.show(mNoteListFragment!!)
         }
         ft.commitNow()
+
+        if (!userAuthenticationIsInvalid() && intent.hasExtra(KEY_OPEN_NOTE_ID)) {
+            val openNoteId = intent.getStringExtra(KEY_OPEN_NOTE_ID)
+            intent.removeExtra(KEY_OPEN_NOTE_ID)
+            if (openNoteId != null) {
+                mIsFirstNotePending = false
+                SimplenoteLinkify.openNote(this, openNoteId)
+            }
+        }
     }
 
     private fun showAlreadyLoggedInDialog() {
@@ -1521,13 +1534,21 @@ class NotesActivity :
     }
 
     fun selectDefaultTag() {
-        mSelectedTag = mTagsAdapter!!.getDefaultItem()
+        selectPrimaryTag(mTagsAdapter!!.getDefaultItem())
+    }
+
+    fun selectTrashTag() {
+        selectPrimaryTag(mTagsAdapter!!.getTrashItem())
+    }
+
+    private fun selectPrimaryTag(defaultItem: TagsAdapter.TagMenuItem) {
+        mSelectedTag = defaultItem
         val selectedMenuItem = mNavigationMenu!!.findItem(mSelectedTag!!.id.toInt())
 
         if (selectedMenuItem != null) {
             mSelectedTag = mTagsAdapter!!.getTagFromItem(selectedMenuItem)
         } else {
-            mSelectedTag = mTagsAdapter!!.getDefaultItem()
+            mSelectedTag = defaultItem
         }
 
         checkEmptyListText(mSearchMenuItem != null && mSearchMenuItem!!.isActionViewExpanded)
@@ -1538,6 +1559,7 @@ class NotesActivity :
             fragmentTransaction.commitNowAllowingStateLoss()
         }
 
+        getNoteListFragment().setLongClickable(mSelectedTag!!.id != TRASH_ID.toLong())
         getNoteListFragment().refreshList()
         setSelectedTagActive()
     }
@@ -2129,6 +2151,7 @@ class NotesActivity :
         const val TAG_NOTE_EDITOR = "noteEditor"
 
         const val KEY_ALREADY_LOGGED_IN = "KEY_ALREADY_LOGGED_IN"
+        const val KEY_OPEN_NOTE_ID = "KEY_OPEN_NOTE_ID"
 
         private const val STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED = "STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED"
         private const val STATE_FIRST_NOTE_PENDING = "STATE_FIRST_NOTE_PENDING"

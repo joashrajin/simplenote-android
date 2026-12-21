@@ -45,6 +45,10 @@ class TagsAdapter private constructor(
         return getItem(DEFAULT_ITEM_POSITION)
     }
 
+    fun getTrashItem(): TagMenuItem {
+        return mTrashItem
+    }
+
     override fun getItem(i: Int): TagMenuItem {
         if (i == 0) {
             return mAllNotesItem

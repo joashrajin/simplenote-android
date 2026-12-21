@@ -124,6 +124,9 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 - ViewBinding enabled
 - Max line length: 120 characters (`.editorconfig`)
 - No ktlint or detekt Gradle plugins — lint checking via Android Lint only
+- **Gradle Build & Configuration Cache**: Both `org.gradle.caching=true` and `org.gradle.configuration-cache=true` are enabled in `gradle.properties`.
+  - Non-release variants (`debug`, `screenshots`) assign `"local"` to `BuildConfig.BUILD` and `BuildConfig.BUILD_HASH` by default so git commits and dirty working trees do not invalidate either cache. Pass `-PuseGitBuildInfo=true` to stamp real git metadata on non-release builds; `release` always resolves git metadata lazily via `providers.exec`.
+  - Troubleshooting / fallback flags: pass `--no-build-cache` to bypass cached task outputs, `--no-configuration-cache` to bypass the configuration cache for a single command (e.g. if a third-party plugin hits an incompatibility), or `--rerun-tasks` to force all tasks to re-execute.
 
 ## GitHub Commands
 

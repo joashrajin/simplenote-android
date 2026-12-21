@@ -269,9 +269,9 @@ def secretBuildConfigKeys = [
     "SCREENSHOT_EMAIL",
     "SCREENSHOT_PASSWORD",
 ]
-def buildDescription = gitDescribe()
-def buildHash = gitHash()
+def useGitBuildInfo = providers.gradleProperty("useGitBuildInfo").map { it.toBoolean() }.getOrElse(false)
 def stringField = { value -> new com.android.build.api.variant.BuildConfigField("String", "\"${value}\"", null) }
+def lazyStringField = { provider -> provider.map { value -> stringField(value) } }
 
 androidComponents {
     onVariants(selector().all()) { variant ->
@@ -281,7 +281,14 @@ androidComponents {
                 variant.buildConfigFields.put(key, stringField(property.value))
             }
         }
-        variant.buildConfigFields.put("BUILD", stringField(buildDescription))
-        variant.buildConfigFields.put("BUILD_HASH", stringField(buildHash))
+        // Keep non-release BuildConfig inputs constant by default so commits and dirty trees
+        // do not invalidate the Gradle build cache or configuration cache.
+        if (variant.buildType == "release" || useGitBuildInfo) {
+            variant.buildConfigFields.put("BUILD", lazyStringField(gitDescribeProvider()))
+            variant.buildConfigFields.put("BUILD_HASH", lazyStringField(gitHashProvider()))
+        } else {
+            variant.buildConfigFields.put("BUILD", stringField("local"))
+            variant.buildConfigFields.put("BUILD_HASH", stringField("local"))
+        }
     }
 }

@@ -32,15 +32,32 @@ allprojects {
 }
 
 // Gradle 9 removed Project.exec; providers.exec also keeps the configuration cache aware of the command.
+// Returning a lazy Provider avoids spawning git during configuration when no task consumes the value.
+def gitOutputProvider(String... args) {
+    return providers.exec {
+        commandLine(['git'] + args.toList())
+        ignoreExitValue = true
+    }.standardOutput.asText.map { text ->
+        def trimmed = text.trim()
+        trimmed.isEmpty() ? "<unknown>" : trimmed
+    }
+}
+
 def gitOutput(String... args) {
     try {
-        return providers.exec {
-            commandLine(['git'] + args.toList())
-        }.standardOutput.asText.get().trim()
+        return gitOutputProvider(args).get()
     }
     catch (ignored) {
         return "<unknown>"
     }
+}
+
+def gitHashProvider() {
+    gitOutputProvider('rev-parse', '--verify', '--short', 'HEAD')
+}
+
+def gitDescribeProvider() {
+    gitOutputProvider('describe', '--always', '--dirty=-dirty')
 }
 
 def gitHash() {

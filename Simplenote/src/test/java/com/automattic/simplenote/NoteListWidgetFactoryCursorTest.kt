@@ -8,9 +8,9 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.simperium.client.Bucket
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockStatic
-import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.mockito.kotlin.anyOrNull
@@ -18,15 +18,12 @@ import org.mockito.kotlin.anyOrNull
 class NoteListWidgetFactoryCursorTest {
     @Test
     @Suppress("UNCHECKED_CAST")
-    fun failedRefreshKeepsLastGoodCursorUntilLaterSuccess() {
+    fun failedRefreshKeepsLastGoodRowsUntilLaterSuccess() {
         val context = mock(Context::class.java)
         val intent = mock(Intent::class.java)
         val repository = mock(NotesRepository::class.java)
-        val initialCursor = mock(Bucket.ObjectCursor::class.java) as Bucket.ObjectCursor<Note>
-        val replacementCursor = mock(Bucket.ObjectCursor::class.java) as Bucket.ObjectCursor<Note>
-
-        `when`(initialCursor.count).thenReturn(2)
-        `when`(replacementCursor.count).thenReturn(4)
+        val initialCursor = cursorOf(2)
+        val replacementCursor = cursorOf(4)
 
         mockStatic(WidgetStreams::class.java).use { streams ->
             streams.`when`<NotesRepository> { WidgetStreams.notesRepository(context) }.thenReturn(repository)
@@ -39,19 +36,35 @@ class NoteListWidgetFactoryCursorTest {
 
             factory.onDataSetChanged()
             assertEquals(2, factory.count)
+            // The rows are copied, so the cursor is closed at once.
+            verify(initialCursor).close()
 
             factory.onDataSetChanged()
             assertEquals(2, factory.count)
-            verify(initialCursor, never()).close()
 
             factory.onDataSetChanged()
             assertEquals(4, factory.count)
-            verify(initialCursor).close()
-            verify(replacementCursor, never()).close()
+            verify(replacementCursor).close()
 
             factory.onDestroy()
             assertEquals(0, factory.count)
-            verify(replacementCursor).close()
         }
+    }
+
+    /** A cursor over [count] notes, each with a key of its own. */
+    @Suppress("UNCHECKED_CAST")
+    private fun cursorOf(count: Int): Bucket.ObjectCursor<Note> {
+        val cursor = mock(Bucket.ObjectCursor::class.java) as Bucket.ObjectCursor<Note>
+        val notes = List(count) { index ->
+            mock(Note::class.java).also { `when`(it.simperiumKey).thenReturn("note$index") }
+        }
+        var position = -1
+        `when`(cursor.count).thenReturn(count)
+        `when`(cursor.moveToPosition(anyInt())).thenAnswer { call ->
+            position = call.getArgument(0)
+            position in 0 until count
+        }
+        `when`(cursor.getObject()).thenAnswer { notes[position] }
+        return cursor
     }
 }

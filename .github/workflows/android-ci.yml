@@ -73,17 +73,9 @@ jobs:
           ls -la Simplenote/build/heap-probe || true
           cat Simplenote/build/heap-probe/report.txt || true
           ./gradlew --stop || true
-          mkdir -p /tmp/shark && cd /tmp/shark
-          for jar in com/squareup/leakcanary/shark/2.14/shark-2.14.jar \
-            com/squareup/leakcanary/shark-graph/2.14/shark-graph-2.14.jar \
-            com/squareup/leakcanary/shark-hprof/2.14/shark-hprof-2.14.jar \
-            com/squareup/leakcanary/shark-log/2.14/shark-log-2.14.jar \
-            com/squareup/okio/okio/2.2.2/okio-2.2.2.jar \
-            org/jetbrains/kotlin/kotlin-stdlib/2.1.0/kotlin-stdlib-2.1.0.jar; do
-            curl -sSfLO "https://repo1.maven.org/maven2/$jar"
-          done
-          cd "$GITHUB_WORKSPACE"
-          timeout 20m java -Xmx12g -Dstdout.encoding=UTF-8 -cp "/tmp/shark/*" .github/heap-probe/HeapPaths.java \
+          curl -sSfL -o /tmp/profiler.jar \
+            https://repo1.maven.org/maven2/org/netbeans/modules/org-netbeans-lib-profiler/RELEASE320/org-netbeans-lib-profiler-RELEASE320.jar
+          timeout 25m java -Xmx12g -Dstdout.encoding=UTF-8 -cp /tmp/profiler.jar .github/heap-probe/HeapRoots.java \
             Simplenote/build/heap-probe/heap.hprof com.automattic.simplenote.Simplenote \
             com.automattic.simplenote.NotesActivity com.automattic.simplenote.NoteEditorActivity || true
 

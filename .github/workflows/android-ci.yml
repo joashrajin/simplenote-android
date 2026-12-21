@@ -77,7 +77,8 @@ jobs:
             https://repo1.maven.org/maven2/org/netbeans/modules/org-netbeans-lib-profiler/RELEASE320/org-netbeans-lib-profiler-RELEASE320.jar
           timeout 25m java -Xmx12g -Dstdout.encoding=UTF-8 -cp /tmp/profiler.jar .github/heap-probe/HeapRoots.java \
             Simplenote/build/heap-probe/heap.hprof com.automattic.simplenote.Simplenote \
-            com.automattic.simplenote.NotesActivity com.automattic.simplenote.NoteEditorActivity || true
+            com.automattic.simplenote.NotesActivity com.automattic.simplenote.NoteEditorActivity \
+            'org.robolectric.res.android.CppAssetManager2$Theme' 'byte[]' || true
 
       - name: Upload Roborazzi diffs
         if: ${{ failure() }}

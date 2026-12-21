@@ -43,13 +43,16 @@ public class HeapRoots {
             for (Object c : heap.getAllClasses()) {
                 JavaClass javaClass = (JavaClass) c;
                 if (!javaClass.getName().equals(args[a])) continue;
-                for (Object o : javaClass.getInstances()) {
+                List<?> instances = javaClass.getInstances();
+                int step = Math.max(1, instances.size() / 2000);
+                for (int i = 0; i < instances.size(); i += step) {
                     total++;
-                    groups.merge(path(heap, (Instance) o), 1, Integer::sum);
+                    groups.merge(path(heap, (Instance) instances.get(i)), 1, Integer::sum);
                 }
+                System.out.println("(sampled " + total + " of " + instances.size() + ")");
             }
             System.out.println("== " + args[a] + ": " + total + " instances");
-            groups.entrySet().stream().sorted((x, y) -> y.getValue() - x.getValue())
+            groups.entrySet().stream().sorted((x, y) -> y.getValue() - x.getValue()).limit(12)
                     .forEach(e -> System.out.println("---- " + e.getValue() + "x\n" + e.getKey()));
         }
     }

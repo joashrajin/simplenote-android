@@ -24,6 +24,19 @@ public class HeapRoots {
     public static void main(String[] args) throws Exception {
         Heap heap = HeapFactory.createHeap(new File(args[0]));
         HEAP = heap;
+        Map<String, Integer> keys = new HashMap<>();
+        for (Object c : heap.getAllClasses()) {
+            JavaClass javaClass = (JavaClass) c;
+            if (!javaClass.getName().startsWith("org.mockito.internal.util.concurrent.WeakConcurrentMap$")) continue;
+            for (Object o : javaClass.getInstances()) {
+                Object referent = ((Instance) o).getValueOfField("referent");
+                String kind = referent instanceof Instance ? ((Instance) referent).getJavaClass().getName() : "cleared";
+                keys.merge(javaClass.getName() + " -> " + kind, 1, Integer::sum);
+            }
+        }
+        System.out.println("== mockito weak keys");
+        keys.entrySet().stream().sorted((x, y) -> y.getValue() - x.getValue()).limit(40)
+                .forEach(e -> System.out.println(e.getValue() + "x " + e.getKey()));
         for (int a = 1; a < args.length; a++) {
             Map<String, Integer> groups = new HashMap<>();
             int total = 0;
@@ -67,6 +80,9 @@ public class HeapRoots {
             if (value instanceof Instance && key instanceof Instance
                     && ((Instance) value).getJavaClass().getName().contains("MockMethodInterceptor")) {
                 Object mock = ((Instance) key).getValueOfField("referent");
+                if (!(mock instanceof Instance)) {
+                    return name + " [mock already collected, entry not yet removed]";
+                }
                 if (mock instanceof Instance) {
                     Instance m = (Instance) mock;
                     return name + " [mock " + m.getJavaClass().getName() + " kept by: " + shortPath(m) + "]";

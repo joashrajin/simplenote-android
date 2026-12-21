@@ -19,8 +19,11 @@ import org.netbeans.lib.profiler.heap.Value;
 
 // Temporary: prints the nearest GC root path to every instance of the classes named, grouped by path.
 public class HeapRoots {
+    private static Heap HEAP;
+
     public static void main(String[] args) throws Exception {
         Heap heap = HeapFactory.createHeap(new File(args[0]));
+        HEAP = heap;
         for (int a = 1; a < args.length; a++) {
             Map<String, Integer> groups = new HashMap<>();
             int total = 0;
@@ -58,6 +61,18 @@ public class HeapRoots {
 
     private static String describe(Instance instance) {
         String name = instance.getJavaClass().getName();
+        if (name.equals("java.util.concurrent.ConcurrentHashMap$Node")) {
+            Object value = instance.getValueOfField("val");
+            Object key = instance.getValueOfField("key");
+            if (value instanceof Instance && key instanceof Instance
+                    && ((Instance) value).getJavaClass().getName().contains("MockMethodInterceptor")) {
+                Object mock = ((Instance) key).getValueOfField("referent");
+                if (mock instanceof Instance) {
+                    Instance m = (Instance) mock;
+                    return name + " [mock " + m.getJavaClass().getName() + " kept by: " + shortPath(m) + "]";
+                }
+            }
+        }
         if (name.equals("java.lang.Thread") || name.endsWith("Thread")) {
             for (Object v : instance.getFieldValues()) {
                 FieldValue fv = (FieldValue) v;
@@ -67,6 +82,22 @@ public class HeapRoots {
             }
         }
         return name;
+    }
+
+    private static String shortPath(Instance target) {
+        List<String> steps = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        Instance current = target;
+        while (current != null && seen.add(current.getInstanceId()) && steps.size() < 25) {
+            Instance next = current.getNearestGCRootPointer();
+            if (next == null || next == current) {
+                steps.add("ROOT");
+                break;
+            }
+            steps.add(next.getJavaClass().getName() + "." + field(HEAP, next, current));
+            current = next;
+        }
+        return String.join(" <- ", steps);
     }
 
     private static boolean same(Instance a, Instance b) {

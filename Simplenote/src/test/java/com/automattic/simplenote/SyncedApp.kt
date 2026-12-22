@@ -133,6 +133,11 @@ class SyncedApp(
 
     private fun processor(bucket: String): Any = ReflectionHelpers.getField(channel(bucket), "mChangeProcessor")
 
+    /** Does what each bucket's thread does with the changes that wait to be sent. */
+    fun takeUpQueuedChanges() = buckets.keys.forEach {
+        ReflectionHelpers.callInstanceMethod<Unit>(processor(it), "processLocalChanges")
+    }
+
     /** The changes in [bucket] that were sent and not answered, by key. */
     fun sentChanges(bucket: String): Map<String, Change> =
         ReflectionHelpers.getField<Map<String, Change>>(processor(bucket), "mPendingChanges").toMap()
@@ -191,5 +196,6 @@ class SyncedApp(
 
 fun Iterable<Change>.ids(): Set<String> = mapTo(HashSet()) { it.changeId }
 
-/** Whether this change would still be sent again after a while. Stops that. */
-fun Change.stopTimer(): Boolean = ReflectionHelpers.getField<TimerTask>(this, "retryTimer").cancel()
+/** Sends this change again after a while. Its cancel() tells whether it was still going to. */
+val Change.timer: TimerTask
+    get() = ReflectionHelpers.getField(this, "retryTimer")

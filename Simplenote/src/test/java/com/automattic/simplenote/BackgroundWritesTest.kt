@@ -5,6 +5,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NotesBucketFixture
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasUnstoredChanges
+import com.simperium.client.Bucket
 import com.simperium.client.Change
 import com.simperium.client.Channel
 import com.simperium.client.ChannelProvider
@@ -122,12 +123,30 @@ class BackgroundWritesTest {
     }
 
     @Test
+    fun anOldChangeThatSimperiumThinksItSentIsAnsweredHere() {
+        val simperiumChannel = mock<Channel>()
+        guardedChannel(simperiumChannel)
+        val queue = mock<Channel.Serializer>()
+        val guardedQueue = backgroundWrites.guardQueue(queue)
+        val change = Change(Change.OPERATION_MODIFY, bucket.name, KEY)
+        guardedQueue.onQueueChange(change)
+
+        guardedQueue.onSendChange(change)
+        verify(queue).onSendChange(change)
+        verify(simperiumChannel, never()).receiveMessage(any())
+        logOut()
+        guardedQueue.onSendChange(change)
+
+        verify(queue).onSendChange(change)
+        val answer = """{"clientid":"","id":"$KEY","ccids":["${change.changeId}"],"error":409}"""
+        verify(simperiumChannel).receiveMessage("c:[$answer]")
+    }
+
+    @Test
     fun aDeleteStillWaitingAtTheLogoutIsNotSent() {
         val tasks = ArrayList<Runnable>()
         val executor = backgroundWrites.guard(Executor(tasks::add))
-        val provider = mock<ChannelProvider> { on { buildChannel(any()) } doReturn fixture.channel }
-        val client = mock<ClientFactory> { on { buildChannelProvider(any()) } doReturn provider }
-        val channel = backgroundWrites.guard(client).buildChannelProvider("app").buildChannel(bucket)
+        val channel = guardedChannel(fixture.channel)
         executor.execute { channel.queueLocalDeletion(Note(KEY)) }
 
         logOut()
@@ -271,6 +290,12 @@ class BackgroundWritesTest {
         fixture.pool.runAll()
 
         assertEquals("after the login", fixture.storedContent(KEY))
+    }
+
+    private fun guardedChannel(channel: Bucket.Channel): Bucket.Channel {
+        val provider = mock<ChannelProvider> { on { buildChannel(any()) } doReturn channel }
+        val client = mock<ClientFactory> { on { buildChannelProvider(any()) } doReturn provider }
+        return backgroundWrites.guard(client).buildChannelProvider("app").buildChannel(bucket)
     }
 
     private fun logOut() = backgroundWrites.discardDuring { bucket.reset() }

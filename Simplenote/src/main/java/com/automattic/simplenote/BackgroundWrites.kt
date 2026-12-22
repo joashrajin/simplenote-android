@@ -131,7 +131,7 @@ class BackgroundWrites @Inject constructor() {
         // Also when a newer change takes its place.
         override fun onDequeueChange(change: Change) {
             endIfLoggedOut()
-            localChanges.remove(change.changeId)
+            forget(change)
             queue.onDequeueChange(change)
         }
 
@@ -148,7 +148,7 @@ class BackgroundWrites @Inject constructor() {
         }
 
         override fun onAcknowledgeChange(change: Change) {
-            localChanges.remove(change.changeId)
+            forget(change)
             queue.onAcknowledgeChange(change)
         }
     }.also { changeQueue = queue }
@@ -286,6 +286,13 @@ class BackgroundWrites @Inject constructor() {
     private fun localChangesOf(bucketName: String): List<LocalChange> =
         synchronized(localChanges) { localChanges.values.filter { it.change.bucketName == bucketName } }
 
+    // One of an earlier login can still be in Simperium's list of sent changes, or be sent by its timer right now.
+    private fun forget(change: Change) {
+        if (localChanges[change.changeId]?.login == login) {
+            localChanges.remove(change.changeId)
+        }
+    }
+
     // Call with Simperium's lock on the bucket's changes.
     private fun giveUpOnEarlierChanges(bucketName: String) {
         givenUpLogins[bucketName] = login
@@ -347,9 +354,11 @@ class BackgroundWrites @Inject constructor() {
             return
         }
 
-        changeLogins[name] = nextLogin
+        val lastLogin = changeLogins.put(name, nextLogin) ?: FIRST_LOGIN
         val bucketName = name.removePrefix(CHANGE_THREAD_PREFIX)
         giveUpOnEarlierChanges(bucketName)
+        // The ones before those have been given up on twice by now.
+        localChangesOf(bucketName).filter { it.login < lastLogin }.forEach { localChanges.remove(it.change.changeId) }
 
         // If one of the last login's changes had the same key, as the preferences always do, Simperium has dropped what
         // was waiting to be sent for it. Queueing a change again replaces the one that is there.
@@ -369,7 +378,7 @@ class BackgroundWrites @Inject constructor() {
         return when {
             login == FIRST_LOGIN -> true
             command.startsWith(CHANGE_COMMAND) ->
-                localChanges[JSONObject(content).optString(Change.CHANGE_ID_KEY)]?.login == login
+                (localChanges[JSONObject(content).optString(Change.CHANGE_ID_KEY)]?.login ?: login) == login
             // Giving up on a change from the server, Simperium asks for the note. It does so for a marker too.
             command.startsWith(ENTITY_COMMAND) ->
                 markedLogin(content.substringBeforeLast('.')) == null && (threadLogin() ?: login) == login

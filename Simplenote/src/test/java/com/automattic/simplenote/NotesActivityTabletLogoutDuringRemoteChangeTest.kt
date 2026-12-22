@@ -169,10 +169,11 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
     private fun connect() {
         val notes = application.mBuckets.notes
         val serializer = mock<Channel.Serializer> { on { restore(any()) } doReturn Channel.SerializedQueue() }
-        application.mSimperium.user.accessToken = "token"
         channel = Channel(Executor { it.run() }, "app", "session", notes, serializer, mock())
         notes.setChannel(channel)
         notes.changeVersion = "cv-1"
+        application.mSimperium.user.accessToken = "token"
+        application.mSimperium.user.status = User.Status.AUTHORIZED
         channel.onConnect()
         channel.start()
         assertTrue(channel.haveCompleteIndex())

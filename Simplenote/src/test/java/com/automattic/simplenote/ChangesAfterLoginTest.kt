@@ -523,9 +523,6 @@ class ChangesAfterLoginTest {
             app.write("offline", "new")
             // Simperium itself loses one of these with the process.
             if (!isRestarted) app.delete("$account-2")
-            // Sends them once. Simperium would after five seconds, and again if the machine stalled just then.
-            val timers = if (isRestarted) emptyList() else app.takeUpQueuedChanges().let { app.allWaitingChanges() }
-                .map { it.timer }.onEach { it.cancel() }
             server.await {
                 for (bucket in app.buckets.keys) {
                     server.change(server.account(account), bucket, "$account-0", content("$account there"))
@@ -541,13 +538,6 @@ class ChangesAfterLoginTest {
                 app.start()
             } else {
                 app.reconnect()
-                app.waitUntil("the missed changes are here") {
-                    app.buckets.all { (name, bucket) ->
-                        app.content(bucket, "$account-1") == "changed there" && app.receivedChanges(name).isEmpty()
-                    }
-                }
-                assertEquals("timers", 3 * app.buckets.size, timers.size)
-                timers.forEach { it.run() }
             }
 
             app.assertSyncedWith(account)

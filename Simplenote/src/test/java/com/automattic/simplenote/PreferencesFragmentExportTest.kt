@@ -22,7 +22,7 @@ class PreferencesFragmentExportTest {
             on { openFileDescriptor(uri, "wt") } doReturn descriptor
         }
 
-        assertSame(descriptor, PreferencesFragment.openForOverwrite(resolver, uri))
+        assertSame(descriptor, NotesExport.openForOverwrite(resolver, uri))
         verify(resolver, never()).openFileDescriptor(uri, "w")
     }
 
@@ -38,7 +38,7 @@ class PreferencesFragmentExportTest {
                 on { openFileDescriptor(uri, "w") } doReturn descriptor
             }
 
-            assertSame(descriptor, PreferencesFragment.openForOverwrite(resolver, uri))
+            assertSame(descriptor, NotesExport.openForOverwrite(resolver, uri))
         }
     }
 }

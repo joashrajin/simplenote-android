@@ -1,0 +1,40 @@
+name: Probe
+
+on:
+  push:
+    branches:
+      - joashrajin/probe/unit-test-inputs
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: ${{ matrix.mode }} the fix, group ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [before, after]
+        group: [a, b]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-v2-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-v2-
+      - run: ./tools/probe/cases.sh
+        env:
+          MODE: ${{ matrix.mode }}
+          GROUP: ${{ matrix.group }}

@@ -32,15 +32,11 @@ jobs:
           restore-keys: robolectric-v2-
       - name: Tests
         run: |
-          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletPaneAutosaveTest" --tests "com.automattic.simplenote.NotesActivityTabletLogoutDuringRemoteChangeTest" --tests "com.automattic.simplenote.utils.MatchOffsetHighlighterLifecycleTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletPaneAutosaveTest" --tests "com.automattic.simplenote.NotesActivityTabletLogoutDuringRemoteChangeTest" --tests "com.automattic.simplenote.utils.MatchOffsetHighlighterLifecycleTest" --tests "com.automattic.simplenote.LogoutDuringSyncTest" --tests "com.automattic.simplenote.BackgroundWritesTest" --tests "com.automattic.simplenote.LogoutWithWaitingSavesTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
           python3 probe/failures.py
-  without:
+  without-489:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [markdown-switch-lost, new-note-every-save]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,6 +53,8 @@ jobs:
           restore-keys: robolectric-v2-
       - name: Tests
         run: |
-          python3 probe/mutate.py ${{ matrix.part }}
-          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletPaneAutosaveTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
+          T=fa4c67c8f994ff2ac5d85cdee6baff34d9b8cd17; S=Simplenote/src; J=java/com/automattic/simplenote
+          git checkout $T -- $S/main/$J/BackgroundWrites.kt $S/main/$J/di/DataModule.kt $S/test/$J/BackgroundWritesTest.kt
+          rm $S/main/java/com/simperium/android/GuardedAndroidClient.kt $S/test/$J/LogoutDuringSyncTest.kt $S/test/$J/FakeSimperiumServer.kt
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletLogoutDuringRemoteChangeTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
           python3 probe/failures.py

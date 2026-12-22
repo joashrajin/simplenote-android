@@ -172,7 +172,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                         return false
                     }
 
-                    mNote?.let { note ->
+                    mNote?.takeIf { it.publishedUrl.isNotEmpty() }?.let { note ->
                         val snackbarView = mMarkdown ?: view
                         if (BrowserUtils.copyToClipboard(requireContext(), note.publishedUrl)) {
                             HapticFeedbackUtils.performConfirm(snackbarView)
@@ -344,9 +344,21 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         (requireActivity() as AppCompatActivity).delegate.applyDayNight()
         checkWebView()
         mNoteEditorStreams.startChangeCollection(this)
+        reloadNoteForMenu()
         AppLog.add(Type.SYNC, "Added note bucket listener (NoteMarkdownFragment)")
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(requireContext()))
         AppLog.add(Type.SCREEN, "Resumed (NoteMarkdownFragment)")
+    }
+
+    // The editor may have published or unpublished the note before this page started listening.
+    private fun reloadNoteForMenu() {
+        val key = mNote?.simperiumKey ?: return
+        mNoteEditorStreams.loadNote(key) { note ->
+            if (note != null && note.simperiumKey == mNote?.simperiumKey) {
+                mNote = note
+                activity?.invalidateMenu()
+            }
+        }
     }
 
     override fun currentNoteKey(): String? = mNote?.simperiumKey

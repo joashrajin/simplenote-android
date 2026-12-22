@@ -2043,12 +2043,12 @@ class NoteEditorFragment :
 
         val resultSnackbar = if (isSuccess && isAdded) {
             if (note.isPublished) {
-                Snackbar.make(mRootView!!, R.string.publish_successful, Snackbar.LENGTH_LONG)
-                    .setAction(R.string.copy_link) {
-                        if (isAdded && mNote?.simperiumKey == publishNoteKey) {
-                            copyPublishedLink()
-                        }
-                    }
+                if (mHideActionOnSuccess) {
+                    Snackbar.make(mRootView!!, R.string.publish_successful, Snackbar.LENGTH_LONG)
+                } else {
+                    Snackbar.make(mRootView!!, R.string.publish_successful, Snackbar.LENGTH_LONG)
+                        .setAction(R.string.undo) { actOnPublishedNote(publishNoteKey) { unpublishNote() } }
+                }
             } else {
                 if (mHideActionOnSuccess) {
                     Snackbar.make(mRootView!!, R.string.unpublish_successful, Snackbar.LENGTH_LONG)
@@ -2078,7 +2078,8 @@ class NoteEditorFragment :
             return
         }
         val rootView = mRootView ?: return
-        val url = mNote?.publishedUrl ?: return
+        // Unpublished while the menu was open: there is no link, and the clipboard is left alone.
+        val url = mNote?.publishedUrl?.takeIf { it.isNotEmpty() } ?: return
         if (BrowserUtils.copyToClipboard(requireContext(), url)) {
             HapticFeedbackUtils.performConfirm(rootView)
             Snackbar.make(rootView, R.string.link_copied, Snackbar.LENGTH_SHORT).show()

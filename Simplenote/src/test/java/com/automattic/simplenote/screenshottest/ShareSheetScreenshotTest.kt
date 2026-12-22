@@ -30,11 +30,13 @@ class ShareSheetScreenshotTest {
     val hiltRule = HiltAndroidRule(this)
 
     @Test
-    fun lightDefault() = capture(AppStyle.DEFAULT, darkMode = false, published = false, goldenName = "share_sheet_light_default")
+    fun lightDefault() =
+        capture(AppStyle.DEFAULT, darkMode = false, published = false, goldenName = "share_sheet_light_default")
 
     @Test
     @Config(qualifiers = ScreenshotHarness.NIGHT)
-    fun darkDefault() = capture(AppStyle.DEFAULT, darkMode = true, published = false, goldenName = "share_sheet_dark_default")
+    fun darkDefault() =
+        capture(AppStyle.DEFAULT, darkMode = true, published = false, goldenName = "share_sheet_dark_default")
 
     @Test
     fun publishedLightDefault() = capture(

@@ -1,12 +1,16 @@
 package com.automattic.simplenote
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Looper
+import android.view.Menu
 import android.view.View
+import android.view.Window
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.appcompat.widget.Toolbar
 import androidx.test.core.app.ApplicationProvider
@@ -64,7 +68,7 @@ class NoteEditorFragmentPublishSnackbarTest {
     }
 
     @Test
-    fun publishSuccessShowsCopyLinkActionThatCopiesPublishedUrl() {
+    fun publishSuccessKeepsTheUndoAction() {
         val publishedNote = Note("pub-note").apply {
             content = "Published note content"
             setProperty(Note.PUBLISH_URL_PROPERTY, "abc999")
@@ -88,18 +92,21 @@ class NoteEditorFragmentPublishSnackbarTest {
 
         val snackbarText = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
         val snackbarAction = activity.findViewById<Button>(com.google.android.material.R.id.snackbar_action)
-        assertNotNull(snackbarText)
-        assertNotNull(snackbarAction)
         assertEquals(activity.getString(R.string.publish_successful), snackbarText.text.toString())
-        assertEquals(activity.getString(R.string.copy_link), snackbarAction.text.toString())
+        assertEquals(activity.getString(R.string.undo), snackbarAction.text.toString())
+    }
 
-        snackbarAction.performClick()
+    @Test
+    fun copyLinkFromAMenuLeftOpenOverAnUnpublishedNoteKeepsTheClipboard() {
+        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("mine", "keep me"))
+        ReflectionHelpers.setField(fragment, "mNote", Note("unpub-note").apply { content = "Unpublished" })
+        val copy = PopupMenu(activity, activity.window.decorView).menu.add(Menu.NONE, R.id.menu_copy, Menu.NONE, "")
+
+        activity.onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, copy)
         idle()
 
-        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        assertEquals(publishedNote.publishedUrl, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-        val copiedText = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
-        assertEquals(activity.getString(R.string.link_copied), copiedText.text.toString())
+        assertEquals("keep me", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
     }
 
     @Test

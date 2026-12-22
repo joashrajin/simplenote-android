@@ -114,11 +114,58 @@ class NoteListWidgetFactoryBulkChangeTest {
         assertEquals(loaded, shownTitles())
     }
 
-    /** The title of every row the widget says it has, read from the first row to the last. */
-    private fun shownTitles(): List<String> = List(factory.count) { position ->
-        factory.getViewAt(position).apply(context, FrameLayout(context))
-            .findViewById<TextView>(R.id.note_title).text.toString()
+    @Test
+    fun notesPinnedWhileTheWidgetReadsItsRowsAreReadAgain() {
+        val pinned = shownTitles().takeLast(PINNED_COUNT)
+        changeAtGhostRead(CHANGE_AT_READ) {
+            pinned.forEach { title -> fixture.bucket.get(keyOf(title)).apply { isPinned = true }.save() }
+        }
+
+        factory.onDataSetChanged()
+
+        val fresh = freshlyQueriedTitles()
+        assertEquals(pinned.toSet(), fresh.take(PINNED_COUNT).toSet())
+        assertEquals(fresh, shownTitles())
     }
+
+    @Test
+    fun notesTrashedWhileTheWidgetReadsItsRowsAreReadAgain() {
+        val trashed = shownTitles().take(PINNED_COUNT)
+        changeAtGhostRead(CHANGE_AT_READ) {
+            trashed.forEach { title -> fixture.bucket.get(keyOf(title)).apply { isDeleted = true }.save() }
+        }
+
+        factory.onDataSetChanged()
+
+        val fresh = freshlyQueriedTitles()
+        assertEquals(NOTE_COUNT - PINNED_COUNT, fresh.size)
+        assertEquals(fresh, shownTitles())
+    }
+
+    /** Runs [change] once, just before the [number]th read of a ghost: the bucket's cursor reads one for each row. */
+    private fun changeAtGhostRead(number: Int, change: () -> Unit) {
+        var reads = 0
+        fixture.ghosts.beforeRead = {
+            if (++reads == number) {
+                fixture.ghosts.beforeRead = {}
+                change()
+            }
+        }
+    }
+
+    /** The rows of a widget that loads them now, with nothing changing meanwhile. */
+    private fun freshlyQueriedTitles(): List<String> {
+        val freshFactory = NoteListWidgetFactory(context, Intent())
+        freshFactory.onDataSetChanged()
+        return shownTitles(freshFactory).also { freshFactory.onDestroy() }
+    }
+
+    /** The title of every row the widget says it has, read from the first row to the last. */
+    private fun shownTitles(factory: NoteListWidgetFactory = this.factory): List<String> =
+        List(factory.count) { position ->
+            factory.getViewAt(position).apply(context, FrameLayout(context))
+                .findViewById<TextView>(R.id.note_title).text.toString()
+        }
 
     private fun keyOf(title: String) = "note" + title.removePrefix("Note ")
 
@@ -128,5 +175,8 @@ class NoteListWidgetFactoryBulkChangeTest {
         private const val NOTE_LENGTH = 20_000
         private const val TRASHED_COUNT = 200
         private const val PINNED_COUNT = 50
+
+        // Well inside the first cursor window, so the change lands before the next window is loaded.
+        private const val CHANGE_AT_READ = 10
     }
 }

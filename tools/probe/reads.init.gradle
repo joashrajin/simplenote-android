@@ -1,0 +1,6 @@
+allprojects {
+    tasks.withType(Test).configureEach {
+        jvmArgs "-XX:StartFlightRecording=settings=${gradle.startParameter.currentDir}/tools/probe/reads.jfc," +
+            "filename=/tmp/reads.jfr,dumponexit=true"
+    }
+}

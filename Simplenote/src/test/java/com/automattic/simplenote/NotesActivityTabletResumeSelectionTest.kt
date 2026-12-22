@@ -1,5 +1,7 @@
 package com.automattic.simplenote
 
+import android.content.Intent
+import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.widget.EditText
@@ -114,6 +116,45 @@ class NotesActivityTabletResumeSelectionTest {
     }
 
     @Test
+    fun aLinkedNoteOpensInThePaneInsteadOfTheFirstOne() {
+        openLinkedNote(SECOND_KEY)
+
+        settle()
+        assertEquals(SECOND_KEY, paneKey())
+        assertEquals(SECOND_KEY, activatedKey())
+    }
+
+    @Test
+    fun aLinkThatReachesTheOpenNoteListOpensInThePane() {
+        openNotes()
+
+        controller.pause()
+        controller.newIntent(linkIntent(THIRD_KEY))
+        controller.resume()
+
+        waitUntil("the pane shows the linked note") { paneKey() == THIRD_KEY && activatedKey() == THIRD_KEY }
+    }
+
+    // Once the process is killed, the system restores the activity with the intent it was first started with.
+    @Test
+    fun restoringNotesAfterProcessDeathDoesNotOpenAnOldLinkAgain() {
+        openLinkedNote(SECOND_KEY)
+        selectInList(THIRD_KEY)
+        val savedState = Bundle()
+        controller.pause()
+        idle()
+        controller.saveInstanceState(savedState).stop().destroy()
+        settle()
+
+        controller = Robolectric.buildActivity(NotesActivity::class.java, linkIntent(SECOND_KEY)).setup(savedState)
+        waitUntil("the restored pane loads a note") { paneKey() != null }
+        settle()
+
+        assertEquals(THIRD_KEY, paneKey())
+        assertEquals(THIRD_KEY, activatedKey())
+    }
+
+    @Test
     fun restoringARevisionAfterReturningLeavesTheFirstNoteAlone() {
         openNotes()
         selectInList(SECOND_KEY)
@@ -225,6 +266,14 @@ class NotesActivityTabletResumeSelectionTest {
         waitUntil("the pane shows the first note") { paneKey() == FIRST_KEY && paneText() == FIRST_CONTENT }
         waitUntil("the list activates the first note") { activatedKey() == FIRST_KEY }
     }
+
+    private fun openLinkedNote(key: String) {
+        controller = Robolectric.buildActivity(NotesActivity::class.java, linkIntent(key)).setup()
+        waitUntil("the pane shows the linked note") { paneKey() == key && activatedKey() == key }
+    }
+
+    private fun linkIntent(key: String): Intent =
+        Intent(application, NotesActivity::class.java).putExtra(NotesActivity.KEY_OPEN_NOTE_ID, key)
 
     private fun selectInList(key: String) {
         val rows = noteListFragment().mNotesAdapter.currentList

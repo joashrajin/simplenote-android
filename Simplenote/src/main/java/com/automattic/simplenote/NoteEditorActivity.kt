@@ -324,6 +324,32 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         AppLog.add(Type.SCREEN, "Paused (NoteEditorActivity)")
     }
 
+    override fun onRestart() {
+        super.onRestart()
+
+        // The Edit tab refreshes itself when it resumes, which it doesn't while Preview shows.
+        val noteId = mNoteId
+        if (noteId != null && mViewPager?.currentItem == INDEX_TAB_PREVIEW) {
+            mNoteEditorStreams!!.loadNote(noteId) { note -> refreshPreviewChangedElsewhere(note) }
+        }
+    }
+
+    // A link can open the note a second time, and that editor can change it before Back returns to this one.
+    private fun refreshPreviewChangedElsewhere(note: Note?) {
+        if (note == null || mViewPager!!.currentItem != INDEX_TAB_PREVIEW) {
+            return
+        }
+
+        val hasNewContent = note.content != mNote?.content
+        mNote = note
+        if (!note.isMarkdownEnabled) {
+            setMarkdownEnabled(false)
+            mViewPager!!.currentItem = INDEX_TAB_EDIT
+        } else if (hasNewContent) {
+            getNoteMarkdownFragment().updateMarkdown(note.content)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
 
@@ -423,9 +449,21 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null
             )
             setResult(Activity.RESULT_OK, resultIntent)
+            if (callingActivity == null) {
+                openInTwoPaneNoteList()
+            }
             finish()
             ActivityTransitions.overrideClose(this, 0, 0)
         }
+    }
+
+    // Nobody receives the result of an editor that a link or a widget opened. The editor a link was followed from can
+    // still be below this one, and would hand over its own note next, so the note list replaces the whole task.
+    private fun openInTwoPaneNoteList() {
+        val intent = IntentUtils.maybeAliasedIntent(applicationContext)
+        intent.putExtra(NotesActivity.KEY_OPEN_NOTE_ID, mNoteId)
+        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        startActivity(intent)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {

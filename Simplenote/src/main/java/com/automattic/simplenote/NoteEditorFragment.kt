@@ -755,7 +755,7 @@ class NoteEditorFragment :
         mNoteEditorStreams!!.startChangeCollection(this)
         mNotesBucket.addOnBeforeUpdateObjectListener(this)
         AppLog.add(Type.SYNC, "Added note bucket listener (NoteEditorFragment)")
-        refreshTagsChangedElsewhere()
+        refreshSettingsChangedElsewhere()
         mTagInput!!.setOnTagAddedListener(this)
         showNoteChangedWhileAway()
 
@@ -769,13 +769,24 @@ class NoteEditorFragment :
         }
     }
 
-    private fun refreshTagsChangedElsewhere() {
-        val note = mNote ?: return
+    private fun refreshSettingsChangedElsewhere() {
+        val openNote = mNote ?: return
         if (mIsLoadingNote) {
             return
         }
 
-        readTagsChangedElsewhere(note)
+        val note = readSettingsChangedElsewhere(openNote)
+
+        if (note.isMarkdownEnabled != mIsMarkdownEnabled) {
+            mIsMarkdownEnabled = note.isMarkdownEnabled
+            showMarkdownActionOrTabs()
+        }
+
+        if (note.isDeleted != openNote.isDeleted ||
+            note.getSystemTags().toString() != openNote.getSystemTags().toString()
+        ) {
+            requireActivity().invalidateOptionsMenu()
+        }
 
         // The save on pause can have read the new tags already, without showing them.
         if (viewModel!!.isShowingTagsOf(note)) {
@@ -790,13 +801,14 @@ class NoteEditorFragment :
 
     // The Collaborators and Edit Tags screens save tags through their own copy of the note, and a rename started in
     // Edit Tags can still be running while the editor is open. Adding or removing a tag here saves the whole list, so
-    // it has to start from the newest one. This reads on the main thread, as onPause() does, so that no tag can be
-    // added before the list is current.
-    private fun readTagsChangedElsewhere(note: Note) {
+    // it has to start from the newest one. That save writes the whole note, so its other settings, e.g. a pin set in
+    // a second editor that a link opened for this note, have to be the newest too. This reads on the main thread, as
+    // onPause() does, so that no tag can be added before the list is current. Returns the note to change.
+    private fun readSettingsChangedElsewhere(note: Note): Note = synchronized(mSaveLock) {
         val storedNote = try {
             mNotesBucket.getNewest(note.simperiumKey)
         } catch (exception: BucketObjectMissingException) {
-            return
+            return note
         }
 
         // An older stored note means the editor's own last save is still being stored. A date in the future is not
@@ -804,12 +816,19 @@ class NoteEditorFragment :
         val isOwnSavePending = storedNote.modificationDate.before(note.modificationDate) &&
             !note.modificationDate.after(Calendar.getInstance())
         if (isOwnSavePending) {
-            return
+            return note
         }
 
+        if (storedNote.content == note.content) {
+            mNote = storedNote
+            return storedNote
+        }
+
+        // showNoteChangedWhileAway() takes the rest, with the text.
         if (storedNote.tags != note.tags) {
             note.tags = storedNote.tags
         }
+        note
     }
 
     /**
@@ -1294,7 +1313,7 @@ class NoteEditorFragment :
     private fun setMarkdown(isChecked: Boolean) {
         mIsMarkdownEnabled = isChecked
         showMarkdownActionOrTabs()
-        saveNote()
+        saveNote(newMarkdownEnabled = isChecked)
 
         // Set preference so that next new note will have markdown enabled.
         val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
@@ -1632,8 +1651,7 @@ class NoteEditorFragment :
             return
         }
 
-        readTagsChangedElsewhere(note)
-        viewModel!!.addTag(tag!!, note)
+        viewModel!!.addTag(tag!!, readSettingsChangedElsewhere(note))
     }
 
     override fun beforeTextChanged(charSequence: CharSequence, i: Int, i2: Int, i3: Int) {
@@ -1758,8 +1776,7 @@ class NoteEditorFragment :
             val tag = mTagInput!!.text.toString().trim { it <= ' ' }
             val note = mNote
             if (tag.isNotEmpty() && note != null) {
-                readTagsChangedElsewhere(note)
-                viewModel!!.addTag(tag, note)
+                viewModel!!.addTag(tag, readSettingsChangedElsewhere(note))
             }
         }
 
@@ -2005,7 +2022,15 @@ class NoteEditorFragment :
         bottomSheet?.dismiss()
     }
 
-    private fun saveNote() = synchronized(mSaveLock) {
+    private fun saveNote() {
+        saveNote(newMarkdownEnabled = null)
+    }
+
+    /**
+     * [newMarkdownEnabled] is the setting the user just chose here, or null to keep the note's. mIsMarkdownEnabled is
+     * only what this editor shows, and is out of date once another editor of the same note changes the setting.
+     */
+    private fun saveNote(newMarkdownEnabled: Boolean?) = synchronized(mSaveLock) {
         try {
             if (mNote == null || !::mNotesBucket.isInitialized || mContentEditText == null || mIsLoadingNote ||
                 isHistoryPreviewActive()
@@ -2032,14 +2057,15 @@ class NoteEditorFragment :
             // content, which the editor shows when it next refreshes.
             val isEditorOutOfDate = changedElsewhere && !hasLocalEdits
             val content = if (isEditorOutOfDate) note.content else editorContent
+            val isMarkdownEnabled = newMarkdownEnabled ?: note.isMarkdownEnabled
 
-            if (note.hasChanges(content, note.isPinned, mIsMarkdownEnabled, mIsPreviewEnabled)) {
+            if (note.hasChanges(content, note.isPinned, isMarkdownEnabled, mIsPreviewEnabled)) {
                 if (!TextUtils.equals(note.content, content)) {
                     clearSearchMatches()
                 }
                 note.content = content
                 note.modificationDate = Calendar.getInstance()
-                note.isMarkdownEnabled = mIsMarkdownEnabled
+                note.isMarkdownEnabled = isMarkdownEnabled
                 note.isPreviewEnabled = mIsPreviewEnabled
                 note.save()
                 mSaveCount++
@@ -2519,8 +2545,7 @@ class NoteEditorFragment :
             chip.setOnCloseIconClickListener { view ->
                 mNote?.let { note ->
                     val tagName = (view as Chip).text.toString()
-                    readTagsChangedElsewhere(note)
-                    viewModel!!.removeTag(tagName, note)
+                    viewModel!!.removeTag(tagName, readSettingsChangedElsewhere(note))
                 }
             }
             mTagChips!!.addView(chip)

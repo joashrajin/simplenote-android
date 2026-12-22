@@ -12,7 +12,41 @@ if part == 'trunk':
     old = old.replace('    /** [client] with a pool', '''    fun guardSockets(sockets: com.simperium.android.WebSocketManager.ConnectionProvider) = sockets
 
     /** [client] with a pool''')
+    old = old.replace('    fun guardSockets', '    fun guardQueue(queue: com.simperium.client.Channel.Serializer) = queue\n\n    fun guardSockets')
     open(BW, 'w').write(old)
+elif part == 'as-reviewed':
+    old = subprocess.check_output(['git', 'show', '0530d189d7e04049610378bf497bc10afc49897b:' + BW], text=True)
+    open(BW, 'w').write(old.replace('    /** [sockets] whose', '    fun guardQueue(queue: com.simperium.client.Channel.Serializer) = queue\n\n    /** [sockets] whose'))
+elif part == 'forget-all-at-marker':
+    edit(BW, ('        changeLogins[name] = nextLogin\n', '        changeLogins[name] = nextLogin\n        channels[name]?.reset()\n'))
+elif part == 'no-answers-before-marker':
+    edit(BW, ('if (localChange.login == login && (givenUpLogins', 'if (localChange.login < 0 && (givenUpLogins'))
+elif part == 'no-answers-at-marker':
+    edit(BW, ('        giveUpOnEarlierChanges(bucketName)\n\n        // If one', '\n        // If one'))
+elif part == 'old-changes-are-sent':
+    edit(BW, ('localChanges[JSONObject(content).optString(Change.CHANGE_ID_KEY)]?.login == login', 'content.isNotEmpty()'),
+         ('if (localChange != null && localChange.login != login) {', 'if (localChange != null && localChange.login < 0) {'))
+elif part == 'kept-back-changes-stay-sent':
+    edit(BW, ('if (localChange != null && localChange.login != login) {', 'if (localChange != null && localChange.login < 0) {'))
+elif part == 'asks-for-old-notes':
+    edit(BW, ('== null && (threadLogin() ?: login) == login', '== null'))
+elif part == 'no-requeue':
+    edit(BW, ('for (waiting in localChangesOf(bucketName)) {', 'for (waiting in localChangesOf(bucketName).take(0)) {'))
+elif part == 'logout-keeps-stored-changes':
+    edit(BW, ('                    changeQueue?.reset(bucket)\n', ''))
+elif part == 'marker-without-a-logout':
+    edit(BW, ('(markedLogins.put(channel, channelLogin) ?: FIRST_LOGIN) != channelLogin', 'markedLogins.put(channel, channelLogin) != channelLogin'))
+elif part == 'marker-on-every-socket':
+    edit(BW, ('        private val markedLogins: MutableMap<String, Int>,\n', '        unused: MutableMap<String, Int>,\n'),
+         ('        private val logins = ConcurrentHashMap<String, Int>()\n', '        private val logins = ConcurrentHashMap<String, Int>()\n        private val markedLogins = HashMap<String, Int>()\n'))
+elif part == 'to-int':
+    edit(BW, ('.toIntOrNull()?.takeIf', '.toInt().takeIf'))
+elif part == 'any-marker':
+    edit(BW, ('?.takeIf { it in FIRST_LOGIN + 1..login }', ''))
+elif part == 'overtaken-tasks-queue':
+    edit(BW, ('        if (task.isInPool && task.login != login) {', '        if (task.login < 0) {'))
+elif part == 'overtaken-deletes-queue':
+    edit(BW, ('                    writeUnlessLoggedOut({ endLocalChange(note) }) {}\n', ''))
 elif part == 'no-lock-around-version-check':
     # The change thread writes nothing old, but reads and writes without waiting for the logout.
     edit(BW, ('        val isWritten = unlessLoggingOut {', '        val isWritten = run {'))
@@ -29,7 +63,7 @@ elif part == 'sockets-unguarded':
     # Only the markers are left.
     edit(BW, ('} else if (channelLogin == login) {', '} else {'), ('runAs(Task(channelLogin, isInPool = false)) {', 'run {'))
 elif part == 'forget-sent-changes-on-main':
-    edit(BW, ('                override fun reset() = Unit\n', ''))
+    edit(BW, ('                    changeQueue?.reset(bucket)\n', '                    channel.reset()\n'))
 elif part == 'version-check-unlocked':
     edit(BW, ('            unlessLoggingOut { ghosts.hasChangeVersion(bucket) } ?: false', '            ghosts.hasChangeVersion(bucket)'))
 elif part == 'with-488':

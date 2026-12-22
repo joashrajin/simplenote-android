@@ -18,7 +18,6 @@ import java.util.concurrent.Executor
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.concurrent.read
 import kotlin.concurrent.write
 
 /**
@@ -41,11 +40,11 @@ class BackgroundWrites @Inject constructor() {
     private class DiscardedWriteException : RuntimeException("Discarded a write from before the logout")
 
     /** What a thread of the pool or the socket's thread is doing, and the login it does that for. */
-    private class Task(val login: Int) {
+    private class Task(val login: Int, val isInPool: Boolean) {
         var isDownload = false
     }
 
-    // Held by a logout, and shared by the writes. No write may wait for another thread while it has this.
+    // Held by a logout, and shared by the writes. Nothing waits for another thread while it has this.
     private val lock = ReentrantReadWriteLock()
 
     @Volatile
@@ -84,7 +83,7 @@ class BackgroundWrites @Inject constructor() {
 
     internal fun guard(executor: Executor) = Executor { runnable ->
         // What a task hands over belongs to the task's login.
-        val task = Task(threadLogin() ?: login)
+        val task = Task(threadLogin() ?: login, isInPool = true)
 
         executor.execute {
             try {
@@ -121,7 +120,8 @@ class BackgroundWrites @Inject constructor() {
         }
 
         // Simperium looks for the version and then reads it, and fails if a logout deletes it in between.
-        override fun hasChangeVersion(bucket: Bucket<*>?): Boolean = lock.read { ghosts.hasChangeVersion(bucket) }
+        override fun hasChangeVersion(bucket: Bucket<*>?): Boolean =
+            unlessLoggingOut { ghosts.hasChangeVersion(bucket) } ?: false
 
         override fun getGhost(bucket: Bucket<*>?, key: String?): Ghost {
             noteStartOfLogin(key)
@@ -151,13 +151,35 @@ class BackgroundWrites @Inject constructor() {
         val task = currentTask.get()
 
         // A logout waits for the writes that have started, so that it empties the bucket after them.
-        val isWritten = lock.read {
+        val isWritten = unlessLoggingOut {
             val writeLogin = threadLogin() ?: login
             (writeLogin == login).also { isCurrent -> if (isCurrent) write() }
-        }
+        } ?: false
 
         if (!isWritten && task != null && !task.isDownload) {
             onLocalChangeDiscarded()
+        }
+    }
+
+    /**
+     * Runs [action] when no logout is under way. The change threads and the socket's thread don't wait for one, and get
+     * null. They can have Simperium's lock on a channel's changes, which other threads wait for, and the logout is the
+     * end of whatever they write.
+     */
+    private fun <T> unlessLoggingOut(action: () -> T): T? {
+        val readLock = lock.readLock()
+        val canWait = currentTask.get()?.isInPool ?: (threadLogin() == null)
+
+        if (canWait) {
+            readLock.lock()
+        } else if (!readLock.tryLock()) {
+            return null
+        }
+
+        return try {
+            action()
+        } finally {
+            readLock.unlock()
         }
     }
 
@@ -242,7 +264,7 @@ class BackgroundWrites @Inject constructor() {
             if (channelLogin == null) {
                 listener.onMessage(message)
             } else if (channelLogin == login) {
-                runAs(Task(channelLogin)) {
+                runAs(Task(channelLogin, isInPool = false)) {
                     if (markedLogins.put(channel, channelLogin) != channelLogin) {
                         listener.onMessage("$channel:c:${startOfLogin(channelLogin)}")
                     }

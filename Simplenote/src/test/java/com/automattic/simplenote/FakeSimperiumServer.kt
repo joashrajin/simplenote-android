@@ -17,19 +17,25 @@ import java.util.concurrent.TimeUnit
 class FakeSimperiumServer : ConnectionProvider {
     class Entity(val version: Int, val data: JSONObject)
 
-    /** The entities of each bucket, and every change made to them. A change's version is its place in the list. */
-    class Account {
+    /** The entities of each bucket, and every change made to them. */
+    class Account(private val name: String) {
         val entities = HashMap<String, LinkedHashMap<String, Entity>>()
         val changes = HashMap<String, ArrayList<JSONObject>>()
 
         fun entitiesOf(bucket: String) = entities.getOrPut(bucket) { LinkedHashMap() }
         fun changesOf(bucket: String) = changes.getOrPut(bucket) { ArrayList() }
+
+        /** As the real ones, no other account has it. */
+        fun changeVersion(changeCount: Int) = "$name-$changeCount"
+
+        /** The latest change version of [bucket]. */
+        fun changeVersion(bucket: String) = changeVersion(changesOf(bucket).size)
     }
 
     inner class Socket(private val listener: ConnectionListener) : Connection {
         /** The bucket of each channel. */
         val buckets = HashMap<String, String>()
-        var account = Account()
+        lateinit var account: Account
 
         override fun close() = Unit
 
@@ -84,7 +90,7 @@ class FakeSimperiumServer : ConnectionProvider {
         thread.shutdownNow()
     }
 
-    fun account(name: String): Account = accounts.getOrPut(name) { Account() }
+    fun account(name: String): Account = accounts.getOrPut(name) { Account(name) }
 
     /** Another device stores [data], or deletes the entity if that is null. Returns the change that clients get. */
     fun change(account: Account, bucket: String, key: String, data: JSONObject?): JSONObject {
@@ -116,7 +122,7 @@ class FakeSimperiumServer : ConnectionProvider {
             .put("id", key)
             .put("ccids", JSONArray(listOf(change.getString("ccid"))))
             .put("o", change.getString("o"))
-            .put("cv", "${account.changesOf(bucket).size + 1}")
+            .put("cv", account.changeVersion(account.changesOf(bucket).size + 1))
 
         if (change.getString("o") == "-") {
             entities.remove(key)
@@ -153,8 +159,9 @@ class FakeSimperiumServer : ConnectionProvider {
             }
             "i" -> socket.receive("$channel:i:${index(socket.account, socket.buckets.getValue(channel))}")
             "cv" -> {
-                val changes = socket.account.changesOf(socket.buckets.getValue(channel)).drop(content.toInt())
-                socket.receive("$channel:c:${JSONArray(changes)}")
+                val changes = socket.account.changesOf(socket.buckets.getValue(channel))
+                val known = (0..changes.size).find { socket.account.changeVersion(it) == content }
+                socket.receive("$channel:" + if (known == null) "cv:?" else "c:${JSONArray(changes.drop(known))}")
             }
             "e" -> {
                 val key = content.substringBeforeLast(".")
@@ -175,7 +182,7 @@ class FakeSimperiumServer : ConnectionProvider {
         val versions = account.entitiesOf(bucket).map { (key, entity) ->
             JSONObject().put("id", key).put("v", entity.version)
         }
-        return JSONObject().put("current", "${account.changesOf(bucket).size}").put("index", JSONArray(versions))
+        return JSONObject().put("current", account.changeVersion(bucket)).put("index", JSONArray(versions))
     }
 
     companion object {

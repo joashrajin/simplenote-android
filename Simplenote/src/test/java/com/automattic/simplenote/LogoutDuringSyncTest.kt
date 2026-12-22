@@ -179,7 +179,7 @@ class LogoutDuringSyncTest {
             for (bucket in buckets.keys) {
                 socket.receive(bucket, changeAddAndDelete(bucket, "later"))
                 socket.receive(bucket, "e:$OLD_ACCOUNT-1.1\n" + JSONObject().put("data", content("old")))
-                socket.receive(bucket, """i:{"current":"3","index":[]}""")
+                socket.receive(bucket, """i:{"current":"$OLD_ACCOUNT-3","index":[]}""")
                 socket.receive(bucket, "auth:$OLD_ACCOUNT")
             }
         }
@@ -333,7 +333,7 @@ class LogoutDuringSyncTest {
                     val entities = server.account(account).entitiesOf(name).mapValues { (_, entity) ->
                         "${entity.version} ${entity.data.getString("content")}"
                     }
-                    entities to "${server.account(account).changesOf(name).size}"
+                    entities to server.account(account).changeVersion(name)
                 }
             }
             actual = buckets.mapValues { (_, bucket) -> stored(bucket) to ghosts.getChangeVersion(bucket) }

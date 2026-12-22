@@ -127,6 +127,7 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 - Gradle build cache is enabled globally in `gradle.properties` (`org.gradle.caching=true`); pass `--no-build-cache` to bypass cached outputs for a single invocation
 - A project file that a unit test opens by path must be declared as a test input (`testOptions` in `Simplenote/build.gradle`); otherwise a change to that file reuses the last cached pass
 - Non-release variants (`debug`, `screenshots`) use stable `"dev"` values for `BuildConfig.BUILD` and `BuildConfig.BUILD_HASH` to preserve build-cache hits across commits; pass `-PincludeGitHash=true` to embed the live git commit hash locally (`release` builds always embed live git values)
+- Fastlane release and prototype builds pass `--no-build-cache`; prototype builds also pass `-PincludeGitHash=true`
 
 ## GitHub Commands
 

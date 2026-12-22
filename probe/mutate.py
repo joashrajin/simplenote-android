@@ -15,6 +15,15 @@ M = {
 }
 if sys.argv[1] == 'list':
     print(' '.join(M))
+elif sys.argv[1] == 'no-lock-around-refresh':
+    s = open(F).read()
+    for a, b in [('synchronized(mSaveLock) { field = value }', 'field = value'),
+                 ('updatedNote: Note): Unit = synchronized(mSaveLock) {', 'updatedNote: Note): Unit = run {'),
+                 ('saveUpdate: Boolean = true): Unit = synchronized(mSaveLock) {', 'saveUpdate: Boolean = true): Unit = run {')]:
+        assert s.count(a) == 1, a
+        s = s.replace(a, b)
+    s = s.replace('            mHasRemoteUpdateDuringHistory = true\n            mHistoryBottomSheet?.onNoteUpdated(updatedNote)\n            return\n', '            mHasRemoteUpdateDuringHistory = true\n            mHistoryBottomSheet?.onNoteUpdated(updatedNote)\n            return@run\n')
+    open(F, 'w').write(s)
 else:
     f, a, b = M[sys.argv[1]]
     s = open(f).read()

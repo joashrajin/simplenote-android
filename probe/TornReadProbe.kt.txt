@@ -1,0 +1,71 @@
+package com.automattic.simplenote.widgets
+
+import android.app.Application
+import android.view.ContextThemeWrapper
+import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.utils.ThemeUtils
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.concurrent.thread
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [35])
+class TornReadProbe {
+    @Test
+    fun hammer() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val editText = SimplenoteEditText(ContextThemeWrapper(app, ThemeUtils.getStyle(app)))
+        editText.setText((1..200).joinToString("\n") { "- [ ] Item number $it" })
+        editText.processChecklistsOutsideUndoHistory()
+        val text = editText.text
+        val places = listOf(5, text.length / 2, text.length - 3)
+        val valid = HashSet<String>()
+        valid.add(editText.plainTextContent)
+        for (place in places) {
+            text.insert(place, "abc")
+            valid.add(editText.plainTextContent)
+            text.delete(place, place + 3)
+        }
+        val errors = HashMap<String, Int>()
+        var torn = 0
+        var good = 0
+        var sample = ""
+        var isDone = false
+        val reader = thread {
+            val end = System.currentTimeMillis() + 60_000
+            while (System.currentTimeMillis() < end) {
+                try {
+                    val read = editText.plainTextContent
+                    if (read in valid) {
+                        good++
+                    } else {
+                        torn++
+                        if (sample.isEmpty()) {
+                            val closest = valid.minBy { kotlin.math.abs(it.length - read.length) }
+                            val at = read.commonPrefixWith(closest).length
+                            sample = "len ${read.length} vs ${valid.map { it.length }.toSet()} at $at: got '" +
+                                read.drop(maxOf(0, at - 20)).take(60).replace("\n", "|") + "' closest '" +
+                                closest.drop(maxOf(0, at - 20)).take(60).replace("\n", "|") + "'"
+                        }
+                    }
+                } catch (e: Exception) {
+                    val top = e.stackTrace.first { "SpannableStringBuilder" in it.className || "simplenote" in it.className }
+                    errors.merge(e.javaClass.simpleName + " in " + top.methodName, 1, Int::plus)
+                }
+            }
+            isDone = true
+        }
+        var i = 0
+        while (reader.isAlive && !isDone) {
+            val place = places[i++ % places.size]
+            text.insert(place, "abc")
+            Thread.sleep(1)
+            text.delete(place, place + 3)
+            Thread.sleep(1)
+        }
+        reader.join()
+        println("TORN good=$good torn=$torn errors=$errors sample=$sample")
+    }
+}

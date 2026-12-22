@@ -34,6 +34,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.reset
+import org.mockito.kotlin.spy
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -46,6 +48,8 @@ import java.time.Duration
 import java.util.Calendar
 import java.util.Collections
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.coroutines.CoroutineContext
 
@@ -252,6 +256,38 @@ class NotesActivityTabletPaneAutosaveTest {
     }
 
     @Test
+    fun emptyingThePaneDuringASaveDoesNotEmptyTheNote() {
+        openNotes()
+        val background = holdBackgroundSaves()
+        editor().setText(TYPED_CONTENT)
+        autosave().run()
+
+        whileASaveReadsTheNote(background) { controller.get().showDetailPlaceholder() }
+
+        assertNull(paneKey())
+        assertEquals(TYPED_CONTENT, newestContent(OPEN_KEY))
+    }
+
+    @Test
+    fun aRemoteChangeShownDuringASaveIsNotOverwritten() {
+        openNotes()
+        val background = holdBackgroundSaves()
+        editor().setText(TYPED_CONTENT)
+        autosave().run()
+        val changed: Note = application.mBuckets.notes.get(OPEN_KEY)
+        changed.content = HEADING + TYPED_CONTENT
+        changed.save()
+        waitWithoutTheMainThread("the change is stored") { storedContent(OPEN_KEY) == HEADING + TYPED_CONTENT }
+
+        whileASaveReadsTheNote(background) {
+            pane().onNoteModifiedRemotely(application.mBuckets.notes.get(OPEN_KEY))
+        }
+
+        assertEquals(HEADING + TYPED_CONTENT, editor().plainTextContent)
+        assertEquals(HEADING + TYPED_CONTENT, newestContent(OPEN_KEY))
+    }
+
+    @Test
     fun aRemoteChangeStoredAfterTheCopyIsNotOverwritten() {
         openNotes()
         markSynced(OPEN_KEY)
@@ -380,6 +416,39 @@ class NotesActivityTabletPaneAutosaveTest {
                 runNext()
             }
         }
+    }
+
+    /**
+     * Runs the save that [background] holds and, while it reads the stored note, [action] on the main thread. The read
+     * goes on once the action is done or waits for the save.
+     */
+    private fun whileASaveReadsTheNote(background: HeldDispatcher, action: () -> Unit) {
+        val notes = application.mBuckets.notes
+        val readStarted = CountDownLatch(1)
+        val readMayEnd = CountDownLatch(1)
+        val bucket: Bucket<Note> = spy(notes)
+        doAnswer {
+            readStarted.countDown()
+            readMayEnd.await()
+            notes.get(OPEN_KEY)
+        }.whenever(bucket).get(OPEN_KEY)
+        ReflectionHelpers.setField(pane(), "mNotesBucket", bucket)
+
+        val save = thread { background.runNext() }
+        readStarted.await()
+        val mainThread = Thread.currentThread()
+        val isActionDone = AtomicBoolean()
+        thread {
+            while (!isActionDone.get() && mainThread.state != Thread.State.BLOCKED) {
+                Thread.sleep(10)
+            }
+            readMayEnd.countDown()
+        }
+        action()
+        isActionDone.set(true)
+        save.join()
+        ReflectionHelpers.setField(pane(), "mNotesBucket", notes)
+        reset(bucket)
     }
 
     /** Records who reads the pane's live text from now on. */

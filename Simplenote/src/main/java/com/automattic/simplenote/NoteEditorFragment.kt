@@ -2190,16 +2190,18 @@ class NoteEditorFragment :
     private fun areEditsKeptElsewhere(): Boolean = synchronized(mSaveLock) { mKeptEditsKey != null }
 
     /**
-     * Stores the editor's edits of [openNote] in the new note they already have, or in one it makes. Does nothing if
-     * that note has them. Needs mSaveLock.
+     * Stores the editor's edits of [openNote], its text and Markdown setting, in the new note they already have, or in
+     * one it makes. Does nothing if that note has them, or if it is gone and there are no newer ones. Needs mSaveLock.
      */
     private fun storeKeptEdits(openNote: Note, editorContent: String, isMarkdownEnabled: Boolean) {
-        if (mKeptEditsKey != null && editorContent == mSyncedEditorContent) {
+        val keptNote = findKeptEdits()
+        val isMarkdownKept = keptNote == null || keptNote.isMarkdownEnabled == isMarkdownEnabled
+        if (mKeptEditsKey != null && editorContent == mSyncedEditorContent && isMarkdownKept) {
             return
         }
 
         val now = Calendar.getInstance()
-        val note = findKeptEdits() ?: mNotesBucket.newObject().apply {
+        val note = keptNote ?: mNotesBucket.newObject().apply {
             creationDate = now
             tags = openNote.tags
         }

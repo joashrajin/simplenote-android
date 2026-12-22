@@ -15,7 +15,8 @@ permissions:
 
 jobs:
   build:
-    if: ${{ github.event_name == 'workflow_dispatch' || vars.ENABLE_DEPENDENCY_SUBMISSION == 'true' }}
+    # Forks have the dependency graph off by default, so they opt in.
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.fork || vars.ENABLE_DEPENDENCY_SUBMISSION == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

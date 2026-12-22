@@ -32,7 +32,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(application = Application::class, sdk = [29, 35])
+@Config(application = Application::class, sdk = [23, 29, 35])
 class SimplenoteEditTextPasteOverCheckboxTest {
     private val app: Context = ApplicationProvider.getApplicationContext()
 
@@ -56,6 +56,16 @@ class SimplenoteEditTextPasteOverCheckboxTest {
     }
 
     @Test
+    fun aLinePastedWithItsLineBreakOverABoxIsSavedWhole() {
+        val editText = editor("- [ ] milk\n- [ ] eggs")
+
+        pasteOverBox(editText, copyFrom = 0, copyTo = 7, box = 7)
+
+        // The line break continues the list, as Enter does, in front of the space that followed the old box.
+        assertSaved(editText, "- [ ] milk\n- [ ] milk\n- [ ]  eggs")
+    }
+
+    @Test
     fun severalLinesPastedOverABoxAreSavedWhole() {
         val editText = editor("- [ ] milk\n- [ ] tea\n- [ ] eggs")
 
@@ -69,6 +79,7 @@ class SimplenoteEditTextPasteOverCheckboxTest {
     fun undoAndRedoOfALinePastedOverABoxKeepTheTextAndTheBoxes() {
         val editText = editor("- [ ] milk\n- [x] eggs")
         pasteOverBox(editText, copyFrom = 0, copyTo = 6, box = 7)
+        assertSaved(editText, "- [ ] milk\n- [x] milk eggs")
 
         repeat(2) {
             assertTrue(editText.onTextContextMenuItem(android.R.id.undo))

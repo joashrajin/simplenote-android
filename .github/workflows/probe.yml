@@ -12,6 +12,10 @@ jobs:
   with-fix:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,31 +32,8 @@ jobs:
           restore-keys: robolectric-v2-
       - name: Tests
         run: |
-          for run in 1 2 3; do
-            ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletPaneAutosaveTest" --tests "com.automattic.simplenote.NotesActivityTabletLogoutDuringRemoteChangeTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
-            python3 probe/failures.py
-          done
-  all-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.m2/repository/org/robolectric
-          key: robolectric-v2-${{ hashFiles('build.gradle') }}
-          restore-keys: robolectric-v2-
-      - name: Tests
-        run: |
-          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue  2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
-          python3 probe/failures.py | grep -v SUITE
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletPaneAutosaveTest" --tests "com.automattic.simplenote.NotesActivityTabletLogoutDuringRemoteChangeTest" --tests "com.automattic.simplenote.utils.MatchOffsetHighlighterLifecycleTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
+          python3 probe/failures.py
   before-round-2:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -73,9 +54,35 @@ jobs:
       - name: Tests
         run: |
           git checkout 8adfed441c2dc8b51d1c6bf3aa38eb850f8cdc78 -- Simplenote/src/main
-          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletPaneAutosaveTest" --tests "com.automattic.simplenote.NotesActivityTabletLogoutDuringRemoteChangeTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletLogoutDuringRemoteChangeTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
           python3 probe/failures.py
-  leftover-add:
+  without:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [background-read, no-stale-guard, copy-does-not-supersede, text-change-does-not-supersede, no-save-when-emptied, merge-does-not-supersede, merge-reads-on-its-thread, matches-cleared-in-background, new-note-refresh-drops-typing, no-conflict-flag, new-note-every-save, no-check-after-resume, merge-takes-text-in-conflict, update-drops-typing-in-conflict, history-opens-on-old-text, deleted-in-conflict, placeholder-by-flag, checkbox-sets-no-flag, nothing-refused, refused-for-open-note-only, highlighter-reads-live-text, no-lock-around-refresh]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-v2-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-v2-
+      - name: Tests
+        run: |
+          python3 probe/mutate.py ${{ matrix.part }}
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletPaneAutosaveTest" --tests "com.automattic.simplenote.NotesActivityTabletLogoutDuringRemoteChangeTest" --tests "com.automattic.simplenote.utils.MatchOffsetHighlighterLifecycleTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
+          python3 probe/failures.py
+  all-tests-with-466:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -94,7 +101,32 @@ jobs:
           restore-keys: robolectric-v2-
       - name: Tests
         run: |
-          python3 probe/leftover_add.py
-          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletLogoutDuringRemoteChangeTest.leftoverAdd" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
-          grep -rho "LEFTOVER .*" Simplenote/build/test-results/testDebugUnitTest/*Logout*.xml || true
-          python3 probe/failures.py
+          git -c user.name=probe -c user.email=probe@example.com merge --no-commit origin/stitch/migrate-dialogs-to-viewmodel-fragment-result-jm1-f394005e-d401-49f6-8a4a-aa630bb08550 || true
+          cp probe/with-466.kt.txt Simplenote/src/main/java/com/automattic/simplenote/NoteEditorFragment.kt
+          git diff --name-only --diff-filter=U
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue  2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
+          python3 probe/failures.py | grep -v SUITE
+  all-tests-with-483:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-v2-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-v2-
+      - name: Tests
+        run: |
+          git -c user.name=probe -c user.email=probe@example.com merge --no-commit origin/stitch/unify-note-link-routing-and-navigation-jm1-4a977c3d-d67a-4d36-ab56-391d97fcb328 || true
+          cp probe/with-483.kt.txt Simplenote/src/main/java/com/automattic/simplenote/NoteEditorFragment.kt
+          git diff --name-only --diff-filter=U
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue  2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
+          python3 probe/failures.py | grep -v SUITE

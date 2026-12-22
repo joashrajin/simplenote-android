@@ -332,6 +332,9 @@ class BackgroundWrites @Inject constructor() {
      * The change thread looks up the ghost of [key], or deletes it, for something the server sent in an earlier login.
      * If that doesn't fit the ghost, or is a delete, Simperium then drops every change of the key that waits to be
      * sent, without a word. The current login's are queued again at the marker, see [queueDroppedChangesAgain].
+     *
+     * A listener that looks the entity up afterwards ends up here too. Queueing a change again that is still in the
+     * queue does no harm: it takes the other one's place, or finds nothing left to send.
      */
     private fun noteDropped(key: String) {
         val bucketName = outdatedChangeThread()?.removePrefix(CHANGE_THREAD_PREFIX) ?: return

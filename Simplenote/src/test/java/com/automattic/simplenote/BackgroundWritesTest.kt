@@ -143,7 +143,7 @@ class BackgroundWritesTest {
         verify(simperiumChannel).receiveMessage("c:[$answer]")
     }
 
-    // The bucket's thread is at something from before the logout when it looks the note up, for the server or to send it.
+    // The bucket's thread is still at what came before the logout. It looks a note up to change it or to send a change.
     @Test
     fun onlyWhatSimperiumDroppedIsQueuedAgainAtTheNextLogin() {
         val simperiumChannel = mock<Channel>()

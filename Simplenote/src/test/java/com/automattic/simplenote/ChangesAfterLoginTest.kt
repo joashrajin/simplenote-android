@@ -256,13 +256,17 @@ class ChangesAfterLoginTest {
         downloadFirst(app, key)
         app.write(key, "changed here")
         app.write("typed", "new")
-        val changes = app.allWaitingChanges().ids()
-        assertEquals("changes", 2 * app.buckets.size, changes.size)
+        // The app looks a note up to index its tags once it has changed. From outside that looks like another change.
+        val kept = app.buckets.keys.flatMap { bucket ->
+            app.queuedChanges(bucket).filter { it.key == "typed" || bucket != "note" }
+        }.ids()
+        assertEquals("kept", 2 * app.buckets.size - 1, kept.size)
         server.releaseReplies(pauseMillis = 5)
 
         settle(app)
         assertEquals(List(BUCKETS.size) { "changed here" }, textsOnServer(key))
-        assertEquals("sent", changes, sentChangeIds())
+        assertEquals("kept and not sent", emptySet<String>(), kept - sentChangeIds())
+        assertEquals("sent", 2 * app.buckets.size, sentChangeIds().size)
         app.assertSyncedWith(OTHER_ACCOUNT)
         assertNothingIsWaiting(app)
     }
@@ -519,6 +523,9 @@ class ChangesAfterLoginTest {
             app.write("offline", "new")
             // Simperium itself loses one of these with the process.
             if (!isRestarted) app.delete("$account-2")
+            // Sends them once. Simperium would after five seconds, and again if the machine stalled just then.
+            val timers = if (isRestarted) emptyList() else app.takeUpQueuedChanges().let { app.allWaitingChanges() }
+                .map { it.timer }.onEach { it.cancel() }
             server.await {
                 for (bucket in app.buckets.keys) {
                     server.change(server.account(account), bucket, "$account-0", content("$account there"))
@@ -534,6 +541,13 @@ class ChangesAfterLoginTest {
                 app.start()
             } else {
                 app.reconnect()
+                app.waitUntil("the missed changes are here") {
+                    app.buckets.all { (name, bucket) ->
+                        app.content(bucket, "$account-1") == "changed there" && app.receivedChanges(name).isEmpty()
+                    }
+                }
+                assertEquals("timers", 3 * app.buckets.size, timers.size)
+                timers.forEach { it.run() }
             }
 
             app.assertSyncedWith(account)

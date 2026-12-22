@@ -9,20 +9,25 @@ import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.BucketObjectNameInvalid
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
@@ -236,6 +241,92 @@ class SimperiumTagsRepositoryUnstoredSaveTest {
 
         val storedTags = List(NOTE_COUNT) { fixture.bucket.get("$KEY$it").tags }
         assertEquals(List(NOTE_COUNT) { listOf("career") }, storedTags)
+    }
+
+    @Test
+    fun aRenamedTagAndItsNewNameAreBeingChangedUntilTheOldTagIsGone() = runTest {
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(any())).thenReturn(mock())
+        fixture.addSyncedNote(KEY, "synced") { tags = listOf("work") }
+        val background = StandardTestDispatcher(testScheduler)
+        val repository = SimperiumTagsRepository(tagsBucket, fixture.bucket, background)
+        val work = workTag()
+
+        val rename = launch(UnconfinedTestDispatcher(testScheduler)) { repository.renameTag("job", work) }
+        assertEquals(setOf("work", "job"), repository.tagsBeingChanged().first())
+
+        runCurrent()
+        assertTrue(rename.isCompleted)
+        verify(tagsBucket).remove(work)
+        assertEquals(setOf("work", "job"), repository.tagsBeingChanged().first())
+
+        reportDeleted(work)
+        assertEquals(emptySet<String>(), repository.tagsBeingChanged().first())
+    }
+
+    @Test
+    fun aDeletedTagIsBeingChangedUntilItIsGone() = runTest {
+        val work = workTag()
+
+        repository.deleteTag(work)
+        assertEquals(setOf("work"), repository.tagsBeingChanged().first())
+
+        reportDeleted(work)
+        assertEquals(emptySet<String>(), repository.tagsBeingChanged().first())
+    }
+
+    @Test
+    fun aTagThatKeepsItsKeyOrCannotBeRenamedIsNoLongerBeingChanged() = runTest {
+        assertTrue(repository.renameTag("Work", workTag()))
+        assertEquals(emptySet<String>(), repository.tagsBeingChanged().first())
+
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(any())).thenThrow(BucketObjectNameInvalid("job"))
+        assertFalse(repository.renameTag("job", workTag()))
+        assertEquals(emptySet<String>(), repository.tagsBeingChanged().first())
+    }
+
+    @Test
+    fun noTagIsBeingChangedAfterALogout() = runTest {
+        repository.deleteTag(workTag())
+
+        val listener = argumentCaptor<Bucket.OnNetworkChangeListener<Tag>>()
+        verify(tagsBucket).addOnNetworkChangeListener(listener.capture())
+        listener.firstValue.onNetworkChange(tagsBucket, Bucket.ChangeType.RESET, null)
+
+        assertEquals(emptySet<String>(), repository.tagsBeingChanged().first())
+    }
+
+    @Test
+    fun aTagChangeThatWaitsForAnotherOneIsDroppedByALogout() = runTest {
+        fixture.addSyncedNote(KEY, "synced") { tags = listOf("work") }
+        val firstIsReading = CountDownLatch(1)
+        val firstMayGoOn = CountDownLatch(1)
+        fixture.store.afterRead = {
+            fixture.store.afterRead = {}
+            firstIsReading.countDown()
+            firstMayGoOn.await(10, TimeUnit.SECONDS)
+        }
+        val threads = SimperiumTagsRepository(tagsBucket, fixture.bucket, Dispatchers.IO)
+        val first = launch(Dispatchers.IO) { threads.deleteTag(workTag()) }
+        assertTrue(firstIsReading.await(10, TimeUnit.SECONDS))
+
+        val home = tag("home")
+        // Undispatched until it waits for the first one.
+        val second = launch(UnconfinedTestDispatcher(testScheduler)) { threads.deleteTag(home) }
+        fixture.bucket.reset()
+        firstMayGoOn.countDown()
+        first.join()
+        second.join()
+
+        verify(tagsBucket, never()).remove(any())
+        assertEquals(emptySet<String>(), threads.tagsBeingChanged().first())
+    }
+
+    private fun reportDeleted(tag: Tag) {
+        val listeners = argumentCaptor<Bucket.OnDeleteObjectListener<Tag>>()
+        verify(tagsBucket, atLeastOnce()).addOnDeleteObjectListener(listeners.capture())
+        listeners.allValues.forEach { it.onDeleteObject(tagsBucket, tag) }
     }
 
     private fun logOutAfterTheFirstRead() {

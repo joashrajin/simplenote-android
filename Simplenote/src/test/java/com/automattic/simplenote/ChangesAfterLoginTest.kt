@@ -244,12 +244,12 @@ class ChangesAfterLoginTest {
         assertNothingIsWaiting(app)
     }
 
-    // This one fits, as the entities have the same version, so Simperium keeps what waits.
+    // This one fits, as the entities have the same version and text, so Simperium keeps what waits.
     @Test
     fun whatAnOldChangeLeftInTheQueueIsNotQueuedAgain() {
         val key = "$OTHER_ACCOUNT-0"
         val app = newAppLoggedOutDuringTheFirstDownload { bucket ->
-            change(OLD_ACCOUNT, bucket, key, "old 0")
+            change(OLD_ACCOUNT, bucket, key, "$OTHER_ACCOUNT 0")
             listOf(change(OLD_ACCOUNT, bucket, key, "old"))
         }
         logInWithoutAReply(app)

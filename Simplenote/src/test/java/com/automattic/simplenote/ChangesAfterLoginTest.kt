@@ -142,7 +142,7 @@ class ChangesAfterLoginTest {
         // The socket's thread had just taken these when the logout came, see LogoutDuringSyncTest.
         server.await {
             for (bucket in app.buckets.keys) {
-                val change = change(OLD_ACCOUNT, bucket, "same", "changed-elsewhere")
+                val change = change(OLD_ACCOUNT, bucket, "same", "changed elsewhere")
                 app.channel(bucket).receiveMessage("c:" + JSONArray(listOf(change)))
             }
         }

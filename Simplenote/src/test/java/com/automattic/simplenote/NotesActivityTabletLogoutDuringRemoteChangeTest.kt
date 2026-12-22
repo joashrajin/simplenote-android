@@ -89,7 +89,9 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
     @After
     fun closeNotes() {
         // Its thread waits for changes for good, and holds the application.
-        processor()?.interrupt()
+        if (::channel.isInitialized) {
+            processor()?.interrupt()
+        }
         runCatching { settingsController?.pause()?.stop()?.destroy() }
         runCatching { controller.pause().stop().destroy() }
     }
@@ -205,8 +207,9 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
             .put("v", JSONDiff.diff(from, to).getJSONObject(JSONDiff.DIFF_VALUE_KEY))
     }
 
+    // The thread the channel handles changes on, null until it has any.
     private fun processor(): Thread? =
-        Thread.getAllStackTraces().keys.singleOrNull { it.name == "simperium.processor.${Note.BUCKET_NAME}" }
+        ReflectionHelpers.getField(ReflectionHelpers.getField(channel, "mChangeProcessor"), "mThread")
 
     private fun isInProcessor(className: String, methodName: String): Boolean =
         processor()?.stackTrace.orEmpty().any { it.className == className && it.methodName == methodName }

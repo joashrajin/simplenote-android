@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
@@ -336,7 +337,13 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     // A link can open the note a second time, and that editor can change it before Back returns to this one.
     private fun refreshPreviewChangedElsewhere(note: Note?) {
-        if (note == null || mViewPager!!.currentItem != INDEX_TAB_PREVIEW) {
+        if (mViewPager!!.currentItem != INDEX_TAB_PREVIEW) {
+            return
+        }
+
+        if (note == null) {
+            // Deleted for good meanwhile.
+            mNoteId?.let { mNoteEditorFragment!!.closeDeletedNote(it) }
             return
         }
 
@@ -458,12 +465,26 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     }
 
     // Nobody receives the result of an editor that a link or a widget opened. The editor a link was followed from can
-    // still be below this one, and would hand over its own note next, so the note list replaces the whole task.
+    // still be below this one, and would hand over its own note next, so the note list has to clear it. A note list at
+    // the bottom of the task comes back with its tag and search. A task without one is replaced.
     private fun openInTwoPaneNoteList() {
         val intent = IntentUtils.maybeAliasedIntent(applicationContext)
         intent.putExtra(NotesActivity.KEY_OPEN_NOTE_ID, mNoteId)
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        if (isNoteListAtTaskRoot()) {
+            intent.putExtra(NotesActivity.KEY_KEEP_NOTE_LIST, true)
+            intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        } else {
+            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
         startActivity(intent)
+    }
+
+    private fun isNoteListAtTaskRoot(): Boolean {
+        val tasks = getSystemService(ActivityManager::class.java).appTasks.map { it.taskInfo }
+        // RecentTaskInfo.taskId needs API 29.
+        @Suppress("DEPRECATION")
+        val root = tasks.firstOrNull { it.id == taskId }?.baseActivity?.className ?: return false
+        return root == NotesActivity::class.java.name || root == IntentUtils.getMainActivityClassName(this)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {

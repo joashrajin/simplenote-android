@@ -26,10 +26,12 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.shadows.ShadowWebView
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.util.Calendar
+import java.util.concurrent.CountDownLatch
 
 /**
  * Following a link to another note and a link back opens the first note a second time, above the editor that already
@@ -151,6 +153,148 @@ class NoteEditorActivityNoteOpenTwiceTest {
 
         assertEquals(TAB_PREVIEW, pager(older).currentItem)
         assertTrue(previewHtml(older).contains(NEW_CONTENT))
+    }
+
+    // Simperium asks its listeners in no particular order, and the last one to write wins.
+    @Test
+    fun aRemoteChangeKeepsTheTypingOfTheNewerEditorWhenTheOlderOneIsAskedLast() {
+        assertEquals(NEW_CONTENT, remoteChangeWhileTypingInTheNewerEditor { older, newer -> listOf(newer, older) })
+    }
+
+    @Test
+    fun aRemoteChangeKeepsTheTypingOfTheNewerEditorWhenTheOlderOneIsAskedFirst() {
+        assertEquals(NEW_CONTENT, remoteChangeWhileTypingInTheNewerEditor { older, newer -> listOf(older, newer) })
+    }
+
+    // In split screen a paused editor is still in view, with what was typed there.
+    @Test
+    fun aRemoteChangeKeepsTheUnsavedTypingOfAPausedEditorInView() {
+        val editor = storeAndOpenNote()
+        editor.pause()
+        settle()
+        type(editor, NEW_CONTENT)
+        val remote = storedNote()
+
+        editor(editor).onBeforeUpdateObject(application.mBuckets.notes, remote)
+
+        assertEquals(NEW_CONTENT, remote.content)
+    }
+
+    @Test
+    fun whatIsTypedInAPausedEditorIsSavedWhenItStops() {
+        val editor = storeAndOpenNote()
+        editor.pause()
+        settle()
+        type(editor, NEW_CONTENT)
+
+        editor.stop()
+
+        waitUntil("the typing is stored") { storedNote().content == NEW_CONTENT }
+    }
+
+    // The change is merged into the stored note, which a save that is still on its way isn't part of yet.
+    @Test
+    fun aStoppedEditorsSaveThatIsNotStoredYetGoesIntoARemoteChange() {
+        val editor = storeAndOpenNote()
+        val release = CountDownLatch(1)
+        // The bucket stores on a pool with fewer threads than this.
+        repeat(Runtime.getRuntime().availableProcessors()) { application.mBuckets.notes.executeAsync { release.await() } }
+        try {
+            type(editor, NEW_CONTENT)
+            editor.pause()
+            idle()
+            editor.stop()
+            val remote = storedNote()
+            assertEquals(CONTENT, remote.content)
+
+            editor(editor).onBeforeUpdateObject(application.mBuckets.notes, remote)
+
+            assertEquals(NEW_CONTENT, remote.content)
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun anEditorOfANoteDeletedForGoodClosesAndSavesWhatWasTypedThereAsANewNote() {
+        val older = storeAndOpenNote()
+        type(older, NEW_CONTENT)
+
+        changeInNewerEditor(older) { storedNote().delete() }
+
+        assertTrue(older.get().isFinishing)
+        waitUntil("the typing is kept") { storedContents() == listOf(NEW_CONTENT) }
+        assertEquals(
+            application.getString(R.string.note_deleted_elsewhere_edits_saved_as_new_note),
+            ShadowToast.getTextOfLatestToast()
+        )
+    }
+
+    @Test
+    fun anEditorOfANoteDeletedForGoodClosesWithoutCreatingANoteWhenNothingWasTyped() {
+        val older = storeAndOpenNote()
+
+        changeInNewerEditor(older) { storedNote().delete() }
+
+        assertTrue(older.get().isFinishing)
+        settle()
+        assertEquals(emptyList<String>(), storedContents())
+        assertEquals(
+            application.getString(R.string.note_deleted_elsewhere_while_editing),
+            ShadowToast.getTextOfLatestToast()
+        )
+    }
+
+    // The Edit tab doesn't resume while Preview shows.
+    @Test
+    fun aPreviewOfANoteDeletedForGoodCloses() {
+        val older = storeAndOpenNote(isMarkdownEnabled = true, isPreviewEnabled = true)
+
+        changeInNewerEditor(older) { storedNote().delete() }
+
+        assertTrue(older.get().isFinishing)
+    }
+
+    // Logging out empties the bucket, and the note's text belongs to the account that left.
+    @Test
+    fun aNoteGoneWithALogoutIsNotSavedAsANewOne() {
+        val editor = storeAndOpenNote()
+        type(editor, NEW_CONTENT)
+        editor.pause()
+        settle()
+        editor.stop()
+
+        application.mBuckets.notes.reset()
+        settle()
+        editor.restart().resume()
+        settle()
+
+        assertEquals(emptyList<String>(), storedContents())
+    }
+
+    private fun remoteChangeWhileTypingInTheNewerEditor(
+        order: (NoteEditorFragment, NoteEditorFragment) -> List<NoteEditorFragment>,
+    ): String {
+        val older = storeAndOpenNote()
+        older.pause()
+        settle()
+        older.stop()
+        val newer = openNote()
+        type(newer, NEW_CONTENT)
+        val remote = storedNote()
+
+        order(editor(older), editor(newer)).forEach { it.onBeforeUpdateObject(application.mBuckets.notes, remote) }
+
+        return remote.content
+    }
+
+    private fun type(controller: ActivityController<NoteEditorActivity>, text: String) {
+        ReflectionHelpers.getField<EditText>(editor(controller), "mContentEditText").setText(text)
+    }
+
+    private fun storedContents(): List<String> {
+        val cursor = application.mBuckets.notes.allObjects()
+        return cursor.use { generateSequence { if (it.moveToNext()) it.getObject().content else null }.toList() }
     }
 
     private fun storeAndOpenNote(

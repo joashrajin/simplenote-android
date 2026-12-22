@@ -64,10 +64,12 @@ object SimplenoteLinkify {
         return "[$escapedTitle]${getNoteLink(id)}"
     }
 
+    /** With [keepsNoteList], a note list keeps the tag it shows, as long as that list can have the note. */
     @JvmStatic
-    fun openNote(activity: Activity, id: String) {
+    @JvmOverloads
+    fun openNote(activity: Activity, id: String, keepsNoteList: Boolean = false) {
         if (activity is LifecycleOwner) {
-            NoteEditorStreams.from(activity).loadNote(id) { note -> openLoadedNote(activity, note) }
+            NoteEditorStreams.from(activity).loadNote(id) { note -> openLoadedNote(activity, note, keepsNoteList) }
             return
         }
 
@@ -77,13 +79,13 @@ object SimplenoteLinkify {
         ).notesBucket()
 
         try {
-            openLoadedNote(activity, bucket.get(id))
+            openLoadedNote(activity, bucket.get(id), keepsNoteList)
         } catch (_: BucketObjectMissingException) {
-            openLoadedNote(activity, null)
+            openLoadedNote(activity, null, keepsNoteList)
         }
     }
 
-    private fun openLoadedNote(activity: Activity, note: Note?) {
+    private fun openLoadedNote(activity: Activity, note: Note?, keepsNoteList: Boolean) {
         if (note == null) {
             Toast.makeText(activity, R.string.open_note_error, Toast.LENGTH_SHORT).show()
             Log.d("openNote", activity.getString(R.string.open_note_error))
@@ -92,10 +94,12 @@ object SimplenoteLinkify {
 
         when (activity) {
             is NotesActivity -> {
-                if (note.isDeleted) {
-                    activity.selectTrashTag()
-                } else {
-                    activity.selectDefaultTag()
+                if (!keepsNoteList || note.isDeleted != activity.isTrashSelected()) {
+                    if (note.isDeleted) {
+                        activity.selectTrashTag()
+                    } else {
+                        activity.selectDefaultTag()
+                    }
                 }
                 activity.onNoteSelected(
                     note.simperiumKey,

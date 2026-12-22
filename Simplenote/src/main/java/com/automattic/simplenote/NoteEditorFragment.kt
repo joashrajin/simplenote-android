@@ -53,6 +53,7 @@ import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
@@ -66,6 +67,9 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUB
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.getNewest
+import com.automattic.simplenote.models.getUnstored
+import com.automattic.simplenote.models.hasDeleted
+import com.automattic.simplenote.models.resetCount
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
@@ -197,6 +201,8 @@ class NoteEditorFragment :
 
     // Changes with each save of the editor, so a read can tell whether one happened meanwhile. Needs mSaveLock.
     private var mSaveCount = 0
+
+    private var mResetCountAtLoad = 0
 
     private var mError: LinearLayout? = null
     private var mNoteMarkdownFragment: NoteMarkdownFragment? = null
@@ -851,10 +857,28 @@ class NoteEditorFragment :
             if (isSavedSinceRead) {
                 // The editor saved during the read, which may predate that save.
                 showNoteChangedWhileAway()
-            } else if (storedNote != null) {
+            } else if (storedNote == null || mNotesBucket.hasDeleted(openNote.simperiumKey)) {
+                closeDeletedNote(openNote.simperiumKey)
+            } else {
                 showStoredNoteChangedWhileAway(storedNote)
             }
         }
+    }
+
+    // Every save of a note deleted for good fails silently, so its editor keeps what was typed in it and closes. In
+    // the two-pane view, the note list moves the pane instead.
+    fun closeDeletedNote(noteKey: String) {
+        val hostActivity = activity as? NoteEditorActivity ?: return
+
+        // A logout empties the bucket too, and the note's text belongs to the account that left.
+        if (hostActivity.isFinishing || mIsLoadingNote || mNote?.simperiumKey != noteKey ||
+            mNotesBucket.resetCount != mResetCountAtLoad
+        ) {
+            return
+        }
+
+        leaveRemovedNote(isDeletedForGood = true)
+        hostActivity.finish()
     }
 
     private fun showStoredNoteChangedWhileAway(storedNote: Note) {
@@ -975,6 +999,15 @@ class NoteEditorFragment :
         mHighlighter!!.stop()
         saveNote()
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)")
+    }
+
+    override fun onStop() {
+        super.onStop()
+
+        // A paused editor can still be typed in, in multi-window. Once stopped, it writes only saved text into changes.
+        if (mContentEditText?.plainTextContent != mSyncedEditorContent) {
+            saveNote()
+        }
     }
 
     override fun onDestroyView() {
@@ -1468,11 +1501,16 @@ class NoteEditorFragment :
      * text in the trash, and when the note is gone for good, what the user typed is saved as a new note.
      */
     fun leaveRemovedNote() {
+        leaveRemovedNote(isDeletedForGood = false)
+    }
+
+    private fun leaveRemovedNote(isDeletedForGood: Boolean) {
         val note = mNote ?: return
         mAutoSaveHandler?.removeCallbacks(mAutoSaveRunnable)
         val endedHistoryPreview = closeSheetsBeforeNoteChange()
 
-        val isStillStored = try {
+        // A delete made here can still be on its way to the store.
+        val isStillStored = !isDeletedForGood && try {
             mNotesBucket.get(note.simperiumKey)
             true
         } catch (exception: BucketObjectMissingException) {
@@ -2399,7 +2437,16 @@ class NoteEditorFragment :
             return
         }
 
-        note.content = mContentEditText!!.plainTextContent
+        val editorContent = mContentEditText!!.plainTextContent
+        // A stopped editor can be an older one of this note, under one that a link opened, and must not replace what
+        // is typed there. Its text only goes in while it is a save of the note that isn't stored, so not in [note].
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            mNotesBucket.getUnstored(note.simperiumKey)?.content != editorContent
+        ) {
+            return
+        }
+
+        note.content = editorContent
     }
 
     private fun loadNote(noteID: String?) {
@@ -2423,6 +2470,7 @@ class NoteEditorFragment :
 
         if (note != null) {
             mNote = note
+            mResetCountAtLoad = mNotesBucket.resetCount
 
             // Set the current note in NotesActivity when on a tablet
             if (hostActivity is NotesActivity) {

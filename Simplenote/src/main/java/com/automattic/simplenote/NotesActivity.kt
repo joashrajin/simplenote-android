@@ -153,6 +153,9 @@ class NotesActivity :
     // read from the intent again, as the system restores the activity with the intent it was first started with.
     private var mLinkedNoteId: String? = null
 
+    // Set when the editor that asks for that note was above this activity, whose tag and search then stay.
+    private var mKeepsNoteList = false
+
     // A rejected login waits until the note list is in front and asks once at a time: see onLoginRejected.
     private var mIsResumed = false
     private var mIsLoginScreenOpen = false
@@ -202,6 +205,7 @@ class NotesActivity :
         } else {
             savedInstanceState.getString(STATE_LINKED_NOTE_ID)
         }
+        mKeepsNoteList = savedInstanceState?.getBoolean(STATE_KEEP_NOTE_LIST) ?: false
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
             lifecycleScope
@@ -263,7 +267,10 @@ class NotesActivity :
     override fun onNewIntent(intent: Intent) {
         WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onNewIntent(intent)
-        intent.getStringExtra(KEY_OPEN_NOTE_ID)?.let { mLinkedNoteId = it }
+        intent.getStringExtra(KEY_OPEN_NOTE_ID)?.let {
+            mLinkedNoteId = it
+            mKeepsNoteList = intent.getBooleanExtra(KEY_KEEP_NOTE_LIST, false)
+        }
         checkForSharedContent(intent)
     }
 
@@ -370,7 +377,7 @@ class NotesActivity :
         if (linkedNoteId != null && !userAuthenticationIsInvalid()) {
             mLinkedNoteId = null
             mIsFirstNotePending = false
-            SimplenoteLinkify.openNote(this, linkedNoteId)
+            SimplenoteLinkify.openNote(this, linkedNoteId, mKeepsNoteList)
         }
     }
 
@@ -591,6 +598,7 @@ class NotesActivity :
         outState.putBoolean(STATE_FIRST_NOTE_PENDING, mIsFirstNotePending)
         outState.putBoolean(STATE_LOGIN_SCREEN_OPEN, mIsLoginScreenOpen)
         outState.putString(STATE_LINKED_NOTE_ID, mLinkedNoteId)
+        outState.putBoolean(STATE_KEEP_NOTE_LIST, mKeepsNoteList)
         super.onSaveInstanceState(outState)
     }
 
@@ -1547,6 +1555,8 @@ class NotesActivity :
         selectPrimaryTag(mTagsAdapter!!.getTrashItem())
     }
 
+    fun isTrashSelected(): Boolean = mSelectedTag?.id == TRASH_ID.toLong()
+
     private fun selectPrimaryTag(defaultItem: TagsAdapter.TagMenuItem) {
         mSelectedTag = defaultItem
         val selectedMenuItem = mNavigationMenu!!.findItem(mSelectedTag!!.id.toInt())
@@ -2158,10 +2168,12 @@ class NotesActivity :
 
         const val KEY_ALREADY_LOGGED_IN = "KEY_ALREADY_LOGGED_IN"
         const val KEY_OPEN_NOTE_ID = "KEY_OPEN_NOTE_ID"
+        const val KEY_KEEP_NOTE_LIST = "KEY_KEEP_NOTE_LIST"
 
         private const val STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED = "STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED"
         private const val STATE_FIRST_NOTE_PENDING = "STATE_FIRST_NOTE_PENDING"
         private const val STATE_LINKED_NOTE_ID = "STATE_LINKED_NOTE_ID"
+        private const val STATE_KEEP_NOTE_LIST = "STATE_KEEP_NOTE_LIST"
         private const val STATE_LOGIN_SCREEN_OPEN = "STATE_LOGIN_SCREEN_OPEN"
 
         // Menu drawer

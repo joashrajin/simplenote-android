@@ -12,6 +12,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.utils.ChecklistUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.simperium.client.Bucket
 
@@ -71,7 +72,7 @@ class NoteListWidgetFactory(
                 putExtra(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey)
                 putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled)
                 putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = WidgetUtils.OPEN_NOTE_FLAGS
             }
             views.setOnClickFillInIntent(R.id.widget_item, intent)
         }

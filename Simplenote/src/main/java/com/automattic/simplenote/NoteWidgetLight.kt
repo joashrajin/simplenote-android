@@ -143,7 +143,7 @@ class NoteWidgetLight : AppWidgetProvider() {
                     val intent = Intent(context, NoteEditorActivity::class.java).apply {
                         putExtras(arguments)
                         putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_TAPPED)
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        flags = WidgetUtils.OPEN_NOTE_FLAGS
                     }
                     val pendingIntent = PendingIntent.getActivity(
                         context,

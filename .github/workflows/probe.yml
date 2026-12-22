@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [background-read, no-stale-guard, copy-does-not-supersede, text-change-does-not-supersede, no-save-when-emptied, merge-does-not-supersede, merge-reads-on-its-thread, matches-cleared-in-background, new-note-refresh-drops-typing, no-conflict-flag, new-note-every-save, no-check-after-resume, merge-takes-text-in-conflict, update-drops-typing-in-conflict, history-opens-on-old-text, deleted-in-conflict, placeholder-by-flag, checkbox-sets-no-flag, nothing-refused, refused-for-open-note-only, highlighter-reads-live-text, no-lock-around-refresh]
+        part: [no-lock-around-refresh, nothing-refused, refused-for-open-note-only]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

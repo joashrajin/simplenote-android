@@ -28,7 +28,8 @@ if sys.argv[1] == 'list':
     print(' '.join(M))
 elif sys.argv[1] == 'no-lock-around-refresh':
     s = open(F).read()
-    for a, b in [('            synchronized(mSaveLock) {\n                if (value?.simp', '            run {\n                if (value?.simp'),
+    for a, b in [('areEditsKeptElsewhere(): Boolean = synchronized(mSaveLock) { mKeptEditsKey != null }', 'areEditsKeptElsewhere(): Boolean = mKeptEditsKey != null'),
+                 ('            synchronized(mSaveLock) {\n                if (value?.simp', '            run {\n                if (value?.simp'),
                  ('updatedNote: Note): Unit = synchronized(mSaveLock) {', 'updatedNote: Note): Unit = run {'),
                  ('saveUpdate: Boolean = true): Unit = synchronized(mSaveLock) {', 'saveUpdate: Boolean = true): Unit = run {')]:
         assert s.count(a) == 1, a

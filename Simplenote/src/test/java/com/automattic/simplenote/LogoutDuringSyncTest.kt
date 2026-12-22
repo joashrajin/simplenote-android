@@ -72,7 +72,7 @@ class LogoutDuringSyncTest {
                 crashes.add(crash)
             }
         }
-        client = GuardedAndroidClient(context) { backgroundWrites.guardSockets(server) }
+        client = GuardedAndroidClient(context, backgroundWrites::guardQueue) { backgroundWrites.guardSockets(server) }
         ghosts = PausingGhostStore(ReflectionHelpers.getField(client, "mDatabase"))
         simperium = Simperium.newClient(
             "app",

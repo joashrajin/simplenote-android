@@ -3,6 +3,7 @@ package org.wordpress.passcodelock
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.DialogInterface
 import android.content.Intent
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
@@ -14,8 +15,10 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.widget.EditText
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.preference.PreferenceManager
@@ -32,6 +35,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
@@ -127,7 +131,7 @@ class PasscodeAccessibilityAndStateTest {
     }
 
     @Test
-    fun setupConfirmationMismatchShowsMismatchMessageAndAnnouncesError() {
+    fun setupConfirmationMismatchShowsMismatchMessageOnce() {
         enableAccessibility()
         val intent = Intent(application, PasscodeManagePasswordActivity::class.java)
             .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK)
@@ -149,10 +153,8 @@ class PasscodeAccessibilityAndStateTest {
         assertEquals(expectedMismatch, ShadowToast.getTextOfLatestToast())
         assertEquals(activity.getString(R.string.passcodelock_prompt_message), prompt.text.toString())
         assertEquals("0 of 4 digits entered", pinField.contentDescription)
-        assertTrue(
-            "Expected mismatch error announcement, got: $announcements",
-            announcements.contains(expectedMismatch),
-        )
+        // TalkBack reads the toast, so a second announcement would say the error twice.
+        assertFalse("Got: $announcements", announcements.contains(expectedMismatch))
         assertFalse(appLock.isPasswordLocked())
     }
 
@@ -171,16 +173,8 @@ class PasscodeAccessibilityAndStateTest {
             initialActivity.findViewById<TextView>(R.id.passcodelock_prompt).text.toString(),
         )
 
-        // Simulate tablet rotation via saveInstanceState + fresh Activity instance.
-        val savedState = Bundle()
-        controller.saveInstanceState(savedState).pause().stop().destroy()
-
-        val recreatedController = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent)
-            .create(savedState)
-            .start()
-            .restoreInstanceState(savedState)
-            .resume()
-        val recreatedActivity = recreatedController.get()
+        // Tablet rotation recreates the activity.
+        val recreatedActivity = controller.recreate().get()
 
         assertEquals(
             recreatedActivity.getString(R.string.passcode_re_enter_passcode),
@@ -243,6 +237,82 @@ class PasscodeAccessibilityAndStateTest {
         assertTrue(recreatedActivity.isFinishing)
         assertEquals(Activity.RESULT_OK, shadowOf(recreatedActivity).resultCode)
     }
+
+    @Test
+    fun theFirstEntryOfANewPasscodeNeverGoesIntoSavedState() {
+        val intent = managePasswordIntent(PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK)
+        val controller = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup()
+        enterDigits(controller.get(), R.id.button1, R.id.button2, R.id.button3, R.id.button4)
+
+        val savedState = Bundle()
+        controller.saveInstanceState(savedState)
+
+        assertFalse(savedState.keySet().any { savedState.get(it)?.toString() == "1234" })
+    }
+
+    @Test
+    fun setupStartsAtTheFirstEntryAgainAfterProcessDeath() {
+        val intent = managePasswordIntent(PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK)
+        val controller = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup()
+        enterDigits(controller.get(), R.id.button1, R.id.button2, R.id.button3, R.id.button4)
+        val savedState = Bundle()
+        controller.saveInstanceState(savedState).pause().stop().destroy()
+
+        val restored = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent)
+            .setup(savedState)
+            .get()
+
+        assertEquals(
+            restored.getString(R.string.passcodelock_prompt_message),
+            restored.findViewById<TextView>(R.id.passcodelock_prompt).text.toString(),
+        )
+        enterDigits(restored, R.id.button5, R.id.button6, R.id.button7, R.id.button8)
+        assertFalse(appLock.isPasswordLocked())
+        enterDigits(restored, R.id.button5, R.id.button6, R.id.button7, R.id.button8)
+        assertTrue(appLock.verifyPassword("5678"))
+    }
+
+    @Test
+    fun aWrongPasscodeIsNotAnnouncedOnTopOfItsToast() {
+        enableAccessibility()
+        appLock.setPassword("1234")
+        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
+        val announcements = captureAnnouncements(activity.findViewById(R.id.pin_field))
+
+        enterDigits(activity, R.id.button5, R.id.button6, R.id.button7, R.id.button8)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val error = activity.getString(R.string.passcode_wrong_passcode)
+        assertEquals(error, ShadowToast.getTextOfLatestToast())
+        assertFalse("Got: $announcements", announcements.contains(error))
+    }
+
+    @Test
+    fun logOutDialogButtonsAreReadableInTheLightTheme() = assertDialogButtonsAreReadable()
+
+    @Test
+    @Config(qualifiers = "night")
+    fun logOutDialogButtonsAreReadableInTheDarkTheme() = assertDialogButtonsAreReadable()
+
+    private fun assertDialogButtonsAreReadable() {
+        val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
+
+        activity.findViewById<View>(R.id.passcode_log_out_to_reset).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        val surface = TypedValue().also {
+            val attr = com.google.android.material.R.attr.colorSurfaceContainerHigh
+            assertTrue(dialog.context.theme.resolveAttribute(attr, it, true))
+        }.data
+        listOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE).forEach { which ->
+            val contrast = ColorUtils.calculateContrast(dialog.getButton(which).currentTextColor, surface)
+            assertTrue("Contrast was $contrast", contrast >= 4.5)
+        }
+    }
+
+    private fun managePasswordIntent(type: Int) = Intent(application, PasscodeManagePasswordActivity::class.java)
+        .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, type)
 
     private fun assertDarkModeAppearance(activity: Activity) {
         val expectedBackground = ContextCompat.getColor(activity, R.color.background_dark)

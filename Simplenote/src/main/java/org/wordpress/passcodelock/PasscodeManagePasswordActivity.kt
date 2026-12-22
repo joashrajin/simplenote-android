@@ -1,30 +1,34 @@
 package org.wordpress.passcodelock
 
 import android.os.Bundle
+import androidx.activity.viewModels
 import com.automattic.simplenote.R
 
 class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
     private var type: Int = -1
-    private var unverifiedPasscode: String? = null
+    private val viewModel: PasscodeManagePasswordViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        type = intent.getIntExtra(KEY_TYPE, -1)
         if (savedInstanceState != null) {
-            type = savedInstanceState.getInt(KEY_TYPE, intent.getIntExtra(KEY_TYPE, -1))
-            unverifiedPasscode = savedInstanceState.getString(STATE_UNVERIFIED_PASSCODE)
-            savedInstanceState.getCharSequence(STATE_PROMPT_TEXT)?.let { prompt ->
-                topMessage.text = prompt
+            type = savedInstanceState.getInt(KEY_TYPE, type)
+            // The intent's message can be for a step that is already done.
+            if (type == PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK) {
+                topMessage.setText(
+                    if (viewModel.unverifiedPasscode == null) {
+                        R.string.passcodelock_prompt_message
+                    } else {
+                        R.string.passcode_re_enter_passcode
+                    }
+                )
             }
-        } else {
-            type = intent.getIntExtra(KEY_TYPE, -1)
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(KEY_TYPE, type)
-        outState.putString(STATE_UNVERIFIED_PASSCODE, unverifiedPasscode)
-        outState.putCharSequence(STATE_PROMPT_TEXT, topMessage.text)
     }
 
     override fun onResume() {
@@ -55,20 +59,20 @@ class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
                 }
             }
             PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK -> {
-                val firstEntry = unverifiedPasscode
+                val firstEntry = viewModel.unverifiedPasscode
                 if (firstEntry == null) {
                     topMessage.setText(R.string.passcode_re_enter_passcode)
-                    unverifiedPasscode = passLock
+                    viewModel.unverifiedPasscode = passLock
                 } else if (passLock == firstEntry) {
                     if (getAppLock()?.setPassword(passLock) == true) {
                         authenticationSucceeded()
                     } else {
-                        unverifiedPasscode = null
+                        viewModel.unverifiedPasscode = null
                         topMessage.setText(R.string.passcodelock_prompt_message)
                         authenticationFailed()
                     }
                 } else {
-                    unverifiedPasscode = null
+                    viewModel.unverifiedPasscode = null
                     topMessage.setText(R.string.passcodelock_prompt_message)
                     authenticationFailed(R.string.passcode_mismatch)
                 }
@@ -86,7 +90,5 @@ class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
 
     companion object {
         const val KEY_TYPE = "type"
-        private const val STATE_UNVERIFIED_PASSCODE = "unverified_passcode"
-        private const val STATE_PROMPT_TEXT = "prompt_text"
     }
 }

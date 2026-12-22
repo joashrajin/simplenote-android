@@ -291,6 +291,12 @@
              MaterialComponents' 56dp to 64dp, which would push the whole keypad down. -->
         <item name="actionBarSize">56dp</item>
         <item name="colorPrimary">@color/passcodelock_background</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Simplestyle.Passcode.Dialog</item>
+    </style>
+
+    <!-- Dialog buttons take colorPrimary, which here is the window's background. -->
+    <style name="ThemeOverlay.Simplestyle.Passcode.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorPrimary">@color/passcodelock_dialog_button_color</item>
     </style>
 
     <style name="Theme.Transparent" parent="Theme.Simplestyle" tools:targetApi="o_mr1">

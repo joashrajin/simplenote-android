@@ -239,7 +239,7 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
     }
 
     @Suppress("DEPRECATION")
-    protected fun announceAccessibilityMessage(message: CharSequence) {
+    private fun announceAccessibilityMessage(message: CharSequence) {
         pinCodeField.announceForAccessibility(message)
     }
 
@@ -260,7 +260,6 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
     protected open fun showPasswordError(@StringRes errorMessageRes: Int? = null) {
         val messageRes = errorMessageRes ?: R.string.passcode_wrong_passcode
         Toast.makeText(this, messageRes, Toast.LENGTH_SHORT).show()
-        announceAccessibilityMessage(getString(messageRes))
     }
 
     protected abstract fun onPinLockInserted()

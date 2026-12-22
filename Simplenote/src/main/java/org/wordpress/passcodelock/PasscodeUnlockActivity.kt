@@ -62,7 +62,6 @@ class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
         val message = errorMessageRes ?: keyRecovery.messageRes
         if (message != null) {
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-            announceAccessibilityMessage(getString(message))
         } else {
             super.showPasswordError(null)
         }

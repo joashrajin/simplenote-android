@@ -45,9 +45,10 @@ import java.util.concurrent.FutureTask
 /**
  * Before Simperium merges a remote change into the note the pane shows, its thread waits for the main thread to read
  * the editor. When the main thread is logging out, the thread goes on once the buckets are empty. These tests log out
- * by every way the app has while Simperium's own Channel waits with two changes: one to the open note, and one to a
- * note edited shortly before, of which Simperium keeps a copy that a logout doesn't clear. Neither may bring anything
- * of the old account back. The production Simplenote application runs, as in [LogoutWithWaitingSavesTest].
+ * by every way the app has while Simperium's own Channel waits with three changes: one to the open note, one to a note
+ * edited shortly before, of which Simperium keeps a copy that a logout doesn't clear, and a note made on another
+ * device. None may bring anything of the old account back: BackgroundWrites discards their writes. The production
+ * Simplenote application runs, as in [LogoutWithWaitingSavesTest].
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "large-land")
@@ -146,7 +147,8 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
     private fun assertNothingComesBackAfter(startLogOut: () -> Unit) {
         val notes = application.mBuckets.notes
         startLogOut()
-        channel.receiveMessage("c:" + JSONArray(listOf(remoteChange(OPEN_KEY, 2), remoteChange(OTHER_KEY, 3))))
+        val changes = listOf(remoteChange(OPEN_KEY, 2), remoteChange(OTHER_KEY, 3), remoteNote(ADDED_KEY, 4))
+        channel.receiveMessage("c:" + JSONArray(changes))
         waitWithoutTheMainThread("Simperium waits for the editor") { isInProcessor(FutureTask::class.java.name, "get") }
         assertEquals(2, notes.count())
 
@@ -157,6 +159,7 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
         assertEquals("notes", 0, notes.count())
         assertFalse("the open note's ghost", notes.containsKey(OPEN_KEY))
         assertFalse("the other note's ghost", notes.containsKey(OTHER_KEY))
+        assertFalse("the added note's ghost", notes.containsKey(ADDED_KEY))
         assertFalse("the change version", notes.hasChangeVersion())
     }
 
@@ -206,6 +209,19 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
             .put("cv", "cv-$version")
             .put("v", JSONDiff.diff(from, to).getJSONObject(JSONDiff.DIFF_VALUE_KEY))
     }
+
+    // A note made on another device: a change without a version to start from.
+    private fun remoteNote(key: String, version: Int): JSONObject = JSONObject()
+        .put("clientid", "another-device")
+        .put("id", key)
+        .put("ccids", JSONArray(listOf("change-$key")))
+        .put("o", "M")
+        .put("ev", 1)
+        .put("cv", "cv-$version")
+        .put(
+            "v",
+            JSONObject().put(Note.CONTENT_PROPERTY, JSONObject().put("o", "+").put("v", "Note from another device"))
+        )
 
     // The thread the channel handles changes on, null until it has any.
     private fun processor(): Thread? =
@@ -278,6 +294,7 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
         private const val SETTLE_MILLIS = 1_500L
         private const val OPEN_KEY = "logout-open-note"
         private const val OTHER_KEY = "logout-other-note"
+        private const val ADDED_KEY = "logout-added-note"
         private const val OPEN_CONTENT = "Open note"
         private const val OTHER_CONTENT = "Other note"
         private const val HEADING = "Heading from another device\n"

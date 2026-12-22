@@ -102,7 +102,6 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.GhostMissingException
 import com.simperium.client.Query
-import com.simperium.client.refuseRemoteChange
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Calendar
 import java.util.concurrent.FutureTask
@@ -2503,23 +2502,15 @@ class NoteEditorFragment :
     /**
      * Simperium is about to merge a change from another device into [note], on a thread of its own, and waits here for
      * the main thread to read the editor's text. The main thread never waits for that thread.
-     *
-     * The main thread may be logging out meanwhile, or have done so before: [note] is then a copy Simperium still has,
-     * of a note that is gone from the bucket. The merge would store the old account's note for the next one.
+     * That thread goes on after a logout too, and BackgroundWrites discards what it then stores.
      */
     override fun onBeforeUpdateObject(bucket: Bucket<Note>?, note: Note?) {
-        val openNote = getNote()
+        val openNote = getNote() ?: return
         // The !! keeps the NullPointerException the Java String.equals() call threw on a missing key.
-        if (openNote != null && openNote.simperiumKey!! == note!!.simperiumKey) {
-            addEditorTextOnMainThread(note)
+        if (openNote.simperiumKey!! != note!!.simperiumKey) {
+            return
         }
 
-        if (bucket != null && note != null && !bucket.containsKey(note.simperiumKey)) {
-            note.refuseRemoteChange()
-        }
-    }
-
-    private fun addEditorTextOnMainThread(note: Note) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             addEditorTextTo(note)
         } else {

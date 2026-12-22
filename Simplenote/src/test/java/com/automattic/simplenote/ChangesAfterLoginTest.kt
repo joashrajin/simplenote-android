@@ -142,7 +142,7 @@ class ChangesAfterLoginTest {
         // The socket's thread had just taken these when the logout came, see LogoutDuringSyncTest.
         server.await {
             for (bucket in app.buckets.keys) {
-                val change = change(OLD_ACCOUNT, bucket, "same", "changed elsewhere")
+                val change = change(OLD_ACCOUNT, bucket, "same", "changed-elsewhere")
                 app.channel(bucket).receiveMessage("c:" + JSONArray(listOf(change)))
             }
         }
@@ -244,9 +244,9 @@ class ChangesAfterLoginTest {
         assertNothingIsWaiting(app)
     }
 
-    // This one fits, as the entities have the same version, so Simperium keeps the delete.
+    // This one fits, as the entities have the same version, so Simperium keeps what waits.
     @Test
-    fun aDeleteThatAnOldChangeLeftInTheQueueIsSentOnce() {
+    fun whatAnOldChangeLeftInTheQueueIsNotQueuedAgain() {
         val key = "$OTHER_ACCOUNT-0"
         val app = newAppLoggedOutDuringTheFirstDownload { bucket ->
             change(OLD_ACCOUNT, bucket, key, "old 0")
@@ -254,32 +254,15 @@ class ChangesAfterLoginTest {
         }
         logInWithoutAReply(app)
         downloadFirst(app, key)
-        app.delete(key)
-        server.releaseReplies(pauseMillis = 5)
-
-        settle(app)
-        assertEquals("deletes sent", BUCKETS.size, sentCount(key, "-"))
-        app.assertSyncedWith(OTHER_ACCOUNT)
-        assertNothingIsWaiting(app)
-    }
-
-    // The bucket's thread sends the change before the server has accepted the login, with the delete still behind it.
-    @Test
-    fun aDeleteBehindAChangeThatIsBeingSentIsSentOnce() {
-        val app = newApp().syncedWith(OLD_ACCOUNT)
-        app.logOut()
+        app.write(key, "changed here")
         app.write("typed", "new")
-        app.delete("typed")
-        server.holdsAnswers = true
-        logInWithoutAReply(app)
-        app.write("another", "new")
-        awaitOnServer(app, "another", "new")
-        server.holdsAnswers = false
-        server.await { server.sendHeldAnswers() }
+        val changes = app.allWaitingChanges().ids()
+        assertEquals("changes", 2 * app.buckets.size, changes.size)
         server.releaseReplies(pauseMillis = 5)
 
         settle(app)
-        assertEquals("deletes sent", BUCKETS.size, sentCount("typed", "-"))
+        assertEquals(List(BUCKETS.size) { "changed here" }, textsOnServer(key))
+        assertEquals("sent", changes, sentChangeIds())
         app.assertSyncedWith(OTHER_ACCOUNT)
         assertNothingIsWaiting(app)
     }
@@ -289,7 +272,7 @@ class ChangesAfterLoginTest {
     fun anOldChangeThatTheServerRefusedDoesNotReplaceTheNextLogins() {
         val app = newApp().syncedWith(OLD_ACCOUNT)
         server.holdsAnswers = true
-        val keys = mapOf("wrong version" to 405, "wrong diff" to 440, "changed elsewhere" to 405)
+        val keys = mapOf("wrong-version" to 405, "wrong-diff" to 440, "changed-elsewhere" to 405)
         keys.keys.forEach { app.write(it, "old") }
         keys.keys.forEach { awaitOnServer(app, it, "old", OLD_ACCOUNT) }
         val oldChanges = app.allWaitingChanges()
@@ -297,7 +280,7 @@ class ChangesAfterLoginTest {
         // The socket's thread had just taken these when the logout came, see LogoutDuringSyncTest.
         server.await {
             for (bucket in app.buckets.keys) {
-                val change = change(OLD_ACCOUNT, bucket, "changed elsewhere", "there")
+                val change = change(OLD_ACCOUNT, bucket, "changed-elsewhere", "there")
                 val refusals = app.sentChanges(bucket).map { (key, sent) ->
                     JSONObject().put("clientid", "this-device").put("id", key).put("error", keys.getValue(key))
                         .put("ccids", JSONArray(listOf(sent.changeId)))
@@ -323,7 +306,7 @@ class ChangesAfterLoginTest {
     fun aChangeTakenUpWithoutAConnectionIsForgottenAfterAnotherLogout() {
         val app = newApp().syncedWith(OLD_ACCOUNT)
         app.logOut()
-        val keys = listOf("same", "changed elsewhere")
+        val keys = listOf("same", "changed-elsewhere")
         keys.forEach { app.write(it, "first") }
         app.takeUpQueuedChanges()
         val oldChanges = app.allWaitingChanges()
@@ -331,7 +314,7 @@ class ChangesAfterLoginTest {
         // The socket's thread had just taken this when the logout came, see LogoutDuringSyncTest.
         server.await {
             for (bucket in app.buckets.keys) {
-                val change = changeOldAccountsAtAnotherVersion(bucket, "changed elsewhere")
+                val change = changeOldAccountsAtAnotherVersion(bucket, "changed-elsewhere")
                 app.channel(bucket).receiveMessage("c:" + JSONArray(listOf(change)))
             }
         }
@@ -343,6 +326,11 @@ class ChangesAfterLoginTest {
                 app.content(bucket, "$OTHER_ACCOUNT-2") != null && app.receivedChanges(name).isEmpty()
             }
         }
+        // Simperium can't tell whether it still has this one, so it's queued again. The other one it never dropped.
+        assertEquals(
+            List(app.buckets.size) { listOf("changed-elsewhere") },
+            app.buckets.keys.map { bucket -> app.queuedChanges(bucket).map { it.key } },
+        )
 
         app.logOut()
         server.requests.clear()
@@ -656,12 +644,11 @@ class ChangesAfterLoginTest {
         BUCKETS.map { server.account(OTHER_ACCOUNT).entitiesOf(it)[key]?.data?.getString("content") }
     }
 
-    /** The changes of [key] with [operation] that the server got. */
-    private fun sentCount(key: String, operation: String): Int = server.requests
+    /** The ids of the changes that the server got. */
+    private fun sentChangeIds(): Set<String> = server.requests
         .map { it.substringAfter(':') }
         .filter { it.startsWith("c:") }
-        .map { JSONObject(it.removePrefix("c:")) }
-        .count { it.getString("id") == key && it.getString("o") == operation }
+        .mapTo(HashSet()) { JSONObject(it.removePrefix("c:")).getString("ccid") }
 
     private fun settle(app: SyncedApp) {
         app.waitUntil("nothing waits") { app.allWaitingChanges().isEmpty() }

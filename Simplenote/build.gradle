@@ -76,6 +76,22 @@ android {
         // Disable animations in order to enter text in the text inputs in the
         // Espresso tests
         animationsDisabled = true
+
+        // Files the unit tests open by path. The build cache reuses an old pass unless a declared input changed,
+        // so list every new one here. Roborazzi declares only its own output directory, not our goldens.
+        unitTests.all {
+            [
+                "proguard-rules.pro",
+                "src/main/baselineProfiles",
+                "src/main/res",
+                "src/release/generated/baselineProfiles",
+                "src/test/screenshots",
+            ].each { path ->
+                inputs.files(path).withPropertyName(path).withPathSensitivity(PathSensitivity.RELATIVE)
+            }
+            // LocaleFoldersTest checks that values-zh is a link. Gradle follows links, so a copy would look unchanged.
+            inputs.property("values-zh target", provider { file("src/main/res/values-zh").canonicalFile.name })
+        }
     }
 
     // Built-in Kotlin derives the Kotlin jvmTarget from targetCompatibility.

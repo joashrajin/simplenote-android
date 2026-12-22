@@ -179,112 +179,81 @@ class SimplenoteLinkifyAsyncDiffTest {
         assertTrue(editable.getSpans(0, editable.length, URLSpan::class.java).isEmpty())
     }
 
+    /**
+     * Counts the link spans the main thread adds and removes instead of timing it, so a busy machine cannot fail it.
+     * NoteEditorFragmentLinkifyTest covers that the scan itself stays off the main thread.
+     */
     @Test
-    fun benchmarkMainThreadLatencyOn50kCharNoteWith200Links() {
+    fun mainThreadChangesOnlyNewLinksOn50kCharNoteWith200Links() {
         val noteText = buildLargeNoteWithLinks(targetLength = 50_000, linkCount = 200)
         assertTrue(noteText.length >= 50_000)
 
-        // Warm up regexes / Linkify internals before timing
-        SimplenoteLinkify.computeLinks(noteText.substring(0, 2000), Linkify.ALL)
-
-        val iterations = 5
-
-        // BEFORE: synchronous SimplenoteLinkify.addLinks on Main for load, unchanged autosave, single-char edit
-        val syncEditText = EditText(context)
-        var syncLoadNanos = 0L
-        var syncUnchangedNanos = 0L
-        var syncSingleEditNanos = 0L
-        repeat(iterations) {
-            syncEditText.setText(noteText)
-            val t0 = System.nanoTime()
+        // BEFORE: addLinks on Main for load, unchanged autosave and single-character edit
+        val syncEditText = countingEditText(noteText)
+        val syncLoad = countLinkSpanChanges(syncEditText) { SimplenoteLinkify.addLinks(syncEditText, Linkify.ALL) }
+        val syncUnchanged = countLinkSpanChanges(syncEditText) {
             SimplenoteLinkify.addLinks(syncEditText, Linkify.ALL)
-            syncLoadNanos += System.nanoTime() - t0
-
-            val t1 = System.nanoTime()
+        }
+        syncEditText.text.insert(0, "a")
+        val syncSingleEdit = countLinkSpanChanges(syncEditText) {
             SimplenoteLinkify.addLinks(syncEditText, Linkify.ALL)
-            syncUnchangedNanos += System.nanoTime() - t1
-
-            syncEditText.text.insert(0, "a")
-            val t2 = System.nanoTime()
-            SimplenoteLinkify.addLinks(syncEditText, Linkify.ALL)
-            syncSingleEditNanos += System.nanoTime() - t2
         }
 
-        // AFTER: Main-thread work only (snapshot + applyLinkDiff; computeLinks runs off Main)
-        val asyncEditText = EditText(context)
-        var asyncLoadMainNanos = 0L
-        var asyncUnchangedMainNanos = 0L
-        var asyncSingleEditMainNanos = 0L
-        repeat(iterations) {
-            asyncEditText.setText(noteText)
-            var dirty = true
-
-            // Note load: snapshot on Main, compute off Main, diff on Main
-            val t0Start = System.nanoTime()
-            val loadSnapshot = if (dirty) {
-                dirty = false
-                asyncEditText.text.toString()
-            } else {
-                null
-            }
-            val t0Snap = System.nanoTime() - t0Start
-            val loadMatches = SimplenoteLinkify.computeLinks(loadSnapshot!!, Linkify.ALL) // off Main
-            val t0ApplyStart = System.nanoTime()
-            SimplenoteLinkify.applyLinkDiff(asyncEditText.text, loadMatches)
-            asyncLoadMainNanos += t0Snap + (System.nanoTime() - t0ApplyStart)
-
-            // Unchanged autosave: dirty is false -> immediate return on Main
-            val t1Start = System.nanoTime()
-            if (dirty) {
-                SimplenoteLinkify.computeLinks(asyncEditText.text.toString(), Linkify.ALL)
-            }
-            asyncUnchangedMainNanos += System.nanoTime() - t1Start
-
-            // Single-character edit autosave: snapshot on Main, compute off Main, minimal diff on Main
-            asyncEditText.text.insert(0, "a")
-            dirty = true
-            val t2Start = System.nanoTime()
-            val editSnapshot = if (dirty) {
-                dirty = false
-                asyncEditText.text.toString()
-            } else {
-                null
-            }
-            val t2Snap = System.nanoTime() - t2Start
-            val editMatches = SimplenoteLinkify.computeLinks(editSnapshot!!, Linkify.ALL) // off Main
-            val t2ApplyStart = System.nanoTime()
-            val diffChanged = SimplenoteLinkify.applyLinkDiff(asyncEditText.text, editMatches)
-            asyncSingleEditMainNanos += t2Snap + (System.nanoTime() - t2ApplyStart)
+        // AFTER: applyLinkDiff is all that runs on Main; computeLinks runs off Main
+        val asyncEditText = countingEditText(noteText)
+        val matches = SimplenoteLinkify.computeLinks(asyncEditText.text.toString(), Linkify.ALL)
+        val asyncLoad = countLinkSpanChanges(asyncEditText) {
+            assertTrue(SimplenoteLinkify.applyLinkDiff(asyncEditText.text, matches))
+        }
+        val asyncUnchanged = countLinkSpanChanges(asyncEditText) {
+            assertFalse(SimplenoteLinkify.applyLinkDiff(asyncEditText.text, matches))
+        }
+        asyncEditText.text.insert(0, "a")
+        val editMatches = SimplenoteLinkify.computeLinks(asyncEditText.text.toString(), Linkify.ALL)
+        val asyncSingleEdit = countLinkSpanChanges(asyncEditText) {
             // Existing spans shifted with Editable.insert(0, "a"), so no URLSpan churn needed
-            assertFalse(diffChanged)
+            assertFalse(SimplenoteLinkify.applyLinkDiff(asyncEditText.text, editMatches))
         }
 
-        val syncLoadMs = syncLoadNanos / 1_000_000.0 / iterations
-        val asyncLoadMs = asyncLoadMainNanos / 1_000_000.0 / iterations
-        val syncUnchangedMs = syncUnchangedNanos / 1_000_000.0 / iterations
-        val asyncUnchangedMs = asyncUnchangedMainNanos / 1_000_000.0 / iterations
-        val syncEditMs = syncSingleEditNanos / 1_000_000.0 / iterations
-        val asyncEditMs = asyncSingleEditMainNanos / 1_000_000.0 / iterations
+        assertTrue("Expected at least 200 links, was ${matches.size}", matches.size >= 200)
+        assertEquals("each link is added once on load", matches.size, asyncLoad)
+        assertEquals(syncLoad, asyncLoad)
+        assertEquals("an unchanged autosave touches no link", 0, asyncUnchanged)
+        assertTrue("addLinks redoes every link, was $syncUnchanged", syncUnchanged >= matches.size)
+        assertEquals("a single-character edit touches no link", 0, asyncSingleEdit)
+        assertTrue("addLinks redoes every link, was $syncSingleEdit", syncSingleEdit >= matches.size)
+    }
 
-        println(
-            "BENCHMARK (50k chars, 200 links, avg of $iterations runs): " +
-                "load sync=${"%.2f".format(syncLoadMs)}ms vs asyncMain=${"%.2f".format(asyncLoadMs)}ms | " +
-                "unchanged sync=${"%.2f".format(syncUnchangedMs)}ms vs asyncMain=${"%.4f".format(asyncUnchangedMs)}ms | " +
-                "singleEdit sync=${"%.2f".format(syncEditMs)}ms vs asyncMain=${"%.2f".format(asyncEditMs)}ms"
-        )
+    private fun countingEditText(content: String) = EditText(context).apply {
+        setEditableFactory(object : Editable.Factory() {
+            override fun newEditable(source: CharSequence): Editable = LinkCountingEditable(source)
+        })
+        setText(content)
+    }
 
-        assertTrue(
-            "Expected async main-thread load time ($asyncLoadMs ms) < sync ($syncLoadMs ms)",
-            asyncLoadMainNanos < syncLoadNanos
-        )
-        assertTrue(
-            "Expected async main-thread unchanged autosave time ($asyncUnchangedMs ms) < sync ($syncUnchangedMs ms)",
-            asyncUnchangedMainNanos < syncUnchangedNanos
-        )
-        assertTrue(
-            "Expected async main-thread single-edit time ($asyncEditMs ms) < sync ($syncEditMs ms)",
-            asyncSingleEditMainNanos < syncSingleEditNanos
-        )
+    private fun countLinkSpanChanges(editText: EditText, change: () -> Unit): Int {
+        val editable = editText.text as LinkCountingEditable
+        editable.linkSpanChanges = 0
+        change()
+        return editable.linkSpanChanges
+    }
+
+    private class LinkCountingEditable(source: CharSequence) : SpannableStringBuilder(source) {
+        var linkSpanChanges = 0
+
+        override fun setSpan(what: Any?, start: Int, end: Int, flags: Int) {
+            if (what is URLSpan) {
+                linkSpanChanges++
+            }
+            super.setSpan(what, start, end, flags)
+        }
+
+        override fun removeSpan(what: Any?) {
+            if (what is URLSpan) {
+                linkSpanChanges++
+            }
+            super.removeSpan(what)
+        }
     }
 
     private fun assertParityWithAddLinks() {

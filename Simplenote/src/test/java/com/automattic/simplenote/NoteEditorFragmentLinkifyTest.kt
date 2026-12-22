@@ -99,6 +99,28 @@ class NoteEditorFragmentLinkifyTest {
     }
 
     @Test
+    fun loadingANoteLeavesItsLinkScanToTheBackgroundDispatcher() {
+        val otherNote: Note = application.mBuckets.notes.newObject(OTHER_NOTE_KEY)
+        otherNote.content = "Open https://other.example"
+        otherNote.save()
+        waitUntil("second note persisted") {
+            runCatching { application.mBuckets.notes.get(OTHER_NOTE_KEY) }.isSuccess
+        }
+
+        fragment.setNote(OTHER_NOTE_KEY, null)
+        waitUntil("second note loaded") { editText.text.toString() == "Open https://other.example" }
+
+        // The note shows before its scan has run
+        assertEquals(1, linkifyDispatcher.dispatchCount)
+        assertTrue(currentUrls().isEmpty())
+
+        linkifyDispatcher.runAll()
+        idle()
+
+        assertEquals(listOf("https://other.example"), currentUrls())
+    }
+
+    @Test
     fun detectLinksPreferenceDisabledSkipsScan() {
         setDetectLinksPref(false)
         editText.text!!.append(" https://disabled.example")

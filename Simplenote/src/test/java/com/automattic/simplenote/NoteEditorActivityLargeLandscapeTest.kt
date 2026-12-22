@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
+import android.view.Window
 import android.widget.EditText
 import android.widget.PopupMenu
 import androidx.preference.PreferenceManager
@@ -148,7 +149,7 @@ class NoteEditorActivityLargeLandscapeTest {
         val activity = open(isFromWidget = true)
         val menu = PopupMenu(activity, activity.window.decorView).menu
 
-        activity.onPrepareOptionsMenu(menu)
+        activity.onPreparePanel(Window.FEATURE_OPTIONS_PANEL, null, menu)
 
         assertEquals(0, menu.size())
     }

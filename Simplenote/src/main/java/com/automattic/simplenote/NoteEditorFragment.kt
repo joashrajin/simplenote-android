@@ -53,7 +53,6 @@ import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
@@ -596,7 +595,8 @@ class NoteEditorFragment :
             }
         }
 
-        requireActivity().addMenuProvider(menuProvider, viewLifecycleOwner, Lifecycle.State.RESUMED)
+        // No lifecycle state: the toolbar keeps the items while something else covers the paused editor.
+        requireActivity().addMenuProvider(menuProvider, viewLifecycleOwner)
         return mRootView
     }
 
@@ -902,14 +902,23 @@ class NoteEditorFragment :
         }
     }
 
+    // The pager hides the menu of the page it is not showing, and a provider has to honour that itself.
+    private val isMenuShown: Boolean
+        get() = isAdded && !isHidden && isMenuVisible
+
+    override fun setMenuVisibility(menuVisible: Boolean) {
+        super.setMenuVisibility(menuVisible)
+        activity?.invalidateOptionsMenu()
+    }
+
     private val menuProvider = object : MenuProvider {
         override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
-            if (!isAdded) {
+            if (!isMenuShown) {
                 return
             }
 
-            // NotesActivity's two-pane menu already holds the editor items. NoteEditorActivity needs them inflated here,
-            // even when it was opened in a large landscape window (from a widget or an internote link).
+            // NotesActivity's two-pane menu already holds the editor items. NoteEditorActivity needs them inflated
+            // here, even when it was opened in a large landscape window (from a widget or an internote link).
             if (!mIsFromWidget && activity is NotesActivity && DisplayUtils.isLargeScreenLandscape(requireActivity()) &&
                 mNoteMarkdownFragment == null
             ) {
@@ -921,6 +930,10 @@ class NoteEditorFragment :
         }
 
         override fun onPrepareMenu(menu: Menu) {
+            if (!isMenuShown) {
+                return
+            }
+
             val note = mNote
             // Every menu with the editor items has all of them, so a missing info item means there are none to prepare.
             val infoItem = menu.findItem(R.id.menu_info)
@@ -977,6 +990,10 @@ class NoteEditorFragment :
         }
 
         override fun onMenuItemSelected(item: MenuItem): Boolean {
+            if (!isMenuShown) {
+                return false
+            }
+
             return when (item.itemId) {
                 R.id.menu_checklist -> {
                     insertChecklist()

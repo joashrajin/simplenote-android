@@ -7,13 +7,14 @@ import android.os.Looper
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.view.Window
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
-import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -50,8 +51,8 @@ import java.time.Duration
 /**
  * Characterization tests for the options menu contributed by [NoteEditorFragment].
  *
- * These assert menu inflation, active/trashed note preparation, item dispatch, RESUMED lifecycle
- * scoping, and the large-screen landscape guard when hosted inside [NotesActivity].
+ * These assert menu inflation, active/trashed note preparation, item dispatch, page menu
+ * visibility, and the large-screen landscape guard when hosted inside [NotesActivity].
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -200,37 +201,37 @@ class NoteEditorFragmentMenuTest {
     }
 
     @Test
-    fun `menu is only shown while the fragment is resumed`() {
-        val note = Note("note1").apply { content = "hello" }
-        repository.notes["note1"] = note
+    fun `menu stays while the activity is paused`() {
+        repository.notes["note1"] = Note("note1").apply { content = "hello" }
+        val (activity, containerId) = setupHost()
+        addFragment(activity, containerId, "note1")
 
+        controller!!.pause()
+        idle()
+
+        assertNotNull("The toolbar behind a chooser keeps the editor items", item(activity, R.id.menu_info))
+    }
+
+    @Test
+    fun `menu leaves when the pager hides the page menu`() {
+        repository.notes["note1"] = Note("note1").apply { content = "hello" }
         val (activity, containerId) = setupHost()
         val fragment = addFragment(activity, containerId, "note1")
 
-        assertNotNull(
-            "Editor menu is shown while the fragment is resumed",
-            item(activity, R.id.menu_info)
-        )
-
-        activity.supportFragmentManager.beginTransaction()
-            .setMaxLifecycle(fragment, Lifecycle.State.STARTED)
-            .commitNow()
+        fragment.setMenuVisibility(false)
         idle()
 
-        assertNull(
-            "Editor menu is hidden when the fragment is capped at STARTED",
-            item(activity, R.id.menu_info)
+        assertEquals("No editor item stays on another page", 0, menuOf(activity).size())
+        assertFalse(
+            "A hidden page does not act on menu selections",
+            activity.onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, menuItemFor(activity, R.id.menu_collaborators))
         )
+        assertNull(shadowOf(activity).nextStartedActivity)
 
-        activity.supportFragmentManager.beginTransaction()
-            .setMaxLifecycle(fragment, Lifecycle.State.RESUMED)
-            .commitNow()
+        fragment.setMenuVisibility(true)
         idle()
 
-        assertNotNull(
-            "Editor menu is shown again once the fragment resumes",
-            item(activity, R.id.menu_info)
-        )
+        assertNotNull("The items return with the page", item(activity, R.id.menu_info))
     }
 
     @Test
@@ -309,6 +310,9 @@ class NoteEditorFragmentMenuTest {
         activity.findViewById<Toolbar>(R.id.toolbar).menu
 
     private fun item(activity: AppCompatActivity, id: Int): MenuItem? = menuOf(activity).findItem(id)
+
+    private fun menuItemFor(activity: AppCompatActivity, id: Int): MenuItem =
+        PopupMenu(activity, activity.window.decorView).menu.add(Menu.NONE, id, Menu.NONE, "")
 
     private fun idle() {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))

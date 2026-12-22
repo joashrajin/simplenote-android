@@ -78,6 +78,10 @@ class FakeSimperiumServer : ConnectionProvider {
     lateinit var socket: Socket
         private set
 
+    @Volatile
+    var socketCount = 0
+        private set
+
     /** Keeps the answers to the client's changes until [sendHeldAnswers]. */
     @Volatile
     var holdsAnswers = false
@@ -98,6 +102,7 @@ class FakeSimperiumServer : ConnectionProvider {
         // A channel only notes that it has to start on connecting after it has asked for the socket.
         Thread.sleep(CONNECT_MILLIS)
         socket = Socket(listener)
+        socketCount++
         socket.open()
     }
 
@@ -148,14 +153,18 @@ class FakeSimperiumServer : ConnectionProvider {
         answers.forEach { it() }
     }
 
-    /** Sends what [holdsReplies] kept, one message at a time. What the client asks for meanwhile is answered last. */
-    fun releaseReplies(pauseMillis: Long) {
+    /**
+     * Sends what [holdsReplies] kept, one message at a time. What the client asks for meanwhile is answered last. Keeps
+     * the rest once [isEnough].
+     */
+    fun releaseReplies(pauseMillis: Long, isEnough: () -> Boolean = { false }) {
         while (true) {
             val reply = await {
                 heldReplies.removeFirstOrNull().also { if (it == null) holdsReplies = false }
             } ?: return
             await(reply)
             Thread.sleep(pauseMillis)
+            if (isEnough()) return
         }
     }
 

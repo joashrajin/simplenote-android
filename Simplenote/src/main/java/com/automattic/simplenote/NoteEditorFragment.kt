@@ -1291,6 +1291,11 @@ class NoteEditorFragment :
     }
 
     fun showHistory() {
+        // Until the load ends, mNote is still the note the pane is leaving.
+        if (mIsLoadingNote) {
+            return
+        }
+
         if (mNote != null && hasOlderVersions(mNote!!)) {
             mContentEditText!!.clearFocus()
             mHistoryTimeoutHandler!!.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
@@ -2033,6 +2038,13 @@ class NoteEditorFragment :
     }
 
     fun onHistoryRestoreClicked() {
+        if (mIsHistoryPreviewActive && historyViewModel?.noteKey != mNote?.simperiumKey) {
+            // Two loads overlapped: the sheet opened after the first, and the second brought another note. Close the
+            // sheet as Cancel does, so that the revision is not saved into that note.
+            onHistoryCancelClicked()
+            return
+        }
+
         // The revision belongs to the note the sheet opened for. Once the editor closed the preview, e.g. to show
         // another note, it holds that other note, and saving it would write the revision there.
         val isRevisionShown = mIsHistoryPreviewActive

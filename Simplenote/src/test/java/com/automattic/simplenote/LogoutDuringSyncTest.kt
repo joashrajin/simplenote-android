@@ -133,6 +133,7 @@ class LogoutDuringSyncTest {
         logOut()
         awaitChangeThreads()
 
+        assertEquals("crashes", emptyList<Throwable>(), crashes)
         assertEmpty()
         assertNextLoginsDownloadEverything()
     }

@@ -374,7 +374,8 @@ class NotesActivityTabletPaneAutosaveTest {
         settle()
 
         assertStoredNoteIsShownAndEditsAreInOneNewNote(TYPED_CONTENT)
-        assertTrue("the new note has the switch", storedNotes().single { it.content == TYPED_CONTENT }.isMarkdownEnabled)
+        val newNote = storedNotes().single { it.content == TYPED_CONTENT }
+        assertTrue("the new note has the switch", newNote.isMarkdownEnabled)
         assertFalse("the stored note got it", application.mBuckets.notes.get(OPEN_KEY).isMarkdownEnabled)
     }
 

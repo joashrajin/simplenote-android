@@ -5,7 +5,10 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NotesBucketFixture
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasUnstoredChanges
+import com.simperium.client.Change
 import com.simperium.client.Channel
+import com.simperium.client.ChannelProvider
+import com.simperium.client.ClientFactory
 import com.simperium.client.Ghost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,9 +22,11 @@ import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoMoreInteractions
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -95,6 +100,40 @@ class BackgroundWritesTest {
 
         assertTrue(isDone.await(5, TimeUnit.SECONDS))
         assertTrue(fixture.store.rows.isEmpty())
+    }
+
+    // It had stored its note just before the logout, and is about to queue the change.
+    @Test
+    fun aTaskThatALogoutOvertakesLeavesTheQueueToTheNextLogin() {
+        val tasks = ArrayList<Runnable>()
+        val executor = backgroundWrites.guard(Executor(tasks::add))
+        val queue = mock<Channel.Serializer>()
+        val guardedQueue = backgroundWrites.guardQueue(queue)
+        val nextLoginsChange = Change(Change.OPERATION_MODIFY, bucket.name, KEY)
+        executor.execute { guardedQueue.onDequeueChange(nextLoginsChange) }
+        executor.execute { guardedQueue.onQueueChange(Change(Change.OPERATION_MODIFY, bucket.name, KEY)) }
+
+        logOut()
+        guardedQueue.onQueueChange(nextLoginsChange)
+        tasks.forEach(Runnable::run)
+
+        verify(queue).onQueueChange(nextLoginsChange)
+        verifyNoMoreInteractions(queue)
+    }
+
+    @Test
+    fun aDeleteStillWaitingAtTheLogoutIsNotSent() {
+        val tasks = ArrayList<Runnable>()
+        val executor = backgroundWrites.guard(Executor(tasks::add))
+        val provider = mock<ChannelProvider> { on { buildChannel(any()) } doReturn fixture.channel }
+        val client = mock<ClientFactory> { on { buildChannelProvider(any()) } doReturn provider }
+        val channel = backgroundWrites.guard(client).buildChannelProvider("app").buildChannel(bucket)
+        executor.execute { channel.queueLocalDeletion(Note(KEY)) }
+
+        logOut()
+        tasks.forEach(Runnable::run)
+
+        verify(fixture.channel, never()).queueLocalDeletion(any())
     }
 
     @Test

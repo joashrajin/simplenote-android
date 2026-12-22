@@ -326,7 +326,7 @@ class ChangesAfterLoginTest {
                 app.content(bucket, "$OTHER_ACCOUNT-2") != null && app.receivedChanges(name).isEmpty()
             }
         }
-        // Simperium can't tell whether it still has this one, so it's queued again. The other one it never dropped.
+        // Whether Simperium dropped this one can't be seen from outside, so it's queued again. The other is left alone.
         assertEquals(
             List(app.buckets.size) { listOf("changed-elsewhere") },
             app.buckets.keys.map { bucket -> app.queuedChanges(bucket).map { it.key } },

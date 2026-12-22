@@ -1,6 +1,7 @@
 package com.automattic.simplenote.utils
 
 import android.os.Handler
+import android.os.Looper
 import android.text.Spannable
 import android.text.Spanned
 import android.text.TextUtils
@@ -295,7 +296,8 @@ class MatchOffsetHighlighter(
         // if there are no matches, we don't have to do anything
         if (TextUtils.isEmpty(mMatches)) return
 
-        mHandler = mTextView?.handler
+        // A view that is not attached yet has no handler, and run() would drop every match.
+        mHandler = mTextView?.let { it.handler ?: Handler(Looper.getMainLooper()) }
         mThread = Thread(this)
         mStopped = false
         mThread?.start()

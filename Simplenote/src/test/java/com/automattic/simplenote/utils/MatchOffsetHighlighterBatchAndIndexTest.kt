@@ -110,7 +110,8 @@ class MatchOffsetHighlighterBatchAndIndexTest {
     @Test
     fun highlightMatchesHandlesUnsortedAndOverlappingOffsetsInCallbackOrder() {
         val plainText = "é\n- [ ] alpha beta\n- [x] 😀 alpha beta"
-        val displayText = "é\n${ChecklistUtils.CHAR_NO_BREAK_SPACE} alpha beta\n${ChecklistUtils.CHAR_NO_BREAK_SPACE} 😀 alpha beta"
+        val box = ChecklistUtils.CHAR_NO_BREAK_SPACE
+        val displayText = "é\n$box alpha beta\n$box 😀 alpha beta"
 
         fun bytePos(substr: String, startIndex: Int = 0): Int {
             val idx = plainText.indexOf(substr, startIndex)
@@ -122,7 +123,8 @@ class MatchOffsetHighlighterBatchAndIndexTest {
         val secondAlpha = bytePos("alpha", plainText.indexOf("alpha") + 1)
         val firstBeta = bytePos("beta")
 
-        // Deliberately unsorted + overlapping: secondAlpha, firstBeta, firstAlphaBeta (overlaps firstAlpha & firstBeta), firstAlpha
+        // Deliberately unsorted + overlapping: secondAlpha, firstBeta,
+        // firstAlphaBeta (overlaps firstAlpha & firstBeta), firstAlpha
         val matches = listOf(
             "1 0 $secondAlpha 5",
             "1 0 $firstBeta 4",
@@ -291,6 +293,20 @@ class MatchOffsetHighlighterBatchAndIndexTest {
         assertEquals(1, spans.size)
         assertEquals(11, spannable.getSpanStart(spans[0]))
         assertEquals(16, spannable.getSpanEnd(spans[0]))
+    }
+
+    @Test
+    fun highlightMatchesReachesAViewThatIsNotAttachedYet() {
+        editText.setText("match me")
+        val detached = spy(editText) { on { handler } doReturn null }
+        val highlighter = MatchOffsetHighlighter(spanFactory, detached)
+
+        highlighter.highlightMatches("1 0 0 5", 1, "match me")
+        awaitWorkerThread(highlighter)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val spannable = detached.editableText
+        assertEquals(1, spannable.getSpans(0, spannable.length, MarkerSpan::class.java).size)
     }
 
     private fun awaitWorkerThread(highlighter: MatchOffsetHighlighter) {

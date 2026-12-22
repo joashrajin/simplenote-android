@@ -17,13 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {fix: none, ref: 55f8563e94cd537491c462c9371e267cf92eae3a, tests: "*History*Test --tests *TabletResumeSelectionTest"}
-          - {fix: newest-version, ref: 55f8563e94cd537491c462c9371e267cf92eae3a, tests: "*NoteEditorActivityHistoryRestoreTest"}
-          - {fix: synced-content, ref: 55f8563e94cd537491c462c9371e267cf92eae3a, tests: "*NoteEditorActivityHistoryRestoreTest"}
-          - {fix: restore-disabled, ref: 55f8563e94cd537491c462c9371e267cf92eae3a, tests: "*NoteEditorActivityHistoryRestoreTest"}
-          - {fix: reload-keeps-preview, ref: 55f8563e94cd537491c462c9371e267cf92eae3a, tests: "*TabletResumeSelectionTest"}
-          - {fix: stale-scan, ref: ff203ba4390b3fc790fcf63ff2c83730dfe163bf, tests: "*NoteEditorFragmentLinkifyTest"}
-          - {fix: old-export, ref: 3d882c30c9e5c531f749a2c680a82a51b1a3cdbf, tests: "*SimplenoteEditTextContentExportTest"}
+          - {fix: none, ref: badd5bbe0fb4a2b71460cdb6aecdbaac6fb5e410, tests: "*History*Test --tests *TabletResumeSelectionTest"}
+          - {fix: restore-disabled, ref: badd5bbe0fb4a2b71460cdb6aecdbaac6fb5e410, tests: "*NoteEditorActivityHistoryRestoreTest"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

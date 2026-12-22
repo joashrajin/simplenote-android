@@ -6,6 +6,7 @@ import com.automattic.simplenote.models.NotesBucketFixture
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasUnstoredChanges
 import com.simperium.client.Channel
+import com.simperium.client.Ghost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -94,6 +95,30 @@ class BackgroundWritesTest {
 
         assertTrue(isDone.await(5, TimeUnit.SECONDS))
         assertTrue(fixture.store.rows.isEmpty())
+    }
+
+    @Test
+    fun aChangeFromTheServerDuringTheLogoutIsDiscardedWithoutWaitingForIt() {
+        val ghosts = backgroundWrites.guard(fixture.ghosts)
+        fixture.addSyncedNote(KEY, "synced")
+        ghosts.setChangeVersion(bucket, "cv")
+        var hasVersion = true
+
+        backgroundWrites.discardDuring {
+            val changeThread = thread(name = "simperium.processor.${bucket.name}") {
+                hasVersion = ghosts.hasChangeVersion(bucket)
+                ghosts.saveGhost(bucket, Ghost("other"))
+                ghosts.setChangeVersion(bucket, "later cv")
+                ghosts.deleteGhost(bucket, KEY)
+            }
+            changeThread.join(5_000)
+            assertFalse("It waits", changeThread.isAlive)
+        }
+
+        assertFalse(hasVersion)
+        assertFalse(ghosts.hasGhost(bucket, "other"))
+        assertTrue(ghosts.hasGhost(bucket, KEY))
+        assertEquals("cv", ghosts.getChangeVersion(bucket))
     }
 
     @Test

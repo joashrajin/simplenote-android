@@ -1,0 +1,40 @@
+name: Probe share fixes
+on:
+  push:
+    branches: [joashrajin/probe/share-fixes-off]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-v2-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-v2-
+      - name: Run the share tests with each fix off
+        run: |
+          python3 probe/mutate.py --list ${{ matrix.shard }} 4 | while read -r name; do
+            git checkout -q -- Simplenote/src/main
+            python3 probe/mutate.py "$name"
+            rm -rf Simplenote/build/test-results/testDebugUnitTest
+            ./gradlew :Simplenote:testDebugUnitTest --continue \
+              --tests '*NotesActivityShareIntakeTest' --tests '*PendingShareNotesTest' \
+              --tests '*PendingShareStoreTest' --tests '*LoginLinkRequestsTest' \
+              --tests '*NotesActivityShareLockExemptionTest' --tests '*NotesActivityRejectedLoginTest' \
+              > "/tmp/$name.log" 2>&1 < /dev/null || true
+            grep -E '^e: |What went wrong' -A3 "/tmp/$name.log" | grep -v 'There were failing' | head -30 || true
+            python3 probe/report.py "$name"
+          done

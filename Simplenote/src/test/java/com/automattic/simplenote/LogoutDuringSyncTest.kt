@@ -66,7 +66,7 @@ class LogoutDuringSyncTest {
     fun logInAndDownload() {
         defaultCrashHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { _, crash -> crashes.add(crash) }
-        client = GuardedAndroidClient(context) { backgroundWrites.guard(server) }
+        client = GuardedAndroidClient(context) { backgroundWrites.guardSockets(server) }
         ghosts = PausingGhostStore(ReflectionHelpers.getField(client, "mDatabase"))
         simperium = Simperium.newClient(
             "app",

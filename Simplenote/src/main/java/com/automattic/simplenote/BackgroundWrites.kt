@@ -78,7 +78,7 @@ class BackgroundWrites @Inject constructor() {
     }
 
     /** [sockets] whose messages take part in this. */
-    fun guard(sockets: ConnectionProvider) =
+    fun guardSockets(sockets: ConnectionProvider) =
         ConnectionProvider { listener -> sockets.connect(SocketListener(listener)) }
 
     internal fun guard(executor: Executor) = Executor { runnable ->

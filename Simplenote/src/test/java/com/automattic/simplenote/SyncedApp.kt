@@ -17,6 +17,7 @@ import com.simperium.client.ChannelProvider
 import com.simperium.client.ClientFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.robolectric.Shadows.shadowOf
@@ -145,6 +146,10 @@ class SyncedApp(
     /** The changes in [bucket] that wait to be sent. */
     fun queuedChanges(bucket: String): List<Change> =
         ReflectionHelpers.getField<List<Change>>(processor(bucket), "mLocalQueue").toList()
+
+    /** The changes that the server sent to [bucket] and its thread hasn't handled. */
+    fun receivedChanges(bucket: String): List<JSONObject> =
+        ReflectionHelpers.getField<List<JSONObject>>(processor(bucket), "mRemoteQueue").toList()
 
     private fun waitingChanges(bucket: String): List<Change> = sentChanges(bucket).values + queuedChanges(bucket)
 

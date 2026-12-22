@@ -108,12 +108,14 @@ class LogoutDuringSyncTest {
 
     @After
     fun stopThreads() {
+        // Stopping the threads makes more.
+        val crashesInTest = crashes.toList()
         ghosts.resume()
         changeThreads().forEach { it.interrupt() }
         ReflectionHelpers.getField<ExecutorService>(client, "mExecutor").shutdownNow()
         server.stop()
         Thread.setDefaultUncaughtExceptionHandler(defaultCrashHandler)
-        assertEquals(emptyList<Throwable>(), crashes)
+        assertEquals(emptyList<Throwable>(), crashesInTest)
     }
 
     @Test
@@ -342,13 +344,13 @@ class LogoutDuringSyncTest {
         assertEquals(expected, actual)
     }
 
-    /** The version and content of every object. */
+    /** The version and content of every object. Its ghost has the same content once it is synced. */
     private fun stored(bucket: Bucket<out BucketObject>): Map<String, String> = keys(bucket).associateWith { key ->
         try {
-            val stored = bucket.get(key).getProperty("content")
+            val content = bucket.get(key).getProperty("content")
             val ghost = ghosts.getGhost(bucket, key)
-            assertTrue("synced", ghost.diffableValue.getString("content") == stored || ghost.version == 0)
-            "${ghost.version} $stored"
+            val syncedContent = ghost.diffableValue.opt("content")
+            if (content == syncedContent) "${ghost.version} $content" else "$content, but synced as $syncedContent"
         } catch (_: GhostMissingException) {
             "no ghost"
         } catch (_: BucketObjectMissingException) {

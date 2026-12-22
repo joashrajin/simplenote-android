@@ -29,6 +29,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -348,6 +349,33 @@ class NotesActivityTabletPaneAutosaveTest {
         settle()
 
         assertStoredNoteIsShownAndEditsAreInOneNewNote("$TYPED_CONTENT, and more")
+    }
+
+    @Test
+    fun aMarkdownSwitchAloneWhileEditsBecomeANewNoteIsKeptThere() {
+        openNotes()
+        controller.pause()
+        idle()
+        changeStoredNote(NEWER_CONTENT)
+        val background = holdBackgroundSaves()
+        editor().setText(TYPED_CONTENT)
+        autosave().run()
+
+        // The save has made the new note, and the pane is about to show the stored one.
+        background.runNext()
+        // The preview's style sheet, which the pane only loads with a WebView.
+        ReflectionHelpers.setField(pane(), "mCss", "")
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            pane(),
+            "setMarkdown",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        background.stopHolding()
+        settle()
+
+        assertStoredNoteIsShownAndEditsAreInOneNewNote(TYPED_CONTENT)
+        assertTrue("the new note has the switch", storedNotes().single { it.content == TYPED_CONTENT }.isMarkdownEnabled)
+        assertFalse("the stored note got it", application.mBuckets.notes.get(OPEN_KEY).isMarkdownEnabled)
     }
 
     @Test
@@ -804,10 +832,12 @@ class NotesActivityTabletPaneAutosaveTest {
     private fun storedContent(key: String): String? =
         runCatching { application.mBuckets.notes.get(key).content }.getOrNull()
 
-    private fun storedContents(): List<String> = application.mBuckets.notes.allObjects().use { cursor ->
+    private fun storedContents(): List<String> = storedNotes().map { it.content }
+
+    private fun storedNotes(): List<Note> = application.mBuckets.notes.allObjects().use { cursor ->
         buildList {
             while (cursor.moveToNext()) {
-                add(cursor.getObject().content)
+                add(cursor.getObject())
             }
         }
     }

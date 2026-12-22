@@ -1,5 +1,7 @@
 package com.automattic.simplenote
 
+import android.app.Activity
+import android.app.Application
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
@@ -11,12 +13,18 @@ import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
+import com.simperium.client.Ghost
+import com.simperium.client.GhostStorageProvider
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -155,6 +163,127 @@ class NoteEditorActivityHistoryRestoreTest {
         assertTheSheetClosedAndTheEditorShowsTheStoredNote()
     }
 
+    @Test
+    fun cancelInARebuiltEditorKeepsTextStoredMeanwhile() {
+        switchToDarkMode()
+        waitUntil("the editor shows the selected revision") { editor()?.text?.toString() == REVISION }
+
+        // Another editor of the same note saves, and this one does not hear of it.
+        val newer: Note = application.mBuckets.notes.get(NOTE_KEY)
+        newer.content = NEWER
+        newer.save()
+        waitUntil("the newer text is stored") {
+            storedContent() == NEWER && application.mBuckets.notes.getUnstored(NOTE_KEY) == null
+        }
+
+        historySheet()!!.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        idle()
+        assertNull(historySheet())
+
+        assertEquals(NEWER, settledStoredContent())
+        editorFragment().saveNoteNow()
+        assertEquals(NEWER, settledStoredContent())
+    }
+
+    @Test
+    fun restoreWaitsUntilTheRebuiltEditorHasLoadedItsNote() {
+        val load = CompletableDeferred<Unit>()
+        switchToDarkMode { holdNoteLoads(until = load) }
+        idle()
+
+        val dialog = historySheet()!!.requireDialog()
+        val restoreButton = dialog.findViewById<View>(R.id.restore_history_button)
+        val slider = dialog.findViewById<SeekBar>(R.id.seek_bar)
+        assertTrue(historySheet()!!.isHistoryLoaded)
+        assertNull(ReflectionHelpers.getField<Note?>(editorFragment(), "mNote"))
+        assertFalse("Restore has no note to save into yet", restoreButton.isEnabled)
+
+        slider.progress = 1
+        slider.progress = 0
+        idle()
+        assertFalse("Restore has no note to save into yet", restoreButton.isEnabled)
+
+        load.complete(Unit)
+        waitUntil("the editor shows the selected revision") { editor()?.text?.toString() == REVISION }
+        assertTrue(restoreButton.isEnabled)
+
+        restoreButton.performClick()
+        waitUntil("the restored revision is stored") { storedContent() == REVISION }
+        assertEquals(REVISION, editor()!!.text.toString())
+        assertEquals(REVISION, settledStoredContent())
+    }
+
+    @Test
+    fun theNewestVersionHasTheTextTypedJustBeforeHistoryOpened() {
+        historySheet()!!.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        idle()
+        assertNull(historySheet())
+        // The server has two versions, so History opens.
+        markSynced(version = 2)
+
+        editor()!!.append(TYPED)
+        editorFragment().showHistory()
+        idle()
+        val sheet = historySheet()!!
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
+        val slider = sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar)
+        slider.progress = 0
+        idle()
+        assertEquals(REVISION, editor()!!.text.toString())
+
+        slider.progress = 1
+        idle()
+
+        assertEquals(SAVED + TYPED, editor()!!.text.toString())
+        assertEquals(SAVED + TYPED, settledStoredContent())
+    }
+
+    // NoteEditorActivity does not handle a uiMode change, so the system rebuilds it. [onEditorCreated] runs before the
+    // rebuilt editor loads its note.
+    private fun switchToDarkMode(onEditorCreated: NoteEditorFragment.() -> Unit = {}) {
+        val activityBefore = controller.get()
+        val callbacks = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityPostCreated(activity: Activity, savedInstanceState: Bundle?) {
+                (activity as NoteEditorActivity).supportFragmentManager.fragments
+                    .filterIsInstance<NoteEditorFragment>().single().onEditorCreated()
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        }
+        application.registerActivityLifecycleCallbacks(callbacks)
+        try {
+            RuntimeEnvironment.setQualifiers("+night")
+            controller.configurationChange(Configuration(application.resources.configuration))
+        } finally {
+            application.unregisterActivityLifecycleCallbacks(callbacks)
+        }
+        assertNotSame(activityBefore, controller.get())
+    }
+
+    private fun NoteEditorFragment.holdNoteLoads(until: CompletableDeferred<Unit>) {
+        val repository = object : NotesRepository by notesRepository {
+            override suspend fun getNote(key: String): Note? {
+                until.await()
+                return notesRepository.getNote(key)
+            }
+        }
+        ReflectionHelpers.setField(this, "mNoteEditorStreams", NoteEditorStreams(repository, lifecycleScope))
+    }
+
+    // What syncing leaves behind: the server has the stored note as [version].
+    private fun markSynced(version: Int) {
+        val bucket = application.mBuckets.notes
+        val synced = JSONObject(bucket.get(NOTE_KEY).properties.toString())
+        ReflectionHelpers.getField<GhostStorageProvider>(bucket, "mGhostStore")
+            .saveGhost(bucket, Ghost(NOTE_KEY, version, synced))
+    }
+
     // The system saves the activity's state when it stops, then kills the process in the background.
     private fun returnAfterProcessDeath(loadRevisions: suspend () -> RevisionsResult) {
         val savedState = Bundle()
@@ -262,6 +391,8 @@ class NoteEditorActivityHistoryRestoreTest {
         private const val SAVED = "Saved note text"
         private const val REVISION = "Older revision text"
         private const val OLDEST_REVISION = "Oldest revision text"
+        private const val NEWER = "Newer text from another editor"
+        private const val TYPED = ", typed just now"
 
         @JvmStatic
         @BeforeClass

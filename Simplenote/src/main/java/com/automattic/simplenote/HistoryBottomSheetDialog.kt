@@ -87,13 +87,12 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
                 if (progress == revisions.size && currentNote != null) {
                     sendNoteContentUpdate(currentNote.content)
                     noteDate = currentNote.modificationDate
-                    buttonRestore?.isEnabled = false
                 } else if (progress < revisions.size) {
                     val revisedNote = revisions[progress]
                     noteDate = revisedNote.modificationDate
                     sendNoteContentUpdate(revisedNote.content)
-                    buttonRestore?.isEnabled = true
                 }
+                updateRestoreButton()
 
                 if (noteDate != null) {
                     historyDate?.text = DateTimeUtils.getDateTextString(requireContext(), noteDate)
@@ -156,6 +155,7 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         }
 
         vm.uiState.observe(viewLifecycleOwner, ::renderState)
+        vm.isNoteLoading.observe(viewLifecycleOwner) { updateRestoreButton() }
     }
 
     override fun onDestroyView() {
@@ -234,11 +234,10 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
                         isBindingState = false
                     }
 
+                    updateRestoreButton()
                     val noteDate = if (position == totalRevs) {
-                        buttonRestore?.isEnabled = false
                         state.note.modificationDate
                     } else {
-                        buttonRestore?.isEnabled = true
                         state.revisions[position].modificationDate
                     }
 
@@ -266,6 +265,10 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
                 errorText?.visibility = View.VISIBLE
             }
         }
+    }
+
+    private fun updateRestoreButton() {
+        buttonRestore?.isEnabled = viewModel?.canRestore == true
     }
 
     private fun sendAction(action: String) {

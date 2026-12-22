@@ -1,121 +1,125 @@
 #!/bin/sh
+# Checks what a commit adds, not whole files, so that older problems in a file don't block an unrelated change.
 set -eu
 
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 
-tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/simplenote-pre-commit.XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT INT TERM HUP
-
-staged_list="$tmpdir/staged_files"
-git -c core.quotepath=false diff --cached --name-only --diff-filter=ACM > "$staged_list"
-
-if [ ! -s "$staged_list" ]; then
+# A merge stages lines that were committed on the other branch. Git runs no hook for a merge without conflicts either.
+if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
     exit 0
 fi
 
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/simplenote-pre-commit.XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+trap 'exit 1' INT TERM HUP
+
+# A rename is compared with its old content, so moving a file doesn't count every line as new.
+staged_diff() {
+    git -c core.quotepath=false diff --cached --no-color --no-ext-diff --no-textconv \
+        --find-renames --diff-filter=ACMR "$@"
+}
+
+has_final_newline() {
+    [ -z "$(tail -c 1 "$1")" ]
+}
+
+# Status, path and, for a rename or copy, the new path.
+staged_diff --name-status > "$tmpdir/staged"
+
 editorconfig_failed=0
 set --
+tab=$(printf '\t')
 
-while IFS= read -r file; do
-    [ -n "$file" ] || continue
+while IFS="$tab" read -r status old_file file; do
+    case "$status" in
+        R*|C*) ;;
+        *) file=$old_file ;;
+    esac
 
     # Skip symlinks (120000) and submodules (160000)
-    mode=$(git ls-files -s -- "$file" | awk 'NR == 1 { print $1 }')
-    case "$mode" in
-        120000|160000|"")
-            continue
-            ;;
+    case "$(git ls-files -s -- "$file" | awk 'NR == 1 { print $1 }')" in
+        120000|160000|"") continue ;;
     esac
 
-    # Skip binary files as detected by Git
-    numstat=$(git -c core.quotepath=false diff --cached --numstat -- "$file")
-    case "$numstat" in
-        "-	-"*)
-            continue
-            ;;
-    esac
-
-    staged_blob="$tmpdir/blob"
-    git show ":$file" > "$staged_blob"
-
-    # Determine file-type-specific .editorconfig limits
-    max_len=0
-    case "$file" in
-        *.kt|*.kts)
-            max_len=120
-            ;;
-    esac
-
-    # Check LF line endings, trailing whitespace, and max line length for Kotlin files
-    if ! awk -v file="$file" -v max_len="$max_len" '
-        BEGIN {
-            bad = 0
-            cr = sprintf("%c", 13)
-        }
-        {
-            if (index($0, cr) > 0) {
-                printf "  %s:%d: CRLF line ending found (expected LF per .editorconfig)\n", file, NR > "/dev/stderr"
-                bad = 1
-            }
-            line = $0
-            sub(cr "$", "", line)
-            if (line ~ /[ \t]+$/) {
-                printf "  %s:%d: Trailing whitespace found (forbidden per .editorconfig)\n", file, NR > "/dev/stderr"
-                bad = 1
-            }
-            if (max_len > 0 && length(line) > max_len) {
-                printf "  %s:%d: Line length %d exceeds %d characters (per .editorconfig)\n", file, NR, length(line), max_len > "/dev/stderr"
-                bad = 1
-            }
-        }
-        END {
-            exit bad
-        }
-    ' "$staged_blob"; then
-        editorconfig_failed=1
-    fi
-
-    # Check final newline on non-empty text files
-    if [ -s "$staged_blob" ]; then
-        last_byte=$(tail -c 1 "$staged_blob" | od -An -tx1 | tr -d ' \t\n')
-        if [ "$last_byte" != "0a" ]; then
-            printf '  %s: Missing final newline at end of file (required per .editorconfig)\n' "$file" >&2
-            editorconfig_failed=1
-        fi
-    fi
-
-    # Collect staged Ruby files for RuboCop
     case "$file" in
         *.rb|Fastfile|*/Fastfile|Gemfile|*/Gemfile|Dangerfile|*/Dangerfile)
             set -- "$@" "$file"
             ;;
     esac
-done < "$staged_list"
+
+    # Windows batch files need CRLF.
+    case "$file" in
+        *.bat) continue ;;
+    esac
+
+    max_len=0
+    case "$file" in
+        *.kt|*.kts) max_len=120 ;;
+    esac
+
+    # Binary files have no added lines, so this passes them. LC_ALL=C makes every awk count bytes alike; dropping
+    # the UTF-8 continuation bytes then leaves one byte per character.
+    if ! staged_diff --unified=0 -- "$old_file" "$file" | LC_ALL=C awk -v file="$file" -v max_len="$max_len" '
+        /^@@ / {
+            split($3, hunk, ",")
+            line_number = substr(hunk[1], 2) + 0
+            in_hunk = 1
+            next
+        }
+        /^diff / { in_hunk = 0 }
+        !in_hunk || substr($0, 1, 1) != "+" { next }
+        {
+            line = substr($0, 2)
+            if (sub(/\r$/, "", line)) {
+                printf "  %s:%d: CRLF line ending (.editorconfig requires LF)\n", file, line_number
+                bad = 1
+            }
+            if (line ~ /[ \t]+$/) {
+                printf "  %s:%d: trailing whitespace\n", file, line_number
+                bad = 1
+            }
+            if (max_len > 0) {
+                gsub(/[\200-\277]/, "", line)
+                if (length(line) > max_len) {
+                    printf "  %s:%d: line is %d characters, over %d\n", file, line_number, length(line), max_len
+                    bad = 1
+                }
+            }
+            line_number++
+        }
+        END { exit bad }
+    ' >&2; then
+        editorconfig_failed=1
+    fi
+
+    # A missing final newline counts only for a new file, or when this change removes it.
+    if [ -n "$(staged_diff --numstat -- "$old_file" "$file" | awk '$1 != "-" && $1 > 0')" ]; then
+        git cat-file blob ":$file" > "$tmpdir/new"
+        if [ -s "$tmpdir/new" ] && ! has_final_newline "$tmpdir/new"; then
+            if ! git cat-file blob "HEAD:$old_file" > "$tmpdir/old" 2>/dev/null || has_final_newline "$tmpdir/old"; then
+                printf '  %s: no newline at the end of the file\n' "$file" >&2
+                editorconfig_failed=1
+            fi
+        fi
+    fi
+done < "$tmpdir/staged"
 
 failed=0
 
 if [ "$editorconfig_failed" -ne 0 ]; then
-    printf '\npre-commit: .editorconfig formatting check failed.\n' >&2
-    printf 'Fix the reported LF line endings, final newlines, trailing whitespace, or >120-char Kotlin lines, then re-stage your files.\n' >&2
+    printf '\npre-commit: the lines above break .editorconfig. Fix them and stage the files again.\n' >&2
     failed=1
 fi
 
 if [ "$#" -gt 0 ]; then
-    if ! command -v bundle >/dev/null 2>&1; then
-        printf '\npre-commit: Ruby files are staged, but `bundle` is not installed or not on PATH.\n' >&2
-        printf 'Install Ruby and Bundler, run `bundle install`, and try committing again.\n' >&2
+    # Git GUIs often run hooks without the shell setup that selects the project's Ruby, so a missing RuboCop
+    # warns instead of blocking. Danger runs RuboCop again on the pull request.
+    if ! bundle exec rubocop --version >/dev/null 2>&1; then
+        printf '\npre-commit: RuboCop skipped, "bundle exec rubocop" does not run here. Try "bundle install".\n' >&2
+    elif ! bundle exec rubocop --force-exclusion -- "$@" >&2; then
+        printf '\npre-commit: RuboCop failed on the staged Ruby files.\n' >&2
         failed=1
-    elif ! bundle exec rubocop --version >/dev/null 2>&1; then
-        printf '\npre-commit: Ruby files are staged, but the Bundler RuboCop environment is not installed.\n' >&2
-        printf 'Run `bundle install` in the repository root, then try committing again.\n' >&2
-        failed=1
-    else
-        if ! bundle exec rubocop --force-exclusion -- "$@"; then
-            printf '\npre-commit: RuboCop check failed on staged Ruby files.\n' >&2
-            printf 'Fix the offenses above (or run `bundle exec rubocop -A` where safe), re-stage, and commit again.\n' >&2
-            failed=1
-        fi
     fi
 fi
 

@@ -33,7 +33,7 @@ Enable the versioned pre-commit hook once per clone so formatting and Ruby lint 
 git config core.hooksPath .githooks
 ```
 
-The `.githooks/pre-commit` hook checks staged text files against `.editorconfig` (LF line endings, final newlines, trimmed trailing whitespace, and 120-character max lines for `.kt`/`.kts` files) and runs RuboCop on staged Ruby files (`*.rb`, `Fastfile`, `Gemfile`, `Dangerfile`).
+The `.githooks/pre-commit` hook checks the lines you add against `.editorconfig` (LF line endings, no trailing whitespace, 120 characters for `.kt`/`.kts`) and final newlines. It also runs RuboCop on staged Ruby files (`*.rb`, `Fastfile`, `Gemfile`, `Dangerfile`), and only warns if `bundle exec rubocop` can't run.
 
 Before opening a pull request, run the same checks that CI and Danger run:
 
@@ -41,10 +41,7 @@ Before opening a pull request, run the same checks that CI and Danger run:
 # Ruby lint (requires `bundle install`)
 bundle exec rubocop --force-exclusion
 
-# Unit tests
-./gradlew --stacktrace :Simplenote:testDebugUnitTest
-
-# Screenshot verification
+# Unit tests and screenshot verification
 ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
 
 # Android Lint

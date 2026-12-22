@@ -74,7 +74,7 @@ git config core.hooksPath .githooks
 a8c-secrets decrypt
 ```
 
-Enabling `.githooks` activates `.githooks/pre-commit`, which checks staged files for `.editorconfig` rules (LF line endings, final newlines, trailing whitespace, and 120-character max lines for `.kt`/`.kts`) and runs `bundle exec rubocop --force-exclusion` on staged Ruby files.
+Enabling `.githooks` activates `.githooks/pre-commit`, which checks the lines a commit adds against `.editorconfig` and runs RuboCop on staged Ruby files (see Formatting & Lint Checks).
 
 Secrets decrypt to `~/.a8c-secrets/<repo-id>/`, where `<repo-id>` is the content of `.a8c-secrets/repo-id`.
 Without them, debug builds fall back to `Simplenote/secrets.properties-example` and logging in fails; release builds refuse to run.
@@ -103,9 +103,6 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 # Unit tests (Simplenote only — where most tests live)
 ./gradlew :Simplenote:testDebugUnitTest
 
-# Screenshot verification (matches CI)
-./gradlew :Simplenote:verifyRoborazziDebug
-
 # Specific test class
 ./gradlew :Simplenote:testDebugUnitTest --tests "com.automattic.simplenote.viewmodels.TagsViewModelTest" --info
 
@@ -124,9 +121,9 @@ bundle exec rubocop --force-exclusion
 
 ### Formatting & Lint Checks
 
-- **Git pre-commit hook** (`.githooks/pre-commit`, enabled via `git config core.hooksPath .githooks`): enforces `.editorconfig` rules on staged text files (LF line endings, final newlines, trimmed trailing whitespace, 120-character max lines for `.kt`/`.kts`) and runs `bundle exec rubocop --force-exclusion` on staged Ruby files (`*.rb`, `Fastfile`, `Gemfile`, `Dangerfile`).
+- **Git pre-commit hook** (`.githooks/pre-commit`, enabled via `git config core.hooksPath .githooks`): checks the lines a commit adds (LF line endings, no trailing whitespace, 120 characters for `.kt`/`.kts`) and final newlines, so older problems in a file don't block a change. It runs `bundle exec rubocop --force-exclusion` on staged Ruby files (`*.rb`, `Fastfile`, `Gemfile`, `Dangerfile`), and only warns if RuboCop can't run.
 - **Ruby lint**: `bundle exec rubocop --force-exclusion` (uses `.rubocop.yml`, matching `Dangerfile`).
-- **Android CI parity**: `.github/workflows/android-ci.yml` runs `:Simplenote:testDebugUnitTest`, `:Simplenote:verifyRoborazziDebug`, `:Simplenote:minifyReleaseWithR8`, `lintDebug`, and `assembleDebug`.
+- **Android CI parity**: `.github/workflows/android-ci.yml` runs `:Simplenote:verifyRoborazziDebug` (unit tests and screenshots), `:Simplenote:minifyReleaseWithR8`, `lintDebug`, `assembleDebug`, and `:Simplenote:connectedDebugAndroidTest` on an emulator.
 
 ### Build Configuration
 

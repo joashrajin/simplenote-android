@@ -14,6 +14,9 @@ if part == 'trunk':
     /** [client] with a pool''')
     old = old.replace('    fun guardSockets', '    fun guardQueue(queue: com.simperium.client.Channel.Serializer) = queue\n\n    fun guardSockets')
     open(BW, 'w').write(old)
+elif part.startswith('repeat-'):
+    T = 'Simplenote/src/test/java/com/automattic/simplenote/ChangesAfterLoginTest.kt'
+    edit(T, ('    @Test\n    fun aNewConnectionSendsWhatSimperiumDoesByItself() =', ''.join('    @Test\n    fun repeated%d() = assertSendsWhatSimperiumDoesByItself(isRestarted = false, hasLoggedOut = false)\n\n' % i for i in range(40)) + '    @Test\n    fun aNewConnectionSendsWhatSimperiumDoesByItself() ='))
 elif part == 'round-2':
     old = subprocess.check_output(['git', 'show', '9d6d52b9958455cbf24c9cdf1c425333da26d476:' + BW], text=True)
     open(BW, 'w').write(old)

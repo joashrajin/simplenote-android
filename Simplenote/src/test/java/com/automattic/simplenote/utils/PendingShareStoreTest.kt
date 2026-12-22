@@ -2,7 +2,8 @@ package com.automattic.simplenote.utils
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -12,79 +13,104 @@ class PendingShareStoreTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    @Test
-    fun saveAndConsumeReturnsPayloadOnceAndDeletesFile() {
-        var now = 1_000_000L
-        val file = File(tempFolder.root, "pending_share.json")
-        val store = PendingShareStore(file, clock = { now }, expirationMillis = 60_000L)
-        val payload = SharePayload(content = "Shared note", isVoiceShare = false)
+    private var now = 1_000_000L
+    private lateinit var directory: File
+    private lateinit var store: PendingShareStore
 
-        store.save(payload)
+    @Before
+    fun setUp() {
+        directory = File(tempFolder.root, "shares")
+        store = newStore()
+    }
+
+    @Test
+    fun aShareIsStillThereAfterARestartUntilItIsRemoved() {
+        assertTrue(store.add("Shared note"))
         now += 10_000L
 
-        assertEquals(payload, store.consume())
-        assertFalse(file.exists())
-        assertNull(store.consume())
+        val share = newStore().all().single()
+        assertEquals("Shared note", share.text)
+        assertEquals(listOf(share), newStore().all())
+
+        newStore().remove(share.noteKey)
+
+        assertTrue(store.all().isEmpty())
+        assertFalse(File(directory, share.noteKey).exists())
     }
 
     @Test
-    fun consumePreservesVoiceShareFlagAtExpirationBoundary() {
-        var now = 1_000_000L
-        val file = File(tempFolder.root, "pending_share.json")
-        val store = PendingShareStore(file, clock = { now }, expirationMillis = 60_000L)
-        val payload = SharePayload(content = "Voice memo", isVoiceShare = true)
+    fun aSecondShareDoesNotReplaceTheFirst() {
+        store.add("First")
+        now += 1L
+        store.add("Second")
 
-        store.save(payload)
-        now += 60_000L
+        assertEquals(listOf("First", "Second"), store.all().map { it.text })
+        assertEquals(2, store.all().map { it.noteKey }.toSet().size)
 
-        assertEquals(payload, store.consume())
+        store.remove(store.all().first().noteKey)
+        assertEquals(listOf("Second"), store.all().map { it.text })
     }
 
     @Test
-    fun consumeReturnsNullAndClearsFileAfterExpiration() {
-        var now = 1_000_000L
-        val file = File(tempFolder.root, "pending_share.json")
-        val store = PendingShareStore(file, clock = { now }, expirationMillis = 60_000L)
+    fun aShareIsKeptUpToTheExpirationBoundary() {
+        store.add("Shared note")
+        now += EXPIRATION_MILLIS
 
-        store.save(SharePayload(content = "Stale share", isVoiceShare = false))
-        now += 60_001L
-
-        assertNull(store.consume())
-        assertFalse(file.exists())
+        assertEquals(listOf("Shared note"), store.all().map { it.text })
     }
 
     @Test
-    fun consumeReturnsNullOnNegativeClockSkew() {
-        var now = 1_000_000L
-        val file = File(tempFolder.root, "pending_share.json")
-        val store = PendingShareStore(file, clock = { now }, expirationMillis = 60_000L)
+    fun anExpiredShareIsDeleted() {
+        store.add("Stale share")
+        now += EXPIRATION_MILLIS + 1L
 
-        store.save(SharePayload(content = "Future share", isVoiceShare = false))
+        assertTrue(store.all().isEmpty())
+        assertNoFiles()
+    }
+
+    @Test
+    fun aShareFromTheFutureIsDeleted() {
+        store.add("Future share")
         now -= 1L
 
-        assertNull(store.consume())
-        assertFalse(file.exists())
+        assertTrue(store.all().isEmpty())
+        assertNoFiles()
     }
 
     @Test
-    fun clearRemovesStagedPayload() {
-        val file = File(tempFolder.root, "pending_share.json")
-        val store = PendingShareStore(file, clock = { 1_000L }, expirationMillis = 60_000L)
-
-        store.save(SharePayload(content = "Canceled login share", isVoiceShare = false))
+    fun clearDeletesEveryShare() {
+        store.add("First")
+        store.add("Second")
         store.clear()
 
-        assertFalse(file.exists())
-        assertNull(store.consume())
+        assertNoFiles()
+        assertTrue(store.all().isEmpty())
     }
 
     @Test
-    fun corruptFileReturnsNullAndIsDeleted() {
-        val file = File(tempFolder.root, "pending_share.json")
-        file.writeText("not-valid-json")
-        val store = PendingShareStore(file, clock = { 1_000L }, expirationMillis = 60_000L)
+    fun corruptAndUnfinishedFilesAreDeletedAndTheOthersKept() {
+        store.add("Shared note")
+        val complete = File(directory, store.all().single().noteKey)
+        File(directory, "corrupt").writeText("not-valid-json")
+        complete.copyTo(File(directory, "unfinished.tmp"))
 
-        assertNull(store.consume())
-        assertFalse(file.exists())
+        assertEquals(listOf("Shared note"), store.all().map { it.text })
+        assertEquals(listOf(complete), directory.listFiles().orEmpty().toList())
+    }
+
+    @Test
+    fun addReportsThatTheShareCouldNotBeWritten() {
+        directory.writeText("a file where the directory should be")
+
+        assertFalse(store.add("Shared note"))
+        assertTrue(store.all().isEmpty())
+    }
+
+    private fun newStore() = PendingShareStore(directory, clock = { now }, expirationMillis = EXPIRATION_MILLIS)
+
+    private fun assertNoFiles() = assertEquals(emptyList<File>(), directory.listFiles().orEmpty().toList())
+
+    private companion object {
+        const val EXPIRATION_MILLIS = 60_000L
     }
 }

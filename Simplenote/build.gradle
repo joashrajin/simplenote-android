@@ -70,9 +70,8 @@ android {
         unitTests.includeAndroidResources = true
         unitTests.all {
             // Robolectric's native graphics runtime needs more than the default 512m test heap, and the memory the
-            // tests keep in use climbs across the whole suite, so use a 3g heap and periodically fork workers.
+            // tests keep in use climbs across the whole suite, so the suite needs more than 2g to finish.
             maxHeapSize = "3g"
-            forkEvery = 50
         }
         // Disable animations in order to enter text in the text inputs in the
         // Espresso tests

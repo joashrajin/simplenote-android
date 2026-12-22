@@ -479,10 +479,5 @@
     <string name="signin_login_with_email_manually">We\'ll email you a code to log in, or you can %1$s%2$s%3$slog in manually%4$s.</string>
 
     <string name="share_sign_in_required">Sign in to save your shared note</string>
-    <string name="share_voice_note_saved">Voice note saved</string>
-    <string name="share_error_empty">Nothing to save from shared content</string>
-    <string name="share_error_file_too_large">Shared file is too large to import</string>
-    <string name="share_error_unreadable_file">Couldn\'t read shared file</string>
-    <string name="share_error_unsupported_file">Shared file format isn\'t supported</string>
     <string name="share_error_create_note_failed">Couldn\'t save shared note</string>
 </resources>

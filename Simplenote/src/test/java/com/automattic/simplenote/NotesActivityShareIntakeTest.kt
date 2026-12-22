@@ -2,31 +2,34 @@ package com.automattic.simplenote
 
 import android.app.Activity
 import android.content.Context
+import android.content.DialogInterface
 import android.content.Intent
 import android.graphics.Typeface
-import android.net.Uri
 import android.os.Looper
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.StyleSpan
 import androidx.activity.result.ActivityResult
-import androidx.lifecycle.lifecycleScope
+import androidx.appcompat.app.AlertDialog
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.screenshottest.AppStyle
+import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.screenshottest.ScreenshotNotesRepository
+import com.automattic.simplenote.utils.AuthUtils
+import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.PendingShareStore
 import com.automattic.simplenote.utils.PrefUtils
-import com.automattic.simplenote.utils.ShareIntentHandler
 import com.simperium.Simperium
 import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -35,19 +38,27 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.reset
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
-import java.io.ByteArrayInputStream
-import java.nio.charset.StandardCharsets
+import org.wordpress.passcodelock.DefaultAppLock
+import java.io.File
 import java.util.concurrent.Executor
 import javax.inject.Inject
 
+/**
+ * Text shared while logged out is kept until the login and then saved, in the account of that login only and without
+ * getting past the passcode. The logouts here are the app's own [AuthUtils.logOut].
+ */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [35])
@@ -58,230 +69,357 @@ class NotesActivityShareIntakeTest {
     @Inject
     lateinit var pendingShareStore: PendingShareStore
 
-    @Inject
-    lateinit var simperium: Simperium
-
+    private val user = User()
+    private val simperium = mock<Simperium> { on { user } doReturn user }
+    private val repository = FakeNotesRepository()
     private val activityControllers = mutableListOf<ActivityController<NotesActivity>>()
 
     @Before
     fun setUp() {
         NoteListAdapter.setDiffExecutorForTesting(Executor(Runnable::run))
+        ScreenshotDataOverrides.simperium = simperium
+        ScreenshotDataOverrides.notesRepository = repository
         hiltRule.inject()
         pendingShareStore.clear()
         ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
-        setSignedIn(true)
+        PreferenceManager.getDefaultSharedPreferences(appContext()).edit()
+            .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
+            .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, true)
+            .commit()
+        LoginLinkRequests.clear(appContext())
     }
 
     @After
     fun tearDown() {
         pendingShareStore.clear()
+        LoginLinkRequests.clear(appContext())
         NoteListAdapter.setDiffExecutorForTesting(null)
         activityControllers.asReversed().filterNot { it.get().isDestroyed }.forEach { it.destroy() }
         activityControllers.clear()
+        reset(simperium)
+        ScreenshotDataOverrides.simperium = null
+        ScreenshotDataOverrides.notesRepository = null
     }
 
     @Test
     fun styledSpannableShareCreatesNoteAndOpensEditor() {
+        logIn(ACCOUNT_A)
         val controller = launchController()
-        val repository = recordStreams(controller.get())
         val styledText = SpannableString("Styled paragraph").apply {
             setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
 
-        controller.newIntent(
-            Intent(appContext(), NotesActivity::class.java)
-                .setAction(Intent.ACTION_SEND)
-                .putExtra(Intent.EXTRA_TEXT, styledText)
-        )
+        controller.newIntent(shareIntent(styledText))
         idle()
 
         assertEquals(listOf("Styled paragraph"), repository.created)
-        val request = checkNotNull(shadowOf(controller.get()).nextStartedActivityForResult)
-        assertEquals(NoteEditorActivity::class.java.name, request.intent.component?.className)
-    }
-
-    @Test
-    fun extraStreamUtf8FileCreatesNoteAndOpensEditor() {
-        val controller = launchController()
-        val repository = recordStreams(controller.get())
-        val uri = Uri.parse("content://com.example.share/sample.md")
-        shadowOf(appContext().contentResolver).registerInputStream(
-            uri,
-            ByteArrayInputStream("# Shared file\n\nLine 2".toByteArray(StandardCharsets.UTF_8))
-        )
-
-        controller.newIntent(
-            Intent(appContext(), NotesActivity::class.java)
-                .setAction(Intent.ACTION_SEND)
-                .putExtra(Intent.EXTRA_STREAM, uri)
-        )
-        awaitCondition { repository.created.isNotEmpty() }
-
-        assertEquals(listOf("# Shared file\n\nLine 2"), repository.created)
-        val request = checkNotNull(shadowOf(controller.get()).nextStartedActivityForResult)
-        assertEquals(NoteEditorActivity::class.java.name, request.intent.component?.className)
-    }
-
-    @Test
-    fun bothVoiceShareActionsSaveWithoutSubjectOrOpeningEditorAndShowToast() {
-        val controller = launchController()
-        val repository = recordStreams(controller.get())
-
-        for (action in listOf(
-            ShareIntentHandler.ACTION_VOICE_SEND_GM,
-            ShareIntentHandler.ACTION_VOICE_SEND_SEARCH,
-        )) {
-            controller.newIntent(
-                Intent(appContext(), NotesActivity::class.java)
-                    .setAction(action)
-                    .putExtra(Intent.EXTRA_SUBJECT, "Note to self")
-                    .putExtra(Intent.EXTRA_TEXT, "Voice text $action")
-            )
-            idle()
-
-            assertNull(shadowOf(controller.get()).nextStartedActivityForResult)
-            assertTrue(appLock().getExemptActivities().isEmpty())
-            assertEquals(appContext().getString(R.string.share_voice_note_saved), ShadowToast.getTextOfLatestToast())
-        }
-
-        assertEquals(
-            listOf(
-                "Voice text ${ShareIntentHandler.ACTION_VOICE_SEND_GM}",
-                "Voice text ${ShareIntentHandler.ACTION_VOICE_SEND_SEARCH}",
-            ),
-            repository.created
-        )
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedForResult(controller.get()))
     }
 
     @Test
     fun shareWhileSignedOutStagesPayloadAndCreatesNoteAfterStandardLogin() {
-        setSignedIn(false)
-        val shareIntent = Intent(appContext(), NotesActivity::class.java)
-            .setAction(Intent.ACTION_SEND)
-            .putExtra(Intent.EXTRA_TEXT, "Signed out share")
-
-        val controller = launchController(shareIntent)
+        logOut()
+        val controller = launchController(shareIntent("Signed out share"))
         val activity = controller.get()
-        val repository = recordStreams(activity)
 
-        val loginRequest = checkNotNull(shadowOf(activity).nextStartedActivityForResult)
-        assertEquals(SimplenoteAuthenticationActivity::class.java.name, loginRequest.intent.component?.className)
+        assertEquals(listOf(SimplenoteAuthenticationActivity::class.java.name), startedForResult(activity))
         assertEquals(appContext().getString(R.string.share_sign_in_required), ShadowToast.getTextOfLatestToast())
         assertTrue(repository.created.isEmpty())
+        // The login screen has logged out on its way, which does not touch the share.
+        assertEquals(listOf("Signed out share"), waitingShares())
 
-        // Simulate successful standard login return
-        setSignedIn(true)
-        controller.pause().resume()
-        idle()
+        logIn(ACCOUNT_A)
+        resume(controller)
 
         assertEquals(listOf("Signed out share"), repository.created)
-        val editorRequest = checkNotNull(shadowOf(activity).nextStartedActivityForResult)
-        assertEquals(NoteEditorActivity::class.java.name, editorRequest.intent.component?.className)
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedForResult(activity))
+        assertTrue(waitingShares().isEmpty())
+
+        resume(controller)
+        assertEquals(listOf("Signed out share"), repository.created)
+    }
+
+    @Test
+    fun aStyledShareWhileSignedOutIsSavedAfterLogin() {
+        logOut()
+        val styledText = SpannableString("Styled").apply {
+            setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        val controller = launchController(shareIntent(styledText).putExtra(Intent.EXTRA_SUBJECT, "Subject"))
+
+        logIn(ACCOUNT_A)
+        resume(controller)
+
+        assertEquals(listOf("Subject\n\nStyled"), repository.created)
+    }
+
+    @Test
+    fun textSentWithTheNewNoteActionWhileSignedOutIsSavedAfterLogin() {
+        logOut()
+        val controller = launchController(shareIntent("From another app").setAction(NEW_NOTE_ACTION))
+
+        logIn(ACCOUNT_A)
+        resume(controller)
+
+        assertEquals(listOf("From another app"), repository.created)
     }
 
     @Test
     fun shareWhileSignedOutSurvivesTaskClearingRestartAfterMagicLinkLogin() {
-        setSignedIn(false)
-        val shareIntent = Intent(appContext(), NotesActivity::class.java)
-            .setAction(Intent.ACTION_SEND)
-            .putExtra(Intent.EXTRA_TEXT, "Magic link share")
-
-        val firstController = launchController(shareIntent)
+        logOut()
+        val firstController = launchController(shareIntent("Magic link share"))
         assertEquals(
-            SimplenoteAuthenticationActivity::class.java.name,
-            checkNotNull(shadowOf(firstController.get()).nextStartedActivityForResult).intent.component?.className
+            listOf(SimplenoteAuthenticationActivity::class.java.name),
+            startedForResult(firstController.get())
         )
         firstController.pause().stop().destroy()
 
-        // Simulate magic-link login finishing and launching a fresh NotesActivity
-        setSignedIn(true)
-        val secondController = launchController(Intent(appContext(), NotesActivity::class.java))
-        idle()
+        logIn(ACCOUNT_A)
+        val secondController = launchController()
 
-        val editorRequest = checkNotNull(shadowOf(secondController.get()).nextStartedActivityForResult)
-        assertEquals(NoteEditorActivity::class.java.name, editorRequest.intent.component?.className)
-        assertNull(pendingShareStore.consume())
+        assertEquals(listOf("Magic link share"), repository.created)
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedForResult(secondController.get()))
+        assertTrue(waitingShares().isEmpty())
+    }
+
+    @Test
+    fun everyShareFromBeforeTheLoginIsSaved() {
+        logOut()
+        launchController(shareIntent("First"))
+        // The store sorts them by the time they came.
+        Thread.sleep(2)
+        val controller = launchController(shareIntent("Second"))
+        startedForResult(controller.get())
+
+        logIn(ACCOUNT_A)
+        resume(controller)
+
+        assertEquals(listOf("First", "Second"), repository.created)
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedForResult(controller.get()))
     }
 
     @Test
     fun canceledLoginClearsPendingShare() {
-        setSignedIn(false)
-        val shareIntent = Intent(appContext(), NotesActivity::class.java)
-            .setAction(Intent.ACTION_SEND)
-            .putExtra(Intent.EXTRA_TEXT, "Will be canceled")
+        logOut()
+        val activity = launchController(shareIntent("Will be canceled")).get()
 
-        val controller = launchController(shareIntent)
-        val activity = controller.get()
-
-        NotesActivity::class.java
-            .getDeclaredMethod("onLoginResult", ActivityResult::class.java)
-            .apply { isAccessible = true }
-            .invoke(activity, ActivityResult(Activity.RESULT_CANCELED, null))
+        cancelLogin(activity)
 
         assertTrue(activity.isFinishing)
-        assertNull(pendingShareStore.consume())
+        assertTrue(waitingShares().isEmpty())
     }
 
     @Test
-    fun emptyAndBinarySharesShowLocalizedErrorsAndClearAppLockExemption() {
-        val controller = launchController()
-        val repository = recordStreams(controller.get())
+    fun leavingTheLoginToOpenAnEmailedLinkKeepsTheShare() {
+        logOut()
+        val activity = launchController(shareIntent("Waits for the link")).get()
+        LoginLinkRequests.record(appContext(), ACCOUNT_A)
 
-        controller.newIntent(
-            Intent(appContext(), NotesActivity::class.java)
-                .setAction(Intent.ACTION_SEND)
-                .putExtra(Intent.EXTRA_TEXT, "")
-        )
-        idle()
-        assertEquals(appContext().getString(R.string.share_error_empty), ShadowToast.getTextOfLatestToast())
-        assertTrue(appLock().getExemptActivities().isEmpty())
+        cancelLogin(activity)
 
-        val binaryUri = Uri.parse("content://com.example.share/binary.bin")
-        shadowOf(appContext().contentResolver).registerInputStream(
-            binaryUri,
-            ByteArrayInputStream(byteArrayOf(0x00, 0x01, 0x02))
-        )
-        controller.newIntent(
-            Intent(appContext(), NotesActivity::class.java)
-                .setAction(Intent.ACTION_SEND)
-                .putExtra(Intent.EXTRA_STREAM, binaryUri)
-        )
-        awaitCondition {
-            ShadowToast.getTextOfLatestToast() == appContext().getString(R.string.share_error_unsupported_file)
-        }
-
-        assertTrue(repository.created.isEmpty())
-        assertTrue(appLock().getExemptActivities().isEmpty())
+        assertTrue(activity.isFinishing)
+        assertEquals(listOf("Waits for the link"), waitingShares())
     }
 
     @Test
-    fun noteCreationFailureShowsErrorToastAndClearsAppLockExemption() {
-        val controller = launchController()
-        val repository = recordStreams(controller.get(), failCreate = true)
+    fun aShareThatNobodyLoggedInForIsDeletedOnceItExpires() {
+        logOut()
+        val yesterday = System.currentTimeMillis() - PendingShareStore.EXPIRATION_MILLIS - 1
+        PendingShareStore(sharesDirectory(), clock = { yesterday }).add("Abandoned")
+        assertEquals(1, sharesDirectory().listFiles().orEmpty().size)
 
-        controller.newIntent(
-            Intent(appContext(), NotesActivity::class.java)
-                .setAction(Intent.ACTION_SEND)
-                .putExtra(Intent.EXTRA_TEXT, "Will fail")
-        )
-        idle()
+        launchController()
 
-        assertTrue(repository.created.isEmpty())
-        assertTrue(appLock().getExemptActivities().isEmpty())
+        assertEquals(0, sharesDirectory().listFiles().orEmpty().size)
+    }
+
+    @Test
+    fun aShareThatCannotBeKeptSaysSo() {
+        logOut()
+        sharesDirectory().writeText("a file where the directory should be")
+
+        launchController(shareIntent("Will fail"))
+
         assertEquals(
             appContext().getString(R.string.share_error_create_note_failed),
             ShadowToast.getTextOfLatestToast()
         )
-        assertNull(shadowOf(controller.get()).nextStartedActivityForResult)
     }
 
-    private fun setSignedIn(signedIn: Boolean) {
-        PreferenceManager.getDefaultSharedPreferences(appContext()).edit()
-            .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
-            .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, !signedIn)
-            .commit()
-        simperium.user.status = if (signedIn) User.Status.AUTHORIZED else User.Status.NOT_AUTHORIZED
+    @Test
+    fun aShareWhoseNoteCannotBeCreatedIsKeptAndSavedTheNextTime() {
+        logOut()
+        val controller = launchController(shareIntent("Second try"))
+        startedForResult(controller.get())
+        repository.failsToCreate = true
+
+        logIn(ACCOUNT_A)
+        resume(controller)
+
+        assertEquals(listOf("Second try"), waitingShares())
+        assertEquals(
+            appContext().getString(R.string.share_error_create_note_failed),
+            ShadowToast.getTextOfLatestToast()
+        )
+        assertTrue(startedForResult(controller.get()).isEmpty())
+
+        repository.failsToCreate = false
+        resume(controller)
+
+        assertEquals(listOf("Second try"), repository.created)
+        assertTrue(waitingShares().isEmpty())
     }
+
+    @Test
+    fun aSavedShareNeverGetsPastThePasscode() {
+        pendingShareStore.add("Waited")
+        logIn(ACCOUNT_A)
+        AppLockManager.getInstance().setCurrentAppLock(LockedAppLock())
+
+        val activity = launchController().get()
+
+        assertEquals(listOf("Waited"), repository.created)
+        assertTrue(appLock().getExemptActivities().isEmpty())
+        assertTrue(startedForResult(activity).isEmpty())
+    }
+
+    @Test
+    fun aShareOpenedAgainFromRecentsIsNotSavedAgainAndGetsNoExemption() {
+        logIn(ACCOUNT_A)
+        AppLockManager.getInstance().setCurrentAppLock(LockedAppLock())
+
+        val activity = launchController(shareIntent("Old").addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)).get()
+
+        assertTrue(repository.created.isEmpty())
+        assertTrue(appLock().getExemptActivities().isEmpty())
+        assertTrue(startedForResult(activity).isEmpty())
+    }
+
+    @Test
+    fun aSignedOutShareOpenedAgainFromRecentsIsKeptOnce() {
+        logOut()
+        launchController(shareIntent("Shared")).pause().stop().destroy()
+
+        launchController(shareIntent("Shared").addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
+
+        assertEquals(listOf("Shared"), waitingShares())
+    }
+
+    @Test
+    fun loggingOutClearsAWaitingShare() {
+        logIn(ACCOUNT_A)
+        pendingShareStore.add("Not saved yet")
+
+        AuthUtils.logOut(appContext())
+
+        assertTrue(waitingShares().isEmpty())
+    }
+
+    @Test
+    fun aLogoutThatEndsNoLoginKeepsAWaitingShare() {
+        logOut()
+        pendingShareStore.add("Waits for the login")
+
+        AuthUtils.logOut(appContext())
+        // A sign-in the app turned down leaves an empty token, which is no login either.
+        user.accessToken = ""
+        AuthUtils.logOut(appContext())
+
+        assertEquals(listOf("Waits for the login"), waitingShares())
+    }
+
+    @Test
+    fun aShareDuringARejectedLoginStaysInThatAccount() {
+        rejectLogin(ACCOUNT_A)
+        val controller = launchController(shareIntent("Belongs to A"))
+        val activity = controller.get()
+
+        // Saved in A's notes, where the warning about unsynced notes covers it.
+        assertEquals(listOf("Belongs to A"), repository.created)
+        assertTrue(waitingShares().isEmpty())
+        startedForResult(activity)
+        logOutAnyway()
+        assertEquals(listOf(SimplenoteAuthenticationActivity::class.java.name), startedForResult(activity))
+
+        repository.loseNotes()
+        logIn(ACCOUNT_B)
+        resume(controller)
+
+        assertEquals(listOf("Belongs to A"), repository.created)
+        assertTrue(repository.notes.isEmpty())
+    }
+
+    @Test
+    fun aRejectedLoginWaitsForAShareThatIsStillBeingSaved() {
+        rejectLogin(ACCOUNT_A)
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+        val activity = launchController(shareIntent("Slow to save")).get()
+
+        // Logging out now would leave the note to the next account.
+        assertTrue(startedForResult(activity).isEmpty())
+        assertTrue(showingDialogs().isEmpty())
+
+        gate.complete(Unit)
+        idle()
+
+        assertEquals(listOf("Slow to save"), repository.created)
+        assertEquals(1, showingDialogs().size)
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedForResult(activity))
+    }
+
+    @Test
+    fun aWaitingShareOfALoginRejectedSinceIsSavedBeforeTheWarning() {
+        pendingShareStore.add("Waited for A")
+        rejectLogin(ACCOUNT_A)
+
+        launchController()
+
+        assertEquals(listOf("Waited for A"), repository.created)
+        assertEquals(1, showingDialogs().size)
+    }
+
+    @Test
+    fun aWaitingShareThatCouldNotBeSavedNeverReachesTheNextAccount() {
+        pendingShareStore.add("Waited for A")
+        rejectLogin(ACCOUNT_A)
+        repository.failsToCreate = true
+        val controller = launchController()
+
+        // It is in no note, so only the share itself can tell that logging out loses something.
+        assertTrue(startedForResult(controller.get()).isEmpty())
+        assertEquals(listOf("Waited for A"), waitingShares())
+        logOutAnyway()
+
+        repository.failsToCreate = false
+        logIn(ACCOUNT_B)
+        resume(controller)
+
+        assertTrue(repository.created.isEmpty())
+        assertTrue(waitingShares().isEmpty())
+    }
+
+    private fun logIn(account: String) {
+        user.email = account
+        user.accessToken = "token of $account"
+        user.status = User.Status.AUTHORIZED
+    }
+
+    private fun rejectLogin(account: String) {
+        logIn(account)
+        user.status = User.Status.NOT_AUTHORIZED
+    }
+
+    private fun logOut() {
+        user.email = null
+        user.accessToken = null
+        user.status = User.Status.NOT_AUTHORIZED
+    }
+
+    private fun shareIntent(text: CharSequence): Intent =
+        Intent(appContext(), NotesActivity::class.java)
+            .setAction(Intent.ACTION_SEND)
+            .putExtra(Intent.EXTRA_TEXT, text)
 
     private fun launchController(
         intent: Intent = Intent(appContext(), NotesActivity::class.java),
@@ -292,29 +430,34 @@ class NotesActivityShareIntakeTest {
         return controller
     }
 
-    private fun recordStreams(
-        activity: NotesActivity,
-        failCreate: Boolean = false,
-    ): RecordingNotesRepository {
-        val repository = RecordingNotesRepository(failCreate = failCreate)
-        NotesActivity::class.java.getDeclaredField("mNotesActivityStreams")
-            .apply { isAccessible = true }
-            .set(activity, NotesActivityStreams(repository, activity.lifecycleScope))
-        return repository
+    private fun resume(controller: ActivityController<NotesActivity>) {
+        controller.pause().resume()
+        ScreenshotHarness.settle()
     }
 
-    private fun awaitCondition(timeoutMillis: Long = 3_000L, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMillis
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            if (condition()) {
-                return
-            }
-            Thread.sleep(20)
-        }
-        idle()
-        assertTrue("Condition not met within ${timeoutMillis}ms", condition())
+    private fun cancelLogin(activity: NotesActivity) {
+        NotesActivity::class.java
+            .getDeclaredMethod("onLoginResult", ActivityResult::class.java)
+            .apply { isAccessible = true }
+            .invoke(activity, ActivityResult(Activity.RESULT_CANCELED, null))
     }
+
+    private fun logOutAnyway() {
+        (showingDialogs().single() as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        idle()
+    }
+
+    /** The screens opened for a result since the last call. */
+    private fun startedForResult(activity: NotesActivity): List<String?> =
+        generateSequence { shadowOf(activity).nextStartedActivityForResult }
+            .map { it.intent.component?.className }
+            .toList()
+
+    private fun showingDialogs() = ShadowDialog.getShownDialogs().filter { it.isShowing }
+
+    private fun waitingShares(): List<String> = pendingShareStore.all().map { it.text }
+
+    private fun sharesDirectory() = File(appContext().noBackupFilesDir, "pending_shares")
 
     private fun appLock(): AbstractAppLock = checkNotNull(AppLockManager.getInstance().getAppLock())
 
@@ -322,18 +465,44 @@ class NotesActivityShareIntakeTest {
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
-    private class RecordingNotesRepository(
+    /** A passcode is set. The real one needs a Keystore key. */
+    private class LockedAppLock : DefaultAppLock(ApplicationProvider.getApplicationContext()) {
+        override fun isPasswordLocked(): Boolean = true
+    }
+
+    /** Has the notes it created, all of them unsynced, until [loseNotes]. */
+    private class FakeNotesRepository(
         private val delegate: NotesRepository = ScreenshotNotesRepository(),
-        private val failCreate: Boolean = false,
     ) : NotesRepository by delegate {
         val created = mutableListOf<String>()
+        val notes = mutableMapOf<String, Note>()
+        var failsToCreate = false
+        var gate: CompletableDeferred<Unit>? = null
 
         override suspend fun createNote(content: String, key: String?): Note {
-            if (failCreate) {
+            gate?.await()
+            if (failsToCreate) {
                 throw IllegalStateException("create failed")
             }
+            val note = Note(key ?: "note-${created.size}")
             created += content
-            return delegate.createNote(content, key)
+            notes[note.simperiumKey] = note
+            return note
         }
+
+        override suspend fun getNote(key: String): Note? = notes[key]
+
+        override suspend fun getStoredNote(key: String): Note? = notes[key]
+
+        override suspend fun hasUnsyncedNotes(): Boolean = notes.isNotEmpty()
+
+        /** What a logout does to the bucket. */
+        fun loseNotes() = notes.clear()
+    }
+
+    private companion object {
+        const val ACCOUNT_A = "a@example.com"
+        const val ACCOUNT_B = "b@example.com"
+        const val NEW_NOTE_ACTION = "com.automattic.simplenote.NEW_NOTE"
     }
 }

@@ -71,6 +71,20 @@ class LoginLinkRequestsTest {
         assertFalse(LoginLinkRequests.isRecentRequest(context, EMAIL, NOW))
     }
 
+    @Test
+    fun aRecentRequestForAnyEmailCountsUntilItIsTooOldOrCleared() {
+        assertFalse(LoginLinkRequests.hasRecentRequest(context, NOW))
+
+        LoginLinkRequests.record(context, EMAIL, NOW)
+
+        val end = NOW + LoginLinkRequests.MAX_REQUEST_AGE_MILLIS
+        assertTrue(LoginLinkRequests.hasRecentRequest(context, end))
+        assertFalse(LoginLinkRequests.hasRecentRequest(context, end + 1))
+
+        LoginLinkRequests.clear(context)
+        assertFalse(LoginLinkRequests.hasRecentRequest(context, NOW))
+    }
+
     private companion object {
         const val EMAIL = "ada@example.com"
         const val NOW = 1_700_000_000_000L

@@ -42,7 +42,7 @@ This file provides guidance to coding agents when working with code in this repo
 | Instrumented tests                | `Simplenote/src/androidTest/java/.../simplenote/`                |
 | Release config / versioning       | `version.properties` (root)                                      |
 | Fastlane / release automation     | `fastlane/`                                                      |
-| CI pipelines                      | `.github/workflows/android-ci.yml`, `.buildkite/pipeline.yml`, `.buildkite/release-pipelines/` |
+| CI pipelines                      | `.github/workflows/android-ci.yml`, `.buildkite/pipeline.yml`, `.buildkite/release-build.yml`, `.buildkite/release-pipelines/` |
 
 ### Key Architectural Patterns
 
@@ -124,6 +124,8 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 - ViewBinding enabled
 - Max line length: 120 characters (`.editorconfig`)
 - No ktlint or detekt Gradle plugins — lint checking via Android Lint only
+- Pushes to `trunk` and `release/*` (as well as pull requests) trigger `.github/workflows/android-ci.yml`
+- Buildkite release builds (`.buildkite/release-build.yml`) run `./gradlew --stacktrace :Simplenote:verifyRoborazziDebug` in parallel with the release APK build and gate Google Play and GitHub Release uploads on both passing
 
 ## GitHub Commands
 

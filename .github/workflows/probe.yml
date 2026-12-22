@@ -17,8 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {fix: none, ref: badd5bbe0fb4a2b71460cdb6aecdbaac6fb5e410, tests: "*History*Test --tests *TabletResumeSelectionTest"}
-          - {fix: restore-disabled, ref: badd5bbe0fb4a2b71460cdb6aecdbaac6fb5e410, tests: "*NoteEditorActivityHistoryRestoreTest"}
+          - {fix: none, ref: ee34bc3dcde8c10326d4d268a07c885b68bc2b42, tests: "*History*Test --tests *TabletResumeSelectionTest"}
+          - {fix: history-while-loading, ref: ee34bc3dcde8c10326d4d268a07c885b68bc2b42, tests: "*TabletResumeSelectionTest"}
+          - {fix: restore-into-other-note, ref: ee34bc3dcde8c10326d4d268a07c885b68bc2b42, tests: "*TabletResumeSelectionTest"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

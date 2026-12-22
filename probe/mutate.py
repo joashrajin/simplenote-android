@@ -18,18 +18,20 @@ elif part == 'as-reviewed':
     old = subprocess.check_output(['git', 'show', '0530d189d7e04049610378bf497bc10afc49897b:' + BW], text=True)
     open(BW, 'w').write(old.replace('    /** [sockets] whose', '    fun guardQueue(queue: com.simperium.client.Channel.Serializer) = queue\n\n    /** [sockets] whose'))
 elif part == 'forget-all-at-marker':
-    edit(BW, ('        changeLogins[name] = nextLogin\n', '        changeLogins[name] = nextLogin\n        channels[name]?.reset()\n'))
+    edit(BW, ('        val lastLogin = changeLogins.put(name, nextLogin) ?: FIRST_LOGIN\n', '        val lastLogin = changeLogins.put(name, nextLogin) ?: FIRST_LOGIN\n        (channels[name] as Channel).reset()\n'))
 elif part == 'no-answers-before-marker':
     edit(BW, ('if (localChange.login == login && (givenUpLogins', 'if (localChange.login < 0 && (givenUpLogins'))
 elif part == 'no-answers-at-marker':
-    edit(BW, ('        giveUpOnEarlierChanges(bucketName)\n\n        // If one', '\n        // If one'))
+    edit(BW, ('        giveUpOnEarlierChanges(bucketName)\n        // The ones', '        // The ones'))
 elif part == 'old-changes-are-sent':
-    edit(BW, ('localChanges[JSONObject(content).optString(Change.CHANGE_ID_KEY)]?.login == login', 'content.isNotEmpty()'),
+    edit(BW, ('(localChanges[JSONObject(content).optString(Change.CHANGE_ID_KEY)]?.login ?: login) == login', 'content.isNotEmpty()'),
          ('if (localChange != null && localChange.login != login) {', 'if (localChange != null && localChange.login < 0) {'))
 elif part == 'kept-back-changes-stay-sent':
     edit(BW, ('if (localChange != null && localChange.login != login) {', 'if (localChange != null && localChange.login < 0) {'))
 elif part == 'asks-for-old-notes':
     edit(BW, ('== null && (threadLogin() ?: login) == login', '== null'))
+elif part == 'unknown-changes-stay-here':
+    edit(BW, ('?.login ?: login) == login', '?.login) == login'))
 elif part == 'no-requeue':
     edit(BW, ('for (waiting in localChangesOf(bucketName)) {', 'for (waiting in localChangesOf(bucketName).take(0)) {'))
 elif part == 'logout-keeps-stored-changes':

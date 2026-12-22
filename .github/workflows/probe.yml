@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        main: [trunk, fix]
+        main: [trunk, fix, icon-off, box-off]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +32,11 @@ jobs:
           restore-keys: robolectric-v2-
       - if: matrix.main == 'trunk'
         run: git checkout fa4c67c8f994ff2ac5d85cdee6baff34d9b8cd17 -- Simplenote/src/main
+      - if: matrix.main == 'icon-off'
+        run: sed -i '/iconsToShrink.addAll/d' Simplenote/src/main/java/com/automattic/simplenote/widgets/ChecklistUndoKeeper.kt
+      - if: matrix.main == 'box-off'
+        run: sed -i '/shrinkToBox(text, span)$/d' Simplenote/src/main/java/com/automattic/simplenote/widgets/ChecklistUndoKeeper.kt
+      - run: git diff $GITHUB_SHA --stat -- Simplenote/src/main
       - name: Tests
         run: |
           ./gradlew --stacktrace :Simplenote:testDebugUnitTest --continue --tests "*ProbePasteScreenshotTest" --tests "*SimplenoteEditTextPasteOverCheckboxTest" --tests "*ChecklistUndoKeeperBenchmarkTest" --tests "*SimplenoteEditTextUndo*" 2>&1 | grep -v "^\s*at " | tail -80 || true

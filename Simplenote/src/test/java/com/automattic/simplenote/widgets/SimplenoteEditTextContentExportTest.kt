@@ -2,7 +2,9 @@ package com.automattic.simplenote.widgets
 
 import android.app.Application
 import android.content.Context
+import android.text.Editable
 import android.text.Spannable
+import android.text.SpannableStringBuilder
 import android.view.ContextThemeWrapper
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.utils.ChecklistUtils
@@ -238,45 +240,36 @@ class SimplenoteEditTextContentExportTest {
         assertEquals("- [ ]1- [\u2a2f]6- [ ]", editText.previewTextContent)
     }
 
+    /**
+     * Counts what an export reads instead of timing it, so a busy machine cannot fail it. Each character outside a
+     * checkbox is read once, each checkbox is looked up once, and no other span is read: a styled copy of the note,
+     * whose text moves again for every checkbox replaced in it, has to read them all.
+     */
     @Test
     fun exportScalesNearLinearlyFrom1000To2000Checkboxes() {
-        val editText1000 = directChecklistEditText(1_000)
-        val editText2000 = directChecklistEditText(2_000)
+        val note1000 = countingChecklistEditText(1_000)
+        val note2000 = countingChecklistEditText(2_000)
 
-        // Warm up JIT
-        repeat(5) {
-            editText1000.plainTextContent
-            editText2000.plainTextContent
-            editText1000.previewTextContent
-            editText2000.previewTextContent
+        for (export in listOf(SimplenoteEditText::plainTextContent, SimplenoteEditText::previewTextContent)) {
+            val reads1000 = countReads(note1000, 1_000, export)
+            val reads2000 = countReads(note2000, 2_000, export)
+            val ratio = reads2000.toDouble() / reads1000
+
+            assertTrue("Expected ${export.name} 2000/1000 read ratio < 2.5x, was ${ratio}x", ratio < 2.5)
         }
+    }
 
-        val plain1000Ns = medianNanos(20) { editText1000.plainTextContent }
-        val plain2000Ns = medianNanos(20) { editText2000.plainTextContent }
-        val preview1000Ns = medianNanos(20) { editText1000.previewTextContent }
-        val preview2000Ns = medianNanos(20) { editText2000.previewTextContent }
+    // Returns how many characters and span positions one export reads.
+    private fun countReads(editText: SimplenoteEditText, count: Int, export: (SimplenoteEditText) -> String): Int {
+        val editable = editText.text as CountingEditable
+        editable.resetCounts()
 
-        val plainRatio = plain2000Ns.toDouble() / plain1000Ns.coerceAtLeast(1L).toDouble()
-        val previewRatio = preview2000Ns.toDouble() / preview1000Ns.coerceAtLeast(1L).toDouble()
+        assertTrue(export(editText).isNotEmpty())
 
-        println(
-            "Checklist export median (20 iters): " +
-                "plain 1000=${plain1000Ns / 1_000_000.0}ms, " +
-                "plain 2000=${plain2000Ns / 1_000_000.0}ms (ratio=${"%.2f".format(plainRatio)}x); " +
-                "preview 1000=${preview1000Ns / 1_000_000.0}ms, " +
-                "preview 2000=${preview2000Ns / 1_000_000.0}ms (ratio=${"%.2f".format(previewRatio)}x)"
-        )
-
-        assertTrue(
-            "Expected plainTextContent 2000/1000 ratio < 3.5x (near linear), was ${"%.2f".format(plainRatio)}x " +
-                "(1000=${plain1000Ns}ns, 2000=${plain2000Ns}ns)",
-            plainRatio < 3.5
-        )
-        assertTrue(
-            "Expected previewTextContent 2000/1000 ratio < 3.5x (near linear), was ${"%.2f".format(previewRatio)}x " +
-                "(1000=${preview1000Ns}ns, 2000=${preview2000Ns}ns)",
-            previewRatio < 3.5
-        )
+        assertEquals(editable.length - count, editable.charactersRead)
+        assertEquals(listOf<Class<*>?>(CheckableSpan::class.java), editable.spanQueries)
+        assertEquals(2 * count, editable.spanPositionsRead)
+        return editable.charactersRead + editable.spanPositionsRead
     }
 
     private fun editText(content: String) = SimplenoteEditText(context).also {
@@ -288,7 +281,20 @@ class SimplenoteEditTextContentExportTest {
         it.processChecklists()
     }
 
-    private fun directChecklistEditText(count: Int): SimplenoteEditText {
+    private fun countingChecklistEditText(count: Int): SimplenoteEditText =
+        directChecklistEditText(count) { content ->
+            SimplenoteEditText(context).also {
+                it.setEditableFactory(object : Editable.Factory() {
+                    override fun newEditable(source: CharSequence): Editable = CountingEditable(source)
+                })
+                it.setText(content)
+            }
+        }
+
+    private fun directChecklistEditText(
+        count: Int,
+        createEditText: (String) -> SimplenoteEditText = ::editText,
+    ): SimplenoteEditText {
         val textBuilder = StringBuilder(count * 16)
         val offsets = IntArray(count)
         for (i in 0 until count) {
@@ -298,7 +304,7 @@ class SimplenoteEditTextContentExportTest {
             offsets[i] = textBuilder.length
             textBuilder.append(ChecklistUtils.CHAR_NO_BREAK_SPACE).append(" Item ").append(i)
         }
-        val editText = editText(textBuilder.toString())
+        val editText = createEditText(textBuilder.toString())
         val editable = editText.text
         for (i in 0 until count) {
             val span = CheckableSpan().apply { isChecked = i % 2 == 1 }
@@ -319,16 +325,47 @@ class SimplenoteEditTextContentExportTest {
         return builder.toString()
     }
 
-    private fun medianNanos(iterations: Int, block: () -> String): Long {
-        val samples = LongArray(iterations)
-        for (i in 0 until iterations) {
-            val start = System.nanoTime()
-            val result = block()
-            val elapsed = System.nanoTime() - start
-            assertTrue(result.isNotEmpty())
-            samples[i] = elapsed
+    private class CountingEditable(source: CharSequence) : SpannableStringBuilder(source) {
+        var charactersRead = 0
+            private set
+        var spanPositionsRead = 0
+            private set
+        val spanQueries = mutableListOf<Class<*>?>()
+
+        fun resetCounts() {
+            charactersRead = 0
+            spanPositionsRead = 0
+            spanQueries.clear()
         }
-        samples.sort()
-        return samples[iterations / 2]
+
+        override fun get(index: Int): Char {
+            charactersRead++
+            return super.get(index)
+        }
+
+        override fun getChars(start: Int, end: Int, dest: CharArray?, destoff: Int) {
+            charactersRead += end - start
+            super.getChars(start, end, dest, destoff)
+        }
+
+        override fun toString(): String {
+            charactersRead += length
+            return super.toString()
+        }
+
+        override fun <T> getSpans(queryStart: Int, queryEnd: Int, kind: Class<T>?): Array<T> {
+            spanQueries.add(kind)
+            return super.getSpans(queryStart, queryEnd, kind)
+        }
+
+        override fun getSpanStart(what: Any?): Int {
+            spanPositionsRead++
+            return super.getSpanStart(what)
+        }
+
+        override fun getSpanEnd(what: Any?): Int {
+            spanPositionsRead++
+            return super.getSpanEnd(what)
+        }
     }
 }

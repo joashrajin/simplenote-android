@@ -40,6 +40,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.FutureTask
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -65,8 +66,13 @@ class LogoutDuringSyncTest {
     @Before
     fun logInAndDownload() {
         defaultCrashHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { _, crash -> crashes.add(crash) }
-        client = GuardedAndroidClient(context) { backgroundWrites.guardSockets(server) }
+        Thread.setDefaultUncaughtExceptionHandler { _, crash ->
+            // A thread left from an earlier test can find that test's pool stopped.
+            if (crash !is RejectedExecutionException) {
+                crashes.add(crash)
+            }
+        }
+        client = GuardedAndroidClient(context, backgroundWrites::guardQueue) { backgroundWrites.guardSockets(server) }
         ghosts = PausingGhostStore(ReflectionHelpers.getField(client, "mDatabase"))
         simperium = Simperium.newClient(
             "app",

@@ -159,9 +159,11 @@ class NoteEditorFragmentLinkifyTest {
         invokeLinkifyEditorContent()
         assertEquals(1, linkifyDispatcher.dispatchCount)
 
-        // User deletes the URL while the background scan is still queued/in-flight
+        // The user deletes the URL and types a longer line above the other link while the background scan is still
+        // queued/in-flight, so every offset the scan found is in the text, but at other characters.
         val staleStart = editText.text!!.indexOf(" https://stale.example")
         editText.text!!.delete(staleStart, editText.length())
+        editText.text!!.insert(0, "A line typed above the links\n")
 
         // Now complete the stale scan; it must be discarded without throwing IndexOutOfBoundsException
         linkifyDispatcher.runAll()
@@ -169,6 +171,7 @@ class NoteEditorFragmentLinkifyTest {
 
         assertFalse(currentUrls().contains("https://stale.example"))
         assertEquals(listOf("https://initial.example"), currentUrls())
+        assertEquals(currentUrls(), currentLinkedTexts())
     }
 
     @Test
@@ -250,6 +253,14 @@ class NoteEditorFragmentLinkifyTest {
         return editable.getSpans(0, editable.length, URLSpan::class.java)
             .sortedBy { editable.getSpanStart(it) }
             .map { it.url }
+    }
+
+    // The characters each link covers, in the order of currentUrls().
+    private fun currentLinkedTexts(): List<String> {
+        val editable = editText.text ?: return emptyList()
+        return editable.getSpans(0, editable.length, URLSpan::class.java)
+            .sortedBy { editable.getSpanStart(it) }
+            .map { editable.substring(editable.getSpanStart(it), editable.getSpanEnd(it)) }
     }
 
     private fun setDetectLinksPref(enabled: Boolean) {

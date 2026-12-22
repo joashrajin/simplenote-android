@@ -52,7 +52,9 @@ abstract class DataModule {
         ): Simperium = Simperium.newClient(
             BuildConfig.SIMPERIUM_APP_ID,
             BuildConfig.SIMPERIUM_APP_KEY,
-            backgroundWrites.guard(GuardedAndroidClient(context) { backgroundWrites.guardSockets(it) }),
+            backgroundWrites.guard(
+                GuardedAndroidClient(context, backgroundWrites::guardQueue, backgroundWrites::guardSockets)
+            ),
         ).apply {
             setAuthProvider(SIMPERIUM_AUTH_PROVIDER)
         }

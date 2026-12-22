@@ -22,8 +22,14 @@ class FakeSimperiumServer : ConnectionProvider {
         val entities = HashMap<String, LinkedHashMap<String, Entity>>()
         val changes = HashMap<String, ArrayList<JSONObject>>()
 
+        /** Each version of each entity, by bucket, key and version. */
+        val versions = HashMap<Triple<String, String, Int>, JSONObject>()
+
         fun entitiesOf(bucket: String) = entities.getOrPut(bucket) { LinkedHashMap() }
         fun changesOf(bucket: String) = changes.getOrPut(bucket) { ArrayList() }
+
+        fun hasChange(bucket: String, id: String) =
+            changesOf(bucket).any { it.getJSONArray("ccids").getString(0) == id }
 
         /** As the real ones, no other account has it. */
         fun changeVersion(changeCount: Int) = "$name-$changeCount"
@@ -44,6 +50,11 @@ class FakeSimperiumServer : ConnectionProvider {
             answer(this, message)
         }
 
+        /** Sends an answer to this socket, now or in [releaseReplies]. */
+        fun reply(message: String) {
+            if (holdsReplies) heldReplies.add { receive(message) } else receive(message)
+        }
+
         fun open() = listener.onConnect(this)
 
         fun disconnect() = listener.onDisconnect(null)
@@ -58,6 +69,7 @@ class FakeSimperiumServer : ConnectionProvider {
     private val thread = Executors.newSingleThreadExecutor { Thread(it, THREAD_NAME) }
     private val accounts = HashMap<String, Account>()
     private val heldAnswers = ArrayList<() -> Unit>()
+    private val heldReplies = ArrayDeque<() -> Unit>()
 
     /** What clients sent. */
     val requests = CopyOnWriteArrayList<String>()
@@ -70,6 +82,14 @@ class FakeSimperiumServer : ConnectionProvider {
     @Volatile
     var holdsAnswers = false
 
+    /** Keeps everything the server sends, from the answer to a login on, until [releaseReplies]. */
+    @Volatile
+    var holdsReplies = false
+
+    /** How long the server takes to look up what a client has missed, after it has accepted the login. */
+    @Volatile
+    var lookupMillis = 0L
+
     /** A change from another device that an account gets as soon as a channel of the bucket has started. */
     @Volatile
     var onChannelStarted: (bucket: String) -> Unit = {}
@@ -79,6 +99,22 @@ class FakeSimperiumServer : ConnectionProvider {
         Thread.sleep(CONNECT_MILLIS)
         socket = Socket(listener)
         socket.open()
+    }
+
+    /** What the clients sent to each bucket since the last [requests].clear(), without the ids of the changes. */
+    fun requestsByBucket(): Map<String, List<String>> {
+        val buckets = HashMap<String, String>()
+        return requests.map { it.split(":", limit = 3) }.filter { it.size == 3 }.map { (channel, command, content) ->
+            when (command) {
+                "init" -> {
+                    val start = JSONObject(content)
+                    buckets[channel] = start.getString("name")
+                    channel to "init with ${start.getString("cmd")}"
+                }
+                "c" -> channel to "c:" + JSONObject(content).apply { remove("ccid") }
+                else -> channel to "$command:$content"
+            }
+        }.groupBy({ (channel, _) -> buckets[channel] ?: channel }, { (_, request) -> request })
     }
 
     fun onThread(action: () -> Unit) = thread.execute(action)
@@ -112,6 +148,17 @@ class FakeSimperiumServer : ConnectionProvider {
         answers.forEach { it() }
     }
 
+    /** Sends what [holdsReplies] kept, one message at a time. What the client asks for meanwhile is answered last. */
+    fun releaseReplies(pauseMillis: Long) {
+        while (true) {
+            val reply = await {
+                heldReplies.removeFirstOrNull().also { if (it == null) holdsReplies = false }
+            } ?: return
+            await(reply)
+            Thread.sleep(pauseMillis)
+        }
+    }
+
     private fun apply(account: Account, bucket: String, change: JSONObject, client: String): JSONObject {
         val key = change.getString("id")
         val entities = account.entitiesOf(bucket)
@@ -129,6 +176,7 @@ class FakeSimperiumServer : ConnectionProvider {
         } else {
             val data = JSONDiff.apply(old?.data ?: JSONObject(), change.getJSONObject("v"))
             entities[key] = Entity(version, data)
+            account.versions[Triple(bucket, key, version)] = data
             applied.put("v", change.getJSONObject("v")).put("ev", version)
             old?.let { applied.put("sv", it.version) }
         }
@@ -153,30 +201,43 @@ class FakeSimperiumServer : ConnectionProvider {
                 val bucket = start.getString("name")
                 socket.buckets[channel] = bucket
                 socket.account = account(start.getString("token"))
-                socket.receive("$channel:auth:${start.getString("token")}")
+                socket.reply("$channel:auth:${start.getString("token")}")
                 onChannelStarted(bucket)
+                Thread.sleep(lookupMillis)
                 answer(socket, "$channel:${start.getString("cmd")}")
             }
-            "i" -> socket.receive("$channel:i:${index(socket.account, socket.buckets.getValue(channel))}")
+            "i" -> socket.reply("$channel:i:${index(socket.account, socket.buckets.getValue(channel))}")
             "cv" -> {
                 val changes = socket.account.changesOf(socket.buckets.getValue(channel))
                 val known = (0..changes.size).find { socket.account.changeVersion(it) == content }
-                socket.receive("$channel:" + if (known == null) "cv:?" else "c:${JSONArray(changes.drop(known))}")
+                socket.reply("$channel:" + if (known == null) "cv:?" else "c:${JSONArray(changes.drop(known))}")
             }
             "e" -> {
                 val key = content.substringBeforeLast(".")
-                val entity = socket.account.entitiesOf(socket.buckets.getValue(channel))[key]
-                val data = entity?.let { JSONObject().put("data", it.data) } ?: "?"
-                socket.receive("$channel:e:$key.${entity?.version ?: content.substringAfterLast(".")}\n$data")
+                val version = content.substringAfterLast(".").toInt()
+                val data = socket.account.versions[Triple(socket.buckets.getValue(channel), key, version)]
+                socket.reply("$channel:e:$content\n" + if (data == null) "?" else JSONObject().put("data", data))
             }
             "c" -> {
                 val bucket = socket.buckets.getValue(channel)
-                val applied = apply(socket.account, bucket, JSONObject(content), "this-device")
-                val answer = { socket.receive("$channel:c:${JSONArray(listOf(applied))}") }
+                val change = JSONObject(content)
+                val result = if (socket.account.hasChange(bucket, change.getString("ccid"))) {
+                    // A client sends its change again when the answer takes longer than five seconds.
+                    refuse(change)
+                } else {
+                    apply(socket.account, bucket, change, "this-device")
+                }
+                val answer = { socket.reply("$channel:c:${JSONArray(listOf(result))}") }
                 if (holdsAnswers) heldAnswers.add(answer) else answer()
             }
         }
     }
+
+    private fun refuse(change: JSONObject) = JSONObject()
+        .put("clientid", "this-device")
+        .put("id", change.getString("id"))
+        .put("ccids", JSONArray(listOf(change.getString("ccid"))))
+        .put("error", 409)
 
     private fun index(account: Account, bucket: String): JSONObject {
         val versions = account.entitiesOf(bucket).map { (key, entity) ->

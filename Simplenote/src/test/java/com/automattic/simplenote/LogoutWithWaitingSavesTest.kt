@@ -59,6 +59,8 @@ class LogoutWithWaitingSavesTest {
         val provider = ReflectionHelpers.getField<Any>(sockets, "mConnectionProvider")
 
         assertTrue(provider.javaClass.name, provider.javaClass.name.startsWith(BackgroundWrites::class.java.name))
+        val queue = ReflectionHelpers.getField<Any>(sockets, "mSerializer")
+        assertTrue(queue.javaClass.name, queue.javaClass.name.startsWith(BackgroundWrites::class.java.name))
     }
 
     private fun waitUntilStored(notes: Bucket<Note>) {

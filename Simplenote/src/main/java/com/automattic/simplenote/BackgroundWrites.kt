@@ -6,13 +6,19 @@ import com.simperium.android.WebSocketManager.ConnectionListener
 import com.simperium.android.WebSocketManager.ConnectionProvider
 import com.simperium.client.Bucket
 import com.simperium.client.BucketSchema
+import com.simperium.client.Change
+import com.simperium.client.Channel
 import com.simperium.client.ChannelProvider
 import com.simperium.client.ClientFactory
 import com.simperium.client.Ghost
 import com.simperium.client.GhostStorageProvider
+import com.simperium.client.RemoteChange
 import com.simperium.client.Syncable
 import com.simperium.storage.StorageProvider
 import com.simperium.storage.StorageProvider.BucketStore
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.locks.ReentrantReadWriteLock
@@ -33,6 +39,9 @@ import kotlin.concurrent.write
  *   queue, which can still hold the old account's changes after the next login. A marker in the queue tells it where
  *   the next login's changes start, see [startOfLogin].
  *
+ * The changes made here belong to a login too. Simperium keeps them, and the timers that send them again, until the
+ * server answers. Once their login is over they are not sent, and are answered here instead: see [giveUpOn].
+ *
  * The app's own threads only create notes, which they can do without a login. Those are written as before.
  */
 @Singleton
@@ -42,6 +51,12 @@ class BackgroundWrites @Inject constructor() {
     /** What a thread of the pool or the socket's thread is doing, and the login it does that for. */
     private class Task(val login: Int, val isInPool: Boolean) {
         var isDownload = false
+    }
+
+    /** A change made here that the server hasn't answered, and the login it was made in. */
+    private class LocalChange(val change: Change, val login: Int) {
+        @Volatile
+        var isSent = false
     }
 
     // Held by a logout, and shared by the writes. Nothing waits for another thread while it has this.
@@ -57,6 +72,15 @@ class BackgroundWrites @Inject constructor() {
     private val changeLogins = ConcurrentHashMap<String, Int>()
     private val channels = ConcurrentHashMap<String, Bucket.Channel>()
 
+    // By the id of the change, the oldest first.
+    private val localChanges = Collections.synchronizedMap(LinkedHashMap<String, LocalChange>())
+
+    // The login in which each bucket's earlier changes were last given up on, and where Simperium keeps its changes.
+    private val givenUpLogins = ConcurrentHashMap<String, Int>()
+
+    @Volatile
+    private var changeQueue: Channel.Serializer? = null
+
     /** Runs [reset], which empties the buckets, and discards every write of the login that ends with it. */
     fun discardDuring(reset: () -> Unit) = lock.write {
         try {
@@ -66,7 +90,7 @@ class BackgroundWrites @Inject constructor() {
         }
     }
 
-    /** [client] with a pool, stores and channels that take part in this. Its sockets have to be guarded too. */
+    /** [client] with a pool, stores and channels that take part in this. Its sockets and queue have to be too. */
     fun guard(client: ClientFactory): ClientFactory = object : ClientFactory by client {
         override fun buildExecutor(): Executor = guard(client.buildExecutor())
 
@@ -78,8 +102,56 @@ class BackgroundWrites @Inject constructor() {
     }
 
     /** [sockets] whose messages take part in this. */
-    fun guardSockets(sockets: ConnectionProvider) =
-        ConnectionProvider { listener -> sockets.connect(SocketListener(listener)) }
+    fun guardSockets(sockets: ConnectionProvider): ConnectionProvider {
+        // The last login that each channel got a marker for. It stays in the channel's queue when a socket is gone.
+        val markedLogins = ConcurrentHashMap<String, Int>()
+        return ConnectionProvider { listener -> sockets.connect(SocketListener(listener, markedLogins)) }
+    }
+
+    /** [queue], which stores the changes made here, and is told about each. Simperium has its lock on them then. */
+    fun guardQueue(queue: Channel.Serializer): Channel.Serializer = object : Channel.Serializer by queue {
+        // After the process was gone. A logout has deleted what was left of its login.
+        override fun restore(bucket: Bucket<*>?): Channel.SerializedQueue = queue.restore(bucket).also { restored ->
+            (restored.pending.values + restored.queued).forEach { localChanges[it.changeId] = LocalChange(it, login) }
+        }
+
+        override fun onQueueChange(change: Change) {
+            val localChange = LocalChange(change, threadLogin() ?: login)
+            endIfLoggedOut()
+
+            // The next login's first change doesn't have to wait for the answer to an old one of the same key.
+            if (localChange.login == login && (givenUpLogins[change.bucketName] ?: FIRST_LOGIN) != login) {
+                giveUpOnEarlierChanges(change.bucketName)
+            }
+
+            localChanges[change.changeId] = localChange
+            writeUnlessLoggedOut({ endTask(change) }) { queue.onQueueChange(change) }
+        }
+
+        // Also when a newer change takes its place.
+        override fun onDequeueChange(change: Change) {
+            endIfLoggedOut()
+            forget(change)
+            queue.onDequeueChange(change)
+        }
+
+        override fun onSendChange(change: Change) {
+            val localChange = localChanges[change.changeId]
+
+            if (localChange != null && localChange.login != login) {
+                // The socket has kept it back.
+                giveUpOn(change)
+            } else {
+                localChange?.isSent = true
+                queue.onSendChange(change)
+            }
+        }
+
+        override fun onAcknowledgeChange(change: Change) {
+            forget(change)
+            queue.onAcknowledgeChange(change)
+        }
+    }.also { changeQueue = queue }
 
     internal fun guard(executor: Executor) = Executor { runnable ->
         // What a task hands over belongs to the task's login.
@@ -124,7 +196,7 @@ class BackgroundWrites @Inject constructor() {
             unlessLoggingOut { ghosts.hasChangeVersion(bucket) } ?: false
 
         override fun getGhost(bucket: Bucket<*>?, key: String?): Ghost {
-            noteStartOfLogin(key)
+            if (key != null) noteStartOfLogin(key)
             return ghosts.getGhost(bucket, key)
         }
     }
@@ -140,9 +212,17 @@ class BackgroundWrites @Inject constructor() {
             channels[CHANGE_THREAD_PREFIX + bucket.name] = channel
 
             return object : Bucket.Channel by channel {
-                // Forgets the changes that were sent and not answered yet. Other threads may be going through them, and
-                // would crash, so this waits until the change thread gets to the next login: see [noteStartOfLogin].
-                override fun reset() = Unit
+                // Simperium's own forgets the changes that were sent and not answered yet. Other threads may be going
+                // through them, and would crash, and it leaves their timers running. This only deletes the stored ones,
+                // which would be back once the process is gone. For the others see [giveUpOnEarlierChanges].
+                override fun reset() {
+                    changeQueue?.reset(bucket)
+                }
+
+                override fun queueLocalDeletion(note: Syncable): Change {
+                    writeUnlessLoggedOut({ endLocalChange(note) }) {}
+                    return channel.queueLocalDeletion(note)
+                }
             }
         }
     }
@@ -189,6 +269,51 @@ class BackgroundWrites @Inject constructor() {
         throw DiscardedWriteException()
     }
 
+    private fun endTask(change: Change): Nothing {
+        localChanges.remove(change.changeId)
+        throw DiscardedWriteException()
+    }
+
+    // A task that a logout overtook on its way to Simperium's queue must not replace a change of the next login there.
+    private fun endIfLoggedOut() {
+        val task = currentTask.get() ?: return
+
+        if (task.isInPool && task.login != login) {
+            throw DiscardedWriteException()
+        }
+    }
+
+    private fun localChangesOf(bucketName: String): List<LocalChange> =
+        synchronized(localChanges) { localChanges.values.filter { it.change.bucketName == bucketName } }
+
+    // One of an earlier login can still be in Simperium's list of sent changes, or be sent by its timer right now.
+    private fun forget(change: Change) {
+        if (localChanges[change.changeId]?.login == login) {
+            localChanges.remove(change.changeId)
+        }
+    }
+
+    // Call with Simperium's lock on the bucket's changes.
+    private fun giveUpOnEarlierChanges(bucketName: String) {
+        givenUpLogins[bucketName] = login
+        localChangesOf(bucketName).filter { it.login != login }.forEach { giveUpOn(it.change) }
+    }
+
+    /**
+     * Answers [change] in place of the server, as one that it already has. That makes Simperium forget this change and
+     * nothing else, stop its timer, and go on with the next one of the same key. If the change is still waiting to be
+     * sent, Simperium ignores the answer. It gets another once the change thread has tried to send it.
+     */
+    private fun giveUpOn(change: Change) {
+        val answer = JSONObject()
+            .put(RemoteChange.CLIENT_KEY, "")
+            .put(RemoteChange.ID_KEY, change.key)
+            .put(RemoteChange.CHANGE_IDS_KEY, JSONArray(listOf(change.changeId)))
+            .put(RemoteChange.ERROR_KEY, RemoteChange.ResponseCode.DUPLICATE_CHANGE.code)
+
+        (channels[CHANGE_THREAD_PREFIX + change.bucketName] as? Channel)?.receiveMessage("c:[$answer]")
+    }
+
     /** The login this thread works for, or null for a thread of the app. */
     private fun threadLogin(): Int? {
         currentTask.get()?.let { return it.login }
@@ -214,43 +339,75 @@ class BackgroundWrites @Inject constructor() {
     private fun startOfLogin(login: Int) =
         """[{"clientid":"","id":"$MARKER_KEY_PREFIX$login","ccids":[],"cv":"","o":"-"}]"""
 
-    // The change thread has Simperium's lock on the channel's changes here.
-    private fun noteStartOfLogin(key: String?) {
-        val name = Thread.currentThread().name
+    /** The login that a marker with this [key] starts, or null if it isn't the key of one. */
+    private fun markedLogin(key: String): Int? {
+        if (!key.startsWith(MARKER_KEY_PREFIX)) return null
+        return key.removePrefix(MARKER_KEY_PREFIX).toIntOrNull()?.takeIf { it in FIRST_LOGIN + 1..login }
+    }
 
-        if (key == null || !key.startsWith(MARKER_KEY_PREFIX) || !name.startsWith(CHANGE_THREAD_PREFIX)) {
+    // The change thread has Simperium's lock on the channel's changes here.
+    private fun noteStartOfLogin(key: String) {
+        val name = Thread.currentThread().name
+        val nextLogin = markedLogin(key)
+
+        if (nextLogin == null || !name.startsWith(CHANGE_THREAD_PREFIX) || nextLogin == threadLogin()) {
             return
         }
 
-        val nextLogin = key.removePrefix(MARKER_KEY_PREFIX).toInt()
         val lastLogin = changeLogins.put(name, nextLogin) ?: FIRST_LOGIN
+        val bucketName = name.removePrefix(CHANGE_THREAD_PREFIX)
+        giveUpOnEarlierChanges(bucketName)
+        // The ones before those have been given up on twice by now.
+        localChangesOf(bucketName).filter { it.login < lastLogin }.forEach { localChanges.remove(it.change.changeId) }
 
-        // A socket that connects again within a login has a marker too.
-        if (nextLogin != lastLogin) {
-            channels[name]?.reset()
+        // If one of the last login's changes had the same key, as the preferences always do, Simperium has dropped what
+        // was waiting to be sent for it. Queueing a change again replaces the one that is there.
+        for (waiting in localChangesOf(bucketName)) {
+            if (waiting.login == nextLogin && !waiting.isSent && waiting.change.isModifyOperation) {
+                changeQueue?.onDequeueChange(waiting.change)
+                localChanges.remove(waiting.change.changeId)
+                channels[name]?.queueLocalChange(waiting.change.key)
+            }
+        }
+    }
+
+    /** Whether a channel's [command] may go to the server, which has the account that is logged in now. */
+    private fun canSend(command: String): Boolean {
+        val content = command.substringAfter(':')
+
+        return when {
+            login == FIRST_LOGIN -> true
+            command.startsWith(CHANGE_COMMAND) ->
+                (localChanges[JSONObject(content).optString(Change.CHANGE_ID_KEY)]?.login ?: login) == login
+            // Giving up on a change from the server, Simperium asks for the note. It does so for a marker too.
+            command.startsWith(ENTITY_COMMAND) ->
+                markedLogin(content.substringBeforeLast('.')) == null && (threadLogin() ?: login) == login
+            else -> true
         }
     }
 
     /**
      * Knows which login each channel of a socket was started in. A message starts with the number of its channel,
      * except for heartbeats and the log level. All sockets call their listeners on one thread, so nothing of an old one
-     * ends up behind the marker, which goes ahead of a channel's first message after a login.
+     * ends up behind the marker, which goes ahead of a channel's first message after a logout and a login. Without a
+     * logout there is none, because it would wake the change thread before the server has sent what was missed.
      */
-    private inner class SocketListener(private val listener: ConnectionListener) : ConnectionListener by listener {
+    private inner class SocketListener(
+        private val listener: ConnectionListener,
+        private val markedLogins: MutableMap<String, Int>,
+    ) : ConnectionListener by listener {
         private val logins = ConcurrentHashMap<String, Int>()
-        private val markedLogins = HashMap<String, Int>()
 
         override fun onConnect(connection: Connection) = listener.onConnect(
             object : Connection by connection {
                 override fun send(message: String) {
-                    val commandStart = message.indexOf(':') + 1
+                    val command = message.substringAfter(':')
 
-                    if (message.startsWith(START_COMMAND, commandStart)) {
+                    if (command.startsWith(START_COMMAND)) {
                         logins[message.substringBefore(':')] = login
                     }
 
-                    // Giving up on a change, Simperium asks the server for the note.
-                    if (!message.startsWith(MARKER_REQUEST, commandStart)) {
+                    if (canSend(command)) {
                         connection.send(message)
                     }
                 }
@@ -265,7 +422,7 @@ class BackgroundWrites @Inject constructor() {
                 listener.onMessage(message)
             } else if (channelLogin == login) {
                 runAs(Task(channelLogin, isInPool = false)) {
-                    if (markedLogins.put(channel, channelLogin) != channelLogin) {
+                    if ((markedLogins.put(channel, channelLogin) ?: FIRST_LOGIN) != channelLogin) {
                         listener.onMessage("$channel:c:${startOfLogin(channelLogin)}")
                     }
 
@@ -279,7 +436,8 @@ class BackgroundWrites @Inject constructor() {
         private const val FIRST_LOGIN = 0
         private const val CHANGE_THREAD_PREFIX = "simperium.processor."
         private const val MARKER_KEY_PREFIX = "login/"
-        private const val MARKER_REQUEST = "e:$MARKER_KEY_PREFIX"
         private const val START_COMMAND = "init:"
+        private const val CHANGE_COMMAND = "c:"
+        private const val ENTITY_COMMAND = "e:"
     }
 }

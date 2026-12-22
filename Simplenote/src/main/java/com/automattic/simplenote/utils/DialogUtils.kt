@@ -8,13 +8,6 @@ import com.automattic.simplenote.R
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.util.Locale
 
-/**
- * Build a MaterialAlertDialogBuilder styled for irreversible destructive actions so the
- * positive button always uses [R.color.text_button_red] across light and dark modes.
- */
-fun destructiveAlertDialogBuilder(context: Context): MaterialAlertDialogBuilder =
-    MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
-
 object DialogUtils {
     /**
      * Show an alert dialog with a link to the support@simplenote.com email address,

@@ -73,7 +73,6 @@ import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DisplayUtils.disableScreenshotsIfLocked
 import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.HtmlCompat
-import com.automattic.simplenote.utils.LogoutSafetyUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.PrefUtils
@@ -89,7 +88,6 @@ import com.automattic.simplenote.utils.UndoBarController
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
-import com.automattic.simplenote.utils.destructiveAlertDialogBuilder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import com.simperium.Simperium
@@ -158,6 +156,8 @@ class NotesActivity :
     private var mIsCheckingUnsyncedNotes = false
     private var mNoteSavesDuringCheck: NoteSaves? = null
     private var mUnsyncedNotesDialog: AlertDialog? = null
+    private var mAlreadyLoggedInDialog: AlertDialog? = null
+    private var mLoginLinkWarning: AlertDialog? = null
 
     @Inject
     lateinit var getTagsUseCase: GetTagsUseCase
@@ -175,6 +175,8 @@ class NotesActivity :
         registerForActivityResult(StartActivityForResult()) { result -> onLoginResult(result) }
     private val mExportUnsyncedLauncher: ActivityResultLauncher<Intent> =
         registerForActivityResult(StartActivityForResult()) { result -> onExportUnsyncedResult(result) }
+    private val mExportForLoginLinkLauncher: ActivityResultLauncher<Intent> =
+        registerForActivityResult(StartActivityForResult()) { result -> onExportForLoginLinkResult(result) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         WidgetUtils.dropUnreadableWidgetClicks(intent)
@@ -359,6 +361,11 @@ class NotesActivity :
     }
 
     private fun showAlreadyLoggedInDialog() {
+        // An export result can bring the warning back before the first resume of a recreated list.
+        if (mLoginLinkWarning?.isShowing == true) {
+            return
+        }
+
         val email = mSimperium.user.email
         val alreadyLoggedInText = HtmlCompat.fromHtml(
             getString(
@@ -372,6 +379,7 @@ class NotesActivity :
             .setPositiveButton(R.string.log_out, null)
             .setNegativeButton(R.string.cancel, null)
             .show()
+        mAlreadyLoggedInDialog = dialog
 
         // The dialog stays open during the check, so that nothing is written behind it that the check would miss.
         var unsyncedNotesCheck: Job? = null
@@ -397,15 +405,16 @@ class NotesActivity :
     }
 
     private fun showUnsyncedNotesDialog() {
-        LogoutSafetyUtils.showUnsyncedNotesDialog(
-            context = this,
-            onExportUnsynced = {
-                mExportUnsyncedLauncher.launch(
-                    LogoutSafetyUtils.createExportDocumentIntent(this)
-                )
-            },
-            onLogOut = ::logOutAndFinish,
-        )
+        mAlreadyLoggedInDialog?.dismiss()
+        mLoginLinkWarning = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.unsynced_notes)
+            .setMessage(R.string.unsynced_notes_message)
+            .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAndFinish() }
+            .setNeutralButton(R.string.export_unsynced_notes) { _, _ ->
+                mExportForLoginLinkLauncher.launch(NotesExport.createDocumentIntent(this))
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     /**
@@ -479,7 +488,7 @@ class NotesActivity :
     }
 
     private fun showRejectedLoginWarning() {
-        mUnsyncedNotesDialog = destructiveAlertDialogBuilder(this)
+        mUnsyncedNotesDialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.unsynced_notes)
             .setMessage(R.string.unsynced_notes_message)
             .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAfterRejectedLogin() }
@@ -493,15 +502,31 @@ class NotesActivity :
 
     private fun onExportUnsyncedResult(result: ActivityResult) {
         // Without a file, onResume shows the warning again.
+        exportUnsyncedNotes(result) { onLoginRejected() }
+    }
+
+    // Nothing else brings a login link's warning back, so every outcome of the export shows it again.
+    private fun onExportForLoginLinkResult(result: ActivityResult) {
+        val showWarningAgain = {
+            // A login rejected meanwhile has its own warning.
+            if (isLoginRejected()) onLoginRejected() else showUnsyncedNotesDialog()
+        }
+        if (!exportUnsyncedNotes(result, showWarningAgain)) {
+            showWarningAgain()
+        }
+    }
+
+    /** Returns false when the picker gave no file to write; [onWritten] then does not run. */
+    private fun exportUnsyncedNotes(result: ActivityResult, onWritten: () -> Unit): Boolean {
         val data = result.data
         if (result.resultCode != RESULT_OK || data == null) {
-            return
+            return false
         }
 
         val uri = data.data
         if (uri == null) {
             Toast.makeText(this, R.string.export_message_failure, Toast.LENGTH_SHORT).show()
-            return
+            return false
         }
 
         // The warning waits for the file, so that a logout cannot empty the store while the export reads it.
@@ -515,11 +540,10 @@ class NotesActivity :
                 mIsExportingUnsyncedNotes = false
                 val message = if (success) R.string.export_message_success else R.string.export_message_failure
                 Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-                if (isLoginRejected()) {
-                    onLoginRejected()
-                }
+                onWritten()
             }
         )
+        return true
     }
 
     private fun logOutAfterRejectedLogin() {
@@ -528,9 +552,7 @@ class NotesActivity :
             return
         }
 
-        // An import from Settings keeps saving notes after logout empties the store, so it has to finish first.
-        if (PreferencesStreams.isImportRunning) {
-            Toast.makeText(this, R.string.import_in_progress_log_out, Toast.LENGTH_SHORT).show()
+        if (isStoreInUse()) {
             mIsRejectedLoginPostponed = true
             return
         }
@@ -541,13 +563,22 @@ class NotesActivity :
     }
 
     private fun logOutAndFinish() {
-        // An import from Settings keeps saving notes after logout empties the store, so it has to finish first.
-        if (PreferencesStreams.isImportRunning) {
-            Toast.makeText(this, R.string.import_in_progress_log_out, Toast.LENGTH_SHORT).show()
+        if (isStoreInUse()) {
             return
         }
         AuthUtils.logOut(this)
         finish()
+    }
+
+    // Logout empties the store, so an import that saves to it or an export that reads it has to finish first.
+    private fun isStoreInUse(): Boolean {
+        val message = when {
+            PreferencesStreams.isImportRunning -> R.string.import_in_progress_log_out
+            PreferencesStreams.isExportRunning -> R.string.export_in_progress_log_out
+            else -> return false
+        }
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        return true
     }
 
     override fun onPause() {
@@ -571,6 +602,8 @@ class NotesActivity :
         clearShareLockExemption()
         // A recreated activity shows the warning again when it resumes.
         mUnsyncedNotesDialog?.dismiss()
+        mAlreadyLoggedInDialog?.dismiss()
+        mLoginLinkWarning?.dismiss()
         stopWatchingNoteSaves()
         super.onDestroy()
     }
@@ -1243,18 +1276,12 @@ class NotesActivity :
 
             return true
         } else if (itemId == R.id.menu_empty_trash) {
-            val trashedCount = mLastTrashedNoteCount
-            val message = if (trashedCount != null && trashedCount > 0) {
-                resources.getQuantityString(R.plurals.confirm_empty_trash_notes, trashedCount, trashedCount)
-            } else {
-                getString(R.string.confirm_empty_trash)
-            }
-            val alert = destructiveAlertDialogBuilder(this)
+            val alert = MaterialAlertDialogBuilder(this)
 
             alert.setTitle(R.string.empty_trash)
-            alert.setMessage(message)
+            alert.setMessage(R.string.confirm_empty_trash)
             alert.setNegativeButton(R.string.cancel, null)
-            alert.setPositiveButton(R.string.empty_trash) { _, _ ->
+            alert.setPositiveButton(R.string.empty) { _, _ ->
                 // The menu rebuilt after the icon animation must not reseed from the pre-empty count.
                 mLastTrashedNoteCount = 0
                 // The pane's note is among those being purged: leave it before the purge's refreshes arrive.

@@ -26,17 +26,12 @@
     <string name="rename_tag_message_length">The tag length is too long. Please, try again with a shorter name. If the problem continues, contact us at %1$s%2$s%3$s%4$s%5$s for help.</string>
     <string name="tag_name">Tag name</string>
     <string name="delete_tag">Delete Tag</string>
-    <string name="confirm_delete_tag_one">Are you sure you want to delete \"%1$s\"? It will be removed from %2$d note.</string>
-    <string name="confirm_delete_tag_other">Are you sure you want to delete \"%1$s\"? It will be removed from %2$d notes.</string>
-    <string name="tag_deleted_message">Deleted \"%1$s\"</string>
     <string name="save">Save</string>
     <string name="back">Back</string>
     <string name="cancel">Cancel</string>
     <string name="empty">Empty</string>
     <string name="empty_trash">Empty Trash</string>
     <string name="confirm_empty_trash">Do you want to empty the trash? All notes in trash will be permanently deleted. This action cannot be undone.</string>
-    <string name="confirm_empty_trash_one">Permanently delete %1$d note in Trash? This action cannot be undone.</string>
-    <string name="confirm_empty_trash_other">Permanently delete %1$d notes in Trash? This action cannot be undone.</string>
     <string name="yes">Yes</string>
     <string name="no">No</string>
     <string name="website">Visit website</string>
@@ -54,7 +49,6 @@
     <string name="delete">Delete</string>
     <string name="delete_dialog_error_message">An error occurred deleting the note. Please, try again. If the problem continues, contact us at %1$s%2$s%3$s%4$s%5$s for help.</string>
     <string name="delete_dialog_message">Do you want to permanently delete this note? This action cannot be undone.</string>
-    <string name="delete_dialog_message_with_title">Do you want to permanently delete \"%1$s\"? This action cannot be undone.</string>
     <string name="delete_dialog_title">Delete Permanently</string>
     <string name="trash">Trash</string>
     <string name="untagged_notes">Untagged Notes</string>
@@ -112,6 +106,7 @@
     <string name="import_unknown">Unknown format</string>
     <string name="import_in_progress">Import in progress</string>
     <string name="import_in_progress_log_out">Import in progress. Log out once it finishes.</string>
+    <string name="export_in_progress_log_out">Export in progress. Log out once it finishes.</string>
     <string name="export_message_failure">Data could not be saved</string>
     <string name="export_message_success">Data saved to file</string>
     <string name="import_setting">Import data</string>
@@ -217,7 +212,7 @@
 
     <!-- Unsynced note warnings -->
     <string name="unsynced_notes">Unsynced Notes</string>
-    <string name="unsynced_notes_message">Logging out will delete any unsynced notes. Export your unsynced notes first so you do not lose local changes.</string>
+    <string name="unsynced_notes_message">Logging out will delete any unsynced notes.</string>
     <string name="export_unsynced_notes">Export unsynced notes</string>
     <string name="log_out_anyway">Log out anyway</string>
 
@@ -344,7 +339,6 @@
     <string name="collaborators">Collaborators</string>
     <string name="remove">Remove</string>
     <string name="remove_collaborator_message">Are you sure you want to remove this collaborator?</string>
-    <string name="remove_collaborator_message_with_email">Are you sure you want to remove %1$s as a collaborator?</string>
     <string name="email_address">Email Address</string>
     <string name="accept">Accept</string>
     <string name="invalid_collaborator">Please enter a valid email address</string>

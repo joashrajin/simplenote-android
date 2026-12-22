@@ -17,14 +17,4 @@
         <item quantity="other">@string/references_other</item>
     </plurals>
 
-    <plurals name="confirm_empty_trash_notes">
-        <item quantity="one">@string/confirm_empty_trash_one</item>
-        <item quantity="other">@string/confirm_empty_trash_other</item>
-    </plurals>
-
-    <plurals name="confirm_delete_tag_notes">
-        <item quantity="one">@string/confirm_delete_tag_one</item>
-        <item quantity="other">@string/confirm_delete_tag_other</item>
-    </plurals>
-
 </resources>

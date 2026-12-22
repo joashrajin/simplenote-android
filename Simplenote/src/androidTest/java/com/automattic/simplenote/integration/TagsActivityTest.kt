@@ -221,14 +221,14 @@ class TagsActivityTest : BaseUITest() {
         assertEquals(testData.notes[1].tags, listOf("tag2"))
         assertEquals(testData.notes[2].tags, listOf("tag1", "tag2", "tag3"))
 
-        // Try Delete tag tag2, dismissing the Compose confirmation dialog with Cancel
+        // Try Delete tag tag2, dismissing the Compose confirmation dialog with No
         val deleteTagTitle = getResourceString(R.string.delete_tag)
-        val confirmDeleteTagMessage = getQuantityString(R.plurals.confirm_delete_tag_notes, 3, "tag2", 3)
+        val confirmDeleteTagMessage = getResourceString(R.string.confirm_delete_tag)
 
         composeRule.onNode(trashButtonForTag("tag2")).performClick()
         composeRule.waitUntilExactlyOneExists(hasText(deleteTagTitle), TIMEOUT)
         composeRule.onNodeWithText(confirmDeleteTagMessage).assertIsDisplayed()
-        composeRule.onNodeWithText(getResourceString(R.string.cancel)).performClick()
+        composeRule.onNodeWithText(getResourceString(R.string.no)).performClick()
         composeRule.waitUntilDoesNotExist(hasText(deleteTagTitle), TIMEOUT)
 
         assertEquals(tagsBucket.count(), 3)
@@ -237,11 +237,11 @@ class TagsActivityTest : BaseUITest() {
         assertEquals(testData.notes[1].tags, listOf("tag2"))
         assertEquals(testData.notes[2].tags, listOf("tag1", "tag2", "tag3"))
 
-        // Delete tag tag2, confirming with Delete
+        // Delete tag tag2, confirming with Yes
         composeRule.onNode(trashButtonForTag("tag2")).performClick()
         composeRule.waitUntilExactlyOneExists(hasText(deleteTagTitle), TIMEOUT)
         composeRule.onNodeWithText(confirmDeleteTagMessage).assertIsDisplayed()
-        composeRule.onNodeWithText(getResourceString(R.string.delete)).performClick()
+        composeRule.onNodeWithText(getResourceString(R.string.yes)).performClick()
 
         composeRule.waitUntil(TIMEOUT) { tagsBucket.count() == 2 }
         assertEquals(tagsBucket.count(), 2)

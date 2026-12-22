@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.app.Activity.RESULT_OK
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -29,11 +30,9 @@ import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DeleteAccountRequestHandler
 import com.automattic.simplenote.utils.DialogUtils
 import com.automattic.simplenote.utils.HtmlCompat
-import com.automattic.simplenote.utils.LogoutSafetyUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
-import com.automattic.simplenote.utils.destructiveAlertDialogBuilder
 import com.automattic.simplenote.utils.locale.AppLanguage
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.simperium.Simperium
@@ -104,17 +103,11 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             } else if (PreferencesStreams.isImportRunning) {
                 toast(R.string.import_in_progress_log_out)
             } else {
-                unsyncedNotesCheck = LogoutSafetyUtils.checkUnsyncedNotesAndLogOut(
-                    context = requireContext(),
-                    scope = viewLifecycleOwner.lifecycleScope,
-                    repository = notesRepository,
-                    inFlight = unsyncedNotesCheck,
-                    onExportUnsynced = {
-                        exportUnsyncedLauncher.launch(
-                            LogoutSafetyUtils.createExportDocumentIntent(requireContext())
-                        )
-                    },
-                    onLogOut = ::logOut,
+                unsyncedNotesCheck = PreferencesStreams.hasUnsyncedNotes(
+                    viewLifecycleOwner.lifecycleScope,
+                    notesRepository,
+                    unsyncedNotesCheck,
+                    ::onUnsyncedNotesChecked
                 )
             }
             true
@@ -311,7 +304,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         val deleteAccountHandler: DeleteAccountRequestHandler = DeleteAccountRequestHandlerImpl(this)
 
         val userEmail = mSimperium.user.email
-        destructiveAlertDialogBuilder(context)
+        MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.delete_account)
             .setMessage(getString(R.string.delete_account_email_message, userEmail))
             .setPositiveButton(R.string.delete_account) { _, _ ->
@@ -380,13 +373,49 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     private fun onDocumentResult(result: ActivityResult, onDocument: (Uri) -> Unit) {
-        LogoutSafetyUtils.handleExportDocumentResult(requireContext(), result, onDocument)
+        val resultData = result.data
+        if (result.resultCode != RESULT_OK || resultData == null) {
+            return
+        }
+
+        val uri = resultData.data
+        if (uri == null) {
+            toast(R.string.export_message_failure)
+            return
+        }
+
+        onDocument(uri)
+    }
+
+    // LogOutTask's onPostExecute: the view lifecycle scope cancels this delivery when the view
+    // dies, which is when the legacy WeakReference guard returned early.
+    private fun onUnsyncedNotesChecked(hasUnsyncedNotes: Boolean) {
+        // Safety first! Check if any notes are unsynced and warn the user if so.
+        if (!hasUnsyncedNotes) {
+            logOut()
+            return
+        }
+
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.unsynced_notes)
+            .setMessage(R.string.unsynced_notes_message)
+            .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOut() }
+            .setNeutralButton(R.string.export_unsynced_notes) { _, _ ->
+                exportUnsyncedLauncher.launch(NotesExport.createDocumentIntent(requireContext()))
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun logOut() {
         // The import keeps saving notes after logout empties the store, so it has to finish first.
         if (PreferencesStreams.isImportRunning) {
             toast(R.string.import_in_progress_log_out)
+            return
+        }
+        // Nor while an export is still reading the notes.
+        if (PreferencesStreams.isExportRunning) {
+            toast(R.string.export_in_progress_log_out)
             return
         }
 

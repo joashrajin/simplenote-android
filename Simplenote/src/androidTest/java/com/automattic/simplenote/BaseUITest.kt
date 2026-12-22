@@ -67,11 +67,6 @@ open class BaseUITest {
         return targetContext.resources.getString(id, *args)
     }
 
-    protected fun getQuantityString(id: Int, quantity: Int, vararg args: Any): String {
-        val targetContext: Context = InstrumentationRegistry.getInstrumentation().targetContext
-        return targetContext.resources.getQuantityString(id, quantity, *args)
-    }
-
     protected fun getRandomString(len: Int): String {
         return getRandomStringOfLen(len)
     }

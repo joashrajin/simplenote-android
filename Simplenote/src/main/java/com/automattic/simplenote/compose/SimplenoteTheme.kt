@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import com.automattic.simplenote.R
 
@@ -66,7 +65,6 @@ data class SimplenoteExtraColors(
     val editorSearchHighlightBackground: Color,
     val emptyImage: Color,
     val toolbarIcon: Color,
-    val destructiveText: Color,
     /** `listBackgroundSelector` is a per-style drawable, so it crosses the bridge as a res id. */
     val listBackgroundSelectorRes: Int,
 )
@@ -125,7 +123,6 @@ private fun Context.resolveExtraColors() = SimplenoteExtraColors(
     editorSearchHighlightBackground = attrColor(R.attr.editorSearchHighlightBackgroundColor, Color.Unspecified),
     emptyImage = attrColor(R.attr.emptyImageColor, Color.Unspecified),
     toolbarIcon = attrColor(R.attr.toolbarIconColor, Color.Unspecified),
-    destructiveText = Color(ContextCompat.getColor(this, R.color.text_button_red)),
     listBackgroundSelectorRes = attrResourceId(R.attr.listBackgroundSelector),
 )
 

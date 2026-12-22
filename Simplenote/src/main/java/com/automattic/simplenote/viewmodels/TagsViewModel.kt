@@ -135,21 +135,7 @@ class TagsViewModel @Inject constructor(
             if (tagsRepository.isTagOnNotes(tagItem.tag)) {
                 _event.postValue(TagsEvent.DeleteTagEvent(tagItem))
             } else {
-                tagsRepository.deleteTag(tagItem.tag)
-                AnalyticsTracker.track(
-                    AnalyticsTracker.Stat.TAG_MENU_DELETED,
-                    AnalyticsTracker.CATEGORY_TAG,
-                    "list_trash_button"
-                )
-                _event.postValue(TagsEvent.TagDeletedUndoEvent(tagItem.tag.name))
-            }
-        }
-    }
-
-    fun undoDeleteTag(tagName: String) {
-        viewModelScope.launch {
-            if (tagsRepository.saveTag(tagName)) {
-                requestUiState()
+                deleteTag(tagItem)
             }
         }
     }
@@ -186,7 +172,6 @@ sealed class TagsEvent {
     object FinishEvent : TagsEvent()
     data class EditTagEvent(val tagItem: TagItem) : TagsEvent()
     data class DeleteTagEvent(val tagItem: TagItem) : TagsEvent()
-    data class TagDeletedUndoEvent(val tagName: String) : TagsEvent()
     // The one sanctioned change to this frozen ViewModel: the event used to leak the long-pressed
     // View through the VM; it now carries the tapped TagItem and the activity anchors the
     // haptic/toast itself.

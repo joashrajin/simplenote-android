@@ -48,7 +48,6 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowActivity.IntentForResult
 import org.robolectric.shadows.ShadowDialog
-import java.time.Duration
 
 /**
  * Pins the NotesActivity entry points that the other NotesActivity tests leave open, before the
@@ -84,7 +83,6 @@ class NotesActivityCallbacksCharacterizationTest {
 
     @After
     fun tearDown() {
-        ScreenshotHarness.settle()
         AnalyticsTracker.isAnalyticsEnabled = { Simplenote.analyticsIsEnabled() }
         trackers().clear()
         NoteListAdapter.setDiffExecutorForTesting(null)
@@ -259,7 +257,7 @@ class NotesActivityCallbacksCharacterizationTest {
         tracker.calls.clear()
 
         activity.trashNote("note-1", true)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        idle()
 
         assertEquals(listOf(listOf("note-1") to true), repository.trashed)
         assertEquals(appContext().getString(R.string.note_deleted), undoBarText(activity))

@@ -19,3 +19,6 @@ jobs:
       label-success-message: 'Thanks for reporting! 👍'
     secrets:
       github-token: ${{ secrets.DANGERMATTIC_GITHUB_TOKEN }}
+    # The reusable workflow's job asks for this; a caller that grants less fails at startup.
+    permissions:
+      issues: write

@@ -14,33 +14,60 @@ if part == 'trunk':
     /** [client] with a pool''')
     old = old.replace('    fun guardSockets', '    fun guardQueue(queue: com.simperium.client.Channel.Serializer) = queue\n\n    fun guardSockets')
     open(BW, 'w').write(old)
-elif part == 'as-reviewed':
-    old = subprocess.check_output(['git', 'show', '0530d189d7e04049610378bf497bc10afc49897b:' + BW], text=True)
-    open(BW, 'w').write(old.replace('    /** [sockets] whose', '    fun guardQueue(queue: com.simperium.client.Channel.Serializer) = queue\n\n    /** [sockets] whose'))
+elif part == 'round-2':
+    old = subprocess.check_output(['git', 'show', '9d6d52b9958455cbf24c9cdf1c425333da26d476:' + BW], text=True)
+    open(BW, 'w').write(old)
 elif part == 'forget-all-at-marker':
     edit(BW, ('        val lastLogin = changeLogins.put(name, nextLogin) ?: FIRST_LOGIN\n', '        val lastLogin = changeLogins.put(name, nextLogin) ?: FIRST_LOGIN\n        (channels[name] as Channel).reset()\n'))
-elif part == 'no-answers-before-marker':
-    edit(BW, ('if (localChange.login == login && (givenUpLogins', 'if (localChange.login < 0 && (givenUpLogins'))
 elif part == 'no-answers-at-marker':
-    edit(BW, ('        giveUpOnEarlierChanges(bucketName)\n        // The ones', '        // The ones'))
+    edit(BW, ('                        giveUpOnEarlierChanges(threads.getValue(channel).removePrefix(CHANGE_THREAD_PREFIX))\n', ''))
 elif part == 'old-changes-are-sent':
     edit(BW, ('(localChanges[JSONObject(content).optString(Change.CHANGE_ID_KEY)]?.login ?: login) == login', 'content.isNotEmpty()'),
-         ('if (localChange != null && localChange.login != login) {', 'if (localChange != null && localChange.login < 0) {'))
+         ('            if (isOld(change)) {\n                // The socket', '            if (login < 0) {\n                // The socket'))
 elif part == 'kept-back-changes-stay-sent':
-    edit(BW, ('if (localChange != null && localChange.login != login) {', 'if (localChange != null && localChange.login < 0) {'))
+    edit(BW, ('            if (isOld(change)) {\n                // The socket', '            if (login < 0) {\n                // The socket'))
+elif part == 'marker-on-every-socket':
+    edit(BW, ('        private val answeredLogins: MutableMap<String, Int>,\n', '        unused: MutableMap<String, Int>,\n'),
+         ('        private val logins = ConcurrentHashMap<String, Int>()\n', '        private val logins = ConcurrentHashMap<String, Int>()\n        private val answeredLogins = HashMap<String, Int>()\n'))
+elif part == 'no-marker':
+    # As "nobody is logged in": the change thread is trusted again as soon as there is a new login.
+    edit(BW, ('changeLogins[name] ?: FIRST_LOGIN else null', 'socketLogin else null'),
+         ('    private inner class SocketListener', '    @Volatile\n    private var socketLogin = FIRST_LOGIN\n\n    private inner class SocketListener'),
+         ('            logins[channel] = startLogin\n', '            logins[channel] = startLogin\n            socketLogin = startLogin\n'))
+elif part == 'p1-nothing-queued-again':
+    edit(BW, ('        if (nextLogin == login) {', '        if (nextLogin < 0) {'))
+elif part == 'p1-all-queued-again':
+    edit(BW, ('waiting.filter { it.isDropped }.forEach', 'waiting.forEach'), ('if (newest.isDropped && ', 'if ('), ('else if (newest.isDropped)', 'else'))
+elif part == 'p1-applied-counts-as-dropped':
+    edit(BW, ('            if (ghost != null) noteApplied(ghost)\n', ''))
+elif part == 'p1-taken-up-counts-as-dropped':
+    edit(BW, ('            if (!change.isAcknowledged) noteTakenUp(change)\n', ''), ('            noteTakenUp(change)\n\n', ''))
+elif part == 'p2-dropped-remove-stays-dropped':
+    edit(BW, ('                channel.queueLocalDeletion(DeletedEntity(key))\n', '                channel.hashCode()\n'))
+elif part == 'p2-modify-before-remove':
+    edit(BW, ('            val newest = waiting.last()\n', '            val newest = waiting.lastOrNull { it.change.isModifyOperation } ?: waiting.last()\n'))
+elif part == 'p3-any-login':
+    edit(BW, ('        if (nextLogin == login) {', '        if (nextLogin <= login) {'))
+elif part == 'p1-p3-all-of-any-login':
+    edit(BW, ('        if (nextLogin == login) {', '        if (nextLogin <= login) {'),
+         ('for ((key, waiting) in waitingChangesOf(bucketName).groupBy', 'for ((key, waiting) in localChangesOf(bucketName).filter { it.login == threadLogin() && !it.isSent }.groupBy'),
+         ('waiting.filter { it.isDropped }.forEach', 'waiting.forEach'), ('if (newest.isDropped && ', 'if ('), ('else if (newest.isDropped)', 'else'))
+elif part == 'p4-marker-in-first-login':
+    edit(BW, ('                        if (firstLogins[channel] != channelLogin) {', '                        if (channelLogin != FIRST_LOGIN) {'))
+elif part == 'p4-first-login-not-set':
+    edit(BW, ('                changeLogins[thread] = startLogin\n', ''))
+elif part == 'p5-refused-queued-again':
+    edit(BW, ('                change.incrementRetryCount()\n', ''))
+elif part == 'p6-record-removed':
+    edit(BW, ('.forEach { changeQueue?.onDequeueChange(it.change) }', '.forEach { changeQueue?.onDequeueChange(it.change); localChanges.remove(it.change.changeId) }'))
+elif part == 'no-answers-before-marker':
+    edit(BW, ('if (localChange.login == login && (givenUpLogins', 'if (localChange.login < 0 && (givenUpLogins'))
 elif part == 'asks-for-old-notes':
     edit(BW, ('== null && (threadLogin() ?: login) == login', '== null'))
 elif part == 'unknown-changes-stay-here':
     edit(BW, ('?.login ?: login) == login', '?.login) == login'))
-elif part == 'no-requeue':
-    edit(BW, ('for (waiting in localChangesOf(bucketName)) {', 'for (waiting in localChangesOf(bucketName).take(0)) {'))
 elif part == 'logout-keeps-stored-changes':
     edit(BW, ('                    changeQueue?.reset(bucket)\n', ''))
-elif part == 'marker-without-a-logout':
-    edit(BW, ('(markedLogins.put(channel, channelLogin) ?: FIRST_LOGIN) != channelLogin', 'markedLogins.put(channel, channelLogin) != channelLogin'))
-elif part == 'marker-on-every-socket':
-    edit(BW, ('        private val markedLogins: MutableMap<String, Int>,\n', '        unused: MutableMap<String, Int>,\n'),
-         ('        private val logins = ConcurrentHashMap<String, Int>()\n', '        private val logins = ConcurrentHashMap<String, Int>()\n        private val markedLogins = HashMap<String, Int>()\n'))
 elif part == 'to-int':
     edit(BW, ('.toIntOrNull()?.takeIf', '.toInt().takeIf'))
 elif part == 'any-marker':
@@ -56,11 +83,6 @@ elif part == 'change-thread-waits':
     edit(BW, ("currentTask.get()?.isInPool ?: (threadLogin() == null)", "true"))
 elif part == 'change-thread-unguarded':
     edit(BW, ('changeLogins[name] ?: FIRST_LOGIN else null', 'null else null'))
-elif part == 'no-marker':
-    # As "nobody is logged in": the change thread is trusted again as soon as there is a new login.
-    edit(BW, ('changeLogins[name] ?: FIRST_LOGIN else null', 'socketLogin else null'),
-         ('    private inner class SocketListener', '    @Volatile\n    private var socketLogin = FIRST_LOGIN\n\n    private inner class SocketListener'),
-         ('logins[message.substringBefore(\':\')] = login', 'logins[message.substringBefore(\':\')] = login\n                        socketLogin = login'))
 elif part == 'sockets-unguarded':
     # Only the markers are left.
     edit(BW, ('} else if (channelLogin == login) {', '} else {'), ('runAs(Task(channelLogin, isInPool = false)) {', 'run {'))

@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [with-fix-1, with-fix-2, trunk, no-lock-around-version-check, change-thread-unguarded, no-marker, sockets-unguarded, forget-sent-changes-on-main, version-check-unlocked, with-488]
+        part: [with-fix-1, with-fix-2, trunk, no-lock-around-version-check, change-thread-unguarded, no-marker, sockets-unguarded, forget-sent-changes-on-main, version-check-unlocked, change-thread-waits, with-488]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

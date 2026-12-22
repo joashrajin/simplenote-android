@@ -15,11 +15,9 @@ if part == 'trunk':
     open(BW, 'w').write(old)
 elif part == 'no-lock-around-version-check':
     # The change thread writes nothing old, but reads and writes without waiting for the logout.
-    edit(BW, ('''        val isWritten = lock.read {
-            val writeLogin = threadLogin() ?: login
-            (writeLogin == login).also { isCurrent -> if (isCurrent) write() }
-        }''', '''        val writeLogin = threadLogin() ?: login
-        val isWritten = (writeLogin == login).also { isCurrent -> if (isCurrent) write() }'''))
+    edit(BW, ('        val isWritten = unlessLoggingOut {', '        val isWritten = run {'))
+elif part == 'change-thread-waits':
+    edit(BW, ("currentTask.get()?.isInPool ?: (threadLogin() == null)", "true"))
 elif part == 'change-thread-unguarded':
     edit(BW, ('changeLogins[name] ?: FIRST_LOGIN else null', 'null else null'))
 elif part == 'no-marker':
@@ -29,11 +27,11 @@ elif part == 'no-marker':
          ('logins[message.substringBefore(\':\')] = login', 'logins[message.substringBefore(\':\')] = login\n                        socketLogin = login'))
 elif part == 'sockets-unguarded':
     # Only the markers are left.
-    edit(BW, ('} else if (channelLogin == login) {', '} else {'), ('runAs(Task(channelLogin)) {', 'run {'))
+    edit(BW, ('} else if (channelLogin == login) {', '} else {'), ('runAs(Task(channelLogin, isInPool = false)) {', 'run {'))
 elif part == 'forget-sent-changes-on-main':
     edit(BW, ('                override fun reset() = Unit\n', ''))
 elif part == 'version-check-unlocked':
-    edit(BW, ('lock.read { ghosts.hasChangeVersion(bucket) }', 'ghosts.hasChangeVersion(bucket)'))
+    edit(BW, ('            unlessLoggingOut { ghosts.hasChangeVersion(bucket) } ?: false', '            ghosts.hasChangeVersion(bucket)'))
 elif part == 'with-488':
     F = 'Simplenote/src/main/java/com/automattic/simplenote/NoteEditorFragment.kt'
     edit(F, ('import com.simperium.client.refuseRemoteChange\n', ''),

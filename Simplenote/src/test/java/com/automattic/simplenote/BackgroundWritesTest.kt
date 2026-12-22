@@ -22,6 +22,7 @@ import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoMoreInteractions
 import org.robolectric.RobolectricTestRunner
@@ -140,6 +141,33 @@ class BackgroundWritesTest {
         verify(queue).onSendChange(change)
         val answer = """{"clientid":"","id":"$KEY","ccids":["${change.changeId}"],"error":409}"""
         verify(simperiumChannel).receiveMessage("c:[$answer]")
+    }
+
+    // The bucket's thread is still at what came before the logout. It looks a note up to change it or to send a change.
+    @Test
+    fun onlyWhatSimperiumDroppedIsQueuedAgainAtTheNextLogin() {
+        val simperiumChannel = mock<Channel>()
+        guardedChannel(simperiumChannel)
+        val guardedQueue = backgroundWrites.guardQueue(mock())
+        val ghosts = backgroundWrites.guard(fixture.ghosts)
+        val modify = Change(Change.OPERATION_MODIFY, bucket.name, KEY)
+
+        for (isLookedUpToSend in listOf(true, false)) {
+            logOut()
+            fixture.addSyncedNote(KEY, "synced")
+            guardedQueue.onQueueChange(modify)
+            guardedQueue.onQueueChange(Change(Change.OPERATION_REMOVE, bucket.name, KEY))
+            clearInvocations(simperiumChannel)
+
+            thread(name = "simperium.processor.${bucket.name}") {
+                ghosts.getGhost(bucket, KEY)
+                if (isLookedUpToSend) guardedQueue.onSendChange(modify)
+                // The marker of the login.
+                runCatching { ghosts.getGhost(bucket, if (isLookedUpToSend) "login/1" else "login/2") }
+            }.join(5_000)
+
+            verify(simperiumChannel, times(if (isLookedUpToSend) 0 else 1)).queueLocalDeletion(any())
+        }
     }
 
     @Test

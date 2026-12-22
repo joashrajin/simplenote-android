@@ -9,7 +9,7 @@ def edit(path, *pairs):
 part = sys.argv[1]
 if part == 'trunk':
     old = subprocess.check_output(['git', 'show', 'fa4c67c8f994ff2ac5d85cdee6baff34d9b8cd17:' + BW], text=True)
-    old = old.replace('    /** [client] with a pool', '''    fun guard(sockets: com.simperium.android.WebSocketManager.ConnectionProvider) = sockets
+    old = old.replace('    /** [client] with a pool', '''    fun guardSockets(sockets: com.simperium.android.WebSocketManager.ConnectionProvider) = sockets
 
     /** [client] with a pool''')
     open(BW, 'w').write(old)

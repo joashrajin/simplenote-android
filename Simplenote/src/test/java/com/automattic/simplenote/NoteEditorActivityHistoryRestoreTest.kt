@@ -204,8 +204,9 @@ class NoteEditorActivityHistoryRestoreTest {
         assertFalse("Restore has no note to save into yet", restoreButton.isEnabled)
 
         load.complete(Unit)
-        waitUntil("the editor shows the selected revision") { editor()?.text?.toString() == REVISION }
-        assertTrue(restoreButton.isEnabled)
+        waitUntil("Restore is enabled") { restoreButton.isEnabled }
+        assertNotNull(ReflectionHelpers.getField<Note?>(editorFragment(), "mNote"))
+        assertEquals(REVISION, editor()!!.text.toString())
 
         restoreButton.performClick()
         waitUntil("the restored revision is stored") { storedContent() == REVISION }

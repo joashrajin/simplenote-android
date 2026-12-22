@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        main: [trunk, fix, icon-off, box-off]
+        main: [with-autosave]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,7 +39,7 @@ jobs:
       - run: git diff $GITHUB_SHA --stat -- Simplenote/src/main
       - name: Tests
         run: |
-          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --continue --tests "*ProbePasteScreenshotTest" --tests "*SimplenoteEditTextPasteOverCheckboxTest" --tests "*ChecklistUndoKeeperBenchmarkTest" --tests "*SimplenoteEditTextUndo*" 2>&1 | grep -v "^\s*at " | tail -80 || true
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --continue --tests "*SimplenoteEditTextPasteOverCheckboxTest" --tests "*ChecklistUndoKeeperBenchmarkTest" --tests "com.automattic.simplenote.widgets.SimplenoteEditText*" 2>&1 | grep -v "^\s*at " | tail -80 || true
           python3 - <<'PY'
           import glob, re, xml.etree.ElementTree as ET
           for f in sorted(glob.glob('Simplenote/build/test-results/testDebugUnitTest/*.xml')):

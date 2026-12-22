@@ -270,6 +270,7 @@ class NotesActivityTabletPaneAutosaveTest {
 
         whileASaveReadsTheNote(background) { controller.get().showDetailPlaceholder() }
 
+        assertNull(paneKey())
         assertEquals(TYPED_CONTENT, newestContent(OPEN_KEY))
     }
 

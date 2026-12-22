@@ -1,0 +1,112 @@
+name: Probe
+
+on:
+  push:
+    branches:
+      - joashrajin/probe/review-fixes-dec22
+
+permissions:
+  contents: read
+
+jobs:
+  with-fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-v2-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-v2-
+      - name: Tests
+        run: |
+          true
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --continue --tests "com.automattic.simplenote.NoteEditorActivityHistoryRestoreTest" --tests "com.automattic.simplenote.NoteEditorActivityShareRestoreTest" --tests "com.automattic.simplenote.NotesActivityTabletResumeSelectionTest" --tests "com.automattic.simplenote.NotesActivityHistoryRotationTest" --tests "com.automattic.simplenote.HistoryBottomSheet*" --tests "com.automattic.simplenote.ShareBottomSheetDialogTest" --tests "com.automattic.simplenote.NoteEditorFragmentHistoryRemoteUpdateTest" --tests "com.automattic.simplenote.NotesActivityTabletTrashedNoteTest" --tests "com.automattic.simplenote.NotesActivityTabletPaneStaleSaveTest" --tests "com.automattic.simplenote.NoteEditorActivityRecreationTest" --tests "com.automattic.simplenote.NoteEditorFragmentShareCollaborateTest" 2>&1 | grep -v "^\s*at " | tail -150 || true
+          python3 probe/failures.py
+  without-fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-v2-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-v2-
+      - name: Tests
+        run: |
+          git checkout edbe4bc5f -- Simplenote/src/main
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --continue --tests "com.automattic.simplenote.NoteEditorActivityHistoryRestoreTest" --tests "com.automattic.simplenote.NoteEditorActivityShareRestoreTest" --tests "com.automattic.simplenote.NotesActivityTabletResumeSelectionTest" --tests "com.automattic.simplenote.NotesActivityHistoryRotationTest" --tests "com.automattic.simplenote.HistoryBottomSheet*" --tests "com.automattic.simplenote.ShareBottomSheetDialogTest" --tests "com.automattic.simplenote.NoteEditorFragmentHistoryRemoteUpdateTest" --tests "com.automattic.simplenote.NotesActivityTabletTrashedNoteTest" --tests "com.automattic.simplenote.NotesActivityTabletPaneStaleSaveTest" --tests "com.automattic.simplenote.NoteEditorActivityRecreationTest" --tests "com.automattic.simplenote.NoteEditorFragmentShareCollaborateTest" 2>&1 | grep -v "^\s*at " | tail -150 || true
+          python3 probe/failures.py
+  rotation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['17', '21']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '${{ matrix.java }}'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-v2-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-v2-
+      - name: Tests
+        run: |
+          mv probe /tmp/probe
+          git checkout -q fa4c67c8f994ff2ac5d85cdee6baff34d9b8cd17
+          mv /tmp/probe probe
+          cp probe/NotesActivityHistoryRotationProbeTest.kt.txt Simplenote/src/test/java/com/automattic/simplenote/NotesActivityHistoryRotationProbeTest.kt
+          ./gradlew :Simplenote:compileDebugUnitTestKotlin > /dev/null
+          for i in 1 2 3 4 5 6; do (while :; do :; done) & done
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --continue --tests "com.automattic.simplenote.NotesActivityHistoryRotationProbeTest" 2>&1 | grep -v "^\s*at " | tail -150 || true
+          python3 probe/failures.py
+  old-serializer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-v2-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-v2-
+      - name: Tests
+        run: |
+          mv probe /tmp/probe
+          git fetch -q origin stitch/linear-checklist-serialization-jm0-4a989b55-0ed2-4375-8fef-ddc632a85c8f
+          git checkout -q FETCH_HEAD
+          mv /tmp/probe probe
+          git checkout -q fa4c67c8f994ff2ac5d85cdee6baff34d9b8cd17 -- Simplenote/src/main
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --continue --tests "com.automattic.simplenote.widgets.SimplenoteEditTextContentExportTest" 2>&1 | grep -v "^\s*at " | tail -150 || true
+          python3 probe/failures.py

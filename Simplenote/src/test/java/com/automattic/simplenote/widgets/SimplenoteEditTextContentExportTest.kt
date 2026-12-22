@@ -246,30 +246,21 @@ class SimplenoteEditTextContentExportTest {
      * whose text moves again for every checkbox replaced in it, has to read them all.
      */
     @Test
-    fun exportScalesNearLinearlyFrom1000To2000Checkboxes() {
-        val note1000 = countingChecklistEditText(1_000)
-        val note2000 = countingChecklistEditText(2_000)
+    fun exportReadsEachCharacterAndCheckboxOnce() {
+        for (count in listOf(1_000, 2_000)) {
+            val editText = countingChecklistEditText(count)
+            val editable = editText.text as CountingEditable
 
-        for (export in listOf(SimplenoteEditText::plainTextContent, SimplenoteEditText::previewTextContent)) {
-            val reads1000 = countReads(note1000, 1_000, export)
-            val reads2000 = countReads(note2000, 2_000, export)
-            val ratio = reads2000.toDouble() / reads1000
+            for (export in listOf(SimplenoteEditText::plainTextContent, SimplenoteEditText::previewTextContent)) {
+                editable.resetCounts()
 
-            assertTrue("Expected ${export.name} 2000/1000 read ratio < 2.5x, was ${ratio}x", ratio < 2.5)
+                assertTrue(export(editText).isNotEmpty())
+
+                assertEquals(editable.length - count, editable.charactersRead)
+                assertEquals(listOf<Class<*>?>(CheckableSpan::class.java), editable.spanQueries)
+                assertEquals(2 * count, editable.spanPositionsRead)
+            }
         }
-    }
-
-    // Returns how many characters and span positions one export reads.
-    private fun countReads(editText: SimplenoteEditText, count: Int, export: (SimplenoteEditText) -> String): Int {
-        val editable = editText.text as CountingEditable
-        editable.resetCounts()
-
-        assertTrue(export(editText).isNotEmpty())
-
-        assertEquals(editable.length - count, editable.charactersRead)
-        assertEquals(listOf<Class<*>?>(CheckableSpan::class.java), editable.spanQueries)
-        assertEquals(2 * count, editable.spanPositionsRead)
-        return editable.charactersRead + editable.spanPositionsRead
     }
 
     private fun editText(content: String) = SimplenoteEditText(context).also {

@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.SpannableStringBuilder
@@ -9,6 +10,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.utils.MatchOffsetHighlighter
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.widgets.CheckableSpan
@@ -18,6 +20,7 @@ import com.simperium.client.Ghost
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.RemoteChange
 import com.simperium.util.JSONDiff
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
@@ -67,6 +70,7 @@ class NotesActivityTabletPaneAutosaveTest {
     private lateinit var application: Simplenote
     private lateinit var controller: ActivityController<NotesActivity>
     private var savedContents: SavedContents? = null
+    private var bucketSpy: Bucket<Note>? = null
 
     @Before
     fun prepareApplication() {
@@ -82,6 +86,8 @@ class NotesActivityTabletPaneAutosaveTest {
     @After
     fun closeNotes() {
         savedContents?.let { application.mBuckets.notes.removeOnSaveObjectListener(it) }
+        // Its answers hold this test, and with it the activity.
+        bucketSpy?.let { reset(it) }
         runCatching { controller.pause().stop().destroy() }
     }
 
@@ -329,11 +335,7 @@ class NotesActivityTabletPaneAutosaveTest {
         // A paused but visible pane, as in multi-window mode before Android 10, still takes typing.
         controller.pause()
         idle()
-        val note: Note = application.mBuckets.notes.get(OPEN_KEY)
-        note.content = NEWER_CONTENT
-        note.save()
-        waitUntil("the newer note is stored") { storedContent(OPEN_KEY) == NEWER_CONTENT }
-        settle()
+        changeStoredNote(NEWER_CONTENT)
         val background = holdBackgroundSaves()
         editor().setText(TYPED_CONTENT)
         autosave().run()
@@ -344,9 +346,149 @@ class NotesActivityTabletPaneAutosaveTest {
         background.stopHolding()
         settle()
 
-        assertEquals(NEWER_CONTENT, storedContent(OPEN_KEY))
+        assertStoredNoteIsShownAndEditsAreInOneNewNote("$TYPED_CONTENT, and more")
+    }
+
+    @Test
+    fun aResumedPaneKeepsTypingThatSkippedTheStoredNoteInTheSameNewNote() {
+        openNotes()
+
+        resumeIntoConflict(typedBeforeStoredNoteShows = ", and more")
+        assertEquals("$TYPED_CONTENT, and more", editor().plainTextContent)
+        settle()
+
+        assertStoredNoteIsShownAndEditsAreInOneNewNote("$TYPED_CONTENT, and more")
+    }
+
+    @Test
+    fun aPausedPaneThatSkippedTheStoredNoteKeepsItsTypingInOneNewNoteOnceResumed() {
+        openNotes()
+        controller.pause()
+        idle()
+        changeStoredNote(NEWER_CONTENT)
+        val background = holdBackgroundSaves()
+        var typed = TYPED_CONTENT
+        editor().setText(typed)
+
+        // Each autosave keeps the typing aside, and more typing comes before the pane shows the stored note.
+        repeat(3) { round ->
+            autosave().run()
+            background.runNext()
+            typed += ", round $round"
+            editor().setText(typed)
+            idle()
+        }
+        assertEquals(typed, editor().plainTextContent)
+
+        // The autosave after the resume runs before the pane has read the stored note.
+        val noteLoad = holdNoteLoads()
+        controller.resume()
+        autosave().run()
+        background.stopHolding()
+        noteLoad.complete(Unit)
+        settle()
+
+        assertStoredNoteIsShownAndEditsAreInOneNewNote(typed)
+    }
+
+    @Test
+    fun aSaveBeforeAResumedPaneHasReadTheStoredNoteDoesNotOverwriteIt() {
+        openNotes()
+        controller.pause()
+        idle()
+        changeStoredNote(NEWER_CONTENT)
+        editor().setText(TYPED_CONTENT)
+        val noteLoad = holdNoteLoads()
+        controller.resume()
+
+        pane().saveNoteNow()
+        assertEquals(NEWER_CONTENT, newestContent(OPEN_KEY))
+
+        noteLoad.complete(Unit)
+        settle()
+        assertStoredNoteIsShownAndEditsAreInOneNewNote(TYPED_CONTENT)
+    }
+
+    @Test
+    fun aRemoteChangeDuringAConflictMergesWithTheStoredNoteOnly() {
+        openNotes()
+        markSynced(OPEN_KEY)
+        resumeIntoConflict(typedBeforeStoredNoteShows = ", and more")
+
+        applyRemoteHeading(OPEN_KEY)
+        assertEquals(HEADING + NEWER_CONTENT, storedContent(OPEN_KEY))
+        settle()
+
+        assertStoredNoteIsShownAndEditsAreInOneNewNote("$TYPED_CONTENT, and more", HEADING + NEWER_CONTENT)
+    }
+
+    @Test
+    fun historyDuringAConflictOpensOnTheStoredNote() {
+        openNotes()
+        markSynced(OPEN_KEY, version = 2)
+        resumeIntoConflict(typedBeforeStoredNoteShows = ", and more")
+
+        pane().showHistory()
+
+        // Restore saves over the note the sheet was opened for.
         assertEquals(NEWER_CONTENT, editor().plainTextContent)
-        assertTrue("$TYPED_CONTENT, and more" in storedContents())
+        idle()
+        pane().onHistoryCancelClicked()
+        settle()
+        assertStoredNoteIsShownAndEditsAreInOneNewNote("$TYPED_CONTENT, and more")
+    }
+
+    @Test
+    fun aNoteDeletedDuringAConflictLeavesOneNewNote() {
+        openNotes()
+        resumeIntoConflict(typedBeforeStoredNoteShows = ", and more")
+        application.mBuckets.notes.get(OPEN_KEY).delete()
+        waitWithoutTheMainThread("the note is deleted") { storedContent(OPEN_KEY) == null }
+
+        // What the host does when the note is deleted elsewhere.
+        pane().leaveRemovedNote()
+        controller.get().showDetailPlaceholder()
+        settle()
+
+        assertEquals(listOf(OTHER_CONTENT, "$TYPED_CONTENT, and more").sorted(), storedContents().sorted())
+    }
+
+    @Test
+    fun aCheckboxTappedBeforeThePaneEmptiesIsStored() {
+        openNotes(openContent = "- [ ] Milk")
+        editor().text.getSpans(0, editor().length(), CheckableSpan::class.java).single().onClick(editor())
+        idle()
+
+        controller.get().showDetailPlaceholder()
+
+        assertNull(paneKey())
+        assertEquals("- [x] Milk", newestContent(OPEN_KEY))
+    }
+
+    @Test
+    fun aCheckboxTapNotReportedBeforeThePaneEmptiesIsStored() {
+        openNotes(openContent = "- [ ] Milk")
+
+        // A tap changes the box at once, but the editor only hears of it from a message posted for later.
+        editor().text.getSpans(0, editor().length(), CheckableSpan::class.java).single().isChecked = true
+        controller.get().showDetailPlaceholder()
+
+        assertEquals("- [x] Milk", newestContent(OPEN_KEY))
+    }
+
+    @Test
+    fun aCheckboxTappedInANoteDeletedElsewhereIsSavedAsANewNote() {
+        openNotes(openContent = "- [ ] Milk")
+        editor().text.getSpans(0, editor().length(), CheckableSpan::class.java).single().onClick(editor())
+        idle()
+        application.mBuckets.notes.get(OPEN_KEY).delete()
+        waitWithoutTheMainThread("the note is deleted") { storedContent(OPEN_KEY) == null }
+
+        pane().leaveRemovedNote()
+        controller.get().showDetailPlaceholder()
+        settle()
+
+        assertEquals(listOf("- [x] Milk", OTHER_CONTENT), storedContents().sorted())
     }
 
     @Test
@@ -382,6 +524,61 @@ class NotesActivityTabletPaneAutosaveTest {
             paneKey() == OPEN_KEY && editor().plainTextContent == openContent
         }
         settle()
+    }
+
+    // What a sync from another device, or another editor, leaves in the bucket while the pane is away.
+    private fun changeStoredNote(content: String) {
+        val note: Note = application.mBuckets.notes.get(OPEN_KEY)
+        note.content = content
+        note.save()
+        waitUntil("the newer note is stored") { storedContent(OPEN_KEY) == content }
+        settle()
+    }
+
+    /**
+     * Types in the paused pane after its note changed elsewhere, and resumes it. The pane keeps the typing in a new
+     * note, and would show the stored one next, but [typedBeforeStoredNoteShows] comes first.
+     */
+    private fun resumeIntoConflict(typedBeforeStoredNoteShows: String) {
+        controller.pause()
+        idle()
+        changeStoredNote(NEWER_CONTENT)
+        editor().setText(TYPED_CONTENT)
+        val notes = application.mBuckets.notes
+        val bucket: Bucket<Note> = spy(notes)
+        val hasTyped = AtomicBoolean()
+        doAnswer {
+            if (!hasTyped.getAndSet(true)) {
+                Handler(Looper.getMainLooper()).postAtFrontOfQueue { editor().append(typedBeforeStoredNoteShows) }
+            }
+            notes.newObject()
+        }.whenever(bucket).newObject()
+        bucketSpy = bucket
+        ReflectionHelpers.setField(pane(), "mNotesBucket", bucket)
+
+        controller.resume()
+        waitUntil("the pane kept the typing aside") { editor().plainTextContent != TYPED_CONTENT }
+    }
+
+    private fun assertStoredNoteIsShownAndEditsAreInOneNewNote(edits: String, stored: String = NEWER_CONTENT) {
+        assertEquals(stored, storedContent(OPEN_KEY))
+        assertEquals(stored, editor().plainTextContent)
+        assertEquals(listOf(stored, OTHER_CONTENT, edits).sorted(), storedContents().sorted())
+    }
+
+    /** From now on, the pane gets a note it reads only once the returned value is complete. */
+    private fun holdNoteLoads(): CompletableDeferred<Unit> {
+        val streams: NoteEditorStreams = ReflectionHelpers.getField(pane(), "mNoteEditorStreams")
+        val repository: NotesRepository = ReflectionHelpers.getField(streams, "notesRepository")
+        val mayLoad = CompletableDeferred<Unit>()
+        val heldRepository = object : NotesRepository by repository {
+            override suspend fun getNote(key: String): Note? {
+                mayLoad.await()
+                return repository.getNote(key)
+            }
+        }
+        ReflectionHelpers.setField(streams, "notesRepository", heldRepository)
+        return mayLoad
     }
 
     // The pane's autosave, which typing schedules. Run it to not wait for its delay.
@@ -547,10 +744,11 @@ class NotesActivityTabletPaneAutosaveTest {
     }
 
     // What the first sync of a note leaves behind: its stored copy is the server's first version.
-    private fun markSynced(key: String) {
+    private fun markSynced(key: String, version: Int = 1) {
         val bucket = application.mBuckets.notes
         val synced = JSONObject(bucket.get(key).properties.toString())
-        ReflectionHelpers.getField<GhostStorageProvider>(bucket, "mGhostStore").saveGhost(bucket, Ghost(key, 1, synced))
+        ReflectionHelpers.getField<GhostStorageProvider>(bucket, "mGhostStore")
+            .saveGhost(bucket, Ghost(key, version, synced))
     }
 
     // Another device put HEADING above the text. Returns once Simperium has stored the merged note.

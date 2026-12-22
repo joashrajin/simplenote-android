@@ -18,6 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.TimerTask
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.RejectedExecutionException
 
@@ -92,7 +93,7 @@ class ChangesAfterLoginTest {
         logInWithoutAReply(app)
         app.write("same", "new")
         awaitOnServer(app, "same", "new")
-        assertEquals("still sent again", emptyList<Change>(), sentChanges.filter { it.stopTimer() })
+        assertEquals("still sent again", emptyList<Change>(), sentChanges.filter { it.timer.cancel() })
         server.releaseReplies(pauseMillis = 5)
 
         app.assertSyncedWith(OTHER_ACCOUNT)
@@ -100,23 +101,32 @@ class ChangesAfterLoginTest {
         assertNotSent(oldChanges)
     }
 
+    // As with a tag of the same name in both accounts.
     @Test
-    fun aDeleteFromBeforeTheLogoutThatIsOnlySentAfterTheNextLoginStaysHere() {
+    fun aDeleteThatIsOnlyTakenUpAfterTheLogoutDoesNotReachTheNextAccount() {
+        server.await {
+            for ((account, bucket) in listOf(OLD_ACCOUNT, OTHER_ACCOUNT).flatMap { a -> BUCKETS.map { a to it } }) {
+                change(account, bucket, "shared", "in $account")
+            }
+        }
         val app = newApp().syncedWith(OLD_ACCOUNT)
-        // Offline, so that the delete is still ahead of everything the next login sends.
         app.disconnect()
-        app.delete("$OLD_ACCOUNT-0")
-        val oldChanges = app.allWaitingChanges()
-        assertEquals(app.buckets.size, oldChanges.size)
-
+        app.delete("shared")
         app.logOut()
+        app.takeUpQueuedChanges()
+        val oldChanges = app.buckets.keys.flatMap { app.sentChanges(it).values }
+        assertEquals(List(app.buckets.size) { "shared" }, oldChanges.map { it.key })
+        val timers = oldChanges.map { it.timer }
+
         server.requests.clear()
-        logInWithoutAReply(app)
-        app.write("$OLD_ACCOUNT-0", "new")
-        awaitOnServer(app, "$OLD_ACCOUNT-0", "new")
-        server.releaseReplies(pauseMillis = 5)
+        app.logIn(OTHER_ACCOUNT)
+        app.assertSyncedWith(OTHER_ACCOUNT)
+        assertEquals("still sent again", emptyList<TimerTask>(), timers.filter { it.cancel() })
+        // As if they had just gone off when they were stopped.
+        timers.forEach { it.run() }
 
         app.assertSyncedWith(OTHER_ACCOUNT)
+        assertEquals(List(app.buckets.size) { "in other" }, app.buckets.values.map { app.content(it, "shared") })
         assertNothingIsWaiting(app)
         assertNotSent(oldChanges)
     }
@@ -146,6 +156,22 @@ class ChangesAfterLoginTest {
         assertEquals(List(app.buckets.size) { "new" }, app.buckets.values.map { app.content(it, "same") })
         assertNothingIsWaiting(app)
         assertEquals("asked for the old account's", emptyList<String>(), server.requests.filter { ":e:same." in it })
+    }
+
+    // Its bucket's thread can still be busy with what came before the logout. Simperium tries again five seconds later.
+    @Test
+    fun aChangeThatSimperiumTookUpBeforeThereWasAConnectionIsStillSent() {
+        val app = newApp().syncedWith(OLD_ACCOUNT)
+        app.logOut()
+        app.write("typed", "new")
+        app.takeUpQueuedChanges()
+        assertEquals(List(app.buckets.size) { setOf("typed") }, app.buckets.keys.map { app.sentChanges(it).keys })
+
+        app.logIn(OTHER_ACCOUNT)
+
+        awaitOnServer(app, "typed", "new")
+        app.assertSyncedWith(OTHER_ACCOUNT)
+        assertNothingIsWaiting(app)
     }
 
     @Test
@@ -240,7 +266,8 @@ class ChangesAfterLoginTest {
             app.disconnect()
             app.write("$account-0", "$account here")
             app.write("offline", "new")
-            app.delete("$account-2")
+            // Simperium itself loses one of these with the process.
+            if (!isRestarted) app.delete("$account-2")
             server.await {
                 for (bucket in app.buckets.keys) {
                     server.change(server.account(account), bucket, "$account-0", content("$account there"))

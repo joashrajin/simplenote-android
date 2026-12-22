@@ -20,6 +20,12 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import java.util.Calendar
 
+/**
+ * Shows a note's earlier versions in its editor, which holds the preview and is never saved from it. The sheet comes
+ * back when the system rebuilds the activity: after a configuration change its [HistoryBottomSheetViewModel] still has
+ * the versions, and after the process was killed the editor loads them again, or closes the sheet if it can't. The
+ * sheet never outlives its editor, which closes it when it goes.
+ */
 class HistoryBottomSheetDialog : BottomSheetDialogBase() {
     private var viewModel: HistoryBottomSheetViewModel? = null
     private var pendingNote: Note? = null
@@ -39,7 +45,7 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) {
             val vm = ViewModelProvider(requireActivity())[HistoryBottomSheetViewModel::class.java]
-            if (!vm.isSessionActive) {
+            if (vm.noteKey == null) {
                 showsDialog = false
             }
         }
@@ -144,7 +150,7 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
             vm.startSession(noteToOpen)
         }
 
-        if (savedInstanceState != null && !vm.isSessionActive) {
+        if (savedInstanceState != null && vm.noteKey == null) {
             dismissAllowingStateLoss()
             return
         }
@@ -162,6 +168,14 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         progressBar = null
         sliderView = null
         super.onDestroyView()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // Not when the activity is rebuilt. Closing the sheet from code skips the dialog's dismiss listener.
+        if (isRemoving) {
+            viewModel?.onDismissed()
+        }
     }
 
     fun show(manager: FragmentManager, note: Note) {

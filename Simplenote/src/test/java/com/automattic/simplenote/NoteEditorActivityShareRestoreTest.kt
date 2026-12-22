@@ -31,7 +31,7 @@ import java.time.Duration
 /**
  * The share sheet calls the editor that opened it. When the system rebuilds NoteEditorActivity with the sheet open,
  * after the process was killed in the background or after a configuration change the activity does not handle (dark
- * mode), the sheet must close itself without a crash, and Share must work again in the new editor. The production
+ * mode), the sheet must stay open and act on the new editor's note, as it is stored by then. The production
  * Simplenote application runs, because the editor loads its note from the application's notes bucket. Robolectric's
  * Bouncy Castle refuses version 1 BKS key stores unless told otherwise, and the Simperium client loads one for its
  * pinned certificates when the application starts.
@@ -87,6 +87,27 @@ class NoteEditorActivityShareRestoreTest {
         // NoteEditorActivity does not handle a uiMode change, so the system rebuilds it.
         assertNotSame(activityBefore, controller.get())
         assertTheRestoredSheetSharesTheNote()
+    }
+
+    @Test
+    fun returningAfterProcessDeathOffersToUnpublishANotePublishedMeanwhile() {
+        val savedState = Bundle()
+        controller.pause().stop().saveInstanceState(savedState).destroy()
+        val published: Note = application.mBuckets.notes.get(NOTE_KEY)
+        published.setProperty(Note.PUBLISH_URL_PROPERTY, "abc123")
+        published.isPublished = true
+        published.save()
+        waitUntil("the note is stored as published") { application.mBuckets.notes.get(NOTE_KEY).isPublished }
+
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent())
+            .create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
+        waitUntil("the editor shows the note") { editor()?.text?.toString() == CONTENT }
+
+        val sheet = controller.get().supportFragmentManager
+            .findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
+        val dialog = sheet.requireDialog()
+        assertEquals(View.GONE, dialog.findViewById<View>(R.id.share_publish_button).visibility)
+        assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.share_unpublish_button).visibility)
     }
 
     private fun assertTheRestoredSheetSharesTheNote() {

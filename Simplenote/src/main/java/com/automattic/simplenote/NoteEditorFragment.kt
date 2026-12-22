@@ -68,6 +68,7 @@ import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
@@ -208,6 +209,10 @@ class NoteEditorFragment :
     private var viewModel: NoteEditorViewModel? = null
     private var historyViewModel: HistoryBottomSheetViewModel? = null
 
+    // The system rebuilt the history sheet with this editor, and its versions have to be loaded again.
+    private var mIsReloadingHistory = false
+    private val mHistoryReloadRunnable = Runnable { requestRevisionsOfRebuiltSheet() }
+
     private var mNoteEditorStreams: NoteEditorStreams? = null
 
     // Hides the history bottom sheet if no revisions are loaded
@@ -227,6 +232,7 @@ class NoteEditorFragment :
                 Toast.makeText(activity, R.string.error_history, Toast.LENGTH_LONG).show()
                 refreshRemoteUpdateHeldDuringHistory()
                 mIsHistoryPreviewActive = false
+                stopReloadingHistory()
             }
         }
     }
@@ -377,10 +383,11 @@ class NoteEditorFragment :
         viewModel = ViewModelProvider(this)[NoteEditorViewModel::class.java]
         historyViewModel = ViewModelProvider(requireActivity())[HistoryBottomSheetViewModel::class.java]
         if (savedInstanceState != null) {
-            if (historyViewModel!!.isSessionActive) {
+            if (historyViewModel!!.noteKey != null) {
                 mIsHistoryPreviewActive = savedInstanceState.getBoolean(STATE_HISTORY_PREVIEW_ACTIVE, false)
                 mHasRemoteUpdateDuringHistory =
                     savedInstanceState.getBoolean(STATE_REMOTE_UPDATE_DURING_HISTORY, false)
+                mIsReloadingHistory = mIsHistoryPreviewActive && historyViewModel!!.revisions == null
             }
             mShareSheetNoteKey = savedInstanceState.getString(STATE_SHARE_SHEET_NOTE_KEY)
         }
@@ -618,6 +625,11 @@ class NoteEditorFragment :
             }
         }
 
+        if (savedInstanceState != null && mNote == null && !mIsLoadingNote) {
+            // No note comes back, e.g. the pane was rebuilt in portrait, so its sheets have nothing to act on.
+            closeSheetsBeforeNoteChange()
+        }
+
         setHasOptionsMenu(true)
         return mRootView
     }
@@ -759,6 +771,7 @@ class NoteEditorFragment :
         refreshTagsChangedElsewhere()
         mTagInput!!.setOnTagAddedListener(this)
         showNoteChangedWhileAway()
+        reloadHistoryOfRebuiltSheet()
 
         val contentEditText = mContentEditText
         if (contentEditText != null) {
@@ -953,6 +966,7 @@ class NoteEditorFragment :
         mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
 
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
+        mHistoryTimeoutHandler?.removeCallbacks(mHistoryReloadRunnable)
 
         mHighlighter!!.stop()
         saveNote()
@@ -968,6 +982,9 @@ class NoteEditorFragment :
 
     override fun onDestroy() {
         super.onDestroy()
+        if (isRemoving) {
+            dismissSheetsWithoutEditor()
+        }
         mNoteEditorStreams!!.stopChangeCollection()
         mNotesBucket.removeOnBeforeUpdateObjectListener(this)
         AppLog.add(Type.SYNC, "Removed note bucket listener (NoteEditorFragment)")
@@ -1346,7 +1363,7 @@ class NoteEditorFragment :
     fun setNote(noteID: String?, matchOffsets: String?) {
         mAutoSaveHandler?.removeCallbacks(mAutoSaveRunnable)
 
-        val endedHistoryPreview = noteID != mNote?.simperiumKey && closeSheetsBeforeNoteChange()
+        val endedHistoryPreview = isLeavingNoteOfSheets(noteID) && closeSheetsBeforeNoteChange()
 
         mPlaceholderView!!.visibility = View.GONE
         // The editor's own edits were saved when History opened, and since then it held a revision and maybe an
@@ -1412,6 +1429,10 @@ class NoteEditorFragment :
             mHasTypedSinceShown = false
         }
     }
+
+    // An editor that was rebuilt has no note yet. Its sheets were rebuilt too, and stay for the note they are about.
+    private fun isLeavingNoteOfSheets(nextNoteKey: String?): Boolean =
+        listOfNotNull(mNote?.simperiumKey, mShareSheetNoteKey, historyViewModel?.noteKey).any { it != nextNoteKey }
 
     /**
      * Closes the history and share sheets before the pane shows another note or none. Each sheet was opened for
@@ -1516,6 +1537,14 @@ class NoteEditorFragment :
         mIsHistoryPreviewActive = false
         historyBottomSheet.dismissAllowingStateLoss()
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
+        stopReloadingHistory()
+    }
+
+    // This editor goes and the activity stays. Nothing would answer a sheet left open over the next screen.
+    private fun dismissSheetsWithoutEditor() {
+        listOf(HistoryBottomSheetDialog.TAG, ShareBottomSheetDialog.TAG).forEach { tag ->
+            (parentFragmentManager.findFragmentByTag(tag) as? BottomSheetDialogBase)?.dismissAllowingStateLoss()
+        }
     }
 
     private fun refreshContent(isNoteUpdate: Boolean, saveUpdate: Boolean = true) {
@@ -1912,7 +1941,10 @@ class NoteEditorFragment :
             HistoryBottomSheetDialog.REQUEST_KEY_UPDATE_NOTE,
             this,
         ) { _, bundle ->
-            bundle.getString(HistoryBottomSheetDialog.RESULT_CONTENT)?.let(::onHistoryUpdateNote)
+            // A preview that arrives late, e.g. sent to a pane that was removed, must not replace a note's text.
+            if (isHistoryPreviewActive()) {
+                bundle.getString(HistoryBottomSheetDialog.RESULT_CONTENT)?.let(::onHistoryUpdateNote)
+            }
         }
     }
 
@@ -2035,6 +2067,7 @@ class NoteEditorFragment :
         dismissBottomSheet(findHistoryBottomSheet())
 
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
+        stopReloadingHistory()
     }
 
     fun onHistoryUpdateNote(content: String) {
@@ -2378,6 +2411,7 @@ class NoteEditorFragment :
         val note = mNote ?: return
         if (isAdded && !parentFragmentManager.isStateSaved && findHistoryBottomSheet() == null) {
             saveNote()
+            stopReloadingHistory()
 
             val historyBottomSheet = HistoryBottomSheetDialog()
             historyBottomSheet.show(parentFragmentManager, note)
@@ -2388,6 +2422,59 @@ class NoteEditorFragment :
                 historyViewModel?.onRevisionsResult(revisionsRequestGeneration, result)
             }
         }
+    }
+
+    /**
+     * The system rebuilt the history sheet, but the versions it showed are gone: the process was killed in the
+     * background, or a configuration change interrupted their request. Loads them again for the sheet to return to
+     * the version it showed. If that fails until the timeout, the sheet closes and the editor shows the stored note.
+     */
+    private fun reloadHistoryOfRebuiltSheet() {
+        val note = mNote
+
+        if (!mIsReloadingHistory || note == null || mIsLoadingNote || !isResumed) {
+            return
+        }
+
+        if (historyViewModel!!.noteKey != note.simperiumKey) {
+            stopReloadingHistory()
+            return
+        }
+
+        historyViewModel!!.resumeSession(note)
+        mHistoryTimeoutHandler!!.removeCallbacks(mHistoryTimeoutRunnable)
+        mHistoryTimeoutHandler!!.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
+        requestRevisionsOfRebuiltSheet()
+    }
+
+    // Simperium refuses the request until it has connected, which takes a moment in a new process, so ask again.
+    private fun requestRevisionsOfRebuiltSheet() {
+        val note = mNote ?: return
+        mHistoryTimeoutHandler!!.removeCallbacks(mHistoryReloadRunnable)
+
+        if (!mIsReloadingHistory || !isHistoryPreviewActive()) {
+            return
+        }
+
+        val revisionsRequestGeneration = historyViewModel!!.beginRevisionsRequest()
+        mNoteEditorStreams!!.getRevisions(note.simperiumKey, MAX_REVISIONS) { result ->
+            if (!mIsReloadingHistory || !historyViewModel!!.isCurrentRequest(revisionsRequestGeneration)) {
+                return@getRevisions
+            }
+
+            if (result is RevisionsResult.Success && result.revisions.isNotEmpty()) {
+                stopReloadingHistory()
+                historyViewModel!!.onRevisionsResult(revisionsRequestGeneration, result)
+                historyViewModel!!.currentPreviewContent()?.let(::onHistoryUpdateNote)
+            } else if (!mIsPaused) {
+                mHistoryTimeoutHandler!!.postDelayed(mHistoryReloadRunnable, HISTORY_RELOAD_DELAY)
+            }
+        }
+    }
+
+    private fun stopReloadingHistory() {
+        mIsReloadingHistory = false
+        mHistoryTimeoutHandler?.removeCallbacks(mHistoryReloadRunnable)
     }
 
     /* Note change stream, collected on Main by NoteEditorStreams */
@@ -2441,10 +2528,7 @@ class NoteEditorFragment :
     }
 
     private fun loadNote(noteID: String?) {
-        val isSwitchingNote = mNote != null && noteID != mNote?.simperiumKey
-        val isShareForOtherNote = mShareSheetNoteKey != null && mShareSheetNoteKey != noteID
-        val isHistoryForOtherNote = historyViewModel?.note?.simperiumKey?.let { it != noteID } == true
-        if (isSwitchingNote || isShareForOtherNote || isHistoryForOtherNote) {
+        if (isLeavingNoteOfSheets(noteID)) {
             closeSheetsBeforeNoteChange()
         }
 
@@ -2527,6 +2611,11 @@ class NoteEditorFragment :
         requireActivity().invalidateOptionsMenu()
         linkifyEditorContent()
         mIsLoadingNote = false
+
+        if (mNote != null && mShareSheetNoteKey == mNote!!.simperiumKey) {
+            findShareBottomSheet()?.updatePublishedState(mNote!!.isPublished)
+        }
+        reloadHistoryOfRebuiltSheet()
     }
 
     private fun onNoteMissing(hostActivity: Activity) {
@@ -2618,5 +2707,6 @@ class NoteEditorFragment :
         private const val MAX_REVISIONS = 30
         private const val PUBLISH_TIMEOUT = 20000L
         private const val HISTORY_TIMEOUT = 10000L
+        private const val HISTORY_RELOAD_DELAY = 500L
     }
 }

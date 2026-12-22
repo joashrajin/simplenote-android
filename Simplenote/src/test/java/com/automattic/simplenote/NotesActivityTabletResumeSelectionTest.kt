@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.widget.EditText
@@ -21,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
@@ -111,6 +113,74 @@ class NotesActivityTabletResumeSelectionTest {
         assertEquals(SECOND_KEY, activatedKey())
         assertEquals(SECOND_KEY, paneKey())
         assertEquals(SECOND_CONTENT, paneText())
+    }
+
+    @Test
+    fun recreatingNotesKeepsTheHistorySheetAtTheSelectedRevision() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        previewOlderRevisionOfThePaneNote()
+
+        controller.recreate()
+        waitUntil("the recreated pane shows the revision") { paneKey() == SECOND_KEY && paneText() == OLDER_REVISION }
+        settle()
+
+        val sheet = openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG)
+        assertEquals(true, sheet?.requireDialog()?.isShowing)
+        assertEquals(OLDER_REVISION, paneText())
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+
+        sheet!!.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        settle()
+
+        assertEquals(null, openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG))
+        assertEquals(SECOND_CONTENT, paneText())
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun recreatingNotesKeepsTheShareSheet() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        pane().shareNote()
+        idle()
+
+        controller.recreate()
+        waitUntil("the recreated pane shows its note") { paneKey() == SECOND_KEY && paneText() == SECOND_CONTENT }
+        settle()
+
+        assertEquals(true, openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG)?.requireDialog()?.isShowing)
+    }
+
+    @Test
+    fun rotatingToPortraitClosesTheShareSheetWithThePane() {
+        openNotes()
+        pane().shareNote()
+        idle()
+        assertEquals(true, openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG)?.requireDialog()?.isShowing)
+
+        RuntimeEnvironment.setQualifiers("+port")
+        controller.configurationChange()
+        idle()
+
+        assertEquals(null, openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG))
+    }
+
+    @Test
+    fun returningInPortraitAfterProcessDeathClosesTheHistorySheet() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        previewOlderRevisionOfThePaneNote()
+        val savedState = Bundle()
+        controller.pause().stop().saveInstanceState(savedState).destroy()
+
+        RuntimeEnvironment.setQualifiers("+port")
+        controller = Robolectric.buildActivity(NotesActivity::class.java)
+            .create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
+        settle()
+
+        assertEquals(null, openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG))
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
     }
 
     @Test
@@ -277,6 +347,9 @@ class NotesActivityTabletResumeSelectionTest {
 
     private fun pane(): NoteEditorFragment =
         controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
+
+    private inline fun <reified T : BottomSheetDialogBase> openSheet(tag: String): T? =
+        controller.get().supportFragmentManager.findFragmentByTag(tag) as? T
 
     private fun paneKey(): String? = ReflectionHelpers.getField<Note?>(pane(), "mNote")?.simperiumKey
 

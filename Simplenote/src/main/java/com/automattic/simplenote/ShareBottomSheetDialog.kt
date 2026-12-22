@@ -37,14 +37,7 @@ class ShareBottomSheetDialog : BottomSheetDialogBase() {
             unpublishButton = binding.shareUnpublishButton
             wordPressButton = binding.shareWpPost
 
-            val isPublished = arguments?.getBoolean(ARG_IS_PUBLISHED, false) == true
-            if (isPublished) {
-                publishButton.visibility = View.GONE
-                unpublishButton.visibility = View.VISIBLE
-            } else {
-                publishButton.visibility = View.VISIBLE
-                unpublishButton.visibility = View.GONE
-            }
+            showPublishedState(arguments?.getBoolean(ARG_IS_PUBLISHED, false) == true)
 
             collaborateButton.setOnClickListener { sendAction(ACTION_COLLABORATE) }
 
@@ -88,6 +81,19 @@ class ShareBottomSheetDialog : BottomSheetDialogBase() {
             putBoolean(ARG_IS_PUBLISHED, note.isPublished)
         }
         showNow(manager, TAG)
+    }
+
+    /** The note may have been published or unpublished elsewhere before the system rebuilt this sheet. */
+    fun updatePublishedState(isPublished: Boolean) {
+        arguments?.putBoolean(ARG_IS_PUBLISHED, isPublished)
+        if (::unpublishButton.isInitialized) {
+            showPublishedState(isPublished)
+        }
+    }
+
+    private fun showPublishedState(isPublished: Boolean) {
+        publishButton.visibility = if (isPublished) View.GONE else View.VISIBLE
+        unpublishButton.visibility = if (isPublished) View.VISIBLE else View.GONE
     }
 
     private fun sendAction(action: String) {

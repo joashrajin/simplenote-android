@@ -4,12 +4,16 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Looper
+import android.view.View
 import android.widget.EditText
 import android.widget.SeekBar
+import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
+import kotlinx.coroutines.awaitCancellation
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -17,7 +21,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import android.view.View
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
@@ -30,6 +33,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Calendar
@@ -37,8 +41,9 @@ import java.util.Calendar
 /**
  * The history sheet shows an older revision in the editor and is not saved. When the system rebuilds NoteEditorActivity
  * with the sheet open, after the process was killed in the background or after a configuration change the activity
- * does not handle (dark mode), the sheet must close itself without a crash, the editor must show the stored note,
- * and History must open again. The production Simplenote application runs, because the editor loads its note from
+ * does not handle (dark mode), the sheet must stay open at that revision. A killed process loses the revisions, so
+ * the editor loads them again. If it can't, the sheet must close, the editor must show the stored note, and History
+ * must open again. The production Simplenote application runs, because the editor loads its note from
  * the application's notes bucket. Robolectric's Bouncy Castle refuses version 1 BKS key stores unless told otherwise,
  * and the Simperium client loads one for its pinned certificates when the application starts.
  */
@@ -48,6 +53,8 @@ import java.util.Calendar
 class NoteEditorActivityHistoryRestoreTest {
     private lateinit var application: Simplenote
     private lateinit var controller: ActivityController<NoteEditorActivity>
+    private lateinit var olderRevision: Note
+    private var revisionRequests = 0
 
     @Before
     fun openNoteAndPreviewAnOlderRevision() {
@@ -63,10 +70,7 @@ class NoteEditorActivityHistoryRestoreTest {
         waitUntil("the editor shows the note") { editor()?.text?.toString() == SAVED }
 
         val sheet = openHistory()
-        val olderRevision = Note(NOTE_KEY).apply {
-            content = REVISION
-            modificationDate = Calendar.getInstance()
-        }
+        olderRevision = revision(REVISION)
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
         sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
         idle()
@@ -79,15 +83,54 @@ class NoteEditorActivityHistoryRestoreTest {
     }
 
     @Test
-    fun returningAfterProcessDeathClosesTheSheetAndShowsTheStoredNote() {
-        // The system saves the activity's state when it stops, then kills the process in the background.
-        val savedState = Bundle()
-        controller.pause().stop().saveInstanceState(savedState).destroy()
+    fun returningAfterProcessDeathKeepsTheSheetAtTheSelectedRevisionAndCancelShowsTheStoredNote() {
+        returnAfterProcessDeath {
+            // Simperium refuses the first request, because a new process has not connected yet. The selected
+            // revision is not at the slider position it had.
+            if (revisionRequests == 1) {
+                RevisionsResult.Failure
+            } else {
+                RevisionsResult.Success(listOf(revision(OLDEST_REVISION), olderRevision))
+            }
+        }
 
-        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent())
-            .create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
+        waitUntil("the editor shows the selected revision") { editor()?.text?.toString() == REVISION }
+        val sheet = historySheet()!!
+        assertTrue(sheet.isHistoryLoaded)
+        assertEquals(1, sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress)
+        assertTrue(sheet.requireDialog().findViewById<View>(R.id.restore_history_button).isEnabled)
+        assertEquals(SAVED, settledStoredContent())
 
+        sheet.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        idle()
         assertTheSheetClosedAndTheEditorShowsTheStoredNote()
+    }
+
+    @Test
+    fun aRebuiltSheetWhoseRevisionsFailToLoadClosesAndTheEditorShowsTheStoredNote() {
+        returnAfterProcessDeath { RevisionsResult.Failure }
+        waitUntil("the editor asks for the revisions again") { revisionRequests > 1 }
+
+        assertTheOpenSheetClosesOnceTheRevisionsTimeOut()
+    }
+
+    @Test
+    fun aRebuiltSheetWhoseRevisionsNeverArriveClosesAndTheEditorShowsTheStoredNote() {
+        returnAfterProcessDeath { awaitCancellation() }
+        waitUntil("the editor asks for the revisions") { revisionRequests == 1 }
+
+        assertTheOpenSheetClosesOnceTheRevisionsTimeOut()
+    }
+
+    @Test
+    fun switchingDarkModeWhileTheRevisionsLoadDoesNotLeaveTheSheetLoading() {
+        // The request of the editor that goes is cancelled with it.
+        historySheet()!!.beginRevisionsRequest()
+
+        RuntimeEnvironment.setQualifiers("+night")
+        controller.configurationChange(Configuration(application.resources.configuration))
+
+        assertTheOpenSheetClosesOnceTheRevisionsTimeOut()
     }
 
     @Test
@@ -101,15 +144,45 @@ class NoteEditorActivityHistoryRestoreTest {
         assertNotSame(activityBefore, controller.get())
         waitUntil("the editor shows the selected revision") { editor()?.text?.toString() == REVISION }
 
-        val recreatedSheet = controller.get().supportFragmentManager
-            .findFragmentByTag(HistoryBottomSheetDialog.TAG) as? HistoryBottomSheetDialog
+        val recreatedSheet = historySheet()
         assertNotNull(recreatedSheet)
-        assertTrue("History sheet should stay showing across dark mode change", recreatedSheet!!.requireDialog().isShowing)
+        assertTrue("the sheet closed", recreatedSheet!!.requireDialog().isShowing)
         assertEquals(0, recreatedSheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress)
         assertEquals(SAVED, settledStoredContent())
 
         recreatedSheet.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
         idle()
+        assertTheSheetClosedAndTheEditorShowsTheStoredNote()
+    }
+
+    // The system saves the activity's state when it stops, then kills the process in the background.
+    private fun returnAfterProcessDeath(loadRevisions: suspend () -> RevisionsResult) {
+        val savedState = Bundle()
+        controller.pause().stop().saveInstanceState(savedState).destroy()
+
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent()).create(savedState)
+        val editor = editorFragment()
+        val repository = object : NotesRepository by editor.notesRepository {
+            override suspend fun getRevisions(key: String, max: Int): RevisionsResult {
+                revisionRequests++
+                return loadRevisions()
+            }
+        }
+        ReflectionHelpers.setField(
+            editor,
+            "mNoteEditorStreams",
+            NoteEditorStreams(repository, editor.lifecycleScope),
+        )
+        controller.start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
+    }
+
+    private fun assertTheOpenSheetClosesOnceTheRevisionsTimeOut() {
+        waitUntil("the editor shows the stored note") { editor()?.text?.toString() == SAVED }
+        assertTrue("the sheet closed before the timeout", historySheet()!!.requireDialog().isShowing)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
+
+        assertEquals(application.getString(R.string.error_history), ShadowToast.getTextOfLatestToast())
         assertTheSheetClosedAndTheEditorShowsTheStoredNote()
     }
 
@@ -131,6 +204,14 @@ class NoteEditorActivityHistoryRestoreTest {
         sheet.show(fragment.parentFragmentManager, ReflectionHelpers.getField<Note>(fragment, "mNote"))
         idle()
         return sheet
+    }
+
+    private fun historySheet(): HistoryBottomSheetDialog? = controller.get().supportFragmentManager
+        .findFragmentByTag(HistoryBottomSheetDialog.TAG) as? HistoryBottomSheetDialog
+
+    private fun revision(text: String) = Note(NOTE_KEY).apply {
+        content = text
+        modificationDate = Calendar.getInstance()
     }
 
     private fun editorIntent(): Intent = Intent(application, NoteEditorActivity::class.java)
@@ -180,6 +261,7 @@ class NoteEditorActivityHistoryRestoreTest {
         private const val NOTE_KEY = "history-restore-test-note"
         private const val SAVED = "Saved note text"
         private const val REVISION = "Older revision text"
+        private const val OLDEST_REVISION = "Oldest revision text"
 
         @JvmStatic
         @BeforeClass

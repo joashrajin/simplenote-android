@@ -161,8 +161,7 @@ class NotesActivityHistoryRotationTest {
             { pane.onHistoryDismissed() },
         ).mapNotNull { callback -> runCatching { callback() }.exceptionOrNull() }
 
-        val stored = settledStoredContent()
-        assertTrue("failure=${failures.firstOrNull()} stored='$stored'", failures.isEmpty() && stored == NEWER)
+        assertNothingBrokeAndNewerTextKept(failures.firstOrNull())
     }
 
     private fun rotateToPortraitAndSaveNewerText() {

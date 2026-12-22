@@ -2,11 +2,19 @@ package com.automattic.simplenote.viewmodels
 
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.RevisionsResult
 
-class HistoryBottomSheetViewModel : ViewModel() {
+/**
+ * Holds what the history sheet shows. A configuration change keeps all of it. When the process is killed in the
+ * background, only [noteKey] and which version was selected come back: the editor loads the versions again and
+ * the sheet returns to the selected one.
+ */
+class HistoryBottomSheetViewModel(
+    private val savedState: SavedStateHandle = SavedStateHandle(),
+) : ViewModel() {
     private val _uiState = MutableLiveData<HistoryBottomSheetUiState>(HistoryBottomSheetUiState.Idle)
     val uiState: LiveData<HistoryBottomSheetUiState> = _uiState
 
@@ -22,6 +30,10 @@ class HistoryBottomSheetViewModel : ViewModel() {
     var didTapButton: Boolean = false
         private set
 
+    /** The note the sheet is open for, also before a rebuilt editor has loaded it. Null once the sheet closed. */
+    val noteKey: String?
+        get() = savedState[KEY_NOTE_KEY]
+
     val isSessionActive: Boolean
         get() = note != null
 
@@ -31,11 +43,18 @@ class HistoryBottomSheetViewModel : ViewModel() {
     private var revisionsRequestGeneration: Long = 0L
 
     fun startSession(currentNote: Note) {
+        saveSelectedVersion(null)
+        savedState[KEY_NOTE_KEY] = currentNote.simperiumKey
         note = currentNote
         revisions = null
         sliderPosition = null
         didTapButton = false
         _uiState.value = HistoryBottomSheetUiState.Loading
+    }
+
+    /** The rebuilt editor loaded the note of a sheet whose versions are gone, and is about to load them again. */
+    fun resumeSession(currentNote: Note) {
+        note = currentNote
     }
 
     fun beginRevisionsRequest(): Long {
@@ -45,8 +64,10 @@ class HistoryBottomSheetViewModel : ViewModel() {
         return ++revisionsRequestGeneration
     }
 
+    fun isCurrentRequest(requestGeneration: Long): Boolean = requestGeneration == revisionsRequestGeneration
+
     fun onRevisionsResult(requestGeneration: Long, result: RevisionsResult) {
-        if (requestGeneration != revisionsRequestGeneration) {
+        if (!isCurrentRequest(requestGeneration)) {
             return
         }
 
@@ -55,7 +76,7 @@ class HistoryBottomSheetViewModel : ViewModel() {
             val revisionsList = ArrayList(result.revisions)
             revisions = revisionsList
             if (revisionsList.isNotEmpty()) {
-                val position = revisionsList.size
+                val position = savedVersionIndex(revisionsList) ?: revisionsList.size
                 sliderPosition = position
                 _uiState.value = HistoryBottomSheetUiState.Loaded(
                     note = currentNote,
@@ -76,6 +97,7 @@ class HistoryBottomSheetViewModel : ViewModel() {
         val currentRevisions = revisions ?: return
         val clamped = position.coerceIn(0, currentRevisions.size)
         sliderPosition = clamped
+        saveSelectedVersion(currentRevisions.getOrNull(clamped))
         _uiState.value = HistoryBottomSheetUiState.Loaded(
             note = currentNote,
             revisions = currentRevisions,
@@ -124,11 +146,34 @@ class HistoryBottomSheetViewModel : ViewModel() {
     }
 
     fun onDismissed() {
+        saveSelectedVersion(null)
+        savedState[KEY_NOTE_KEY] = null
         revisionsRequestGeneration++
         revisions = null
         note = null
         sliderPosition = null
         _uiState.value = HistoryBottomSheetUiState.Idle
+    }
+
+    // The date alone can fit several versions: a change of tags keeps it. The content itself can be too large to save.
+    private fun saveSelectedVersion(version: Note?) {
+        savedState[KEY_VERSION_DATE] = version?.modificationDate?.timeInMillis
+        savedState[KEY_VERSION_CONTENT_HASH] = version?.content?.hashCode()
+    }
+
+    // Null when the newest copy was selected, or when the selected version is no longer among those loaded.
+    private fun savedVersionIndex(versions: List<Note>): Int? {
+        val date: Long = savedState[KEY_VERSION_DATE] ?: return null
+        val contentHash: Int = savedState[KEY_VERSION_CONTENT_HASH] ?: return null
+        return versions
+            .indexOfLast { it.modificationDate.timeInMillis == date && it.content.hashCode() == contentHash }
+            .takeIf { it >= 0 }
+    }
+
+    companion object {
+        private const val KEY_NOTE_KEY = "history_note_key"
+        private const val KEY_VERSION_DATE = "history_version_date"
+        private const val KEY_VERSION_CONTENT_HASH = "history_version_content_hash"
     }
 }
 

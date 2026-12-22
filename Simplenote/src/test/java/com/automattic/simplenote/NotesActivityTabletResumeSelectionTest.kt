@@ -139,6 +139,27 @@ class NotesActivityTabletResumeSelectionTest {
     }
 
     @Test
+    fun openingThePaneNoteAgainKeepsTheHistoryPreview() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        val sheet = previewOlderRevisionOfThePaneNote()
+
+        // The list can open the note the pane already shows, e.g. when it selects its first note late.
+        pane().setNote(SECOND_KEY)
+        settle()
+
+        assertEquals(true, sheet.requireDialog().isShowing)
+        assertEquals(0, sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress)
+        assertEquals(OLDER_REVISION, paneText())
+        assertEquals(SECOND_CONTENT, settledStoredContent(SECOND_KEY))
+
+        // Restore saves the version the slider is at.
+        sheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
+        assertEquals(OLDER_REVISION, settledStoredContent(SECOND_KEY))
+        assertEquals(OLDER_REVISION, paneText())
+    }
+
+    @Test
     fun recreatingNotesKeepsTheShareSheet() {
         openNotes()
         selectInList(SECOND_KEY)

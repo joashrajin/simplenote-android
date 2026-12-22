@@ -143,6 +143,10 @@ class NoteEditorFragment :
     private var mLinkAutocompleteAdapter: CursorAdapter? = null
     private var mTagAutocompleteAdapter: CursorAdapter? = null
     private var mIsLoadingNote = false
+        set(value) {
+            field = value
+            historyViewModel?.setNoteLoading(value)
+        }
 
     // DODROID-884: cursor position/focus to restore after activity recreation; -1 = none
     private var mRestoreCursorPosition = -1
@@ -1425,7 +1429,11 @@ class NoteEditorFragment :
 
         if (!refreshRemoteUpdateHeldDuringHistory()) {
             val note = mNote ?: return
-            mContentEditText!!.setText(note.content)
+            val contentEditText = mContentEditText!!
+            contentEditText.setText(note.content)
+            // An editor rebuilt under the sheet has only recorded the revision as its text. Left like that, the
+            // note would pass for a local edit, and the next save could write it over newer stored text.
+            recordSyncedContent(contentEditText.plainTextContent, note.content)
             mHasTypedSinceShown = false
         }
     }
@@ -2408,9 +2416,11 @@ class NoteEditorFragment :
     }
 
     private fun showHistorySheet() {
-        val note = mNote ?: return
         if (isAdded && !parentFragmentManager.isStateSaved && findHistoryBottomSheet() == null) {
+            // This replaces mNote with a copy that has the text typed since the last save. The sheet's newest
+            // version has to be that copy.
             saveNote()
+            val note = mNote ?: return
             stopReloadingHistory()
 
             val historyBottomSheet = HistoryBottomSheetDialog()

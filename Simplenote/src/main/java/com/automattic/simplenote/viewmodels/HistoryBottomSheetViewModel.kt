@@ -18,6 +18,11 @@ class HistoryBottomSheetViewModel(
     private val _uiState = MutableLiveData<HistoryBottomSheetUiState>(HistoryBottomSheetUiState.Idle)
     val uiState: LiveData<HistoryBottomSheetUiState> = _uiState
 
+    private val _isNoteLoading = MutableLiveData(false)
+
+    /** Whether the editor is still loading the sheet's note, e.g. after a rebuild. It can't save a revision then. */
+    val isNoteLoading: LiveData<Boolean> = _isNoteLoading
+
     var note: Note? = null
         private set
 
@@ -40,6 +45,13 @@ class HistoryBottomSheetViewModel(
     val isHistoryLoaded: Boolean
         get() = _uiState.value is HistoryBottomSheetUiState.Loaded && !revisions.isNullOrEmpty()
 
+    /** An older version is selected, and the editor can save it. */
+    val canRestore: Boolean
+        get() {
+            val position = sliderPosition ?: return false
+            return _isNoteLoading.value != true && position < (revisions?.size ?: 0)
+        }
+
     private var revisionsRequestGeneration: Long = 0L
 
     fun startSession(currentNote: Note) {
@@ -55,6 +67,10 @@ class HistoryBottomSheetViewModel(
     /** The rebuilt editor loaded the note of a sheet whose versions are gone, and is about to load them again. */
     fun resumeSession(currentNote: Note) {
         note = currentNote
+    }
+
+    fun setNoteLoading(isLoading: Boolean) {
+        _isNoteLoading.value = isLoading
     }
 
     fun beginRevisionsRequest(): Long {

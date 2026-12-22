@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.content.Context
 import android.content.Intent
 import android.text.SpannableStringBuilder
+import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService.RemoteViewsFactory
@@ -83,10 +84,16 @@ class NoteListWidgetFactory(
     override fun onDataSetChanged() {
         // RemoteViewsService delivers onDataSetChanged on a binder thread, never Main, which is
         // what lets the blocking bridge stand in for the legacy synchronous query.
-        val repository = WidgetStreams.notesRepository(context)
-        val loaded = readAgainWhileRowsChange {
-            val result = WidgetStreams.searchBlocking(repository, WidgetStreams.widgetListRequest(context))
-            (result as? NoteQueryResult.Notes)?.cursor?.use(::readRows)
+        val loaded = try {
+            val repository = WidgetStreams.notesRepository(context)
+            readAgainWhileRowsChange {
+                val result = WidgetStreams.searchBlocking(repository, WidgetStreams.widgetListRequest(context))
+                (result as? NoteQueryResult.Notes)?.cursor?.use(::readRows)
+            }
+        } catch (exception: Exception) {
+            // RemoteViewsService hands what onDataSetChanged throws to the default uncaught exception handler.
+            Log.e(Simplenote.TAG, "Could not reload the note list widget's rows", exception)
+            null
         }
         if (loaded != null) {
             rows = loaded
@@ -98,13 +105,15 @@ class NoteListWidgetFactory(
         rows = emptyList()
     }
 
+    /** Throws [IllegalStateException], which [readAgainWhileRowsChange] reads again on, if rows changed meanwhile. */
     private fun readRows(cursor: Bucket.ObjectCursor<Note>): List<Row> {
+        val count = cursor.count
         val rows = LinkedHashMap<String, Row>()
-        for (position in 0 until cursor.count) {
-            if (cursor.moveToPosition(position)) {
-                val note = cursor.getObject()
-                rows.getOrPut(note.simperiumKey) { Row(note) }
-            }
+        for (position in 0 until count) {
+            check(cursor.moveToPosition(position)) { "Row $position of $count left the query" }
+            val note = cursor.getObject()
+            // A window loaded after a note moved up in the list has a row the one before it had.
+            check(rows.put(note.simperiumKey, Row(note)) == null) { "Row $position repeats a note" }
         }
         return rows.values.toList()
     }

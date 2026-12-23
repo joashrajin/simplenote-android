@@ -29,7 +29,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
-import org.robolectric.util.ReflectionHelpers
 import java.io.IOException
 
 /**
@@ -101,7 +100,7 @@ class SignupFragmentLifecycleTest {
         val fragmentManager = controller.get().supportFragmentManager
         fragmentManager.executePendingTransactions()
         val fragment = fragmentManager.findFragmentByTag(SIGNUP_FRAGMENT_TAG) as SignupFragment
-        ReflectionHelpers.callInstanceMethod<Any?>(fragment, "showProgressDialog")
+        fragment.showProgressDialog(fragment.getString(R.string.simperium_dialog_progress_signing_up))
         fragmentManager.executePendingTransactions()
         assertNotNull(fragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
         return ViewModelProvider(fragment)[SignupViewModel::class.java].buildCallback(EMAIL)

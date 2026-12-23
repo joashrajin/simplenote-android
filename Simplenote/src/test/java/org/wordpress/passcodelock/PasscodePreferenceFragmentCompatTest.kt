@@ -5,7 +5,6 @@ import android.app.Application
 import android.content.Intent
 import android.os.Looper
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.os.bundleOf
 import androidx.preference.Preference
 import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
@@ -191,9 +190,7 @@ class PasscodePreferenceFragmentCompatTest {
         val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
         controller.get().setTheme(R.style.Theme_AppCompat_Light)
         activity = controller.setup().get()
-        val fragment = PasscodePreferenceFragmentCompat().apply {
-            arguments = bundleOf(PasscodePreferenceFragmentCompat.KEY_SHOULD_INFLATE to false)
-        }
+        val fragment = PasscodePreferenceFragmentCompat()
         activity.supportFragmentManager.beginTransaction()
             .add(android.R.id.content, fragment)
             .commitNow()

@@ -110,7 +110,8 @@ class NoteWidgetConfigureLayoutTest {
     private fun note(): Note = Note("widget-note").apply { content = "$TITLE\n$BODY" }
 
     private fun setField(target: Any, name: String, value: Any) {
-        val field = target.javaClass.getDeclaredField(name)
+        val field = generateSequence<Class<*>>(target.javaClass) { it.superclass }
+            .firstNotNullOf { clazz -> runCatching { clazz.getDeclaredField(name) }.getOrNull() }
         field.isAccessible = true
         field.set(target, value)
     }

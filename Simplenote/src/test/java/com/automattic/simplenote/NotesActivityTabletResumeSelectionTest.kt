@@ -1,5 +1,7 @@
 package com.automattic.simplenote
 
+import android.content.Intent
+import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.widget.EditText
@@ -11,7 +13,10 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.TagUtils
+import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.viewmodels.NoteListViewModel
+import com.google.android.material.navigation.NavigationView
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -111,6 +116,60 @@ class NotesActivityTabletResumeSelectionTest {
         assertEquals(SECOND_KEY, activatedKey())
         assertEquals(SECOND_KEY, paneKey())
         assertEquals(SECOND_CONTENT, paneText())
+    }
+
+    @Test
+    fun aLinkedNoteOpensInThePaneInsteadOfTheFirstOne() {
+        openLinkedNote(SECOND_KEY)
+
+        settle()
+        assertEquals(SECOND_KEY, paneKey())
+        assertEquals(SECOND_KEY, activatedKey())
+    }
+
+    @Test
+    fun aLinkThatReachesTheOpenNoteListOpensInThePane() {
+        openNotes()
+
+        controller.pause()
+        controller.newIntent(linkIntent(THIRD_KEY))
+        controller.resume()
+
+        waitUntil("the pane shows the linked note") { paneKey() == THIRD_KEY && activatedKey() == THIRD_KEY }
+    }
+
+    // An editor above the note list asks for this when the tablet turns to two panes.
+    @Test
+    fun aNoteBackFromAnEditorOpensInThePaneWithTheTagStillSelected() {
+        openNotes()
+        selectNewTag()
+
+        controller.pause()
+        controller.newIntent(linkIntent(THIRD_KEY).putExtra(NotesActivity.KEY_KEEP_NOTE_LIST, true))
+        controller.resume()
+
+        waitUntil("the pane shows the linked note") { paneKey() == THIRD_KEY }
+        settle()
+        assertEquals(TAG_NAME, selectedTagName())
+    }
+
+    // Once the process is killed, the system restores the activity with the intent it was first started with.
+    @Test
+    fun restoringNotesAfterProcessDeathDoesNotOpenAnOldLinkAgain() {
+        openLinkedNote(SECOND_KEY)
+        selectInList(THIRD_KEY)
+        val savedState = Bundle()
+        controller.pause()
+        idle()
+        controller.saveInstanceState(savedState).stop().destroy()
+        settle()
+
+        controller = Robolectric.buildActivity(NotesActivity::class.java, linkIntent(SECOND_KEY)).setup(savedState)
+        waitUntil("the restored pane loads a note") { paneKey() != null }
+        settle()
+
+        assertEquals(THIRD_KEY, paneKey())
+        assertEquals(THIRD_KEY, activatedKey())
     }
 
     @Test
@@ -225,6 +284,29 @@ class NotesActivityTabletResumeSelectionTest {
         waitUntil("the pane shows the first note") { paneKey() == FIRST_KEY && paneText() == FIRST_CONTENT }
         waitUntil("the list activates the first note") { activatedKey() == FIRST_KEY }
     }
+
+    private fun openLinkedNote(key: String) {
+        controller = Robolectric.buildActivity(NotesActivity::class.java, linkIntent(key)).setup()
+        waitUntil("the pane shows the linked note") { paneKey() == key && activatedKey() == key }
+    }
+
+    private fun linkIntent(key: String): Intent =
+        Intent(application, NotesActivity::class.java).putExtra(NotesActivity.KEY_OPEN_NOTE_ID, key)
+
+    // A tag no note has, so that the linked note is not in the list.
+    private fun selectNewTag() {
+        val tag = application.mBuckets.tags.newObject(TagUtils.hashTag(TAG_NAME))
+        tag.name = TAG_NAME
+        tag.save()
+        val menu = controller.get().findViewById<NavigationView>(R.id.navigation_view).menu
+        fun item() = (0 until menu.size()).map { menu.getItem(it) }.firstOrNull { it.title.toString() == TAG_NAME }
+        waitUntil("the drawer shows the tag") { item() != null }
+        menu.performIdentifierAction(item()!!.itemId, 0)
+        waitUntil("the tag's list shows") { listKeys().isEmpty() }
+    }
+
+    private fun selectedTagName(): String =
+        ReflectionHelpers.getField<TagsAdapter.TagMenuItem>(controller.get(), "mSelectedTag").name
 
     private fun selectInList(key: String) {
         val rows = noteListFragment().mNotesAdapter.currentList
@@ -354,6 +436,7 @@ class NotesActivityTabletResumeSelectionTest {
         private const val FIRST_CONTENT = "First note"
         private const val SECOND_CONTENT = "Second note"
         private const val THIRD_CONTENT = "Third note"
+        private const val TAG_NAME = "work"
         private const val OLDER_REVISION = "Second note, oldest revision"
         private const val NEWER_REVISION = "Second note, newer revision"
 

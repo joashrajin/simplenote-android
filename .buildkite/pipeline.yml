@@ -40,7 +40,7 @@ steps:
           context: Danger - PR Check
 
   - label: ":microscope: Lint"
-    command: ./gradlew --stacktrace lintDebug
+    command: ./gradlew --stacktrace lintDebug lintRelease
     plugins: [$CI_TOOLKIT_PLUGIN]
     notify:
       - github_commit_status:

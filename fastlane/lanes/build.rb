@@ -14,11 +14,14 @@ platform :android do
     UI.message('Cleaning build folder...')
     gradle(task: 'clean')
 
+    # A release is compiled from its sources. A build cache could also outlive the job with the secrets compiled in.
+    gradle_flags = '--no-build-cache'
+
     UI.message('Linting...')
-    gradle(task: 'lint', build_type: build_type)
+    gradle(task: 'lint', build_type: build_type, flags: gradle_flags)
 
     UI.message("Building #{version} (#{build_code}) to #{user_friendly_output_path}...")
-    gradle(task: 'assemble', build_type: build_type)
+    gradle(task: 'assemble', build_type: build_type, flags: gradle_flags)
     FileUtils.copy(GRADLE_APK_OUTPUT_PATH, user_friendly_output_path)
 
     if File.exist? user_friendly_output_path

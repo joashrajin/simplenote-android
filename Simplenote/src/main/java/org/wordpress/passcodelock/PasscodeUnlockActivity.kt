@@ -33,7 +33,13 @@ class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
         super.onResume()
 
         updateKeyRecovery()
-        configureAndMaybePromptBiometric(R.string.passcode_biometric_unlock_title) {
+        val preferences = PasscodePreferenceStore.from(this)
+        configureAndMaybePromptBiometric(
+            R.string.passcode_biometric_unlock_title,
+            // After a PIN unlock the prompt waits for the fingerprint button, unless no PIN can match any more.
+            promptByItself = !preferences.wasLastUnlockByPin() || keyRecovery == KeyRecovery.USE_BIOMETRIC,
+        ) {
+            preferences.setLastUnlockByPin(false)
             getAppLock()?.unlockWithBiometric()
             authenticationSucceeded()
         }
@@ -51,6 +57,7 @@ class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
     override fun onPinLockInserted() {
         val passLock = pinCodeField.text.toString()
         if (getAppLock()?.verifyPassword(passLock) == true) {
+            PasscodePreferenceStore.from(this).setLastUnlockByPin(true)
             authenticationSucceeded()
         } else {
             updateKeyRecovery()

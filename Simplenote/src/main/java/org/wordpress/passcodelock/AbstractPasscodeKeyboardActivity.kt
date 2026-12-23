@@ -174,6 +174,7 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
 
     protected fun configureAndMaybePromptBiometric(
         @StringRes promptTitleRes: Int,
+        promptByItself: Boolean = true,
         onBiometricSucceeded: () -> Unit,
     ) {
         val biometricButton = findViewById<View>(R.id.image_fingerprint)
@@ -192,7 +193,7 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
             launchBiometricPrompt(promptTitleRes, onBiometricSucceeded)
         }
 
-        if (!hasAutoPromptedBiometric) {
+        if (promptByItself && !hasAutoPromptedBiometric) {
             hasAutoPromptedBiometric = true
             launchBiometricPrompt(promptTitleRes, onBiometricSucceeded)
         }

@@ -144,15 +144,16 @@ class SimperiumSyncStatusRepository internal constructor(
     )
 
     private val syncTimeListener = object : SyncTimes.SyncTimeListener {
-        override fun onRemove(entityId: String?) {
-            unsyncedNoteKeys.value = noteSyncTimes.getUnsyncedKeys()
-            syncTimeRevision.value = syncTimeRevision.value + 1L
-        }
+        override fun onRemove(entityId: String?) = readSyncTimes()
 
-        override fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean) {
-            unsyncedNoteKeys.value = noteSyncTimes.getUnsyncedKeys()
-            syncTimeRevision.value = syncTimeRevision.value + 1L
-        }
+        override fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean) = readSyncTimes()
+    }
+
+    // More than one Simperium thread reports, so each reads and writes in one step: an older set must not land last.
+    @Synchronized
+    private fun readSyncTimes() {
+        unsyncedNoteKeys.value = noteSyncTimes.getUnsyncedKeys()
+        syncTimeRevision.value += 1L
     }
 
     init {

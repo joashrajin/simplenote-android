@@ -385,9 +385,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             mIsAwaitingServer = true
             mSyncTimeWhenUnsent = state.lastSyncTime
         }
-        // A change leaves the queue whether the server takes it or refuses it. Only a new sync time says it was taken.
-        // Without a note there is no sync time to wait for.
-        val isConfirmed = mNoteId == null || (state.lastSyncTime != null && state.lastSyncTime != mSyncTimeWhenUnsent)
+        // A change leaves the queue whether the server takes it or refuses it. A new sync time can say it was taken.
+        val isConfirmed = state.lastSyncTime != null && state.lastSyncTime != mSyncTimeWhenUnsent
         if (isConfirmed || !state.isSynced || !state.isOnline) mUnconfirmedChipJob?.cancel()
         // Nothing is sent without an accepted login, and a logout empties the queue unsent.
         val isHeld = isLoginRejected()
@@ -410,7 +409,12 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 mUnconfirmedChipJob?.cancel()
                 mWasNotSynced = false
                 mIsAwaitingServer = false
-                if (state.isSynced) chip.visibility = View.GONE else showPendingChip()
+                when {
+                    !state.isSynced -> showPendingChip()
+                    mNoteId == null -> chip.visibility = View.GONE
+                    // A change refused before the login was is not queued, and only the stored note tells.
+                    else -> mUnconfirmedChipJob = lifecycleScope.launch { settleUnqueued(state.noteKey, 0L) }
+                }
             }
             state.isSyncing -> {
                 mHideSyncedChipJob?.cancel()
@@ -427,21 +431,16 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             !state.isSynced -> {
                 // Just edited: leave the chip as it is until the change has waited a while.
             }
-            mIsAwaitingServer && !isConfirmed -> {
+            // Nothing is queued, but only the stored note can say whether the server has its last change.
+            mNoteId != null -> {
                 if (mUnconfirmedChipJob?.isActive != true) {
-                    mUnconfirmedChipJob = lifecycleScope.launch { settleUnconfirmed(state.noteKey) }
+                    val wait = if (mIsAwaitingServer && !isConfirmed) CONFIRMATION_WAIT_MILLIS else 0L
+                    mUnconfirmedChipJob = lifecycleScope.launch { settleUnqueued(state.noteKey, wait) }
                 }
-            }
-            mWasNotSynced -> {
-                mIsAwaitingServer = false
-                showSyncedChip()
-            }
-            mHideSyncedChipJob?.isActive == true -> {
-                // Keep the transient "Synced" chip visible while the auto-hide timer is running.
             }
             else -> {
                 mIsAwaitingServer = false
-                chip.visibility = View.GONE
+                showSyncedOrHideChip()
             }
         }
     }
@@ -449,11 +448,11 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private fun isLoginRejected() = mSimperium.user.status == User.Status.NOT_AUTHORIZED
 
     /**
-     * For a change that left the queue without a new sync time. The time can follow a moment later. A refused change
-     * gets none, and neither does an empty one or one dropped with a removed note.
+     * A refused change leaves the queue like a taken one, and only leaves the stored note differing from the server's
+     * copy. The sync time of a taken one can follow its leaving the queue by a moment, so that case waits first.
      */
-    private suspend fun settleUnconfirmed(noteKey: String) {
-        delay(CONFIRMATION_WAIT_MILLIS)
+    private suspend fun settleUnqueued(noteKey: String, waitMillis: Long) {
+        delay(waitMillis)
         val note = notesRepository.getStoredNote(noteKey)
 
         when {
@@ -462,12 +461,19 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 mIsAwaitingServer = false
                 mSyncStatusChip?.visibility = View.GONE
             }
-            // Only a change the server has not taken leaves the note differing from the server's copy.
-            note.isModified -> showPendingChip()
+            note.differsFromServer() -> showPendingChip()
             else -> {
                 mIsAwaitingServer = false
-                if (mWasNotSynced) showSyncedChip() else mSyncStatusChip?.visibility = View.GONE
+                showSyncedOrHideChip()
             }
+        }
+    }
+
+    private fun showSyncedOrHideChip() {
+        when {
+            mWasNotSynced -> showSyncedChip()
+            // Leave the "Synced" chip up while its auto-hide timer runs.
+            mHideSyncedChipJob?.isActive != true -> mSyncStatusChip?.visibility = View.GONE
         }
     }
 
@@ -489,6 +495,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     }
 
     private fun showPendingChip() {
+        mHideSyncedChipJob?.cancel()
         applyChipStyle(
             label = getString(R.string.sync_status_pending),
             iconRes = R.drawable.ic_cloud_off_16dp,

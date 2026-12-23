@@ -206,6 +206,7 @@ class NotesActivity :
     private var mSyncStatusBannerChevron: ImageView? = null
     private var mSyncStatusBannerDetails: TextView? = null
     private var mIsSyncBannerExpanded = false
+    private var mSyncBannerMessage = 0
     private var mNavigationTagsStream: NavigationTagsStream? = null
     private var mNotesActivityStreams: NotesActivityStreams? = null
 
@@ -377,17 +378,29 @@ class NotesActivity :
         mSyncStatusBannerIcon?.imageTintList = ColorStateList.valueOf(iconColor)
         mSyncStatusBannerChevron?.imageTintList = ColorStateList.valueOf(textColor)
 
-        val bannerText = when {
-            isOffline && pendingCount > 0 ->
-                resources.getQuantityString(R.plurals.sync_banner_offline_pending, pendingCount, pendingCount)
-            isOffline ->
-                getString(R.string.sync_banner_offline)
-            isHeld ->
-                getString(R.string.sync_status_pending)
-            else ->
-                resources.getQuantityString(R.plurals.sync_banner_syncing, pendingCount, pendingCount)
+        val message = when {
+            isOffline && pendingCount > 0 -> R.plurals.sync_banner_offline_pending
+            isOffline -> R.string.sync_banner_offline
+            isHeld -> R.string.sync_status_pending
+            else -> R.plurals.sync_banner_syncing
         }
-        mSyncStatusBannerText?.let { if (it.text.toString() != bannerText) it.text = bannerText }
+        val bannerText = when (message) {
+            R.plurals.sync_banner_offline_pending, R.plurals.sync_banner_syncing ->
+                resources.getQuantityString(message, pendingCount, pendingCount)
+            else -> getString(message)
+        }
+        mSyncStatusBannerText?.let {
+            if (it.text.toString() != bannerText) {
+                // A new count alone isn't read out: a large sync would not stop talking.
+                it.accessibilityLiveRegion = if (it.text.isNotEmpty() && message == mSyncBannerMessage) {
+                    View.ACCESSIBILITY_LIVE_REGION_NONE
+                } else {
+                    View.ACCESSIBILITY_LIVE_REGION_POLITE
+                }
+                it.text = bannerText
+            }
+        }
+        mSyncBannerMessage = message
         mSyncStatusBannerDetails?.setText(
             if (isOffline) R.string.sync_banner_offline_details else R.string.sync_banner_syncing_details
         )

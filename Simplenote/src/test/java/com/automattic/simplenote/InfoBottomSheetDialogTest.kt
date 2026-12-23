@@ -7,9 +7,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteReference
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
+import com.automattic.simplenote.screenshottest.ScreenshotNotesRepository
 import com.automattic.simplenote.screenshottest.ScreenshotSyncStatusRepository
 import com.automattic.simplenote.utils.DateTimeUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
@@ -30,6 +32,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mockStatic
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -55,6 +58,7 @@ class InfoBottomSheetDialogTest {
     fun tearDown() {
         ScreenshotDataOverrides.noteSyncTimes = null
         ScreenshotDataOverrides.syncStatusRepository = null
+        ScreenshotDataOverrides.notesRepository = null
         TimeZone.setDefault(defaultTimeZone)
     }
 
@@ -122,6 +126,31 @@ class InfoBottomSheetDialogTest {
                     syncTimes.getLastSyncTime("info-note-1"),
                 )
                 assertEquals(expectedTimestamp, syncedText.text.toString())
+            }
+        }
+    }
+
+    @Test
+    fun syncedRowSaysPendingWhileTheServerHasNotTakenTheStoredNote() {
+        val syncTimes = SyncTimes<Note>(hashMapOf("info-note-1" to calendarAt(2024, Calendar.FEBRUARY, 1, 12, 0)))
+        ScreenshotDataOverrides.noteSyncTimes = syncTimes
+        ScreenshotDataOverrides.syncStatusRepository =
+            ScreenshotSyncStatusRepository(syncTimes, initialOnline = true)
+        val refused = mock<Note> { on { differsFromServer() } doReturn true }
+        ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
+            override suspend fun getStoredNote(key: String): Note? = refused
+        }
+
+        ScreenshotHarness.launchSettled(TagsActivity::class.java, AppStyle.DEFAULT, darkMode = false).use { scenario ->
+            scenario.onActivity { activity ->
+                val dialog = InfoBottomSheetDialog()
+                dialog.show(activity.supportFragmentManager, sampleNote())
+                shadowOf(Looper.getMainLooper()).idle()
+
+                assertEquals(
+                    activity.getString(R.string.sync_status_pending),
+                    dialog.requireView().findViewById<TextView>(R.id.date_time_synced).text.toString(),
+                )
             }
         }
     }

@@ -25,6 +25,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteReference
 import com.automattic.simplenote.repositories.NoteSyncState
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.utils.DateTimeUtils
 import com.automattic.simplenote.utils.DisplayUtils
@@ -36,6 +37,7 @@ import com.automattic.simplenote.viewmodels.ReferenceState
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import javax.inject.Inject
@@ -47,6 +49,9 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
 
     @Inject
     lateinit var syncStatusRepository: SyncStatusRepository
+
+    @Inject
+    lateinit var notesRepository: NotesRepository
 
     private val referenceObserver = Observer<ReferenceState> { state -> onReferenceStateChanged(state) }
 
@@ -141,18 +146,25 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
             calendarFromMillis(arguments.getLong(ARG_MODIFIED)),
         )
 
-        renderSyncStatus(
-            NoteSyncState(
-                noteKey = key,
-                isSynced = syncStatusRepository.isNoteSynced(key),
-                lastSyncTime = noteSyncTimes.getLastSyncTime(key),
-                isOnline = syncStatusRepository.syncState.value.isOnline,
-            ),
-        )
+        // The last sync time is only the truth once the stored note is known to match the server's copy.
+        if (syncStatusRepository.isNoteSynced(key)) {
+            dateTimeSyncedLayout?.visibility = View.GONE
+        } else {
+            renderSyncStatus(
+                NoteSyncState(
+                    noteKey = key,
+                    isSynced = false,
+                    lastSyncTime = noteSyncTimes.getLastSyncTime(key),
+                    isOnline = syncStatusRepository.syncState.value.isOnline,
+                ),
+            )
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                syncStatusRepository.observeNoteSyncState(key).collect { state ->
-                    renderSyncStatus(state)
+                syncStatusRepository.observeNoteSyncState(key).collectLatest { state ->
+                    val isRefused = state.isSynced &&
+                        notesRepository.getStoredNote(key)?.differsFromServer() == true
+                    renderSyncStatus(if (isRefused) state.copy(isSynced = false) else state)
                 }
             }
         }

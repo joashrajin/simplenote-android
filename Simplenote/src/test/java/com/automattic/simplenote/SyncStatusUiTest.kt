@@ -151,6 +151,8 @@ class SyncStatusUiTest {
         ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
             override suspend fun getNote(key: String): Note? =
                 if (key == sampleNote.simperiumKey) sampleNote else null
+
+            override suspend fun getStoredNote(key: String): Note? = note(key, isModified = false)
         }
 
         val intent = Intent(ApplicationProvider.getApplicationContext(), NoteEditorActivity::class.java).apply {
@@ -239,6 +241,12 @@ class SyncStatusUiTest {
                 syncTimes.bucketListener.onLocalQueueChange(bucket, setOf("n3"))
                 shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
                 assertEquals(1, changes)
+                // Only the count is new, so it is not read out.
+                assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, text.accessibilityLiveRegion)
+
+                syncRepository.setOnline(true)
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(2, changes)
                 assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, text.accessibilityLiveRegion)
             }
         }
@@ -493,13 +501,57 @@ class SyncStatusUiTest {
         idle()
     }
 
-    private fun inEditor(key: String, block: (NoteEditorActivity, View, TextView) -> Unit) {
+    @Test
+    fun anEditorOpenedOnARefusedChangeNeverSaysSynced() = inEditor(
+        "refused-note",
+        stored = note("refused-note", isModified = true),
+    ) { activity, chip, label ->
+        val pending = activity.getString(R.string.sync_status_pending)
+        assertEquals(View.VISIBLE, chip.visibility)
+        assertEquals(pending, label.text.toString())
+
+        syncRepository.setOnline(false)
+        idle()
+        syncRepository.setOnline(true)
+        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
+        assertEquals(View.VISIBLE, chip.visibility)
+        assertEquals(pending, label.text.toString())
+    }
+
+    @Test
+    fun aRefusedChangeStillSaysPendingOnceTheLoginIsRejected() {
+        userStatus = User.Status.NOT_AUTHORIZED
+        inEditor("refused-note", stored = note("refused-note", isModified = true)) { activity, chip, label ->
+            assertEquals(View.VISIBLE, chip.visibility)
+            assertEquals(activity.getString(R.string.sync_status_pending), label.text.toString())
+        }
+    }
+
+    @Test
+    fun anotherDevicesEditDoesNotMakeARefusedChangeSynced() = inEditor("refused-note") { activity, chip, label ->
+        storedNote = note("refused-note", isModified = true)
+        queue("refused-note")
+        queue()
+        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
+
+        syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.MODIFY, "refused-note")
+        idle()
+
+        assertEquals(View.VISIBLE, chip.visibility)
+        assertEquals(activity.getString(R.string.sync_status_pending), label.text.toString())
+    }
+
+    private fun inEditor(
+        key: String,
+        stored: Note = note(key, isModified = false),
+        block: (NoteEditorActivity, View, TextView) -> Unit,
+    ) {
         val note = Note(key).apply {
             content = "Train notes"
             creationDate = Calendar.getInstance()
             modificationDate = Calendar.getInstance()
         }
-        storedNote = note
+        storedNote = stored
         ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
             override suspend fun getNote(key: String): Note? = note.takeIf { it.simperiumKey == key }
             override suspend fun getStoredNote(key: String): Note? = storedNote
@@ -522,7 +574,7 @@ class SyncStatusUiTest {
 
     private fun note(key: String, isModified: Boolean) = mock<Note> {
         on { simperiumKey } doReturn key
-        on { this.isModified } doReturn isModified
+        on { differsFromServer() } doReturn isModified
     }
 
     // The list's own loads would otherwise replace the rows that the test sets.

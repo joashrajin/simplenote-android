@@ -266,12 +266,23 @@ platform :android do
     trigger_buildkite_release_build(branch: branch_to_build, beta: false)
   end
 
-  lane :create_release_on_github do |version: VERSION_FILE.read_version_name, beta: true, apk_path: GRADLE_APK_OUTPUT_PATH.to_s|
+  lane :create_release_on_github do |version: VERSION_FILE.read_version_name, beta: true, apk_path: GRADLE_APK_OUTPUT_PATH.to_s, release_assets: nil|
+    assets = case release_assets
+             when Array
+               release_assets
+             when String
+               release_assets.split(',').map(&:strip).reject(&:empty?)
+             else
+               Array(apk_path)
+             end
+
+    UI.user_error!('At least one release asset path must be provided.') if assets.empty?
+
     create_github_release(
       repository: GITHUB_REPO,
       version: version,
       release_notes_file_path: RELEASE_NOTES_PATH,
-      release_assets: apk_path,
+      release_assets: assets,
       prerelease: beta, # Beta = prerelease, Final = normal Release
       is_draft: !beta # Beta = publish immediately, Final = Draft (only publish after Google approval)
     )

@@ -1,0 +1,458 @@
+package com.automattic.simplenote
+
+import android.content.Context
+import android.view.Menu
+import android.view.MenuItem
+import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.repositories.NoteQueryResult
+import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.PreferencesRepository
+import com.automattic.simplenote.screenshottest.AppStyle
+import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
+import com.automattic.simplenote.screenshottest.ScreenshotHarness
+import com.automattic.simplenote.screenshottest.ScreenshotNotesRepository
+import com.automattic.simplenote.screenshottest.ScreenshotPreferencesRepository
+import com.automattic.simplenote.search.NoteFilter
+import com.automattic.simplenote.search.NoteSearchRequest
+import com.automattic.simplenote.search.SortOrder
+import com.automattic.simplenote.utils.PrefUtils
+import com.simperium.client.Bucket
+import dagger.hilt.android.testing.HiltAndroidRule
+import dagger.hilt.android.testing.HiltAndroidTest
+import dagger.hilt.android.testing.HiltTestApplication
+import java.util.concurrent.Executor
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+
+/** The note list stays at its top, with more notes than fit on the screen, and keeps its place once scrolled. */
+@HiltAndroidTest
+@RunWith(RobolectricTestRunner::class)
+@Config(application = HiltTestApplication::class, sdk = [35])
+class NotesActivityListTopTest {
+    @get:Rule
+    val hiltRule = HiltAndroidRule(this)
+
+    private val notes = (0 until 50).map { "note$it" }
+
+    @Volatile
+    private var rows = notes
+
+    @Volatile
+    private var trashRows = notes.drop(20)
+
+    @Volatile
+    private var tagRows = notes.drop(10)
+
+    @Volatile
+    private var sort = SortOrder.MODIFIED_DESC
+    private val diffs = HoldableExecutor()
+    private lateinit var controller: ActivityController<NotesActivity>
+
+    @Before
+    fun setUp() {
+        NoteListAdapter.setDiffExecutorForTesting(diffs)
+        ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
+            override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
+                val keys = when {
+                    request.filter == NoteFilter.Trash -> trashRows
+                    request.filter is NoteFilter.InTag -> tagRows
+                    request.sort == SortOrder.CONTENT_ASC -> rows.reversed()
+                    else -> rows
+                }
+                return NoteQueryResult.Notes(cursorOf(keys), request.rawSearch)
+            }
+        }
+        ScreenshotDataOverrides.preferencesRepository =
+            object : PreferencesRepository by ScreenshotPreferencesRepository() {
+                override suspend fun sortOrder(): SortOrder = sort
+            }
+        hiltRule.inject()
+        ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
+        PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext<Context>()).edit()
+            .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
+            .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, false)
+            .commit()
+    }
+
+    @After
+    fun tearDown() {
+        if (::controller.isInitialized) controller.destroy()
+        ScreenshotDataOverrides.notesRepository = null
+        ScreenshotDataOverrides.preferencesRepository = null
+        NoteListAdapter.setDiffExecutorForTesting(null)
+    }
+
+    @Test
+    fun aNoteAddedToAListAtItsTopShows() {
+        launch()
+
+        refresh(listOf("added") + notes)
+
+        assertEquals("added", firstVisible())
+    }
+
+    @Test
+    fun aNoteThatMovesToTheTopShows() {
+        launch()
+
+        refresh(listOf("note2") + (notes - "note2"))
+
+        assertEquals("note2", firstVisible())
+    }
+
+    @Test
+    fun allNotesPickedAfterAShorterListShowsItsTop() {
+        launch()
+        activity().selectTrashTag()
+        await(trashRows)
+
+        activity().selectDefaultTag()
+        await(notes)
+
+        assertEquals("note0", firstVisible())
+    }
+
+    @Test
+    fun anotherListPickedWhileScrolledDownShowsItsTop() {
+        launch()
+        scrollTo(30)
+
+        activity().selectTrashTag()
+        await(trashRows)
+
+        assertEquals("note20", firstVisible())
+    }
+
+    @Test
+    fun aNewSortOrderShowsTheTop() {
+        launch()
+        scrollTo(10)
+
+        sort = SortOrder.CONTENT_ASC
+        NotesActivity::class.java.getDeclaredMethod("onPreferencesResult")
+            .apply { isAccessible = true }
+            .invoke(activity())
+        await(notes.reversed())
+
+        assertEquals("note49", firstVisible())
+    }
+
+    @Test
+    fun aListScrolledDownKeepsItsPlaceWhenAChangeArrives() {
+        launch()
+        scrollTo(10)
+
+        refresh(listOf("added") + notes)
+
+        assertEquals("note10", firstVisible())
+    }
+
+    @Test
+    fun aRebuiltScreenKeepsItsPlace() {
+        launch()
+        scrollTo(10)
+
+        controller.recreate()
+        ScreenshotHarness.settle()
+        await(notes)
+
+        assertEquals("note10", firstVisible())
+    }
+
+    @Test
+    fun selectingNotesKeepsThePlace() {
+        launch()
+        scrollTo(10)
+        val item = fragment().mNotesAdapter.currentList[11].item
+
+        fragment().onNoteLongClick(item, 11)
+        ScreenshotHarness.settle()
+        refresh(listOf("added") + notes)
+
+        assertEquals("note10", firstVisible())
+    }
+
+    @Test
+    fun pinnedNotesStayFirstWhenANoteArrivesBelowThem() {
+        rows = listOf("pinned") + notes
+        launch()
+
+        refresh(listOf("pinned", "added") + notes)
+
+        assertEquals("pinned", firstVisible())
+    }
+
+    @Test
+    fun aNoteLinkScrollsToItsNote() {
+        launch()
+
+        // As a link does it: the note is selected, then scrolled to, before the selection is drawn.
+        fragment().setNoteSelected("note30")
+        activity().scrollToSelectedNote("note30")
+        ScreenshotHarness.settle()
+
+        assertShown("note30")
+    }
+
+    @Test
+    fun aNoteLinkThatSwitchesTheListStillShowsItsNote() {
+        launch()
+        activity().selectTrashTag()
+        await(trashRows)
+
+        activity().selectDefaultTag()
+        activity().scrollToSelectedNote("note30")
+        await(notes)
+
+        assertEquals("note30", firstVisible())
+    }
+
+    @Test
+    fun aScrolledListKeepsItsPlaceWhenItsFirstNoteMovesAway() {
+        launch()
+        scrollTo(10, offset = -40)
+
+        refresh(listOf("note10") + (notes - "note10"))
+
+        // As the ListView did: the same row number, at the same height.
+        assertEquals(10, layoutManager().findFirstVisibleItemPosition())
+        assertEquals(-40, layoutManager().findViewByPosition(10)?.top)
+    }
+
+    @Test
+    fun theFirstTwoNotesInSightMovingAwayTogetherKeepThePlace() {
+        launch()
+        scrollTo(10, offset = -40)
+
+        // As when both are pinned at once.
+        refresh(listOf("note10", "note11") + (notes - "note10" - "note11"))
+
+        assertEquals(10, layoutManager().findFirstVisibleItemPosition())
+        assertEquals(-40, layoutManager().findViewByPosition(10)?.top)
+    }
+
+    @Test
+    fun aSyncThatAlsoAddsBesideTheFirstNoteInSightKeepsItInPlace() {
+        launch()
+        scrollTo(10)
+
+        refresh((1..20).map { "new$it" } + notes.take(11) + "between" + notes.drop(11))
+
+        assertEquals("note10", firstVisible())
+    }
+
+    @Test
+    fun aNoteLinkDuringASearchDoesNotMoveALaterList() {
+        launch()
+        selectWorkTag()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        fragment().searchNotes("note", true)
+        await(rows)
+
+        activity().scrollToSelectedNote("note30")
+        ScreenshotHarness.settle()
+        searchItem().collapseActionView()
+        await(tagRows)
+
+        assertEquals("note10", firstVisible())
+    }
+
+    @Test
+    fun theSecondOfTwoCloseChangesShows() {
+        launch()
+
+        diffs.hold()
+        rows = listOf("first") + notes
+        activity().onNotesChanged()
+        awaitHeld(1)
+        rows = listOf("second", "first") + notes
+        activity().onNotesChanged()
+        awaitHeld(2)
+        diffs.release()
+        await(rows)
+
+        assertEquals("second", firstVisible())
+    }
+
+    @Test
+    fun aListScrolledWhileAChangeIsOnItsWayKeepsItsPlace() {
+        launch()
+
+        diffs.hold()
+        rows = listOf("added") + notes
+        activity().onNotesChanged()
+        awaitHeld(1)
+        scrollTo(10)
+        diffs.release()
+        await(rows)
+
+        assertEquals("note10", firstVisible())
+    }
+
+    @Test
+    fun aChangeArrivingBehindTheSearchSuggestionsKeepsThePlace() {
+        launch()
+        scrollTo(10)
+        val search = searchItem()
+
+        search.expandActionView()
+        ScreenshotHarness.settle()
+        refresh(notes + "synced")
+        search.collapseActionView()
+        ScreenshotHarness.settle()
+        await(rows)
+
+        assertEquals("note10", firstVisible())
+    }
+
+    @Test
+    fun aRenamedTagKeepsItsPlace() {
+        launch()
+        selectWorkTag()
+        scrollTo(10)
+
+        tagRows = tagRows + "synced"
+        activity().onNavigationTags(listOf(tag("Work")), false)
+        await(tagRows)
+
+        assertEquals("note20", firstVisible())
+    }
+
+    private fun selectWorkTag() {
+        activity().onNavigationTags(listOf(tag("work")), false)
+        ScreenshotHarness.settle()
+        val menu = field<Menu>("mNavigationMenu")
+        val item = (0 until menu.size()).map(menu::getItem).single { it.title.toString() == "work" }
+        menu.performIdentifierAction(item.itemId, 0)
+        await(tagRows)
+    }
+
+    // The key of a renamed tag stays; only its name changes here.
+    private fun tag(name: String) = Tag("work").apply { this.name = name }
+
+    private fun searchItem(): MenuItem = field("mSearchMenuItem")
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> field(name: String): T =
+        NotesActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity()) as T
+
+    private fun launch() {
+        // As on a phone being touched. Outside touch mode a row holds focus, and the list scrolls to follow it.
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        ScreenshotHarness.settle()
+        await(rows)
+        // The screen is full, with notes left below it.
+        assertTrue(layoutManager().findLastVisibleItemPosition() < rows.size - 1)
+    }
+
+    private fun activity(): NotesActivity = controller.get()
+
+    private fun fragment(): NoteListFragment = activity().getNoteListFragment()
+
+    private fun layoutManager(): LinearLayoutManager =
+        fragment().requireView().findViewById<RecyclerView>(android.R.id.list).layoutManager as LinearLayoutManager
+
+    private fun refresh(keys: List<String>) {
+        rows = keys
+        activity().onNotesChanged()
+        await(keys)
+    }
+
+    // The list is read on Dispatchers.IO, which idling the main looper does not wait for.
+    private fun await(keys: List<String>) {
+        fun shown() = fragment().mNotesAdapter.currentList.map { it.item.simperiumKey }
+        val deadline = System.currentTimeMillis() + 5_000
+        while (shown() != keys && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            ScreenshotHarness.settle()
+        }
+        assertEquals(keys, shown())
+        ScreenshotHarness.settle()
+    }
+
+    private fun awaitHeld(count: Int) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (diffs.heldCount() < count && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            ScreenshotHarness.settle()
+        }
+        assertEquals(count, diffs.heldCount())
+    }
+
+    private fun scrollTo(position: Int, offset: Int = 0) {
+        layoutManager().scrollToPositionWithOffset(position, offset)
+        ScreenshotHarness.settle()
+    }
+
+    private fun firstVisible(): String {
+        val position = layoutManager().findFirstCompletelyVisibleItemPosition()
+        return fragment().mNotesAdapter.currentList[position].item.simperiumKey
+    }
+
+    private fun assertShown(key: String) {
+        val index = fragment().mNotesAdapter.currentList.indexOfFirst { it.item.simperiumKey == key }
+        val shown = layoutManager().findFirstCompletelyVisibleItemPosition()..
+            layoutManager().findLastCompletelyVisibleItemPosition()
+        assertTrue("$key at $index is not among $shown", index in shown)
+    }
+
+    private fun cursorOf(keys: List<String>): Bucket.ObjectCursor<Note> {
+        val objects = keys.map { key ->
+            mock<Note> {
+                on { simperiumKey } doReturn key
+                on { title } doReturn key
+            }
+        }
+        var position = -1
+        return mock {
+            on { count } doReturn keys.size
+            on { getColumnIndex(any()) } doReturn -1
+            on { moveToNext() } doAnswer { ++position < keys.size }
+            on { simperiumKey } doAnswer { keys[position] }
+            on { getObject() } doAnswer { objects[position] }
+        }
+    }
+
+    // Runs a diff at once, or keeps it until released, as a busy background thread would.
+    private class HoldableExecutor : Executor {
+        private var held: MutableList<Runnable>? = null
+
+        @Synchronized
+        fun hold() {
+            held = mutableListOf()
+        }
+
+        @Synchronized
+        fun heldCount(): Int = held?.size ?: 0
+
+        fun release() {
+            val tasks = synchronized(this) { held.orEmpty().also { held = null } }
+            tasks.forEach(Runnable::run)
+        }
+
+        override fun execute(command: Runnable) {
+            if (synchronized(this) { held?.add(command) } != true) command.run()
+        }
+    }
+}

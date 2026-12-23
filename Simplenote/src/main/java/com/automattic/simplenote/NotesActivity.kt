@@ -110,7 +110,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
+import org.wordpress.passcodelock.PasscodeUnlockActivity
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -136,6 +138,7 @@ class NotesActivity :
     // True from the share flow's lock exemption until NoteEditorActivity is launched to clear it.
     // Reset in the same main-thread pass as the launch, so the onStop it causes keeps the exemption.
     private var mIsShareLockExemptionPending = false
+    private var mIsNoteListAwaitingUnlock = false
 
     // Shares whose notes are still being created: a rejected login must not log out before them.
     private var mShareSaves = 0
@@ -245,6 +248,8 @@ class NotesActivity :
         } else {
             savedInstanceState.getString(STATE_LINKED_NOTE_ID)
         }
+        // Read once. A theme restart copies the extras into a new intent, which would open the note again.
+        intent.removeExtra(KEY_OPEN_NOTE_ID)
         mKeepsNoteList = savedInstanceState?.getBoolean(STATE_KEEP_NOTE_LIST) ?: false
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
@@ -268,13 +273,18 @@ class NotesActivity :
 
         mIsTabletFullscreen = mNoteListFragment!!.isHidden
 
-        if (DisplayUtils.isLargeScreen(this)) {
-            if (supportFragmentManager.findFragmentByTag(TAG_NOTE_EDITOR) != null) {
-                mNoteEditorFragment =
-                    supportFragmentManager.findFragmentByTag(TAG_NOTE_EDITOR) as NoteEditorFragment?
-            } else if (DisplayUtils.isLandscape(this)) {
+        val restoredPane = supportFragmentManager.findFragmentByTag(TAG_NOTE_EDITOR) as NoteEditorFragment?
+        if (DisplayUtils.isLargeScreenLandscape(this)) {
+            if (restoredPane != null) {
+                mNoteEditorFragment = restoredPane
+            } else {
                 addEditorFragment()
             }
+        } else if (restoredPane != null) {
+            // The system restores the pane in any layout, but only two panes load a note into it.
+            dismissPaneSheets()
+            supportFragmentManager.beginTransaction().remove(restoredPane).commitNow()
+            mIsTabletFullscreen = false
         }
 
         // enable ActionBar app icon to behave as action to toggle nav drawer
@@ -436,9 +446,7 @@ class NotesActivity :
         val intent = this.intent
 
         // The editor can come and go without stopping this screen.
-        if (!mIsShareLockExemptionPending && !isFinishing) {
-            setNoteListHidden(false)
-        }
+        showNoteListIfUnlocked()
 
         // Settings takes over Simperium's one status listener and does not give it back.
         mSimperium.setUserStatusChangeListener(this)
@@ -786,6 +794,7 @@ class NotesActivity :
         // A share whose note save had not landed loses its callback with this instance (and a
         // recreated instance does not re-run the share), so the editor will never open.
         clearShareLockExemption()
+        mInvalidateOptionsMenuHandler?.removeCallbacks(mInvalidateOptionsMenuRunnable)
         // A recreated activity shows the warning again when it resumes.
         mUnsyncedNotesDialog?.dismiss()
         mAlreadyLoggedInDialog?.dismiss()
@@ -1050,7 +1059,8 @@ class NotesActivity :
                             arrayOf(
                                 "com.automattic.simplenote.NotesActivity",
                                 "com.automattic.simplenote.NoteEditorActivity"
-                            )
+                            ),
+                            taskId
                         )
                         AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
                         mIsShareLockExemptionPending = true
@@ -1080,7 +1090,40 @@ class NotesActivity :
 
     private fun isPasscodeSet(): Boolean = AppLockManager.getInstance().getAppLock()?.isPasswordLocked() == true
 
+    private fun isUnlockPending(): Boolean = AppLockManager.getInstance().getAppLock()?.isUnlockPending() == true
+
+    // Started from here: the lock's own resume check would open it in the app's other task, if there is one.
+    // onResume shows the list once it is answered.
+    private fun showUnlockScreen() {
+        val appLock = AppLockManager.getInstance().getAppLock()!!
+        appLock.forcePasswordLock()
+        // The share left no grace period, and the resume after the unlock needs one.
+        appLock.setOneTimeTimeout(AbstractAppLock.DEFAULT_TIMEOUT_S)
+        mIsNoteListAwaitingUnlock = true
+        startActivity(Intent(this, PasscodeUnlockActivity::class.java))
+    }
+
+    private fun showNoteListIfUnlocked() {
+        if (mIsShareLockExemptionPending || isFinishing) {
+            return
+        }
+        val isAwaitingUnlock = isUnlockPending()
+        if (!isAwaitingUnlock) {
+            setNoteListHidden(false)
+        }
+        mIsNoteListAwaitingUnlock = isAwaitingUnlock
+    }
+
+    // With several windows the unlock screen can open and close in another one, without a resume here.
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (isTopResumedActivity && mIsNoteListAwaitingUnlock) {
+            showNoteListIfUnlocked()
+        }
+    }
+
     private fun setNoteListHidden(isHidden: Boolean) {
+        mIsNoteListAwaitingUnlock = false
         findViewById<View>(R.id.drawer_layout).visibility = if (isHidden) View.INVISIBLE else View.VISIBLE
     }
 
@@ -1163,8 +1206,13 @@ class NotesActivity :
             if (DisplayUtils.isLargeScreenLandscape(this)) {
                 // Rotated into the tablet's two-pane layout during the save: the note opens in
                 // the pane, so NoteEditorActivity.onPause never runs to clear the exemption.
+                val isUnlockDue = mIsShareLockExemptionPending && isPasscodeSet()
                 clearShareLockExemption()
-                setNoteListHidden(false)
+                if (isUnlockDue) {
+                    showUnlockScreen()
+                } else {
+                    showNoteListIfUnlocked()
+                }
             } else {
                 mIsShareLockExemptionPending = false
             }
@@ -1181,7 +1229,7 @@ class NotesActivity :
         }
         mIsShareLockExemptionPending = false
         if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
-            AppLockManager.getInstance().getAppLock()!!.setExemptActivities(null)
+            AppLockManager.getInstance().getAppLock()!!.clearExemption(taskId)
         }
     }
 
@@ -1257,6 +1305,9 @@ class NotesActivity :
 
     override fun onNavigationTags(tags: List<Tag>, isInitial: Boolean) {
         val selectionUpdate = updateNavigationDrawerItems(tags)
+        if (selectionUpdate.isRenamed) {
+            mNoteListFragment?.onSelectedTagRenamed(selectionUpdate.item.getFilter())
+        }
 
         when (selectionUpdate.getFilterRefresh(isInitial)) {
             TagsAdapter.FilterRefresh.INITIAL -> reconcileSelectedTagAfterResume()
@@ -2081,7 +2132,9 @@ class NotesActivity :
                     ActivityOptionsCompat.makeCustomAnimation(this, 0, 0)
                 )
             }
-        } else {
+        }
+
+        if (!DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment != null) {
             // Show list/sidebar when it was hidden while in landscape orientation.
             if (mNoteListFragment!!.isHidden) {
                 val fragmentTransaction = supportFragmentManager.beginTransaction()
@@ -2091,30 +2144,9 @@ class NotesActivity :
             }
 
             // Dismiss all bottom sheet dialogs when going from editor to list view.
-            val dialogHistory =
-                supportFragmentManager.findFragmentByTag(HistoryBottomSheetDialog.TAG) as HistoryBottomSheetDialog?
+            dismissPaneSheets()
 
-            if (dialogHistory != null) {
-                dialogHistory.dismiss()
-            }
-
-            val dialogInfo =
-                supportFragmentManager.findFragmentByTag(InfoBottomSheetDialog.TAG) as InfoBottomSheetDialog?
-
-            if (dialogInfo != null) {
-                dialogInfo.dismiss()
-            }
-
-            val dialogShare =
-                supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog?
-
-            if (dialogShare != null) {
-                dialogShare.dismiss()
-            }
-        }
-
-        if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT && mNoteEditorFragment != null) {
-            // Remove the editor fragment when rotating back to portrait
+            // Remove the editor fragment, which saves its note, when leaving two panes
             mCurrentNote = null
             if (mNoteListFragment != null) {
                 mNoteListFragment!!.setActivateOnItemClick(false)
@@ -2128,7 +2160,20 @@ class NotesActivity :
             mNoteEditorFragment = null
             ft.commitAllowingStateLoss()
             fm.executePendingTransactions()
+            // The rebuilt menu closes an open search box without collapsing it, leaving the list searching.
+            if (mSearchMenuItem?.isActionViewExpanded == true) {
+                // Collapsing forgets the query that two panes restore.
+                val tabletSearchQuery = mTabletSearchQuery
+                mSearchMenuItem?.collapseActionView()
+                mTabletSearchQuery = tabletSearchQuery
+            }
             invalidateOptionsMenu()
+        }
+    }
+
+    private fun dismissPaneSheets() {
+        listOf(HistoryBottomSheetDialog.TAG, InfoBottomSheetDialog.TAG, ShareBottomSheetDialog.TAG).forEach { tag ->
+            (supportFragmentManager.findFragmentByTag(tag) as? BottomSheetDialogBase)?.dismiss()
         }
     }
 
@@ -2433,6 +2478,8 @@ class NotesActivity :
     }
 
     /* Note change stream, collected on Main by NotesActivityStreams */
+    override fun currentNoteKey(): String? = mCurrentNote?.simperiumKey
+
     // the initial network index finished downloading
     override fun onIndexingComplete() {
         setToolbarProgressVisibility(false)
@@ -2443,14 +2490,23 @@ class NotesActivity :
         mNoteListFragment!!.refreshList()
     }
 
+    // The screen stopped before a refresh ran. The list refreshes when it is back, but the widgets are looked at
+    // meanwhile.
+    override fun onRefreshDropped() {
+        WidgetUtils.updateNoteWidgets(applicationContext)
+    }
+
     override fun onNoteSaved(note: Note) {
         if (mCurrentNote != null && note.simperiumKey == mCurrentNote!!.simperiumKey) {
             mCurrentNote = note
 
-            Handler(Looper.getMainLooper()).postDelayed(
-                { invalidateOptionsMenu() },
-                resources.getInteger(R.integer.time_animation).toLong()
-            )
+            mInvalidateOptionsMenuHandler?.let { handler ->
+                handler.removeCallbacks(mInvalidateOptionsMenuRunnable)
+                handler.postDelayed(
+                    mInvalidateOptionsMenuRunnable,
+                    resources.getInteger(R.integer.time_animation).toLong()
+                )
+            }
         }
 
         AppLog.add(

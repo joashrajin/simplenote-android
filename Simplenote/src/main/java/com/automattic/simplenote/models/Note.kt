@@ -100,7 +100,7 @@ class Note : BucketObject {
     val publishedUrl: String
         get() {
             val urlCode = getProperty(PUBLISH_URL_PROPERTY) as String?
-            if (TextUtils.isEmpty(urlCode)) {
+            if (urlCode.isNullOrEmpty()) {
                 return ""
             }
 
@@ -160,7 +160,7 @@ class Note : BucketObject {
         }
 
     var isPublished: Boolean
-        get() = hasSystemTag(PUBLISHED_TAG) && !TextUtils.isEmpty(publishedUrl)
+        get() = hasSystemTag(PUBLISHED_TAG) && publishedUrl.isNotEmpty()
         set(value) {
             if (value) {
                 addSystemTag(PUBLISHED_TAG)
@@ -305,8 +305,11 @@ class Note : BucketObject {
     }
 
     fun hasCollaborators(): Boolean {
-        for (tag in tags) {
-            if (StrUtils.isEmail(tag)) {
+        val tagsArray = getProperty(TAGS_PROPERTY) as? JSONArray ?: return false
+        val length = tagsArray.length()
+        for (i in 0 until length) {
+            val tag = tagsArray.optString(i)
+            if (tag.isNotEmpty() && StrUtils.isEmail(tag)) {
                 return true
             }
         }
@@ -421,7 +424,7 @@ class Note : BucketObject {
         mContentPreview = contentPreview
     }
 
-    private fun hasSystemTag(tag: String): Boolean {
+    internal fun hasSystemTag(tag: String): Boolean {
         if (TextUtils.isEmpty(tag)) return false
 
         val tags = getSystemTags()
@@ -496,6 +499,15 @@ class Note : BucketObject {
         const val PINNED_INDEX_NAME = "pinned"
         const val MODIFIED_INDEX_NAME = "modified"
         const val CREATED_INDEX_NAME = "created"
+        const val HAS_COLLABORATORS_INDEX_NAME = "hasCollaborators"
+        const val PUBLISHED_INDEX_NAME = "published"
+
+        // The list marks any note with a link. The widget also needs the tag, which unpublishing drops first.
+        const val PUBLISHED_INDEX_NONE = 0
+        const val PUBLISHED_INDEX_PUBLISHED = 1
+        const val PUBLISHED_INDEX_LINK_ONLY = 2
+        const val MARKDOWN_INDEX_NAME = "markdown"
+        const val PREVIEW_INDEX_NAME = "preview"
         const val MATCHED_TITLE_INDEX_NAME = "matchedTitle"
         const val MATCHED_CONTENT_INDEX_NAME = "matchedContent"
         const val PUBLISH_URL = "http://simp.ly/p/"
@@ -571,21 +583,28 @@ class Note : BucketObject {
         }
 
         @JvmStatic
-        fun numberToDate(time: Number?): Calendar {
-            val date = Calendar.getInstance()
-            if (time != null) {
-                // Flick Note uses millisecond resolution timestamps Simplenote expects seconds
-                // since we only deal with create and modify timestamps, they should all have occurred
-                // at the present time or in the past.
-                val now = date.timeInMillis / 1000f
-                val magnitude = time.toFloat() / now
-                var seconds = time.toLong()
-                if (magnitude >= 2f) {
-                    seconds /= 1000
-                }
-                date.timeInMillis = seconds * 1000
+        fun numberToDateMillis(time: Number?): Long {
+            val nowMillis = System.currentTimeMillis()
+            if (time == null) {
+                return nowMillis
             }
-            return date
+            // Flick Note uses millisecond resolution timestamps Simplenote expects seconds
+            // since we only deal with create and modify timestamps, they should all have occurred
+            // at the present time or in the past.
+            val now = nowMillis / 1000f
+            val magnitude = time.toFloat() / now
+            var seconds = time.toLong()
+            if (magnitude >= 2f) {
+                seconds /= 1000
+            }
+            return seconds * 1000L
+        }
+
+        @JvmStatic
+        fun numberToDate(time: Number?): Calendar {
+            return Calendar.getInstance().apply {
+                timeInMillis = numberToDateMillis(time)
+            }
         }
 
         @JvmStatic

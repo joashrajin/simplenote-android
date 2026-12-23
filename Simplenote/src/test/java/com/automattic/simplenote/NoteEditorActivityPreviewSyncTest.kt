@@ -8,12 +8,14 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.MenuItem
 import android.view.View
 import android.webkit.WebView
 import android.widget.EditText
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.viewpager.widget.ViewPager
@@ -310,6 +312,37 @@ class NoteEditorActivityPreviewSyncTest {
 
         assertEquals(View.GONE, tabs().visibility)
         assertFalse(stored().isMarkdownEnabled)
+    }
+
+    // Left on Preview, then Markdown turned off on another device: the note keeps its Preview tag.
+    @Test
+    fun openingAndLeavingANoteWithAStalePreviewTagDoesNotChangeIt() {
+        val anHourAgo = Calendar.getInstance().apply { add(Calendar.HOUR, -1) }
+        storeNote(markdown = false, preview = true, modified = anHourAgo)
+        val modified = stored().modificationDate.timeInMillis
+        val note = intent(preview = true).putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false)
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, note).setup()
+        waitForNote()
+
+        controller.pause().stop()
+        settle()
+
+        assertEquals("looking is not editing", modified, stored().modificationDate.timeInMillis)
+        assertTrue(stored().isPreviewEnabled)
+    }
+
+    @Test
+    fun theInfoShareAndHistoryShortcutsOpenTheirSheetsFromThePreviewTab() {
+        storeNote()
+        open()
+        selectPreviewTab()
+
+        pressControl(KeyEvent.KEYCODE_I)
+        closeSheet<InfoBottomSheetDialog>()
+        pressControl(KeyEvent.KEYCODE_S)
+        closeSheet<ShareBottomSheetDialog>()
+        pressControl(KeyEvent.KEYCODE_H)
+        closeSheet<HistoryBottomSheetDialog>()
     }
 
     @Test
@@ -633,14 +666,19 @@ class NoteEditorActivityPreviewSyncTest {
         assertEquals(isPublished, stored().isPublished)
     }
 
-    private fun storeNote(published: Boolean = false) {
+    private fun storeNote(
+        published: Boolean = false,
+        markdown: Boolean = true,
+        preview: Boolean = false,
+        modified: Calendar = Calendar.getInstance(),
+    ) {
         val bucket = application.mBuckets.notes
         val note: Note = bucket.newObject(NOTE_KEY)
         note.content = CONTENT
-        note.isMarkdownEnabled = true
-        note.isPreviewEnabled = false
+        note.isMarkdownEnabled = markdown
+        note.isPreviewEnabled = preview
         // Without a stored date each read says "now", and the editor takes a later read for a newer note.
-        note.modificationDate = Calendar.getInstance()
+        note.modificationDate = modified
         note.isPublished = published
         note.setProperty(Note.PUBLISH_URL_PROPERTY, if (published) PUBLISH_URL else "")
         note.save()
@@ -714,6 +752,19 @@ class NoteEditorActivityPreviewSyncTest {
         assertEquals(checked, item.isChecked)
         controller.get().onOptionsItemSelected(item)
         idle()
+    }
+
+    private fun pressControl(key: Int) {
+        val press = KeyEvent(0L, 0L, KeyEvent.ACTION_UP, key, 0, KeyEvent.META_CTRL_ON)
+        assertTrue(controller.get().onKeyUp(key, press))
+        idle()
+    }
+
+    private inline fun <reified T : DialogFragment> closeSheet() {
+        val sheet = controller.get().supportFragmentManager.fragments.filterIsInstance<T>().single()
+        assertTrue(sheet.requireDialog().isShowing)
+        sheet.dismiss()
+        settle()
     }
 
     private fun sharedText(): String? {

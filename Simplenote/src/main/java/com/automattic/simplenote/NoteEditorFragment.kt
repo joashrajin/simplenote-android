@@ -2576,7 +2576,8 @@ class NoteEditorFragment :
         try {
             val note: Note = mNotesBucket.getNewest(copy.noteKey)
             mNote = note
-            mIsPreviewEnabled = if (mIsMarkdownEnabled) note.isPreviewEnabled else false
+            // A note with Markdown off can still carry the Preview tag. Dropping it on leaving would count as an edit.
+            mIsPreviewEnabled = note.isPreviewEnabled && copy.newMarkdownEnabled != false
 
             val editorContent = copy.content
             val hasLocalEdits = editorContent != mSyncedEditorContent

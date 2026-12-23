@@ -490,6 +490,11 @@ class Note : BucketObject {
         const val CREATED_INDEX_NAME = "created"
         const val HAS_COLLABORATORS_INDEX_NAME = "hasCollaborators"
         const val PUBLISHED_INDEX_NAME = "published"
+
+        // The list marks any note with a link. The widget also needs the tag, which unpublishing drops first.
+        const val PUBLISHED_INDEX_NONE = 0
+        const val PUBLISHED_INDEX_PUBLISHED = 1
+        const val PUBLISHED_INDEX_LINK_ONLY = 2
         const val MARKDOWN_INDEX_NAME = "markdown"
         const val PREVIEW_INDEX_NAME = "preview"
         const val MATCHED_TITLE_INDEX_NAME = "matchedTitle"

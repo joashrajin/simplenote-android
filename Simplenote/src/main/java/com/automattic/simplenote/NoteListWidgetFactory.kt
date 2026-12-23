@@ -73,8 +73,11 @@ class NoteListWidgetFactory(
     private fun readStringColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): String? =
         if (index >= 0 && !cursor.isNull(index)) cursor.getString(index) else null
 
+    private fun readIntColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): Int? =
+        if (index >= 0 && !cursor.isNull(index)) cursor.getInt(index) else null
+
     private fun readBooleanColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): Boolean? =
-        if (index >= 0 && !cursor.isNull(index)) cursor.getInt(index) != 0 else null
+        readIntColumn(cursor, index)?.let { it != 0 }
 
     override fun getViewTypeCount(): Int = 1
 
@@ -152,7 +155,7 @@ class NoteListWidgetFactory(
         val cursorTitle = readStringColumn(cursor, titleIndex)
         val cursorContentPreview = readStringColumn(cursor, contentPreviewIndex)
         val cursorPinned = readBooleanColumn(cursor, pinnedIndex)
-        val cursorPublished = readBooleanColumn(cursor, publishedIndex)
+        val cursorPublished = readIntColumn(cursor, publishedIndex)?.let { it == Note.PUBLISHED_INDEX_PUBLISHED }
         val cursorMarkdown = readBooleanColumn(cursor, markdownIndex)
         val cursorPreview = readBooleanColumn(cursor, previewIndex)
 

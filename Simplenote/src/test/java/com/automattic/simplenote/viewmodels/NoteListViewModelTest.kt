@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.NoteIndexer
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
 import com.automattic.simplenote.models.Tag
@@ -41,6 +42,7 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
@@ -294,6 +296,28 @@ class NoteListViewModelTest {
         assertFalse(item.isPreviewEnabled)
         verify(cursor).getObject()
         verify(cursor).close()
+    }
+
+    @Test
+    fun aLinkWithoutTheTagStillMarksTheListRow() = runTest(coroutinesTestRule.testDispatcher) {
+        val unpublishing = Note("unpublishing").apply { setProperty(Note.PUBLISH_URL_PROPERTY, "abc123") }
+        val indexed = NoteIndexer().index(unpublishing).first { it.name == Note.PUBLISHED_INDEX_NAME }.value
+        val cursor = projectedCursorWithRows(listOf(indexedRow("unpublishing")))
+        doReturn(indexed as? Int ?: 0).whenever(cursor).getInt(7)
+
+        assertTrue(viewModel.readCursorItems(cursor).single().isPublished)
+        verify(cursor, never()).getObject()
+    }
+
+    @Test
+    fun aNoteWithNeitherDateShowsTheNotesOwnDatesNotTheIndexedZero() = runTest(coroutinesTestRule.testDispatcher) {
+        val row = indexedRow("undated").copy(createdMillis = 0L, modifiedMillis = 0L, fallbackNote = Note("undated"))
+        val before = System.currentTimeMillis() - 1_000
+
+        val item = viewModel.readCursorItems(projectedCursorWithRows(listOf(row))).single()
+
+        assertTrue("created ${item.creationDateMillis}", item.creationDateMillis!! >= before)
+        assertTrue("modified ${item.modificationDateMillis}", item.modificationDateMillis!! >= before)
     }
 
     @Test
@@ -744,6 +768,20 @@ class NoteListViewModelTest {
         val isMarkdownEnabled: Boolean?,
         val isPreviewEnabled: Boolean?,
         val fallbackNote: Note? = null,
+    )
+
+    private fun indexedRow(key: String) = ProjectedCursorRow(
+        key = key,
+        title = "Title",
+        contentPreview = "Preview",
+        createdMillis = 1_700_000_000_000L,
+        modifiedMillis = 1_700_000_500_000L,
+        isPinned = false,
+        isPublished = false,
+        hasCollaborators = false,
+        isDeleted = false,
+        isMarkdownEnabled = false,
+        isPreviewEnabled = false,
     )
 
     private fun projectedCursorWithRows(rows: List<ProjectedCursorRow>): Bucket.ObjectCursor<Note> {

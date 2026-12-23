@@ -43,7 +43,7 @@ class NoteIndexerBehaviorTest {
         val indexes = indexer.index(note).associate { it.name to it.value }
 
         assertEquals(true, indexes[Note.HAS_COLLABORATORS_INDEX_NAME])
-        assertEquals(true, indexes[Note.PUBLISHED_INDEX_NAME])
+        assertEquals(Note.PUBLISHED_INDEX_PUBLISHED, indexes[Note.PUBLISHED_INDEX_NAME])
         assertEquals(true, indexes[Note.MARKDOWN_INDEX_NAME])
         assertEquals(true, indexes[Note.PREVIEW_INDEX_NAME])
     }
@@ -56,20 +56,20 @@ class NoteIndexerBehaviorTest {
         val indexes = indexer.index(note).associate { it.name to it.value }
 
         assertEquals(false, indexes[Note.HAS_COLLABORATORS_INDEX_NAME])
-        assertEquals(false, indexes[Note.PUBLISHED_INDEX_NAME])
+        assertEquals(Note.PUBLISHED_INDEX_NONE, indexes[Note.PUBLISHED_INDEX_NAME])
         assertEquals(false, indexes[Note.MARKDOWN_INDEX_NAME])
         assertEquals(false, indexes[Note.PREVIEW_INDEX_NAME])
     }
 
     @Test
-    fun publishedIndexRequiresBothPublishedTagAndPublishUrl() {
+    fun publishedIndexTellsAPublishedNoteFromALinkWithoutTheTag() {
         val tagOnly = Note("tag-only").apply { isPublished = true }
         val urlOnly = Note("url-only").apply { setProperty(Note.PUBLISH_URL_PROPERTY, "abc123") }
 
         val tagOnlyIndexes = indexer.index(tagOnly).associate { it.name to it.value }
         val urlOnlyIndexes = indexer.index(urlOnly).associate { it.name to it.value }
 
-        assertEquals(false, tagOnlyIndexes[Note.PUBLISHED_INDEX_NAME])
-        assertEquals(false, urlOnlyIndexes[Note.PUBLISHED_INDEX_NAME])
+        assertEquals(Note.PUBLISHED_INDEX_NONE, tagOnlyIndexes[Note.PUBLISHED_INDEX_NAME])
+        assertEquals(Note.PUBLISHED_INDEX_LINK_ONLY, urlOnlyIndexes[Note.PUBLISHED_INDEX_NAME])
     }
 }

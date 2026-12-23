@@ -18,10 +18,16 @@ class NoteIndexer : Indexer<Note> {
                 getDateIndex(note, Note.CREATION_DATE_PROPERTY, Note.MODIFICATION_DATE_PROPERTY)
             ),
             Index(Note.HAS_COLLABORATORS_INDEX_NAME, note.hasCollaborators()),
-            Index(Note.PUBLISHED_INDEX_NAME, note.isPublished),
+            Index(Note.PUBLISHED_INDEX_NAME, publishedState(note)),
             Index(Note.MARKDOWN_INDEX_NAME, note.isMarkdownEnabled),
             Index(Note.PREVIEW_INDEX_NAME, note.isPreviewEnabled),
         )
+
+    private fun publishedState(note: Note): Int = when {
+        note.isPublished -> Note.PUBLISHED_INDEX_PUBLISHED
+        note.publishedUrl.isNotEmpty() -> Note.PUBLISHED_INDEX_LINK_ONLY
+        else -> Note.PUBLISHED_INDEX_NONE
+    }
 
     private fun getDateIndex(note: Note, primaryProperty: String, fallbackProperty: String): Long {
         val date = (note.getProperty(primaryProperty) as? Number)

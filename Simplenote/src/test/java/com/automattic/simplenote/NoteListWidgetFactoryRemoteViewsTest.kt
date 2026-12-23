@@ -202,6 +202,40 @@ class NoteListWidgetFactoryRemoteViewsTest {
         assertEquals(View.VISIBLE, applied.findViewById<View>(R.id.note_published).visibility)
     }
 
+    @Test
+    fun aLinkWithoutTheTagDoesNotMarkTheWidgetRow() {
+        val cursor = mock<Bucket.ObjectCursor<Note>> {
+            on { isClosed } doReturn false
+            on { count } doReturn 1
+            on { moveToPosition(0) } doReturn true
+            on { simperiumKey } doReturn "unpublishing"
+            on { getColumnIndex(any()) } doReturn -1
+            on { getColumnIndex(Note.TITLE_INDEX_NAME) } doReturn 0
+            on { getColumnIndex(Note.CONTENT_PREVIEW_INDEX_NAME) } doReturn 1
+            on { getColumnIndex(Note.PINNED_INDEX_NAME) } doReturn 2
+            on { getColumnIndex(Note.PUBLISHED_INDEX_NAME) } doReturn 3
+            on { getColumnIndex(Note.MARKDOWN_INDEX_NAME) } doReturn 4
+            on { getColumnIndex(Note.PREVIEW_INDEX_NAME) } doReturn 5
+            on { isNull(any()) } doReturn false
+            on { getString(0) } doReturn "Title"
+            on { getString(1) } doReturn "Preview"
+            on { getInt(3) } doReturn Note.PUBLISHED_INDEX_LINK_ONLY
+        }
+        val repository = mock<NotesRepository>()
+        val factory = NoteListWidgetFactory(context, Intent())
+
+        mockStatic(WidgetStreams::class.java).use { streams ->
+            streams.`when`<NotesRepository> { WidgetStreams.notesRepository(context) }.doReturn(repository)
+            streams.`when`<NoteQueryResult> { WidgetStreams.searchBlocking(anyOrNull(), anyOrNull()) }
+                .doReturn(NoteQueryResult.Notes(cursor, null))
+            factory.onDataSetChanged()
+        }
+
+        val applied = factory.getViewAt(0).apply(context, FrameLayout(context))
+        assertEquals(View.GONE, applied.findViewById<View>(R.id.note_published).visibility)
+        assertEquals(View.GONE, applied.findViewById<View>(R.id.note_status).visibility)
+    }
+
     private fun extractFillInIntent(remoteViews: android.widget.RemoteViews): Intent? {
         val actionsField = android.widget.RemoteViews::class.java.getDeclaredField("mActions").apply {
             isAccessible = true

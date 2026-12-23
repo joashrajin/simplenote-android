@@ -171,8 +171,8 @@ class NoteListViewModel @Inject constructor(
                         val cursorKey = activeCursor.simperiumKey
                         val title = readStringColumn(activeCursor, titleIndex)
                         val contentPreview = readStringColumn(activeCursor, contentPreviewIndex)
-                        val creationDateMillis = readLongColumn(activeCursor, createdIndex)
-                        val modificationDateMillis = readLongColumn(activeCursor, modifiedIndex)
+                        val creationDateMillis = readDateColumn(activeCursor, createdIndex)
+                        val modificationDateMillis = readDateColumn(activeCursor, modifiedIndex)
                         val isPinned = readBooleanColumn(activeCursor, pinnedIndex)
                         val isPublished = readBooleanColumn(activeCursor, publishedIndex)
                         val hasCollaborators = readBooleanColumn(activeCursor, hasCollaboratorsIndex)
@@ -232,8 +232,9 @@ class NoteListViewModel @Inject constructor(
     private fun readStringColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): String? =
         if (index >= 0 && !cursor.isNull(index)) cursor.getString(index) else null
 
-    private fun readLongColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): Long? =
-        if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index) else null
+    // NoteIndexer stores 0 for a note with neither date, which the note itself reads as now.
+    private fun readDateColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): Long? =
+        if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index).takeIf { it != 0L } else null
 
     private fun readBooleanColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): Boolean? =
         if (index >= 0 && !cursor.isNull(index)) cursor.getInt(index) != 0 else null

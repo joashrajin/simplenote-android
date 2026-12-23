@@ -16,6 +16,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
 import java.util.concurrent.Executor
 import kotlin.concurrent.thread
 
@@ -178,6 +179,98 @@ class EditorRemoteChangeTest {
 
         app.waitUntil("the editor closes") { app.activity.isFinishing }
         assertKeptElsewhere("Last paragraph. Mine.")
+    }
+
+    @Test
+    fun aNoteTrashedAndThenDeletedForGoodElsewhereKeepsTheTyping() =
+        assertTypingKeptWhenDeletedAfter { app.changeNoteElsewhere({ it.put("deleted", true) }) }
+
+    @Test
+    fun aNoteChangedAndThenDeletedForGoodElsewhereKeepsTheTyping() =
+        assertTypingKeptWhenDeletedAfter { app.changeElsewhere(editTitle) }
+
+    @Test
+    fun aNoteChangedWhileAwayAndThenDeletedForGoodKeepsTheTyping() = assertTypingKeptWhenDeletedAfter {
+        app.controller.pause()
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.controller.resume()
+    }
+
+    private fun assertTypingKeptWhenDeletedAfter(change: () -> Unit) {
+        app.open(NOTE)
+        app.type(" Mine.")
+        app.settle()
+        change()
+        app.waitUntilReceived()
+        app.settle()
+
+        app.deleteElsewhere()
+
+        app.waitUntil("the editor closes") { app.activity.isFinishing }
+        assertKeptElsewhere("Last paragraph. Mine.")
+    }
+
+    @Test
+    fun aNoteWithNothingTypedThatIsChangedAndDeletedElsewhereLeavesNoCopy() {
+        app.open(NOTE)
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.settle()
+
+        app.deleteElsewhere()
+
+        app.waitUntil("the editor closes") { app.activity.isFinishing }
+        assertEquals(emptyList<String>(), app.otherNotes())
+    }
+
+    @Test
+    fun typingThatAlreadyHasANewNoteGetsNoSecondOneWhenTheNoteIsDeleted() {
+        app.open(TRIP)
+        app.type("small ", before = "stove")
+        app.changeElsewhere({ TRIP_WITHOUT_TENT })
+        app.waitUntilReceived()
+        app.settle()
+
+        app.deleteElsewhere()
+
+        app.waitUntil("the editor closes") { app.activity.isFinishing }
+        assertEquals(1, app.otherNotes().count { "small stove" in it })
+    }
+
+    @Test
+    fun publishingDoesNotDropTextThatIsAutosavedWhileTheNoteIsRead() {
+        app.open(NOTE)
+        app.type(" Mine.")
+        app.changesToEditor.isHolding = true
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            app.pane(),
+            "setPublishedNote",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true)
+        )
+        app.idle()
+        // The autosave comes between the publish reading the note and saving it.
+        app.afterNextRead {
+            app.idleFor(Duration.ofSeconds(3))
+            app.waitUntil("the typing is autosaved") { app.storedContent()?.endsWith(" Mine.") == true }
+        }
+        app.changesToEditor.runHeld()
+        app.settle()
+
+        assertEverywhere("$NOTE Mine.")
+    }
+
+    // The editor writes this box as "- [ ]", which isn't something that was typed.
+    @Test
+    fun aTickOnABoxWrittenAnotherWayArrivesAsItIs() {
+        app.open("Title\n\n- [] milk")
+
+        app.changeElsewhere({ it.replace("- []", "- [x]") })
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEverywhere("Title\n\n- [x] milk")
+        assertEquals(emptyList<String>(), app.otherNotes())
     }
 
     @Test

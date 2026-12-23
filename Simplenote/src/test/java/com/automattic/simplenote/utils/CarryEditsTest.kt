@@ -170,6 +170,7 @@ class CarryEditsTest {
     @Test
     fun aTickOrAWordDoesNotMoveToALineThatReplacedItsOwn() {
         assertNull(carryEdits("- [ ] eggs", "- [ ] jam", "- [x] eggs"))
+        assertNull(carryEdits("- [ ] eggs", "- [x] eggs", "- [ ] bread"))
     }
 
     @Test
@@ -226,6 +227,15 @@ class CarryEditsTest {
         val merged = carryEdits(base.joinToString("\n"), ticked.joinToString("\n"), noted.joinToString("\n"))
 
         assertEquals(ticked.map { if (it == "- [x] item100") "$it oat" else it }.joinToString("\n"), merged)
+    }
+
+    // The merge runs on the main thread.
+    @Test(timeout = 5_000)
+    fun aVeryLongParagraphAgainstThousandsOfLinesDoesNotHoldTheMergeUp() {
+        val paragraph = String(CharArray(200_000) { '\u4E00' + it * 7919 % 20_011 })
+        val lines = (0 until 30_000).joinToString("\n") { "line $it" }
+
+        assertNull(carryEdits(paragraph, "$paragraph more", lines))
     }
 
     // Each side changes lines of its own and adds lines, so every line has to come out whole.

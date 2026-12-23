@@ -245,14 +245,17 @@ private fun charPairs(text: String): Set<Int> = if (text.length < 2) {
     (1 until text.length).mapTo(HashSet()) { (text[it - 1].code shl Char.SIZE_BITS) or text[it].code }
 }
 
+// Counted over the smaller set, as one very long line can be compared with thousands of short ones.
+private fun shared(one: Set<Int>, other: Set<Int>) =
+    if (one.size <= other.size) one.count(other::contains) else other.count(one::contains)
+
 // How alike two lines are, in percent, by the pairs of characters they share.
 private fun likeness(one: Set<Int>, other: Set<Int>): Int {
     if (one.isEmpty() || other.isEmpty()) {
         return 0
     }
 
-    val (fewer, more) = if (one.size <= other.size) one to other else other to one
-    return 2 * PERCENT * fewer.count(more::contains) / (one.size + other.size)
+    return 2 * PERCENT * shared(one, other) / (one.size + other.size)
 }
 
 // How much of the old line's text is left in the new one, in percent.
@@ -261,7 +264,7 @@ private fun kept(old: LineText, new: LineText): Int {
         return 0
     }
 
-    return if (old.text in new.text) PERCENT else PERCENT * old.pairs.count(new.pairs::contains) / old.pairs.size
+    return if (old.text in new.text) PERCENT else PERCENT * shared(old.pairs, new.pairs) / old.pairs.size
 }
 
 // How likely it is that the old line became the new one: what is left of it counts before how alike they are.

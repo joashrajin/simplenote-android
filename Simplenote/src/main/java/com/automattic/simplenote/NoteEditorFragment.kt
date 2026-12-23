@@ -1647,8 +1647,6 @@ class NoteEditorFragment :
         }
 
         refreshContent(true)
-        // For leaveRemovedNote: the text just saved may not have reached other devices.
-        mHasTypedSinceShown = hasUnsavedTyping
     }
 
     /**
@@ -1657,10 +1655,12 @@ class NoteEditorFragment :
      */
     private fun editorTextOn(newest: String, editorContent: String): String? {
         val base = mSyncedEditorContent
-        return if (base == null || newest == mSyncedStoredContent) {
-            editorContent
-        } else {
-            carryEdits(base, editorContent, newest)
+        return when {
+            base == null -> editorContent
+            // Nothing typed: the editor's form of the text, e.g. of a checkbox, mustn't replace the note's.
+            editorContent == base -> newest
+            newest == mSyncedStoredContent -> editorContent
+            else -> carryEdits(base, editorContent, newest)
         }
     }
 
@@ -1840,6 +1840,9 @@ class NoteEditorFragment :
     private fun refreshContent(isNoteUpdate: Boolean, saveUpdate: Boolean = true): Unit = synchronized(mSaveLock) {
         if (mNote != null) {
             mIsMarkdownDirty = true
+            // For leaveRemovedNote: a change from elsewhere doesn't undo that the user typed in this note, unless a
+            // new note already has that text.
+            val keepsTyping = isNoteUpdate && mHasTypedSinceShown && !areEditsKeptElsewhere()
             val contentEditText = mContentEditText!!
             val shownBefore = contentEditText.text.toString()
             val cursorBefore = contentEditText.selectionEnd
@@ -1900,7 +1903,7 @@ class NoteEditorFragment :
             } else {
                 viewModel!!.update(mNote!!)
             }
-            mHasTypedSinceShown = false
+            mHasTypedSinceShown = keepsTyping
         }
     }
 
@@ -2722,6 +2725,9 @@ class NoteEditorFragment :
 
     private fun setPublishedNote(isPublished: Boolean) {
         if (mNote != null) {
+            // The flag is saved with the whole note, which has to have the editor's text by then.
+            saveNote()
+
             // reset publish status in 20 seconds if we don't hear back from Simperium. Armed
             // before the write launches so the onPause disarm and the remote-confirm cancel
             // always run after the arm, as they did around the legacy synchronous save.

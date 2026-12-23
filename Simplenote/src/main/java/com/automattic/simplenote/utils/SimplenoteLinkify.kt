@@ -42,7 +42,9 @@ object SimplenoteLinkify {
             return linked
         } else {
             val spannable = SpannableString.valueOf(content)
-            if (Linkify.addLinks(spannable, mask)) {
+            val linked = Linkify.addLinks(spannable, mask)
+            val noteLinked = Linkify.addLinks(spannable, SIMPLENOTE_LINK_PATTERN, SIMPLENOTE_SCHEME)
+            if (linked || noteLinked) {
                 text.text = spannable
                 return true
             }
@@ -62,10 +64,12 @@ object SimplenoteLinkify {
         return "[$escapedTitle]${getNoteLink(id)}"
     }
 
+    /** With [keepsNoteList], a note list keeps the tag it shows, as long as that list can have the note. */
     @JvmStatic
-    fun openNote(activity: Activity, id: String) {
+    @JvmOverloads
+    fun openNote(activity: Activity, id: String, keepsNoteList: Boolean = false) {
         if (activity is LifecycleOwner) {
-            NoteEditorStreams.from(activity).loadNote(id) { note -> openLoadedNote(activity, note) }
+            NoteEditorStreams.from(activity).loadNote(id) { note -> openLoadedNote(activity, note, keepsNoteList) }
             return
         }
 
@@ -75,13 +79,13 @@ object SimplenoteLinkify {
         ).notesBucket()
 
         try {
-            openLoadedNote(activity, bucket.get(id))
+            openLoadedNote(activity, bucket.get(id), keepsNoteList)
         } catch (_: BucketObjectMissingException) {
-            openLoadedNote(activity, null)
+            openLoadedNote(activity, null, keepsNoteList)
         }
     }
 
-    private fun openLoadedNote(activity: Activity, note: Note?) {
+    private fun openLoadedNote(activity: Activity, note: Note?, keepsNoteList: Boolean) {
         if (note == null) {
             Toast.makeText(activity, R.string.open_note_error, Toast.LENGTH_SHORT).show()
             Log.d("openNote", activity.getString(R.string.open_note_error))
@@ -90,7 +94,13 @@ object SimplenoteLinkify {
 
         when (activity) {
             is NotesActivity -> {
-                activity.selectDefaultTag()
+                if (!keepsNoteList || note.isDeleted != activity.isTrashSelected()) {
+                    if (note.isDeleted) {
+                        activity.selectTrashTag()
+                    } else {
+                        activity.selectDefaultTag()
+                    }
+                }
                 activity.onNoteSelected(
                     note.simperiumKey,
                     null,
@@ -105,10 +115,12 @@ object SimplenoteLinkify {
                     putExtra(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey)
                     putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled)
                     putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled)
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 }
+                val isSameNote = note.simperiumKey != null && note.simperiumKey == activity.currentNoteId
                 activity.startActivity(intent)
-                activity.finish()
+                if (isSameNote) {
+                    activity.finish()
+                }
             }
             else -> {
                 Toast.makeText(activity, R.string.open_note_error, Toast.LENGTH_SHORT).show()

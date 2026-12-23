@@ -13,11 +13,12 @@ import com.simperium.client.Bucket
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.spy
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
@@ -27,6 +28,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.util.Calendar
 
 /**
@@ -141,16 +143,71 @@ class NoteEditorFragmentTagsChangedElsewhereTest {
         waitUntil("the tag is stored") { storedTags() == listOf(COLLABORATOR, "work", "new") }
         controller.pause().stop()
         idle()
-        // Simperium stores saves in the background, so a read can still return the copy from before one.
-        val slowBucket: Bucket<Note> = spy(notes)
-        doReturn(beforeTheTag).whenever(slowBucket).get(NOTE_KEY)
-        ReflectionHelpers.setField(editorFragment(), "mNotesBucket", slowBucket)
-
         controller.restart().resume()
         idle()
 
+        // Simperium stores saves in the background, so a read can still return the copy from before one.
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            editorFragment(),
+            "showStoredNoteChangedWhileAway",
+            ClassParameter.from(Note::class.java, beforeTheTag)
+        )
+
         assertEquals(listOf("work", "new"), chips())
     }
+
+    @Test
+    fun returningReadsTheNoteOffTheMainThreadAndKeepsAPinSetElsewhere() {
+        leaveAndPinElsewhere()
+        var readsOnTheMainThread = 0
+        val notes: Bucket<Note> = spy(application.mBuckets.notes)
+        doAnswer {
+            if (Looper.myLooper() == Looper.getMainLooper()) readsOnTheMainThread++
+            it.callRealMethod()
+        }.whenever(notes).get(NOTE_KEY)
+        ReflectionHelpers.setField(editorFragment(), "mNotesBucket", notes)
+
+        controller.restart().resume()
+        waitUntil("the editor has the pin") { editorNote().isPinned }
+
+        assertEquals(0, readsOnTheMainThread)
+        ReflectionHelpers.getField<EditText>(editorFragment(), "mContentEditText").setText("Typed after returning")
+        ReflectionHelpers.callInstanceMethod<Unit>(editorFragment(), "saveNote")
+        waitUntil("the typing is stored") { storedNote().content == "Typed after returning" }
+        assertTrue(storedNote().isPinned)
+    }
+
+    // The read on return runs in the background, so a change can be heard of before its answer arrives.
+    @Test
+    fun aRenameHeardOfWhileTheNoteIsReadOnReturnIsNotUndone() {
+        leaveAndPinElsewhere()
+        controller.restart().resume()
+        // Long enough for the read to finish. Its answer waits for the main thread, which hasn't run yet.
+        Thread.sleep(500)
+        val renamed = storedNote()
+        renamed.tags = listOf(COLLABORATOR, "office")
+        renamed.save()
+
+        editorFragment().onNoteModifiedRemotely(renamed)
+        idle()
+        Thread.sleep(500)
+        idle()
+
+        assertEquals(listOf("office"), chips())
+        assertEquals(listOf(COLLABORATOR, "office"), editorNote().tags)
+    }
+
+    private fun leaveAndPinElsewhere() {
+        controller.pause()
+        idle()
+        controller.stop()
+        val note = storedNote()
+        note.isPinned = true
+        note.save()
+        waitUntil("the pin is stored") { storedNote().isPinned }
+    }
+
+    private fun editorNote(): Note = ReflectionHelpers.getField(editorFragment(), "mNote")
 
     @Test
     fun addingATagKeepsARenameThatFinishedWhileTheEditorWasOpen() {

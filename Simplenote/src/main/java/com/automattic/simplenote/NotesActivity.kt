@@ -2607,8 +2607,7 @@ class NotesActivity :
             Type.SYNC,
             "Saved note callback in NotesActivity (ID: " + note.simperiumKey +
                 " / Title: " + note.title +
-                " / Characters: " + NoteUtils.getCharactersCount(note.content) +
-                " / Words: " + NoteUtils.getWordCount(note.content) + ")"
+                " / Characters: " + NoteUtils.getCharactersCount(note.content) + ")"
         )
     }
 

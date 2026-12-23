@@ -100,6 +100,12 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 ./gradlew :Simplenote:lintDebug
 ./gradlew :Simplenote:lintRelease
 
+# Kotlin formatting check (files changed since origin/trunk, or -PspotlessRatchetFrom=<ref>)
+./gradlew spotlessCheck
+
+# Auto-format the same files
+./gradlew spotlessApply
+
 # Unit tests and Roborazzi screenshot verification in one pass (matches CI)
 ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
 
@@ -140,7 +146,7 @@ bundle exec rubocop --force-exclusion
 - Pushes to `trunk` and `release/*` (as well as pull requests) trigger `.github/workflows/android-ci.yml`
 - Buildkite release builds (`.buildkite/release-build.yml`) run `./gradlew --stacktrace --no-build-cache :Simplenote:verifyRoborazziDebug` in parallel with the release APK build and gate Google Play and GitHub Release uploads on both passing
 - Max line length: 120 characters (`.editorconfig`)
-- No ktlint or detekt Gradle plugins — lint checking via Android Lint only
+- `spotlessCheck` runs only the ktlint rules enabled in `.editorconfig`, on whole Kotlin files changed since `origin/trunk`; pass `-PspotlessRatchetFrom=<ref>` when `origin` is not the repository you branched from. No detekt
 - Gradle build cache is enabled globally in `gradle.properties` (`org.gradle.caching=true`); pass `--no-build-cache` to bypass cached outputs for a single invocation
 - A project file that a unit test opens by path must be declared as a test input (`testOptions` in `Simplenote/build.gradle`); otherwise a change to that file reuses the last cached pass
 - Non-release variants (`debug`, `screenshots`) use stable `"dev"` values for `BuildConfig.BUILD` and `BuildConfig.BUILD_HASH` to preserve build-cache hits across commits; pass `-PincludeGitHash=true` to embed the live git commit hash locally (`release` builds always embed live git values)

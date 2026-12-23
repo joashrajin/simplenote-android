@@ -31,9 +31,12 @@ class SimplenoteProgressDialogFragment : DialogFragment() {
             .create()
     }
 
-    @Suppress("DEPRECATION")
     override fun dismiss() {
-        val fm = fragmentManager ?: return
+        val fm = try {
+            parentFragmentManager
+        } catch (_: IllegalStateException) {
+            return
+        }
         if (fm.isStateSaved) {
             dismissAllowingStateLoss()
         } else {

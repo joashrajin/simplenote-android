@@ -221,12 +221,12 @@ class NoteEditorFragment :
     // Changes with each save of the editor, so a read can tell whether one happened meanwhile. Needs mSaveLock.
     private var mSaveCount = 0
 
-    private var mResetCountAtLoad = 0
-
     // The version of the newest SaveCopy. Anything that makes a copy older than the editor raises it, and a save of
     // an older copy stores nothing. Only the main thread changes it.
     @Volatile
     private var mSaveVersion = 0
+
+    private var mResetCountAtLoad = 0
 
     private var mError: LinearLayout? = null
     private var mNoteMarkdownFragment: NoteMarkdownFragment? = null
@@ -403,7 +403,6 @@ class NoteEditorFragment :
         }
     }
 
-    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(requireContext()))
@@ -438,9 +437,9 @@ class NoteEditorFragment :
         mCopyIcon = DrawableUtils.tintDrawableWithAttribute(iconContext, R.drawable.ic_copy_24dp, R.attr.colorPrimary)
         mShareIcon = DrawableUtils.tintDrawableWithAttribute(iconContext, R.drawable.ic_share_24dp, R.attr.colorPrimary)
 
-        mAutoSaveHandler = Handler()
-        mPublishTimeoutHandler = Handler()
-        mHistoryTimeoutHandler = Handler()
+        mAutoSaveHandler = Handler(Looper.getMainLooper())
+        mPublishTimeoutHandler = Handler(Looper.getMainLooper())
+        mHistoryTimeoutHandler = Handler(Looper.getMainLooper())
 
         mMatchHighlighter = TextHighlighter(
             requireActivity(),
@@ -522,7 +521,6 @@ class NoteEditorFragment :
         WidgetUtils.updateNoteWidgets(requireActivity().applicationContext)
     }
 
-    @Suppress("DEPRECATION")
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         val rootView = inflater.inflate(R.layout.fragment_note_editor, container, false)
         mRootView = rootView
@@ -581,7 +579,7 @@ class NoteEditorFragment :
                     override fun onPageFinished(view: WebView, url: String) {
                         super.onPageFinished(view, url)
                         if (mMarkdown!!.visibility == View.VISIBLE) {
-                            Handler().postDelayed(
+                            Handler(Looper.getMainLooper()).postDelayed(
                                 {
                                     if (mNote != null && mNote!!.simperiumKey != null) {
                                         (mRootView as NestedScrollView).scrollTo(
@@ -650,6 +648,7 @@ class NoteEditorFragment :
             }
         }
 
+        @Suppress("DEPRECATION")
         setHasOptionsMenu(true)
         return mRootView
     }
@@ -1333,7 +1332,6 @@ class NoteEditorFragment :
         }
     }
 
-    @Suppress("DEPRECATION")
     fun showMarkdown() {
         loadMarkdownData()
 
@@ -1343,7 +1341,7 @@ class NoteEditorFragment :
             mError!!.visibility = View.VISIBLE
         }
 
-        Handler().postDelayed(
+        Handler(Looper.getMainLooper()).postDelayed(
             mInvalidateOptionsMenuRunnable,
             resources.getInteger(R.integer.time_animation).toLong()
         )
@@ -2019,7 +2017,6 @@ class NoteEditorFragment :
         dismissBottomSheet(mShareBottomSheet)
     }
 
-    @Suppress("DEPRECATION")
     override fun onWordPressPostClicked() {
         dismissBottomSheet(mShareBottomSheet)
 
@@ -2027,7 +2024,8 @@ class NoteEditorFragment :
             return
         }
 
-        val manager = fragmentManager ?: return
+        if (!isAdded) return
+        val manager = parentFragmentManager
 
         val ft = manager.beginTransaction()
         val prev = manager.findFragmentByTag(WordPressDialogFragment.DIALOG_TAG)
@@ -2130,11 +2128,9 @@ class NoteEditorFragment :
 
     /**
      * The editor's text and what goes with it, read on the main thread. The live text can change while it is read
-     * anywhere else, which crashes the read or returns text the editor never held.
-     *
-     * [newMarkdownEnabled] is the setting the user just chose here, or null to keep the note's. [isMarkdownEnabled] is
-     * what this editor shows, which is used if edits are kept in a new note, and may be out of date for the open note
-     * once another editor of the same note changes the setting.
+     * anywhere else, which crashes the read or returns text the editor never held. [isMarkdownEnabled] is what the
+     * editor shows, which is out of date once another editor of the same note changes the setting, so a save keeps the
+     * note's setting unless [newMarkdownEnabled] has the one the user just chose here.
      */
     private class SaveCopy(
         val version: Int,
@@ -2145,12 +2141,10 @@ class NoteEditorFragment :
         val matchOffsets: String?,
     )
 
+
     /** Copies the editor for a save, or returns null if it holds nothing to save. Earlier copies are out of date. */
     @MainThread
-    private fun copyForSave(): SaveCopy? = copyForSave(newMarkdownEnabled = null)
-
-    @MainThread
-    private fun copyForSave(newMarkdownEnabled: Boolean?): SaveCopy? {
+    private fun copyForSave(newMarkdownEnabled: Boolean? = null): SaveCopy? {
         val note = mNote
         val contentEditText = mContentEditText
 
@@ -2217,8 +2211,8 @@ class NoteEditorFragment :
             // content, which the editor shows when it next refreshes.
             val isEditorOutOfDate = changedElsewhere && !hasLocalEdits
             val content = if (isEditorOutOfDate) note.content else editorContent
-            val isMarkdownEnabled = copy.newMarkdownEnabled ?: note.isMarkdownEnabled
             val isTextChanged = note.content != content
+            val isMarkdownEnabled = copy.newMarkdownEnabled ?: note.isMarkdownEnabled
 
             if (note.hasChanges(content, note.isPinned, isMarkdownEnabled, mIsPreviewEnabled)) {
                 note.content = content
@@ -2519,24 +2513,21 @@ class NoteEditorFragment :
         )
     }
 
-    @Suppress("DEPRECATION")
     private fun showShareSheet() {
         val shareBottomSheet = mShareBottomSheet
         if (isAdded && shareBottomSheet != null && !shareBottomSheet.isAdded) {
             mShareSheetNoteKey = mNote?.simperiumKey
-            shareBottomSheet.show(requireFragmentManager(), mNote)
+            shareBottomSheet.show(parentFragmentManager, mNote)
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun showInfoSheet() {
         val infoBottomSheet = mInfoBottomSheet
         if (isAdded && infoBottomSheet != null && !infoBottomSheet.isAdded) {
-            infoBottomSheet.show(requireFragmentManager(), mNote!!)
+            infoBottomSheet.show(parentFragmentManager, mNote!!)
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun showHistorySheet() {
         val historyBottomSheet = mHistoryBottomSheet
         if (isAdded && historyBottomSheet != null && !historyBottomSheet.isAdded) {
@@ -2549,7 +2540,7 @@ class NoteEditorFragment :
             // Restore writes to the stored note, so the editor shows that note first.
             showStoredNoteAfterKeptEdits(mContentEditText!!.plainTextContent)
 
-            historyBottomSheet.show(requireFragmentManager(), mNote!!)
+            historyBottomSheet.show(parentFragmentManager, mNote!!)
         }
     }
 
@@ -2648,7 +2639,6 @@ class NoteEditorFragment :
         mNoteEditorStreams!!.loadNote(noteID!!) { note -> onNoteLoaded(note) }
     }
 
-    @Suppress("DEPRECATION")
     private fun onNoteLoaded(note: Note?) {
         val hostActivity = activity
         if (hostActivity == null || hostActivity.isFinishing) {
@@ -2703,7 +2693,7 @@ class NoteEditorFragment :
             // Show soft keyboard
             mContentEditText!!.requestFocus()
 
-            Handler().postDelayed({
+            Handler(Looper.getMainLooper()).postDelayed({
                 val currentActivity = activity
 
                 if (currentActivity != null) {
@@ -2739,7 +2729,7 @@ class NoteEditorFragment :
             return
         }
 
-        if (PrefUtils.getBoolPref(hostActivity, PrefUtils.PREF_DETECT_LINKS)) {
+        if (PrefUtils.isDetectLinksEnabled(hostActivity)) {
             SimplenoteLinkify.addLinks(mContentEditText!!, Linkify.ALL)
         }
     }

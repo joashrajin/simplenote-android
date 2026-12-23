@@ -73,8 +73,10 @@ import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DisplayUtils.disableScreenshotsIfLocked
 import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.HtmlCompat
+import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
+import com.automattic.simplenote.utils.PendingShareStore
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TagsAdapter
@@ -88,6 +90,7 @@ import com.automattic.simplenote.utils.UndoBarController
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
+import com.automattic.simplenote.utils.hasStoredLogin
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import com.simperium.Simperium
@@ -121,6 +124,9 @@ class NotesActivity :
     // True from the share flow's lock exemption until NoteEditorActivity is launched to clear it.
     // Reset in the same main-thread pass as the launch, so the onStop it causes keeps the exemption.
     private var mIsShareLockExemptionPending = false
+
+    // Shares whose notes are still being created: a rejected login must not log out before them.
+    private var mShareSaves = 0
 
     private var mMenu: Menu? = null
     private var mTabletSearchQuery: String? = null
@@ -156,12 +162,17 @@ class NotesActivity :
     private var mIsCheckingUnsyncedNotes = false
     private var mNoteSavesDuringCheck: NoteSaves? = null
     private var mUnsyncedNotesDialog: AlertDialog? = null
+    private var mAlreadyLoggedInDialog: AlertDialog? = null
+    private var mLoginLinkWarning: AlertDialog? = null
 
     @Inject
     lateinit var getTagsUseCase: GetTagsUseCase
 
     @Inject
     lateinit var notesRepository: NotesRepository
+
+    @Inject
+    lateinit var pendingShareStore: PendingShareStore
     private var mNavigationTagsStream: NavigationTagsStream? = null
     private var mNotesActivityStreams: NotesActivityStreams? = null
 
@@ -173,6 +184,8 @@ class NotesActivity :
         registerForActivityResult(StartActivityForResult()) { result -> onLoginResult(result) }
     private val mExportUnsyncedLauncher: ActivityResultLauncher<Intent> =
         registerForActivityResult(StartActivityForResult()) { result -> onExportUnsyncedResult(result) }
+    private val mExportForLoginLinkLauncher: ActivityResultLauncher<Intent> =
+        registerForActivityResult(StartActivityForResult()) { result -> onExportForLoginLinkResult(result) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         WidgetUtils.dropUnreadableWidgetClicks(intent)
@@ -269,6 +282,8 @@ class NotesActivity :
             mUnsyncedNotesDialog?.dismiss()
         }
 
+        savePendingShares()
+
         // Ensure user has valid authorization
         if (userAuthenticationIsInvalid()) {
             if (isLoginRejected()) {
@@ -357,6 +372,11 @@ class NotesActivity :
     }
 
     private fun showAlreadyLoggedInDialog() {
+        // An export result can bring the warning back before the first resume of a recreated list.
+        if (mLoginLinkWarning?.isShowing == true) {
+            return
+        }
+
         val email = mSimperium.user.email
         val alreadyLoggedInText = HtmlCompat.fromHtml(
             getString(
@@ -370,6 +390,7 @@ class NotesActivity :
             .setPositiveButton(R.string.log_out, null)
             .setNegativeButton(R.string.cancel, null)
             .show()
+        mAlreadyLoggedInDialog = dialog
 
         // The dialog stays open during the check, so that nothing is written behind it that the check would miss.
         var unsyncedNotesCheck: Job? = null
@@ -395,10 +416,14 @@ class NotesActivity :
     }
 
     private fun showUnsyncedNotesDialog() {
-        MaterialAlertDialogBuilder(this)
+        mAlreadyLoggedInDialog?.dismiss()
+        mLoginLinkWarning = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.unsynced_notes)
             .setMessage(R.string.unsynced_notes_message)
             .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAndFinish() }
+            .setNeutralButton(R.string.export_unsynced_notes) { _, _ ->
+                mExportForLoginLinkLauncher.launch(NotesExport.createDocumentIntent(this))
+            }
             .setNegativeButton(R.string.cancel, null)
             .show()
     }
@@ -411,7 +436,7 @@ class NotesActivity :
      */
     private fun onLoginRejected() {
         if (!mIsResumed || mIsLoginScreenOpen || mIsRejectedLoginPostponed || mIsExportingUnsyncedNotes ||
-            mUnsyncedNotesDialog?.isShowing == true || mIsCheckingUnsyncedNotes
+            mUnsyncedNotesDialog?.isShowing == true || mIsCheckingUnsyncedNotes || mShareSaves > 0
         ) {
             return
         }
@@ -430,7 +455,9 @@ class NotesActivity :
                 stopWatchingNoteSaves()
                 return@hasUnsyncedNotes
             }
-            if (hasUnsyncedNotes) {
+            // A share that couldn't be saved as a note would be lost too.
+            val hasUnsavedShares = mSimperium.user.hasStoredLogin() && pendingShareStore.all().isNotEmpty()
+            if (hasUnsyncedNotes || hasUnsavedShares) {
                 stopWatchingNoteSaves()
                 showRejectedLoginWarning()
                 return@hasUnsyncedNotes
@@ -488,15 +515,31 @@ class NotesActivity :
 
     private fun onExportUnsyncedResult(result: ActivityResult) {
         // Without a file, onResume shows the warning again.
+        exportUnsyncedNotes(result) { onLoginRejected() }
+    }
+
+    // Nothing else brings a login link's warning back, so every outcome of the export shows it again.
+    private fun onExportForLoginLinkResult(result: ActivityResult) {
+        val showWarningAgain = {
+            // A login rejected meanwhile has its own warning.
+            if (isLoginRejected()) onLoginRejected() else showUnsyncedNotesDialog()
+        }
+        if (!exportUnsyncedNotes(result, showWarningAgain)) {
+            showWarningAgain()
+        }
+    }
+
+    /** Returns false when the picker gave no file to write; [onWritten] then does not run. */
+    private fun exportUnsyncedNotes(result: ActivityResult, onWritten: () -> Unit): Boolean {
         val data = result.data
         if (result.resultCode != RESULT_OK || data == null) {
-            return
+            return false
         }
 
         val uri = data.data
         if (uri == null) {
             Toast.makeText(this, R.string.export_message_failure, Toast.LENGTH_SHORT).show()
-            return
+            return false
         }
 
         // The warning waits for the file, so that a logout cannot empty the store while the export reads it.
@@ -510,9 +553,10 @@ class NotesActivity :
                 mIsExportingUnsyncedNotes = false
                 val message = if (success) R.string.export_message_success else R.string.export_message_failure
                 Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-                onLoginRejected()
+                onWritten()
             }
         )
+        return true
     }
 
     private fun logOutAfterRejectedLogin() {
@@ -521,9 +565,7 @@ class NotesActivity :
             return
         }
 
-        // An import from Settings keeps saving notes after logout empties the store, so it has to finish first.
-        if (PreferencesStreams.isImportRunning) {
-            Toast.makeText(this, R.string.import_in_progress_log_out, Toast.LENGTH_SHORT).show()
+        if (isStoreInUse()) {
             mIsRejectedLoginPostponed = true
             return
         }
@@ -534,13 +576,22 @@ class NotesActivity :
     }
 
     private fun logOutAndFinish() {
-        // An import from Settings keeps saving notes after logout empties the store, so it has to finish first.
-        if (PreferencesStreams.isImportRunning) {
-            Toast.makeText(this, R.string.import_in_progress_log_out, Toast.LENGTH_SHORT).show()
+        if (isStoreInUse()) {
             return
         }
         AuthUtils.logOut(this)
         finish()
+    }
+
+    // Logout empties the store, so an import that saves to it or an export that reads it has to finish first.
+    private fun isStoreInUse(): Boolean {
+        val message = when {
+            PreferencesStreams.isImportRunning -> R.string.import_in_progress_log_out
+            PreferencesStreams.isExportRunning -> R.string.export_in_progress_log_out
+            else -> return false
+        }
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        return true
     }
 
     override fun onPause() {
@@ -564,6 +615,8 @@ class NotesActivity :
         clearShareLockExemption()
         // A recreated activity shows the warning again when it resumes.
         mUnsyncedNotesDialog?.dismiss()
+        mAlreadyLoggedInDialog?.dismiss()
+        mLoginLinkWarning?.dismiss()
         stopWatchingNoteSaves()
         super.onDestroy()
     }
@@ -783,10 +836,12 @@ class NotesActivity :
     }
 
     private fun checkForSharedContent(intent: Intent) {
-        if (intent.hasExtra(Intent.EXTRA_TEXT)) {
+        // Opened again from Recents, the activity gets the intent of a share that was handled when it arrived.
+        val isFromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (intent.hasExtra(Intent.EXTRA_TEXT) && !isFromRecents) {
             // Check share action
-            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
-            var text = intent.getStringExtra(Intent.EXTRA_TEXT)
+            val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
+            var text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
 
             // Don't add the 'Note to self' subject or open the note if this was shared from a voice search
             val intentAction = StrUtils.notNullStr(intent.action)
@@ -794,6 +849,11 @@ class NotesActivity :
             if (!TextUtils.isEmpty(text)) {
                 if (!TextUtils.isEmpty(subject) && !isVoiceShare) {
                     text = "$subject\n\n$text"
+                }
+
+                if (isLoggedOut()) {
+                    keepShareUntilLogin(text!!)
+                    return
                 }
 
                 // The exemption depends only on the intent, and the lock check runs at the
@@ -813,20 +873,72 @@ class NotesActivity :
                     }
                 }
 
-                mNotesActivityStreams!!.createNoteFromShare(text!!) { note -> onSharedNoteCreated(note) }
+                mShareSaves++
+                mNotesActivityStreams!!.createNoteFromShare(text!!) { note ->
+                    onSharedNoteCreated(note)
+                    onShareSaved()
+                }
             }
         }
     }
 
-    private fun onSharedNoteCreated(note: Note) {
-        setCurrentNote(note)
-        mShouldSelectNewNote = true
+    // Logged out, so the login screen comes next, whose logout empties the note store.
+    private fun keepShareUntilLogin(text: String) {
+        val isKept = pendingShareStore.add(text)
+        val message = if (isKept) R.string.share_sign_in_required else R.string.share_error_create_note_failed
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
 
+    /** Saves what was shared while logged out in the account that has logged in since. */
+    private fun savePendingShares() {
+        // Also deletes the expired ones, so it comes first.
+        val isNoneWaiting = pendingShareStore.all().isEmpty()
+        if (pendingShareStore.takeExpired()) {
+            showShareNotSaved()
+        }
+        if (isNoneWaiting || isLoggedOut()) {
+            return
+        }
+
+        mShareSaves++
+        mNotesActivityStreams!!.createNotesFromPendingShares(pendingShareStore) { notes, hasFailed ->
+            repeat(notes.size) { AnalyticsTracker.track(LIST_NOTE_CREATED, CATEGORY_NOTE, "external_share") }
+            if (hasFailed) {
+                showShareNotSaved()
+            }
+            // These didn't arrive right now, so they get no lock exemption, and with a passcode set no editor either:
+            // it would open on top of the unlock screen.
+            val appLock = AppLockManager.getInstance().getAppLock()
+            if (notes.isNotEmpty() && appLock?.isPasswordLocked() != true) {
+                selectSharedNote(notes.last())
+            }
+            onShareSaved()
+        }
+    }
+
+    private fun showShareNotSaved() {
+        Toast.makeText(this, R.string.share_error_create_note_failed, Toast.LENGTH_LONG).show()
+    }
+
+    private fun onShareSaved() {
+        mShareSaves--
+        if (isLoginRejected()) {
+            onLoginRejected()
+        }
+    }
+
+    private fun onSharedNoteCreated(note: Note) {
         AnalyticsTracker.track(
             LIST_NOTE_CREATED,
             CATEGORY_NOTE,
             "external_share"
         )
+        selectSharedNote(note)
+    }
+
+    private fun selectSharedNote(note: Note) {
+        setCurrentNote(note)
+        mShouldSelectNewNote = true
 
         // The legacy creation finished before onResume picked the selection flag up; when the
         // asynchronous save lands after onResume has already run, the selection happens here.
@@ -1031,6 +1143,12 @@ class NotesActivity :
     private fun isLoginRejected(): Boolean {
         val user = mSimperium.user
         return user.hasAccessToken() && user.status == User.Status.NOT_AUTHORIZED
+    }
+
+    /** No login is stored, and the app can't be used without one. */
+    private fun isLoggedOut(): Boolean {
+        val user = mSimperium.user
+        return userAccountRequired() && user.status != User.Status.AUTHORIZED && !user.hasStoredLogin()
     }
 
     fun userIsUnauthorized(): Boolean = mSimperium.user.status == User.Status.NOT_AUTHORIZED
@@ -1652,6 +1770,14 @@ class NotesActivity :
         )
 
         if (result.resultCode == Activity.RESULT_CANCELED && userAuthenticationIsInvalid()) {
+            // Leaving the login gives up the shares that wait for it, unless an emailed link can still log in.
+            if (!LoginLinkRequests.hasRecentRequest(this)) {
+                val isAnyWaiting = pendingShareStore.all().isNotEmpty()
+                if (pendingShareStore.takeExpired() || isAnyWaiting) {
+                    showShareNotSaved()
+                }
+                pendingShareStore.clear()
+            }
             finish()
         }
     }

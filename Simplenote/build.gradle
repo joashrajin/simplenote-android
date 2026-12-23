@@ -69,13 +69,28 @@ android {
         // because Robolectric replaces the stubbed android.jar with its own runtime.
         unitTests.includeAndroidResources = true
         unitTests.all {
-            // Robolectric's native graphics runtime needs more than the default 512m test heap, and the memory the
-            // tests keep in use climbs across the whole suite, so the suite needs more than 2g to finish.
-            maxHeapSize = "3g"
+            // Robolectric's native graphics runtime needs more than the default 512m test heap.
+            maxHeapSize = "2g"
         }
         // Disable animations in order to enter text in the text inputs in the
         // Espresso tests
         animationsDisabled = true
+
+        // Files the unit tests open by path. The build cache reuses an old pass unless a declared input changed,
+        // so list every new one here. Roborazzi declares only its own output directory, not our goldens.
+        unitTests.all {
+            [
+                "proguard-rules.pro",
+                "src/main/baselineProfiles",
+                "src/main/res",
+                "src/release/generated/baselineProfiles",
+                "src/test/screenshots",
+            ].each { path ->
+                inputs.files(path).withPropertyName(path).withPathSensitivity(PathSensitivity.RELATIVE)
+            }
+            // LocaleFoldersTest checks that values-zh is a link. Gradle follows links, so a copy would look unchanged.
+            inputs.property("values-zh target", provider { file("src/main/res/values-zh").canonicalFile.name })
+        }
     }
 
     // Built-in Kotlin derives the Kotlin jvmTarget from targetCompatibility.
@@ -92,9 +107,6 @@ android {
         // The Compose compiler version comes from the Kotlin-bundled plugin; no composeOptions
         // block on Kotlin 2.x.
         compose = true
-    }
-    lint {
-        checkReleaseBuilds = false
     }
 }
 
@@ -130,7 +142,6 @@ buildscript {
 dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.mockito:mockito-core:5.18.0'
-    testImplementation 'org.mockito:mockito-inline:5.2.0'
     // AGP 9 adds a resources-only copy of each dependency jar to the unit test classpath. Mockito's
     // objenesis 3.3 ships a META-INF/INDEX.LIST that its copy keeps, so JDK 17 throws InvalidJarIndexError
     // when Robolectric looks up org/**/robolectric.properties. objenesis 3.5+ no longer ships the index.
@@ -170,6 +181,8 @@ dependencies {
     androidTestImplementation "tools.fastlane:screengrab:$screengrabVersion"
     // Automattic and WordPress dependencies
     implementation 'com.automattic:simperium:v1.4.0'
+    // Simperium brings this in, but only at runtime. GuardedAndroidClient builds a Simperium class that takes its client.
+    compileOnly 'com.koushikdutta.async:androidasync:3.1.0'
     implementation "com.automattic:Automattic-Tracks-Android:$automatticTracksVersion"
     implementation "com.automattic.tracks:crashlogging:$automatticTracksVersion"
 
@@ -237,14 +250,7 @@ repositories {
         }
     }
     maven { url = "https://maven.google.com" }
-    maven { url = "https://s3.amazonaws.com/repo.commonsware.com" }
     mavenCentral()
-    maven {
-        url = 'https://jitpack.io'
-        content {
-            includeGroup "com.github.Automattic"
-        }
-    }
 }
 
 static def loadPropertiesFromFile(inputFile) {
@@ -262,16 +268,15 @@ static String toSnakeCase( String text ) {
 def secretBuildConfigKeys = [
     "SIMPERIUM_APP_ID",
     "SIMPERIUM_APP_KEY",
-    "GOOGLE_ANALYTICS_ID",
     "LOGIN_EMAIL",
     "LOGIN_PASSWORD",
     "WPCOM_CLIENT_ID",
     "SCREENSHOT_EMAIL",
     "SCREENSHOT_PASSWORD",
 ]
-def buildDescription = gitDescribe()
-def buildHash = gitHash()
+def includeGitHash = providers.gradleProperty("includeGitHash").map { it.toBoolean() }.getOrElse(false)
 def stringField = { value -> new com.android.build.api.variant.BuildConfigField("String", "\"${value}\"", null) }
+def stableDevField = stringField("dev")
 
 androidComponents {
     onVariants(selector().all()) { variant ->
@@ -281,7 +286,12 @@ androidComponents {
                 variant.buildConfigFields.put(key, stringField(property.value))
             }
         }
-        variant.buildConfigFields.put("BUILD", stringField(buildDescription))
-        variant.buildConfigFields.put("BUILD_HASH", stringField(buildHash))
+        if (variant.buildType == "release" || includeGitHash) {
+            variant.buildConfigFields.put("BUILD", providers.provider { stringField(gitDescribe()) })
+            variant.buildConfigFields.put("BUILD_HASH", providers.provider { stringField(gitHash()) })
+        } else {
+            variant.buildConfigFields.put("BUILD", stableDevField)
+            variant.buildConfigFields.put("BUILD_HASH", stableDevField)
+        }
     }
 }

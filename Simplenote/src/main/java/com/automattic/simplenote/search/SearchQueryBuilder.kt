@@ -18,7 +18,7 @@ class SearchQueryBuilder @Inject constructor() {
             is NoteFilter.InTag -> Note.allInTag(bucket, filter.tagName)
         }
 
-        val searchString = extractTagConditions(query, request.rawSearch)
+        val searchString = extractTagConditions(query, request)
         if (!searchString.isNullOrBlank()) {
             query.where(Query.FullTextMatch(SearchTokenizer(searchString)))
             query.include(Query.FullTextOffsets(MATCH_OFFSETS_INDEX_NAME))
@@ -44,13 +44,19 @@ class SearchQueryBuilder @Inject constructor() {
         return query
     }
 
-    private fun extractTagConditions(query: Query<Note>, rawSearch: String?): String? {
+    private fun extractTagConditions(query: Query<Note>, request: NoteSearchRequest): String? {
+        val rawSearch = request.rawSearch
         if (rawSearch.isNullOrEmpty()) {
             return rawSearch
         }
         val matcher = TAG_PATTERN.matcher(rawSearch)
         while (matcher.find()) {
-            query.where(Note.TAGS_PROPERTY, Query.ComparisonType.LIKE, matcher.group(1))
+            val tag = matcher.group(1).orEmpty()
+            if (tag.isEmpty()) {
+                continue
+            }
+            val isPrefix = request.isLastTagPrefix && matcher.group(2).isNullOrEmpty()
+            query.where(Note.TAGS_PROPERTY, Query.ComparisonType.LIKE, if (isPrefix) "$tag%" else tag)
         }
         return matcher.replaceAll("")
     }
@@ -59,6 +65,7 @@ class SearchQueryBuilder @Inject constructor() {
         const val TAG_PREFIX = "tag:"
         private const val MATCH_OFFSETS_INDEX_NAME = "match_offsets"
         private val TAG_PATTERN = Pattern.compile("$TAG_PREFIX(.*?)( |\$)")
+        private val WHITESPACE_REGEX = Regex("\\s+")
         private val METADATA_COLUMNS = arrayOf(
             Note.TITLE_INDEX_NAME,
             Note.CONTENT_PREVIEW_INDEX_NAME,
@@ -71,5 +78,40 @@ class SearchQueryBuilder @Inject constructor() {
             Note.MARKDOWN_INDEX_NAME,
             Note.PREVIEW_INDEX_NAME,
         )
+
+        /** The name in a "tag:" term that ends the search with no space after it. */
+        fun openTag(rawSearch: String?): String? =
+            rawSearch?.substringAfterLast(' ')?.substringAfter(TAG_PREFIX, "")?.takeIf { it.isNotEmpty() }
+
+        /**
+         * Separates `tag:<name>` operators from free-text search terms so callers such as
+         * empty-state note creation can use clean note text and apply extracted tags separately.
+         */
+        @JvmStatic
+        fun parse(rawSearch: String?): ParsedSearchQuery {
+            if (rawSearch.isNullOrBlank()) {
+                return ParsedSearchQuery(emptyList(), "")
+            }
+
+            val tags = mutableListOf<String>()
+            val seenLowercase = mutableSetOf<String>()
+            val matcher = TAG_PATTERN.matcher(rawSearch)
+            while (matcher.find()) {
+                val tag = matcher.group(1).orEmpty().trim()
+                if (tag.isNotEmpty() && seenLowercase.add(tag.lowercase())) {
+                    tags.add(tag)
+                }
+            }
+
+            val freeText = matcher.replaceAll("")
+                .trim()
+                .replace(WHITESPACE_REGEX, " ")
+            return ParsedSearchQuery(tags, freeText)
+        }
     }
 }
+
+data class ParsedSearchQuery(
+    val tags: List<String>,
+    val freeText: String,
+)

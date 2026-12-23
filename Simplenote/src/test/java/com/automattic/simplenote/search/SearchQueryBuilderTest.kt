@@ -182,6 +182,37 @@ class SearchQueryBuilderTest {
     // tag: extraction, as NoteListFragment.queryTags performs it.
 
     @Test
+    fun anEmptyTagTermIsSkipped() {
+        val query = build(rawSearch = "note tag:", pinnedFirst = false)
+
+        assertEquals(listOf("deleted NOT_EQUAL_TO true", fullTextMatch("note ")), conditionsOf(query))
+    }
+
+    @Test
+    fun aPrefixedLastTagMatchesTheTagsItBegins() {
+        val request = NoteSearchRequest(
+            NoteFilter.AllNotes, "tag:a tag:wo", SortOrder.MODIFIED_DESC, false, isLastTagPrefix = true,
+        )
+
+        assertEquals(
+            listOf("deleted NOT_EQUAL_TO true", "tags LIKE a", "tags LIKE wo%"),
+            conditionsOf(builder.build(bucket, request)),
+        )
+    }
+
+    @Test
+    fun aTagFollowedByASpaceIsMatchedWhole() {
+        val request = NoteSearchRequest(
+            NoteFilter.AllNotes, "tag:wo ", SortOrder.MODIFIED_DESC, false, isLastTagPrefix = true,
+        )
+
+        assertEquals(
+            listOf("deleted NOT_EQUAL_TO true", "tags LIKE wo"),
+            conditionsOf(builder.build(bucket, request)),
+        )
+    }
+
+    @Test
     fun multipleTagTermsAndTogether() {
         val query = build(rawSearch = "tag:a tag:b note", pinnedFirst = false)
 
@@ -202,10 +233,10 @@ class SearchQueryBuilderTest {
     }
 
     @Test
-    fun bareTagPrefixAddsEmptyLikeAndNoFullTextMatch() {
+    fun bareTagPrefixAddsNoConditionAndNoFullTextMatch() {
         val query = build(rawSearch = "tag:", pinnedFirst = false)
 
-        assertEquals(listOf("deleted NOT_EQUAL_TO true", "tags LIKE "), conditionsOf(query))
+        assertEquals(listOf("deleted NOT_EQUAL_TO true"), conditionsOf(query))
         assertEquals(expectedMetadataIncludes, includesOf(query))
     }
 
@@ -268,5 +299,53 @@ class SearchQueryBuilderTest {
 
             assertEquals(sort.name, listOf("pinned DESCENDING", expectedSorters.getValue(sort)), sortersOf(query))
         }
+    }
+
+    @Test
+    fun parseSeparatesTagOperatorsFromFreeText() {
+        assertEquals(
+            ParsedSearchQuery(tags = listOf("work"), freeText = "Q4 roadmap"),
+            SearchQueryBuilder.parse("tag:work Q4 roadmap"),
+        )
+        assertEquals(
+            ParsedSearchQuery(tags = listOf("work"), freeText = "meeting notes"),
+            SearchQueryBuilder.parse("meeting tag:work notes"),
+        )
+        assertEquals(
+            ParsedSearchQuery(tags = listOf("a", "b"), freeText = "note"),
+            SearchQueryBuilder.parse("tag:a tag:b note"),
+        )
+    }
+
+    @Test
+    fun parseTagOnlyQueryLeavesEmptyFreeText() {
+        assertEquals(
+            ParsedSearchQuery(tags = listOf("work"), freeText = ""),
+            SearchQueryBuilder.parse("tag:work"),
+        )
+        assertEquals(
+            ParsedSearchQuery(tags = listOf("work"), freeText = ""),
+            SearchQueryBuilder.parse("tag:work   "),
+        )
+    }
+
+    @Test
+    fun parseIgnoresBlankAndDuplicateTagsAndHandlesEmptyInput() {
+        assertEquals(
+            ParsedSearchQuery(tags = emptyList(), freeText = ""),
+            SearchQueryBuilder.parse(null),
+        )
+        assertEquals(
+            ParsedSearchQuery(tags = emptyList(), freeText = ""),
+            SearchQueryBuilder.parse("   "),
+        )
+        assertEquals(
+            ParsedSearchQuery(tags = emptyList(), freeText = ""),
+            SearchQueryBuilder.parse("tag:"),
+        )
+        assertEquals(
+            ParsedSearchQuery(tags = listOf("work"), freeText = "plan"),
+            SearchQueryBuilder.parse("tag:work tag:WORK plan"),
+        )
     }
 }

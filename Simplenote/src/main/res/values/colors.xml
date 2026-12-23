@@ -106,6 +106,10 @@
     <color name="text_title_disabled">@color/gray_30</color>
     <color name="text_title_light">@color/gray_80</color>
     <color name="text_button_red">@color/red_50</color>
+    <color name="sync_offline_surface">#ffdcc3</color>
+    <color name="sync_offline_details_surface">#fff0e3</color>
+    <color name="sync_offline_on_surface">#6e3900</color>
+    <color name="sync_offline_icon">#904d00</color>
 
     <!-- SIMPERIUM -->
     <!-- These override the Simperium library's colors, which its sign-in layouts use, so some look unused to lint but

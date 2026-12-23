@@ -22,7 +22,11 @@ import java.util.Calendar
  * Construction must happen on the main thread before any activity, worker, or widget code runs;
  * Hilt guarantees this by injecting the holder into [Simplenote] at the top of its onCreate.
  */
-class SimperiumBuckets(context: Context, simperium: Simperium) {
+class SimperiumBuckets(
+    context: Context,
+    simperium: Simperium,
+    restoredKeys: (bucketName: String) -> Set<String> = { emptySet() },
+) {
     val noteSyncTimes: SyncTimes<Note>
     val notes: Bucket<Note>
     val tags: Bucket<Tag>
@@ -32,13 +36,17 @@ class SimperiumBuckets(context: Context, simperium: Simperium) {
     init {
         val syncTimePersister = SyncTimePersister(context)
         noteSyncTimes = SyncTimes(syncTimePersister.load())
-        noteSyncTimes.addListener(syncTimePersister)
 
         try {
             val noteSchema = Note.Schema()
             notes = simperium.bucket(noteSchema)
             NoteWriteQueue.attachTo(notes, noteSchema)
             notes.addListener(noteSyncTimes.bucketListener)
+            // Simperium restores its queue while it builds the bucket, before anything listens to it.
+            val unsent = restoredKeys(Note.BUCKET_NAME)
+            if (unsent.isNotEmpty()) noteSyncTimes.bucketListener.onLocalQueueChange(notes, unsent)
+            // After the restored keys, which change no sync time, so that nothing is written for them.
+            noteSyncTimes.addListener(syncTimePersister)
             val tagSchema = Tag.Schema()
             tagSchema.addIndex(NoteCountIndexer(notes))
             tags = simperium.bucket(tagSchema)

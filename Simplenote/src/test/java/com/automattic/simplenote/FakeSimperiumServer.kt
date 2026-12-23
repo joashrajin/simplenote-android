@@ -71,6 +71,10 @@ class FakeSimperiumServer : ConnectionProvider {
     private val heldAnswers = ArrayList<() -> Unit>()
     private val heldReplies = ArrayDeque<() -> Unit>()
 
+    /** Runs on the server's thread before a change to [bucket] is answered. */
+    @Volatile
+    var beforeAnswer: (bucket: String) -> Unit = {}
+
     /** What clients sent. */
     val requests = CopyOnWriteArrayList<String>()
 
@@ -240,7 +244,12 @@ class FakeSimperiumServer : ConnectionProvider {
                     apply(socket.account, bucket, change, "this-device")
                 }
                 val answer = { socket.reply("$channel:c:${JSONArray(listOf(result))}") }
-                if (holdsAnswers) heldAnswers.add(answer) else answer()
+                if (holdsAnswers) {
+                    heldAnswers.add(answer)
+                } else {
+                    beforeAnswer(bucket)
+                    answer()
+                }
             }
         }
     }

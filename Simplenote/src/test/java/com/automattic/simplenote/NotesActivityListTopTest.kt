@@ -6,7 +6,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ProgressBar
+import android.widget.TextView
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -220,7 +220,8 @@ class NotesActivityListTopTest {
     }
 
     private fun isLoadingShown(): Boolean {
-        fun shown(view: View): Boolean = view is ProgressBar && view.isShown ||
+        val message = activity().getString(R.string.loading_notes)
+        fun shown(view: View): Boolean = view is TextView && view.text == message && view.isShown ||
             view is ViewGroup && (0 until view.childCount).any { shown(view.getChildAt(it)) }
         return shown(fragment().requireView())
     }

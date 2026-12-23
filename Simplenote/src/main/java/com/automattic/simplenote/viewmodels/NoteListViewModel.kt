@@ -121,16 +121,18 @@ class NoteListViewModel @Inject constructor(
 
     /** Returns null if a newer refresh started meanwhile. */
     private suspend fun loadList(request: NoteSearchRequest, sequence: Long, fromNavSelect: Boolean): NoteListUpdate? {
+        // Which list this is. No query and an empty one read the same notes.
+        val list = request.copy(rawSearch = request.rawSearch.orEmpty())
         val update = when (val result = notesRepository.search(request)) {
             is NoteQueryResult.Notes -> {
                 if (sequence != refreshSequence) {
                     result.cursor.close()
                     return null
                 }
-                NoteListUpdate(readCursorItems(result.cursor), result.searchSnapshot, fromNavSelect)
+                NoteListUpdate(readCursorItems(result.cursor), result.searchSnapshot, fromNavSelect, list)
             }
 
-            NoteQueryResult.InvalidQuery -> NoteListUpdate(emptyList(), null, fromNavSelect)
+            NoteQueryResult.InvalidQuery -> NoteListUpdate(emptyList(), null, fromNavSelect, list)
         }
 
         return update.takeIf { sequence == refreshSequence }
@@ -364,6 +366,7 @@ class NoteListUpdate(
     val items: List<NoteListItem>,
     val searchSnapshot: String?,
     val isFromNavSelect: Boolean,
+    val request: NoteSearchRequest? = null,
 ) {
     private val sideEffectsConsumed = AtomicBoolean(false)
 

@@ -81,6 +81,7 @@ android {
         unitTests.all {
             [
                 "proguard-rules.pro",
+                "src/main/AndroidManifest.xml",
                 "src/main/baselineProfiles",
                 "src/main/res",
                 "src/release/generated/baselineProfiles",

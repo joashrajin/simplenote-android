@@ -6,6 +6,7 @@ import androidx.preference.PreferenceManager
 import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.Simplenote.Companion.SCROLL_POSITION_PREFERENCES
 import com.automattic.simplenote.Simplenote.Companion.SYNC_TIME_PREFERENCES
+import com.automattic.simplenote.SimplenoteBackupAgent
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.di.MainDispatcher
 import com.automattic.simplenote.models.Account
@@ -104,6 +105,8 @@ class SimperiumAccountRepository @Inject constructor(
         if (!WordPressTokenStore.from(context).clearTokenWithRetry()) {
             AppLog.add(Type.AUTH, "Unable to clear WordPress token during logout")
         }
+        // Left behind only if the app was killed in the middle of a backup.
+        SimplenoteBackupAgent.clearLoginCopy(context)
 
         // Remove WordPress sites
         PreferenceManager.getDefaultSharedPreferences(context).edit {

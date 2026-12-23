@@ -156,6 +156,8 @@ class AccountRepositoryTest {
             .thenReturn(scrollPreferences)
         whenever(context.getSharedPreferences(Simplenote.SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE))
             .thenReturn(syncPreferences)
+        val loginCopy = preferencesWith(editor())
+        whenever(context.getSharedPreferences("backup_login", Context.MODE_PRIVATE)).thenReturn(loginCopy)
         val repository = repository(StandardTestDispatcher(coroutinesTestRule.testDispatcher.scheduler))
 
         mockLogoutStatics(tokenStore, preferencesWith(editor())).use {

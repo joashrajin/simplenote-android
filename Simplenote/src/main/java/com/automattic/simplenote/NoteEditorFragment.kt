@@ -37,9 +37,7 @@ import android.view.ViewGroup
 import android.view.ViewStub
 import android.view.ViewTreeObserver
 import android.view.inputmethod.InputMethodManager
-import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.CursorAdapter
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -101,6 +99,8 @@ import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView.OnTagAddedL
 import com.automattic.simplenote.utils.TextHighlighter
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
+import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
+import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel.NoteEditorEvent
@@ -120,6 +120,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.wordpress.passcodelock.AppLockManager
 import java.util.Calendar
 import java.util.concurrent.FutureTask
 import javax.inject.Inject
@@ -366,7 +367,7 @@ class NoteEditorFragment :
                             !mLinkUrl!!.startsWith("tel:")
                         ) {
                             try {
-                                BrowserUtils.launchBrowserOrShowError(requireContext(), linkText)
+                                BrowserUtils.launchBrowserOrShowError(requireContext(), mLinkUrl!!)
                             } catch (e: Exception) {
                                 BrowserUtils.showDialogErrorException(requireContext(), linkText)
                                 e.printStackTrace()
@@ -426,6 +427,9 @@ class NoteEditorFragment :
     private var mPublishNoteKey: String? = null
     private var mHideActionOnSuccess = false
 
+    // The published tag to put back if no confirmation comes, or null when the request changed nothing.
+    private var mPublishRestoreValue: Boolean? = null
+
     // Resets note publish status if Simperium never returned the new publish status
     private val mPublishTimeoutRunnable = Runnable {
         if (!isAdded) return@Runnable
@@ -436,8 +440,10 @@ class NoteEditorFragment :
                 return@runOnUiThread
             }
 
-            note.isPublished = !note.isPublished
-            note.save()
+            mPublishRestoreValue?.let {
+                note.isPublished = it
+                note.save()
+            }
 
             updatePublishedState(false)
         }
@@ -515,6 +521,7 @@ class NoteEditorFragment :
 
             override fun runQueryOnBackgroundThread(filter: CharSequence?): Cursor? {
                 if (activity == null || !this@NoteEditorFragment::mTagsBucket.isInitialized) return null
+                if (isOpenWithoutPasscode()) return null
                 val query: Query<Tag> = mTagsBucket.query()
                 // make the tag name available to the cursor
                 query.include(Tag.NAME_PROPERTY)
@@ -544,7 +551,7 @@ class NoteEditorFragment :
             }
 
             override fun runQueryOnBackgroundThread(filter: CharSequence?): Cursor? {
-                if (filter == null) {
+                if (filter == null || isOpenWithoutPasscode()) {
                     return null
                 }
 
@@ -571,6 +578,13 @@ class NoteEditorFragment :
         }
 
         WidgetUtils.updateNoteWidgets(requireActivity().applicationContext)
+    }
+
+    // A share opens the editor without the passcode, so until it resumes behind the lock it suggests no other notes.
+    private fun isOpenWithoutPasscode(): Boolean {
+        val appLock = AppLockManager.getInstance().getAppLock() ?: return false
+        val isResumedWithoutPasscode = (activity as? NoteEditorActivity)?.isResumedWithoutPasscode == true
+        return appLock.isPasswordLocked() && (isResumedWithoutPasscode || appLock.isUnlockPending())
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
@@ -622,13 +636,14 @@ class NoteEditorFragment :
         trackKeyboardVisibility()
 
         if (DisplayUtils.isLargeScreenLandscape(requireActivity()) && mNote == null) {
-            mPlaceholderView!!.visibility = View.VISIBLE
+            showPlaceholderView(true)
             requireActivity().invalidateOptionsMenu()
 
             if (BrowserUtils.isWebViewInstalled(requireContext())) {
                 (rootView.findViewById<View>(R.id.stub_webview) as ViewStub).inflate()
                 mMarkdown = mRootView!!.findViewById(R.id.markdown)
-                mMarkdown!!.webViewClient = object : WebViewClient() {
+                mMarkdown!!.turnOffLocalAccess()
+                mMarkdown!!.webViewClient = object : PreviewWebViewClient(requireActivity()) {
                     override fun onPageFinished(view: WebView, url: String) {
                         super.onPageFinished(view, url)
                         if (mMarkdown!!.visibility == View.VISIBLE) {
@@ -644,23 +659,6 @@ class NoteEditorFragment :
                                 requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
                             )
                         }
-                    }
-
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                        val url = request.url.toString()
-
-                        if (url.startsWith(SIMPLENOTE_LINK_PREFIX)) {
-                            AnalyticsTracker.track(
-                                AnalyticsTracker.Stat.INTERNOTE_LINK_TAPPED,
-                                AnalyticsTracker.CATEGORY_LINK,
-                                "internote_link_tapped_markdown"
-                            )
-                            SimplenoteLinkify.openNote(requireActivity(), url.replace(SIMPLENOTE_LINK_PREFIX, ""))
-                        } else {
-                            BrowserUtils.launchBrowserOrShowError(requireContext(), url)
-                        }
-
-                        return true
                     }
                 }
                 mCss = ContextUtils.readCssFile(requireContext(), ThemeUtils.getCssFromStyle(requireContext()))
@@ -867,6 +865,7 @@ class NoteEditorFragment :
         }
 
         val note = readSettingsChangedElsewhere(openNote)
+        updateShareSheet()
 
         if (note.isMarkdownEnabled != mIsMarkdownEnabled) {
             mIsMarkdownEnabled = note.isMarkdownEnabled
@@ -1115,6 +1114,8 @@ class NoteEditorFragment :
         mIsMarkdownDirty = true
         mHasActiveView = false
         cancelLinkifyJob()
+        // The link's action bar belongs to the activity, which can stay when this editor goes.
+        mActionMode?.finish()
         mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
         removeWindowFocusListener()
         removeKeyboardStateFocusListener()
@@ -1569,7 +1570,7 @@ class NoteEditorFragment :
 
         val endedHistoryPreview = isLeavingNoteOfSheets(noteID) && closeSheetsBeforeNoteChange()
 
-        mPlaceholderView!!.visibility = View.GONE
+        showPlaceholderView(false)
         // The editor's own edits were saved when History opened, and since then it held a revision and maybe an
         // update it never applied. Saving now could write that older copy over the stored note.
         if (!endedHistoryPreview) {
@@ -2041,7 +2042,23 @@ class NoteEditorFragment :
             cancelLinkifyJob()
         }
 
-        mPlaceholderView?.visibility = if (isVisible) View.VISIBLE else View.GONE
+        showPlaceholderView(isVisible)
+    }
+
+    // The placeholder only covers the note's fields. In the pane, which stays up without a note, they must not keep or
+    // take the focus: what is typed into them then is stored nowhere.
+    private fun showPlaceholderView(isShown: Boolean) {
+        mPlaceholderView?.visibility = if (isShown) View.VISIBLE else View.GONE
+
+        val editor = mRootView as ViewGroup? ?: return
+        val isBlockingFields = isShown && activity is NotesActivity
+        editor.descendantFocusability =
+            if (isBlockingFields) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
+
+        if (isBlockingFields && editor.hasFocus()) {
+            DisplayUtils.hideKeyboard(mContentEditText)
+            editor.clearFocus()
+        }
     }
 
     override fun onFocusChange(v: View, hasFocus: Boolean) {
@@ -2210,6 +2227,14 @@ class NoteEditorFragment :
     private fun isShareSheetForOpenNote(): Boolean {
         val key = mShareSheetNoteKey
         return key != null && key == mNote?.simperiumKey
+    }
+
+    private fun updateShareSheet() {
+        val note = mNote ?: return
+
+        if (mShareSheetNoteKey == note.simperiumKey) {
+            findShareBottomSheet()?.updatePublishedState(note.isPublished, note.publishedUrl)
+        }
     }
 
     fun onSharePublishClicked() {
@@ -2646,6 +2671,10 @@ class NoteEditorFragment :
             // reset publish status in 20 seconds if we don't hear back from Simperium. Armed
             // before the write launches so the onPause disarm and the remote-confirm cancel
             // always run after the arm, as they did around the legacy synchronous save.
+            val wasPublished = isTaggedPublished(mNote!!)
+            mPublishRestoreValue = wasPublished.takeIf { it != isPublished }
+            // Only the latest request's timeout runs.
+            mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
             mPublishTimeoutHandler?.postDelayed(mPublishTimeoutRunnable, PUBLISH_TIMEOUT)
             mPublishNoteKey = mNote!!.simperiumKey
 
@@ -2653,6 +2682,14 @@ class NoteEditorFragment :
                 // The pane may show another note by the time the publish is stored.
                 if (refreshed != null && refreshed.simperiumKey == mNote?.simperiumKey) {
                     mNote = refreshed
+
+                    // An unchanged note is not sent, so no confirmation comes for a state it already has.
+                    if (wasPublished == isPublished && refreshed.isPublished == isPublished) {
+                        mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
+                        // Undo would take back something this request did not do.
+                        mHideActionOnSuccess = true
+                        updatePublishedState(true)
+                    }
                 }
             }
 
@@ -2662,6 +2699,17 @@ class NoteEditorFragment :
                 "publish_note_button"
             )
         }
+    }
+
+    // The menu and the share sheet may be behind the stored note, e.g. after a change made on another device.
+    private fun isTaggedPublished(note: Note): Boolean {
+        val newest = try {
+            mNotesBucket.getNewest(note.simperiumKey)
+        } catch (exception: BucketObjectMissingException) {
+            note
+        }
+
+        return newest.hasSystemTag(Note.PUBLISHED_TAG)
     }
 
     private fun updatePublishedState(isSuccess: Boolean) {
@@ -2882,6 +2930,7 @@ class NoteEditorFragment :
         mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
 
         updateNote(refreshed)
+        updateShareSheet()
         updatePublishedState(true)
     }
 
@@ -3040,9 +3089,7 @@ class NoteEditorFragment :
         linkifyEditorContent()
         mIsLoadingNote = false
 
-        if (mNote != null && mShareSheetNoteKey == mNote!!.simperiumKey) {
-            findShareBottomSheet()?.updatePublishedState(mNote!!.isPublished, mNote!!.publishedUrl)
-        }
+        updateShareSheet()
         reloadHistoryOfRebuiltSheet()
     }
 

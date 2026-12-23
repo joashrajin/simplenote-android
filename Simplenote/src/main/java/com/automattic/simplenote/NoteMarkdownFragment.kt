@@ -37,6 +37,7 @@ import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.ContextUtils
 import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
@@ -155,7 +156,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
 
             pinItem.isEnabled = false
             publishItem.isEnabled = false
-            copyLinkItem.isEnabled = false
+            copyLinkItem.isEnabled = mNote?.isPublished == true
             markdownItem.isEnabled = false
             copyLinkInternalItem.isEnabled = true
         }
@@ -184,6 +185,27 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                         return false
                     }
                     deleteNote()
+                    true
+                }
+                R.id.menu_copy -> {
+                    if (!isAdded) {
+                        return false
+                    }
+
+                    mNote?.takeIf { it.publishedUrl.isNotEmpty() }?.let { note ->
+                        val snackbarView = mMarkdown ?: view
+                        if (BrowserUtils.copyToClipboard(requireContext(), note.publishedUrl)) {
+                            HapticFeedbackUtils.performConfirm(snackbarView)
+                            snackbarView?.let { anchor ->
+                                Snackbar.make(anchor, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            HapticFeedbackUtils.performReject(snackbarView)
+                            snackbarView?.let { anchor ->
+                                Snackbar.make(anchor, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
                     true
                 }
                 R.id.menu_copy_internal -> {
@@ -353,6 +375,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         (requireActivity() as AppCompatActivity).delegate.applyDayNight()
         checkWebView()
         mNoteEditorStreams.startChangeCollection(this)
+        reloadNoteForMenu()
         AppLog.add(Type.SYNC, "Added note bucket listener (NoteMarkdownFragment)")
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(requireContext()))
         AppLog.add(Type.SCREEN, "Resumed (NoteMarkdownFragment)")
@@ -367,6 +390,17 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                 } else {
                     mNote?.content?.let { updateMarkdown(it) }
                 }
+            }
+        }
+    }
+
+    // The editor may have published or unpublished the note before this page started listening.
+    private fun reloadNoteForMenu() {
+        val key = mNote?.simperiumKey ?: return
+        mNoteEditorStreams.loadNote(key) { note ->
+            if (note != null && note.simperiumKey == mNote?.simperiumKey) {
+                mNote = note
+                activity?.invalidateMenu()
             }
         }
     }

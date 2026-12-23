@@ -137,6 +137,16 @@ class SyncedApp(
 
     private fun processor(bucket: String): Any = ReflectionHelpers.getField(channel(bucket), "mChangeProcessor")
 
+    /**
+     * Waits until [bucket]'s thread sleeps. Simperium misses what arrives just before it does, and then sends a change
+     * that was answered again five seconds later.
+     */
+    fun awaitSleep(bucket: String) {
+        val thread = ReflectionHelpers.getField<Thread>(processor(bucket), "mThread")
+        val deadline = System.currentTimeMillis() + 10_000
+        while (thread.state != Thread.State.WAITING && System.currentTimeMillis() < deadline) Thread.sleep(1)
+    }
+
     /** Does what each bucket's thread does with the changes that wait to be sent. */
     fun takeUpQueuedChanges() = buckets.keys.forEach {
         ReflectionHelpers.callInstanceMethod<Unit>(processor(it), "processLocalChanges")

@@ -818,26 +818,28 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             recyclerView.stopScroll()
             (recyclerView.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(linked.coerceAtLeast(0), 0)
         } else if (recyclerView.isRestingAtTop()) {
-            recyclerView.scrollToPosition(0)
+            // Not the view's own scrollToPosition, which also flashes the scrollbar.
+            recyclerView.layoutManager?.scrollToPosition(0)
         } else if (!isCovered) {
-            recyclerView.holdPlaceWhenFirstRowMoves()
+            recyclerView.holdPlaceWhenFirstRowMovesUp()
         }
     }
 
-    // The layout follows its first row wherever that goes. When that row alone moved, keep the row number instead, as
-    // the ListView did.
-    private fun RecyclerView.holdPlaceWhenFirstRowMoves() {
+    // The layout follows its first row wherever that goes. When that row moved up and away, hold the first one that
+    // did not, so the rows in sight keep their numbers, as in the ListView.
+    private fun RecyclerView.holdPlaceWhenFirstRowMovesUp() {
         val manager = layoutManager as LinearLayoutManager
-        if (manager.childCount < 3 || manager.isSmoothScrolling) return
-        val rows = List(3) { manager.getChildAt(it)!! }
-        // How far each row is going, with the changes not yet laid out.
-        val moves = rows.map { getChildAdapterPosition(it) - getChildLayoutPosition(it) }
-        if (rows.any { getChildAdapterPosition(it) == RecyclerView.NO_POSITION }) return
-        if (moves[0] == moves[1] || moves[1] != moves[2]) return
+        if (manager.isSmoothScrolling) return
+        val rows = (0 until manager.childCount).map { manager.getChildAt(it)!! }
+            .filter { getChildAdapterPosition(it) != RecyclerView.NO_POSITION }
+        // How far a row is going, with the changes not yet laid out.
+        fun move(row: View) = getChildAdapterPosition(row) - getChildLayoutPosition(row)
+        if (rows.isEmpty() || move(rows.first()) >= 0) return
+        val anchor = rows.firstOrNull { move(it) >= 0 } ?: return
 
-        val margin = (rows[0].layoutParams as ViewGroup.MarginLayoutParams).topMargin
-        val offset = manager.getDecoratedTop(rows[0]) - margin - paddingTop
-        manager.scrollToPositionWithOffset(getChildLayoutPosition(rows[0]), offset)
+        val margin = (anchor.layoutParams as ViewGroup.MarginLayoutParams).topMargin
+        val offset = manager.getDecoratedTop(anchor) - margin - paddingTop
+        manager.scrollToPositionWithOffset(getChildAdapterPosition(anchor), offset)
     }
 
     // Not while it is being dragged or is on its way to a note, which scrolling would stop.
@@ -985,9 +987,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
         val recyclerView = list ?: return
 
-        // Set as soon as the list is asked for, before its rows come.
+        // Set as soon as the list is asked for, before its rows come. A search reads all notes whatever is selected.
         val shown = shownRequest
-        if (shown != null && shown.filter != mViewModel.filter) {
+        if (!mViewModel.isSearching && shown != null && shown.filter != mViewModel.filter) {
             noteToShow = noteId
         }
 

@@ -42,7 +42,8 @@ object ScreenshotDataModule {
         ScreenshotDataOverrides.notesRepository ?: ScreenshotNotesRepository()
 
     @Provides
-    fun providesPreferencesRepository(): PreferencesRepository = ScreenshotPreferencesRepository()
+    fun providesPreferencesRepository(): PreferencesRepository =
+        ScreenshotDataOverrides.preferencesRepository ?: ScreenshotPreferencesRepository()
 
     @Provides
     fun providesMagicLinkRepository(): MagicLinkRepository = ScreenshotMagicLinkRepository()
@@ -93,4 +94,7 @@ object ScreenshotDataOverrides {
 
     @Volatile
     var notesRepository: NotesRepository? = null
+
+    @Volatile
+    var preferencesRepository: PreferencesRepository? = null
 }

@@ -193,6 +193,7 @@ class NotesActivity :
     private var mIsRejectedLoginPostponed = false
     private var mIsExportingUnsyncedNotes = false
     private var mIsCheckingUnsyncedNotes = false
+    private var mIsLoggingOut = false
     private var mNoteSavesDuringCheck: NoteSaves? = null
     private var mUnsyncedNotesDialog: AlertDialog? = null
     private var mAlreadyLoggedInDialog: AlertDialog? = null
@@ -776,11 +777,16 @@ class NotesActivity :
     }
 
     private fun logOutAndFinish() {
-        if (isStoreInUse()) {
+        if (mIsLoggingOut || isStoreInUse()) {
             return
         }
-        AuthUtils.logOut(this)
-        finish()
+        mIsLoggingOut = true
+        AuthUtils.logOut(this) {
+            mIsLoggingOut = false
+            if (!isFinishing && !isDestroyed) {
+                finish()
+            }
+        }
     }
 
     // Logout empties the store, so an import that saves to it or an export that reads it has to finish first.
@@ -2043,24 +2049,30 @@ class NotesActivity :
     }
 
     fun startLoginActivity() {
-        // Clear account-specific data
-        AuthUtils.logOut(this)
-        // The pane still shows a note of the account that just logged out.
-        mIsFirstNotePending = true
-
-        // A NOT_AUTHORIZED status can reach here through runOnUiThread after the activity is
-        // gone. The login launcher is unregistered once the activity is destroyed, and launching
-        // it then throws, so only the logout runs; the next NotesActivity re-checks auth in onResume.
-        if (isFinishing || isDestroyed) {
+        if (mIsLoggingOut) {
             return
         }
+        mIsLoggingOut = true
+        // Clear account-specific data
+        AuthUtils.logOut(this) {
+            mIsLoggingOut = false
+            // The pane still shows a note of the account that just logged out.
+            mIsFirstNotePending = true
 
-        // The next account gets neither this one's search, with its tag chip, nor its text as a recent search.
-        mSearchMenuItem?.takeIf { it.isActionViewExpanded }?.collapseActionView()
+            // A NOT_AUTHORIZED status can reach here through runOnUiThread after the activity is
+            // gone. The login launcher is unregistered once the activity is destroyed, and launching
+            // it then throws, so only the logout runs; the next NotesActivity re-checks auth in onResume.
+            if (isFinishing || isDestroyed) {
+                return@logOut
+            }
 
-        val intent = Intent(this@NotesActivity, SimplenoteAuthenticationActivity::class.java)
-        mLoginLauncher.launch(intent)
-        mIsLoginScreenOpen = true
+            // The next account gets neither this one's search, with its tag chip, nor its text as a recent search.
+            mSearchMenuItem?.takeIf { it.isActionViewExpanded }?.collapseActionView()
+
+            val intent = Intent(this@NotesActivity, SimplenoteAuthenticationActivity::class.java)
+            mLoginLauncher.launch(intent)
+            mIsLoginScreenOpen = true
+        }
     }
 
     // The note list opens the editor through here so that the result comes back to this activity.

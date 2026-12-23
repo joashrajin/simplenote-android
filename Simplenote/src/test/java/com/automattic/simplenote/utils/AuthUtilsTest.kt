@@ -1,25 +1,190 @@
 package com.automattic.simplenote.utils
 
+import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.AccountStreams
+import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.repositories.AccountRepository
+import com.simperium.Simperium
+import com.simperium.client.User
+import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.asCoroutineDispatcher
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.MockedStatic
 import org.mockito.Mockito
-import android.app.Application
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.wordpress.passcodelock.AbstractAppLock
+import org.wordpress.passcodelock.AppLockManager
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class AuthUtilsTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun logOutClearsPendingSharesOffMainThreadAndRunsSideEffectsAfterCleanup() {
+        val ioExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "auth-utils-io") }
+        val clearThread = AtomicReference<String>()
+        val events = mutableListOf<String>()
+        val logoutGate = CompletableDeferred<Unit>()
+        val completed = CountDownLatch(1)
+
+        val user = User().apply { accessToken = "stored-token" }
+        val simperium = mock<Simperium> { on { this.user } doReturn user }
+        val pendingShareStore = mock<PendingShareStore> {
+            on { clear() } doAnswer {
+                clearThread.set(Thread.currentThread().name)
+                events.add("pending-shares-clear")
+                Unit
+            }
+        }
+        val entryPoint = mock<PendingSharesEntryPoint> {
+            on { simperium() } doReturn simperium
+            on { pendingShareStore() } doReturn pendingShareStore
+            on { ioDispatcher() } doReturn ioExecutor.asCoroutineDispatcher()
+        }
+        val repository = mock<AccountRepository> {
+            onBlocking { logout() } doSuspendableAnswer {
+                events.add("repo-logout-start")
+                logoutGate.await()
+                events.add("repo-logout-end")
+                Unit
+            }
+        }
+        val appLock = mock<AbstractAppLock> {
+            on { setPassword("") } doAnswer {
+                events.add("passcode-clear")
+                true
+            }
+        }
+        val previousAppLock = AppLockManager.getInstance().getAppLock()
+        AppLockManager.getInstance().setCurrentAppLock(appLock)
+
+        val entryPointStatic = Mockito.mockStatic(EntryPointAccessors::class.java)
+        val accountStreamsStatic = Mockito.mockStatic(AccountStreams::class.java, Mockito.CALLS_REAL_METHODS)
+        val analyticsStatic = Mockito.mockStatic(AnalyticsTracker::class.java)
+        val widgetUtilsStatic = Mockito.mockStatic(WidgetUtils::class.java)
+        try {
+            entryPointStatic.`when`<PendingSharesEntryPoint> {
+                EntryPointAccessors.fromApplication(context.applicationContext, PendingSharesEntryPoint::class.java)
+            }.thenReturn(entryPoint)
+            accountStreamsStatic.`when`<AccountRepository> {
+                AccountStreams.accountRepository(context.applicationContext)
+            }.thenReturn(repository)
+            analyticsStatic.`when`<Unit> { AnalyticsTracker.refreshMetadata(null) }.thenAnswer {
+                events.add("analytics-refresh")
+                null
+            }
+            widgetUtilsStatic.`when`<Unit> { WidgetUtils.updateNoteWidgets(context.applicationContext) }.thenAnswer {
+                events.add("widgets-update")
+                null
+            }
+
+            AuthUtils.logOut(context) {
+                events.add("callback")
+                completed.countDown()
+            }
+
+            // Storage cleanup is still running, so post-logout side effects must not have fired yet.
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(events.contains("widgets-update"))
+            assertFalse(events.contains("callback"))
+
+            logoutGate.complete(Unit)
+            val deadline = System.currentTimeMillis() + 5_000
+            while (completed.count > 0 && System.currentTimeMillis() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertTrue("Expected AuthUtils.logOut callback to run", completed.await(1, TimeUnit.SECONDS))
+            assertTrue("Expected auth-utils-io, got ${clearThread.get()}", clearThread.get().startsWith("auth-utils-io"))
+            assertEquals(
+                listOf(
+                    "pending-shares-clear",
+                    "repo-logout-start",
+                    "repo-logout-end",
+                    "analytics-refresh",
+                    "passcode-clear",
+                    "widgets-update",
+                    "callback",
+                ),
+                events,
+            )
+        } finally {
+            AppLockManager.getInstance().setCurrentAppLock(previousAppLock)
+            entryPointStatic.close()
+            accountStreamsStatic.close()
+            analyticsStatic.close()
+            widgetUtilsStatic.close()
+            ioExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun logOutPreservesPendingSharesWhenNoLoginIsStored() {
+        val ioExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "auth-utils-io") }
+        val completed = CountDownLatch(1)
+        val user = User().apply { accessToken = null }
+        val simperium = mock<Simperium> { on { this.user } doReturn user }
+        val pendingShareStore = mock<PendingShareStore>()
+        val entryPoint = mock<PendingSharesEntryPoint> {
+            on { simperium() } doReturn simperium
+            on { pendingShareStore() } doReturn pendingShareStore
+            on { ioDispatcher() } doReturn ioExecutor.asCoroutineDispatcher()
+        }
+        val repository = mock<AccountRepository>()
+        val appLock = mock<AbstractAppLock>()
+        val previousAppLock = AppLockManager.getInstance().getAppLock()
+        AppLockManager.getInstance().setCurrentAppLock(appLock)
+
+        val entryPointStatic = Mockito.mockStatic(EntryPointAccessors::class.java)
+        val accountStreamsStatic = Mockito.mockStatic(AccountStreams::class.java, Mockito.CALLS_REAL_METHODS)
+        val analyticsStatic = Mockito.mockStatic(AnalyticsTracker::class.java)
+        val widgetUtilsStatic = Mockito.mockStatic(WidgetUtils::class.java)
+        try {
+            entryPointStatic.`when`<PendingSharesEntryPoint> {
+                EntryPointAccessors.fromApplication(context.applicationContext, PendingSharesEntryPoint::class.java)
+            }.thenReturn(entryPoint)
+            accountStreamsStatic.`when`<AccountRepository> {
+                AccountStreams.accountRepository(context.applicationContext)
+            }.thenReturn(repository)
+
+            AuthUtils.logOut(context) { completed.countDown() }
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertTrue(completed.await(5, TimeUnit.SECONDS))
+            verify(pendingShareStore, never()).clear()
+        } finally {
+            AppLockManager.getInstance().setCurrentAppLock(previousAppLock)
+            entryPointStatic.close()
+            accountStreamsStatic.close()
+            analyticsStatic.close()
+            widgetUtilsStatic.close()
+            ioExecutor.shutdownNow()
+        }
+    }
 
     @Test
     fun extractEmailFromMagicLinkWithValidEmail() {

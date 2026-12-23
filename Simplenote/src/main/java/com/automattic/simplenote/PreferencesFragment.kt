@@ -64,6 +64,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
     private var unsyncedNotesCheck: Job? = null
     private var importNotesJob: Job? = null
+    private var isLoggingOut = false
 
     // Registered as properties so they exist before the fragment is STARTED. The document intents are built by
     // hand rather than through OpenDocument/CreateDocument, which would drop CATEGORY_OPENABLE.
@@ -99,6 +100,8 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
 
             if (mSimperium.needsAuthorization()) {
                 loginLauncher.launch(Intent(activity, SimplenoteAuthenticationActivity::class.java))
+            } else if (isLoggingOut) {
+                return@setOnPreferenceClickListener true
             } else if (PreferencesStreams.isImportRunning) {
                 toast(R.string.import_in_progress_log_out)
             } else {
@@ -409,6 +412,9 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     private fun logOut() {
+        if (isLoggingOut) {
+            return
+        }
         // The import keeps saving notes after logout empties the store, so it has to finish first.
         if (PreferencesStreams.isImportRunning) {
             toast(R.string.import_in_progress_log_out)
@@ -420,6 +426,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             return
         }
 
+        isLoggingOut = true
         AppLog.add(AppLog.Type.ACTION, "Tapped logout button (PreferencesFragment)")
         AnalyticsTracker.track(
             AnalyticsTracker.Stat.USER_SIGNED_OUT,
@@ -427,9 +434,13 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             "preferences_sign_out_button"
         )
 
-        AuthUtils.logOut(requireContext())
-
-        requireActivity().finish()
+        AuthUtils.logOut(requireContext()) {
+            isLoggingOut = false
+            val hostActivity = activity
+            if (isAdded && hostActivity != null && !hostActivity.isFinishing && !hostActivity.isDestroyed) {
+                hostActivity.finish()
+            }
+        }
     }
 
     override fun onUserStatusChange(status: User.Status) {

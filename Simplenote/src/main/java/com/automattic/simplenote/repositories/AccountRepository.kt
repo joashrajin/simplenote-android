@@ -30,17 +30,19 @@ interface AccountRepository {
     /**
      * Authorizes the Simperium user with an already-obtained token and persists the session the
      * way Simplenote.loginWithToken did. Runs its body on the main dispatcher under
-     * NonCancellable: entered from the main thread it completes before control returns to an
-     * eager caller (see AccountStreams.logInWithToken), and once begun it always finishes.
+     * NonCancellable and serialized with [logout]: entered from the main thread with no logout in
+     * flight it completes before control returns to an eager caller (see
+     * AccountStreams.logInWithToken), and if a logout is in flight it waits for that logout to
+     * finish first.
      */
     suspend fun loginWithToken(email: String?, token: String?)
 
     /**
      * The data core of logout: Simperium deauth, reset and stop of all four buckets in the
-     * legacy order, and the WordPress-token and per-account preference clears. Runs on the main
-     * dispatcher under NonCancellable, so a logout that has begun can never be abandoned
-     * half-way. UI side effects (analytics reset, passcode clear, widget refresh) stay with the
-     * caller.
+     * legacy order, and the WordPress-token and per-account preference clears. Runs on the IO
+     * dispatcher under NonCancellable and serialized with [loginWithToken], so a logout that has
+     * begun can never be abandoned half-way or interleave with a new login. UI side effects
+     * (analytics reset, passcode clear, widget refresh) stay with the caller.
      */
     suspend fun logout()
 

@@ -48,18 +48,20 @@ class AccountRepositoryTest {
     private val preferencesBucket: Bucket<Preferences> = mock()
     private val context: Context = mock()
 
-    private fun repository(mainDispatcher: CoroutineDispatcher = coroutinesTestRule.testDispatcher) =
-        SimperiumAccountRepository(
-            simperium,
-            accountBucket,
-            notesBucket,
-            tagsBucket,
-            preferencesBucket,
-            BackgroundWrites(),
-            coroutinesTestRule.testDispatcher,
-            mainDispatcher,
-            context,
-        )
+    private fun repository(
+        mainDispatcher: CoroutineDispatcher = coroutinesTestRule.testDispatcher,
+        ioDispatcher: CoroutineDispatcher = coroutinesTestRule.testDispatcher,
+    ) = SimperiumAccountRepository(
+        simperium,
+        accountBucket,
+        notesBucket,
+        tagsBucket,
+        preferencesBucket,
+        BackgroundWrites(),
+        ioDispatcher,
+        mainDispatcher,
+        context,
+    )
 
     @Test
     fun sessionFollowsTheAccessTokenRatherThanTheAuthorizedStatus() {
@@ -158,7 +160,7 @@ class AccountRepositoryTest {
             .thenReturn(syncPreferences)
         val loginCopy = preferencesWith(editor())
         whenever(context.getSharedPreferences("backup_login", Context.MODE_PRIVATE)).thenReturn(loginCopy)
-        val repository = repository(StandardTestDispatcher(coroutinesTestRule.testDispatcher.scheduler))
+        val repository = repository(ioDispatcher = StandardTestDispatcher(coroutinesTestRule.testDispatcher.scheduler))
 
         mockLogoutStatics(tokenStore, preferencesWith(editor())).use {
             val job = launch(coroutinesTestRule.testDispatcher) { repository.logout() }

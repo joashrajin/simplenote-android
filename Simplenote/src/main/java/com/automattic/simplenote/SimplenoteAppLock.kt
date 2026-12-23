@@ -27,6 +27,7 @@ import org.wordpress.passcodelock.PasscodeUnlockActivity
  */
 class SimplenoteAppLock(app: Application) : DefaultAppLock(app) {
     private var isAlreadyLocked = false
+    private var isSigningOut = false
 
     override fun onActivityDestroyed(activity: Activity) {
         super.onActivityDestroyed(activity)
@@ -63,6 +64,10 @@ class SimplenoteAppLock(app: Application) : DefaultAppLock(app) {
      * then restarts at the note list so it shows the login screen.
      */
     override fun signOutToResetPasscode(activity: Activity) {
+        if (isSigningOut) {
+            return
+        }
+        isSigningOut = true
         AppLog.add(AppLog.Type.ACTION, "Tapped log out to reset passcode (PasscodeUnlockActivity)")
         AnalyticsTracker.track(
             AnalyticsTracker.Stat.USER_SIGNED_OUT,
@@ -70,10 +75,14 @@ class SimplenoteAppLock(app: Application) : DefaultAppLock(app) {
             "passcode_reset_sign_out_button",
         )
 
-        AuthUtils.logOut(activity)
-
-        val intent = IntentUtils.maybeAliasedIntent(activity)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        activity.startActivity(intent)
+        AuthUtils.logOut(activity) {
+            isSigningOut = false
+            if (activity.isFinishing || activity.isDestroyed) {
+                return@logOut
+            }
+            val intent = IntentUtils.maybeAliasedIntent(activity)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            activity.startActivity(intent)
+        }
     }
 }

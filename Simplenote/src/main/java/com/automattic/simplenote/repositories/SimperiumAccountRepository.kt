@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
@@ -48,6 +50,8 @@ class SimperiumAccountRepository @Inject constructor(
     @MainDispatcher private val mainDispatcher: CoroutineDispatcher,
     @ApplicationContext private val context: Context,
 ) : AccountRepository {
+
+    private val authMutex = Mutex()
 
     override fun session(): UserSession {
         val currentUser = simperium.user ?: return UserSession.UnauthorizedUser
@@ -66,61 +70,67 @@ class SimperiumAccountRepository @Inject constructor(
     override fun userEmail(): String? = simperium.user?.email
 
     // NonCancellable + main: every legacy caller ran this synchronously on the main thread, so
-    // entered there via Main.immediate it completes inline, and a late cancellation can never
-    // leave the Simperium user authorized without a persisted session (or vice versa).
+    // entered there via Main.immediate with no logout in flight it completes inline, and a late
+    // cancellation can never leave the Simperium user authorized without a persisted session (or
+    // vice versa). Serialized with logout via authMutex so a new login waits for an in-flight
+    // logout to finish before authorizing the next account.
     override suspend fun loginWithToken(email: String?, token: String?) =
         withContext(NonCancellable + mainDispatcher) {
-            // Manually authorize the user with Simperium
-            val user = simperium.user
-            user.accessToken = token
-            user.email = email
-            user.status = User.Status.AUTHORIZED
+            authMutex.withLock {
+                // Manually authorize the user with Simperium
+                val user = simperium.user
+                user.accessToken = token
+                user.email = email
+                user.status = User.Status.AUTHORIZED
 
-            // Store the user data in Simperium shared preferences
-            AndroidClient.sharedPreferences(context).edit {
-                putString(USER_ACCESS_TOKEN_PREFERENCE, user.accessToken)
-                putString(USER_EMAIL_PREFERENCE, user.email)
+                // Store the user data in Simperium shared preferences
+                AndroidClient.sharedPreferences(context).edit {
+                    putString(USER_ACCESS_TOKEN_PREFERENCE, user.accessToken)
+                    putString(USER_EMAIL_PREFERENCE, user.email)
+                }
             }
         }
 
-    override suspend fun logout() = withContext(NonCancellable + mainDispatcher) {
-        simperium.deauthorizeUser()
+    override suspend fun logout() = withContext(NonCancellable + ioDispatcher) {
+        authMutex.withLock {
+            simperium.deauthorizeUser()
 
-        backgroundWrites.discardDuring {
-            accountBucket.reset()
-            notesBucket.reset()
-            tagsBucket.reset()
-            preferencesBucket.reset()
-        }
+            backgroundWrites.discardDuring {
+                accountBucket.reset()
+                notesBucket.reset()
+                tagsBucket.reset()
+                preferencesBucket.reset()
+            }
 
-        accountBucket.stop()
-        AppLog.add(Type.SYNC, "Stopped account bucket (AuthUtils)")
-        notesBucket.stop()
-        AppLog.add(Type.SYNC, "Stopped note bucket (AuthUtils)")
-        tagsBucket.stop()
-        AppLog.add(Type.SYNC, "Stopped tag bucket (AuthUtils)")
-        preferencesBucket.stop()
-        AppLog.add(Type.SYNC, "Stopped preference bucket (AuthUtils)")
+            accountBucket.stop()
+            AppLog.add(Type.SYNC, "Stopped account bucket (AuthUtils)")
+            notesBucket.stop()
+            AppLog.add(Type.SYNC, "Stopped note bucket (AuthUtils)")
+            tagsBucket.stop()
+            AppLog.add(Type.SYNC, "Stopped tag bucket (AuthUtils)")
+            preferencesBucket.stop()
+            AppLog.add(Type.SYNC, "Stopped preference bucket (AuthUtils)")
 
-        if (!WordPressTokenStore.from(context).clearTokenWithRetry()) {
-            AppLog.add(Type.AUTH, "Unable to clear WordPress token during logout")
-        }
-        // Left behind only if the app was killed in the middle of a backup.
-        SimplenoteBackupAgent.clearLoginCopy(context)
+            if (!WordPressTokenStore.from(context).clearTokenWithRetry()) {
+                AppLog.add(Type.AUTH, "Unable to clear WordPress token during logout")
+            }
+            // Left behind only if the app was killed in the middle of a backup.
+            SimplenoteBackupAgent.clearLoginCopy(context)
 
-        // Remove WordPress sites
-        PreferenceManager.getDefaultSharedPreferences(context).edit {
-            remove(PrefUtils.PREF_WORDPRESS_SITES)
-        }
+            // Remove WordPress sites
+            PreferenceManager.getDefaultSharedPreferences(context).edit {
+                remove(PrefUtils.PREF_WORDPRESS_SITES)
+            }
 
-        // Remove note scroll positions
-        context.getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE).edit {
-            clear()
-        }
+            // Remove note scroll positions
+            context.getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE).edit {
+                clear()
+            }
 
-        // Remove note last sync times
-        context.getSharedPreferences(SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE).edit {
-            clear()
+            // Remove note last sync times
+            context.getSharedPreferences(SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE).edit {
+                clear()
+            }
         }
     }
 

@@ -34,8 +34,10 @@ import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -69,12 +71,12 @@ class NotesActivityLoginLinkLogoutTest {
     }
 
     @Test
-    fun unsyncedNotesAreWarnedAboutBeforeLoggingOut() = mockStatic(AuthUtils::class.java).use { authUtils ->
+    fun unsyncedNotesAreWarnedAboutBeforeLoggingOut() = mockAuthUtils().use { authUtils ->
         val activity = launchFromLoginLink { true }
 
         clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
 
-        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        authUtils.verify({ AuthUtils.logOut(any(), any()) }, never())
         assertFalse(activity.isFinishing)
         assertEquals(
             activity.getString(R.string.unsynced_notes_message),
@@ -87,18 +89,18 @@ class NotesActivityLoginLinkLogoutTest {
     }
 
     @Test
-    fun cancellingTheWarningKeepsTheAccountSignedIn() = mockStatic(AuthUtils::class.java).use { authUtils ->
+    fun cancellingTheWarningKeepsTheAccountSignedIn() = mockAuthUtils().use { authUtils ->
         val activity = launchFromLoginLink { true }
 
         clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
         clickLatestDialogButton(DialogInterface.BUTTON_NEGATIVE)
 
-        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        authUtils.verify({ AuthUtils.logOut(any(), any()) }, never())
         assertFalse(activity.isFinishing)
     }
 
     @Test
-    fun syncedNotesLogOutWithoutAWarning() = mockStatic(AuthUtils::class.java).use { authUtils ->
+    fun syncedNotesLogOutWithoutAWarning() = mockAuthUtils().use { authUtils ->
         val activity = launchFromLoginLink { false }
 
         clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
@@ -107,7 +109,7 @@ class NotesActivityLoginLinkLogoutTest {
     }
 
     @Test
-    fun theDialogStaysOpenWhileNotesAreChecked() = mockStatic(AuthUtils::class.java).use { authUtils ->
+    fun theDialogStaysOpenWhileNotesAreChecked() = mockAuthUtils().use { authUtils ->
         val check = CompletableDeferred<Boolean>()
         val activity = launchFromLoginLink { check.await() }
         val dialog = latestDialog()
@@ -126,7 +128,7 @@ class NotesActivityLoginLinkLogoutTest {
     }
 
     @Test
-    fun cancellingDuringTheCheckKeepsTheAccountSignedIn() = mockStatic(AuthUtils::class.java).use { authUtils ->
+    fun cancellingDuringTheCheckKeepsTheAccountSignedIn() = mockAuthUtils().use { authUtils ->
         val check = CompletableDeferred<Boolean>()
         val activity = launchFromLoginLink { check.await() }
 
@@ -135,12 +137,12 @@ class NotesActivityLoginLinkLogoutTest {
         check.complete(false)
         shadowOf(Looper.getMainLooper()).idle()
 
-        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        authUtils.verify({ AuthUtils.logOut(any(), any()) }, never())
         assertFalse(activity.isFinishing)
     }
 
     @Test
-    fun anImportInProgressBlocksLoggingOutWithoutAWarning() = mockStatic(AuthUtils::class.java).use { authUtils ->
+    fun anImportInProgressBlocksLoggingOutWithoutAWarning() = mockAuthUtils().use { authUtils ->
         val activity = launchFromLoginLink { false }
         val import = startImport()
         try {
@@ -153,7 +155,7 @@ class NotesActivityLoginLinkLogoutTest {
     }
 
     @Test
-    fun anImportInProgressBlocksLogOutAnyway() = mockStatic(AuthUtils::class.java).use { authUtils ->
+    fun anImportInProgressBlocksLogOutAnyway() = mockAuthUtils().use { authUtils ->
         val activity = launchFromLoginLink { true }
         clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
         val import = startImport()
@@ -166,11 +168,48 @@ class NotesActivityLoginLinkLogoutTest {
         }
     }
 
+    @Test
+    fun startLoginActivityIgnoresDuplicateTriggerWhileLogoutIsInFlightAndHandlesDestroyedActivity() =
+        mockStatic(AuthUtils::class.java).use { authUtils ->
+            var pendingCallback: Runnable? = null
+            authUtils.`when`<Any> { AuthUtils.logOut(any(), any()) }.thenAnswer { invocation ->
+                pendingCallback = invocation.getArgument(1)
+                null
+            }
+            val signedInUser = mock<User> { on { email } doReturn "user@example.com" }
+            val controller = Robolectric.buildActivity(NotesActivity::class.java).create()
+            val activity = controller.get()
+            activity.mSimperium = mock<Simperium> {
+                on { needsAuthorization() } doReturn false
+                on { user } doReturn signedInUser
+            }
+            controller.start().resume().visible()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            activity.startLoginActivity()
+            activity.startLoginActivity()
+
+            authUtils.verify({ AuthUtils.logOut(eq(activity), any()) }, times(1))
+            assertEquals(null, shadowOf(activity).peekNextStartedActivityForResult())
+
+            controller.pause().stop().destroy()
+            pendingCallback!!.run()
+
+            assertEquals(null, shadowOf(activity).peekNextStartedActivityForResult())
+        }
+
+    private fun mockAuthUtils(): MockedStatic<AuthUtils> = mockStatic(AuthUtils::class.java).apply {
+        `when`<Any> { AuthUtils.logOut(any(), any()) }.thenAnswer { invocation ->
+            invocation.getArgument<Runnable>(1).run()
+            null
+        }
+    }
+
     private fun assertStillSignedInWithTheImportMessage(
         authUtils: MockedStatic<AuthUtils>,
         activity: NotesActivity,
     ) {
-        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        authUtils.verify({ AuthUtils.logOut(any(), any()) }, never())
         assertFalse(activity.isFinishing)
         assertEquals(activity.getString(R.string.import_in_progress_log_out), ShadowToast.getTextOfLatestToast())
     }
@@ -194,7 +233,7 @@ class NotesActivityLoginLinkLogoutTest {
     }
 
     private fun assertLoggedOut(authUtils: MockedStatic<AuthUtils>, activity: NotesActivity) {
-        authUtils.verify { AuthUtils.logOut(activity) }
+        authUtils.verify { AuthUtils.logOut(eq(activity), any()) }
         assertTrue(activity.isFinishing)
     }
 

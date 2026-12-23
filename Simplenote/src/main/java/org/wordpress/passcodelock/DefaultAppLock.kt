@@ -67,16 +67,12 @@ open class DefaultAppLock internal constructor(
 
     override fun enable() {
         if (!isPasswordLocked()) return
-        if (isSupportedApi()) {
-            currentApp.unregisterActivityLifecycleCallbacks(this)
-            currentApp.registerActivityLifecycleCallbacks(this)
-        }
+        currentApp.unregisterActivityLifecycleCallbacks(this)
+        currentApp.registerActivityLifecycleCallbacks(this)
     }
 
     override fun disable() {
-        if (isSupportedApi()) {
-            currentApp.unregisterActivityLifecycleCallbacks(this)
-        }
+        currentApp.unregisterActivityLifecycleCallbacks(this)
     }
 
     override fun isPasswordLocked(): Boolean = preferenceStore.getPassword() != null
@@ -210,9 +206,6 @@ open class DefaultAppLock internal constructor(
         private const val LEGACY_DES_SECRET = "5-maggio-2002-Karel-Poborsky"
         private const val LEGACY_DES_SALT = "71a6d8bd-e860-4bf8-9970-eb2d904f6bc7"
         private const val LEGACY_DES_TRANSFORMATION = "DES/ECB/PKCS5Padding"
-
-        @JvmStatic
-        fun isSupportedApi(): Boolean = true
 
         // Read-only decryption for the legacy 2014 DES/ECB format; never used for encryption.
         @SuppressLint("GetInstance")

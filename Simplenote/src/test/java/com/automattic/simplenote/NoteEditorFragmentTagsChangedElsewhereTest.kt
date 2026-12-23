@@ -152,6 +152,50 @@ class NoteEditorFragmentTagsChangedElsewhereTest {
         assertEquals(listOf("work", "new"), chips())
     }
 
+    @Test
+    fun addingATagKeepsARenameThatFinishedWhileTheEditorWasOpen() {
+        renameWorkToOffice()
+
+        editorFragment().onTagAdded("new")
+
+        waitUntil("both tags are stored") { storedTags() == listOf(COLLABORATOR, "office", "new") }
+        assertEquals(listOf("office", "new"), chips())
+    }
+
+    @Test
+    fun leavingTheTagFieldKeepsARenameThatFinishedWhileTheEditorWasOpen() {
+        renameWorkToOffice()
+
+        tagInput().setText("new")
+        editorFragment().onFocusChange(tagInput(), false)
+
+        waitUntil("both tags are stored") { storedTags() == listOf(COLLABORATOR, "office", "new") }
+    }
+
+    @Test
+    fun removingATagKeepsARenameThatFinishedWhileTheEditorWasOpen() {
+        val note = storedNote()
+        note.tags = listOf(COLLABORATOR, "work", "home")
+        note.save()
+        waitUntil("the second tag is stored") { storedTags() == note.tags }
+        controller.pause().resume()
+        waitUntil("the editor shows both tags") { chips() == listOf("work", "home") }
+        renameWorkToOffice()
+
+        chip("home").performCloseIconClick()
+
+        waitUntil("the tag is removed and the rename kept") { storedTags() == listOf(COLLABORATOR, "office") }
+        assertEquals(listOf("office"), chips())
+    }
+
+    // As a rename started in Edit Tags does when it reaches the note the editor has open.
+    private fun renameWorkToOffice() {
+        val note = storedNote()
+        note.tags = note.tags.map { if (it == "work") "office" else it }
+        note.save()
+        waitUntil("the rename is stored") { storedTags() == note.tags }
+    }
+
     // Leaves the editor for another screen that changes the note, and comes back once the change is stored.
     private fun whileAway(change: (Note) -> Unit) {
         controller.pause()

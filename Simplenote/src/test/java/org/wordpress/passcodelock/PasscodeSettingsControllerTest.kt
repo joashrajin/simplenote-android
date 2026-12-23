@@ -178,7 +178,6 @@ class PasscodeSettingsControllerTest {
         assertEquals(0, PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK)
         assertEquals(1, PasscodePreferenceFragmentCompat.DISABLE_PASSLOCK)
         assertEquals(2, PasscodePreferenceFragmentCompat.CHANGE_PASSWORD)
-        assertEquals("should-inflate", PasscodePreferenceFragmentCompat.KEY_SHOULD_INFLATE)
     }
 
     private class FakeAppLock : AbstractAppLock() {

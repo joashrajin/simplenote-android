@@ -169,6 +169,8 @@ dependencies {
     androidTestImplementation "tools.fastlane:screengrab:$screengrabVersion"
     // Automattic and WordPress dependencies
     implementation 'com.automattic:simperium:v1.4.0'
+    // Simperium brings this in, but only at runtime. GuardedAndroidClient builds a Simperium class that takes its client.
+    compileOnly 'com.koushikdutta.async:androidasync:3.1.0'
     implementation "com.automattic:Automattic-Tracks-Android:$automatticTracksVersion"
     implementation "com.automattic.tracks:crashlogging:$automatticTracksVersion"
 

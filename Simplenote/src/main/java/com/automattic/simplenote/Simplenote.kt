@@ -44,6 +44,7 @@ import javax.inject.Inject
 @HiltAndroidApp
 class Simplenote : Application(), HeartbeatListener {
     private var currentActivity: Activity? = null
+    private var analyticsTracker: AnalyticsTracker.Tracker? = null
 
     private lateinit var heartbeatHandler: Handler
     private val heartbeatRunnable: Runnable = object : Runnable {
@@ -94,12 +95,20 @@ class Simplenote : Application(), HeartbeatListener {
         registerComponentCallbacks(applicationLifecycleMonitor)
         registerActivityLifecycleCallbacks(applicationLifecycleMonitor)
 
-        AnalyticsTracker.registerTracker(AnalyticsTrackerNosara(this))
+        analyticsTracker = AnalyticsTrackerNosara(this).also(AnalyticsTracker::registerTracker)
         AnalyticsTracker.refreshMetadata(mSimperium.user.email)
 
         AppLog.addHeader(AppLog.Type.DEVICE, deviceInfo())
         AppLog.addHeader(AppLog.Type.ACCOUNT) { accountInfo() }
         AppLog.add(AppLog.Type.LAYOUT, DisplayUtils.getDisplaySizeAndOrientation(this))
+    }
+
+    // Android never calls this on a device. Robolectric calls it after each unit test, and the tracker list outlives
+    // the application, so removing this application's tracker lets the test's application and activities go.
+    override fun onTerminate() {
+        analyticsTracker?.let(AnalyticsTracker::unregisterTracker)
+        analyticsTracker = null
+        super.onTerminate()
     }
 
     override fun onBeat() {

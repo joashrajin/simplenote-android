@@ -2679,7 +2679,7 @@ class NoteEditorFragment :
             return
         }
 
-        if (!mLinksDirty || !PrefUtils.getBoolPref(hostActivity, PrefUtils.PREF_DETECT_LINKS)) {
+        if (!mLinksDirty || !PrefUtils.isDetectLinksEnabled(hostActivity)) {
             return
         }
 

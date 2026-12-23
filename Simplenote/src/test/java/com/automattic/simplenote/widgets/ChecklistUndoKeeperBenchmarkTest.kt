@@ -2,6 +2,7 @@ package com.automattic.simplenote.widgets
 
 import android.app.Application
 import android.content.Context
+import android.text.Editable
 import android.view.ContextThemeWrapper
 import android.view.inputmethod.EditorInfo
 import androidx.test.core.app.ApplicationProvider
@@ -92,6 +93,59 @@ class ChecklistUndoKeeperBenchmarkTest {
         )
 
         assertEquals(2_000, text.getSpans(0, text.length, CheckableSpan::class.java).size)
+    }
+
+    /** Counts instead of times, so that it holds on any machine: what each keystroke asks of the note's spans. */
+    @Test
+    fun aKeystrokeAwayFromTheBoxesLooksUpSpansOnlyForWhatItRemoves() {
+        val text = CountingEditable(longChecklist().text!!)
+        val keeper = ChecklistUndoKeeper()
+        val middle = text.indexOf("enough", text.length / 2)
+        val box = text.indexOf('\u00a0', middle)
+
+        val insert = text.countsOf { keeper.typed(text, middle, removed = 0, inserted = 1) }
+        val composing = text.countsOf { keeper.typed(text, middle, removed = 4, inserted = 5) }
+        val backspace = text.countsOf { keeper.typed(text, middle, removed = 1, inserted = 0) }
+        val backspaceOnBox = text.countsOf { keeper.typed(text, box, removed = 1, inserted = 0) }
+        println("BENCHMARK keeper span calls per keystroke on ${text.length} chars and $BOXES boxes: insert $insert, " +
+            "composing replace $composing, backspace $backspace, backspace over a box $backspaceOnBox")
+
+        assertEquals(SpanCalls(lookUps = 0, found = 0, changes = 0), insert)
+        assertEquals(SpanCalls(lookUps = 1, found = 0, changes = 0), composing)
+        assertEquals(SpanCalls(lookUps = 1, found = 0, changes = 0), backspace)
+    }
+
+    private data class SpanCalls(val lookUps: Int, val found: Int, val changes: Int)
+
+    private class CountingEditable(private val text: Editable) : Editable by text {
+        private var lookUps = 0
+        private var found = 0
+        private var changes = 0
+
+        override fun <T : Any?> getSpans(start: Int, end: Int, type: Class<T>?): Array<T> {
+            lookUps++
+            return text.getSpans(start, end, type).also { found += it.size }
+        }
+
+        override fun setSpan(what: Any?, start: Int, end: Int, flags: Int) {
+            changes++
+            text.setSpan(what, start, end, flags)
+        }
+
+        override fun removeSpan(what: Any?) {
+            changes++
+            text.removeSpan(what)
+        }
+
+        override fun toString() = text.toString()
+
+        fun countsOf(block: () -> Unit): SpanCalls {
+            lookUps = 0
+            found = 0
+            changes = 0
+            block()
+            return SpanCalls(lookUps, found, changes)
+        }
     }
 
     private fun ChecklistUndoKeeper.typed(text: CharSequence, at: Int, removed: Int, inserted: Int) {

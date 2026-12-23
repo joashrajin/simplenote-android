@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.content.pm.PackageManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -65,6 +66,16 @@ class BackupRulesTest {
                 assertTrue("$transport/$path", hasExclusion(section, "database", path))
             }
         }
+    }
+
+    @Test
+    fun backupAndRestoreRunWithoutTheAppsOwnStartup() {
+        val properties = parse("src/main/AndroidManifest.xml").getElementsByTagName("property")
+        val restricted = (0 until properties.length)
+            .map { properties.item(it) as Element }
+            .filter { it.getAttribute("android:name") == PackageManager.PROPERTY_USE_RESTRICTED_BACKUP_MODE }
+
+        assertEquals(listOf("true"), restricted.map { it.getAttribute("android:value") })
     }
 
     private fun parse(modulePath: String): Document {

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.database.Cursor
+import android.database.MatrixCursor
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.net.Uri
@@ -15,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.BaseColumns
 import android.text.Editable
 import android.text.Spanned
 import android.text.TextUtils
@@ -73,6 +75,7 @@ import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
@@ -162,6 +165,9 @@ class NoteEditorFragment :
     @JvmField
     @VisibleForTesting
     var markdownDispatcher: CoroutineDispatcher = Dispatchers.Default
+
+    @Inject
+    lateinit var collaboratorsRepository: CollaboratorsRepository
     private var mRootView: View? = null
     private var mTagPadding: View? = null
     private var mContentEditText: SimplenoteEditText? = null
@@ -521,7 +527,7 @@ class NoteEditorFragment :
                 if (filter != null) {
                     query.where(Tag.NAME_PROPERTY, Query.ComparisonType.LIKE, String.format("%s%%", filter))
                 }
-                return query.execute()
+                return query.execute().use { withoutCollaborators(it) }
             }
         }
 
@@ -723,7 +729,7 @@ class NoteEditorFragment :
                 val toastMessage = getString(R.string.tag_added_as_collaborator, collaborator)
                 Toast.makeText(requireContext(), toastMessage, Toast.LENGTH_LONG).show()
             } else if (noteEditorEvent is NoteEditorEvent.InvalidTag) {
-                Toast.makeText(requireContext(), R.string.invalid_tag, Toast.LENGTH_LONG).show()
+                Toast.makeText(requireContext(), noteEditorEvent.messageRes, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1232,15 +1238,7 @@ class NoteEditorFragment :
             }
             R.id.menu_copy -> {
                 // A menu opened before the pane lost its note can still offer the item.
-                val note = mNote ?: return true
-                if (BrowserUtils.copyToClipboard(requireContext(), note.publishedUrl)) {
-                    HapticFeedbackUtils.performConfirm(anchorView)
-                    anchorView?.let { Snackbar.make(it, R.string.link_copied, Snackbar.LENGTH_SHORT).show() }
-                } else {
-                    HapticFeedbackUtils.performReject(anchorView)
-                    anchorView?.let { Snackbar.make(it, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show() }
-                }
-
+                copyPublishedLink()
                 true
             }
             R.id.menu_copy_internal -> {
@@ -1917,6 +1915,19 @@ class NoteEditorFragment :
         mSyncedStoredContent = storedContent
     }
 
+    // A shared note's collaborators are stored as tags, so their addresses are in the tags bucket too.
+    private fun withoutCollaborators(tags: Cursor): Cursor {
+        val names = MatrixCursor(arrayOf(BaseColumns._ID, Tag.NAME_PROPERTY))
+        val nameColumn = tags.getColumnIndexOrThrow(Tag.NAME_PROPERTY)
+        while (tags.moveToNext()) {
+            val name = tags.getString(nameColumn) ?: continue
+            if (!collaboratorsRepository.isValidCollaborator(name)) {
+                names.addRow(arrayOf<Any>(names.count, name))
+            }
+        }
+        return names
+    }
+
     private fun updateTagList(tags: List<String>) {
         setChips(tags)
         mTagInput!!.setText("")
@@ -2227,6 +2238,8 @@ class NoteEditorFragment :
     private fun registerSheetResultListeners() {
         parentFragmentManager.setFragmentResultListener(ShareBottomSheetDialog.REQUEST_KEY, this) { _, bundle ->
             when (bundle.getString(ShareBottomSheetDialog.RESULT_ACTION)) {
+                ShareBottomSheetDialog.ACTION_COPY_LINK ->
+                    onShareCopyLinkClicked(bundle.getBoolean(ShareBottomSheetDialog.RESULT_COPIED))
                 ShareBottomSheetDialog.ACTION_PUBLISH -> onSharePublishClicked()
                 ShareBottomSheetDialog.ACTION_UNPUBLISH -> onShareUnpublishClicked()
                 ShareBottomSheetDialog.ACTION_WORDPRESS_POST -> onWordPressPostClicked()
@@ -2309,6 +2322,15 @@ class NoteEditorFragment :
         if (isShareSheetForOpenNote()) {
             navigateToCollaborators()
         }
+    }
+
+    fun onShareCopyLinkClicked(copied: Boolean) {
+        if (!isAdded) {
+            return
+        }
+        val anchorView = snackbarAnchorView() ?: return
+        val messageRes = if (copied) R.string.link_copied else R.string.link_copied_failure
+        Snackbar.make(anchorView, messageRes, Snackbar.LENGTH_SHORT).show()
     }
 
     fun onShareDismissed() {
@@ -2762,6 +2784,22 @@ class NoteEditorFragment :
         requireActivity().invalidateOptionsMenu()
     }
 
+    private fun copyPublishedLink() {
+        if (!isAdded) {
+            return
+        }
+        val anchorView = snackbarAnchorView() ?: return
+        // Unpublished while the menu was open: there is no link, and the clipboard is left alone.
+        val url = mNote?.publishedUrl?.takeIf { it.isNotEmpty() } ?: return
+        if (BrowserUtils.copyToClipboard(requireContext(), url)) {
+            HapticFeedbackUtils.performConfirm(anchorView)
+            Snackbar.make(anchorView, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+        } else {
+            HapticFeedbackUtils.performReject(anchorView)
+            Snackbar.make(anchorView, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+        }
+    }
+
     // An Undo or Retry acts only while the editor still shows the note whose publish result it came with.
     private fun actOnPublishedNote(noteKey: String?, action: () -> Unit) {
         if (!isAdded || mNote?.simperiumKey != noteKey) {
@@ -3079,7 +3117,7 @@ class NoteEditorFragment :
         mIsLoadingNote = false
 
         if (mNote != null && mShareSheetNoteKey == mNote!!.simperiumKey) {
-            findShareBottomSheet()?.updatePublishedState(mNote!!.isPublished)
+            findShareBottomSheet()?.updatePublishedState(mNote!!.isPublished, mNote!!.publishedUrl)
         }
         reloadHistoryOfRebuiltSheet()
     }

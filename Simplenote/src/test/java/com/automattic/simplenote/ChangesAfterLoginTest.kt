@@ -748,6 +748,7 @@ class ChangesAfterLoginTest {
                     server.change(server.account(account), bucket, "$account-1", content("changed there"))
                 }
                 server.lookupMillis = LOOKUP_MILLIS
+                server.beforeAnswer = { app.awaitSleep(it) }
                 server.requests.clear()
             }
 

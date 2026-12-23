@@ -17,13 +17,17 @@ import com.simperium.client.Syncable
 import com.simperium.storage.StorageProvider
 import com.simperium.storage.StorageProvider.BucketStore
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.util.Collections
+import java.util.Timer
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.concurrent.schedule
 import kotlin.concurrent.write
 
 /**
@@ -37,7 +41,8 @@ import kotlin.concurrent.write
  *   receives belongs to the login that the channel was started in, see [SocketListener].
  * - One thread for each bucket, which applies changes from the server. It lives as long as the process, and so does its
  *   queue, which can still hold the old account's changes after the next login. A marker in the queue tells it where
- *   the next login's changes start, see [SocketListener].
+ *   the next login's changes start, see [SocketListener]. It doesn't wait for the download of a later login, so until
+ *   that has ended, nothing of the bucket goes to it or to the server: see [Download].
  *
  * The changes made here belong to a login too. Simperium keeps them, and the timers that send them again, until the
  * server answers. Once their login is over they are not sent, and are answered here instead: see [giveUpOn].
@@ -51,6 +56,9 @@ class BackgroundWrites @Inject constructor() {
     /** What a thread of the pool or the socket's thread is doing, and the login it does that for. */
     private class Task(val login: Int, val isInPool: Boolean) {
         var isDownload = false
+
+        // The change thread of the bucket whose download this has ended.
+        var finishedDownloadOf: String? = null
     }
 
     /** A change made here that the server hasn't answered, and the login it was made in. */
@@ -88,8 +96,99 @@ class BackgroundWrites @Inject constructor() {
     // The change thread of each bucket, by the bucket's name on the server.
     private val changeThreads = ConcurrentHashMap<String, String>()
 
+    // The last download of each bucket in a later login, by change thread. It stays after its end.
+    private val downloads = ConcurrentHashMap<String, Download>()
+
+    // The login that each change thread was told of, or has a marker for in its queue.
+    private val markedLogins = ConcurrentHashMap<String, Int>()
+
+    private val laterWakeUps by lazy { Timer("held-changes", true) }
+
     @Volatile
     private var changeQueue: Channel.Serializer? = null
+
+    /**
+     * A download in a login after the one that the channel was first started in. Simperium waits for the end of a
+     * download only before a change thread's first run, and that thread lives as long as the process. So until [end],
+     * the server's changes wait here, and the channel's aren't sent. The download would store an older version over
+     * another device's change, or over text typed since the server accepted a change that it hasn't answered.
+     *
+     * The socket's thread and the pool take the lock on this, and wait for Simperium's lock on the changes while they
+     * have it. So the main thread, a logout and a thread that has Simperium's lock must not take it.
+     */
+    private class Download(val login: Int, previous: Download?) {
+        // Read without the lock.
+        @Volatile
+        var isOver = false
+            private set
+
+        // If the connection was lost, what the download brings when it starts again lacks only what was deleted.
+        private val earlierRemovals: List<JSONObject> =
+            previous?.takeIf { it.login == login && !it.isOver }?.removals().orEmpty()
+
+        private val changes = ConcurrentLinkedQueue<JSONObject>()
+
+        private fun removals() = earlierRemovals +
+            changes.filter { it.optString(RemoteChange.OPERATION_KEY) == RemoteChange.OPERATION_REMOVE }
+
+        /** Whether the changes in [content] are kept until the end. */
+        @Synchronized
+        fun hold(content: String): Boolean {
+            if (isOver) return false
+
+            val received = try {
+                JSONArray(content)
+            } catch (_: JSONException) {
+                return false
+            }
+
+            for (index in 0 until received.length()) received.optJSONObject(index)?.let(changes::add)
+            return true
+        }
+
+        /**
+         * Hands [deliver] all that has waited, behind [marker], in one go. The download is at [version], which the
+         * changes from an earlier connection must not set back.
+         */
+        @Synchronized
+        fun end(version: String, marker: () -> JSONObject?, deliver: (List<JSONObject>) -> Unit) {
+            if (isOver) return
+            isOver = true
+            earlierRemovals.forEach { it.put(RemoteChange.CHANGE_VERSION_KEY, version) }
+            val waiting = listOfNotNull(marker()) + earlierRemovals + changes
+            if (waiting.isNotEmpty()) deliver(waiting)
+        }
+    }
+
+    // Only once Simperium is done with the end of the download: a change thread that runs before that ends at once.
+    private fun endDownload(task: Task) {
+        val thread = task.finishedDownloadOf ?: return
+        val download = downloads[thread]?.takeIf { it.login == login } ?: return
+        val channel = channels[thread] as? Channel ?: return
+
+        download.end(channel.bucket.changeVersion, { unsentMarker(thread, download.login) }) {
+            receive(thread, it)
+            wakeAgainLater(thread, download)
+        }
+    }
+
+    // The change thread misses what arrives just as it goes to wait, and the end of the download has only just woken
+    // it. Nothing tells whether it did, so it gets an empty message a little later. Not once the channel has started
+    // again: it could then send its changes before it has those that it missed.
+    private fun wakeAgainLater(thread: String, download: Download) {
+        laterWakeUps.schedule(WAKE_AGAIN_MILLIS) {
+            if (downloads[thread] === download) receive(thread, emptyList())
+        }
+    }
+
+    /** The marker that [thread] has yet to get for [startLogin], if any. */
+    private fun unsentMarker(thread: String, startLogin: Int): JSONObject? =
+        if (markedLogins.put(thread, startLogin) == startLogin) null else startOfLogin(startLogin)
+
+    // Not through the socket's listener, which fails once that connection is gone.
+    private fun receive(thread: String, changes: List<JSONObject>) {
+        (channels[thread] as? Channel)?.receiveMessage("$CHANGE_COMMAND${JSONArray(changes)}")
+    }
 
     /** Runs [reset], which empties the buckets, and discards every write of the login that ends with it. */
     fun discardDuring(reset: () -> Unit) = lock.write {
@@ -146,6 +245,8 @@ class BackgroundWrites @Inject constructor() {
             if (!change.isAcknowledged) noteTakenUp(change)
             forget(change)
             queue.onDequeueChange(change)
+            // Simperium found nothing to send. On a retry it then leaves the change in its list of sent ones for good.
+            if (change.isComplete && !change.isAcknowledged) giveUpOn(change)
         }
 
         override fun onSendChange(change: Change) {
@@ -179,6 +280,7 @@ class BackgroundWrites @Inject constructor() {
         executor.execute {
             try {
                 runAs(task) { runnable.run() }
+                endDownload(task)
             } catch (_: DiscardedWriteException) {
                 // Simperium's task has released its lock on the note.
             }
@@ -210,7 +312,11 @@ class BackgroundWrites @Inject constructor() {
         // The last of them stores the version it downloaded. The next login would then download only later changes.
         override fun setChangeVersion(bucket: Bucket<*>?, version: String?) {
             currentTask.get()?.isDownload = true
-            writeUnlessLoggedOut { ghosts.setChangeVersion(bucket, version) }
+            writeUnlessLoggedOut {
+                ghosts.setChangeVersion(bucket, version)
+                // Outside the change threads this is the end of a download.
+                currentTask.get()?.finishedDownloadOf = CHANGE_THREAD_PREFIX + bucket?.name
+            }
         }
 
         // Simperium looks for the version and then reads it, and fails if a logout deletes it in between.
@@ -386,7 +492,7 @@ class BackgroundWrites @Inject constructor() {
             .put(RemoteChange.CHANGE_IDS_KEY, JSONArray(listOf(change.changeId)))
             .put(RemoteChange.ERROR_KEY, RemoteChange.ResponseCode.DUPLICATE_CHANGE.code)
 
-        (channels[CHANGE_THREAD_PREFIX + change.bucketName] as? Channel)?.receiveMessage("c:[$answer]")
+        receive(CHANGE_THREAD_PREFIX + change.bucketName, listOf(answer))
     }
 
     /** The login this thread works for, or null for a thread of the app. */
@@ -412,7 +518,7 @@ class BackgroundWrites @Inject constructor() {
      * before anything else, which [noteStartOfLogin] sees, and then gives up on the change.
      */
     private fun startOfLogin(login: Int) =
-        """[{"clientid":"","id":"$MARKER_KEY_PREFIX$login","ccids":[],"cv":"","o":"-"}]"""
+        JSONObject("""{"clientid":"","id":"$MARKER_KEY_PREFIX$login","ccids":[],"cv":"","o":"-"}""")
 
     /** The login that a marker with this [key] starts, or null if it isn't the key of one. */
     private fun markedLogin(key: String): Int? {
@@ -482,7 +588,8 @@ class BackgroundWrites @Inject constructor() {
     /**
      * Knows which login each channel of a socket was started in. A message starts with the number of its channel,
      * except for heartbeats and the log level. All sockets call their listeners on one thread, so nothing of an old one
-     * ends up behind the marker, which goes ahead of a channel's first message in a login.
+     * ends up behind the marker, which goes ahead of a channel's first message in a login, or if that has a
+     * [Download], ahead of what waited for its end.
      *
      * There is no marker in the login that a channel was first started in, one of [firstLogins]. Its queue is empty
      * then and its change thread hasn't run, so that is just told the login. [answeredLogins] has the last login that
@@ -505,12 +612,16 @@ class BackgroundWrites @Inject constructor() {
                         noteStart(message.substringBefore(':'), JSONObject(command.removePrefix(START_COMMAND)))
                     }
 
-                    if (canSend(command)) {
+                    if (canSend(command) && !isDownloading(message.substringBefore(':'), command)) {
                         connection.send(message)
                     }
                 }
             }
         )
+
+        // As in a first login, nothing is sent before the end of the download. Simperium sends it five seconds later.
+        private fun isDownloading(channel: String, command: String): Boolean =
+            command.startsWith(CHANGE_COMMAND) && threads[channel]?.let { downloads[it] }?.isOver == false
 
         private fun noteStart(channel: String, start: JSONObject) {
             val thread = changeThreads.getValue(start.getString(Channel.FIELD_BUCKET_NAME))
@@ -519,6 +630,16 @@ class BackgroundWrites @Inject constructor() {
             if (channel !in firstLogins) {
                 firstLogins[channel] = startLogin
                 changeLogins[thread] = startLogin
+                markedLogins[thread] = startLogin
+            }
+
+            val isLaterDownload = firstLogins[channel] != startLogin &&
+                start.getString(Channel.FIELD_COMMAND).startsWith(INDEX_COMMAND)
+
+            if (isLaterDownload) {
+                downloads[thread] = Download(startLogin, downloads[thread])
+            } else {
+                downloads.remove(thread)
             }
 
             threads[channel] = thread
@@ -532,27 +653,40 @@ class BackgroundWrites @Inject constructor() {
             if (channelLogin == null) {
                 listener.onMessage(message)
             } else if (channelLogin == login) {
-                runAs(Task(channelLogin, isInPool = false)) {
-                    if (answeredLogins.put(channel, channelLogin) != channelLogin) {
-                        giveUpOnEarlierChanges(threads.getValue(channel).removePrefix(CHANGE_THREAD_PREFIX))
-
-                        if (firstLogins[channel] != channelLogin) {
-                            listener.onMessage("$channel:c:${startOfLogin(channelLogin)}")
-                        }
-                    }
-
-                    listener.onMessage(message)
-                }
+                val task = Task(channelLogin, isInPool = false)
+                runAs(task) { deliver(channel, message, channelLogin) }
+                endDownload(task)
             }
+        }
+
+        private fun deliver(channel: String, message: String, channelLogin: Int) {
+            val thread = threads.getValue(channel)
+
+            if (answeredLogins.put(channel, channelLogin) != channelLogin) {
+                giveUpOnEarlierChanges(thread.removePrefix(CHANGE_THREAD_PREFIX))
+            }
+
+            val download = downloads[thread]
+            val command = message.substringAfter(':')
+
+            if (download == null) {
+                unsentMarker(thread, channelLogin)?.let { receive(thread, listOf(it)) }
+            } else if (command.startsWith(CHANGE_COMMAND) && download.hold(command.removePrefix(CHANGE_COMMAND))) {
+                return
+            }
+
+            listener.onMessage(message)
         }
     }
 
     companion object {
         private const val FIRST_LOGIN = 0
+        private const val WAKE_AGAIN_MILLIS = 200L
         private const val CHANGE_THREAD_PREFIX = "simperium.processor."
         private const val MARKER_KEY_PREFIX = "login/"
         private const val START_COMMAND = "init:"
         private const val CHANGE_COMMAND = "c:"
+        private const val INDEX_COMMAND = "i:"
         private const val ENTITY_COMMAND = "e:"
     }
 }

@@ -221,6 +221,8 @@ class NotesActivity :
         } else {
             savedInstanceState.getString(STATE_LINKED_NOTE_ID)
         }
+        // Read once. A theme restart copies the extras into a new intent, which would open the note again.
+        intent.removeExtra(KEY_OPEN_NOTE_ID)
         mKeepsNoteList = savedInstanceState?.getBoolean(STATE_KEEP_NOTE_LIST) ?: false
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,

@@ -1,6 +1,7 @@
 package com.automattic.simplenote.di
 
 import android.content.Context
+import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.SimperiumBuckets
 import com.automattic.simplenote.SyncTimes
@@ -22,6 +23,7 @@ import com.automattic.simplenote.repositories.SimperiumTagsRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.utils.crashlogging.CrashLoggingInitializer
 import com.simperium.Simperium
+import com.simperium.android.GuardedAndroidClient
 import com.simperium.client.Bucket
 import dagger.Binds
 import dagger.Module
@@ -46,10 +48,13 @@ abstract class DataModule {
         fun providesSimperium(
             @ApplicationContext context: Context,
             crashLoggingInitializer: CrashLoggingInitializer,
+            backgroundWrites: BackgroundWrites,
         ): Simperium = Simperium.newClient(
             BuildConfig.SIMPERIUM_APP_ID,
             BuildConfig.SIMPERIUM_APP_KEY,
-            context,
+            backgroundWrites.guard(
+                GuardedAndroidClient(context, backgroundWrites::guardQueue, backgroundWrites::guardSockets)
+            ),
         ).apply {
             setAuthProvider(SIMPERIUM_AUTH_PROVIDER)
         }
@@ -99,11 +104,10 @@ abstract class DataModule {
     @Singleton
     abstract fun bindsNotesRepository(repository: SimperiumNotesRepository): NotesRepository
 
-    // Deliberately unscoped: the repository reads its analytics snapshot from the bucket at
-    // construction, so per-injection construction is what keeps the synchronous analytics gate
-    // (Simplenote.analyticsIsEnabled, SimplenoteCrashLoggingDataProvider) fresh. See the
-    // analyticsSnapshot comment in SimperiumPreferencesRepository before scoping this.
+    // Singleton with a process-lifetime bucket listener that keeps analyticsSnapshot fresh across
+    // local saves, remote syncs, deletions, and logout resets.
     @Binds
+    @Singleton
     abstract fun bindsPreferencesRepository(repository: SimperiumPreferencesRepository): PreferencesRepository
 
     @Binds

@@ -80,7 +80,7 @@ class TagDialogFragment() : AppCompatDialogFragment(), OnShowListener {
         }
         observersRegistered = true
 
-        viewModel.uiState.observe(this) { (_, _, errorMsg) ->
+        viewModel.uiState.observe(this) { (_, _, errorMsg, isRenaming) ->
             val currentBinding = _binding ?: return@observe
             val currentDialog = _dialogEditTag ?: return@observe
             if (errorMsg != null) {
@@ -88,7 +88,7 @@ class TagDialogFragment() : AppCompatDialogFragment(), OnShowListener {
                 currentDialog.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = false
             } else {
                 currentBinding.inputTagName.error = null
-                currentDialog.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = true
+                currentDialog.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = !isRenaming
             }
         }
 

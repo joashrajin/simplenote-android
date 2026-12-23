@@ -75,9 +75,10 @@ class PreviewPaneLinkTest {
 
     @Test
     fun aTappedLinkThatNoAppOpensShowsTheLinkError() {
+        installBrowser()
         shadowOf(controller.get().application).checkActivities(true)
 
-        tap("data:text/plain,hello")
+        tap("example-app://page")
 
         val message = ShadowDialog.getLatestDialog().findViewById<TextView>(android.R.id.message).text.toString()
         assertEquals(controller.get().getString(R.string.dialog_browser_exception_message), message)

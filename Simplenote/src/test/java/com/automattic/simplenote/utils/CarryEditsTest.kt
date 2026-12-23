@@ -75,6 +75,47 @@ class CarryEditsTest {
     }
 
     @Test
+    fun whatBothSidesAddAtOnePlaceIsNotRunOntoOneLine() {
+        assertNull(carryEdits("- [ ] a\n", "- [ ] a\nmilk", "- [ ] a\n- [ ] eggs"))
+        assertNull(carryEdits("Notes\n", "Notes\ncall mom.", "Notes\nbuy milk."))
+        assertNull(carryEdits("Log\n", "Log\nparty \uD83C\uDF89", "Log\neggs"))
+        assertEquals("a\nmilk\n- eggs", carryEdits("a\n", "a\nmilk", "a\n\n- eggs"))
+    }
+
+    @Test
+    fun twoChangesToOneNumberOrTimeAreAConflict() {
+        assertNull(carryEdits("meet 10:00", "meet 11:00", "meet 10:30"))
+        assertNull(carryEdits("price 3.50 ok", "price 4.50 ok", "price 3.75 ok"))
+        assertNull(carryEdits("due 12/03", "due 13/03", "due 12/04"))
+    }
+
+    @Test
+    fun aTickStaysOnItsItemWhenTheOtherSideAddsALineBeforeIt() {
+        assertEquals(
+            "- [ ] milk\n- [ ] bread\n- [x] eggs",
+            carryEdits("- [ ] milk\n- [ ] eggs", "- [ ] milk\n- [x] eggs", "- [ ] milk\n- [ ] bread\n- [ ] eggs")
+        )
+    }
+
+    @Test
+    fun aTickOnAnItemThatTheOtherSideRemovesIsAConflict() {
+        val base = "- [ ] milk\n- [ ] bread\n- [ ] eggs"
+        assertNull(carryEdits(base, "- [ ] milk\n- [x] bread\n- [ ] eggs", "- [ ] milk\n- [ ] eggs"))
+    }
+
+    @Test
+    fun differentWordsOfTextWithoutSpacesBothStay() {
+        assertEquals(
+            "\u4E70\u8C46\u5976\u548C\u9E21\u86CB\u9762\u5305",
+            carryEdits(
+                "\u4E70\u725B\u5976\u548C\u9E21\u86CB",
+                "\u4E70\u725B\u5976\u548C\u9E21\u86CB\u9762\u5305",
+                "\u4E70\u8C46\u5976\u548C\u9E21\u86CB"
+            )
+        )
+    }
+
+    @Test
     fun charactersOfTwoCharsStayWhole() {
         assertEquals("😁 and 😂", carryEdits("😀 and 😀", "😁 and 😀", "😀 and 😂"))
     }

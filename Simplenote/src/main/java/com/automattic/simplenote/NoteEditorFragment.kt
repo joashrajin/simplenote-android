@@ -921,8 +921,10 @@ class NoteEditorFragment :
         }
 
         // An older stored note means the editor's own last save is still being stored. A date in the future is not
-        // the editor's own: it came from a device whose clock runs ahead.
-        val isOwnSavePending = storedNote.modificationDate.before(note.modificationDate) &&
+        // the editor's own: it came from a device whose clock runs ahead. Nor is other content, which a device that
+        // was offline can date earlier: getNewest() already gives a save of this text that is waiting.
+        val isOwnSavePending = storedNote.content == note.content &&
+            storedNote.modificationDate.before(note.modificationDate) &&
             !note.modificationDate.after(Calendar.getInstance())
         if (isOwnSavePending) {
             return note
@@ -1604,12 +1606,6 @@ class NoteEditorFragment :
             return
         }
 
-        if (areEditsKeptElsewhere() && !isHistoryPreviewActive()) {
-            // The update doesn't have the editor's edits: keep the newest ones before it replaces them.
-            keepEditsChangedElsewhere(updatedNote, mContentEditText!!.plainTextContent, mIsMarkdownEnabled)
-            return
-        }
-
         // finishMerge can have saved since the update was read.
         val note = if (mHasStoredMerge) {
             try {
@@ -1620,6 +1616,13 @@ class NoteEditorFragment :
         } else {
             updatedNote
         }
+
+        if (areEditsKeptElsewhere() && !isHistoryPreviewActive()) {
+            // The update doesn't have the editor's edits: keep the newest ones before it replaces them.
+            keepEditsChangedElsewhere(note, mContentEditText!!.plainTextContent, mIsMarkdownEnabled)
+            return
+        }
+
         mNote = note
 
         if (isHistoryPreviewActive()) {

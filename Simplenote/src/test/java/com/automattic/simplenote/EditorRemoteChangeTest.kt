@@ -242,6 +242,48 @@ class EditorRemoteChangeTest {
 
     @Test
     fun aHalfTypedTagInAStoppedEditorDoesNotUndoAChange() {
+        stopWithAHalfTypedTag()
+
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.controller.destroy()
+        app.settle()
+
+        assertEquals(TITLE_EDITED, app.serverContent())
+    }
+
+    @Test
+    fun aHalfTypedTagInAStoppedPaneThatIsRemovedDoesNotUndoAChange() {
+        stopWithAHalfTypedTag()
+
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        removePane()
+        app.settle()
+
+        assertEquals(TITLE_EDITED, app.serverContent())
+        assertEquals(listOf("wor"), app.serverTags())
+    }
+
+    @Test
+    fun aHalfTypedTagDoesNotUndoAChangeThatIsDatedBeforeTheEditorsCopy() {
+        stopWithAHalfTypedTag()
+
+        // A device that was offline sends an edit made an hour ago.
+        app.changeNoteElsewhere({
+            it.put("content", editTitle(it.getString("content")))
+            it.put("modificationDate", it.getLong("modificationDate") - 3600)
+        })
+        app.waitUntilReceived()
+        removePane()
+        app.settle()
+
+        assertEquals(TITLE_EDITED, app.serverContent())
+        assertEquals(listOf("wor"), app.serverTags())
+    }
+
+    /** Leaves the editor stopped, no longer hearing of changes to its note, with a tag in the tag field. */
+    private fun stopWithAHalfTypedTag() {
         app.open(NOTE)
         tagInput().requestFocus()
         tagInput().setText("wor")
@@ -251,16 +293,12 @@ class EditorRemoteChangeTest {
         app.notes.get(SyncedEditor.KEY).apply { isPinned = true }.save()
         app.waitUntil("the editor stops hearing of changes") { !streams.isCollectingChanges }
         app.settle()
+    }
 
-        app.changeElsewhere(editTitle)
-        app.waitUntilReceived()
-        app.controller.destroy()
-        app.settle()
-
-        assertEquals(
-            "Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph.",
-            app.serverContent()
-        )
+    // As NotesActivity removes a two-pane editor: the tag field loses focus, which adds its tag.
+    private fun removePane() {
+        app.activity.supportFragmentManager.beginTransaction().remove(app.pane()).commitNowAllowingStateLoss()
+        app.idle()
     }
 
     @Test
@@ -315,6 +353,26 @@ class EditorRemoteChangeTest {
     }
 
     @Test
+    fun aReadFromBeforeAChangeThatCannotBeMergedDoesNotBringTheOldTextBack() {
+        app.open(TRIP)
+        val readBefore = app.notes.get(SyncedEditor.KEY)
+        app.type("small ", before = "stove")
+        // The update that follows the merge is kept from arriving, so that nothing puts right what the older one shows.
+        app.changesToEditor.isHolding = true
+
+        app.changeElsewhereUpToTheMerge { TRIP_WITHOUT_TENT }
+        app.finishChangeElsewhere()
+        // As an update that was read while the change was still being stored.
+        app.pane().onNoteModifiedRemotely(readBefore)
+        app.idle()
+
+        assertEquals("in the editor", TRIP_WITHOUT_TENT, app.text())
+        app.settle()
+        assertEverywhere(TRIP_WITHOUT_TENT)
+        assertKeptElsewhere("small stove")
+    }
+
+    @Test
     fun aMergeThatIsNeverStoredDoesNotKeepTheTypingFromBeingSaved() {
         app.open(NOTE)
         app.type(" Mine.")
@@ -358,6 +416,7 @@ class EditorRemoteChangeTest {
 
     private companion object {
         const val NOTE = "Title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph."
+        const val TITLE_EDITED = "Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph."
         const val TRIP = "Title\n\nPack the tent and the stove before Friday.\n\nBook the ferry."
         const val TRIP_WITHOUT_TENT = "Title\n\nBook the ferry."
         val editTitle: (String) -> String = { it.replace("Title", "Big title") }

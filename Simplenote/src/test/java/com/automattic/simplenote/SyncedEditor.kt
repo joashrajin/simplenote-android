@@ -162,13 +162,22 @@ class SyncedEditor {
      * Another device makes [edits], one change each, and all of them arrive in one message. The server has them when
      * this returns, and the client once [waitUntilReceived] does.
      */
-    fun changeElsewhere(vararg edits: (String) -> String) = server.onThread {
+    fun changeElsewhere(vararg edits: (String) -> String) = changeNoteElsewhere(
+        *edits.map { edit ->
+            val change: (JSONObject) -> Unit = { it.put("content", edit(it.getString("content"))) }
+            change
+        }.toTypedArray()
+    )
+
+    /** As [changeElsewhere], with each change made to all the note's properties. */
+    fun changeNoteElsewhere(vararg changes: (JSONObject) -> Unit) = server.onThread {
         val account = server.account(ACCOUNT)
-        val changes = edits.map { edit ->
+        val made = changes.map { change ->
             val data = JSONObject(account.entitiesOf("note")[KEY]!!.data.toString())
-            server.change(account, "note", KEY, data.put("content", edit(data.getString("content"))))
+            change(data)
+            server.change(account, "note", KEY, data)
         }
-        server.socket.receive("note", "c:" + JSONArray(changes))
+        server.socket.receive("note", "c:" + JSONArray(made))
     }
 
     /**
@@ -184,6 +193,28 @@ class SyncedEditor {
             if (storedContent() != expected && isChangeThreadWaitingForMain()) {
                 shadowOf(Looper.getMainLooper()).runOneTask()
             }
+            Thread.sleep(20)
+        }
+    }
+
+    /** After [changeElsewhereUpToTheMerge], lets the editor hear of it, and stops with what that posted not run. */
+    fun finishChangeElsewhere() {
+        while (ReflectionHelpers.getField<Any?>(pane(), "mMerge") != null) {
+            shadowOf(Looper.getMainLooper()).runOneTask()
+        }
+    }
+
+    /** Makes [edit] on another device and stops once the editor's text has gone into it, before anything else. */
+    fun changeElsewhereUpToTheMerge(edit: (String) -> String) {
+        changeElsewhere(edit)
+        val deadline = System.currentTimeMillis() + TIMEOUT_MILLIS
+        var isHandedOver = false
+        while (!(isHandedOver && isChangeThreadWaitingForMain())) {
+            check(System.currentTimeMillis() < deadline) { "Timed out before the change was merged" }
+            if (!isHandedOver && isChangeThreadWaitingForMain()) {
+                shadowOf(Looper.getMainLooper()).runOneTask()
+            }
+            isHandedOver = ReflectionHelpers.getField<Any?>(pane(), "mMerge") != null
             Thread.sleep(20)
         }
     }

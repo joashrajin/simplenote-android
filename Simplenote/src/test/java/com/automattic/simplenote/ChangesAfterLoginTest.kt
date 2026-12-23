@@ -18,9 +18,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import java.util.Timer
 import java.util.TimerTask
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 
 /**
  * What is typed here reaches the server once, and only in the login it was typed in. Every test covers the app's four
@@ -86,6 +89,7 @@ class ChangesAfterLoginTest {
         val oldChanges = app.allWaitingChanges()
         val sentChanges = app.buckets.keys.flatMap { app.sentChanges(it).values }
         assertEquals("two sent and two waiting in every bucket", 4 * app.buckets.size, oldChanges.size)
+        postponeRetries(sentChanges)
 
         app.logOut()
         server.requests.clear()
@@ -341,9 +345,13 @@ class ChangesAfterLoginTest {
         server.requests.clear()
         logInWithoutAReply(app)
         keys.forEach { app.write(it, "second") }
+        server.holdsAnswers = true
         server.releaseReplies(pauseMillis = 5)
         keys.forEach { awaitOnServer(app, it, "second") }
+        // Before the answer, so that an old change still has something to send.
         timers.forEach { it.run() }
+        server.holdsAnswers = false
+        server.await { server.sendHeldAnswers() }
 
         settle(app)
         app.assertSyncedWith(OTHER_ACCOUNT)
@@ -376,6 +384,7 @@ class ChangesAfterLoginTest {
         awaitOnServer(app, "$OLD_ACCOUNT-0", "old, changed", OLD_ACCOUNT)
         app.write("same", "old, changed")
         val oldChanges = app.allWaitingChanges()
+        postponeRetries(app.buckets.keys.flatMap { app.sentChanges(it).values })
         app.logOut()
         assertEquals("after the logout", noChanges(app), app.buckets.keys.associateWith { app.storedChanges(it) })
 
@@ -571,7 +580,6 @@ class ChangesAfterLoginTest {
     @Test
     fun aDownloadThatLosesItsConnectionStartsAgainAndEndsUpWithTheLatest() {
         val app = newAppLoggedOutAfterASync()
-        app.write("typed", "new")
         logInWithoutAReply(app)
         downloadFirst(app, "$OTHER_ACCOUNT-0")
         // These arrive before the connection is lost. The third change to this doesn't.
@@ -850,6 +858,16 @@ class ChangesAfterLoginTest {
         app.waitUntil("Simperium has taken up $key") {
             app.buckets.keys.all { bucket -> app.sentChanges(bucket)[key]?.let { it !in earlier } == true }
         }
+
+    // Their own retries could settle these while a test waits for a download. Stopping one now cancels this instead.
+    private fun postponeRetries(changes: List<Change>) = changes.forEach { change ->
+        change.timer.cancel()
+        val later = object : TimerTask() {
+            override fun run() = Unit
+        }
+        Timer(true).schedule(later, TimeUnit.HOURS.toMillis(1))
+        ReflectionHelpers.setField(change, "retryTimer", later)
+    }
 
     /** The server answers only once Simperium has the change, which [SyncedApp.write] has to see. */
     private fun writeWhileConnected(app: SyncedApp, key: String, text: String) {

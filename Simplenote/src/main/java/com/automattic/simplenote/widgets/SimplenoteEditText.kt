@@ -1,6 +1,8 @@
 package com.automattic.simplenote.widgets
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
@@ -16,8 +18,11 @@ import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.ImageSpan
 import android.util.AttributeSet
+import android.view.ActionMode
 import android.view.DragEvent
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewParent
@@ -80,6 +85,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
     // Null while the TextView constructor sets the initial text and before Kotlin initializes this property.
     private val mChecklistUndoKeeper: ChecklistUndoKeeper? = ChecklistUndoKeeper()
+    private var mSelectionMenu: ActionMode? = null
     private var mIsUndoingOrRedoing = false
     private var mIsSettingText = false
 
@@ -130,6 +136,24 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     private val mReleaseChecklistIconHold = Runnable {
         mChecklistIconPinnedLimit = -1
         scheduleChecklistIconWindowUpdate()
+    }
+
+    // The system's copy closes the selection menu, which is only ever handed to this callback.
+    init {
+        customSelectionActionModeCallback = object : ActionMode.Callback {
+            override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                mSelectionMenu = mode
+                return true
+            }
+
+            override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+
+            override fun onActionItemClicked(mode: ActionMode, item: MenuItem) = false
+
+            override fun onDestroyActionMode(mode: ActionMode) {
+                mSelectionMenu = null
+            }
+        }
     }
 
     override fun enoughToFilter(): Boolean {
@@ -243,8 +267,46 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         }
     }
 
-    // Ctrl+Z, Ctrl+Shift+Z and the keyboard's undo and redo commands all come through here.
+    /**
+     * Copies or cuts a selection with checkboxes in it as markdown. A box is a no-break space with a span that the
+     * clipboard does not keep, so the system's copy would leave blank gaps, here and in other apps. Returns false for a
+     * selection without a box, which is left to the system.
+     */
+    private fun copyOrCutChecklists(isCut: Boolean): Boolean {
+        val editable = text ?: return false
+        val start = if (isFocused) maxOf(0, minOf(selectionStart, selectionEnd)) else 0
+        val end = if (isFocused) maxOf(0, selectionStart, selectionEnd) else editable.length
+        if (start >= end || editable.getSpans(start, end, CheckableSpan::class.java).isEmpty()) {
+            return false
+        }
+
+        val markdown = serializeChecklists(
+            ChecklistUtils.CHECKED_MARKDOWN,
+            ChecklistUtils.UNCHECKED_MARKDOWN,
+            start,
+            end,
+        )
+        try {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, markdown))
+        } catch (e: RuntimeException) {
+            // Too much for the clipboard, so nothing is cut. The system's copy is left to say that it failed, and where
+            // it would crash instead, that is caught too.
+            runCatching { super.onTextContextMenuItem(android.R.id.copy) }
+            return true
+        }
+        if (isCut) {
+            editable.delete(start, end)
+        } else {
+            mSelectionMenu?.finish()
+        }
+        return true
+    }
+
+    // Copy, cut, undo and redo come through here from the selection menu and from the keyboard.
     override fun onTextContextMenuItem(id: Int): Boolean {
+        if ((id == android.R.id.copy || id == android.R.id.cut) && copyOrCutChecklists(id == android.R.id.cut)) {
+            return true
+        }
         val keeper = mChecklistUndoKeeper
         if ((id != android.R.id.undo && id != android.R.id.redo) || text == null || keeper == null) {
             return super.onTextContextMenuItem(id)
@@ -707,30 +769,34 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     open val previewTextContent: String
         get() = serializeChecklists(ChecklistUtils.CHECKED_MARKDOWN_PREVIEW, ChecklistUtils.UNCHECKED_MARKDOWN)
 
-    private fun serializeChecklists(checkedMarker: String, uncheckedMarker: String): String {
+    private fun serializeChecklists(
+        checkedMarker: String,
+        uncheckedMarker: String,
+        from: Int = 0,
+        to: Int = text?.length ?: 0,
+    ): String {
         val editable = text ?: return ""
-        val length = editable.length
-        val spans = editable.getSpans(0, length, CheckableSpan::class.java)
+        val spans = editable.getSpans(from, to, CheckableSpan::class.java)
         if (spans.isNullOrEmpty()) {
-            return editable.toString()
+            return TextUtils.substring(editable, from, to)
         }
 
         val entries = ArrayList<ChecklistSpanEntry>(spans.size)
         for (span in spans) {
             val start = editable.getSpanStart(span)
             val end = editable.getSpanEnd(span)
-            if (start >= 0 && start <= length && end >= start) {
-                entries.add(ChecklistSpanEntry(start, minOf(end, length), span.isChecked))
+            if (start >= from && start <= to && end >= start) {
+                entries.add(ChecklistSpanEntry(start, minOf(end, to), span.isChecked))
             }
         }
         if (entries.isEmpty()) {
-            return editable.toString()
+            return TextUtils.substring(editable, from, to)
         }
 
         entries.sort()
 
-        val builder = StringBuilder(length + entries.size * 4)
-        var cursor = 0
+        val builder = StringBuilder(to - from + entries.size * 4)
+        var cursor = from
         for (entry in entries) {
             if (entry.start < cursor) {
                 if (entry.end > cursor) {
@@ -744,8 +810,8 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             builder.append(if (entry.isChecked) checkedMarker else uncheckedMarker)
             cursor = entry.end
         }
-        if (cursor < length) {
-            builder.append(editable, cursor, length)
+        if (cursor < to) {
+            builder.append(editable, cursor, to)
         }
         return builder.toString()
     }

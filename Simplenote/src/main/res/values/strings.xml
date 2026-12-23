@@ -220,6 +220,8 @@
     <string name="publish">Publish</string>
     <string name="unpublish">Remove public link</string>
     <string name="published">Published</string>
+    <string name="published_link">Published Link</string>
+    <string name="open_published_link">Open published link</string>
     <string name="publish_error">Could not publish note.</string>
     <string name="unpublish_error">Could not unpublish note.</string>
     <string name="publish_successful">Note published.</string>

@@ -10,7 +10,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
-import android.text.Html
 import android.text.TextWatcher
 import android.util.Patterns
 import android.view.MenuItem
@@ -194,7 +193,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         }
         val colorLink = Integer.toHexString(ContextCompat.getColor(this, R.color.text_link) and 16777215)
         val footer = findViewById<View>(R.id.text_footer) as TextView
-        footer.text = Html.fromHtml(
+        footer.text = HtmlCompat.fromHtml(
             String.format(
                 if (this.isLogin) this.resources.getString(R.string.simperium_footer_login) else this.resources.getString(
                     R.string.simperium_footer_signup

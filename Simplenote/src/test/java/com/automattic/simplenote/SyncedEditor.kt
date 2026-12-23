@@ -26,7 +26,9 @@ import org.robolectric.util.ReflectionHelpers
 import java.lang.reflect.Proxy
 import java.time.Duration
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -68,6 +70,8 @@ class SyncedEditor {
     lateinit var controller: ActivityController<NoteEditorActivity>
     private lateinit var sockets: WebSocketManager
     private var isDestroyed = false
+    @Volatile
+    private var releaseMergePause: (() -> Unit)? = null
 
     val notes: Bucket<Note> get() = application.mBuckets.notes
     val activity: NoteEditorActivity get() = controller.get()
@@ -186,42 +190,57 @@ class SyncedEditor {
      */
     fun changeElsewhereUpToTheStore(edit: (String) -> String) {
         val expected = edit(serverContent()!!)
+        val arrived = pauseBeforeFinishMerge()
         changeElsewhere(edit)
-        val deadline = System.currentTimeMillis() + TIMEOUT_MILLIS
-        while (!(storedContent() == expected && !isChangeThreadAsleep() && isChangeThreadWaitingForMain())) {
-            check(System.currentTimeMillis() < deadline) { "Timed out before the change was stored" }
-            if (storedContent() != expected && isChangeThreadWaitingForMain()) {
-                shadowOf(Looper.getMainLooper()).runOneTask()
-            }
-            Thread.sleep(20)
-        }
+        check(arrived.await(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) { "Timed out before the change was stored" }
+        check(storedContent() == expected) { "Expected stored content \"$expected\" but was \"${storedContent()}\"" }
     }
 
-    /** After [changeElsewhereUpToTheMerge], lets the editor hear of it, and stops with what that posted not run. */
+    /** After [changeElsewhereUpToTheMerge], lets the editor hear of it and runs the resulting main-thread UI work. */
     fun finishChangeElsewhere() {
+        releaseMergePause?.invoke()
+        val deadline = System.currentTimeMillis() + TIMEOUT_MILLIS
         while (ReflectionHelpers.getField<Any?>(pane(), "mMerge") != null) {
-            shadowOf(Looper.getMainLooper()).runOneTask()
+            check(System.currentTimeMillis() < deadline) { "Timed out waiting for finishMerge" }
+            Thread.sleep(10)
         }
+        idle()
     }
 
     /** Makes [edit] on another device and stops once the editor's text has gone into it, before anything else. */
     fun changeElsewhereUpToTheMerge(edit: (String) -> String) {
+        val arrived = pauseBeforeFinishMerge()
         changeElsewhere(edit)
-        val deadline = System.currentTimeMillis() + TIMEOUT_MILLIS
-        var isHandedOver = false
-        while (!(isHandedOver && isChangeThreadWaitingForMain())) {
-            check(System.currentTimeMillis() < deadline) { "Timed out before the change was merged" }
-            if (!isHandedOver && isChangeThreadWaitingForMain()) {
-                shadowOf(Looper.getMainLooper()).runOneTask()
-            }
-            isHandedOver = ReflectionHelpers.getField<Any?>(pane(), "mMerge") != null
-            Thread.sleep(20)
-        }
+        check(arrived.await(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) { "Timed out before the change was merged" }
+        check(ReflectionHelpers.getField<Any?>(pane(), "mMerge") != null) { "Expected active merge before finishMerge" }
     }
 
-    private fun isChangeThreadWaitingForMain(): Boolean = changeThread()?.let { thread ->
-        thread.state == Thread.State.WAITING && thread.stackTrace.any { it.className == FutureTask::class.java.name }
-    } == true
+    private fun pauseBeforeFinishMerge(): CountDownLatch {
+        releaseMergePause?.invoke()
+        val fragment = pane()
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val gate = object : Bucket.OnNetworkChangeListener<Note> {
+            override fun onNetworkChange(bucket: Bucket<Note>?, type: Bucket.ChangeType?, key: String?) {
+                if (type == Bucket.ChangeType.MODIFY && key == KEY) {
+                    arrived.countDown()
+                    release.await(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                }
+                fragment.onNetworkChange(bucket, type, key)
+            }
+        }
+        notes.removeOnNetworkChangeListener(fragment)
+        notes.addOnNetworkChangeListener(gate)
+        releaseMergePause = {
+            releaseMergePause = null
+            notes.removeOnNetworkChangeListener(gate)
+            if (fragment.isAdded || ReflectionHelpers.getField<Any?>(fragment, "mMerge") != null) {
+                notes.addOnNetworkChangeListener(fragment)
+            }
+            release.countDown()
+        }
+        return arrived
+    }
 
     fun deleteElsewhere() = server.onThread {
         val change = server.change(server.account(ACCOUNT), "note", KEY, null)
@@ -230,7 +249,8 @@ class SyncedEditor {
 
     /** Until the client has merged every change that the server has. */
     fun waitUntilReceived() {
-        // Asked without blocking: the server's thread may be waiting for the change thread, which waits for this one.
+        releaseMergePause?.invoke()
+        // Asked without blocking: the server's thread may be waiting for the change thread.
         // Asked again until it matches, as the app can send changes of its own meanwhile.
         fun askVersion() = FutureTask { server.account(ACCOUNT).changeVersion("note") }.also { asked ->
             server.onThread { asked.run() }
@@ -246,6 +266,7 @@ class SyncedEditor {
 
     /** Lets everything run: the editor hears of changes, autosaves and sends, and the server answers. */
     fun settle() {
+        releaseMergePause?.invoke()
         changesToEditor.release()
         repeat(SETTLE_ROUNDS) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
@@ -280,8 +301,7 @@ class SyncedEditor {
 
     private fun isChangeThreadAsleep(): Boolean {
         val thread = changeThread() ?: return true
-        return thread.state == Thread.State.WAITING &&
-            thread.stackTrace.none { it.className == FutureTask::class.java.name }
+        return releaseMergePause == null && thread.state == Thread.State.WAITING
     }
 
     /** Runs [action] once, right after the app next reads the note from its database. */
@@ -322,6 +342,7 @@ class SyncedEditor {
     }
 
     fun close() {
+        releaseMergePause?.invoke()
         changesToEditor.release()
         if (::controller.isInitialized) runCatching { destroy() }
         idle()

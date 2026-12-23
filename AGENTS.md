@@ -20,7 +20,7 @@ This file provides guidance to coding agents when working with code in this repo
 
 ```
 :Simplenote       — Main application (com.automattic.simplenote)
-:PasscodeLock     — Passcode lock library (org.wordpress.passcodelock)
+:baselineprofile  — Baseline profile generator and startup benchmarks (com.automattic.simplenote.baselineprofile)
 ```
 
 ### Code Navigation (package: `com.automattic.simplenote`)
@@ -84,7 +84,7 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Build individual modules
 ./gradlew :Simplenote:assembleDebug
-./gradlew :PasscodeLock:assembleDebug
+./gradlew :baselineprofile:assemble
 
 # Install on device
 ./gradlew :Simplenote:installDebug
@@ -126,6 +126,10 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 - Buildkite release builds (`.buildkite/release-build.yml`) run `./gradlew --stacktrace --no-build-cache :Simplenote:verifyRoborazziDebug` in parallel with the release APK build and gate Google Play and GitHub Release uploads on both passing
 - Max line length: 120 characters (`.editorconfig`)
 - No ktlint or detekt Gradle plugins — lint checking via Android Lint only
+- Gradle build cache is enabled globally in `gradle.properties` (`org.gradle.caching=true`); pass `--no-build-cache` to bypass cached outputs for a single invocation
+- A project file that a unit test opens by path must be declared as a test input (`testOptions` in `Simplenote/build.gradle`); otherwise a change to that file reuses the last cached pass
+- Non-release variants (`debug`, `screenshots`) use stable `"dev"` values for `BuildConfig.BUILD` and `BuildConfig.BUILD_HASH` to preserve build-cache hits across commits; pass `-PincludeGitHash=true` to embed the live git commit hash locally (`release` builds always embed live git values)
+- Fastlane release and prototype builds pass `--no-build-cache`; prototype builds also pass `-PincludeGitHash=true`
 
 ## GitHub Commands
 

@@ -95,7 +95,7 @@ jobs:
         run: ./gradlew --stacktrace lintDebug
 
       - name: Assemble
-        run: ./gradlew --stacktrace assembleDebug
+        run: ./gradlew --stacktrace assembleDebug :baselineprofile:assemble
 
       - name: Upload lint reports
         if: ${{ !cancelled() }}

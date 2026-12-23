@@ -903,11 +903,14 @@ class NoteEditorFragment :
     }
 
     // The pager hides the menu of the page it is not showing, and a provider has to honour that itself.
+    private var isPageMenuVisible = true
+
     private val isMenuShown: Boolean
-        get() = isAdded && !isHidden && isMenuVisible
+        get() = isAdded && !isHidden && isPageMenuVisible
 
     override fun setMenuVisibility(menuVisible: Boolean) {
         super.setMenuVisibility(menuVisible)
+        isPageMenuVisible = menuVisible
         activity?.invalidateOptionsMenu()
     }
 

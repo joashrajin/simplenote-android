@@ -61,7 +61,8 @@ open class TagsMultiAutoCompleteTextView : AppCompatMultiAutoCompleteTextView, A
         return super.dispatchKeyEvent(event)
     }
 
-    override fun onItemClick(parent: AdapterView<*>, view: View, position: Int, id: Long) {
+    // The view is null for a suggestion that is not on screen, which a keyboard can still offer.
+    override fun onItemClick(parent: AdapterView<*>, view: View?, position: Int, id: Long) {
         notifyTagsChanged()
     }
 

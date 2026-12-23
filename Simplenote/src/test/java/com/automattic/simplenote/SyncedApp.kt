@@ -118,7 +118,9 @@ class SyncedApp(
             buckets.all { (name, bucket) ->
                 val (sent, queued) = storedChanges(name)
                 val (sentBefore, queuedBefore) = before.getValue(name)
-                content(bucket, key) == text && (sent + queued - sentBefore - queuedBefore).isNotEmpty()
+                val added = sent + queued - sentBefore - queuedBefore
+                // Simperium stores a change before it adds it to the queue in memory.
+                content(bucket, key) == text && added.isNotEmpty() && waitingChanges(name).ids().containsAll(added)
             }
         }
     }
@@ -133,6 +135,16 @@ class SyncedApp(
         ReflectionHelpers.getField<Map<Int, Channel>>(sockets, "mChannels").values.single { it.bucketName == bucket }
 
     private fun processor(bucket: String): Any = ReflectionHelpers.getField(channel(bucket), "mChangeProcessor")
+
+    /**
+     * Waits until [bucket]'s thread sleeps. Simperium misses what arrives just before it does, and then sends a change
+     * that was answered again five seconds later.
+     */
+    fun awaitSleep(bucket: String) {
+        val thread = ReflectionHelpers.getField<Thread>(processor(bucket), "mThread")
+        val deadline = System.currentTimeMillis() + 10_000
+        while (thread.state != Thread.State.WAITING && System.currentTimeMillis() < deadline) Thread.sleep(1)
+    }
 
     /** Does what each bucket's thread does with the changes that wait to be sent. */
     fun takeUpQueuedChanges() = buckets.keys.forEach {

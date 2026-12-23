@@ -81,8 +81,10 @@ class DeepLinkActivity : AppCompatActivity() {
                         intent.putExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, !isStoredLoginRejected())
                     } else if (token.isNullOrBlank()) {
                         Log.w(TAG, "Ignoring login link without a token")
-                    } else if (accountRepository.isLoggedIn()) {
-                        AuthUtils.magicLinkLogin(this, uri)
+                    } else if (accountRepository.isLoggedIn() ||
+                        (!simperium.user.accessToken.isNullOrEmpty() && !isStoredLoginRejected())
+                    ) {
+                        Log.i(TAG, "Signed in with this email already, so the link only opens the app")
                     } else {
                         // Signed out: ask before signing in, so a link cannot silently sign the
                         // user into someone else's account.

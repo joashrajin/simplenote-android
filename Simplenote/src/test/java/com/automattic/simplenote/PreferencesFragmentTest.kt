@@ -1,9 +1,9 @@
 package com.automattic.simplenote
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.ContentProvider
 import android.content.ContentValues
-import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.Cursor
@@ -86,7 +86,7 @@ import java.util.concurrent.TimeUnit
  * Characterizes PreferencesFragment as hosted by PreferencesActivity: the preference click and change handlers, the
  * results of the import, export and unsynced-export documents, and the summaries and visibility that follow account
  * state. The injected Simperium, buckets and repositories are swapped for mocks after attach and before the activity
- * is created, which is when onActivityCreated reads them. Document results go through the activity, so these tests
+ * starts, which is when onViewCreated reads them. Document results go through the activity, so these tests
  * hold whether the fragment uses startActivityForResult or the Activity Result API.
  *
  * Export file writing for openForOverwrite lives in PreferencesFragmentExportTest; the activity's own wiring lives in

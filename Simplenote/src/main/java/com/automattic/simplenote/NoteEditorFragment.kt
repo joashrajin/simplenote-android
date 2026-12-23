@@ -48,6 +48,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.view.ActionMode
 import androidx.core.app.ShareCompat
 import androidx.core.view.MenuCompat
+import androidx.core.view.MenuProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationCompat
@@ -683,8 +684,8 @@ class NoteEditorFragment :
             closeSheetsBeforeNoteChange()
         }
 
-        @Suppress("DEPRECATION")
-        setHasOptionsMenu(true)
+        // No lifecycle state: the toolbar keeps the items while something else covers the paused editor.
+        requireActivity().addMenuProvider(menuProvider, viewLifecycleOwner)
         return mRootView
     }
 
@@ -1123,129 +1124,203 @@ class NoteEditorFragment :
         outState.putString(STATE_SHARE_SHEET_NOTE_KEY, mShareSheetNoteKey)
     }
 
-    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
-    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
-        super.onCreateOptionsMenu(menu, inflater)
+    // The pager hides the menu of the page it is not showing, and a provider has to honour that itself.
+    private var isPageMenuVisible = true
 
-        if (!isAdded) {
-            return
-        }
+    private val isMenuShown: Boolean
+        get() = isAdded && !isHidden && isPageMenuVisible
 
-        // NotesActivity's two-pane menu already holds the editor items. NoteEditorActivity needs them inflated here,
-        // even when it was opened in a large landscape window (from a widget or an internote link).
-        if (!mIsFromWidget && activity is NotesActivity && DisplayUtils.isLargeScreenLandscape(requireActivity()) &&
-            mNoteMarkdownFragment == null
-        ) {
-            return
-        }
-
-        inflater.inflate(R.menu.note_editor, menu)
-        MenuCompat.setGroupDividerEnabled(menu, true)
+    override fun setMenuVisibility(menuVisible: Boolean) {
+        super.setMenuVisibility(menuVisible)
+        isPageMenuVisible = menuVisible
+        activity?.invalidateOptionsMenu()
     }
 
-    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
-            R.id.menu_checklist -> {
-                insertChecklist()
-                true
+    private val menuProvider = object : MenuProvider {
+        override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
+            if (!isMenuShown) {
+                return
             }
-            R.id.menu_copy -> {
-                // A menu opened before the pane lost its note can still offer the item.
-                val note = mNote ?: return true
-                if (BrowserUtils.copyToClipboard(requireContext(), note.publishedUrl)) {
-                    HapticFeedbackUtils.performConfirm(mRootView)
-                    Snackbar.make(mRootView!!, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+
+            // NotesActivity's two-pane menu already holds the editor items. NoteEditorActivity needs them inflated
+            // here, even when it was opened in a large landscape window (from a widget or an internote link).
+            if (!mIsFromWidget && activity is NotesActivity && DisplayUtils.isLargeScreenLandscape(requireActivity()) &&
+                mNoteMarkdownFragment == null
+            ) {
+                return
+            }
+
+            menuInflater.inflate(R.menu.note_editor, menu)
+            MenuCompat.setGroupDividerEnabled(menu, true)
+        }
+
+        override fun onPrepareMenu(menu: Menu) {
+            if (!isMenuShown) {
+                return
+            }
+
+            val note = mNote
+            // Every menu with the editor items has all of them, so a missing info item means there are none to prepare.
+            val infoItem = menu.findItem(R.id.menu_info)
+            if (note != null && infoItem != null) {
+                val pinItem = menu.findItem(R.id.menu_pin)
+                val shareItem = menu.findItem(R.id.menu_share)
+                val historyItem = menu.findItem(R.id.menu_history)
+                val publishItem = menu.findItem(R.id.menu_publish)
+                val copyLinkItem = menu.findItem(R.id.menu_copy)
+                val markdownItem = menu.findItem(R.id.menu_markdown)
+                val deleteItem = menu.findItem(R.id.menu_delete)
+                val trashItem = menu.findItem(R.id.menu_trash)
+                val checklistItem = menu.findItem(R.id.menu_checklist)
+                mChecklistMenuItem = checklistItem
+                mInformationMenuItem = infoItem.setVisible(true)
+
+                pinItem.isChecked = note.isPinned
+                publishItem.isChecked = note.isPublished
+                markdownItem.isChecked = note.isMarkdownEnabled
+
+                // Disable actions when note is in Trash or markdown view is shown on large device.
+                if (note.isDeleted || (mMarkdown != null && mMarkdown!!.visibility == View.VISIBLE)) {
+                    pinItem.isEnabled = false
+                    shareItem.isEnabled = false
+                    historyItem.isEnabled = false
+                    publishItem.isEnabled = false
+                    copyLinkItem.isEnabled = false
+                    markdownItem.isEnabled = false
+                    checklistItem.isEnabled = false
+                    DrawableUtils.setMenuItemAlpha(checklistItem, 0.3) // 0.3 is 30% opacity.
                 } else {
-                    HapticFeedbackUtils.performReject(mRootView)
-                    Snackbar.make(mRootView!!, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+                    pinItem.isEnabled = true
+                    shareItem.isEnabled = true
+                    historyItem.isEnabled = true
+                    publishItem.isEnabled = true
+                    copyLinkItem.isEnabled = note.isPublished
+                    markdownItem.isEnabled = true
+                    checklistItem.isEnabled = true
+                    DrawableUtils.setMenuItemAlpha(checklistItem, 1.0) // 1.0 is 100% opacity.
                 }
 
-                true
-            }
-            R.id.menu_copy_internal -> {
-                val note = mNote ?: return true
-                AnalyticsTracker.track(
-                    AnalyticsTracker.Stat.INTERNOTE_LINK_COPIED,
-                    AnalyticsTracker.CATEGORY_LINK,
-                    "internote_link_copied_editor"
-                )
-                val noteLink = SimplenoteLinkify.getNoteLinkWithTitle(note.title, note.simperiumKey)
-                if (BrowserUtils.copyToClipboard(requireContext(), noteLink)) {
-                    HapticFeedbackUtils.performConfirm(mRootView)
-                    Snackbar.make(mRootView!!, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+                // Show delete action only when note is in Trash.
+                // Change trash action to restore when note is in Trash.
+                if (note.isDeleted) {
+                    deleteItem.isVisible = true
+                    trashItem.setTitle(R.string.restore)
                 } else {
-                    HapticFeedbackUtils.performReject(mRootView)
-                    Snackbar.make(mRootView!!, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+                    deleteItem.isVisible = false
+                    trashItem.setTitle(R.string.trash)
                 }
+            }
 
-                true
+            DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.toolbarIconColor)
+        }
+
+        override fun onMenuItemSelected(item: MenuItem): Boolean {
+            if (!isMenuShown) {
+                return false
             }
-            R.id.menu_collaborators -> {
-                navigateToCollaborators()
-                true
-            }
-            R.id.menu_history -> {
-                showHistory()
-                true
-            }
-            R.id.menu_info -> {
-                showInfo()
-                true
-            }
-            R.id.menu_markdown -> {
-                HapticFeedbackUtils.performConfirm(mRootView)
-                setMarkdown(!item.isChecked)
-                true
-            }
-            R.id.menu_pin -> {
-                HapticFeedbackUtils.performConfirm(mRootView)
-                NoteUtils.setNotePin(mNote, !item.isChecked, requireActivity()) { refreshed ->
-                    // The pane may show another note by the time the pin is stored.
-                    if (refreshed != null && refreshed.simperiumKey == mNote?.simperiumKey) {
-                        mNote = refreshed
+
+            return when (item.itemId) {
+                R.id.menu_checklist -> {
+                    insertChecklist()
+                    true
+                }
+                R.id.menu_copy -> {
+                    // A menu opened before the pane lost its note can still offer the item.
+                    val note = mNote ?: return true
+                    if (BrowserUtils.copyToClipboard(requireContext(), note.publishedUrl)) {
+                        HapticFeedbackUtils.performConfirm(mRootView)
+                        Snackbar.make(mRootView!!, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+                    } else {
+                        HapticFeedbackUtils.performReject(mRootView)
+                        Snackbar.make(mRootView!!, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
                     }
 
-                    activity?.invalidateOptionsMenu()
+                    true
                 }
-                true
-            }
-            R.id.menu_publish -> {
-                if (item.isChecked) {
-                    unpublishNote()
-                } else {
-                    publishNote()
-                }
+                R.id.menu_copy_internal -> {
+                    val note = mNote ?: return true
+                    AnalyticsTracker.track(
+                        AnalyticsTracker.Stat.INTERNOTE_LINK_COPIED,
+                        AnalyticsTracker.CATEGORY_LINK,
+                        "internote_link_copied_editor"
+                    )
+                    val noteLink = SimplenoteLinkify.getNoteLinkWithTitle(note.title, note.simperiumKey)
+                    if (BrowserUtils.copyToClipboard(requireContext(), noteLink)) {
+                        HapticFeedbackUtils.performConfirm(mRootView)
+                        Snackbar.make(mRootView!!, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+                    } else {
+                        HapticFeedbackUtils.performReject(mRootView)
+                        Snackbar.make(mRootView!!, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+                    }
 
-                true
-            }
-            R.id.menu_share -> {
-                shareNote()
-                true
-            }
-            R.id.menu_delete -> {
-                NoteUtils.showDialogDeletePermanently(requireActivity(), mNote)
-                true
-            }
-            R.id.menu_trash -> {
-                if (!isAdded) {
-                    return false
+                    true
                 }
-
-                HapticFeedbackUtils.performConfirm(mRootView)
-                deleteNote()
-                true
-            }
-            android.R.id.home -> {
-                AppLog.add(Type.ACTION, "Tapped back arrow in app bar (NoteEditorFragment)")
-                if (!isAdded) {
-                    return false
+                R.id.menu_collaborators -> {
+                    navigateToCollaborators()
+                    true
                 }
+                R.id.menu_history -> {
+                    showHistory()
+                    true
+                }
+                R.id.menu_info -> {
+                    showInfo()
+                    true
+                }
+                R.id.menu_markdown -> {
+                    HapticFeedbackUtils.performConfirm(mRootView)
+                    setMarkdown(!item.isChecked)
+                    true
+                }
+                R.id.menu_pin -> {
+                    HapticFeedbackUtils.performConfirm(mRootView)
+                    NoteUtils.setNotePin(mNote, !item.isChecked, requireActivity()) { refreshed ->
+                        // The pane may show another note by the time the pin is stored.
+                        if (refreshed != null && refreshed.simperiumKey == mNote?.simperiumKey) {
+                            mNote = refreshed
+                        }
 
-                requireActivity().finish()
-                true
+                        activity?.invalidateOptionsMenu()
+                    }
+                    true
+                }
+                R.id.menu_publish -> {
+                    if (item.isChecked) {
+                        unpublishNote()
+                    } else {
+                        publishNote()
+                    }
+
+                    true
+                }
+                R.id.menu_share -> {
+                    shareNote()
+                    true
+                }
+                R.id.menu_delete -> {
+                    NoteUtils.showDialogDeletePermanently(requireActivity(), mNote)
+                    true
+                }
+                R.id.menu_trash -> {
+                    if (!isAdded) {
+                        return false
+                    }
+
+                    HapticFeedbackUtils.performConfirm(mRootView)
+                    deleteNote()
+                    true
+                }
+                android.R.id.home -> {
+                    AppLog.add(Type.ACTION, "Tapped back arrow in app bar (NoteEditorFragment)")
+                    if (!isAdded) {
+                        return false
+                    }
+
+                    requireActivity().finish()
+                    true
+                }
+                else -> false
             }
-            else -> super.onOptionsItemSelected(item)
         }
     }
 
@@ -1263,64 +1338,6 @@ class NoteEditorFragment :
             CATEGORY_NOTE,
             "collaborators_ui_accessed"
         )
-    }
-
-    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
-    override fun onPrepareOptionsMenu(menu: Menu) {
-        val note = mNote
-        // Every menu with the editor items has all of them, so a missing info item means there are none to prepare.
-        val infoItem = menu.findItem(R.id.menu_info)
-        if (note != null && infoItem != null) {
-            val pinItem = menu.findItem(R.id.menu_pin)
-            val shareItem = menu.findItem(R.id.menu_share)
-            val historyItem = menu.findItem(R.id.menu_history)
-            val publishItem = menu.findItem(R.id.menu_publish)
-            val copyLinkItem = menu.findItem(R.id.menu_copy)
-            val markdownItem = menu.findItem(R.id.menu_markdown)
-            val deleteItem = menu.findItem(R.id.menu_delete)
-            val trashItem = menu.findItem(R.id.menu_trash)
-            val checklistItem = menu.findItem(R.id.menu_checklist)
-            mChecklistMenuItem = checklistItem
-            mInformationMenuItem = infoItem.setVisible(true)
-
-            pinItem.isChecked = note.isPinned
-            publishItem.isChecked = note.isPublished
-            markdownItem.isChecked = note.isMarkdownEnabled
-
-            // Disable actions when note is in Trash or markdown view is shown on large device.
-            if (note.isDeleted || (mMarkdown != null && mMarkdown!!.visibility == View.VISIBLE)) {
-                pinItem.isEnabled = false
-                shareItem.isEnabled = false
-                historyItem.isEnabled = false
-                publishItem.isEnabled = false
-                copyLinkItem.isEnabled = false
-                markdownItem.isEnabled = false
-                checklistItem.isEnabled = false
-                DrawableUtils.setMenuItemAlpha(checklistItem, 0.3) // 0.3 is 30% opacity.
-            } else {
-                pinItem.isEnabled = true
-                shareItem.isEnabled = true
-                historyItem.isEnabled = true
-                publishItem.isEnabled = true
-                copyLinkItem.isEnabled = note.isPublished
-                markdownItem.isEnabled = true
-                checklistItem.isEnabled = true
-                DrawableUtils.setMenuItemAlpha(checklistItem, 1.0) // 1.0 is 100% opacity.
-            }
-
-            // Show delete action only when note is in Trash.
-            // Change trash action to restore when note is in Trash.
-            if (note.isDeleted) {
-                deleteItem.isVisible = true
-                trashItem.setTitle(R.string.restore)
-            } else {
-                deleteItem.isVisible = false
-                trashItem.setTitle(R.string.trash)
-            }
-        }
-
-        DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.toolbarIconColor)
-        super.onPrepareOptionsMenu(menu)
     }
 
     fun insertChecklist() {

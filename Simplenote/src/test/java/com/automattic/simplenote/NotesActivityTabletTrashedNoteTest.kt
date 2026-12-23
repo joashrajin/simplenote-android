@@ -8,6 +8,7 @@ import android.os.Looper
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.widget.EditText
 import android.widget.SeekBar
 import android.widget.TextView
@@ -385,8 +386,8 @@ class NotesActivityTabletTrashedNoteTest {
         waitUntil("the pane shows the placeholder") { pane().isPlaceholderVisible() }
         settle()
         // The overflow menu was already open, so it still offers the old note's items.
-        pane().onOptionsItemSelected(menuItem(R.id.menu_copy_internal))
-        pane().onOptionsItemSelected(menuItem(R.id.menu_copy))
+        controller.get().onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, menuItem(R.id.menu_copy_internal))
+        controller.get().onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, menuItem(R.id.menu_copy))
         idle()
 
         assertTrue(pane().isPlaceholderVisible())
@@ -406,7 +407,7 @@ class NotesActivityTabletTrashedNoteTest {
         waitUntil("the pane shows the placeholder") { pane().isPlaceholderVisible() }
         settle()
         // The overflow menu was already open, so it still offers Publish.
-        pane().onOptionsItemSelected(menuItem(R.id.menu_publish))
+        controller.get().onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, menuItem(R.id.menu_publish))
         idle()
 
         assertEquals(null, ReflectionHelpers.getField<Any?>(pane(), "mPublishingSnackbar"))
@@ -420,7 +421,7 @@ class NotesActivityTabletTrashedNoteTest {
         selectInList(SECOND_KEY)
         goOnline()
         val repository = holdPaneRepository()
-        pane().onOptionsItemSelected(menuItem(R.id.menu_publish))
+        controller.get().onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, menuItem(R.id.menu_publish))
         idle()
 
         trashWhileOnScreen(SECOND_KEY)

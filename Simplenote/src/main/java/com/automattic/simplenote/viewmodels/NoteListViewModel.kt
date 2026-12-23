@@ -177,6 +177,14 @@ class NoteListViewModel @Inject constructor(
                     val items = ArrayList<NoteListItem>(activeCursor.count.coerceAtLeast(0))
                     val titleIndex = activeCursor.getColumnIndex(Note.TITLE_INDEX_NAME)
                     val contentPreviewIndex = activeCursor.getColumnIndex(Note.CONTENT_PREVIEW_INDEX_NAME)
+                    val pinnedIndex = activeCursor.getColumnIndex(Note.PINNED_INDEX_NAME)
+                    val modifiedIndex = activeCursor.getColumnIndex(Note.MODIFIED_INDEX_NAME)
+                    val createdIndex = activeCursor.getColumnIndex(Note.CREATED_INDEX_NAME)
+                    val deletedIndex = activeCursor.getColumnIndex(Note.DELETED_PROPERTY)
+                    val hasCollaboratorsIndex = activeCursor.getColumnIndex(Note.HAS_COLLABORATORS_INDEX_NAME)
+                    val publishedIndex = activeCursor.getColumnIndex(Note.PUBLISHED_INDEX_NAME)
+                    val markdownIndex = activeCursor.getColumnIndex(Note.MARKDOWN_INDEX_NAME)
+                    val previewIndex = activeCursor.getColumnIndex(Note.PREVIEW_INDEX_NAME)
                     val matchOffsetsIndex = activeCursor.getColumnIndex(MATCH_OFFSETS_COLUMN)
                     val hasMatchColumns = matchOffsetsIndex != -1
                     val matchedTitleIndex = if (hasMatchColumns) {
@@ -192,16 +200,38 @@ class NoteListViewModel @Inject constructor(
 
                     while (activeCursor.moveToNext()) {
                         ensureActive()
-                        val note = activeCursor.getObject()
-                        val key = activeCursor.simperiumKey ?: note?.simperiumKey ?: continue
-                        val title = readStringColumn(activeCursor, titleIndex) ?: note?.title.orEmpty()
+                        val cursorKey = activeCursor.simperiumKey
+                        val title = readStringColumn(activeCursor, titleIndex)
                         val contentPreview = readStringColumn(activeCursor, contentPreviewIndex)
-                            ?: note?.contentPreview.orEmpty()
+                        val creationDateMillis = readDateColumn(activeCursor, createdIndex)
+                        val modificationDateMillis = readDateColumn(activeCursor, modifiedIndex)
+                        val isPinned = readBooleanColumn(activeCursor, pinnedIndex)
+                        val isPublished = readBooleanColumn(activeCursor, publishedIndex)
+                        val hasCollaborators = readBooleanColumn(activeCursor, hasCollaboratorsIndex)
+                        val isDeleted = readBooleanColumn(activeCursor, deletedIndex)
+                        val isMarkdownEnabled = readBooleanColumn(activeCursor, markdownIndex)
+                        val isPreviewEnabled = readBooleanColumn(activeCursor, previewIndex)
+
+                        val needsFallback = cursorKey == null ||
+                            title == null ||
+                            contentPreview == null ||
+                            creationDateMillis == null ||
+                            modificationDateMillis == null ||
+                            isPinned == null ||
+                            isPublished == null ||
+                            hasCollaborators == null ||
+                            isDeleted == null ||
+                            isMarkdownEnabled == null ||
+                            isPreviewEnabled == null
+
+                        val note = if (needsFallback) activeCursor.getObject() else null
+                        val key = cursorKey ?: note?.simperiumKey ?: continue
+
                         items.add(
                             NoteListItem(
                                 simperiumKey = key,
-                                title = title,
-                                contentPreview = contentPreview,
+                                title = title ?: note?.title.orEmpty(),
+                                contentPreview = contentPreview ?: note?.contentPreview.orEmpty(),
                                 matchedTitle = readStringColumn(activeCursor, matchedTitleIndex),
                                 matchedContent = readStringColumn(activeCursor, matchedContentIndex),
                                 matchOffsets = if (hasMatchColumns) {
@@ -210,14 +240,14 @@ class NoteListViewModel @Inject constructor(
                                     null
                                 },
                                 hasMatchColumns = hasMatchColumns,
-                                creationDateMillis = note?.creationDate?.timeInMillis,
-                                modificationDateMillis = note?.modificationDate?.timeInMillis,
-                                isPinned = note?.isPinned == true,
-                                isPublished = !note?.publishedUrl.isNullOrEmpty(),
-                                hasCollaborators = note?.hasCollaborators() == true,
-                                isDeleted = note?.isDeleted == true,
-                                isMarkdownEnabled = note?.isMarkdownEnabled == true,
-                                isPreviewEnabled = note?.isPreviewEnabled == true,
+                                creationDateMillis = creationDateMillis ?: note?.creationDate?.timeInMillis,
+                                modificationDateMillis = modificationDateMillis ?: note?.modificationDate?.timeInMillis,
+                                isPinned = isPinned ?: (note?.isPinned == true),
+                                isPublished = isPublished ?: !note?.publishedUrl.isNullOrEmpty(),
+                                hasCollaborators = hasCollaborators ?: (note?.hasCollaborators() == true),
+                                isDeleted = isDeleted ?: (note?.isDeleted == true),
+                                isMarkdownEnabled = isMarkdownEnabled ?: (note?.isMarkdownEnabled == true),
+                                isPreviewEnabled = isPreviewEnabled ?: (note?.isPreviewEnabled == true),
                             )
                         )
                     }
@@ -232,7 +262,14 @@ class NoteListViewModel @Inject constructor(
     }
 
     private fun readStringColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): String? =
-        if (index >= 0) cursor.getString(index) else null
+        if (index >= 0 && !cursor.isNull(index)) cursor.getString(index) else null
+
+    // NoteIndexer stores 0 for a note with neither date, which the note itself reads as now.
+    private fun readDateColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): Long? =
+        if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index).takeIf { it != 0L } else null
+
+    private fun readBooleanColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): Boolean? =
+        if (index >= 0 && !cursor.isNull(index)) cursor.getInt(index) != 0 else null
 
     fun searchNotes(searchString: String, isSubmit: Boolean) {
         isSearching = true

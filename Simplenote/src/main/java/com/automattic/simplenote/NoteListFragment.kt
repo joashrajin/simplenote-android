@@ -1184,12 +1184,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         mViewModel.stopSearching()
         currentSuggestions = emptyList()
         renderSearchChips()
-        refreshList()
-
         if (mViewModel.hasSearchQuery()) {
             mViewModel.clearSearchQuery()
-            refreshList()
         }
+        refreshList()
     }
 
     fun addSearchItem(item: String, index: Int) {

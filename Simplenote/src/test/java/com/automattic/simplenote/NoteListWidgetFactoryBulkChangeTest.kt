@@ -7,12 +7,14 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NotesBucketFixture
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.SimperiumNotesRepository
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
+import com.simperium.client.Bucket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -41,6 +43,7 @@ class NoteListWidgetFactoryBulkChangeTest {
     private val repository = SimperiumNotesRepository(fixture.bucket, SearchQueryBuilder(), Dispatchers.Unconfined)
     private lateinit var streams: MockedStatic<WidgetStreams>
     private lateinit var factory: NoteListWidgetFactory
+    private var beforeRowRead: () -> Unit = {}
 
     @Before
     fun setUp() {
@@ -52,7 +55,10 @@ class NoteListWidgetFactoryBulkChangeTest {
         streams.`when`<NotesRepository> { WidgetStreams.notesRepository(context) }.thenReturn(repository)
         streams.`when`<NoteSearchRequest> { WidgetStreams.widgetListRequest(context) }.thenReturn(request)
         streams.`when`<NoteQueryResult> { WidgetStreams.searchBlocking(anyOrNull(), anyOrNull()) }.thenAnswer { call ->
-            runBlocking { repository.search(call.getArgument(1)) }
+            when (val result = runBlocking { repository.search(call.getArgument(1)) }) {
+                is NoteQueryResult.Notes -> NoteQueryResult.Notes(interceptingCursor(result.cursor), result.searchSnapshot)
+                else -> result
+            }
         }
         factory = NoteListWidgetFactory(context, Intent())
         factory.onDataSetChanged()
@@ -117,7 +123,7 @@ class NoteListWidgetFactoryBulkChangeTest {
     @Test
     fun notesPinnedWhileTheWidgetReadsItsRowsAreReadAgain() {
         val pinned = shownTitles().takeLast(PINNED_COUNT)
-        changeAtGhostRead(CHANGE_AT_READ) {
+        changeAtRowRead(CHANGE_AT_READ) {
             pinned.forEach { title -> fixture.bucket.get(keyOf(title)).apply { isPinned = true }.save() }
         }
 
@@ -131,7 +137,7 @@ class NoteListWidgetFactoryBulkChangeTest {
     @Test
     fun notesTrashedWhileTheWidgetReadsItsRowsAreReadAgain() {
         val trashed = shownTitles().take(PINNED_COUNT)
-        changeAtGhostRead(CHANGE_AT_READ) {
+        changeAtRowRead(CHANGE_AT_READ) {
             trashed.forEach { title -> fixture.bucket.get(keyOf(title)).apply { isDeleted = true }.save() }
         }
 
@@ -142,12 +148,20 @@ class NoteListWidgetFactoryBulkChangeTest {
         assertEquals(fresh, shownTitles())
     }
 
-    /** Runs [change] once, just before the [number]th read of a ghost: the bucket's cursor reads one for each row. */
-    private fun changeAtGhostRead(number: Int, change: () -> Unit) {
+    private fun interceptingCursor(delegate: Bucket.ObjectCursor<Note>): Bucket.ObjectCursor<Note> =
+        object : Bucket.ObjectCursor<Note> by delegate {
+            override fun moveToPosition(position: Int): Boolean {
+                beforeRowRead()
+                return delegate.moveToPosition(position)
+            }
+        }
+
+    /** Runs [change] once, just before the [number]th row read from the widget's cursor. */
+    private fun changeAtRowRead(number: Int, change: () -> Unit) {
         var reads = 0
-        fixture.ghosts.beforeRead = {
+        beforeRowRead = {
             if (++reads == number) {
-                fixture.ghosts.beforeRead = {}
+                beforeRowRead = {}
                 change()
             }
         }

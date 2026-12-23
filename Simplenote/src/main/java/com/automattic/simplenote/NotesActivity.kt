@@ -659,6 +659,7 @@ class NotesActivity :
         // A share whose note save had not landed loses its callback with this instance (and a
         // recreated instance does not re-run the share), so the editor will never open.
         clearShareLockExemption()
+        mInvalidateOptionsMenuHandler?.removeCallbacks(mInvalidateOptionsMenuRunnable)
         // A recreated activity shows the warning again when it resumes.
         mUnsyncedNotesDialog?.dismiss()
         mAlreadyLoggedInDialog?.dismiss()
@@ -2352,6 +2353,8 @@ class NotesActivity :
     }
 
     /* Note change stream, collected on Main by NotesActivityStreams */
+    override fun currentNoteKey(): String? = mCurrentNote?.simperiumKey
+
     // the initial network index finished downloading
     override fun onIndexingComplete() {
         setToolbarProgressVisibility(false)
@@ -2362,14 +2365,23 @@ class NotesActivity :
         mNoteListFragment!!.refreshList()
     }
 
+    // The screen stopped before a refresh ran. The list refreshes when it is back, but the widgets are looked at
+    // meanwhile.
+    override fun onRefreshDropped() {
+        WidgetUtils.updateNoteWidgets(applicationContext)
+    }
+
     override fun onNoteSaved(note: Note) {
         if (mCurrentNote != null && note.simperiumKey == mCurrentNote!!.simperiumKey) {
             mCurrentNote = note
 
-            Handler(Looper.getMainLooper()).postDelayed(
-                { invalidateOptionsMenu() },
-                resources.getInteger(R.integer.time_animation).toLong()
-            )
+            mInvalidateOptionsMenuHandler?.let { handler ->
+                handler.removeCallbacks(mInvalidateOptionsMenuRunnable)
+                handler.postDelayed(
+                    mInvalidateOptionsMenuRunnable,
+                    resources.getInteger(R.integer.time_animation).toLong()
+                )
+            }
         }
 
         AppLog.add(

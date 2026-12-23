@@ -791,6 +791,13 @@ class NotesActivity :
         mDrawerLayout!!.addDrawerListener(mDrawerToggle!!)
     }
 
+    // The New Note button, and the room the list leaves for it. Trash has neither, and nor does a search.
+    private fun updateNewNoteButton(isSearching: Boolean) {
+        val show = !isSearching && mSelectedTag?.id != TRASH_ID.toLong()
+        mNoteListFragment?.setFloatingActionButtonVisible(show)
+        mNoteListFragment?.showListPadding(show)
+    }
+
     private fun filterListBySelectedTag() {
         applySelectedTagFilter(trackSelection = true, revealList = true, fromNavSelect = true)
     }
@@ -830,8 +837,7 @@ class NotesActivity :
             fragmentTransaction.commitNowAllowingStateLoss()
         }
 
-        // Disable long press on notes when viewing Trash.
-        getNoteListFragment().setLongClickable(mSelectedTag!!.id != TRASH_ID.toLong())
+        updateNewNoteButton(isSearching = mSearchMenuItem?.isActionViewExpanded == true)
 
         if (fromNavSelect) {
             getNoteListFragment().refreshListFromNavSelect()
@@ -1052,13 +1058,13 @@ class NotesActivity :
         val emptyTagsDivider = findViewById<View>(R.id.empty_tags_hint_divider)
         val emptyTagsHint = findViewById<View>(R.id.empty_tags_hint_text)
 
-        if (mTagsAdapter!!.getCountCustom() > 0) {
-            val tagsHeader = mNavigationMenu!!.add(GROUP_SECONDARY, TAGS_ID, Menu.NONE, getString(R.string.tags))
-                .setActionView(R.layout.drawer_action_edit).setEnabled(false)
-            tagsHeader.actionView!!.findViewById<View>(R.id.edit).setOnClickListener {
-                startActivity(Intent(this@NotesActivity, TagsActivity::class.java))
-            }
+        val tagsHeader = mNavigationMenu!!.add(GROUP_SECONDARY, TAGS_ID, Menu.NONE, getString(R.string.tags))
+            .setActionView(R.layout.drawer_action_edit).setEnabled(false)
+        tagsHeader.actionView!!.findViewById<View>(R.id.edit).setOnClickListener {
+            startActivity(Intent(this@NotesActivity, TagsActivity::class.java))
+        }
 
+        if (mTagsAdapter!!.getCountCustom() > 0) {
             for (i in 0 until mTagsAdapter!!.getCount()) {
                 val name = mTagsAdapter!!.getItem(i).name
                 val id = mTagsAdapter!!.getItem(i).id.toInt()
@@ -1304,11 +1310,7 @@ class NotesActivity :
                     updateActionsForLargeLandscape(menu)
                 }
 
-                // Show floating action button and list bottom padding.
-                if (mNoteListFragment != null) {
-                    mNoteListFragment!!.setFloatingActionButtonVisible(true)
-                    mNoteListFragment!!.showListPadding(true)
-                }
+                updateNewNoteButton(isSearching = false)
 
                 mTabletSearchQuery = ""
                 mSearchView!!.setQuery("", false)
@@ -1726,7 +1728,7 @@ class NotesActivity :
             fragmentTransaction.commitNowAllowingStateLoss()
         }
 
-        getNoteListFragment().setLongClickable(mSelectedTag!!.id != TRASH_ID.toLong())
+        updateNewNoteButton(isSearching = mSearchMenuItem?.isActionViewExpanded == true)
         getNoteListFragment().refreshList()
         setSelectedTagActive()
     }

@@ -4,8 +4,10 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.os.Looper
+import android.text.Editable
 import android.text.Spannable
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.view.ContextThemeWrapper
 import androidx.test.core.app.ApplicationProvider
@@ -20,6 +22,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.Collections
 
 /**
  * Pins the instance lifecycle of [MatchOffsetHighlighter]: construction, start/stop driving the
@@ -62,6 +65,30 @@ class MatchOffsetHighlighterLifecycleTest {
         val span = spansOn(editText.editableText).single()
         assertEquals(6, editText.editableText.getSpanStart(span))
         assertEquals(11, editText.editableText.getSpanEnd(span))
+    }
+
+    @Test
+    fun theWorkerThreadDoesNotReadTheLiveText() {
+        val backgroundReads = Collections.synchronizedList(mutableListOf<String>())
+        editText.setEditableFactory(object : Editable.Factory() {
+            override fun newEditable(source: CharSequence): Editable = object : SpannableStringBuilder(source) {
+                override fun toString(): String {
+                    if (Looper.myLooper() != Looper.getMainLooper()) {
+                        backgroundReads.add(Thread.currentThread().name)
+                    }
+                    return super.toString()
+                }
+            }
+        })
+        editText.setText("Lorem ipsum dolor sit amet")
+        val highlighter = MatchOffsetHighlighter(spanFactory, editText)
+
+        highlighter.highlightMatches("1 0 6 5", 1)
+        awaitWorkerThread(highlighter)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(emptyList<String>(), backgroundReads.toList())
+        assertEquals(1, spansOn(editText.editableText).size)
     }
 
     @Test
@@ -203,6 +230,7 @@ class MatchOffsetHighlighterLifecycleTest {
 
     private fun setState(highlighter: MatchOffsetHighlighter, spannable: SpannableString, matches: String, index: Int) {
         setField(highlighter, "mSpannable", spannable)
+        setField(highlighter, "mSpannableCopy", SpannableString(spannable.toString()))
         setField(highlighter, "mMatches", matches)
         setField(highlighter, "mPlainText", spannable.toString())
         setField(highlighter, "mIndex", index)

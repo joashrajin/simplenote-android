@@ -5,30 +5,21 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
-import android.text.Editable
 import android.text.Html
-import android.text.TextWatcher
-import android.util.Patterns
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import androidx.core.content.ContextCompat
-import androidx.fragment.app.DialogFragment
-import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
-import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.SignupUiState
 import com.automattic.simplenote.viewmodels.SignupViewModel
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.textfield.TextInputLayout
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
@@ -38,15 +29,26 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.util.Locale
 
-class SignupFragment : Fragment() {
+class SignupFragment : MagicLinkableFragment() {
     private val viewModel: SignupViewModel by viewModels()
 
-    private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
-
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
+    override fun inflateLayout(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         val view = inflater.inflate(R.layout.fragment_signup, container, false)
-        initUi(view)
+        initFooter(view.findViewById(com.simperium.R.id.text_footer))
         return view
+    }
+
+    override fun actionButtonText(): String = getString(R.string.simperium_button_signup)
+
+    override fun onActionButtonClicked(view: View, emailEditText: EditText) {
+        if (NetworkUtils.isNetworkAvailable(requireContext())) {
+            showProgressDialog(getString(R.string.simperium_dialog_progress_signing_up))
+            val email = emailEditText.text.toString()
+            LoginLinkRequests.record(requireContext(), email)
+            signupUser(email)
+        } else {
+            showDialogError(getString(R.string.simperium_dialog_message_network))
+        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -59,7 +61,7 @@ class SignupFragment : Fragment() {
                     viewModel.resetState()
                     hideDialogProgress()
                     DisplayUtils.hideKeyboard(view)
-                    showConfirmationScreen(state.email)
+                    showConfirmationScreen(state.email, true)
                 }
                 is SignupUiState.Error -> {
                     viewModel.resetState()
@@ -67,64 +69,6 @@ class SignupFragment : Fragment() {
                 }
                 is SignupUiState.Waiting -> Unit
             }
-        }
-    }
-
-    private fun initUi(view: View) {
-        initFooter(view.findViewById<TextView>(com.simperium.R.id.text_footer))
-        initSignupButton(view)
-    }
-
-    private fun initSignupButton(view: View) {
-        val emailEditText = view.findViewById<TextInputLayout>(R.id.input_email).editText!!
-        val signupButton = view.findViewById<Button>(R.id.button)
-        setButtonState(signupButton, emailEditText.text)
-        listenToEmailChanges(emailEditText, signupButton)
-        listenToSignupClick(signupButton, emailEditText)
-    }
-
-    private fun listenToEmailChanges(emailEditText: EditText, signupButton: Button) {
-        emailEditText.addTextChangedListener(object : TextWatcher {
-            override fun afterTextChanged(s: Editable) {
-                setButtonState(signupButton, s)
-            }
-
-            override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {}
-        })
-    }
-
-    private fun listenToSignupClick(signupButton: Button, emailEditText: EditText) {
-        signupButton.setOnClickListener {
-            if (NetworkUtils.isNetworkAvailable(requireContext())) {
-                showProgressDialog()
-                val email = emailEditText.text.toString()
-                LoginLinkRequests.record(requireContext(), email)
-                signupUser(email)
-            } else {
-                showDialogError(getString(R.string.simperium_dialog_message_network))
-            }
-        }
-    }
-
-    private fun showProgressDialog() {
-        val fragment = SimplenoteProgressDialogFragment.newInstance(
-            getString(R.string.simperium_dialog_progress_signing_up)
-        )
-        progressDialogFragment = fragment
-        fragment.setStyle(DialogFragment.STYLE_NO_TITLE, R.style.Simperium)
-        fragment.show(parentFragmentManager, SimplenoteProgressDialogFragment.TAG)
-    }
-
-    private fun hideDialogProgress() {
-        // After a configuration change this is a new fragment instance, so look up the retained dialog by tag.
-        val fragment = progressDialogFragment
-            ?: parentFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
-                as? SimplenoteProgressDialogFragment
-            ?: return
-        if (!fragment.isHidden) {
-            fragment.dismiss()
-            progressDialogFragment = null
         }
     }
 
@@ -164,30 +108,6 @@ class SignupFragment : Fragment() {
         } else {
             Locale.getDefault().language
         }
-    }
-
-    private fun showDialogError(message: String) {
-        hideDialogProgress()
-        MaterialAlertDialogBuilder(requireActivity())
-            .setTitle(R.string.simperium_dialog_title_error)
-            .setMessage(message)
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
-    }
-
-    private fun showConfirmationScreen(email: String) {
-        val confirmationFragment = ConfirmationFragment.newInstance(email, true)
-        parentFragmentManager.beginTransaction()
-            .replace(R.id.fragment_container, confirmationFragment, SimplenoteSignupActivity.SIGNUP_FRAGMENT_TAG)
-            .commit()
-    }
-
-    private fun setButtonState(signupButton: Button, email: CharSequence) {
-        signupButton.isEnabled = isValidEmail(email)
-    }
-
-    private fun isValidEmail(text: CharSequence): Boolean {
-        return Patterns.EMAIL_ADDRESS.matcher(text).matches()
     }
 
     private fun initFooter(footer: TextView) {

@@ -12,6 +12,10 @@ import java.time.Duration
  * It sees coroutines on Dispatchers.IO and Default, thread pools and executors, java.util.Timer tasks while they run
  * and Simperium's change threads. It doesn't see work that waits for a timer, so the quiet time has to be longer than
  * any real-time delay that matters. A wait that a test holds on a latch doesn't count as work.
+ *
+ * A thread that was just handed a task still looks idle until the system runs it. So the quiet time also has to hold a
+ * number of idle looks in a row, which stretches it when the test's own thread or the whole JVM is held up. That
+ * doesn't help if only the woken thread is starved while the looking goes on: only the quiet time's length covers that.
  */
 object RobolectricTestSync {
     private val QUIET: Duration = Duration.ofMillis(100)
@@ -45,7 +49,10 @@ object RobolectricTestSync {
      */
     fun awaitQuiet(quiet: Duration = QUIET, runMainLooper: Boolean = true) {
         val deadline = System.nanoTime() + TIMEOUT.toNanos()
+        // Half of the looks that fit into the quiet time when nothing holds them up.
+        val looks = (quiet.toMillis() + 2 * POLL_MILLIS - 1) / (2 * POLL_MILLIS)
         var quietSince: Long? = null
+        var idleLooks = 0L
         while (true) {
             val looper = shadowOf(Looper.getMainLooper())
             if (runMainLooper) looper.idle()
@@ -53,9 +60,10 @@ object RobolectricTestSync {
             val now = System.nanoTime()
             if (working.isEmpty() && (!runMainLooper || looper.isIdle)) {
                 val since = quietSince ?: now.also { quietSince = it }
-                if (now - since >= quiet.toNanos()) return
+                if (++idleLooks >= looks && now - since >= quiet.toNanos()) return
             } else {
                 quietSince = null
+                idleLooks = 0
             }
             if (now > deadline) throw AssertionError("Background work did not end: " + describe(working))
             Thread.sleep(POLL_MILLIS)

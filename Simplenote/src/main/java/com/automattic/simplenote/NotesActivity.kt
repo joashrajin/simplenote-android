@@ -1960,8 +1960,8 @@ class NotesActivity :
             dismissPaneSheets()
         }
 
-        if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT && mNoteEditorFragment != null) {
-            // Remove the editor fragment when rotating back to portrait
+        if (!DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment != null) {
+            // Remove the editor fragment, which saves its note, when leaving two panes
             mCurrentNote = null
             if (mNoteListFragment != null) {
                 mNoteListFragment!!.setActivateOnItemClick(false)

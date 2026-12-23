@@ -6,6 +6,7 @@ import android.os.Looper
 import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.SeekBar
 import androidx.lifecycle.lifecycleScope
@@ -29,6 +30,7 @@ import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
@@ -384,8 +386,7 @@ class NotesActivityTabletResumeSelectionTest {
 
         reopenInPortraitAfterProcessDeath()
 
-        assertEquals(emptyList<NoteEditorFragment>(), panes())
-        assertListFillsTheScreen()
+        assertOnlyTheNoteList()
         assertEquals(null, activatedKey())
         assertEquals(SECOND_CONTENT + TYPED, storedContent(SECOND_KEY))
         assertEquals(FIRST_CONTENT, storedContent(FIRST_KEY))
@@ -407,8 +408,7 @@ class NotesActivityTabletResumeSelectionTest {
 
         reopenInPortraitAfterProcessDeath()
 
-        assertEquals(emptyList<NoteEditorFragment>(), panes())
-        assertListFillsTheScreen()
+        assertOnlyTheNoteList()
 
         turnToLandscape()
         returnFromHome()
@@ -439,6 +439,7 @@ class NotesActivityTabletResumeSelectionTest {
         openNotes()
         pane().shareNote()
         idle()
+        assertNotNull(openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG))
 
         reopenInPortraitAfterProcessDeath()
 
@@ -457,6 +458,68 @@ class NotesActivityTabletResumeSelectionTest {
         assertEquals(null, openSheet<InfoBottomSheetDialog>(InfoBottomSheetDialog.TAG))
     }
 
+    // E.g. half a split screen, a freeform window or a folded foldable: still landscape, but too small for two panes.
+    @Test
+    fun returningInASmallLandscapeWindowAfterProcessDeathLeavesOnlyTheNoteList() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        typeInPane(TYPED)
+
+        reopenAfterProcessDeath(SMALL_LANDSCAPE)
+
+        assertOnlyTheNoteList()
+        assertEquals(SECOND_CONTENT + TYPED, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun beingRebuiltInASmallLandscapeWindowLeavesOnlyTheNoteList() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        typeInPane(TYPED)
+
+        RuntimeEnvironment.setQualifiers(SMALL_LANDSCAPE)
+        controller.recreate()
+        settle()
+
+        assertOnlyTheNoteList()
+        assertEquals(SECOND_CONTENT + TYPED, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun shrinkingTheWindowBelowLargeSavesAndClosesThePane() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        typeInPane(TYPED)
+        val activity = controller.get()
+
+        resizeTo(SMALL_LANDSCAPE)
+
+        assertSame(activity, controller.get())
+        assertOnlyTheNoteList()
+        assertEquals(SECOND_CONTENT + TYPED, storedContent(SECOND_KEY))
+
+        resizeTo(LARGE_LANDSCAPE)
+        selectInList(THIRD_KEY)
+        waitUntil("the pane shows the third note's text") { paneText() == THIRD_CONTENT }
+        typeInPane(TYPED)
+
+        assertEquals(THIRD_CONTENT + TYPED, settledStoredContent(THIRD_KEY))
+        assertEquals(SECOND_CONTENT + TYPED, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun shrinkingTheWindowUnderTheHistorySheetKeepsTheNoteAsItWas() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        previewOlderRevisionOfThePaneNote()
+
+        resizeTo(SMALL_LANDSCAPE)
+
+        assertOnlyTheNoteList()
+        assertEquals(null, openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG))
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+    }
+
     // E.g. another theme while the tablet turns: the activity is rebuilt, in the same process.
     @Test
     fun beingRebuiltInPortraitLeavesOnlyTheNoteList() {
@@ -468,8 +531,7 @@ class NotesActivityTabletResumeSelectionTest {
         controller.recreate()
         settle()
 
-        assertEquals(emptyList<NoteEditorFragment>(), panes())
-        assertListFillsTheScreen()
+        assertOnlyTheNoteList()
         assertEquals(SECOND_CONTENT + TYPED, storedContent(SECOND_KEY))
     }
 
@@ -481,18 +543,34 @@ class NotesActivityTabletResumeSelectionTest {
         val content = paneContent()
         assertEquals(true, content.requestFocus())
         typeInPane(TYPED)
+        val keyboard = application.getSystemService(InputMethodManager::class.java)
+        keyboard.showSoftInput(content, 0)
 
         selectAndLeaveTheSelection(THIRD_KEY)
 
         assertEquals(true, pane().isPlaceholderVisible())
         assertEquals(SECOND_CONTENT + TYPED, settledStoredContent(SECOND_KEY))
         assertEquals(false, content.hasFocus())
+        assertEquals(false, shadowOf(keyboard).isSoftInputVisible)
         assertEquals(false, content.requestFocus())
         assertEquals(false, paneView<View>(R.id.tag_input).requestFocus())
 
         selectInList(FIRST_KEY)
 
         assertEquals(true, content.requestFocus())
+    }
+
+    @Test
+    fun aPaneRebuiltWithoutANoteKeepsItsFieldsOutOfReach() {
+        openNotes()
+        selectAndLeaveTheSelection(SECOND_KEY)
+
+        controller.recreate()
+        settle()
+
+        assertEquals(true, pane().isPlaceholderVisible())
+        assertEquals(false, paneContent().requestFocus())
+        assertEquals(false, paneView<View>(R.id.tag_input).requestFocus())
     }
 
     @Test
@@ -604,19 +682,33 @@ class NotesActivityTabletResumeSelectionTest {
 
     // Two panes in landscape, Home, the process is killed, and the app is opened again with the tablet upright.
     private fun reopenInPortraitAfterProcessDeath() {
+        reopenAfterProcessDeath("+port")
+    }
+
+    private fun reopenAfterProcessDeath(qualifiers: String) {
         val savedState = Bundle()
         controller.pause().stop().saveInstanceState(savedState).destroy()
         settle()
-        RuntimeEnvironment.setQualifiers("+port")
+        RuntimeEnvironment.setQualifiers(qualifiers)
         controller = Robolectric.buildActivity(NotesActivity::class.java)
             .create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
+        waitUntil("the reopened list shows the notes") { listKeys().size == 3 }
         settle()
     }
 
     private fun turnToLandscape() {
-        RuntimeEnvironment.setQualifiers("+land")
+        resizeTo("+land")
+    }
+
+    private fun resizeTo(qualifiers: String) {
+        RuntimeEnvironment.setQualifiers(qualifiers)
         controller.configurationChange()
         settle()
+    }
+
+    private fun assertOnlyTheNoteList() {
+        assertEquals(emptyList<NoteEditorFragment>(), panes())
+        assertListFillsTheScreen()
     }
 
     private fun typeInPane(text: String) {
@@ -841,6 +933,8 @@ class NotesActivityTabletResumeSelectionTest {
         private const val SECOND_CONTENT = "Second note"
         private const val THIRD_CONTENT = "Third note"
         private const val TAG_NAME = "work"
+        private const val LARGE_LANDSCAPE = "+w960dp-h600dp-large-land"
+        private const val SMALL_LANDSCAPE = "+w640dp-h360dp-normal-land"
         private const val TYPED = ", typed in the pane"
         private const val OLDER_REVISION = "Second note, oldest revision"
         private const val NEWER_REVISION = "Second note, newer revision"

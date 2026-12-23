@@ -8,13 +8,21 @@ import android.util.Log
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.repositories.AccountRepository
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.utils.AuthUtils
+import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.LoginLinkRequests
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.simperium.Simperium
+import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
 import net.openid.appauth.RedirectUriReceiverActivity
 import java.lang.IllegalArgumentException
 import java.nio.charset.StandardCharsets
@@ -25,6 +33,10 @@ const val TAG = "DeepLinkActivity"
 @AndroidEntryPoint
 class DeepLinkActivity : AppCompatActivity() {
     @Inject lateinit var accountRepository: AccountRepository
+
+    @Inject lateinit var notesRepository: NotesRepository
+
+    @Inject lateinit var simperium: Simperium
 
     private var loginLinkDialog: AlertDialog? = null
 
@@ -64,6 +76,9 @@ class DeepLinkActivity : AppCompatActivity() {
                         email.lowercase() != accountRepository.userEmail()?.lowercase()
                     ) {
                         intent.putExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, true)
+                    } else if (isForAnotherStoredAccount(email)) {
+                        Log.w(TAG, "Ignoring login link for another account while a login is stored")
+                        intent.putExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, !isStoredLoginRejected())
                     } else if (token.isNullOrBlank()) {
                         Log.w(TAG, "Ignoring login link without a token")
                     } else if (accountRepository.isLoggedIn()) {
@@ -80,6 +95,10 @@ class DeepLinkActivity : AppCompatActivity() {
                     }
                     startNotesActivity(intent)
                 }
+            }
+            NOTE_SCHEME -> {
+                handleNoteLink(uri)
+                return
             }
         }
         finish()
@@ -143,7 +162,13 @@ class DeepLinkActivity : AppCompatActivity() {
         }
         val authCode = uri?.getQueryParameter(AUTH_CODE_QUERY)
         val username = decodedUsername
-        if (!username.isNullOrBlank() && !authCode.isNullOrBlank()) {
+        if (!username.isNullOrBlank() && !authCode.isNullOrBlank() && isForAnotherStoredAccount(username)) {
+            Log.w(TAG, "Ignoring login link for another account while a login is stored")
+            val notesIntent = IntentUtils.maybeAliasedIntent(applicationContext)
+            notesIntent.putExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, !isStoredLoginRejected())
+            startNotesActivity(notesIntent)
+            return false
+        } else if (!username.isNullOrBlank() && !authCode.isNullOrBlank()) {
 
             val intent = Intent(this, SimplenoteAuthenticationActivity::class.java)
             intent.putExtra(SimplenoteAuthenticationActivity.KEY_IS_MAGIC_LINK, true);
@@ -170,6 +195,82 @@ class DeepLinkActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * A stored login can count as logged out: until the server accepts it after a cold start, and after the server
+     * rejects it, when it keeps the old account's token and notes until the note list logs out. A link for another
+     * account opens the note list instead, so that the link's account cannot log in on top of the old notes. A login
+     * that isn't rejected gets the message that an account is already logged in, as it does once it is accepted. A
+     * rejected one gets no message, as the note list's warning about unsynced notes and its logout come first.
+     */
+    private fun isForAnotherStoredAccount(email: String): Boolean {
+        val user = simperium.user
+        return !accountRepository.isLoggedIn() && user.hasAccessToken() && !email.equals(user.email, ignoreCase = true)
+    }
+
+    private fun isStoredLoginRejected(): Boolean = simperium.user.status == User.Status.NOT_AUTHORIZED
+
+    private fun handleNoteLink(uri: Uri) {
+        if (isLoggedOutWhileAccountRequired()) {
+            startNotesActivity(IntentUtils.maybeAliasedIntent(applicationContext))
+            finish()
+            return
+        }
+
+        val noteId = extractNoteId(uri)
+        if (noteId == null) {
+            showOpenNoteErrorAndOpenNotesList()
+            return
+        }
+
+        lifecycleScope.launch {
+            val note = notesRepository.getNote(noteId)
+            if (note == null) {
+                showOpenNoteErrorAndOpenNotesList()
+                return@launch
+            }
+
+            if (DisplayUtils.isLargeScreenLandscape(this@DeepLinkActivity)) {
+                val notesIntent = IntentUtils.maybeAliasedIntent(applicationContext).apply {
+                    putExtra(NotesActivity.KEY_OPEN_NOTE_ID, note.simperiumKey)
+                }
+                startNotesActivity(notesIntent)
+            } else {
+                val editorIntent = Intent(this@DeepLinkActivity, NoteEditorActivity::class.java).apply {
+                    putExtra(NoteEditorFragment.ARG_IS_FROM_WIDGET, false)
+                    putExtra(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey)
+                    putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled)
+                    putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled)
+                    addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(editorIntent)
+            }
+            finish()
+        }
+    }
+
+    private fun extractNoteId(uri: Uri): String? {
+        val encodedPath = uri.encodedPath ?: return null
+        if (!encodedPath.startsWith("/")) {
+            return null
+        }
+        val noteId = encodedPath.removePrefix("/")
+        return if (NOTE_ID_PATTERN.matches(noteId)) noteId else null
+    }
+
+    private fun isLoggedOutWhileAccountRequired(): Boolean {
+        val user = simperium.user
+        return !accountRepository.isLoggedIn() &&
+            PrefUtils.getBoolPref(this, PrefUtils.PREF_ACCOUNT_REQUIRED, false) &&
+            user.status == User.Status.NOT_AUTHORIZED &&
+            !user.hasAccessToken()
+    }
+
+    private fun showOpenNoteErrorAndOpenNotesList() {
+        Toast.makeText(this, R.string.open_note_error, Toast.LENGTH_SHORT).show()
+        startNotesActivity(IntentUtils.maybeAliasedIntent(applicationContext))
+        finish()
+    }
+
     private fun handlePasswordReset() {
         val intent = IntentUtils.maybeAliasedIntent(applicationContext)
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -183,9 +284,12 @@ class DeepLinkActivity : AppCompatActivity() {
     companion object {
         private const val AUTHENTICATION_SCHEME = "auth"
         private const val LOGIN_SCHEME = "login"
+        private const val NOTE_SCHEME = "note"
         private const val VERIFIED_WEB_SCHEME = "app.simplenote.com"
 
         private const val USERNAME_KEY_QUERY = "email"
         private const val AUTH_CODE_QUERY = "auth_code"
+
+        private val NOTE_ID_PATTERN = Regex("^${SimplenoteLinkify.SIMPLENOTE_LINK_ID}$")
     }
 }

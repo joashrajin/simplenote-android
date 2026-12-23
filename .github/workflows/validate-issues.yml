@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   check-labels-on-issues:
-    uses: Automattic/dangermattic/.github/workflows/reusable-check-labels-on-issues.yml@v1
+    uses: Automattic/dangermattic/.github/workflows/reusable-check-labels-on-issues.yml@595269bb89f8efffd47556e4182f0085053d2313 # v1
     with:
       label-format-list: '[
         "^\\[.+\\]",

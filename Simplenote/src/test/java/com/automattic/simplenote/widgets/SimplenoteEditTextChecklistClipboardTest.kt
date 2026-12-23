@@ -14,8 +14,10 @@ import android.os.Parcel
 import android.text.Editable
 import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.BackgroundColorSpan
 import android.text.style.StyleSpan
 import android.view.ActionMode
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.textclassifier.TextClassifier
@@ -23,6 +25,8 @@ import android.widget.FrameLayout
 import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
+import com.automattic.simplenote.utils.MatchOffsetHighlighter
+import com.automattic.simplenote.utils.TextHighlighter
 import com.automattic.simplenote.utils.ThemeUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,6 +73,8 @@ class SimplenoteEditTextChecklistClipboardTest {
 
         paste(editText, editText.length())
         assertSaved(editText, "bread\n- [ ] milk\n  - [x] eggs\n")
+
+        assertUndoneAndRedone(editText, LIST)
     }
 
     @Test
@@ -109,16 +115,76 @@ class SimplenoteEditTextChecklistClipboardTest {
     }
 
     @Test
-    fun undoAndRedoAfterACutKeepTheBoxes() {
+    fun aSelectionThatTouchesACheckboxDoesNotTakeItAlong() {
         val editText = editor(LIST)
-        cut(editText, 0, at(editText, "bread"))
+        val first = at(editText, "milk") - 2
+        val second = at(editText, "eggs") - 2
 
-        repeat(2) {
-            undo(editText)
-            assertSaved(editText, LIST)
+        copy(editText, first + 1, second)
+        assertEquals(" milk\n  ", clipText())
 
-            redo(editText)
-            assertSaved(editText, "bread\n")
+        copy(editText, first, second)
+        assertEquals("- [ ] milk\n  ", clipText())
+
+        copy(editText, first + 1, second + 1)
+        assertEquals(" milk\n  - [x]", clipText())
+
+        cut(editText, first + 1, second)
+        assertSaved(editText, "- [ ]- [x] eggs\nbread\n")
+    }
+
+    @Test
+    fun aCopyInsideASearchHighlightIsTheSame() {
+        val editText = editor(LIST)
+        val colors = TextHighlighter(
+            activity,
+            R.attr.editorSearchHighlightForegroundColor,
+            R.attr.editorSearchHighlightBackgroundColor,
+        )
+        MatchOffsetHighlighter.highlightMatches(editText.text!!, "0 0 ${LIST.indexOf("eggs")} 4", LIST, 0, colors)
+        val word = at(editText, "eggs")
+        assertEquals(listOf(word to word + 4), ranges(editText, BackgroundColorSpan::class.java))
+
+        copy(editText, word + 1, word + 3)
+        assertEquals("gg", clipText())
+
+        copy(editText, word - 2, word + 2)
+        assertEquals("- [x] eg", clipText())
+    }
+
+    // The heading keeps the selection off the start of the note: Android 9 and 10 do not count one that ends there.
+    @Test
+    fun aSelectionMadeUpwardsWithShiftAndTheArrowsIsCopiedAndCutByTheKeyboard() {
+        val editText = editor("Shopping\n$LIST")
+        val anchor = at(editText, "\nbread")
+        val lineStart = at(editText, "milk") - 2
+        editText.setSelection(anchor)
+
+        holdShift(editText, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MOVE_HOME)
+        assertEquals(anchor to lineStart, editText.selectionStart to editText.selectionEnd)
+
+        ctrl(editText, KeyEvent.KEYCODE_C)
+        assertEquals("- [ ] milk\n  - [x] eggs", clipText())
+        assertEquals(anchor to lineStart, editText.selectionStart to editText.selectionEnd)
+
+        ctrl(editText, KeyEvent.KEYCODE_X)
+        assertEquals("- [ ] milk\n  - [x] eggs", clipText())
+        assertSaved(editText, "Shopping\n\nbread\n")
+    }
+
+    @Test
+    fun undoAndRedoAfterACutKeepTheBoxes() {
+        for ((from, to, left) in listOf(Triple("", "bread", "bread\n"), Triple("lk", "gs", "- [ ] migs\nbread\n"))) {
+            val editText = editor(LIST)
+            cut(editText, at(editText, from), at(editText, to))
+
+            repeat(2) {
+                undo(editText)
+                assertSaved(editText, LIST)
+
+                redo(editText)
+                assertSaved(editText, left)
+            }
         }
     }
 
@@ -224,7 +290,7 @@ class SimplenoteEditTextChecklistClipboardTest {
         assertSaved(editText, LIST)
     }
 
-    /** Undoes until [before] is back and redoes to the end, checking at each step that what is shown is saved. */
+    /** Twice over, undoes until [before] is back and redoes to the end, checking that what is shown is saved. */
     private fun assertUndoneAndRedone(editText: SimplenoteEditText, before: String) {
         val states = mutableListOf(editText.plainTextContent)
         while (states.last() != before && states.size < 5) {
@@ -234,9 +300,17 @@ class SimplenoteEditTextChecklistClipboardTest {
         }
         assertEquals(before, states.last())
 
-        for (state in states.dropLast(1).reversed()) {
-            redo(editText)
-            assertSaved(editText, state)
+        repeat(2) { round ->
+            if (round > 0) {
+                for (state in states.drop(1)) {
+                    undo(editText)
+                    assertSaved(editText, state)
+                }
+            }
+            for (state in states.dropLast(1).reversed()) {
+                redo(editText)
+                assertSaved(editText, state)
+            }
         }
     }
 
@@ -252,6 +326,24 @@ class SimplenoteEditTextChecklistClipboardTest {
         }
         assertTrue(editText.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, arguments))
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun holdShift(editText: SimplenoteEditText, vararg keys: Int) {
+        val shift = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        fun send(action: Int, key: Int) = editText.dispatchKeyEvent(KeyEvent(0, 0, action, key, 0, shift))
+
+        send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT)
+        for (key in keys) {
+            send(KeyEvent.ACTION_DOWN, key)
+            send(KeyEvent.ACTION_UP, key)
+        }
+        send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT)
+    }
+
+    private fun ctrl(editText: SimplenoteEditText, key: Int) {
+        val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        assertTrue(editText.dispatchKeyShortcutEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, key, 0, ctrl)))
+        sendClipThroughAParcel()
     }
 
     private fun at(editText: SimplenoteEditText, found: String) = editText.text.toString().indexOf(found)

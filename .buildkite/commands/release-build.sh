@@ -52,3 +52,6 @@ ruby -rjson -e '
   }
   File.write(ARGV[4], "#{JSON.pretty_generate(provenance)}\n")
 ' "$APK_FILENAME" "$APP_VERSION" "$BUILD_CODE" "$APK_SHA256" "$PROVENANCE_PATH"
+
+# Existing download links use the unversioned name
+cp "$APK_PATH" "$OUTPUT_DIR/simplenote.apk"

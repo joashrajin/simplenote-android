@@ -23,6 +23,7 @@ steps:
     priority: 1
     plugins: [$CI_TOOLKIT_PLUGIN]
     artifact_paths:
+      - "build/simplenote.apk"
       - "build/simplenote-*.apk"
       - "build/simplenote-*.apk.sha256"
       - "build/simplenote-*.provenance.json"

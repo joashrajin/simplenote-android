@@ -3,8 +3,10 @@ package com.automattic.simplenote
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.AuthUtils
+import com.simperium.android.WebSocketManager
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.ChannelProvider
 import com.simperium.client.Syncable
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -14,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Logs out as the app does, over the Simperium client the app builds, with its own pool and database. Robolectric's
@@ -46,6 +49,18 @@ class LogoutWithWaitingSavesTest {
 
         assertEquals(listOf(NEW_KEY), keys(notes))
         assertEquals(emptyList<String>(), keys(application.mBuckets.tags))
+    }
+
+    @Test
+    fun theAppsSocketsTellWhichLoginTheirMessagesBelongTo() {
+        val application = ApplicationProvider.getApplicationContext<Simplenote>()
+        val guardedChannels = ReflectionHelpers.getField<ChannelProvider>(application.mSimperium, "mChannelProvider")
+        val sockets = ReflectionHelpers.getField<WebSocketManager>(guardedChannels, "\$\$delegate_0")
+        val provider = ReflectionHelpers.getField<Any>(sockets, "mConnectionProvider")
+
+        assertTrue(provider.javaClass.name, provider.javaClass.name.startsWith(BackgroundWrites::class.java.name))
+        val queue = ReflectionHelpers.getField<Any>(sockets, "mSerializer")
+        assertTrue(queue.javaClass.name, queue.javaClass.name.startsWith(BackgroundWrites::class.java.name))
     }
 
     private fun waitUntilStored(notes: Bucket<Note>) {

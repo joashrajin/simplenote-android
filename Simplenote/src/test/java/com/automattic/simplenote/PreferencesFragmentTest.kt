@@ -17,7 +17,9 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.ListPreference
 import androidx.preference.Preference
+import androidx.preference.PreferenceManager
 import androidx.preference.SwitchPreferenceCompat
+import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
@@ -618,6 +620,18 @@ class PreferencesFragmentTest {
             { AnalyticsTracker.track(eq(Stat.SETTINGS_SEARCH_SORT_MODE), any(), any()) },
             never(),
         )
+    }
+
+    // The editor shares this default: see NoteEditorFragmentDetectLinksTest.
+    @Test
+    fun detectLinksStartsOnAndIsStoredWhenSettingsOpens() {
+        val stored = PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+        assertFalse(stored.contains(PrefUtils.PREF_DETECT_LINKS))
+
+        launch()
+
+        assertTrue(preference<SwitchPreferenceCompat>(PrefUtils.PREF_DETECT_LINKS).isChecked)
+        assertTrue(stored.getBoolean(PrefUtils.PREF_DETECT_LINKS, false))
     }
 
     // The listener reads the switch before the change lands, so it tracks when a checked switch is turned off.

@@ -8,10 +8,13 @@ import com.automattic.simplenote.repositories.NoteChange
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
+import com.automattic.simplenote.utils.PendingShareStore
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectNameInvalid
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -161,6 +164,72 @@ class NotesActivityStreams(
     }
 
     /**
+     * Saves the shares that waited in [shares] for a login. A share leaves [shares] only once the bucket has stored
+     * its note, and its note has a key of its own, so a share that is still there because the app was killed is
+     * created again only if its note is missing. [onCreated] gets the new notes, oldest share first, and whether any
+     * could not be created; like for [createNoteFromShare], it is skipped when the activity is gone.
+     */
+    fun createNotesFromPendingShares(
+        shares: PendingShareStore,
+        onCreated: (notes: List<Note>, hasFailed: Boolean) -> Unit,
+    ) {
+        scope.launch {
+            var hasFailed = false
+            val notes = withContext(NonCancellable) {
+                // Another note list can be doing the same.
+                pendingShareMutex.withLock {
+                    shares.all().mapNotNull { share ->
+                        try {
+                            if (notesRepository.getNote(share.noteKey) == null) {
+                                notesRepository.createNote(share.text, share.noteKey)
+                            } else {
+                                null
+                            }
+                        } catch (exception: CancellationException) {
+                            throw exception
+                        } catch (exception: Exception) {
+                            AppLog.add(Type.SYNC, "Failed to save a share after login: ${exception.message}")
+                            hasFailed = true
+                            null
+                        }
+                    }
+                }
+            }
+            if (isActive) {
+                onCreated(notes, hasFailed)
+            }
+            withContext(NonCancellable) {
+                removeStoredShares(shares)
+            }
+        }
+    }
+
+    // The bucket stores a note in the background, some time after createNote returns. A share left here after the last
+    // attempt goes the next time.
+    private suspend fun removeStoredShares(shares: PendingShareStore) {
+        for (waitMillis in STORED_NOTE_WAITS_MILLIS) {
+            delay(waitMillis)
+            shares.all().forEach { share ->
+                if (isStored(share.noteKey)) {
+                    shares.remove(share.noteKey)
+                }
+            }
+            if (shares.all().isEmpty()) {
+                return
+            }
+        }
+    }
+
+    private suspend fun isStored(key: String): Boolean = try {
+        notesRepository.getStoredNote(key) != null
+    } catch (exception: CancellationException) {
+        throw exception
+    } catch (exception: Exception) {
+        AppLog.add(Type.SYNC, "Failed to look up the note of a share: ${exception.message}")
+        false
+    }
+
+    /**
      * The trash/restore toggle behind the activity's trashNote. Hands back the re-read note so
      * the activity can refresh its current-note reference the way the legacy code observed the
      * mutation through the shared instance it saved.
@@ -227,5 +296,7 @@ class NotesActivityStreams(
     companion object {
         const val WELCOME_NOTE_KEY = "welcome-android"
         private val previewWriteMutex = Mutex()
+        private val pendingShareMutex = Mutex()
+        private val STORED_NOTE_WAITS_MILLIS = listOf(0L, 100L, 400L, 1_500L, 5_000L)
     }
 }

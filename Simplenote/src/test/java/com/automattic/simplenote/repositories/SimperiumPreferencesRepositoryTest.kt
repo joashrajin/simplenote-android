@@ -2,10 +2,15 @@ package com.automattic.simplenote.repositories
 
 import android.content.SharedPreferences
 import com.automattic.simplenote.CoroutineTestRule
+import com.automattic.simplenote.Simplenote
+import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.di.DataModule
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.crashlogging.SimplenoteCrashLoggingDataProvider
+import com.automattic.simplenote.utils.locale.LocaleProvider
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -23,11 +28,15 @@ import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeastOnce
+import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import javax.inject.Provider
+import javax.inject.Singleton
 
 @ExperimentalCoroutinesApi
 class SimperiumPreferencesRepositoryTest {
@@ -334,6 +343,12 @@ class SimperiumPreferencesRepositoryTest {
         verify(preferencesBucket).removeOnNetworkChangeListener(networkListener)
     }
 
+    private fun captureBucketListener(): Bucket.Listener<Preferences> =
+        argumentCaptor<Bucket.Listener<Preferences>>().run {
+            verify(preferencesBucket).addListener(capture())
+            firstValue
+        }
+
     @Test
     fun setAnalyticsEnabledCreatesTheMissingPreferencesObject() = runTest {
         whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY)).thenThrow(BucketObjectMissingException())
@@ -346,5 +361,187 @@ class SimperiumPreferencesRepositoryTest {
         assertFalse(created.analyticsEnabled)
         assertFalse(repository.analyticsEnabledSnapshot())
         verify(preferencesBucket, atLeastOnce()).sync(created)
+    }
+
+    @Test
+    fun snapshotUpdatesOnLocalSaveWithoutReadingBucket() {
+        val preferences = storedPreferences()
+        val repository = repository()
+        val listener = captureBucketListener()
+        assertTrue(repository.analyticsEnabledSnapshot())
+
+        preferences.analyticsEnabled = false
+        listener.onSaveObject(preferencesBucket, preferences)
+
+        assertFalse(repository.analyticsEnabledSnapshot())
+        verify(preferencesBucket, times(1)).get(PREFERENCES_OBJECT_KEY)
+    }
+
+    @Test
+    fun snapshotIgnoresSaveAndDeleteForUnrelatedKeys() {
+        val preferences = storedPreferences()
+        preferences.analyticsEnabled = false
+        val repository = repository()
+        val listener = captureBucketListener()
+        val other = Preferences.Schema().build("other_key", JSONObject()).also {
+            it.analyticsEnabled = true
+        }
+
+        listener.onSaveObject(preferencesBucket, other)
+        assertFalse(repository.analyticsEnabledSnapshot())
+
+        listener.onDeleteObject(preferencesBucket, other)
+        assertFalse(repository.analyticsEnabledSnapshot())
+    }
+
+    @Test
+    fun snapshotResetsToEnabledOnDeleteObject() {
+        val preferences = storedPreferences()
+        preferences.analyticsEnabled = false
+        val repository = repository()
+        val listener = captureBucketListener()
+        assertFalse(repository.analyticsEnabledSnapshot())
+
+        listener.onDeleteObject(preferencesBucket, preferences)
+
+        assertTrue(repository.analyticsEnabledSnapshot())
+        verify(preferencesBucket, times(1)).get(PREFERENCES_OBJECT_KEY)
+    }
+
+    @Test
+    fun snapshotResetsToEnabledOnNetworkRemoveForPreferencesKey() {
+        val preferences = storedPreferences()
+        preferences.analyticsEnabled = false
+        val repository = repository()
+        val listener = captureBucketListener()
+
+        listener.onNetworkChange(preferencesBucket, Bucket.ChangeType.REMOVE, "other_key")
+        assertFalse(repository.analyticsEnabledSnapshot())
+
+        listener.onNetworkChange(preferencesBucket, Bucket.ChangeType.REMOVE, PREFERENCES_OBJECT_KEY)
+        assertTrue(repository.analyticsEnabledSnapshot())
+        verify(preferencesBucket, times(1)).get(PREFERENCES_OBJECT_KEY)
+    }
+
+    @Test
+    fun snapshotResetsToEnabledOnNetworkReset() {
+        val preferences = storedPreferences()
+        preferences.analyticsEnabled = false
+        val repository = repository()
+        val listener = captureBucketListener()
+        assertFalse(repository.analyticsEnabledSnapshot())
+
+        listener.onNetworkChange(preferencesBucket, Bucket.ChangeType.RESET, null)
+
+        assertTrue(repository.analyticsEnabledSnapshot())
+        verify(preferencesBucket, times(1)).get(PREFERENCES_OBJECT_KEY)
+    }
+
+    @Test
+    fun snapshotRefreshesOnNetworkInsertModifyAndIndex() {
+        val preferences = storedPreferences()
+        val repository = repository()
+        val listener = captureBucketListener()
+        assertTrue(repository.analyticsEnabledSnapshot())
+
+        preferences.analyticsEnabled = false
+        listener.onNetworkChange(preferencesBucket, Bucket.ChangeType.INSERT, "other_key")
+        assertTrue(repository.analyticsEnabledSnapshot())
+        verify(preferencesBucket, times(1)).get(PREFERENCES_OBJECT_KEY)
+
+        listener.onNetworkChange(preferencesBucket, Bucket.ChangeType.INSERT, PREFERENCES_OBJECT_KEY)
+        assertFalse(repository.analyticsEnabledSnapshot())
+        verify(preferencesBucket, times(2)).get(PREFERENCES_OBJECT_KEY)
+
+        preferences.analyticsEnabled = true
+        listener.onNetworkChange(preferencesBucket, Bucket.ChangeType.MODIFY, "other_key")
+        assertFalse(repository.analyticsEnabledSnapshot())
+        verify(preferencesBucket, times(2)).get(PREFERENCES_OBJECT_KEY)
+
+        listener.onNetworkChange(preferencesBucket, Bucket.ChangeType.MODIFY, PREFERENCES_OBJECT_KEY)
+        assertTrue(repository.analyticsEnabledSnapshot())
+        verify(preferencesBucket, times(3)).get(PREFERENCES_OBJECT_KEY)
+
+        preferences.analyticsEnabled = false
+        listener.onNetworkChange(preferencesBucket, Bucket.ChangeType.INDEX, null)
+        assertFalse(repository.analyticsEnabledSnapshot())
+        verify(preferencesBucket, times(4)).get(PREFERENCES_OBJECT_KEY)
+    }
+
+    @Test
+    fun snapshotFallsBackToEnabledWhenNetworkRefreshFails() {
+        val preferences = storedPreferences()
+        preferences.analyticsEnabled = false
+        val repository = repository()
+        val listener = captureBucketListener()
+        assertFalse(repository.analyticsEnabledSnapshot())
+
+        whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY)).thenThrow(BucketObjectMissingException())
+        listener.onNetworkChange(preferencesBucket, Bucket.ChangeType.MODIFY, PREFERENCES_OBJECT_KEY)
+        assertTrue(repository.analyticsEnabledSnapshot())
+
+        listener.onSaveObject(preferencesBucket, preferences)
+        assertFalse(repository.analyticsEnabledSnapshot())
+
+        doThrow(RuntimeException("bucket unavailable"))
+            .whenever(preferencesBucket)
+            .get(PREFERENCES_OBJECT_KEY)
+        listener.onNetworkChange(preferencesBucket, Bucket.ChangeType.INDEX, null)
+        assertTrue(repository.analyticsEnabledSnapshot())
+    }
+
+    @Test
+    fun bindsPreferencesRepositoryIsScopedAsSingleton() {
+        val method = DataModule::class.java.getDeclaredMethod(
+            "bindsPreferencesRepository",
+            SimperiumPreferencesRepository::class.java,
+        )
+
+        assertTrue(
+            "DataModule.bindsPreferencesRepository must be @Singleton",
+            method.isAnnotationPresent(Singleton::class.java),
+        )
+    }
+
+    @Test
+    fun repeatedSnapshotReadsDoNotQueryBucket() {
+        storedPreferences()
+        val repository = repository()
+
+        repeat(100) {
+            assertTrue(repository.analyticsEnabledSnapshot())
+        }
+
+        verify(preferencesBucket, times(1)).get(PREFERENCES_OBJECT_KEY)
+    }
+
+    @Test
+    fun hotPathAnalyticsAndCrashLoggingChecksPerformZeroBucketReadsAfterSingletonCreation() {
+        storedPreferences()
+        val repository = repository()
+        val app = mock<Simplenote>()
+        whenever(app.bucketsAreInitialized()).thenReturn(true)
+        val crashLoggingDataProvider = SimplenoteCrashLoggingDataProvider(
+            app,
+            mock<LocaleProvider>(),
+            Provider { repository },
+        )
+
+        // Initial construction performs 1 bucket read.
+        verify(preferencesBucket, times(1)).get(PREFERENCES_OBJECT_KEY)
+
+        val previousCheck = AnalyticsTracker.isAnalyticsEnabled
+        AnalyticsTracker.isAnalyticsEnabled = { repository.analyticsEnabledSnapshot() }
+        try {
+            repeat(100) {
+                AnalyticsTracker.track(AnalyticsTracker.Stat.LIST_NOTE_OPENED)
+                assertTrue(crashLoggingDataProvider.analyticsEnabledForCrashLogging())
+            }
+        } finally {
+            AnalyticsTracker.isAnalyticsEnabled = previousCheck
+        }
+
+        // 0 additional bucket reads across 100 track() and 100 crash logging checks.
+        verify(preferencesBucket, times(1)).get(PREFERENCES_OBJECT_KEY)
     }
 }

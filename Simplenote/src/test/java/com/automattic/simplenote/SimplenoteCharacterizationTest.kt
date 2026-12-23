@@ -214,6 +214,26 @@ class SimplenoteCharacterizationTest {
         assertTrue(AppLog.get().contains("Heartbeat stopped"))
     }
 
+    @Test
+    fun onTerminate_removesTheTrackerOnCreateRegistered() {
+        val app = newAttachedApp()
+        val simperium = mock<Simperium>()
+        whenever(simperium.getUser()).thenReturn(mock<User>())
+        app.mSimperium = simperium
+
+        Mockito.mockStatic(AccountStreams::class.java).use {
+            Mockito.mockConstruction(AnalyticsTrackerNosara::class.java).use { constructions ->
+                app.onCreate()
+                val tracker = constructions.constructed().single()
+                assertTrue(liveTrackers().contains(tracker))
+
+                app.onTerminate()
+
+                assertFalse(liveTrackers().contains(tracker))
+            }
+        }
+    }
+
     private fun newAttachedApp(): Simplenote {
         val app = Simplenote()
         val base = RuntimeEnvironment.getApplication().baseContext
@@ -241,6 +261,9 @@ class SimplenoteCharacterizationTest {
 
     @Suppress("UNCHECKED_CAST")
     private fun appLogEntries(): MutableCollection<Any?> = appLogField("mQueue").get(AppLog) as MutableCollection<Any?>
+
+    @Suppress("UNCHECKED_CAST")
+    private fun liveTrackers(): List<Any?> = analyticsField("TRACKERS").get(null) as List<Any?>
 
     private fun analyticsField(name: String): Field {
         return AnalyticsTracker::class.java.getDeclaredField(name).apply { isAccessible = true }

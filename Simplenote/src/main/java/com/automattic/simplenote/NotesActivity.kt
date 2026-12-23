@@ -99,7 +99,9 @@ import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
+import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
+import org.wordpress.passcodelock.PasscodeUnlockActivity
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -299,7 +301,7 @@ class NotesActivity :
         val intent = this.intent
 
         // The editor can come and go without stopping this screen.
-        if (!mIsShareLockExemptionPending && !isFinishing) {
+        if (!mIsShareLockExemptionPending && !isFinishing && !isUnlockPending()) {
             setNoteListHidden(false)
         }
 
@@ -943,6 +945,18 @@ class NotesActivity :
 
     private fun isPasscodeSet(): Boolean = AppLockManager.getInstance().getAppLock()?.isPasswordLocked() == true
 
+    private fun isUnlockPending(): Boolean = AppLockManager.getInstance().getAppLock()?.isUnlockPending() == true
+
+    // Started from here: the lock's own resume check would open it in the app's other task, if there is one.
+    // onResume shows the list once it is answered.
+    private fun showUnlockScreen() {
+        val appLock = AppLockManager.getInstance().getAppLock()!!
+        appLock.forcePasswordLock()
+        // The share left no grace period, and the resume after the unlock needs one.
+        appLock.setOneTimeTimeout(AbstractAppLock.DEFAULT_TIMEOUT_S)
+        startActivity(Intent(this, PasscodeUnlockActivity::class.java))
+    }
+
     private fun setNoteListHidden(isHidden: Boolean) {
         findViewById<View>(R.id.drawer_layout).visibility = if (isHidden) View.INVISIBLE else View.VISIBLE
     }
@@ -1026,8 +1040,13 @@ class NotesActivity :
             if (DisplayUtils.isLargeScreenLandscape(this)) {
                 // Rotated into the tablet's two-pane layout during the save: the note opens in
                 // the pane, so NoteEditorActivity.onPause never runs to clear the exemption.
+                val isUnlockDue = mIsShareLockExemptionPending && isPasscodeSet()
                 clearShareLockExemption()
-                setNoteListHidden(false)
+                if (isUnlockDue) {
+                    showUnlockScreen()
+                } else {
+                    setNoteListHidden(false)
+                }
             } else {
                 mIsShareLockExemptionPending = false
             }

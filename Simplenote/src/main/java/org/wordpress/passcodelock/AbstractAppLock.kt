@@ -66,6 +66,9 @@ abstract class AbstractAppLock : Application.ActivityLifecycleCallbacks {
      */
     open fun signOutToResetPasscode(activity: Activity) {}
 
+    /** True from when an unlock screen is called for until it is answered. */
+    open fun isUnlockPending(): Boolean = false
+
     abstract fun enable()
     abstract fun disable()
     abstract fun forcePasswordLock()

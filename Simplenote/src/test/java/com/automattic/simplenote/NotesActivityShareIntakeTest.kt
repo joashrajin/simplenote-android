@@ -11,10 +11,12 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.StyleSpan
 import android.view.View
+import android.widget.TextView
 import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.automattic.android.tracks.crashlogging.CrashLogging
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
@@ -27,11 +29,16 @@ import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.PendingShareStore
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.ThemeUtils
+import com.automattic.simplenote.utils.crashlogging.CrashLoggingModule
 import com.simperium.Simperium
+import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.User
+import dagger.hilt.android.testing.BindValue
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import dagger.hilt.android.testing.UninstallModules
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -42,19 +49,24 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.reset
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
 import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
 import org.wordpress.passcodelock.DefaultAppLock
+import org.wordpress.passcodelock.PasscodeUnlockActivity
 import java.io.File
 import java.util.concurrent.Executor
 import javax.inject.Inject
@@ -64,6 +76,8 @@ import javax.inject.Inject
  * getting past the passcode. The logouts here are the app's own [AuthUtils.logOut].
  */
 @HiltAndroidTest
+// The real crash logger needs the real application class, which the two-pane editor would ask for.
+@UninstallModules(CrashLoggingModule::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [35])
 class NotesActivityShareIntakeTest {
@@ -72,6 +86,10 @@ class NotesActivityShareIntakeTest {
 
     @Inject
     lateinit var pendingShareStore: PendingShareStore
+
+    @BindValue
+    @JvmField
+    val crashLogging: CrashLogging = mock()
 
     private val user = User()
     private val simperium = mock<Simperium> { on { user } doReturn user }
@@ -570,6 +588,73 @@ class NotesActivityShareIntakeTest {
         user.status = User.Status.NOT_AUTHORIZED
     }
 
+    @Test
+    @Config(qualifiers = "large-port")
+    fun aTabletTurnedWhileASharedNoteIsSavedAsksForThePasscodeBeforeShowingIt() {
+        val (controller, lock) = turnTabletWhileSaving("Turned")
+        val activity = controller.get()
+
+        assertEquals(listOf("Turned"), repository.created)
+        assertEquals(listOf(PasscodeUnlockActivity::class.java.name), startedScreens(activity))
+        assertEquals(View.INVISIBLE, noteList(activity).visibility)
+        assertTrue(lock.getExemptActivities().isEmpty())
+
+        // The PIN is accepted and the unlock screen closes.
+        lock.unlockWithBiometric()
+        resume(controller)
+
+        assertEquals(View.VISIBLE, noteList(activity).visibility)
+        assertEquals("note-0", paneNoteKey(activity))
+        assertEquals("Turned", pane(activity).requireView().findViewById<TextView>(R.id.note_content).text.toString())
+        assertTrue(startedScreens(activity).isEmpty())
+        assertEquals(listOf("Turned"), repository.created)
+    }
+
+    @Test
+    @Config(qualifiers = "large-port")
+    fun theNoteListStaysHiddenWhenTheTurnedTabletIsLeftWithoutThePasscode() {
+        val (controller, lock) = turnTabletWhileSaving("Turned")
+
+        // Back on the unlock screen goes home, and the app is opened again.
+        lock.forcePasswordLock()
+        controller.pause().stop().restart().start().resume()
+        ScreenshotHarness.settle()
+
+        assertEquals(View.INVISIBLE, noteList(controller.get()).visibility)
+    }
+
+    private fun turnTabletWhileSaving(text: String): Pair<ActivityController<NotesActivity>, AbstractAppLock> {
+        logIn(ACCOUNT_A)
+        val lock = LockedAppLock()
+        AppLockManager.getInstance().setCurrentAppLock(lock)
+        lock.enable()
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+        val controller = launchController(shareIntent(text))
+        startedScreens(controller.get())
+
+        RuntimeEnvironment.setQualifiers("+land")
+        controller.configurationChange()
+        ScreenshotHarness.settle()
+        gate.complete(Unit)
+        ScreenshotHarness.settle()
+        // The pane's bucket is a bare mock, which has nothing to store the note into when the pane pauses.
+        val bucket: Bucket<Note> = mock { on { get(any()) } doThrow BucketObjectMissingException() }
+        ReflectionHelpers.setField(pane(controller.get()), "mNotesBucket", bucket)
+        return controller to lock
+    }
+
+    private fun startedScreens(activity: NotesActivity): List<String?> =
+        generateSequence { shadowOf(activity.application).nextStartedActivity }
+            .map { it.component?.className }
+            .toList()
+
+    private fun pane(activity: NotesActivity): NoteEditorFragment =
+        activity.supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
+
+    private fun paneNoteKey(activity: NotesActivity): String? =
+        ReflectionHelpers.getField<Note?>(pane(activity), "mNote")?.simperiumKey
+
     private fun shareIntent(text: CharSequence): Intent =
         Intent(appContext(), NotesActivity::class.java)
             .setAction(Intent.ACTION_SEND)
@@ -639,6 +724,9 @@ class NotesActivityShareIntakeTest {
                 throw IllegalStateException("create failed")
             }
             val note = Note(key ?: "note-${created.size}")
+            // The schema gives a stored note its empty tag list, which the editor reads.
+            note.tags = emptyList()
+            note.content = content
             created += content
             notes[note.simperiumKey] = note
             return note

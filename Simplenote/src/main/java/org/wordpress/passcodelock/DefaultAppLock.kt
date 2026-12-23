@@ -105,6 +105,8 @@ open class DefaultAppLock internal constructor(
 
     override fun disableFingerprint(): Boolean = preferenceStore.setFingerprintEnabled(false)
 
+    override fun isUnlockPending(): Boolean = unlockPending
+
     override fun forcePasswordLock() {
         lostFocusTimeMillis = null
         unlockPending = true

@@ -82,7 +82,7 @@ private const val HALF = 50
 private const val PERCENT = 100
 
 // The marker of a checklist item or list item, which says nothing about which line became which.
-private val LIST_MARKER = Regex("^\\s*+(?:- \\[[ xX]]|[-*+\u2022]|\\d++\\.)(?=\\s|$)")
+private val LIST_MARKER = Regex("^\\s*+(?:- \\[[ xX]\\]|[-*+\u2022]|\\d++\\.)(?=\\s|$)")
 
 // Scripts written without spaces between words: Thai, Japanese and Chinese. Each character is taken alone.
 private val UNSPACED = listOf(0x0E00..0x0E7F, 0x3040..0x30FF, 0x3400..0x4DBF, 0x4E00..0x9FFF)

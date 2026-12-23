@@ -31,13 +31,6 @@ class PasscodePreferenceFragmentCompat :
         }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        val args = arguments
-        if (args != null && args.getBoolean(KEY_SHOULD_INFLATE, true)) {
-            addPreferencesFromResource(R.xml.passcode_preferences)
-            togglePasscodePreference = findPreference(getString(R.string.pref_key_passcode_toggle))
-            changePasscodePreference = findPreference(getString(R.string.pref_key_change_passcode))
-            fingerprintPreference = findPreference(getString(R.string.pref_key_fingerprint_unlock))
-        }
         refreshPreferenceState()
     }
 
@@ -112,7 +105,6 @@ class PasscodePreferenceFragmentCompat :
     }
 
     companion object {
-        const val KEY_SHOULD_INFLATE = "should-inflate"
         const val ENABLE_PASSLOCK = PasscodeSettingsController.ENABLE_PASSLOCK
         const val DISABLE_PASSLOCK = PasscodeSettingsController.DISABLE_PASSLOCK
         const val CHANGE_PASSWORD = PasscodeSettingsController.CHANGE_PASSWORD

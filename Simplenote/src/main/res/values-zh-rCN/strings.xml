@@ -229,6 +229,7 @@ Language: zh_CN
     <string name="search_hint">搜索备注或标签</string>
     <string name="log_out">注销</string>
     <string name="log_in">登录</string>
+    <string name="simperium_subtitle">记录笔记最简单的方法。</string>
     <string name="simperium_hint_password">密码</string>
     <string name="simperium_hint_email">电子邮件</string>
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
@@ -246,6 +247,7 @@ Language: zh_CN
     <string name="simperium_dialog_message_login">无法使用所提供的电子邮件地址和密码登录。</string>
     <string name="simperium_button_signup">注册</string>
     <string name="simperium_button_login_other">使用 WordPress.com 帐户登录</string>
+    <string name="simperium_button_login_email">使用电子邮件登录</string>
     <string name="simperium_button_login">登录</string>
     <string name="theme_system">系统默认</string>
     <string name="toggle_checklist">切换清单</string>

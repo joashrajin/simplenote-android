@@ -2,7 +2,6 @@ package com.automattic.simplenote.utils
 
 import android.content.Context
 import android.text.format.DateFormat
-import android.text.format.DateUtils
 import java.text.ParseException
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -10,21 +9,6 @@ import java.util.Locale
 import java.util.TimeZone
 
 object DateTimeUtils {
-    @JvmStatic
-    fun getDateText(context: Context?, calendar: Calendar?): String {
-        if (context == null || calendar == null) {
-            return ""
-        }
-
-        return DateUtils.getRelativeDateTimeString(
-            context,
-            calendar.timeInMillis,
-            Calendar.getInstance().timeInMillis,
-            0L,
-            DateUtils.FORMAT_ABBREV_ALL
-        ).toString()
-    }
-
     @JvmStatic
     fun getDateTextNumeric(date: Calendar?): String {
         if (date == null) {

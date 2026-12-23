@@ -36,6 +36,11 @@ object LoginLinkRequests {
         return requestedEmail == normalize(email) && age in 0..MAX_REQUEST_AGE_MILLIS
     }
 
+    /** Whether a link that this app asked for recently can still arrive, for any email. */
+    fun hasRecentRequest(context: Context, now: Long = System.currentTimeMillis()): Boolean =
+        prefs(context).getString(PREF_LOGIN_LINK_REQUEST_EMAIL, null)
+            ?.let { email -> isRecentRequest(context, email, now) } == true
+
     @JvmStatic
     fun clear(context: Context) {
         prefs(context).edit {

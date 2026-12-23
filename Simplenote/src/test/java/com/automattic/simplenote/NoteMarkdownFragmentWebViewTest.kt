@@ -228,6 +228,7 @@ class NoteMarkdownFragmentWebViewTest {
                 override fun onFragmentAttached(fm: FragmentManager, f: Fragment, context: Context) {
                     if (f is NoteMarkdownFragment) {
                         f.notesRepository = repository
+                        f.markdownDispatcher = coroutinesTestRule.testDispatcher
                     }
                 }
             },

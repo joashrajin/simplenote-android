@@ -78,6 +78,7 @@ import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.PendingShareStore
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.utils.TagsAdapter.Companion.ALL_NOTES_ID
@@ -149,10 +150,20 @@ class NotesActivity :
     private var mTagsAdapter: TagsAdapter? = null
     private var mSelectedTag: TagsAdapter.TagMenuItem? = null
 
+    // Not a lambda in configureNavigationDrawer, which would renumber the classes the baseline profile names there.
+    private val renamedTag: (String) -> String? = { getTagsUseCase.renamedTo(it) }
+
     // Only a fresh start or a new login opens the first note in the two-pane layout, once the list has notes: before
     // the first sync it is empty. A resume or a recreation keeps the note the pane already shows, which an open
     // history sheet would otherwise restore into.
     private var mIsFirstNotePending = false
+
+    // The note of a link that asked for this activity, until onResume() opens it. Kept in the saved state rather than
+    // read from the intent again, as the system restores the activity with the intent it was first started with.
+    private var mLinkedNoteId: String? = null
+
+    // Set when the editor that asks for that note was above this activity, whose tag and search then stay.
+    private var mKeepsNoteList = false
 
     // A rejected login waits until the note list is in front and asks once at a time: see onLoginRejected.
     private var mIsResumed = false
@@ -205,6 +216,12 @@ class NotesActivity :
         configureNavigationDrawer(toolbar)
         mIsFirstNotePending = savedInstanceState?.getBoolean(STATE_FIRST_NOTE_PENDING) ?: true
         mIsLoginScreenOpen = savedInstanceState?.getBoolean(STATE_LOGIN_SCREEN_OPEN) ?: false
+        mLinkedNoteId = if (savedInstanceState == null) {
+            intent.getStringExtra(KEY_OPEN_NOTE_ID)
+        } else {
+            savedInstanceState.getString(STATE_LINKED_NOTE_ID)
+        }
+        mKeepsNoteList = savedInstanceState?.getBoolean(STATE_KEEP_NOTE_LIST) ?: false
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
             lifecycleScope
@@ -257,6 +274,9 @@ class NotesActivity :
 
         if (savedInstanceState == null) {
             checkForSharedContent(intent)
+        } else {
+            // Handled when it arrived. A theme restart would copy it into a new intent.
+            intent.removeExtra(Intent.EXTRA_TEXT)
         }
 
         mSimperium.setOnUserCreatedListener(this)
@@ -266,6 +286,10 @@ class NotesActivity :
     override fun onNewIntent(intent: Intent) {
         WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onNewIntent(intent)
+        intent.getStringExtra(KEY_OPEN_NOTE_ID)?.let {
+            mLinkedNoteId = it
+            mKeepsNoteList = intent.getBooleanExtra(KEY_KEEP_NOTE_LIST, false)
+        }
         checkForSharedContent(intent)
     }
 
@@ -273,6 +297,11 @@ class NotesActivity :
         super.onResume()
         mIsResumed = true
         val intent = this.intent
+
+        // The editor can come and go without stopping this screen.
+        if (!mIsShareLockExemptionPending && !isFinishing) {
+            setNoteListHidden(false)
+        }
 
         // Settings takes over Simperium's one status listener and does not give it back.
         mSimperium.setUserStatusChangeListener(this)
@@ -369,6 +398,13 @@ class NotesActivity :
             ft.show(mNoteListFragment!!)
         }
         ft.commitNow()
+
+        val linkedNoteId = mLinkedNoteId
+        if (linkedNoteId != null && !userAuthenticationIsInvalid()) {
+            mLinkedNoteId = null
+            mIsFirstNotePending = false
+            SimplenoteLinkify.openNote(this, linkedNoteId, mKeepsNoteList)
+        }
     }
 
     private fun showAlreadyLoggedInDialog() {
@@ -625,6 +661,8 @@ class NotesActivity :
         outState.putBoolean(STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED, mHasTappedNoteListWidgetButton)
         outState.putBoolean(STATE_FIRST_NOTE_PENDING, mIsFirstNotePending)
         outState.putBoolean(STATE_LOGIN_SCREEN_OPEN, mIsLoginScreenOpen)
+        outState.putString(STATE_LINKED_NOTE_ID, mLinkedNoteId)
+        outState.putBoolean(STATE_KEEP_NOTE_LIST, mKeepsNoteList)
         super.onSaveInstanceState(outState)
     }
 
@@ -716,7 +754,7 @@ class NotesActivity :
             .setIcon(R.drawable.ic_trash_24dp).setCheckable(true)
         mNavigationMenu!!.add(GROUP_PRIMARY, SETTINGS_ID, Menu.NONE, getString(R.string.settings))
             .setIcon(R.drawable.ic_settings_24dp).setCheckable(false)
-        mTagsAdapter = TagsAdapter(this)
+        mTagsAdapter = TagsAdapter(this, renamedTag)
 
         if (mSelectedTag == null) {
             mSelectedTag = mTagsAdapter!!.getDefaultItem()
@@ -838,10 +876,13 @@ class NotesActivity :
     private fun checkForSharedContent(intent: Intent) {
         // Opened again from Recents, the activity gets the intent of a share that was handled when it arrived.
         val isFromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        if (intent.hasExtra(Intent.EXTRA_TEXT) && !isFromRecents) {
+        val hasShare = intent.hasExtra(Intent.EXTRA_TEXT) && !isFromRecents
+        var text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        // Used once: a theme restart copies the extras into a new intent, which would save the share again.
+        intent.removeExtra(Intent.EXTRA_TEXT)
+        if (hasShare) {
             // Check share action
             val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
-            var text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
 
             // Don't add the 'Note to self' subject or open the note if this was shared from a voice search
             val intentAction = StrUtils.notNullStr(intent.action)
@@ -870,16 +911,34 @@ class NotesActivity :
                         )
                         AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
                         mIsShareLockExemptionPending = true
+                        // No unlock screen comes up, so hide the list until the editor covers it.
+                        setNoteListHidden(isPasscodeSet())
                     }
                 }
 
                 mShareSaves++
-                mNotesActivityStreams!!.createNoteFromShare(text!!) { note ->
+                mNotesActivityStreams!!.createNoteFromShare(text!!, ::onShareSaveFailed) { note ->
                     onSharedNoteCreated(note)
                     onShareSaved()
                 }
             }
         }
+    }
+
+    private fun onShareSaveFailed() {
+        showShareNotSaved()
+        // No editor will open, so with a passcode set the screen closes without showing the list.
+        if (mIsShareLockExemptionPending && isPasscodeSet()) {
+            finish()
+        }
+        clearShareLockExemption()
+        onShareSaved()
+    }
+
+    private fun isPasscodeSet(): Boolean = AppLockManager.getInstance().getAppLock()?.isPasswordLocked() == true
+
+    private fun setNoteListHidden(isHidden: Boolean) {
+        findViewById<View>(R.id.drawer_layout).visibility = if (isHidden) View.INVISIBLE else View.VISIBLE
     }
 
     // Logged out, so the login screen comes next, whose logout empties the note store.
@@ -962,6 +1021,7 @@ class NotesActivity :
                 // Rotated into the tablet's two-pane layout during the save: the note opens in
                 // the pane, so NoteEditorActivity.onPause never runs to clear the exemption.
                 clearShareLockExemption()
+                setNoteListHidden(false)
             } else {
                 mIsShareLockExemptionPending = false
             }
@@ -1639,13 +1699,23 @@ class NotesActivity :
     }
 
     fun selectDefaultTag() {
-        mSelectedTag = mTagsAdapter!!.getDefaultItem()
+        selectPrimaryTag(mTagsAdapter!!.getDefaultItem())
+    }
+
+    fun selectTrashTag() {
+        selectPrimaryTag(mTagsAdapter!!.getTrashItem())
+    }
+
+    fun isTrashSelected(): Boolean = mSelectedTag?.id == TRASH_ID.toLong()
+
+    private fun selectPrimaryTag(defaultItem: TagsAdapter.TagMenuItem) {
+        mSelectedTag = defaultItem
         val selectedMenuItem = mNavigationMenu!!.findItem(mSelectedTag!!.id.toInt())
 
         if (selectedMenuItem != null) {
             mSelectedTag = mTagsAdapter!!.getTagFromItem(selectedMenuItem)
         } else {
-            mSelectedTag = mTagsAdapter!!.getDefaultItem()
+            mSelectedTag = defaultItem
         }
 
         checkEmptyListText(mSearchMenuItem != null && mSearchMenuItem!!.isActionViewExpanded)
@@ -1656,6 +1726,7 @@ class NotesActivity :
             fragmentTransaction.commitNowAllowingStateLoss()
         }
 
+        getNoteListFragment().setLongClickable(mSelectedTag!!.id != TRASH_ID.toLong())
         getNoteListFragment().refreshList()
         setSelectedTagActive()
     }
@@ -2255,9 +2326,13 @@ class NotesActivity :
         const val TAG_NOTE_EDITOR = "noteEditor"
 
         const val KEY_ALREADY_LOGGED_IN = "KEY_ALREADY_LOGGED_IN"
+        const val KEY_OPEN_NOTE_ID = "KEY_OPEN_NOTE_ID"
+        const val KEY_KEEP_NOTE_LIST = "KEY_KEEP_NOTE_LIST"
 
         private const val STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED = "STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED"
         private const val STATE_FIRST_NOTE_PENDING = "STATE_FIRST_NOTE_PENDING"
+        private const val STATE_LINKED_NOTE_ID = "STATE_LINKED_NOTE_ID"
+        private const val STATE_KEEP_NOTE_LIST = "STATE_KEEP_NOTE_LIST"
         private const val STATE_LOGIN_SCREEN_OPEN = "STATE_LOGIN_SCREEN_OPEN"
 
         // Menu drawer

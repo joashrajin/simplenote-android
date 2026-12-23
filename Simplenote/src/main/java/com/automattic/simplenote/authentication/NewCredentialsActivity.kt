@@ -464,7 +464,8 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
 
     private fun showDialogErrorBrowser(url: String) {
         MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error_browser)
-            .setMessage(R.string.simperium_error_browser).setNeutralButton(R.string.simperium_dialog_button_copy_url) { _, _ -> copyToClipboard(url) }
+            .setMessage(R.string.simperium_error_browser)
+            .setNeutralButton(R.string.simperium_dialog_button_copy_url) { _, _ -> copyToClipboard(url) }
             .setPositiveButton(R.string.simperium_okay, null as DialogInterface.OnClickListener?).show()
     }
 

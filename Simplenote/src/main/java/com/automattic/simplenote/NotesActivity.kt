@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -26,6 +27,7 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.RequiresApi
 import androidx.annotation.StringRes
 import androidx.appcompat.app.ActionBarDrawerToggle
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.app.ActivityOptionsCompat
@@ -60,6 +62,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.USER_SIGNED_IN
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.models.hasUnstoredChanges
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.search.SearchQueryBuilder.Companion.TAG_PREFIX
 import com.automattic.simplenote.usecases.GetTagsUseCase
@@ -82,6 +85,7 @@ import com.automattic.simplenote.utils.TagsAdapter.Companion.TRASH_ID
 import com.automattic.simplenote.utils.TagsAdapter.Companion.UNTAGGED_NOTES_ID
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.UndoBarController
+import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -90,6 +94,7 @@ import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
 import org.wordpress.passcodelock.AppLockManager
 import javax.inject.Inject
 
@@ -138,6 +143,20 @@ class NotesActivity :
     private var mTagsAdapter: TagsAdapter? = null
     private var mSelectedTag: TagsAdapter.TagMenuItem? = null
 
+    // Only a fresh start or a new login opens the first note in the two-pane layout, once the list has notes: before
+    // the first sync it is empty. A resume or a recreation keeps the note the pane already shows, which an open
+    // history sheet would otherwise restore into.
+    private var mIsFirstNotePending = false
+
+    // A rejected login waits until the note list is in front and asks once at a time: see onLoginRejected.
+    private var mIsResumed = false
+    private var mIsLoginScreenOpen = false
+    private var mIsRejectedLoginPostponed = false
+    private var mIsExportingUnsyncedNotes = false
+    private var mIsCheckingUnsyncedNotes = false
+    private var mNoteSavesDuringCheck: NoteSaves? = null
+    private var mUnsyncedNotesDialog: AlertDialog? = null
+
     @Inject
     lateinit var getTagsUseCase: GetTagsUseCase
 
@@ -152,8 +171,11 @@ class NotesActivity :
         registerForActivityResult(StartActivityForResult()) { result -> onEditNoteResult(result) }
     private val mLoginLauncher: ActivityResultLauncher<Intent> =
         registerForActivityResult(StartActivityForResult()) { result -> onLoginResult(result) }
+    private val mExportUnsyncedLauncher: ActivityResultLauncher<Intent> =
+        registerForActivityResult(StartActivityForResult()) { result -> onExportUnsyncedResult(result) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onCreate(savedInstanceState)
 
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NotesActivity))
@@ -168,6 +190,8 @@ class NotesActivity :
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         configureNavigationDrawer(toolbar)
+        mIsFirstNotePending = savedInstanceState?.getBoolean(STATE_FIRST_NOTE_PENDING) ?: true
+        mIsLoginScreenOpen = savedInstanceState?.getBoolean(STATE_LOGIN_SCREEN_OPEN) ?: false
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
             lifecycleScope
@@ -227,17 +251,32 @@ class NotesActivity :
     }
 
     override fun onNewIntent(intent: Intent) {
+        WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onNewIntent(intent)
         checkForSharedContent(intent)
     }
 
     override fun onResume() {
         super.onResume()
+        mIsResumed = true
         val intent = this.intent
+
+        // Settings takes over Simperium's one status listener and does not give it back.
+        mSimperium.setUserStatusChangeListener(this)
+
+        // E.g. a login link for the same account logged in again while the note list was away.
+        if (mUnsyncedNotesDialog?.isShowing == true && !isLoginRejected()) {
+            mUnsyncedNotesDialog?.dismiss()
+        }
 
         // Ensure user has valid authorization
         if (userAuthenticationIsInvalid()) {
-            startLoginActivity()
+            if (isLoginRejected()) {
+                mIsRejectedLoginPostponed = false
+                onLoginRejected()
+            } else {
+                startLoginActivity()
+            }
 
             if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.extras != null &&
                 BundleCompat.getSerializable(intent.extras!!, KEY_WIDGET_CLICK, Stat::class.java)
@@ -325,19 +364,188 @@ class NotesActivity :
                 "<b>$email</b>"
             )
         )
-        MaterialAlertDialogBuilder(this)
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_already_logged_in_title)
             .setMessage(alreadyLoggedInText)
-            .setPositiveButton(R.string.log_out) { _, _ ->
-                AuthUtils.logOut(this@NotesActivity)
-                finish()
+            .setPositiveButton(R.string.log_out, null)
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+
+        // The dialog stays open during the check, so that nothing is written behind it that the check would miss.
+        var unsyncedNotesCheck: Job? = null
+        dialog.setOnDismissListener { unsyncedNotesCheck?.cancel() }
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener { button ->
+            button.isEnabled = false
+            unsyncedNotesCheck = PreferencesStreams.hasUnsyncedNotes(
+                lifecycleScope,
+                notesRepository,
+                unsyncedNotesCheck
+            ) { hasUnsyncedNotes ->
+                if (!dialog.isShowing) {
+                    return@hasUnsyncedNotes
+                }
+                dialog.dismiss()
+                if (hasUnsyncedNotes) {
+                    showUnsyncedNotesDialog()
+                } else {
+                    logOutAndFinish()
+                }
             }
+        }
+    }
+
+    private fun showUnsyncedNotesDialog() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.unsynced_notes)
+            .setMessage(R.string.unsynced_notes_message)
+            .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAndFinish() }
             .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
+    /**
+     * The server rejected the login token, e.g. after a password change on another device. Logging out empties the
+     * store, so it waits until the note list is in front, which leaves no editor open across the logout, and notes
+     * that have not synced get the warning Settings gives. Every bucket reports the status and onResume checks it too,
+     * so one check and one warning run at a time.
+     */
+    private fun onLoginRejected() {
+        if (!mIsResumed || mIsLoginScreenOpen || mIsRejectedLoginPostponed || mIsExportingUnsyncedNotes ||
+            mUnsyncedNotesDialog?.isShowing == true || mIsCheckingUnsyncedNotes
+        ) {
+            return
+        }
+
+        // The two-pane editor saves its text first, so that the check sees it.
+        val paneSavesBeforeCheck = saveEditorPane()
+        // A note saved during the check, e.g. a tag or a pin, can land in a row the check has already read.
+        val noteSaves = NoteSaves().also { mNoteSavesDuringCheck = it }
+        mNotesBucket.addOnSaveObjectListener(noteSaves)
+
+        mIsCheckingUnsyncedNotes = true
+        PreferencesStreams.hasUnsyncedNotes(lifecycleScope, notesRepository, null) { hasUnsyncedNotes ->
+            mIsCheckingUnsyncedNotes = false
+            // Another screen came on top during the check: onResume asks again.
+            if (!mIsResumed || !isLoginRejected()) {
+                stopWatchingNoteSaves()
+                return@hasUnsyncedNotes
+            }
+            if (hasUnsyncedNotes) {
+                stopWatchingNoteSaves()
+                showRejectedLoginWarning()
+                return@hasUnsyncedNotes
+            }
+
+            val isPaneSaved = saveEditorPane() != paneSavesBeforeCheck
+            stopWatchingNoteSaves()
+            // The bucket reports a save once it is stored, so a save not stored yet counts too. No changes arrive
+            // from the server while the login is rejected, so checking again ends.
+            if (isPaneSaved || noteSaves.isSaved || mNotesBucket.hasUnstoredChanges()) {
+                onLoginRejected()
+            } else {
+                logOutAfterRejectedLogin()
+            }
+        }
+    }
+
+    private fun stopWatchingNoteSaves() {
+        mNoteSavesDuringCheck?.let { mNotesBucket.removeOnSaveObjectListener(it) }
+        mNoteSavesDuringCheck = null
+    }
+
+    /** Whether the bucket stored a note save with changes to sync since it started listening. */
+    private class NoteSaves : Bucket.OnSaveObjectListener<Note> {
+        @Volatile
+        var isSaved = false
+            private set
+
+        override fun onSaveObject(bucket: Bucket<Note>?, note: Note?) {
+            if (note != null && !note.isSaveWithNothingToSync) {
+                isSaved = true
+            }
+        }
+    }
+
+    // Returns the two-pane editor's save count, or null without a two-pane editor.
+    private fun saveEditorPane(): Int? = if (DisplayUtils.isLargeScreenLandscape(this)) {
+        mNoteEditorFragment?.saveNoteNow()
+    } else {
+        null
+    }
+
+    private fun showRejectedLoginWarning() {
+        mUnsyncedNotesDialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.unsynced_notes)
+            .setMessage(R.string.unsynced_notes_message)
+            .setPositiveButton(R.string.log_out_anyway) { _, _ -> logOutAfterRejectedLogin() }
+            .setNeutralButton(R.string.export_unsynced_notes) { _, _ ->
+                mExportUnsyncedLauncher.launch(NotesExport.createDocumentIntent(this))
+            }
+            .setNegativeButton(R.string.cancel) { _, _ -> mIsRejectedLoginPostponed = true }
+            .setOnCancelListener { mIsRejectedLoginPostponed = true }
+            .show()
+    }
+
+    private fun onExportUnsyncedResult(result: ActivityResult) {
+        // Without a file, onResume shows the warning again.
+        val data = result.data
+        if (result.resultCode != RESULT_OK || data == null) {
+            return
+        }
+
+        val uri = data.data
+        if (uri == null) {
+            Toast.makeText(this, R.string.export_message_failure, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        // The warning waits for the file, so that a logout cannot empty the store while the export reads it.
+        mIsExportingUnsyncedNotes = true
+        val resolver = contentResolver
+        PreferencesStreams.exportNotes(
+            lifecycleScope,
+            notesRepository,
+            { notes -> NotesExport.write(resolver, uri, true, notes) },
+            { success ->
+                mIsExportingUnsyncedNotes = false
+                val message = if (success) R.string.export_message_success else R.string.export_message_failure
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                onLoginRejected()
+            }
+        )
+    }
+
+    private fun logOutAfterRejectedLogin() {
+        // The login may be accepted again by the time Log out anyway is tapped.
+        if (!isLoginRejected()) {
+            return
+        }
+
+        // An import from Settings keeps saving notes after logout empties the store, so it has to finish first.
+        if (PreferencesStreams.isImportRunning) {
+            Toast.makeText(this, R.string.import_in_progress_log_out, Toast.LENGTH_SHORT).show()
+            mIsRejectedLoginPostponed = true
+            return
+        }
+
+        // Without a note, the two-pane editor cannot save the old account's text after the logout.
+        showDetailPlaceholder()
+        startLoginActivity()
+    }
+
+    private fun logOutAndFinish() {
+        // An import from Settings keeps saving notes after logout empties the store, so it has to finish first.
+        if (PreferencesStreams.isImportRunning) {
+            Toast.makeText(this, R.string.import_in_progress_log_out, Toast.LENGTH_SHORT).show()
+            return
+        }
+        AuthUtils.logOut(this)
+        finish()
+    }
+
     override fun onPause() {
         super.onPause() // Always call the superclass method first
+        mIsResumed = false
         AppLog.add(Type.SCREEN, "Paused (NotesActivity)")
     }
 
@@ -354,11 +562,16 @@ class NotesActivity :
         // A share whose note save had not landed loses its callback with this instance (and a
         // recreated instance does not re-run the share), so the editor will never open.
         clearShareLockExemption()
+        // A recreated activity shows the warning again when it resumes.
+        mUnsyncedNotesDialog?.dismiss()
+        stopWatchingNoteSaves()
         super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED, mHasTappedNoteListWidgetButton)
+        outState.putBoolean(STATE_FIRST_NOTE_PENDING, mIsFirstNotePending)
+        outState.putBoolean(STATE_LOGIN_SCREEN_OPEN, mIsLoginScreenOpen)
         super.onSaveInstanceState(outState)
     }
 
@@ -492,7 +705,16 @@ class NotesActivity :
     }
 
     private fun reconcileSelectedTagAfterResume() {
-        applySelectedTagFilter(trackSelection = true, revealList = false, fromNavSelect = true)
+        applySelectedTagFilter(trackSelection = true, revealList = false, fromNavSelect = false)
+    }
+
+    // Returns whether the list should open its first note. Asking with notes in the list settles it.
+    fun takePendingFirstNote(hasNotes: Boolean): Boolean {
+        val isPending = mIsFirstNotePending
+        if (hasNotes) {
+            mIsFirstNotePending = false
+        }
+        return isPending
     }
 
     private fun refreshSelectedTagAfterChange() {
@@ -805,6 +1027,12 @@ class NotesActivity :
         return false
     }
 
+    // The server turned down a token the user still has. With no token the user is simply logged out.
+    private fun isLoginRejected(): Boolean {
+        val user = mSimperium.user
+        return user.hasAccessToken() && user.status == User.Status.NOT_AUTHORIZED
+    }
+
     fun userIsUnauthorized(): Boolean = mSimperium.user.status == User.Status.NOT_AUTHORIZED
 
     fun setCurrentNote(note: Note?) {
@@ -914,7 +1142,8 @@ class NotesActivity :
 
         mSearchMenuItem!!.setOnMenuItemClickListener {
             if (!mSearchMenuItem!!.isActionViewExpanded) {
-                showDetailPlaceholder()
+                // Opening search updates the menu itself. A rebuild would close the search that is just opening.
+                emptyDetailPane()
             }
             false
         }
@@ -1015,7 +1244,15 @@ class NotesActivity :
             alert.setPositiveButton(R.string.empty) { _, _ ->
                 // The menu rebuilt after the icon animation must not reseed from the pre-empty count.
                 mLastTrashedNoteCount = 0
-                mNotesActivityStreams!!.emptyTrash { showDetailPlaceholder() }
+                // The pane's note is among those being purged: leave it before the purge's refreshes arrive.
+                mNoteListFragment?.beginLocalRemoval(null)
+                showDetailPlaceholder()
+                mNotesActivityStreams!!.emptyTrash {
+                    // The pane showed the placeholder before the purge; leave a note the user opened meanwhile.
+                    if (mNoteListFragment?.hasSelection() != true) {
+                        showDetailPlaceholder()
+                    }
+                }
                 setIconAfterAnimation(item, R.drawable.ic_trash_disabled_24dp, R.string.empty_trash)
                 AnalyticsTracker.track(
                     LIST_TRASH_EMPTIED,
@@ -1231,6 +1468,8 @@ class NotesActivity :
         isPreviewEnabled: Boolean,
         activityOptions: ActivityOptionsCompat?
     ) {
+        mIsFirstNotePending = false
+
         if (!DisplayUtils.isLargeScreenLandscape(this)) {
             // Launch the editor activity
             val arguments = Bundle()
@@ -1321,7 +1560,12 @@ class NotesActivity :
             // NOT_AUTHORIZED means we attempted to connect but the token was not valid
             User.Status.NOT_AUTHORIZED -> runOnUiThread {
                 AppLog.add(Type.ACCOUNT, "Access token not authorized")
-                startLoginActivity()
+                when {
+                    // Every bucket reports the status, also after the logout that opened the login screen.
+                    mIsLoginScreenOpen -> {}
+                    isLoginRejected() -> onLoginRejected()
+                    else -> startLoginActivity()
+                }
             }
 
             // Default starting state of User, don't do anything we allow use of app while not signed in
@@ -1339,6 +1583,8 @@ class NotesActivity :
     fun startLoginActivity() {
         // Clear account-specific data
         AuthUtils.logOut(this)
+        // The pane still shows a note of the account that just logged out.
+        mIsFirstNotePending = true
 
         // A NOT_AUTHORIZED status can reach here through runOnUiThread after the activity is
         // gone. The login launcher is unregistered once the activity is destroyed, and launching
@@ -1349,6 +1595,7 @@ class NotesActivity :
 
         val intent = Intent(this@NotesActivity, SimplenoteAuthenticationActivity::class.java)
         mLoginLauncher.launch(intent)
+        mIsLoginScreenOpen = true
     }
 
     // The note list opens the editor through here so that the result comes back to this activity.
@@ -1392,6 +1639,8 @@ class NotesActivity :
     }
 
     private fun onLoginResult(result: ActivityResult) {
+        mIsLoginScreenOpen = false
+        mIsFirstNotePending = true
         invalidateOptionsMenu()
 
         AnalyticsTracker.refreshMetadata(mSimperium.user.email)
@@ -1736,14 +1985,50 @@ class NotesActivity :
         }
     }
 
-    fun showDetailPlaceholder() {
-        if (DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment != null) {
-            mCurrentNote = null
-            mNoteEditorFragment!!.setPlaceholderVisible(true)
-            mNoteEditorFragment!!.clearMarkdown()
-            mNoteEditorFragment!!.hideMarkdown()
-            mIsShowingMarkdown = false
+    // The user deletes [key] for good from here. Returns the note to open once it is gone, for large landscape.
+    fun beginLocalPermanentDelete(key: String): String? = mNoteListFragment?.beginLocalRemoval(listOf(key))
+
+    fun finishLocalPermanentDelete(noteToOpen: String?) {
+        val noteListFragment = mNoteListFragment
+        if (noteListFragment != null) {
+            noteListFragment.finishLocalRemoval(noteToOpen)
+        } else {
+            showDetailPlaceholder()
         }
+    }
+
+    // True while the user types in the two-pane editor.
+    fun isEditingInPane(): Boolean =
+        DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment?.isEditing() == true
+
+    /**
+     * The pane's note was trashed or deleted elsewhere while the user types in it. Show the placeholder rather
+     * than another note, so the next keystrokes cannot land in a note the user did not pick.
+     */
+    fun leaveRemovedNoteInPane() {
+        mNoteEditorFragment?.leaveRemovedNote()
+        showDetailPlaceholder()
+    }
+
+    fun showDetailPlaceholder() {
+        if (emptyDetailPane()) {
+            // The menu still holds the note's items, e.g. in an overflow menu that is open.
+            invalidateOptionsMenu()
+        }
+    }
+
+    // Returns false if there is no two-pane editor to empty.
+    private fun emptyDetailPane(): Boolean {
+        if (!DisplayUtils.isLargeScreenLandscape(this) || mNoteEditorFragment == null) {
+            return false
+        }
+
+        mCurrentNote = null
+        mNoteEditorFragment!!.setPlaceholderVisible(true)
+        mNoteEditorFragment!!.clearMarkdown()
+        mNoteEditorFragment!!.hideMarkdown()
+        mIsShowingMarkdown = false
+        return true
     }
 
     /**
@@ -1846,6 +2131,8 @@ class NotesActivity :
         const val KEY_ALREADY_LOGGED_IN = "KEY_ALREADY_LOGGED_IN"
 
         private const val STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED = "STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED"
+        private const val STATE_FIRST_NOTE_PENDING = "STATE_FIRST_NOTE_PENDING"
+        private const val STATE_LOGIN_SCREEN_OPEN = "STATE_LOGIN_SCREEN_OPEN"
 
         // Menu drawer
         private const val GROUP_PRIMARY = 100

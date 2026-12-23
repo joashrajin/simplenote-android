@@ -595,7 +595,7 @@ class NotesActivityTabletTrashedNoteTest {
     @Test
     fun aNoteTrashedElsewhereDuringAnEmptySearchKeepsSearchOpen() {
         openNotes()
-        // A late report of the open note's save rebuilds the menu, which closes an empty search.
+        // Opening a note rebuilds the menu a little later, which closes a search without an open result.
         settle()
         searchItem().expandActionView()
         settle()
@@ -608,7 +608,7 @@ class NotesActivityTabletTrashedNoteTest {
     @Test
     fun theOpenNoteTrashedElsewhereDuringASearchKeepsSearchOpen() {
         openNotes()
-        // A late report of the open note's save rebuilds the menu before selecting a note records the query.
+        // Opening a note rebuilds the menu a little later, which closes a search without an open result.
         settle()
         searchItem().expandActionView()
         ReflectionHelpers.getField<SearchView>(controller.get(), "mSearchView").setQuery("note", true)

@@ -2584,12 +2584,6 @@ class NotesActivity :
         mNoteListFragment!!.refreshList()
     }
 
-    // The screen stopped before a refresh ran. The list refreshes when it is back, but the widgets are looked at
-    // meanwhile.
-    override fun onRefreshDropped() {
-        WidgetUtils.updateNoteWidgets(applicationContext)
-    }
-
     override fun onNoteSaved(note: Note) {
         if (mCurrentNote != null && note.simperiumKey == mCurrentNote!!.simperiumKey) {
             mCurrentNote = note

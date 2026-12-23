@@ -68,11 +68,11 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUB
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
 import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
-import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
@@ -98,7 +98,6 @@ import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView.OnTagAddedListener
 import com.automattic.simplenote.utils.TextHighlighter
 import com.automattic.simplenote.utils.ThemeUtils
-import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.carryEdits
 import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
 import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
@@ -594,8 +593,6 @@ class NoteEditorFragment :
                 return cursor
             }
         }
-
-        WidgetUtils.updateNoteWidgets(requireActivity().applicationContext)
     }
 
     // A share opens the editor without the passcode, so until it resumes behind the lock it suggests no other notes.
@@ -2642,7 +2639,6 @@ class NoteEditorFragment :
         val newMarkdownEnabled: Boolean?,
         val matchOffsets: String?,
     )
-
 
     /** Copies the editor for a save, or returns null if it holds nothing to save. Earlier copies are out of date. */
     @MainThread

@@ -25,17 +25,21 @@ class NoteListWidgetFactory(
     private var rows: List<Row> = emptyList()
     private val isLight: Boolean = intent.extras?.getBoolean(EXTRA_IS_LIGHT, true) ?: true
 
+    @LayoutRes
+    private var itemLayoutRes: Int = defaultItemLayoutRes()
+    private var isCondensed: Boolean = false
+
     @Synchronized
     override fun getCount(): Int = rows.size
 
-    override fun getItemId(position: Int): Long = position.toLong()
+    @Synchronized
+    override fun getItemId(position: Int): Long = rows.getOrNull(position)?.stableId ?: position.toLong()
 
     override fun getLoadingView(): RemoteViews? = null
 
     @Synchronized
     override fun getViewAt(position: Int): RemoteViews {
-        @LayoutRes val layout = PrefUtils.getLayoutWidgetListItem(context, isLight)
-        val views = RemoteViews(context.packageName, layout)
+        val views = RemoteViews(context.packageName, itemLayoutRes)
 
         val note = rows.getOrNull(position)
         if (note != null) {
@@ -53,7 +57,6 @@ class NoteListWidgetFactory(
                 if (note.isPinned || note.isPublished) View.VISIBLE else View.GONE,
             )
 
-            val isCondensed = PrefUtils.getBoolPref(context, PrefUtils.PREF_CONDENSED_LIST, false)
             views.setViewVisibility(R.id.note_content, if (isCondensed) View.GONE else View.VISIBLE)
 
             // Create intent to navigate to note editor on note list item click
@@ -82,7 +85,7 @@ class NoteListWidgetFactory(
 
     override fun getViewTypeCount(): Int = 1
 
-    override fun hasStableIds(): Boolean = false
+    override fun hasStableIds(): Boolean = true
 
     override fun onCreate() = Unit
 
@@ -92,13 +95,16 @@ class NoteListWidgetFactory(
      */
     @Synchronized
     override fun onDataSetChanged() {
+        refreshCachedPreferences()
         // RemoteViewsService delivers onDataSetChanged on a binder thread, never Main, which is
         // what lets the blocking bridge stand in for the legacy synchronous query.
         val loaded = try {
             val repository = WidgetStreams.notesRepository(context)
+            val request = WidgetStreams.widgetListRequest(context, MAX_LIST_WIDGET_NOTES)
+            val limit = request?.limit
             readAgainWhileRowsChange {
-                val result = WidgetStreams.searchBlocking(repository, WidgetStreams.widgetListRequest(context))
-                (result as? NoteQueryResult.Notes)?.cursor?.use(::readRows)
+                val result = WidgetStreams.searchBlocking(repository, request)
+                (result as? NoteQueryResult.Notes)?.cursor?.use { readRows(it, limit) }
             }
         } catch (exception: Exception) {
             // RemoteViewsService hands what onDataSetChanged throws to the default uncaught exception handler.
@@ -115,9 +121,22 @@ class NoteListWidgetFactory(
         rows = emptyList()
     }
 
+    private fun defaultItemLayoutRes(): Int =
+        if (isLight) R.layout.note_list_widget_item_light else R.layout.note_list_widget_item_dark
+
+    private fun refreshCachedPreferences() {
+        try {
+            itemLayoutRes = PrefUtils.getLayoutWidgetListItem(context, isLight)
+            isCondensed = PrefUtils.getBoolPref(context, PrefUtils.PREF_CONDENSED_LIST, false)
+        } catch (_: RuntimeException) {
+            itemLayoutRes = defaultItemLayoutRes()
+            isCondensed = false
+        }
+    }
+
     /** Throws [IllegalStateException], which [readAgainWhileRowsChange] reads again on, if rows changed meanwhile. */
-    private fun readRows(cursor: Bucket.ObjectCursor<Note>): List<Row> {
-        val count = cursor.count
+    private fun readRows(cursor: Bucket.ObjectCursor<Note>, limit: Int?): List<Row> {
+        val count = if (limit != null && limit > 0) minOf(cursor.count, limit) else cursor.count
         val rows = LinkedHashMap<String, Row>(count.coerceAtLeast(0))
         val titleIndex = cursor.getColumnIndex(Note.TITLE_INDEX_NAME)
         val contentPreviewIndex = cursor.getColumnIndex(Note.CONTENT_PREVIEW_INDEX_NAME)
@@ -200,9 +219,21 @@ class NoteListWidgetFactory(
         val isPublished: Boolean,
         val isMarkdownEnabled: Boolean,
         val isPreviewEnabled: Boolean,
-    )
+    ) {
+        val stableId: Long = stableIdForKey(key)
+    }
 
     companion object {
         const val EXTRA_IS_LIGHT = "is_light"
+        const val MAX_LIST_WIDGET_NOTES = 100
+
+        internal fun stableIdForKey(key: String): Long {
+            var hash = -0x340d631b7bdddcdbL
+            for (index in key.indices) {
+                hash = hash xor key[index].code.toLong()
+                hash *= 0x100000001b3L
+            }
+            return hash
+        }
     }
 }

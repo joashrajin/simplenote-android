@@ -87,15 +87,18 @@ object WidgetStreams {
      * no widget consumer reads cursor columns it did not already have.
      */
     @JvmStatic
-    fun widgetListRequest(context: Context): NoteSearchRequest =
-        widgetListRequest(PrefUtils.getIntPref(context, PrefUtils.PREF_SORT_ORDER))
+    @JvmOverloads
+    fun widgetListRequest(context: Context, limit: Int? = null): NoteSearchRequest =
+        widgetListRequest(PrefUtils.getIntPref(context, PrefUtils.PREF_SORT_ORDER), limit)
 
     @JvmStatic
+    @JvmOverloads
     @VisibleForTesting
-    fun widgetListRequest(sortPreference: Int): NoteSearchRequest = NoteSearchRequest(
+    fun widgetListRequest(sortPreference: Int, limit: Int? = null): NoteSearchRequest = NoteSearchRequest(
         filter = NoteFilter.AllNotes,
         rawSearch = null,
         sort = SortOrder.fromPreference(sortPreference),
         pinnedFirst = true,
+        limit = limit,
     )
 }

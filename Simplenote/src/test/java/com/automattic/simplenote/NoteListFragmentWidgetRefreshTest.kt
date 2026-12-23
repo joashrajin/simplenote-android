@@ -12,7 +12,6 @@ import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -72,7 +71,7 @@ class NoteListFragmentWidgetRefreshTest {
     }
 
     @Test
-    fun refreshListNotFromNavBroadcastsWidgetUpdates() {
+    fun refreshListNotFromNavDoesNotBroadcastWidgetUpdates() {
         val app = appContext()
         val widgetManager = AppWidgetManager.getInstance(app)
         shadowOf(widgetManager).setAllowedToBindAppWidgets(true)
@@ -84,12 +83,13 @@ class NoteListFragmentWidgetRefreshTest {
         shadowOf(app).clearBroadcastIntents()
 
         fragment.refreshList(fromNav = false)
+        fragment.onResume()
+        fragment.clearSearch()
 
         val widgetBroadcasts = shadowOf(app).broadcastIntents.filter {
             it.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE
         }
-        assertEquals(1, widgetBroadcasts.size)
-        assertEquals(component, widgetBroadcasts.single().component)
+        assertTrue(widgetBroadcasts.isEmpty())
     }
 
     private fun launchActivity(): NotesActivity {

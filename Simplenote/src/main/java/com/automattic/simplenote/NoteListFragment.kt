@@ -49,7 +49,6 @@ import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.TagsAdapter
-import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.automattic.simplenote.viewmodels.SuggestionsUpdate
@@ -1243,7 +1242,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         // Detached-refresh contract, pinned by NoteListFragmentLifecycleTest: schedule nothing,
         // throw nothing. The guard must run before any view model access because a never-attached
         // fragment has no view model at all.
-        val fragmentContext = context ?: return
+        if (context == null) {
+            return
+        }
 
         val activity = getActivity()
         if (activity !is NotesActivity) {
@@ -1251,10 +1252,6 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         mViewModel.refreshList(activity.selectedTag.getFilter(), fromNav)
-
-        if (!fromNav) {
-            WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)
-        }
     }
 
     fun refreshListFromNavSelect() {

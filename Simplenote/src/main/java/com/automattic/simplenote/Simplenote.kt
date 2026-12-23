@@ -78,6 +78,9 @@ class Simplenote : Application(), HeartbeatListener {
     @Inject
     internal lateinit var syncStatusRepository: SyncStatusRepository
 
+    @Inject
+    internal lateinit var widgetRefreshCoordinator: WidgetRefreshCoordinator
+
     override fun onCreate() {
         super.onCreate()
         sInstance = this
@@ -93,6 +96,7 @@ class Simplenote : Application(), HeartbeatListener {
         // Replaces the AccountVerificationWatcher bucket listener; the collection delivers on
         // the main thread, where the listener's fragment transactions always belonged.
         AccountStreams.watchAccountStatus(AccountStreams.accountRepository(this), VerificationListener())
+        widgetRefreshCoordinator.start()
 
         AppCompatDelegate.setCompatVectorFromResourcesEnabled(true)
 
@@ -111,6 +115,9 @@ class Simplenote : Application(), HeartbeatListener {
     // Android never calls this on a device. Robolectric calls it after each unit test, and the tracker list outlives
     // the application, so removing this application's tracker lets the test's application and activities go.
     override fun onTerminate() {
+        if (::widgetRefreshCoordinator.isInitialized) {
+            widgetRefreshCoordinator.stop()
+        }
         if (::syncStatusRepository.isInitialized) {
             (syncStatusRepository as? SimperiumSyncStatusRepository)?.close()
         }

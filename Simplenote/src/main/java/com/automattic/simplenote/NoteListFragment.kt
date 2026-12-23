@@ -32,6 +32,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
 import com.automattic.simplenote.search.NoteFilter
+import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
@@ -93,6 +94,14 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private lateinit var suggestionAdapter: SuggestionAdapter
     private lateinit var mViewModel: NoteListViewModel
     private var currentItems: List<NoteListItem> = emptyList()
+    private var currentRequest: NoteSearchRequest? = null
+    private var shownRequest: NoteSearchRequest? = null
+
+    // The note a link asked for while the list to show it in was still being read.
+    private var noteToShow: String? = null
+
+    // The selected tag under its new name, until its list comes.
+    private var renamedTag: NoteFilter? = null
     private val selectedKeys = linkedSetOf<String>()
 
     /**
@@ -645,6 +654,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
         val recyclerView = view.findViewById<RecyclerView>(android.R.id.list)
         list = recyclerView
+        shownRequest = null
         recyclerView.layoutManager = LinearLayoutManager(requireContext())
         mNotesAdapter = NoteListAdapter(activity, this)
         recyclerView.adapter = mNotesAdapter
@@ -681,6 +691,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         renderedSearchSnapshot = update.searchSnapshot
         val previousItems = currentItems
         currentItems = update.items
+        currentRequest = update.request
         pruneSelectionToCurrentItems()
         updateEmptyView(currentItems.isEmpty())
 
@@ -767,6 +778,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             return
         }
 
+        keepListAtTop()
+
         if (pendingSelectFirstNote) {
             pendingSelectFirstNote = false
             selectFirstNote()
@@ -778,6 +791,58 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             setNoteSelected(pendingNoteId)
         }
     }
+
+    // A RecyclerView follows its first row, so notes that arrive or move above it would be out of sight. Runs once the
+    // rows are in, as a newer submit drops an older one's callback, and before they are laid out, so the list still
+    // tells where it is.
+    private fun keepListAtTop() {
+        val recyclerView = list ?: return
+        val request = currentRequest ?: return
+        val shown = shownRequest
+        // Behind the search suggestions the list is out of sight, so it is not one the user sees change.
+        val isCovered = suggestionLayout.visibility == View.VISIBLE
+        val isRenamed = request.filter == renamedTag && shown?.filter is NoteFilter.InTag &&
+            shown.copy(filter = request.filter) == request
+        if (request.filter == renamedTag) {
+            renamedTag = null
+        }
+        if (!isCovered) {
+            shownRequest = request
+        }
+
+        if (!isCovered && !isRenamed && shown != null && shown != request) {
+            // Another list starts at its top, or at the note a link asked for.
+            val linked = currentItems.indexOfFirst { it.simperiumKey == noteToShow }
+            noteToShow = null
+            // With an offset, as a row left part way by a scroll in the old list would otherwise stay there.
+            recyclerView.stopScroll()
+            (recyclerView.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(linked.coerceAtLeast(0), 0)
+        } else if (recyclerView.isRestingAtTop()) {
+            recyclerView.scrollToPosition(0)
+        } else if (!isCovered) {
+            recyclerView.holdPlaceWhenFirstRowMoves()
+        }
+    }
+
+    // The layout follows its first row wherever that goes. When that row alone moved, keep the row number instead, as
+    // the ListView did.
+    private fun RecyclerView.holdPlaceWhenFirstRowMoves() {
+        val manager = layoutManager as LinearLayoutManager
+        if (manager.childCount < 3 || manager.isSmoothScrolling) return
+        val rows = List(3) { manager.getChildAt(it)!! }
+        // How far each row is going, with the changes not yet laid out.
+        val moves = rows.map { getChildAdapterPosition(it) - getChildLayoutPosition(it) }
+        if (rows.any { getChildAdapterPosition(it) == RecyclerView.NO_POSITION }) return
+        if (moves[0] == moves[1] || moves[1] != moves[2]) return
+
+        val margin = (rows[0].layoutParams as ViewGroup.MarginLayoutParams).topMargin
+        val offset = manager.getDecoratedTop(rows[0]) - margin - paddingTop
+        manager.scrollToPositionWithOffset(getChildLayoutPosition(rows[0]), offset)
+    }
+
+    // Not while it is being dragged or is on its way to a note, which scrolling would stop.
+    private fun RecyclerView.isRestingAtTop() = childCount > 0 && !canScrollVertically(-1) &&
+        scrollState == RecyclerView.SCROLL_STATE_IDLE && layoutManager?.isSmoothScrolling != true
 
     fun showListPadding(show: Boolean) {
         val recyclerView = list ?: return
@@ -909,11 +974,22 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         submitAdapterRows()
     }
 
+    // The list of a renamed tag is the one already shown, not one the user picked.
+    fun onSelectedTagRenamed(filter: NoteFilter) {
+        renamedTag = filter
+    }
+
     fun scrollToNote(noteId: String?) {
         if (noteId == null) {
             return
         }
         val recyclerView = list ?: return
+
+        // Set as soon as the list is asked for, before its rows come.
+        val shown = shownRequest
+        if (shown != null && shown.filter != mViewModel.filter) {
+            noteToShow = noteId
+        }
 
         for (i in currentItems.indices) {
             if (noteId == currentItems[i].simperiumKey) {

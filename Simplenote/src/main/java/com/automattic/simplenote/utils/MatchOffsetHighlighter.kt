@@ -1,6 +1,7 @@
 package com.automattic.simplenote.utils
 
 import android.text.Spannable
+import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
 import com.automattic.simplenote.widgets.SimplenoteEditText
@@ -203,6 +204,9 @@ class MatchOffsetHighlighter(
     private var mMatches: String? = null
     private var mIndex: Int = 0
     private var mSpannable: Spannable? = null
+
+    // The text the matches are looked up in. The live text can change while the thread reads it.
+    private var mSpannableCopy: Spannable? = null
     private var mPlainText: String? = null
     private var mStopped = false
 
@@ -219,8 +223,11 @@ class MatchOffsetHighlighter(
 
     override fun run() {
         val spannable = mSpannable ?: return
+        val copy = mSpannableCopy ?: return
         val plainText = mPlainText ?: return
-        highlightMatches(spannable, mMatches, plainText, mIndex, mFactory, mListener)
+        highlightMatches(copy, mMatches, plainText, mIndex, mFactory) { factory, _, start, end ->
+            mListener.onMatch(factory, spannable, start, end)
+        }
     }
 
     fun start() {
@@ -244,7 +251,9 @@ class MatchOffsetHighlighter(
     fun highlightMatches(matches: String?, columnIndex: Int, indexedTextContent: String?) {
         synchronized(this) {
             stop()
-            mSpannable = mTextView?.editableText
+            val spannable = mTextView?.editableText
+            mSpannable = spannable
+            mSpannableCopy = spannable?.let { SpannableString(it.toString()) }
             mMatches = matches
             mIndex = columnIndex
             mPlainText = indexedTextContent

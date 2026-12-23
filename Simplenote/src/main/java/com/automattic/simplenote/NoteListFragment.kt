@@ -856,7 +856,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
         mViewModel.refreshList(activity.selectedTag.getFilter(), fromNav)
 
-        WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)
+        if (!fromNav) {
+            WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)
+        }
     }
 
     fun refreshListFromNavSelect() {

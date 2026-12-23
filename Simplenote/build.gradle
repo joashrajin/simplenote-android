@@ -69,8 +69,9 @@ android {
         // because Robolectric replaces the stubbed android.jar with its own runtime.
         unitTests.includeAndroidResources = true
         unitTests.all {
-            // Robolectric's native graphics runtime needs more than the default 512m test heap.
-            maxHeapSize = "2g"
+            // Robolectric's native graphics runtime needs more than the default 512m test heap, and the memory the
+            // tests keep in use climbs across the whole suite, so the suite needs more than 2g to finish.
+            maxHeapSize = "3g"
         }
         // Disable animations in order to enter text in the text inputs in the
         // Espresso tests
@@ -166,6 +167,8 @@ dependencies {
     androidTestImplementation "tools.fastlane:screengrab:$screengrabVersion"
     // Automattic and WordPress dependencies
     implementation 'com.automattic:simperium:v1.4.0'
+    // Simperium brings this in, but only at runtime. GuardedAndroidClient builds a Simperium class that takes its client.
+    compileOnly 'com.koushikdutta.async:androidasync:3.1.0'
     implementation "com.automattic:Automattic-Tracks-Android:$automatticTracksVersion"
     implementation "com.automattic.tracks:crashlogging:$automatticTracksVersion"
 

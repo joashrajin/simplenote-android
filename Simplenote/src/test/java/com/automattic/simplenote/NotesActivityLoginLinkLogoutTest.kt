@@ -18,6 +18,9 @@ import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +41,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowToast
 import java.util.concurrent.Executor
 
 /** Logging out from the dialog a login link opens while an account is already signed in. */
@@ -133,6 +137,60 @@ class NotesActivityLoginLinkLogoutTest {
 
         authUtils.verify({ AuthUtils.logOut(any()) }, never())
         assertFalse(activity.isFinishing)
+    }
+
+    @Test
+    fun anImportInProgressBlocksLoggingOutWithoutAWarning() = mockStatic(AuthUtils::class.java).use { authUtils ->
+        val activity = launchFromLoginLink { false }
+        val import = startImport()
+        try {
+            clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
+
+            assertStillSignedInWithTheImportMessage(authUtils, activity)
+        } finally {
+            finishImport(import)
+        }
+    }
+
+    @Test
+    fun anImportInProgressBlocksLogOutAnyway() = mockStatic(AuthUtils::class.java).use { authUtils ->
+        val activity = launchFromLoginLink { true }
+        clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
+        val import = startImport()
+        try {
+            clickLatestDialogButton(DialogInterface.BUTTON_POSITIVE)
+
+            assertStillSignedInWithTheImportMessage(authUtils, activity)
+        } finally {
+            finishImport(import)
+        }
+    }
+
+    private fun assertStillSignedInWithTheImportMessage(
+        authUtils: MockedStatic<AuthUtils>,
+        activity: NotesActivity,
+    ) {
+        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        assertFalse(activity.isFinishing)
+        assertEquals(activity.getString(R.string.import_in_progress_log_out), ShadowToast.getTextOfLatestToast())
+    }
+
+    // An import started from Settings that is still saving notes; complete the result to end it.
+    private fun startImport(): CompletableDeferred<Unit> {
+        val gate = CompletableDeferred<Unit>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        PreferencesStreams.importNotes(scope, null, { gate.await() }, { })
+        assertTrue(PreferencesStreams.isImportRunning)
+        return gate
+    }
+
+    private fun finishImport(gate: CompletableDeferred<Unit>) {
+        gate.complete(Unit)
+        repeat(500) {
+            if (!PreferencesStreams.isImportRunning) return
+            Thread.sleep(10)
+        }
+        assertFalse(PreferencesStreams.isImportRunning)
     }
 
     private fun assertLoggedOut(authUtils: MockedStatic<AuthUtils>, activity: NotesActivity) {

@@ -369,8 +369,8 @@ class SimperiumNotesRepositoryWritesTest {
 
     @Test
     fun emptyTrashDeletesEachTrashedNoteAndClosesTheCursor() = runTest {
-        val note1 = mock<Note>()
-        val note2 = mock<Note>()
+        val note1 = trashedNote("key1")
+        val note2 = trashedNote("key2")
         whenever(cursor.moveToNext()).thenReturn(true, true, false)
         whenever(cursor.getObject()).thenReturn(note1, note2)
 
@@ -520,4 +520,12 @@ class SimperiumNotesRepositoryWritesTest {
             verify(notesBucket).addOnDeleteObjectListener(capture())
             firstValue
         }
+
+    private fun trashedNote(key: String): Note {
+        val note = mock<Note>()
+        whenever(note.simperiumKey).thenReturn(key)
+        whenever(note.isDeleted).thenReturn(true)
+        whenever(notesBucket.get(key)).thenReturn(note)
+        return note
+    }
 }

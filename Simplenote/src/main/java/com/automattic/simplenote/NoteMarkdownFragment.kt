@@ -227,8 +227,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
             Type.SYNC,
             "Saved note callback in NoteMarkdownFragment (ID: " + note.simperiumKey +
                     " / Title: " + note.title +
-                    " / Characters: " + NoteUtils.getCharactersCount(note.content) +
-                    " / Words: " + NoteUtils.getWordCount(note.content) + ")"
+                    " / Characters: " + NoteUtils.getCharactersCount(note.content) + ")"
         )
     }
 

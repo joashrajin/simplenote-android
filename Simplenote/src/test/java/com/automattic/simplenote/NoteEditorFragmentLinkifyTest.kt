@@ -11,9 +11,6 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.widgets.SimplenoteEditText
-import java.time.Duration
-import java.util.ArrayDeque
-import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import org.junit.After
 import org.junit.AfterClass
@@ -32,6 +29,9 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
+import java.util.ArrayDeque
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -79,6 +79,18 @@ class NoteEditorFragmentLinkifyTest {
     fun tearDown() {
         runCatching { controller.pause().stop().destroy() }
         AppLog.clearForTesting()
+    }
+
+    // Counting words splits the whole text, which stalls the main thread on a long note.
+    @Test
+    fun openingAndSavingANoteCountsNoWordsForTheLog() {
+        editText.setText("$INITIAL_CONTENT with more words")
+        ReflectionHelpers.callInstanceMethod<Unit>(fragment, "saveAndSyncNote")
+        waitUntil("the save is logged") { AppLog.get().contains("Saved note callback in NoteEditorFragment") }
+
+        val log = AppLog.get()
+        assertTrue(log, log.contains("Loaded note"))
+        assertFalse(log, log.contains("Words:"))
     }
 
     @Test

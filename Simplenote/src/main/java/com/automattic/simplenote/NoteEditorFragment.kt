@@ -68,11 +68,11 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUB
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
 import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
-import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
@@ -2204,8 +2204,7 @@ class NoteEditorFragment :
             Type.ACTION,
             "Edited note (ID: " + note.simperiumKey +
                 " / Title: " + note.title +
-                " / Characters: " + NoteUtils.getCharactersCount(note.content) +
-                " / Words: " + NoteUtils.getWordCount(note.content) + ")"
+                " / Characters: " + NoteUtils.getCharactersCount(note.content) + ")"
         )
         val copy = copyForSave()
         var isStoredTextChanged = false
@@ -2644,7 +2643,6 @@ class NoteEditorFragment :
         val matchOffsets: String?,
     )
 
-
     /** Copies the editor for a save, or returns null if it holds nothing to save. Earlier copies are out of date. */
     @MainThread
     private fun copyForSave(newMarkdownEnabled: Boolean? = null): SaveCopy? {
@@ -2748,8 +2746,7 @@ class NoteEditorFragment :
                     Type.SYNC,
                     "Saved note locally in NoteEditorFragment (ID: " + note.simperiumKey +
                         " / Title: " + note.title +
-                        " / Characters: " + NoteUtils.getCharactersCount(content) +
-                        " / Words: " + NoteUtils.getWordCount(content) + ")"
+                        " / Characters: " + NoteUtils.getCharactersCount(content) + ")"
                 )
             }
 
@@ -3210,8 +3207,7 @@ class NoteEditorFragment :
             Type.SYNC,
             "Saved note callback in NoteEditorFragment (ID: " + note.simperiumKey +
                 " / Title: " + note.title +
-                " / Characters: " + NoteUtils.getCharactersCount(note.content) +
-                " / Words: " + NoteUtils.getWordCount(note.content) + ")"
+                " / Characters: " + NoteUtils.getCharactersCount(note.content) + ")"
         )
     }
 
@@ -3515,8 +3511,7 @@ class NoteEditorFragment :
                 Type.SYNC,
                 "Loaded note (ID: " + note.simperiumKey +
                     " / Title: " + note.title +
-                    " / Characters: " + NoteUtils.getCharactersCount(note.content) +
-                    " / Words: " + NoteUtils.getWordCount(note.content) + ")"
+                    " / Characters: " + NoteUtils.getCharactersCount(note.content) + ")"
             )
         } else if (mNote == null) {
             // It was deleted since it was tapped. An editor without a note would drop what is typed in it.

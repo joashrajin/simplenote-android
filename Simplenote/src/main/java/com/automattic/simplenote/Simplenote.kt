@@ -114,6 +114,9 @@ class Simplenote : Application(), HeartbeatListener {
         if (::syncStatusRepository.isInitialized) {
             (syncStatusRepository as? SimperiumSyncStatusRepository)?.close()
         }
+        if (bucketsAreInitialized()) {
+            mBuckets.close()
+        }
         analyticsTracker?.let(AnalyticsTracker::unregisterTracker)
         analyticsTracker = null
         super.onTerminate()
@@ -208,6 +211,9 @@ class Simplenote : Application(), HeartbeatListener {
             }
 
             isInBackground = true
+            if (bucketsAreInitialized()) {
+                mBuckets.flushSyncTimes()
+            }
 
             // Give the buckets some time to finish sync, then stop them
             Handler(Looper.getMainLooper()).postDelayed({

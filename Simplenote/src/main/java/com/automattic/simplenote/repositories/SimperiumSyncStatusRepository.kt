@@ -164,6 +164,8 @@ class SimperiumSyncStatusRepository internal constructor(
         override fun onRemove(entityId: String?) = readSyncTimes()
 
         override fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean) = readSyncTimes()
+
+        override fun onLoaded() = readSyncTimes()
     }
 
     // More than one Simperium thread reports, so each reads and writes in one step: an older set must not land last.

@@ -286,4 +286,27 @@ class SimperiumSyncStatusRepositoryTest {
         val restarted = SimperiumSyncStatusRepository(syncTimes, false, null, repoScope)
         assertEquals(setOf("slow", "quick", "new"), restarted.syncState.value.markedNoteKeys)
     }
+
+    @Test
+    fun observeNoteSyncStateEmitsTimestampWhenAsyncLoadCompletes() = runTest {
+        val syncTimes = SyncTimes<Note>(awaitingAsyncLoad = true)
+        val repoScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = SimperiumSyncStatusRepository(syncTimes, true, null, repoScope)
+        val emissions = mutableListOf<NoteSyncState>()
+        val collectJob = launch {
+            repository.observeNoteSyncState("note-1").collect { emissions += it }
+        }
+        repoScope.runCurrent()
+        runCurrent()
+
+        assertNull(emissions.last().lastSyncTime)
+
+        syncTimes.mergeLoadedSyncTimes(mapOf("note-1" to 42_000L))
+        repoScope.runCurrent()
+        runCurrent()
+
+        assertEquals(42_000L, emissions.last().lastSyncTime?.timeInMillis)
+        collectJob.cancel()
+        repository.close()
+    }
 }

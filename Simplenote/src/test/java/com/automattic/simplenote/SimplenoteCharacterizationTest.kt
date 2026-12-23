@@ -1,9 +1,11 @@
 package com.automattic.simplenote
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.Looper
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTrackerNosara
 import com.automattic.simplenote.utils.AppLog
@@ -230,6 +232,28 @@ class SimplenoteCharacterizationTest {
                 app.onTerminate()
 
                 assertFalse(liveTrackers().contains(tracker))
+            }
+        }
+    }
+
+    @Test
+    fun onTrimMemoryUiHidden_flushesBufferedSyncTimes() {
+        val app = newAttachedApp()
+        val simperium = mock<Simperium>()
+        val buckets = mock<SimperiumBuckets>()
+        whenever(simperium.getUser()).thenReturn(mock<User>())
+        app.mSimperium = simperium
+        app.mBuckets = buckets
+
+        WorkManagerTestInitHelper.initializeTestWorkManager(RuntimeEnvironment.getApplication())
+
+        Mockito.mockStatic(AccountStreams::class.java).use {
+            Mockito.mockStatic(AnalyticsTracker::class.java).use {
+                Mockito.mockConstruction(AnalyticsTrackerNosara::class.java).use {
+                    app.onCreate()
+                    app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+                    Mockito.verify(buckets).flushSyncTimes()
+                }
             }
         }
     }

@@ -16,14 +16,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.atMost
 import org.mockito.kotlin.doReturn
-import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import java.util.Calendar
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.Callable
+import java.util.concurrent.Delayed
+import java.util.concurrent.FutureTask
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Pins [SyncTimes]: the seeded sync times, the unsynced-key tracking fed by the local queue, which
@@ -43,7 +52,7 @@ class SyncTimesTest {
         seed.remove(KEY)
         seed[OTHER_KEY] = calendarAt(2_000L)
 
-        assertSame(seededTime, syncTimes.getLastSyncTime(KEY))
+        assertEquals(seededTime.timeInMillis, syncTimes.getLastSyncTime(KEY)?.timeInMillis)
         assertNull(syncTimes.getLastSyncTime(OTHER_KEY))
     }
 
@@ -223,7 +232,9 @@ class SyncTimesTest {
     fun simperiumBucketsRestoresPersistedSyncTimesFromTheSyncTimePreferences() {
         val persistence = Persistence(mapOf(KEY to 1_000L, OTHER_KEY to 2_000L))
 
-        val syncTimes = persistence.buckets().noteSyncTimes
+        val buckets = persistence.buckets()
+        buckets.awaitSyncTimesLoad()
+        val syncTimes = buckets.noteSyncTimes
 
         verify(persistence.context).getSharedPreferences(Simplenote.SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE)
         assertEquals("sync_time", Simplenote.SYNC_TIME_PREFERENCES)
@@ -234,12 +245,16 @@ class SyncTimesTest {
     @Test
     fun simperiumBucketsWritesNothingForTheRestoredKeys() {
         val persistence = Persistence(mapOf(KEY to 1_000L))
-        val syncTimes = persistence.buckets { setOf(KEY) }.noteSyncTimes
+        val buckets = persistence.buckets { setOf(KEY) }
+        buckets.awaitSyncTimesLoad()
+        val syncTimes = buckets.noteSyncTimes
 
         assertFalse(syncTimes.isSynced(KEY))
+        buckets.flushSyncTimesAndAwait()
         verify(persistence.preferences, never()).edit()
 
         syncTimes.bucketListener.onSyncObject(bucket, KEY)
+        buckets.flushSyncTimesAndAwait()
         verify(persistence.editor).putLong(KEY, syncTimes.getLastSyncTime(KEY)!!.timeInMillis)
     }
 
@@ -285,44 +300,187 @@ class SyncTimesTest {
     @Test
     fun simperiumBucketsPersistsEachStampAsEpochMillisUnderTheNoteKey() {
         val persistence = Persistence(emptyMap())
-        val syncTimes = persistence.buckets().noteSyncTimes
+        val buckets = persistence.buckets()
+        val syncTimes = buckets.noteSyncTimes
 
         syncTimes.bucketListener.onSyncObject(bucket, KEY)
+        buckets.flushSyncTimesAndAwait()
 
         verify(persistence.editor).putLong(KEY, syncTimes.getLastSyncTime(KEY)!!.timeInMillis)
-        verify(persistence.editor).apply()
+        verify(persistence.editor).commit()
     }
 
     @Test
     fun simperiumBucketsDeletesThePersistedTimeOnRemoval() {
         val persistence = Persistence(mapOf(KEY to 1_000L))
-        val syncTimes = persistence.buckets().noteSyncTimes
+        val buckets = persistence.buckets()
+        buckets.awaitSyncTimesLoad()
+        val syncTimes = buckets.noteSyncTimes
 
         syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.REMOVE, KEY)
+        buckets.flushSyncTimesAndAwait()
 
         verify(persistence.editor).remove(KEY)
-        verify(persistence.editor).apply()
+        verify(persistence.editor).commit()
     }
 
     @Test
     fun simperiumBucketsPersistsNothingForAnUnsyncedKeyWithoutATime() {
         val persistence = Persistence(emptyMap())
-        val syncTimes = persistence.buckets().noteSyncTimes
+        val buckets = persistence.buckets()
+        val syncTimes = buckets.noteSyncTimes
 
         syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+        buckets.flushSyncTimesAndAwait()
 
         verify(persistence.preferences, never()).edit()
         verifyNoInteractions(persistence.editor)
     }
 
     @Test
-    fun simperiumBucketsRewritesTheKnownTimeWhenTheSyncedStateFlips() {
+    fun simperiumBucketsDoesNotWriteWhenOnlySyncedStateFlips() {
         val persistence = Persistence(mapOf(KEY to 1_000L))
-        val syncTimes = persistence.buckets().noteSyncTimes
+        val buckets = persistence.buckets()
+        buckets.awaitSyncTimesLoad()
+        val syncTimes = buckets.noteSyncTimes
+        val listener = RecordingListener()
+        syncTimes.addListener(listener)
 
         syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+        buckets.flushSyncTimesAndAwait()
 
-        verify(persistence.editor).putLong(eq(KEY), eq(1_000L))
+        assertEquals(listOf("update $KEY 1000 false"), listener.events)
+        verify(persistence.preferences, never()).edit()
+        verifyNoInteractions(persistence.editor)
+    }
+
+    @Test
+    fun simperiumBucketsConstructionDoesNotReadPreferencesOnCallingThread() {
+        val executor = ManualScheduledExecutor()
+        val persistence = Persistence(mapOf(KEY to 1_000L, OTHER_KEY to 2_000L))
+
+        val buckets = persistence.buckets(executor = executor)
+
+        verify(persistence.preferences, never()).all
+        verify(persistence.context, never()).getSharedPreferences(any(), any())
+        assertNull(buckets.noteSyncTimes.getLastSyncTime(KEY))
+
+        executor.runImmediateTasks()
+
+        verify(persistence.context).getSharedPreferences(Simplenote.SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE)
+        verify(persistence.preferences).all
+        assertEquals(1_000L, buckets.noteSyncTimes.getLastSyncTime(KEY)!!.timeInMillis)
+        assertEquals(2_000L, buckets.noteSyncTimes.getLastSyncTime(OTHER_KEY)!!.timeInMillis)
+    }
+
+    @Test
+    fun liveUpdateAndRemovalBeforeAsyncLoadCompletesWinOverLoadedSnapshot() {
+        val executor = ManualScheduledExecutor()
+        val persistence = Persistence(mapOf(KEY to 1_000L, OTHER_KEY to 2_000L, THIRD_KEY to 3_000L))
+        val buckets = persistence.buckets(executor = executor)
+        val syncTimes = buckets.noteSyncTimes
+
+        // Live events arrive before background load completes.
+        syncTimes.bucketListener.onSyncObject(bucket, KEY)
+        val liveTimestamp = syncTimes.getLastSyncTime(KEY)!!.timeInMillis
+        syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.REMOVE, OTHER_KEY)
+
+        // Now complete the async load.
+        executor.runImmediateTasks()
+
+        assertEquals(liveTimestamp, syncTimes.getLastSyncTime(KEY)!!.timeInMillis)
+        assertNull(syncTimes.getLastSyncTime(OTHER_KEY))
+        assertEquals(3_000L, syncTimes.getLastSyncTime(THIRD_KEY)!!.timeInMillis)
+    }
+
+    @Test
+    fun liveResetBeforeAsyncLoadCompletesDiscardsLoadedSnapshot() {
+        val executor = ManualScheduledExecutor()
+        val persistence = Persistence(mapOf(KEY to 1_000L, OTHER_KEY to 2_000L))
+        val buckets = persistence.buckets(executor = executor)
+
+        buckets.noteSyncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.RESET, null)
+        executor.runImmediateTasks()
+
+        assertNull(buckets.noteSyncTimes.getLastSyncTime(KEY))
+        assertNull(buckets.noteSyncTimes.getLastSyncTime(OTHER_KEY))
+    }
+
+    @Test
+    fun resetDiscardsBufferedPendingWritesWithoutWritingStaleKeys() {
+        val executor = ManualScheduledExecutor()
+        val persistence = Persistence(mapOf(KEY to 1_000L))
+        val buckets = persistence.buckets(executor = executor)
+        executor.runImmediateTasks()
+
+        buckets.noteSyncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+        buckets.noteSyncTimes.bucketListener.onSyncObject(bucket, OTHER_KEY)
+        buckets.noteSyncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.RESET, null)
+
+        buckets.flushSyncTimes()
+        executor.runAllPendingTasks()
+
+        assertNull(buckets.noteSyncTimes.getLastSyncTime(KEY))
+        assertNull(buckets.noteSyncTimes.getLastSyncTime(OTHER_KEY))
+        verify(persistence.preferences, never()).edit()
+        verifyNoInteractions(persistence.editor)
+    }
+
+    @Test
+    fun bulkSyncCoalescesThousandUpdatesIntoConstantBatchedCommits() {
+        val executor = ManualScheduledExecutor()
+        val persistence = Persistence(emptyMap())
+        val editCount = AtomicInteger(0)
+        val commitCount = AtomicInteger(0)
+        whenever(persistence.preferences.edit()).thenAnswer {
+            editCount.incrementAndGet()
+            persistence.editor
+        }
+        whenever(persistence.editor.commit()).thenAnswer {
+            commitCount.incrementAndGet()
+            true
+        }
+
+        val buckets = persistence.buckets(
+            executor = executor,
+            debounceMillis = 500L,
+            maxBatchSize = 500,
+        )
+        executor.runImmediateTasks()
+
+        val syncTimes = buckets.noteSyncTimes
+        for (i in 0 until 1_000) {
+            val key = "note-$i"
+            if (i % 2 == 0) {
+                syncTimes.bucketListener.onSyncObject(bucket, key)
+            } else {
+                syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.MODIFY, key)
+            }
+        }
+        executor.runAllPendingTasks()
+
+        // 1,000 updates must coalesce into O(1) commits (1-2 batches), never O(N) per-note writes.
+        assertTrue("Expected O(1) edit calls, got ${editCount.get()}", editCount.get() in 1..2)
+        assertEquals(editCount.get(), commitCount.get())
+        verify(persistence.editor, times(1_000)).putLong(any(), any())
+        verify(persistence.editor, atMost(2)).commit()
+    }
+
+    @Test
+    fun flushSyncTimesPersistsBufferedWritesImmediately() {
+        val executor = ManualScheduledExecutor()
+        val persistence = Persistence(emptyMap())
+        val buckets = persistence.buckets(executor = executor, debounceMillis = 60_000L, maxBatchSize = 500)
+        executor.runImmediateTasks()
+
+        buckets.noteSyncTimes.bucketListener.onSyncObject(bucket, KEY)
+        verify(persistence.preferences, never()).edit()
+
+        buckets.flushSyncTimes()
+        executor.runImmediateTasks()
+
+        verify(persistence.editor).putLong(KEY, buckets.noteSyncTimes.getLastSyncTime(KEY)!!.timeInMillis)
+        verify(persistence.editor).commit()
     }
 
     private class RecordingListener : SyncTimes.SyncTimeListener {
@@ -350,16 +508,109 @@ class SyncTimesTest {
         init {
             whenever(editor.putLong(anyOrNull(), any())).thenReturn(editor)
             whenever(editor.remove(anyOrNull())).thenReturn(editor)
+            whenever(editor.commit()).thenReturn(true)
         }
 
-        fun buckets(restoredKeys: (String) -> Set<String> = { emptySet() }): SimperiumBuckets {
+        fun buckets(
+            executor: ScheduledExecutorService? = null,
+            debounceMillis: Long = SimperiumBuckets.DEFAULT_FLUSH_DEBOUNCE_MILLIS,
+            maxBatchSize: Int = SimperiumBuckets.DEFAULT_MAX_BATCH_SIZE,
+            restoredKeys: (String) -> Set<String> = { emptySet() },
+        ): SimperiumBuckets {
             val simperium = mock<Simperium> {
                 on { bucket(any<Note.Schema>()) } doReturn mock()
                 on { bucket(any<Tag.Schema>()) } doReturn mock()
                 on { bucket(any<Preferences.Schema>()) } doReturn mock()
                 on { bucket(any<Account.Schema>()) } doReturn mock()
             }
-            return SimperiumBuckets(context, simperium, restoredKeys)
+            return if (executor == null) {
+                SimperiumBuckets(context, simperium, restoredKeys)
+            } else {
+                SimperiumBuckets(
+                    context = context,
+                    simperium = simperium,
+                    restoredKeys = restoredKeys,
+                    persistenceExecutor = executor,
+                    ownsExecutor = false,
+                    debounceMillis = debounceMillis,
+                    maxBatchSize = maxBatchSize,
+                )
+            }
+        }
+    }
+
+    private class ManualScheduledExecutor : AbstractExecutorService(), ScheduledExecutorService {
+        private val immediateQueue = ArrayDeque<Runnable>()
+        private val scheduledQueue = ArrayDeque<ManualScheduledFuture>()
+        private var shutdown = false
+
+        fun runImmediateTasks() {
+            while (immediateQueue.isNotEmpty()) {
+                immediateQueue.removeFirst().run()
+            }
+        }
+
+        fun runAllPendingTasks() {
+            while (immediateQueue.isNotEmpty() || scheduledQueue.isNotEmpty()) {
+                runImmediateTasks()
+                while (scheduledQueue.isNotEmpty()) {
+                    val future = scheduledQueue.removeFirst()
+                    if (!future.isCancelled) {
+                        future.run()
+                    }
+                }
+            }
+        }
+
+        override fun execute(command: Runnable) {
+            immediateQueue.addLast(command)
+        }
+
+        override fun schedule(command: Runnable, delay: Long, unit: TimeUnit): ScheduledFuture<*> {
+            val future = ManualScheduledFuture(command)
+            scheduledQueue.addLast(future)
+            return future
+        }
+
+        override fun <V : Any?> schedule(callable: Callable<V>, delay: Long, unit: TimeUnit): ScheduledFuture<V> {
+            throw UnsupportedOperationException()
+        }
+
+        override fun scheduleAtFixedRate(
+            command: Runnable,
+            initialDelay: Long,
+            period: Long,
+            unit: TimeUnit,
+        ): ScheduledFuture<*> = throw UnsupportedOperationException()
+
+        override fun scheduleWithFixedDelay(
+            command: Runnable,
+            initialDelay: Long,
+            delay: Long,
+            unit: TimeUnit,
+        ): ScheduledFuture<*> = throw UnsupportedOperationException()
+
+        override fun shutdown() {
+            shutdown = true
+        }
+
+        override fun shutdownNow(): MutableList<Runnable> {
+            shutdown = true
+            return mutableListOf()
+        }
+
+        override fun isShutdown(): Boolean = shutdown
+
+        override fun isTerminated(): Boolean = shutdown
+
+        override fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean = true
+
+        private class ManualScheduledFuture(runnable: Runnable) :
+            FutureTask<Unit>(runnable, Unit),
+            ScheduledFuture<Unit> {
+            override fun getDelay(unit: TimeUnit): Long = 0L
+
+            override fun compareTo(other: Delayed): Int = 0
         }
     }
 

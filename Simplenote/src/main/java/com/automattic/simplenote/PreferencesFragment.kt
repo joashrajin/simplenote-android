@@ -413,6 +413,11 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             toast(R.string.import_in_progress_log_out)
             return
         }
+        // Nor while an export is still reading the notes.
+        if (PreferencesStreams.isExportRunning) {
+            toast(R.string.export_in_progress_log_out)
+            return
+        }
 
         AppLog.add(AppLog.Type.ACTION, "Tapped logout button (PreferencesFragment)")
         AnalyticsTracker.track(

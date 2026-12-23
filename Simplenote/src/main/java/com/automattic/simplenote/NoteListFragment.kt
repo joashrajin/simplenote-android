@@ -688,7 +688,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val recyclerView = view.findViewById<RecyclerView>(android.R.id.list)
         list = recyclerView
         shownRequest = null
-        recyclerView.layoutManager = LinearLayoutManager(requireContext())
+        // For predictive animations RecyclerView reorders all moves and changes on the main thread, which for a long
+        // list in a new sort order takes minutes. The animator stays: without it a removed row drops keyboard focus.
+        recyclerView.layoutManager = object : LinearLayoutManager(requireContext()) {
+            override fun supportsPredictiveItemAnimations() = false
+        }
         mNotesAdapter = NoteListAdapter(activity, this)
         recyclerView.adapter = mNotesAdapter
 

@@ -28,6 +28,7 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -154,6 +155,36 @@ class NotesActivityListTopTest {
         await(notes.reversed())
 
         assertEquals("note49", firstVisible())
+    }
+
+    // For predictive animations RecyclerView reorders every move and change on the main thread, which for a long list
+    // that changes its order takes minutes. Without them it applies them in one pass.
+    @Test
+    fun aReversedLongListIsAppliedWithoutReorderingItsMoves() {
+        rows = (0 until 2_000).map { "long$it" }
+        launch()
+        scrollTo(10)
+
+        sort = SortOrder.CONTENT_ASC
+        NotesActivity::class.java.getDeclaredMethod("onPreferencesResult")
+            .apply { isAccessible = true }
+            .invoke(activity())
+        await(rows.reversed())
+
+        assertFalse(layoutManager().supportsPredictiveItemAnimations())
+        assertEquals("long1999", firstVisible())
+    }
+
+    @Test
+    fun keyboardFocusStaysInTheListWhenItsNoteGoes() {
+        // As with a hardware keyboard.
+        launch(inTouchMode = false)
+        assertTrue(layoutManager().findViewByPosition(3)!!.requestFocus())
+        ScreenshotHarness.settle()
+
+        refresh(notes - "note3")
+
+        assertTrue(fragment().requireView().findViewById<RecyclerView>(android.R.id.list).hasFocus())
     }
 
     @Test
@@ -366,9 +397,9 @@ class NotesActivityListTopTest {
     private fun <T> field(name: String): T =
         NotesActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity()) as T
 
-    private fun launch() {
+    private fun launch(inTouchMode: Boolean = true) {
         // As on a phone being touched. Outside touch mode a row holds focus, and the list scrolls to follow it.
-        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(inTouchMode)
         controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
         ScreenshotHarness.settle()
         await(rows)

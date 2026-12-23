@@ -273,6 +273,11 @@ class NotesActivity :
         mIsResumed = true
         val intent = this.intent
 
+        // The editor can come and go without stopping this screen.
+        if (!mIsShareLockExemptionPending && !isFinishing) {
+            setNoteListHidden(false)
+        }
+
         // Settings takes over Simperium's one status listener and does not give it back.
         mSimperium.setUserStatusChangeListener(this)
 
@@ -836,16 +841,34 @@ class NotesActivity :
                         )
                         AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
                         mIsShareLockExemptionPending = true
+                        // No unlock screen comes up, so hide the list until the editor covers it.
+                        setNoteListHidden(isPasscodeSet())
                     }
                 }
 
                 mShareSaves++
-                mNotesActivityStreams!!.createNoteFromShare(text!!) { note ->
+                mNotesActivityStreams!!.createNoteFromShare(text!!, ::onShareSaveFailed) { note ->
                     onSharedNoteCreated(note)
                     onShareSaved()
                 }
             }
         }
+    }
+
+    private fun onShareSaveFailed() {
+        showShareNotSaved()
+        // No editor will open, so with a passcode set the screen closes without showing the list.
+        if (mIsShareLockExemptionPending && isPasscodeSet()) {
+            finish()
+        }
+        clearShareLockExemption()
+        onShareSaved()
+    }
+
+    private fun isPasscodeSet(): Boolean = AppLockManager.getInstance().getAppLock()?.isPasswordLocked() == true
+
+    private fun setNoteListHidden(isHidden: Boolean) {
+        findViewById<View>(R.id.drawer_layout).visibility = if (isHidden) View.INVISIBLE else View.VISIBLE
     }
 
     // Logged out, so the login screen comes next, whose logout empties the note store.
@@ -928,6 +951,7 @@ class NotesActivity :
                 // Rotated into the tablet's two-pane layout during the save: the note opens in
                 // the pane, so NoteEditorActivity.onPause never runs to clear the exemption.
                 clearShareLockExemption()
+                setNoteListHidden(false)
             } else {
                 mIsShareLockExemptionPending = false
             }

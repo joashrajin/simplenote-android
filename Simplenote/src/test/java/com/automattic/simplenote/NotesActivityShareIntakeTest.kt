@@ -10,6 +10,7 @@ import android.os.Looper
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.StyleSpan
+import android.view.View
 import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.PreferenceManager
@@ -382,6 +383,62 @@ class NotesActivityShareIntakeTest {
     }
 
     @Test
+    fun theNoteListIsHiddenWhileASharedNoteIsSaved() {
+        logIn(ACCOUNT_A)
+        AppLockManager.getInstance().setCurrentAppLock(LockedAppLock())
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+        val controller = launchController(shareIntent("Slow to save"))
+        val activity = controller.get()
+
+        assertEquals(View.INVISIBLE, noteList(activity).visibility)
+        assertTrue(appLock().isExemptActivity(NotesActivity::class.java.name))
+
+        gate.complete(Unit)
+        idle()
+
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedForResult(activity))
+        assertEquals(View.INVISIBLE, noteList(activity).visibility)
+
+        // Back from the editor.
+        resume(controller)
+
+        assertEquals(View.VISIBLE, noteList(activity).visibility)
+    }
+
+    @Test
+    fun aSharedNoteThatCannotBeSavedClosesTheScreenWithoutShowingTheList() {
+        logIn(ACCOUNT_A)
+        AppLockManager.getInstance().setCurrentAppLock(LockedAppLock())
+        repository.failsToCreate = true
+
+        val activity = launchController(shareIntent("Will fail")).get()
+
+        assertTrue(activity.isFinishing)
+        assertEquals(View.INVISIBLE, noteList(activity).visibility)
+        assertTrue(appLock().getExemptActivities().isEmpty())
+        assertEquals(
+            appContext().getString(R.string.share_error_create_note_failed),
+            ShadowToast.getTextOfLatestToast()
+        )
+    }
+
+    @Test
+    fun aSharedNoteThatCannotBeSavedWithNoPasscodeSaysSoAndShowsTheList() {
+        logIn(ACCOUNT_A)
+        repository.failsToCreate = true
+
+        val activity = launchController(shareIntent("Will fail")).get()
+
+        assertFalse(activity.isFinishing)
+        assertEquals(View.VISIBLE, noteList(activity).visibility)
+        assertEquals(
+            appContext().getString(R.string.share_error_create_note_failed),
+            ShadowToast.getTextOfLatestToast()
+        )
+    }
+
+    @Test
     fun loggingOutClearsAWaitingShare() {
         logIn(ACCOUNT_A)
         pendingShareStore.add("Not saved yet")
@@ -488,6 +545,8 @@ class NotesActivityShareIntakeTest {
 
     private fun startedActivities(activity: NotesActivity): List<Intent> =
         generateSequence { shadowOf(activity).nextStartedActivity }.toList()
+
+    private fun noteList(activity: NotesActivity): View = activity.findViewById(R.id.drawer_layout)
 
     private fun addExpiredShare() {
         val yesterday = System.currentTimeMillis() - PendingShareStore.EXPIRATION_MILLIS - 1

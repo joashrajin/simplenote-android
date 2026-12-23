@@ -30,7 +30,7 @@ buildscript {
 apply plugin: 'com.diffplug.spotless'
 
 spotless {
-    ratchetFrom 'origin/trunk'
+    ratchetFrom providers.gradleProperty('spotlessRatchetFrom').getOrElse('origin/trunk')
 
     kotlin {
         target 'Simplenote/**/*.kt', 'baselineprofile/**/*.kt'

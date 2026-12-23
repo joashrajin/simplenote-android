@@ -362,6 +362,7 @@ class MarkdownPreviewRenderingTest {
 
         val remoteNote = Note("note1").apply {
             content = "# Remote Update While Hidden"
+            tags = emptyList()
             isMarkdownEnabled = true
         }
         fragment.onNoteModifiedRemotely(remoteNote)
@@ -478,6 +479,7 @@ class MarkdownPreviewRenderingTest {
 
         val note = Note("note1").apply {
             content = "# Initial"
+            tags = emptyList()
             isMarkdownEnabled = true
             this.isPreviewEnabled = isPreviewEnabled
         }

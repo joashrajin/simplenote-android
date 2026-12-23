@@ -1226,6 +1226,7 @@ class NoteEditorFragment :
     override fun onCheckboxToggled() {
         mIsMarkdownDirty = true
         clearSearchMatches()
+        refreshMarkdownPreview()
 
         // Save note (using delay) after toggling a checkbox
         mAutoSaveHandler?.let { handler ->

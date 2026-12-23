@@ -112,6 +112,7 @@ class MarkdownPreviewBenchmarkTest {
 
             val note = Note("bench-50kb").apply {
                 content = baseNote
+                tags = emptyList()
                 isMarkdownEnabled = true
                 isPreviewEnabled = false
             }

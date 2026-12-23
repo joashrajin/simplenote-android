@@ -1,15 +1,34 @@
 package org.wordpress.passcodelock
 
 import android.os.Bundle
+import androidx.activity.viewModels
 import com.automattic.simplenote.R
 
 class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
     private var type: Int = -1
-    private var unverifiedPasscode: String? = null
+    private val viewModel: PasscodeManagePasswordViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         type = intent.getIntExtra(KEY_TYPE, -1)
+        if (savedInstanceState != null) {
+            type = savedInstanceState.getInt(KEY_TYPE, type)
+            // The intent's message can be for a step that is already done.
+            if (type == PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK) {
+                topMessage.setText(
+                    if (viewModel.unverifiedPasscode == null) {
+                        R.string.passcodelock_prompt_message
+                    } else {
+                        R.string.passcode_re_enter_passcode
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_TYPE, type)
     }
 
     override fun onResume() {
@@ -28,7 +47,7 @@ class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
 
     override fun onPinLockInserted() {
         val passLock = pinCodeField.text.toString()
-        pinCodeField.setText("")
+        clearPinCodeField()
 
         when (type) {
             PasscodePreferenceFragmentCompat.DISABLE_PASSLOCK -> {
@@ -40,22 +59,22 @@ class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
                 }
             }
             PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK -> {
-                val firstEntry = unverifiedPasscode
+                val firstEntry = viewModel.unverifiedPasscode
                 if (firstEntry == null) {
                     topMessage.setText(R.string.passcode_re_enter_passcode)
-                    unverifiedPasscode = passLock
+                    viewModel.unverifiedPasscode = passLock
                 } else if (passLock == firstEntry) {
                     if (getAppLock()?.setPassword(passLock) == true) {
                         authenticationSucceeded()
                     } else {
-                        unverifiedPasscode = null
+                        viewModel.unverifiedPasscode = null
                         topMessage.setText(R.string.passcodelock_prompt_message)
                         authenticationFailed()
                     }
                 } else {
-                    unverifiedPasscode = null
+                    viewModel.unverifiedPasscode = null
                     topMessage.setText(R.string.passcodelock_prompt_message)
-                    authenticationFailed()
+                    authenticationFailed(R.string.passcode_mismatch)
                 }
             }
             PasscodePreferenceFragmentCompat.CHANGE_PASSWORD -> {

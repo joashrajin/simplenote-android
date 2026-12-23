@@ -255,11 +255,6 @@
             android:theme="@style/Theme.Simplestyle.Passcode"
             android:windowSoftInputMode="stateHidden" />
 
-        <meta-data
-            android:name="com.sec.android.support.multiwindow"
-            android:value="true">
-        </meta-data>
-
         <receiver
             android:name="com.automattic.simplenote.NoteListWidgetDark"
             android:exported="true"
@@ -353,12 +348,6 @@
                 android:value="true" />
 
         </service>
-
-        <!-- Samsung Multi-Window Support -->
-        <uses-library
-            android:name="com.sec.android.app.multiwindow"
-            android:required="false">
-        </uses-library>
 
         <uses-library
             android:name="org.apache.http.legacy"

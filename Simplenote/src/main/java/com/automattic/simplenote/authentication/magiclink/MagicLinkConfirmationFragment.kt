@@ -2,6 +2,7 @@ package com.automattic.simplenote.authentication.magiclink
 
 import android.os.Bundle
 import android.text.Editable
+import android.text.InputFilter
 import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
@@ -107,6 +108,12 @@ class MagicLinkConfirmationFragment : Fragment() {
                 }
             }
         }
+        // A code copied out of an email often brings a space or a line break, which the length limit would count.
+        val trimSurroundingSpace = InputFilter { source, start, end, _, _, _ ->
+            val added = source.subSequence(start, end)
+            added.trim { it.isWhitespace() || Character.isSpaceChar(it) }.takeIf { it.length < added.length }
+        }
+        codeEditText?.run { filters = arrayOf(trimSurroundingSpace) + filters }
         codeEditText?.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
                 // no-ops

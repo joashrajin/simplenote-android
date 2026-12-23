@@ -86,6 +86,7 @@ class NoteMarkdownFragmentWebViewTest {
     @Before
     fun setUp() {
         hiltRule.inject()
+        AppLog.clearForTesting()
         BrowserUtils.resetIsWebViewInstalledForTesting()
         ShadowWebView.setCurrentWebViewPackage(PackageInfo().apply { packageName = "com.google.android.webview" })
     }
@@ -207,6 +208,7 @@ class NoteMarkdownFragmentWebViewTest {
                 override fun onFragmentAttached(fm: FragmentManager, f: Fragment, context: Context) {
                     if (f is NoteMarkdownFragment) {
                         f.notesRepository = repository
+                        f.markdownDispatcher = coroutinesTestRule.testDispatcher
                     }
                 }
             },

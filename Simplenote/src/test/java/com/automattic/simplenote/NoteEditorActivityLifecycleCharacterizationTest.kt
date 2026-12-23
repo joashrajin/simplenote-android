@@ -1,6 +1,8 @@
 package com.automattic.simplenote
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
@@ -35,6 +37,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowAppTask
 import org.robolectric.shadows.ShadowToast
 import java.util.concurrent.TimeUnit
 
@@ -253,6 +257,76 @@ class NoteEditorActivityLifecycleCharacterizationTest {
         assertTrue(result.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false))
         assertTrue(result.hasExtra(ShortcutDialogFragment.DIALOG_VISIBLE))
         assertFalse(result.getBooleanExtra(ShortcutDialogFragment.DIALOG_VISIBLE, true))
+        assertTrue(activity.isFinishing)
+    }
+
+    // An editor opened by a link in another note, a link from outside the app or a widget has nobody waiting for it.
+    // The editor the link was in can still be below it, so the whole task goes.
+    @Test
+    @Config(qualifiers = "xlarge-land")
+    fun largeLandscapeWithNobodyWaitingForTheResultOpensTheNoteFromTheNoteList() {
+        val activity = launch(intent().putExtra(NoteEditorFragment.ARG_ITEM_ID, "linked-note"))
+
+        activity.onConfigurationChanged(landscape(activity))
+
+        val started = shadowOf(activity).nextStartedActivity
+        assertNotNull(started)
+        assertEquals(IntentUtils.maybeAliasedIntent(activity).component, started.component)
+        assertEquals("linked-note", started.getStringExtra(NotesActivity.KEY_OPEN_NOTE_ID))
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK, started.flags)
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    @Config(qualifiers = "xlarge-land")
+    fun largeLandscapeWithTheNoteListBelowGoesBackToIt() {
+        val activity = launch(intent().putExtra(NoteEditorFragment.ARG_ITEM_ID, "linked-note"))
+        setTaskRoot(activity, NotesActivity::class.java)
+
+        activity.onConfigurationChanged(landscape(activity))
+
+        val started = shadowOf(activity).nextStartedActivity
+        assertEquals("linked-note", started.getStringExtra(NotesActivity.KEY_OPEN_NOTE_ID))
+        assertTrue(started.getBooleanExtra(NotesActivity.KEY_KEEP_NOTE_LIST, false))
+        assertEquals(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP, started.flags)
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    @Config(qualifiers = "xlarge-land")
+    fun largeLandscapeInATaskWithoutANoteListReplacesTheTask() {
+        val activity = launch(intent().putExtra(NoteEditorFragment.ARG_ITEM_ID, "linked-note"))
+        setTaskRoot(activity, NoteEditorActivity::class.java)
+
+        activity.onConfigurationChanged(landscape(activity))
+
+        val started = shadowOf(activity).nextStartedActivity
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK, started.flags)
+    }
+
+    private fun setTaskRoot(activity: Activity, root: Class<out Activity>) {
+        val task = ShadowAppTask.newInstance()
+        Shadow.extract<ShadowAppTask>(task).setTaskInfo(
+            ActivityManager.RecentTaskInfo().apply {
+                @Suppress("DEPRECATION")
+                id = activity.taskId
+                baseActivity = ComponentName(activity, root)
+            }
+        )
+        shadowOf(activity.getSystemService(ActivityManager::class.java)).setAppTasks(listOf(task))
+    }
+
+    @Test
+    @Config(qualifiers = "xlarge-land")
+    fun largeLandscapeWithTheNoteListWaitingForTheResultStartsNothing() {
+        val controller = controller(intent().putExtra(NoteEditorFragment.ARG_ITEM_ID, "note-key"))
+        shadowOf(controller.get()).setCallingActivity(ComponentName(controller.get(), NotesActivity::class.java))
+        val activity = controller.create().get()
+
+        activity.onConfigurationChanged(landscape(activity))
+
+        assertNull(shadowOf(activity).nextStartedActivity)
+        assertEquals("note-key", shadowOf(activity).resultIntent.getStringExtra(Simplenote.SELECTED_NOTE_ID))
         assertTrue(activity.isFinishing)
     }
 

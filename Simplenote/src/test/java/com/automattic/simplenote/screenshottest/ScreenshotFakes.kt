@@ -49,6 +49,7 @@ class ScreenshotTagsRepository : TagsRepository {
         ScreenshotHarness.SAMPLE_TAG_ITEMS.map { it.tag.name }
 
     override suspend fun deleteTag(tag: Tag) = Unit
+    override suspend fun isTagOnNotes(tag: Tag): Boolean = false
     override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
 }
 
@@ -134,7 +135,7 @@ class ScreenshotMagicLinkRepository : MagicLinkRepository {
 class ScreenshotAccountRepository : AccountRepository {
     override fun session(): UserSession = UserSession.UnauthorizedUser
     override fun isLoggedIn(): Boolean = loggedIn
-    override fun userEmail(): String? = null
+    override fun userEmail(): String? = email
     override suspend fun loginWithToken(email: String?, token: String?) {
         tokenLogins += email to token
     }
@@ -145,6 +146,9 @@ class ScreenshotAccountRepository : AccountRepository {
     companion object {
         @JvmStatic
         var loggedIn: Boolean = false
+
+        @JvmStatic
+        var email: String? = null
 
         /** Every [loginWithToken] call as (email, token), for tests that check sign-in. */
         val tokenLogins = mutableListOf<Pair<String?, String?>>()

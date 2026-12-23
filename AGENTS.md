@@ -20,7 +20,7 @@ This file provides guidance to coding agents when working with code in this repo
 
 ```
 :Simplenote       — Main application (com.automattic.simplenote)
-:PasscodeLock     — Passcode lock library (org.wordpress.passcodelock)
+:baselineprofile  — Baseline profile generator and startup benchmarks (com.automattic.simplenote.baselineprofile)
 ```
 
 ### Code Navigation (package: `com.automattic.simplenote`)
@@ -42,7 +42,7 @@ This file provides guidance to coding agents when working with code in this repo
 | Instrumented tests                | `Simplenote/src/androidTest/java/.../simplenote/`                |
 | Release config / versioning       | `version.properties` (root)                                      |
 | Fastlane / release automation     | `fastlane/`                                                      |
-| CI pipelines                      | `.github/workflows/android-ci.yml`, `.buildkite/pipeline.yml`, `.buildkite/release-pipelines/` |
+| CI pipelines                      | `.github/workflows/android-ci.yml`, `.buildkite/pipeline.yml`, `.buildkite/release-build.yml`, `.buildkite/release-pipelines/` |
 
 ### Key Architectural Patterns
 
@@ -70,8 +70,11 @@ Based on recent merged PRs:
 
 ```bash
 bundle install
+git config core.hooksPath .githooks
 a8c-secrets decrypt
 ```
+
+Enabling `.githooks` activates `.githooks/pre-commit`, which checks the lines a commit adds against `.editorconfig` and runs RuboCop on staged Ruby files (see Formatting & Lint Checks).
 
 Secrets decrypt to `~/.a8c-secrets/<repo-id>/`, where `<repo-id>` is the content of `.a8c-secrets/repo-id`.
 Without them, debug builds fall back to `Simplenote/secrets.properties-example` and logging in fails; release builds refuse to run.
@@ -84,16 +87,18 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Build individual modules
 ./gradlew :Simplenote:assembleDebug
-./gradlew :PasscodeLock:assembleDebug
+./gradlew :baselineprofile:assemble
 
 # Install on device
 ./gradlew :Simplenote:installDebug
 
 # Lint (all modules)
 ./gradlew lintDebug
+./gradlew lintRelease
 
 # Lint (individual modules)
 ./gradlew :Simplenote:lintDebug
+./gradlew :Simplenote:lintRelease
 
 # Unit tests and Roborazzi screenshot verification in one pass (matches CI)
 ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
@@ -113,17 +118,33 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 # Verify release R8 minification (no release signing secrets required)
 ./gradlew --stacktrace :Simplenote:minifyReleaseWithR8
 
+# Ruby lint (matches Dangerfile)
+bundle exec rubocop --force-exclusion
+
 # Verify all GitHub Actions workflows pin external references to 40-character commit SHAs
 ./tools/check-workflow-pinning.sh
 ```
 
+### Formatting & Lint Checks
+
+- **Git pre-commit hook** (`.githooks/pre-commit`, enabled via `git config core.hooksPath .githooks`): checks the lines a commit adds (LF line endings, no trailing whitespace, 120 characters for `.kt`/`.kts`) and final newlines, so older problems in a file don't block a change. It runs `bundle exec rubocop --force-exclusion` on staged Ruby files (`*.rb`, `Fastfile`, `Gemfile`, `Dangerfile`), and only warns if RuboCop can't run.
+- **Ruby lint**: `bundle exec rubocop --force-exclusion` (uses `.rubocop.yml`, matching `Dangerfile`).
+- **Android CI parity**: `.github/workflows/android-ci.yml` runs `:Simplenote:verifyRoborazziDebug` (unit tests and screenshots), `:Simplenote:minifyReleaseWithR8`, `lintDebug`, `assembleDebug`, and `:Simplenote:connectedDebugAndroidTest` on an emulator.
+
 ### Build Configuration
 
 - Versions defined in root `build.gradle` (Kotlin, AGP, Hilt, Sentry versions) and `version.properties` (app version)
-- Java 11 target (`compileOptions` 11; AGP 9 built-in Kotlin derives `jvmTarget` from it)
+- JDK runtime pinned in `.java-version` for local and CI builds (currently JDK 21)
+- Java 11 bytecode target (`compileOptions` 11; AGP 9 built-in Kotlin derives `jvmTarget` from it)
 - ViewBinding enabled
+- Pushes to `trunk` and `release/*` (as well as pull requests) trigger `.github/workflows/android-ci.yml`
+- Buildkite release builds (`.buildkite/release-build.yml`) run `./gradlew --stacktrace --no-build-cache :Simplenote:verifyRoborazziDebug` in parallel with the release APK build and gate Google Play and GitHub Release uploads on both passing
 - Max line length: 120 characters (`.editorconfig`)
 - No ktlint or detekt Gradle plugins — lint checking via Android Lint only
+- Gradle build cache is enabled globally in `gradle.properties` (`org.gradle.caching=true`); pass `--no-build-cache` to bypass cached outputs for a single invocation
+- A project file that a unit test opens by path must be declared as a test input (`testOptions` in `Simplenote/build.gradle`); otherwise a change to that file reuses the last cached pass
+- Non-release variants (`debug`, `screenshots`) use stable `"dev"` values for `BuildConfig.BUILD` and `BuildConfig.BUILD_HASH` to preserve build-cache hits across commits; pass `-PincludeGitHash=true` to embed the live git commit hash locally (`release` builds always embed live git values)
+- Fastlane release and prototype builds pass `--no-build-cache`; prototype builds also pass `-PincludeGitHash=true`
 
 ## GitHub Commands
 

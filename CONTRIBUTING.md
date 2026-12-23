@@ -13,12 +13,43 @@ Here's a quick guide to create a pull request for your simplenote-android patch:
         $ git checkout trunk
         $ git checkout -b issue/123-fix-for-123 # use a better title
 
-4. Setup your build environment (see [build instructions in our README][build-instructions]) and start hacking the project.
-5. When your patch is ready, [submit a pull request][pr]. Add some comments or screen shots to help us.
-6. Wait for us to review your pull request. If something is wrong or if we want you to make some changes before the merge, we'll let you know through commit comments or pull request comments.
+4. Setup your build environment (see [build instructions in our README][build-instructions]), enable the repository Git hooks, and start hacking the project:
+
+        $ git config core.hooksPath .githooks
+        $ bundle install
+
+5. Run the [local verification checks](#local-verification) below before opening a pull request.
+6. When your patch is ready, [submit a pull request][pr]. Add some comments or screen shots to help us.
+7. Wait for us to review your pull request. If something is wrong or if we want you to make some changes before the merge, we'll let you know through commit comments or pull request comments.
 
 [build-instructions]: https://github.com/Automattic/simplenote-android/blob/trunk/README.md#how-to-configure
 [pr]: https://github.com/Automattic/simplenote-android/compare/
+
+## Local Verification
+
+Enable the versioned pre-commit hook once per clone so formatting and Ruby lint issues are caught before pushing:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+The `.githooks/pre-commit` hook checks the lines you add against `.editorconfig` (LF line endings, no trailing whitespace, 120 characters for `.kt`/`.kts`) and final newlines. It also runs RuboCop on staged Ruby files (`*.rb`, `Fastfile`, `Gemfile`, `Dangerfile`), and only warns if `bundle exec rubocop` can't run.
+
+Before opening a pull request, run the same checks that CI and Danger run:
+
+```bash
+# Ruby lint (requires `bundle install`)
+bundle exec rubocop --force-exclusion
+
+# Unit tests and screenshot verification
+./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
+
+# Android Lint
+./gradlew --stacktrace lintDebug
+
+# Debug build
+./gradlew --stacktrace assembleDebug
+```
 
 ## Branching
 

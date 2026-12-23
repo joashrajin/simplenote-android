@@ -335,7 +335,9 @@ class NoteEditorActivityPreviewSyncTest {
         waitUntil("the history preview is open") {
             ReflectionHelpers.getField<Boolean>(editorFragment(), "mIsHistoryPreviewActive")
         }
-        val sheet = ReflectionHelpers.getField<HistoryBottomSheetDialog>(editorFragment(), "mHistoryBottomSheet")
+        val sheet = controller.get().supportFragmentManager.fragments
+            .filterIsInstance<HistoryBottomSheetDialog>()
+            .single()
         val olderRevision = Note(NOTE_KEY).apply {
             content = OLDER
             modificationDate = Calendar.getInstance()

@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -18,6 +19,7 @@ import com.automattic.simplenote.Simplenote.Companion.SCROLL_POSITION_PREFERENCE
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.databinding.FragmentNoteErrorBinding
 import com.automattic.simplenote.databinding.FragmentNoteMarkdownBinding
+import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.utils.AppLog
@@ -31,6 +33,12 @@ import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.markdown.SimplenoteMarkdownFlavorDescriptor
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.intellij.markdown.html.HtmlGenerator
 import org.intellij.markdown.parser.MarkdownParser
 import javax.inject.Inject
@@ -65,11 +73,23 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
     }
 
     @Inject lateinit var notesRepository: NotesRepository
+    @field:Inject
+    @field:DefaultDispatcher
+    @JvmField
+    @VisibleForTesting
+    var markdownDispatcher: CoroutineDispatcher = Dispatchers.Default
+
     private lateinit var mNoteEditorStreams: NoteEditorStreams
     private var mNote: Note? = null
     private var mPreferences: SharedPreferences? = null
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
+    private var mIsResumed = false
+    private var mRenderJob: Job? = null
+    private var mLastRenderedInput: Pair<String, String>? = null
+    private var mInFlightInput: Pair<String, String>? = null
+    private var mIsPreviewDirty = false
+    private var mPendingMarkdownText: String? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         AppLog.add(Type.SCREEN, "Created (NoteMarkdownFragment)")
@@ -147,6 +167,11 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        mIsResumed = false
+        mRenderJob?.cancel()
+        mRenderJob = null
+        mInFlightInput = null
+        mLastRenderedInput = null
         if (::mNoteEditorStreams.isInitialized) {
             mNoteEditorStreams.stopChangeCollection()
         }
@@ -162,8 +187,14 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         AppLog.add(Type.SCREEN, "Destroyed (NoteMarkdownFragment)")
     }
 
+    override fun onPause() {
+        super.onPause()
+        mIsResumed = false
+    }
+
     override fun onResume() {
         super.onResume()
+        mIsResumed = true
         // First inflation of the webview may invalidate the value of uiMode,
         // so we re-apply it to make sure that the webview has the right css files
         // Check https://issuetracker.google.com/issues/37124582 for more details
@@ -173,6 +204,19 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         AppLog.add(Type.SYNC, "Added note bucket listener (NoteMarkdownFragment)")
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(requireContext()))
         AppLog.add(Type.SCREEN, "Resumed (NoteMarkdownFragment)")
+        if (mIsPreviewDirty && isPreviewVisible()) {
+            val pendingText = mPendingMarkdownText
+            if (pendingText != null) {
+                updateMarkdown(pendingText)
+            } else {
+                val hostActivity = activity
+                if (hostActivity is NoteEditorActivity) {
+                    hostActivity.refreshMarkdownPreview()
+                } else {
+                    mNote?.content?.let { updateMarkdown(it) }
+                }
+            }
+        }
     }
 
     override fun currentNoteKey(): String? = mNote?.simperiumKey
@@ -211,11 +255,68 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         }
     }
 
+    private fun isPreviewVisible(): Boolean {
+        if (view == null || mMarkdown == null) {
+            return false
+        }
+        val hostActivity = activity
+        return if (hostActivity is NoteEditorActivity) {
+            mIsResumed && hostActivity.isPreviewTabSelected()
+        } else {
+            mIsResumed
+        }
+    }
+
+    internal fun markPreviewDirty() {
+        mIsPreviewDirty = true
+        mPendingMarkdownText = null
+    }
+
+    internal fun needsRefresh(): Boolean {
+        return mIsPreviewDirty || (mLastRenderedInput == null && mRenderJob?.isActive != true)
+    }
+
     fun updateMarkdown(text: String) {
-        mMarkdown?.let { markdown ->
-            mCss?.let { css ->
-                markdown.loadDataWithBaseURL(null, getMarkdownFormattedContent(css, text), "text/html", "utf-8", null)
+        if (!isPreviewVisible()) {
+            mRenderJob?.cancel()
+            mRenderJob = null
+            mInFlightInput = null
+            mIsPreviewDirty = true
+            mPendingMarkdownText = text
+            return
+        }
+
+        val markdown = mMarkdown ?: return
+        val css = mCss ?: return
+        val input = css to text
+
+        mIsPreviewDirty = false
+        mPendingMarkdownText = null
+
+        if (input == mLastRenderedInput && mRenderJob?.isActive != true) {
+            return
+        }
+        if (input == mInFlightInput && mRenderJob?.isActive == true) {
+            return
+        }
+
+        mRenderJob?.cancel()
+        mInFlightInput = input
+        mRenderJob = viewLifecycleOwner.lifecycleScope.launch {
+            val formattedContent = withContext(markdownDispatcher) {
+                getMarkdownFormattedContent(css, text)
             }
+            if (!isActive || mInFlightInput != input) {
+                return@launch
+            }
+            mInFlightInput = null
+            if (!isPreviewVisible() || mMarkdown !== markdown) {
+                mIsPreviewDirty = true
+                mPendingMarkdownText = text
+                return@launch
+            }
+            mLastRenderedInput = input
+            markdown.loadDataWithBaseURL(null, formattedContent, "text/html", "utf-8", null)
         }
     }
 }

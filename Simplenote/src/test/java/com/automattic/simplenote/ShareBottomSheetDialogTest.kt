@@ -20,6 +20,8 @@ import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -34,11 +36,11 @@ import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowToast
 
 /**
- * Pins the share sheet: it only shows while its host fragment is added, under [ShareBottomSheetDialog.TAG],
- * fully expanded with collapse skipped, with Publish or Unpublish offered by the note's published state; each
- * action reaches its [ShareBottomSheetDialog.ShareSheetListener] callback, Publish and Unpublish only when a
- * network is available (a toast otherwise), and "Other" dismisses the sheet after its callback. Only a dismissal of
- * the dialog itself (swipe, back, outside tap) reaches onShareDismissed; DialogFragment.dismiss() does not.
+ * Pins the share sheet: it shows under [ShareBottomSheetDialog.TAG], fully expanded with collapse skipped, with
+ * Publish or Unpublish offered by the note's published state; each action reaches its Fragment Result listener,
+ * Publish and Unpublish only when a network is available (a toast otherwise), and "Other" dismisses the sheet after
+ * its callback. Only a dismissal of the dialog itself (swipe, back, outside tap) sends the dismissed result;
+ * DialogFragment.dismiss() does not.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -50,7 +52,7 @@ class ShareBottomSheetDialogTest {
     private lateinit var scenario: ActivityScenario<TagsActivity>
     private lateinit var activity: FragmentActivity
     private lateinit var host: Fragment
-    private val listener = RecordingListener()
+    private val events = mutableListOf<String>()
 
     @Before
     fun setUp() {
@@ -58,6 +60,7 @@ class ShareBottomSheetDialogTest {
         scenario.onActivity { activity = it }
         host = Fragment()
         activity.supportFragmentManager.beginTransaction().add(host, "share-host").commitNow()
+        registerResultListener(activity, host)
         // NetworkUtils reads NetworkCapabilities, and Robolectric's default network has none.
         val online = ShadowNetworkCapabilities.newInstance()
         shadowOf(online).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -72,17 +75,6 @@ class ShareBottomSheetDialogTest {
     @Test
     fun tagIsTheSimpleClassName() {
         assertEquals("ShareBottomSheetDialog", ShareBottomSheetDialog.TAG)
-    }
-
-    @Test
-    fun showsNothingWhileTheHostFragmentIsNotAdded() {
-        val sheet = ShareBottomSheetDialog(Fragment(), listener)
-
-        sheet.show(activity.supportFragmentManager, note(published = false))
-        ScreenshotHarness.settle()
-
-        assertNull(activity.supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG))
-        assertFalse(sheet.isAdded)
     }
 
     @Test
@@ -121,7 +113,10 @@ class ShareBottomSheetDialogTest {
         sheet.button(R.id.share_wp_post).performClick()
         ScreenshotHarness.settle()
 
-        assertEquals(listOf("collaborate", "wordpress"), listener.events)
+        assertEquals(
+            listOf(ShareBottomSheetDialog.ACTION_COLLABORATE, ShareBottomSheetDialog.ACTION_WORDPRESS_POST),
+            events,
+        )
         assertTrue(sheet.dialog!!.isShowing)
     }
 
@@ -140,7 +135,10 @@ class ShareBottomSheetDialogTest {
         sheet.button(R.id.share_unpublish_button).performClick()
         ScreenshotHarness.settle()
 
-        assertEquals(listOf("publish", "unpublish"), listener.events)
+        assertEquals(
+            listOf(ShareBottomSheetDialog.ACTION_PUBLISH, ShareBottomSheetDialog.ACTION_UNPUBLISH),
+            events,
+        )
         assertNull(ShadowToast.getLatestToast())
         assertTrue(sheet.dialog!!.isShowing)
     }
@@ -157,7 +155,7 @@ class ShareBottomSheetDialogTest {
         ScreenshotHarness.settle()
 
         assertEquals(activity.getString(R.string.error_network_required), ShadowToast.getTextOfLatestToast())
-        assertEquals(emptyList<String>(), listener.events)
+        assertEquals(emptyList<String>(), events)
         assertTrue(sheet.dialog!!.isShowing)
     }
 
@@ -168,7 +166,7 @@ class ShareBottomSheetDialogTest {
         sheet.button(R.id.share_other_button).performClick()
         ScreenshotHarness.settle()
 
-        assertEquals(listOf("other"), listener.events)
+        assertEquals(listOf(ShareBottomSheetDialog.ACTION_OTHER), events)
         assertFalse(sheet.isAdded)
         assertNull(activity.supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG))
     }
@@ -180,7 +178,7 @@ class ShareBottomSheetDialogTest {
         sheet.dialog!!.dismiss()
         ScreenshotHarness.settle()
 
-        assertEquals(listOf("dismissed"), listener.events)
+        assertEquals(listOf(ShareBottomSheetDialog.ACTION_DISMISSED), events)
     }
 
     // DialogFragment.dismiss() clears the dialog's dismiss listener before dismissing it.
@@ -191,7 +189,7 @@ class ShareBottomSheetDialogTest {
         sheet.dismiss()
         ScreenshotHarness.settle()
 
-        assertEquals(emptyList<String>(), listener.events)
+        assertEquals(emptyList<String>(), events)
         assertFalse(sheet.isAdded)
     }
 
@@ -209,12 +207,36 @@ class ShareBottomSheetDialogTest {
         assertEquals(View.VISIBLE, sheet.button(R.id.share_unpublish_button).visibility)
     }
 
+    @Test
+    fun survivesActivityRecreationAndDeliversActionToRecreatedListener() {
+        val original = show(note(published = true))
+
+        scenario.recreate()
+        ScreenshotHarness.settle()
+
+        scenario.onActivity { recreatedActivity ->
+            val recreatedHost = recreatedActivity.supportFragmentManager.findFragmentByTag("share-host")!!
+            registerResultListener(recreatedActivity, recreatedHost)
+            val recreatedSheet = recreatedActivity.supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG)
+                as? ShareBottomSheetDialog
+            assertNotNull(recreatedSheet)
+            assertNotSame(original, recreatedSheet)
+            assertEquals(View.GONE, recreatedSheet!!.button(R.id.share_publish_button).visibility)
+            assertEquals(View.VISIBLE, recreatedSheet.button(R.id.share_unpublish_button).visibility)
+
+            recreatedSheet.button(R.id.share_collaborate_button).performClick()
+        }
+        ScreenshotHarness.settle()
+
+        assertEquals(listOf(ShareBottomSheetDialog.ACTION_COLLABORATE), events)
+    }
+
     private fun connectivity(): ConnectivityManager = ApplicationProvider.getApplicationContext<Context>()
         .getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
     @Test
     fun showsNothingWhenNoteIsNull() {
-        val sheet = ShareBottomSheetDialog(host, listener)
+        val sheet = ShareBottomSheetDialog()
 
         sheet.show(activity.supportFragmentManager, null as Note?)
         ScreenshotHarness.settle()
@@ -226,7 +248,7 @@ class ShareBottomSheetDialogTest {
     @Test
     fun showsNothingWhenFragmentManagerStateIsSaved() {
         scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
-        val sheet = ShareBottomSheetDialog(host, listener)
+        val sheet = ShareBottomSheetDialog()
 
         sheet.show(activity.supportFragmentManager, note(published = false))
         ScreenshotHarness.settle()
@@ -247,10 +269,19 @@ class ShareBottomSheetDialogTest {
     }
 
     private fun show(note: Note): ShareBottomSheetDialog {
-        val sheet = ShareBottomSheetDialog(host, listener)
+        val sheet = ShareBottomSheetDialog()
         sheet.show(activity.supportFragmentManager, note)
         ScreenshotHarness.settle()
         return sheet
+    }
+
+    private fun registerResultListener(targetActivity: FragmentActivity, owner: Fragment) {
+        targetActivity.supportFragmentManager.setFragmentResultListener(
+            ShareBottomSheetDialog.REQUEST_KEY,
+            owner,
+        ) { _, bundle ->
+            bundle.getString(ShareBottomSheetDialog.RESULT_ACTION)?.let(events::add)
+        }
     }
 
     private fun ShareBottomSheetDialog.button(id: Int): TextView = dialog!!.findViewById(id)
@@ -260,34 +291,6 @@ class ShareBottomSheetDialogTest {
         if (published) {
             setProperty(Note.PUBLISH_URL_PROPERTY, "abc123")
             isPublished = true
-        }
-    }
-
-    private class RecordingListener : ShareBottomSheetDialog.ShareSheetListener {
-        val events = mutableListOf<String>()
-
-        override fun onShareCollaborateClicked() {
-            events += "collaborate"
-        }
-
-        override fun onShareDismissed() {
-            events += "dismissed"
-        }
-
-        override fun onShareOtherClicked() {
-            events += "other"
-        }
-
-        override fun onSharePublishClicked() {
-            events += "publish"
-        }
-
-        override fun onShareUnpublishClicked() {
-            events += "unpublish"
-        }
-
-        override fun onWordPressPostClicked() {
-            events += "wordpress"
         }
     }
 }

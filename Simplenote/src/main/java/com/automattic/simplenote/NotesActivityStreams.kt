@@ -187,13 +187,18 @@ class NotesActivityStreams(
      * [onCreated] runs on Main and is skipped when the activity is already gone, exactly as
      * the legacy select-new-note state died with the instance.
      */
-    fun createNoteFromShare(content: String, onCreated: Consumer<Note>) {
+    fun createNoteFromShare(content: String, onFailed: () -> Unit = {}, onCreated: Consumer<Note>) {
         scope.launch {
             val note = withContext(NonCancellable) {
-                notesRepository.createNote(content)
+                try {
+                    notesRepository.createNote(content)
+                } catch (exception: Exception) {
+                    AppLog.add(Type.SYNC, "Failed to save a share: ${exception.message}")
+                    null
+                }
             }
             if (isActive) {
-                onCreated.accept(note)
+                if (note != null) onCreated.accept(note) else onFailed()
             }
         }
     }

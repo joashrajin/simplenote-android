@@ -8,6 +8,7 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
+import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.simperium.client.Bucket
 import java.util.Calendar
 import kotlin.coroutines.CoroutineContext
@@ -497,6 +498,75 @@ class NoteEditorStreamsTest {
         runCurrent()
 
         assertEquals(listOf("saved:a"), listener.events)
+    }
+
+    @Test
+    fun computeLinksDispatchesOnDefaultDispatcherAndDeliversMatches() = runTest {
+        val defaultDispatcher = RecordingDispatcher(StandardTestDispatcher(testScheduler))
+        val streams = NoteEditorStreams(
+            repository,
+            backgroundScope,
+            defaultDispatcher = defaultDispatcher
+        )
+        val expected = listOf(SimplenoteLinkify.LinkMatch(0, 19, "https://example.com"))
+        val received = mutableListOf<List<SimplenoteLinkify.LinkMatch>>()
+
+        streams.computeLinks("https://example.com", 1, { _, _ -> expected }) { matches ->
+            received.add(matches)
+        }
+        runCurrent()
+
+        assertTrue(defaultDispatcher.dispatched)
+        assertEquals(listOf(expected), received)
+    }
+
+    @Test
+    fun computeLinksCancelsPriorInFlightJobBeforeLaunchingNewOne() = runTest {
+        val defaultDispatcher = StandardTestDispatcher(testScheduler)
+        val streams = NoteEditorStreams(
+            repository,
+            backgroundScope,
+            defaultDispatcher = defaultDispatcher
+        )
+        val firstResult = listOf(SimplenoteLinkify.LinkMatch(0, 5, "https://first.example"))
+        val secondResult = listOf(SimplenoteLinkify.LinkMatch(0, 6, "https://second.example"))
+        val received = mutableListOf<List<SimplenoteLinkify.LinkMatch>>()
+
+        val firstJob = streams.computeLinks("first", 1, { _, _ -> firstResult }) { matches ->
+            received.add(matches)
+        }
+        val secondJob = streams.computeLinks("second", 1, { _, _ -> secondResult }) { matches ->
+            received.add(matches)
+        }
+        runCurrent()
+
+        assertTrue(firstJob.isCancelled)
+        assertTrue(secondJob.isCompleted)
+        assertEquals(listOf(secondResult), received)
+    }
+
+    @Test
+    fun cancelLinkifyCancelsInFlightComputationAndSuppressesCallback() = runTest {
+        val defaultDispatcher = StandardTestDispatcher(testScheduler)
+        val streams = NoteEditorStreams(
+            repository,
+            backgroundScope,
+            defaultDispatcher = defaultDispatcher
+        )
+        val received = mutableListOf<List<SimplenoteLinkify.LinkMatch>>()
+
+        val job = streams.computeLinks(
+            "https://example.com",
+            1,
+            { _, _ -> listOf(SimplenoteLinkify.LinkMatch(0, 19, "https://example.com")) }
+        ) { matches ->
+            received.add(matches)
+        }
+        streams.cancelLinkify()
+        runCurrent()
+
+        assertTrue(job.isCancelled)
+        assertTrue(received.isEmpty())
     }
 
     private class RecordingDispatcher(private val delegate: CoroutineDispatcher) : CoroutineDispatcher() {

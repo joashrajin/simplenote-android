@@ -26,12 +26,14 @@ import java.util.Calendar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -596,6 +598,101 @@ class NoteListViewModelTest {
     }
 
     @Test
+    fun oneQueryRunsAtATimeAndASupersededOneNeverStarts() {
+        notesRepository.isBlocking = true
+        val gate = CompletableDeferred<NoteQueryResult>()
+        notesRepository.gates.add(gate)
+        repeat(2) { notesRepository.results.add(NoteQueryResult.InvalidQuery) }
+
+        for (query in listOf("a", "ab", "abc")) {
+            viewModel.searchNotes(query, isSubmit = true)
+            runCurrent()
+        }
+        assertEquals(listOf("a"), notesRepository.requests.map { it.rawSearch })
+
+        gate.complete(NoteQueryResult.InvalidQuery)
+        advanceUntilIdle()
+        assertEquals(listOf("a", "abc"), notesRepository.requests.map { it.rawSearch })
+    }
+
+    @Test
+    fun syncsThatKeepOvertakingTheQueryDoNotKeepTheListFromShowing() {
+        notesRepository.isBlocking = true
+        val gates = List(3) { CompletableDeferred<NoteQueryResult>() }
+        notesRepository.gates.addAll(gates)
+        fun found(key: String) = NoteQueryResult.Notes(
+            cursorWithRows(
+                listOf(CursorRow(key = key, note = mockNote(key), title = key, contentPreview = "")),
+                includeSearchColumns = false,
+            ),
+            null,
+        )
+        fun sync() {
+            viewModel.refreshList(NoteFilter.AllNotes, false)
+            runCurrent()
+        }
+
+        sync()
+        sync()
+        gates[0].complete(found("first"))
+        runCurrent()
+        sync()
+        gates[1].complete(found("second"))
+        runCurrent()
+
+        assertEquals(listOf("second"), viewModel.noteList.value?.items?.map { it.simperiumKey })
+
+        gates[2].complete(found("third"))
+        advanceUntilIdle()
+        assertEquals(listOf("third"), viewModel.noteList.value?.items?.map { it.simperiumKey })
+    }
+
+    @Test
+    fun openingSearchDropsADrawerPicksQueryEvenWhenItWasLeftToFinish() {
+        notesRepository.isBlocking = true
+        val gates = List(2) { CompletableDeferred<NoteQueryResult>() }
+        notesRepository.gates.addAll(gates)
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        val shown = mutableListOf<NoteListUpdate>()
+        viewModel.noteList.observeForever { shown += it }
+
+        // A sync's query, which the drawer pick overtakes, so that nothing drops the pick's own.
+        viewModel.refreshList(NoteFilter.AllNotes, false)
+        runCurrent()
+        viewModel.refreshList(NoteFilter.AllNotes, true)
+        runCurrent()
+        gates[0].complete(NoteQueryResult.InvalidQuery)
+        runCurrent()
+        viewModel.searchNotes("", isSubmit = false)
+        gates[1].complete(NoteQueryResult.InvalidQuery)
+        advanceUntilIdle()
+
+        // The pick's would open a note beside the search.
+        assertEquals(listOf(false), shown.map { it.isFromNavSelect })
+    }
+
+    @Test
+    fun aSearchWithNothingTypedReadsTheNormalList() {
+        preferencesRepository.sort = SortOrder.MODIFIED_ASC
+        repeat(2) { notesRepository.results.add(NoteQueryResult.InvalidQuery) }
+
+        viewModel.searchNotes("", isSubmit = false)
+        advanceUntilIdle()
+        viewModel.searchNotes("  ", isSubmit = false)
+        advanceUntilIdle()
+
+        assertEquals(listOf(true, true), notesRepository.requests.map { it.pinnedFirst })
+    }
+
+    @Test
+    fun aRecentSearchIsStoredWithoutTheSpacesAroundIt() {
+        viewModel.addRecentSearch(" tag:work ", 0)
+        advanceUntilIdle()
+
+        assertEquals(listOf("tag:work" to 0), preferencesRepository.addedRecents)
+    }
+
+    @Test
     fun aSearchRefreshSupersedesAnInFlightPlainRefresh() {
         val gate = CompletableDeferred<NoteQueryResult>()
         notesRepository.gates.add(gate)
@@ -963,6 +1060,8 @@ class NoteListViewModelTest {
         val results = ArrayDeque<NoteQueryResult>()
         val gates = ArrayDeque<CompletableDeferred<NoteQueryResult>>()
         var resultSwallowingCancellation: NoteQueryResult? = null
+        // As a real query is while it counts its rows.
+        var isBlocking = false
         var echoSearchSnapshot = false
         var cancelledSearches = 0
         var onMutation: (String) -> Unit = {}
@@ -977,6 +1076,9 @@ class NoteListViewModelTest {
                     return NoteQueryResult.Notes(cursor, request.rawSearch)
                 }
                 return results.removeFirst()
+            }
+            if (isBlocking) {
+                return withContext(NonCancellable) { gate.await() }
             }
             return try {
                 gate.await()

@@ -14,6 +14,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.TagUtils
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -66,6 +67,74 @@ class NotesActivityTabletSearchTest {
         repeat(10) { idle() }
 
         assertFalse(list().isSearching)
+    }
+
+    @Test
+    fun openingSearchWithTheListHiddenShowsTheListAndClosingLeavesIt() {
+        openNotesWithTheNoteInThePane()
+        controller.get().onOptionsItemSelected(menuItem(R.id.menu_sidebar))
+        settle()
+        assertTrue(list().isHidden)
+
+        searchItem().expandActionView()
+        settle()
+        assertFalse(list().isHidden)
+
+        searchItem().collapseActionView()
+        settle()
+        assertFalse(list().isHidden)
+
+        controller.pause().resume()
+        settle()
+        assertFalse(list().isHidden)
+    }
+
+    @Test
+    fun aMenuRebuiltDuringASearchLeavesAListTheUserHidHidden() {
+        openNotesWithTheNoteInThePane()
+        searchItem().expandActionView()
+        settle()
+        controller.get().onOptionsItemSelected(menuItem(R.id.menu_sidebar))
+        settle()
+        assertTrue(list().isHidden)
+
+        controller.get().invalidateOptionsMenu()
+        settle()
+
+        assertTrue(searchItem().isActionViewExpanded)
+        assertTrue(list().isHidden)
+    }
+
+    @Test
+    fun aHalfTypedTagShowsTheNotesOfTheTagsItBegins() {
+        openNotesWithOneNote()
+        val application: Simplenote = ApplicationProvider.getApplicationContext()
+        for (name in listOf("work", "workshop")) {
+            val tag = application.mBuckets.tags.newObject(TagUtils.hashTag(name))
+            tag.name = name
+            tag.save()
+            val note: Note = application.mBuckets.notes.newObject("$name-note")
+            note.content = "Tagged $name"
+            note.creationDate = Calendar.getInstance()
+            note.modificationDate = note.creationDate
+            note.setTagString(name)
+            note.save()
+        }
+        waitUntil("the list shows the three notes") { listedKeys().size == 3 }
+        searchItem().expandActionView()
+        fun search(query: String, submit: Boolean, vararg keys: String) {
+            searchView().setQuery(query, submit)
+            settle()
+            waitUntil("$query shows ${keys.toList()}") { listedKeys().sorted() == keys.sorted() }
+        }
+
+        search("tag:wo", false, "work-note", "workshop-note")
+        search("tag:", false, "tablet-search-note", "work-note", "workshop-note")
+        // A whole name is that tag alone.
+        search("tag:work", false, "work-note")
+        search("tag:wo", false, "work-note", "workshop-note")
+        // As a recent search tapped later is.
+        search("tag:wo", true, "work-note", "workshop-note")
     }
 
     @Test

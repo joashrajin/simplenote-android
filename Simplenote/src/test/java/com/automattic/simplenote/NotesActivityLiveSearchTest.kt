@@ -513,8 +513,9 @@ class NotesActivityLiveSearchTest {
         chipAt(fragment, 0).performClick()
         ScreenshotHarness.settle()
 
-        assertEquals("milk tag:work", searchView.query.toString().trim())
-        assertEquals("milk tag:work", fragment.searchQuery.trim())
+        // The space ends the tag, so what is typed next does not join it.
+        assertEquals("milk tag:work ", searchView.query.toString())
+        assertEquals("milk tag:work ", fragment.searchQuery)
 
         postSuggestions(fragment, Suggestion("eggs", Suggestion.Type.HISTORY))
         chipAt(fragment, 0).performClick()
@@ -522,6 +523,48 @@ class NotesActivityLiveSearchTest {
 
         assertEquals("eggs", searchView.query.toString())
         assertEquals("eggs", fragment.searchQuery)
+    }
+
+    @Test
+    fun aRenamedTagNarrowsTheSearchUnderItsNewName() {
+        val activity = searchNarrowedToATagFor("milk")
+        val fragment = activity.getNoteListFragment()
+        val renamed = Tag(TagUtils.hashTag("work")).apply { name = "Work" }
+
+        activity.onNavigationTags(listOf(renamed), false)
+        ScreenshotHarness.settle()
+
+        assertEquals(NoteFilter.InTag("Work"), fragment.searchScope)
+        assertEquals("In: Work", placeChip(fragment).text.toString())
+        assertTrue(placeChip(fragment).isChecked)
+        assertEquals("Search in Work", (searchMenuItem(activity).actionView as SearchView).queryHint.toString())
+    }
+
+    @Test
+    fun aDeletedTagWidensTheSearchToAllNotes() {
+        val activity = searchNarrowedToATagFor("milk")
+        val fragment = activity.getNoteListFragment()
+
+        activity.onNavigationTags(emptyList(), false)
+        ScreenshotHarness.settle()
+
+        assertEquals(NoteFilter.AllNotes, fragment.searchScope)
+        val group = fragment.requireView().findViewById<ChipGroup>(R.id.search_chip_group)
+        assertTrue((0 until group.childCount).none { (group.getChildAt(it) as Chip).text.startsWith("In:") })
+        val searchView = searchMenuItem(activity).actionView as SearchView
+        assertEquals(activity.getString(R.string.search_hint), searchView.queryHint.toString())
+    }
+
+    @Test
+    fun aTagDeletedAfterTheSelectionMovedOnStillWidensTheSearch() {
+        val activity = searchNarrowedToATagFor("milk")
+        // What a link to another note does.
+        selectTag(activity, TagsAdapter(activity).getDefaultItem())
+
+        activity.onNavigationTags(emptyList(), false)
+        ScreenshotHarness.settle()
+
+        assertEquals(NoteFilter.AllNotes, activity.getNoteListFragment().searchScope)
     }
 
     @Test

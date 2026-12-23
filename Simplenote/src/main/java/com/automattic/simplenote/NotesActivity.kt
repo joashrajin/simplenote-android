@@ -136,6 +136,7 @@ class NotesActivity :
     private var mIsSettingsClicked = false
     private var mIsShowingMarkdown = false
     private var mIsTabletFullscreen = false
+    private var mIsRestoringSearch = false
     private var mShouldSelectNewNote = false
 
     // True from the share flow's lock exemption until NoteEditorActivity is launched to clear it.
@@ -1280,10 +1281,12 @@ class NotesActivity :
     }
 
     override fun onNavigationTags(tags: List<Tag>, isInitial: Boolean) {
+        val previousName = mSelectedTag?.name
         val selectionUpdate = updateNavigationDrawerItems(tags)
         if (selectionUpdate.isRenamed) {
             mNoteListFragment?.onSelectedTagRenamed(selectionUpdate.item.getFilter())
         }
+        mNoteListFragment?.onTagsChangedInSearch(tags.map { it.name }, previousName, selectionUpdate.item.getFilter())
 
         when (selectionUpdate.getFilterRefresh(isInitial)) {
             TagsAdapter.FilterRefresh.INITIAL -> reconcileSelectedTagAfterResume()
@@ -1433,6 +1436,10 @@ class NotesActivity :
                 updateSearchHint(getNoteListFragment().searchScope)
 
                 if (DisplayUtils.isLargeScreenLandscape(this@NotesActivity)) {
+                    // A rebuilt menu opening the search again leaves the list as the user has it.
+                    if (!mIsRestoringSearch) {
+                        showHiddenNoteList(menu.findItem(R.id.menu_sidebar))
+                    }
                     updateActionsForLargeLandscape(menu)
                 }
 
@@ -1554,7 +1561,9 @@ class NotesActivity :
         if (!list.isSearching || searchMenuItem.isActionViewExpanded) return
 
         val query = mEmptiedSearchQuery ?: list.searchQuery
+        mIsRestoringSearch = true
         searchMenuItem.expandActionView()
+        mIsRestoringSearch = false
         mSearchView?.setQuery(query, false)
         mSearchView?.clearFocus()
     }
@@ -1712,7 +1721,8 @@ class NotesActivity :
             query.contains(' ') -> query.substringBeforeLast(' ') + " " + selection
             else -> selection
         }
-        searchView.setQuery(updated, false)
+        // The space ends the tag, so the next word does not join it.
+        searchView.setQuery("$updated ", false)
     }
 
     fun submitSearch(selection: String) {
@@ -2473,6 +2483,14 @@ class NotesActivity :
 
         mCurrentNote!!.isPreviewEnabled = previewEnabled
         mNotesActivityStreams!!.setPreviewEnabled(mCurrentNote!!.simperiumKey, previewEnabled)
+    }
+
+    // A search has nowhere to show its results while the list is hidden.
+    private fun showHiddenNoteList(sidebarItem: MenuItem) {
+        val list = mNoteListFragment?.takeIf { it.isHidden } ?: return
+        supportFragmentManager.beginTransaction().show(list).commitNowAllowingStateLoss()
+        mIsTabletFullscreen = false
+        sidebarItem.setIcon(R.drawable.av_list_hide_show_24dp).setTitle(R.string.list_hide)
     }
 
     private fun toggleSidebar(item: MenuItem) {

@@ -960,7 +960,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         val config = NoteListDisplayConfig(
-            ::mViewModel.isInitialized && mViewModel.isSearching,
+            // A search with nothing typed is the normal list, and looks like it.
+            ::mViewModel.isInitialized && mViewModel.isSearching && !currentRequest?.rawSearch.isNullOrBlank(),
             renderedSearchSnapshot,
             isCondensedNoteList,
             titleFontSize,
@@ -1184,6 +1185,20 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     // The list of a renamed tag is the one already shown, not one the user picked.
     fun onSelectedTagRenamed(filter: NoteFilter) {
         renamedTag = filter
+    }
+
+    // A search narrowed to a tag follows it to its new name, or widens when it is gone.
+    fun onTagsChangedInSearch(names: List<String>, previousName: String?, selected: NoteFilter) {
+        if (!::mViewModel.isInitialized || !mViewModel.isSearching) {
+            return
+        }
+        val scope = mViewModel.activeSearchFilter
+        if (scope is NoteFilter.InTag && scope.tagName !in names) {
+            // A link can have moved the selection elsewhere while the search stayed on its tag.
+            val isRenamed = scope.tagName == previousName && selected is NoteFilter.InTag
+            mViewModel.setSearchScope(if (isRenamed) selected else NoteFilter.AllNotes)
+        }
+        renderSearchChips()
     }
 
     fun scrollToNote(noteId: String?) {

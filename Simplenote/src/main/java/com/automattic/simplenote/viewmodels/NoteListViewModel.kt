@@ -26,9 +26,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -72,6 +74,11 @@ class NoteListViewModel @Inject constructor(
 
     private var refreshJob: Job? = null
     private var refreshSequence = 0L
+    // The refresh whose query is running, and which list it reads.
+    private var queryJob: Job? = null
+    private var queriedList: List<Any>? = null
+    private var isQueryDropped = false
+    private val loadMutex = Mutex()
     private var suggestionsJob: Job? = null
     private val recentSearchMutex = Mutex()
     private var removedRecentSearchIndex = 0
@@ -103,7 +110,8 @@ class NoteListViewModel @Inject constructor(
     fun refreshListForSearch(debounce: Boolean = false) {
         launchRefresh(
             filter = activeSearchFilter,
-            pinnedFirst = false,
+            // With nothing typed yet it is still the normal list, pinned notes first.
+            pinnedFirst = searchString.isNullOrBlank(),
             fromNavSelect = false,
             debounceMs = if (debounce) SEARCH_DEBOUNCE_MS else 0L,
         )
@@ -125,49 +133,77 @@ class NoteListViewModel @Inject constructor(
         debounceMs: Long = 0L,
     ) {
         val search = searchString
+        val openTag = if (isSearching) SearchQueryBuilder.openTag(search) else null
+        // A search is another list even over the same notes, or a drawer pick could finish into it and open a note.
+        val list = listOf(filter, search.orEmpty(), pinnedFirst, isSearching)
         val sequence = ++refreshSequence
-        refreshJob?.cancel()
+        dropSuperseded(list)
         refreshJob = viewModelScope.launch {
             if (debounceMs > 0L) {
                 delay(debounceMs)
             }
             val sort = preferencesRepository.sortOrder()
-            val request = NoteSearchRequest(filter, search, sort, pinnedFirst)
-            var attempt = 1
-            var update: NoteListUpdate? = null
+            // A name that is a tag means that tag. Any other may be only the start of one.
+            val isLastTagPrefix = openTag != null && tagsRepository.isTagMissing(openTag)
+            val request = NoteSearchRequest(filter, search, sort, pinnedFirst, isLastTagPrefix)
 
-            while (update == null && sequence == refreshSequence) {
-                try {
-                    update = loadList(request, sequence, fromNavSelect)
-                } catch (exception: RuntimeException) {
-                    if (!exception.isCausedByChangedRows() || attempt++ == MAX_READ_ATTEMPTS) {
-                        throw exception
-                    }
-                    delay(READ_RETRY_DELAY_MILLIS)
+            // A query can't be interrupted, so they run one at a time, and one cancelled while waiting never starts.
+            loadMutex.withLock {
+                if (sequence == refreshSequence) {
+                    queryJob = coroutineContext.job
+                    queriedList = list
+                    val update = loadListRetrying(request, fromNavSelect)
+                    queryJob = null
+                    isQueryDropped = false
+                    _noteList.value = update
                 }
             }
-
-            update?.let { _noteList.value = it }
         }
     }
 
-    /** Returns null if a newer refresh started meanwhile. */
-    private suspend fun loadList(request: NoteSearchRequest, sequence: Long, fromNavSelect: Boolean): NoteListUpdate? {
-        // Which list this is. No query and an empty one read the same notes.
-        val list = request.copy(rawSearch = request.rawSearch.orEmpty())
-        val update = when (val result = notesRepository.search(request)) {
-            is NoteQueryResult.Notes -> {
-                if (sequence != refreshSequence) {
-                    result.cursor.close()
-                    return null
+    private fun dropSuperseded(list: List<Any>) {
+        val running = queryJob?.takeIf { it.isActive }
+        // Syncs can come faster than a slow query. Dropping each for the next would leave the list unchanged until
+        // they stop, so a list drops one running query and shows the one after it.
+        if (running != null && (list != queriedList || !isQueryDropped)) {
+            isQueryDropped = list == queriedList
+            running.cancel()
+        }
+        // The new refresh covers one that is still waiting.
+        if (refreshJob !== running) {
+            refreshJob?.cancel()
+        }
+    }
+
+    private suspend fun loadListRetrying(request: NoteSearchRequest, fromNavSelect: Boolean): NoteListUpdate {
+        var attempt = 1
+        while (true) {
+            try {
+                return loadList(request, fromNavSelect)
+            } catch (exception: RuntimeException) {
+                if (!exception.isCausedByChangedRows() || attempt++ == MAX_READ_ATTEMPTS) {
+                    throw exception
                 }
-                NoteListUpdate(readCursorItems(result.cursor), result.searchSnapshot, fromNavSelect, list)
+                delay(READ_RETRY_DELAY_MILLIS)
             }
+        }
+    }
+
+    private suspend fun loadList(request: NoteSearchRequest, fromNavSelect: Boolean): NoteListUpdate {
+        // Which list this is. No query and a blank one read the same notes.
+        val list = request.copy(rawSearch = request.rawSearch.orEmpty().ifBlank { "" })
+        val result = notesRepository.search(request)
+        // Nothing of a cancelled refresh is shown, even if its read came back.
+        if (!currentCoroutineContext().isActive) {
+            (result as? NoteQueryResult.Notes)?.cursor?.close()
+            currentCoroutineContext().ensureActive()
+        }
+        return when (result) {
+            is NoteQueryResult.Notes ->
+                NoteListUpdate(readCursorItems(result.cursor), result.searchSnapshot, fromNavSelect, list)
 
             NoteQueryResult.InvalidQuery -> NoteListUpdate(emptyList(), null, fromNavSelect, list)
         }
-
-        return update.takeIf { sequence == refreshSequence }
     }
 
     internal suspend fun readCursorItems(cursor: Bucket.ObjectCursor<Note>): List<NoteListItem> {
@@ -289,6 +325,8 @@ class NoteListViewModel @Inject constructor(
     fun stopSearching() {
         isSearching = false
         refreshJob?.cancel()
+        queryJob?.cancel()
+        isQueryDropped = false
         _searchScope.value = NoteFilter.AllNotes
     }
 
@@ -301,7 +339,7 @@ class NoteListViewModel @Inject constructor(
     fun addRecentSearch(query: String, index: Int) {
         viewModelScope.launch {
             recentSearchMutex.withLock {
-                preferencesRepository.addRecentSearch(query, index)
+                preferencesRepository.addRecentSearch(query.trim(), index)
             }
         }
     }

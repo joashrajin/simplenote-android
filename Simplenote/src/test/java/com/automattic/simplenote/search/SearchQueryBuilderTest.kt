@@ -182,6 +182,37 @@ class SearchQueryBuilderTest {
     // tag: extraction, as NoteListFragment.queryTags performs it.
 
     @Test
+    fun anEmptyTagTermIsSkipped() {
+        val query = build(rawSearch = "note tag:", pinnedFirst = false)
+
+        assertEquals(listOf("deleted NOT_EQUAL_TO true", fullTextMatch("note ")), conditionsOf(query))
+    }
+
+    @Test
+    fun aPrefixedLastTagMatchesTheTagsItBegins() {
+        val request = NoteSearchRequest(
+            NoteFilter.AllNotes, "tag:a tag:wo", SortOrder.MODIFIED_DESC, false, isLastTagPrefix = true,
+        )
+
+        assertEquals(
+            listOf("deleted NOT_EQUAL_TO true", "tags LIKE a", "tags LIKE wo%"),
+            conditionsOf(builder.build(bucket, request)),
+        )
+    }
+
+    @Test
+    fun aTagFollowedByASpaceIsMatchedWhole() {
+        val request = NoteSearchRequest(
+            NoteFilter.AllNotes, "tag:wo ", SortOrder.MODIFIED_DESC, false, isLastTagPrefix = true,
+        )
+
+        assertEquals(
+            listOf("deleted NOT_EQUAL_TO true", "tags LIKE wo"),
+            conditionsOf(builder.build(bucket, request)),
+        )
+    }
+
+    @Test
     fun multipleTagTermsAndTogether() {
         val query = build(rawSearch = "tag:a tag:b note", pinnedFirst = false)
 
@@ -202,10 +233,10 @@ class SearchQueryBuilderTest {
     }
 
     @Test
-    fun bareTagPrefixAddsEmptyLikeAndNoFullTextMatch() {
+    fun bareTagPrefixAddsNoConditionAndNoFullTextMatch() {
         val query = build(rawSearch = "tag:", pinnedFirst = false)
 
-        assertEquals(listOf("deleted NOT_EQUAL_TO true", "tags LIKE "), conditionsOf(query))
+        assertEquals(listOf("deleted NOT_EQUAL_TO true"), conditionsOf(query))
         assertEquals(expectedMetadataIncludes, includesOf(query))
     }
 

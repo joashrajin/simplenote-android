@@ -25,6 +25,8 @@ import dagger.hilt.android.testing.HiltTestApplication
 import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -55,8 +57,9 @@ class NotesActivityListScrollTest {
         NoteListAdapter.setDiffExecutorForTesting(Executor(Runnable::run))
         ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
             override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
-                // Only the normal list puts pinned notes first; a search does not.
-                val keys = if (request.pinnedFirst) listRows else searchRows(request)
+                // Only the normal list puts pinned notes first; a typed search does not.
+                val isList = request.pinnedFirst && request.filter == NoteFilter.AllNotes
+                val keys = if (isList) listRows else searchRows(request)
                 return NoteQueryResult.Notes(cursorOf(keys), request.rawSearch)
             }
         }
@@ -76,12 +79,40 @@ class NotesActivityListScrollTest {
     }
 
     @Test
-    fun openingAndClosingSearchShowTheTopOfTheList() {
+    fun openingSearchKeepsThePlaceUntilSomethingIsTyped() {
+        listRows = listOf("pinned") + notes
+        val activity = launchActivity()
+        scrollTo(activity, 10)
+
+        val searchView = openSearch(activity)
+        awaitList(activity, listRows)
+        assertEquals("note9", firstVisible(activity))
+        assertFalse(activity.getNoteListFragment().mNotesAdapter.currentList.first().displayConfig.isSearching)
+
+        val before = viewModel(activity).noteList.value
+        searchView.setQuery(" ", false)
+        val deadline = System.currentTimeMillis() + 5_000
+        while (viewModel(activity).noteList.value === before && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            ScreenshotHarness.settle()
+        }
+        assertNotSame(before, viewModel(activity).noteList.value)
+        ScreenshotHarness.settle()
+        assertEquals("note9", firstVisible(activity))
+
+        searchMenuItem(activity).collapseActionView()
+        awaitList(activity, listRows)
+        assertEquals("note9", firstVisible(activity))
+    }
+
+    @Test
+    fun typingASearchAndClosingItShowTheTopOfTheList() {
         listRows = listOf("pinned") + notes
         searchRows = { notes + "pinned" }
         val activity = launchActivity()
+        scrollTo(activity, 10)
 
-        openSearch(activity)
+        openSearch(activity).setQuery("note", false)
         awaitList(activity, notes + "pinned")
         assertEquals("note0", firstVisible(activity))
 
@@ -97,7 +128,7 @@ class NotesActivityListScrollTest {
         searchRows = { request -> if (request.rawSearch == "milk") listOf("fresh") + notes else notes }
         val activity = launchActivity()
         val searchView = openSearch(activity)
-        awaitList(activity, notes)
+        awaitList(activity, listRows)
         scrollTo(activity, 10)
 
         searchView.setQuery("milk", false)
@@ -112,7 +143,7 @@ class NotesActivityListScrollTest {
         searchRows = { request -> if (request.filter == NoteFilter.AllNotes) notes else listOf("tagged") + notes }
         val activity = launchActivity()
         openSearch(activity)
-        awaitList(activity, notes)
+        awaitList(activity, listRows)
         scrollTo(activity, 10)
 
         viewModel(activity).setSearchScope(NoteFilter.InTag("work"))
@@ -125,7 +156,7 @@ class NotesActivityListScrollTest {
     fun comingBackToTheSameSearchKeepsItsPlace() {
         listRows = notes + "home"
         val activity = launchActivity()
-        openSearch(activity)
+        openSearch(activity).setQuery("note", false)
         awaitList(activity, notes)
         scrollTo(activity, 10)
 

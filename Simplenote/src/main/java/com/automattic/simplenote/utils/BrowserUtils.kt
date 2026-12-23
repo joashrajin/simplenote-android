@@ -1,5 +1,6 @@
 package com.automattic.simplenote.utils
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -65,9 +66,28 @@ object BrowserUtils {
     }
 
     @JvmStatic
-    fun launchBrowserOrShowError(context: Context, url: String) {
+    fun launchBrowserOrShowError(context: Context, url: String?) {
+        if (url.isNullOrBlank()) {
+            showDialogErrorException(context, url.orEmpty())
+            return
+        }
+
+        val uri = Uri.parse(url)
+        val scheme = uri.scheme
+        if (!scheme.equals("http", ignoreCase = true) && !scheme.equals("https", ignoreCase = true)) {
+            showDialogErrorException(context, url)
+            return
+        }
+
         if (isBrowserInstalled(context)) {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            val intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+            try {
+                context.startActivity(intent)
+            } catch (e: ActivityNotFoundException) {
+                showDialogErrorException(context, url)
+            } catch (e: SecurityException) {
+                showDialogErrorException(context, url)
+            }
         } else {
             showDialogErrorBrowser(context, url)
         }

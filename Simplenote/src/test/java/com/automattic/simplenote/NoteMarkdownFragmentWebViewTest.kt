@@ -108,6 +108,44 @@ class NoteMarkdownFragmentWebViewTest {
         val started = shadowOf(activity.application).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, started.action)
         assertEquals(Uri.parse("https://example.com/page"), started.data)
+        assertTrue(started.hasCategory(Intent.CATEGORY_BROWSABLE))
+    }
+
+    @Test
+    fun httpWebLinksLeaveThePreviewForTheBrowser() {
+        val (activity, fragment) = launch()
+        installBrowser(activity)
+
+        val handled = client(fragment).shouldOverrideUrlLoading(webView(fragment), request("http://example.com/page"))
+
+        assertTrue("The preview must never navigate itself", handled)
+        val started = shadowOf(activity.application).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, started.action)
+        assertEquals(Uri.parse("http://example.com/page"), started.data)
+        assertTrue(started.hasCategory(Intent.CATEGORY_BROWSABLE))
+    }
+
+    @Test
+    fun nonWebSchemeLinksAreBlockedWithoutStartingActivity() {
+        val (activity, fragment) = launch()
+        installBrowser(activity)
+        val blockedUrls = listOf(
+            "simplenote://login?email=dGVzdEBleGFtcGxlLmNvbQ==&token=inert-marker",
+            "simplenote://auth?token=inert-marker",
+            "file:///data/data/com.automattic.simplenote/shared_prefs/test.xml",
+            "content://com.automattic.simplenote.provider/notes/1",
+            "customscheme://inert-marker",
+        )
+
+        blockedUrls.forEach { url ->
+            ShadowDialog.reset()
+            val handled = client(fragment).shouldOverrideUrlLoading(webView(fragment), request(url))
+            idle()
+
+            assertTrue("The preview must never navigate itself for $url", handled)
+            assertNull("Must not start activity for $url", shadowOf(activity.application).nextStartedActivity)
+            assertNotNull("Expected error dialog for $url", ShadowDialog.getLatestDialog())
+        }
     }
 
     @Test

@@ -57,8 +57,8 @@ open class AboutActivity : AppCompatActivity() {
         when (link) {
             AboutLink.BLOG -> openInBrowser(SIMPLENOTE_BLOG_URL)
             AboutLink.TWITTER -> try {
-                BrowserUtils.launchBrowserOrShowError(this, TWITTER_APP_URI + SIMPLENOTE_TWITTER_HANDLE)
-            } catch (e: Exception) {
+                startActivity(Intent(Intent.ACTION_VIEW, (TWITTER_APP_URI + SIMPLENOTE_TWITTER_HANDLE).toUri()))
+            } catch (e: ActivityNotFoundException) {
                 BrowserUtils.launchBrowserOrShowError(this, TWITTER_PROFILE_URL + SIMPLENOTE_TWITTER_HANDLE)
             }
             AboutLink.HELP -> openInBrowser(SIMPLENOTE_HELP_URL)

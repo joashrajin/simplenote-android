@@ -921,9 +921,10 @@ class NoteEditorFragment :
         }
 
         // An older stored note means the editor's own last save is still being stored. A date in the future is not
-        // the editor's own: it came from a device whose clock runs ahead. Nor is other content, which a device that
-        // was offline can date earlier: getNewest() already gives a save of this text that is waiting.
+        // the editor's own: it came from a device whose clock runs ahead. Nor is other content or a newer version,
+        // which a device that was offline can date earlier.
         val isOwnSavePending = storedNote.content == note.content &&
+            storedNote.version <= note.version &&
             storedNote.modificationDate.before(note.modificationDate) &&
             !note.modificationDate.after(Calendar.getInstance())
         if (isOwnSavePending) {

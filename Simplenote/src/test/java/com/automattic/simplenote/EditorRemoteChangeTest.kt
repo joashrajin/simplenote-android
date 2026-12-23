@@ -5,6 +5,7 @@ import android.view.Window
 import android.widget.PopupMenu
 import android.widget.TextView
 import com.google.android.material.chip.Chip
+import org.json.JSONArray
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -280,6 +281,22 @@ class EditorRemoteChangeTest {
 
         assertEquals(TITLE_EDITED, app.serverContent())
         assertEquals(listOf("wor"), app.serverTags())
+    }
+
+    @Test
+    fun aHalfTypedTagDoesNotUndoATagThatIsDatedBeforeTheEditorsCopy() {
+        stopWithAHalfTypedTag()
+
+        // As above, but only the tags differ.
+        app.changeNoteElsewhere({
+            it.put("tags", JSONArray(listOf("other")))
+            it.put("modificationDate", it.getLong("modificationDate") - 3600)
+        })
+        app.waitUntilReceived()
+        removePane()
+        app.settle()
+
+        assertEquals(listOf("other", "wor"), app.serverTags())
     }
 
     /** Leaves the editor stopped, no longer hearing of changes to its note, with a tag in the tag field. */

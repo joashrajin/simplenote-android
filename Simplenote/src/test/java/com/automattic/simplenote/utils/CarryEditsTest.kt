@@ -3,6 +3,7 @@ package com.automattic.simplenote.utils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import kotlin.random.Random
 
 class CarryEditsTest {
     @Test
@@ -113,6 +114,82 @@ class CarryEditsTest {
                 "\u4E70\u8C46\u5976\u548C\u9E21\u86CB"
             )
         )
+    }
+
+    @Test
+    fun whatIsTypedOnALineStaysOnItWhenTheOtherSideAddsALineBelow() {
+        assertEquals(
+            "- [ ] milk (oat)\n- [ ] eggs",
+            carryEdits("- [ ] milk", "- [ ] milk\n- [ ] eggs", "- [ ] milk (oat)")
+        )
+        assertEquals("Call mom today\nCall dad today", carryEdits("Call mom", "Call mom today", "Call mom\nCall dad today"))
+        assertEquals(
+            "- [ ] b tea\n- [ ] green tea",
+            carryEdits("- [ ] b", "- [ ] b tea", "- [ ] b\n- [ ] green tea")
+        )
+    }
+
+    @Test
+    fun aLineAddedByOneSideDoesNotTakeWhatTheOtherTypesOnTheNextOne() {
+        assertEquals("Shopping\neggs\noat milk", carryEdits("Shopping\nmilk", "Shopping\noat milk", "Shopping\neggs\nmilk"))
+        assertEquals("bread\noat milk\nrice", carryEdits("milk\nrice", "bread\nrice", "milk\noat milk\nrice"))
+        assertEquals("bread\noat milk", carryEdits("milk", "bread", "milk\noat milk"))
+    }
+
+    @Test
+    fun aLineSplitInTwoDoesNotTakeWhatTheOtherSideAddsAtItsEnd() {
+        assertNull(carryEdits("hello world", "hello\nworld", "hello world!"))
+    }
+
+    @Test
+    fun aVeryLongWordDoesNotCutOffTheNote() {
+        val blob = "a".repeat(600_000)
+        assertEquals("Intro $blob end remote", carryEdits("intro $blob end", "Intro $blob end", "intro $blob end remote"))
+    }
+
+    // Each side changes lines of its own and adds lines, so every line has to come out whole.
+    @Test
+    fun editsToDifferentLinesBothStayWhicheverLinesTheyAre() {
+        val random = Random(489)
+        val pool = listOf("- [ ] milk", "- [ ] oat milk", "Call mom", "", "Call dad today", "- [ ] tea", "Notes")
+        repeat(5_000) { round ->
+            val base = pool.shuffled(random).take(random.nextInt(1, pool.size))
+            val ours = ArrayList<String>()
+            val theirs = ArrayList<String>()
+            val both = ArrayList<String>()
+            fun add(side: String, at: Int, lines: List<String>) {
+                if (random.nextInt(4) == 0) {
+                    val line = listOf("- [ ] new $side$at", "milk $side$at", "$side$at")[random.nextInt(3)]
+                    (lines as MutableList).add(line)
+                    both.add(line)
+                }
+            }
+            base.forEachIndexed { at, line ->
+                add("a", at, ours)
+                add("b", at, theirs)
+                val owner = random.nextInt(3)
+                val changed = when (random.nextInt(4)) {
+                    0 -> "$line more$at".trim()
+                    1 -> if ("[ ]" in line) line.replace("[ ]", "[x]") else "$line?".trim()
+                    2 -> null
+                    else -> line
+                }
+                ours.addAll(listOfNotNull(if (owner == 1) changed else line))
+                theirs.addAll(listOfNotNull(if (owner == 2) changed else line))
+                both.addAll(listOfNotNull(if (owner == 0) line else changed))
+            }
+            add("a", base.size, ours)
+            add("b", base.size, theirs)
+
+            // A text of no lines can't be told apart from one empty line.
+            if (ours.isEmpty() || theirs.isEmpty() || both.isEmpty()) {
+                return@repeat
+            }
+
+            val texts = listOf(base, ours, theirs).map { it.joinToString("\n") }
+            val merged = carryEdits(texts[0], texts[1], texts[2])
+            assertEquals("round $round $texts", both.sorted(), merged?.split("\n")?.sorted())
+        }
     }
 
     @Test

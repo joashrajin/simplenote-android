@@ -413,24 +413,15 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     }
 
     @Test
-    fun editorShortcutsInPreviewShowTheirErrorToasts() {
+    fun noteActionShortcutsInPreviewDoNotShowEditModeErrorToasts() {
         val activity = previewingActivity()
 
         assertTrue(activity.onKeyUp(KeyEvent.KEYCODE_H, keyEvent(KeyEvent.KEYCODE_H, KeyEvent.META_CTRL_ON)))
-        assertEquals(
-            activity.getString(R.string.item_action_show_history_edit_error),
-            ShadowToast.getTextOfLatestToast()
-        )
+        assertNull(ShadowToast.getLatestToast())
         assertTrue(activity.onKeyUp(KeyEvent.KEYCODE_I, keyEvent(KeyEvent.KEYCODE_I, KeyEvent.META_CTRL_ON)))
-        assertEquals(
-            activity.getString(R.string.item_action_show_information_edit_error),
-            ShadowToast.getTextOfLatestToast()
-        )
+        assertNull(ShadowToast.getLatestToast())
         assertTrue(activity.onKeyUp(KeyEvent.KEYCODE_S, keyEvent(KeyEvent.KEYCODE_S, KeyEvent.META_CTRL_ON)))
-        assertEquals(
-            activity.getString(R.string.item_action_show_share_edit_error),
-            ShadowToast.getTextOfLatestToast()
-        )
+        assertNull(ShadowToast.getLatestToast())
     }
 
     @Test

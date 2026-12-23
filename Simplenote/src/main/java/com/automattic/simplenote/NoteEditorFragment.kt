@@ -68,11 +68,11 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUB
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
 import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
-import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
@@ -310,7 +310,8 @@ class NoteEditorFragment :
             if (historyBottomSheet != null && dialog != null && dialog.isShowing &&
                 !historyBottomSheet.isHistoryLoaded
             ) {
-                historyBottomSheet.dismiss()
+                // Behind the Preview tab the editor gets no onPause(), so this can run on a stopped screen.
+                historyBottomSheet.dismissAllowingStateLoss()
                 Toast.makeText(activity, R.string.error_history, Toast.LENGTH_LONG).show()
                 refreshRemoteUpdateHeldDuringHistory()
                 mIsHistoryPreviewActive = false
@@ -403,9 +404,13 @@ class NoteEditorFragment :
                 R.id.menu_copy -> {
                     if (mLinkText != null && activity != null) {
                         if (BrowserUtils.copyToClipboard(requireContext(), mLinkText)) {
-                            Snackbar.make(mRootView!!, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+                            snackbarAnchorView()?.let {
+                                Snackbar.make(it, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+                            }
                         } else {
-                            Snackbar.make(mRootView!!, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+                            snackbarAnchorView()?.let {
+                                Snackbar.make(it, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+                            }
                         }
 
                         mode.finish()
@@ -437,6 +442,7 @@ class NoteEditorFragment :
     private var mPublishResultSnackbar: Snackbar? = null
     // The note the pending publish or unpublish was started for, so its result never acts on another note.
     private var mPublishNoteKey: String? = null
+    private var mPublishGiveUpRunnable: Runnable? = null
     private var mHideActionOnSuccess = false
 
     // The published tag to put back if no confirmation comes, or null when the request changed nothing.
@@ -850,17 +856,71 @@ class NoteEditorFragment :
         }
     }
 
+    // The Preview tab hides the editor without resuming it, while the menu there acts on the editor's note.
+    private fun isBehindPreviewTab(): Boolean = (activity as? NoteEditorActivity)?.isEditorBehindPreview() == true
+
+    private fun startHearingOfChanges() {
+        mNoteEditorStreams!!.startChangeCollection(this)
+        mNotesBucket.addOnBeforeUpdateObjectListener(this)
+        // Stays until the editor goes: a merge can finish after the editor has stopped hearing of changes.
+        mNotesBucket.addOnNetworkChangeListener(this)
+        AppLog.add(Type.SYNC, "Added note bucket listener (NoteEditorFragment)")
+    }
+
+    private fun stopHearingOfChanges() {
+        mNoteEditorStreams!!.stopChangeCollection()
+        mNotesBucket.removeOnBeforeUpdateObjectListener(this)
+        AppLog.add(Type.SYNC, "Removed note bucket listener (NoteEditorFragment)")
+    }
+
+    override fun onStart() {
+        super.onStart()
+        mIsStopped = false
+        if (isBehindPreviewTab()) {
+            startHearingOfChanges()
+        }
+
+        resumePublishRequest()
+    }
+
+    // What onResume() does for the Edit tab. Behind the Preview tab the editor gets no further than onStart().
+    internal fun catchUpBehindPreview() {
+        if (isAdded && isBehindPreviewTab()) {
+            refreshSettingsChangedElsewhere()
+            showNoteChangedWhileAway()
+            reloadHistoryOfRebuiltSheet()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        mIsStopped = true
+
+        // As onPause does for the Edit tab: a confirmation can go unheard from here on, and the timeout would then
+        // reverse the publish or unpublish.
+        mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
+
+        // A paused editor can still be typed in, in multi-window. Once stopped, it writes only saved text into changes.
+        if (mContentEditText?.plainTextContent != mSyncedEditorContent) {
+            saveNote()
+        }
+
+        // A change merged without this editor would be lost under a save that isn't stored yet, so until then
+        // onNoteSaved() is left to end it.
+        if (isBehindPreviewTab() && mNotesBucket.getUnstored(mNote?.simperiumKey) == null) {
+            stopHearingOfChanges()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         checkWebView()
         mIsPaused = false
-        mNoteEditorStreams!!.startChangeCollection(this)
-        mNotesBucket.addOnBeforeUpdateObjectListener(this)
-        mNotesBucket.addOnNetworkChangeListener(this)
-        AppLog.add(Type.SYNC, "Added note bucket listener (NoteEditorFragment)")
+        startHearingOfChanges()
         refreshSettingsChangedElsewhere()
         mTagInput!!.setOnTagAddedListener(this)
         showNoteChangedWhileAway()
+        resumePublishRequest()
         reloadHistoryOfRebuiltSheet()
 
         val contentEditText = mContentEditText
@@ -988,11 +1048,20 @@ class NoteEditorFragment :
     private fun showStoredNoteChangedWhileAway(storedNote: Note) {
         val contentEditText = mContentEditText ?: return
 
-        if (!isResumed || mIsLoadingNote || mNote?.simperiumKey != storedNote.simperiumKey) {
+        if ((!isResumed && !isBehindPreviewTab()) || mIsLoadingNote ||
+            mNote?.simperiumKey != storedNote.simperiumKey
+        ) {
             return
         }
 
         if (storedNote.content == mSyncedStoredContent && !areEditsKeptElsewhere()) {
+            return
+        }
+
+        // This read can predate a change that is still being merged, and shown now it would pass for typing.
+        // finishMerge() shows the note instead.
+        mMerge?.takeIf { it.note.simperiumKey == storedNote.simperiumKey }?.let {
+            it.isUpdateWaiting = true
             return
         }
 
@@ -1009,6 +1078,47 @@ class NoteEditorFragment :
         } else {
             keepEditsChangedElsewhere(storedNote, editorContent, mIsMarkdownEnabled)
         }
+    }
+
+    // The timeout stops while the editor is paused or stopped, and an answer can go unheard then. One that reached
+    // the stored note is reported. Otherwise the wait starts over, but ends without putting anything back: the server
+    // may have acted on the request already.
+    private fun resumePublishRequest() {
+        val note = mNote ?: return
+        val waiting = mPublishingSnackbar ?: return
+        if (note.simperiumKey != mPublishNoteKey) {
+            return
+        }
+
+        val storedNote = try {
+            mNotesBucket.getNewest(note.simperiumKey)
+        } catch (exception: BucketObjectMissingException) {
+            note
+        }
+        val systemTags = storedNote.getSystemTags()
+        val isTagged = (0 until systemTags.length()).any { systemTags.optString(it) == Note.PUBLISHED_TAG }
+
+        // The tag is what was asked for, and the server answers by giving the note a link or taking it away.
+        if (isTagged == storedNote.publishedUrl.isNotEmpty()) {
+            mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
+            // The editor's copy can predate the answer.
+            note.isPublished = isTagged
+            note.setProperty(Note.PUBLISH_URL_PROPERTY, storedNote.getProperty(Note.PUBLISH_URL_PROPERTY))
+            updatePublishedState(true)
+            return
+        }
+
+        // The wait starts over, so an earlier one must not end it.
+        mPublishGiveUpRunnable?.let { mPublishTimeoutHandler?.removeCallbacks(it) }
+        mPublishGiveUpRunnable = Runnable {
+            // A later request has a snackbar of its own.
+            if (isAdded && !mIsStopped && mPublishingSnackbar === waiting) {
+                waiting.dismiss()
+                mPublishingSnackbar = null
+                mPublishNoteKey = null
+                mHideActionOnSuccess = false
+            }
+        }.also { mPublishTimeoutHandler?.postDelayed(it, PUBLISH_TIMEOUT) }
     }
 
     private fun checkWebView() {
@@ -1096,7 +1206,10 @@ class NoteEditorFragment :
             handler.post(mAutoSaveRunnable)
         }
 
-        mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
+        // Switching to the Preview tab pauses the editor too, but it goes on hearing of changes there.
+        if (!isBehindPreviewTab()) {
+            mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
+        }
 
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryReloadRunnable)
@@ -1104,21 +1217,6 @@ class NoteEditorFragment :
         mHighlighter!!.stop()
         saveNote()
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)")
-    }
-
-    override fun onStart() {
-        super.onStart()
-        mIsStopped = false
-    }
-
-    override fun onStop() {
-        super.onStop()
-        mIsStopped = true
-
-        // A paused editor can still be typed in, in multi-window. Once stopped, it writes only saved text into changes.
-        if (mContentEditText?.plainTextContent != mSyncedEditorContent) {
-            saveNote()
-        }
     }
 
     override fun onDestroyView() {
@@ -1175,7 +1273,7 @@ class NoteEditorFragment :
     private var isPageMenuVisible = true
 
     private val isMenuShown: Boolean
-        get() = isAdded && !isHidden && isPageMenuVisible
+        get() = isAdded && !isHidden && isPageMenuVisible && activity !is NoteEditorActivity
 
     override fun setMenuVisibility(menuVisible: Boolean) {
         super.setMenuVisibility(menuVisible)
@@ -1189,8 +1287,8 @@ class NoteEditorFragment :
                 return
             }
 
-            // NotesActivity's two-pane menu already holds the editor items. NoteEditorActivity needs them inflated
-            // here, even when it was opened in a large landscape window (from a widget or an internote link).
+            // NotesActivity's two-pane menu already holds the editor items. NoteEditorActivity owns the unified
+            // menu itself so Edit and Preview share a single menu.
             if (!mIsFromWidget && activity is NotesActivity && DisplayUtils.isLargeScreenLandscape(requireActivity()) &&
                 mNoteMarkdownFragment == null
             ) {
@@ -1206,59 +1304,7 @@ class NoteEditorFragment :
                 return
             }
 
-            val note = mNote
-            // Every menu with the editor items has all of them, so a missing info item means there are none to prepare.
-            val infoItem = menu.findItem(R.id.menu_info)
-            if (note != null && infoItem != null) {
-                val pinItem = menu.findItem(R.id.menu_pin)
-                val shareItem = menu.findItem(R.id.menu_share)
-                val historyItem = menu.findItem(R.id.menu_history)
-                val publishItem = menu.findItem(R.id.menu_publish)
-                val copyLinkItem = menu.findItem(R.id.menu_copy)
-                val markdownItem = menu.findItem(R.id.menu_markdown)
-                val deleteItem = menu.findItem(R.id.menu_delete)
-                val trashItem = menu.findItem(R.id.menu_trash)
-                val checklistItem = menu.findItem(R.id.menu_checklist)
-                mChecklistMenuItem = checklistItem
-                mInformationMenuItem = infoItem.setVisible(true)
-
-                pinItem.isChecked = note.isPinned
-                publishItem.isChecked = note.isPublished
-                markdownItem.isChecked = note.isMarkdownEnabled
-
-                // Disable actions when note is in Trash or markdown view is shown on large device.
-                if (note.isDeleted || (mMarkdown != null && mMarkdown!!.visibility == View.VISIBLE)) {
-                    pinItem.isEnabled = false
-                    shareItem.isEnabled = false
-                    historyItem.isEnabled = false
-                    publishItem.isEnabled = false
-                    copyLinkItem.isEnabled = false
-                    markdownItem.isEnabled = false
-                    checklistItem.isEnabled = false
-                    DrawableUtils.setMenuItemAlpha(checklistItem, 0.3) // 0.3 is 30% opacity.
-                } else {
-                    pinItem.isEnabled = true
-                    shareItem.isEnabled = true
-                    historyItem.isEnabled = true
-                    publishItem.isEnabled = true
-                    copyLinkItem.isEnabled = note.isPublished
-                    markdownItem.isEnabled = true
-                    checklistItem.isEnabled = true
-                    DrawableUtils.setMenuItemAlpha(checklistItem, 1.0) // 1.0 is 100% opacity.
-                }
-
-                // Show delete action only when note is in Trash.
-                // Change trash action to restore when note is in Trash.
-                if (note.isDeleted) {
-                    deleteItem.isVisible = true
-                    trashItem.setTitle(R.string.restore)
-                } else {
-                    deleteItem.isVisible = false
-                    trashItem.setTitle(R.string.trash)
-                }
-            }
-
-            DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.toolbarIconColor)
+            prepareEditorMenu(menu, isPreviewMode = mMarkdown != null && mMarkdown!!.visibility == View.VISIBLE)
         }
 
         override fun onMenuItemSelected(item: MenuItem): Boolean {
@@ -1266,103 +1312,113 @@ class NoteEditorFragment :
                 return false
             }
 
-            return when (item.itemId) {
-                R.id.menu_checklist -> {
-                    insertChecklist()
-                    true
-                }
-                R.id.menu_copy -> {
-                    // A menu opened before the pane lost its note can still offer the item.
-                    copyPublishedLink()
-                    true
-                }
-                R.id.menu_copy_internal -> {
-                    val note = mNote ?: return true
-                    AnalyticsTracker.track(
-                        AnalyticsTracker.Stat.INTERNOTE_LINK_COPIED,
-                        AnalyticsTracker.CATEGORY_LINK,
-                        "internote_link_copied_editor"
-                    )
-                    val noteLink = SimplenoteLinkify.getNoteLinkWithTitle(note.title, note.simperiumKey)
-                    if (BrowserUtils.copyToClipboard(requireContext(), noteLink)) {
-                        HapticFeedbackUtils.performConfirm(mRootView)
-                        Snackbar.make(mRootView!!, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
-                    } else {
-                        HapticFeedbackUtils.performReject(mRootView)
-                        Snackbar.make(mRootView!!, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
-                    }
-
-                    true
-                }
-                R.id.menu_collaborators -> {
-                    navigateToCollaborators()
-                    true
-                }
-                R.id.menu_history -> {
-                    showHistory()
-                    true
-                }
-                R.id.menu_info -> {
-                    showInfo()
-                    true
-                }
-                R.id.menu_markdown -> {
-                    HapticFeedbackUtils.performConfirm(mRootView)
-                    setMarkdown(!item.isChecked)
-                    true
-                }
-                R.id.menu_pin -> {
-                    HapticFeedbackUtils.performConfirm(mRootView)
-                    // The pin is saved with the whole note, which has to have the editor's text by then.
-                    saveNote()
-                    NoteUtils.setNotePin(mNote, !item.isChecked, requireActivity()) { refreshed ->
-                        // The pane may show another note by the time the pin is stored.
-                        if (refreshed != null && refreshed.simperiumKey == mNote?.simperiumKey) {
-                            mNote = refreshed
-                        }
-
-                        activity?.invalidateOptionsMenu()
-                    }
-                    true
-                }
-                R.id.menu_publish -> {
-                    if (item.isChecked) {
-                        unpublishNote()
-                    } else {
-                        publishNote()
-                    }
-
-                    true
-                }
-                R.id.menu_share -> {
-                    shareNote()
-                    true
-                }
-                R.id.menu_delete -> {
-                    NoteUtils.showDialogDeletePermanently(requireActivity(), mNote)
-                    true
-                }
-                R.id.menu_trash -> {
-                    if (!isAdded) {
-                        return false
-                    }
-
-                    HapticFeedbackUtils.performConfirm(mRootView)
-                    deleteNote()
-                    true
-                }
-                android.R.id.home -> {
-                    AppLog.add(Type.ACTION, "Tapped back arrow in app bar (NoteEditorFragment)")
-                    if (!isAdded) {
-                        return false
-                    }
-
-                    requireActivity().finish()
-                    true
-                }
-                else -> false
-            }
+            return handleEditorMenuItemSelected(item)
         }
+    }
+
+    internal fun handleEditorMenuItemSelected(item: MenuItem): Boolean {
+        val anchorView = snackbarAnchorView()
+        return when (item.itemId) {
+            R.id.menu_checklist -> {
+                insertChecklist()
+                true
+            }
+            R.id.menu_copy -> {
+                // A menu opened before the pane lost its note can still offer the item.
+                copyPublishedLink()
+                true
+            }
+            R.id.menu_copy_internal -> {
+                val note = mNote ?: return true
+                val isPreview = (activity as? NoteEditorActivity)?.isPreviewTabSelected() == true
+                AnalyticsTracker.track(
+                    AnalyticsTracker.Stat.INTERNOTE_LINK_COPIED,
+                    AnalyticsTracker.CATEGORY_LINK,
+                    if (isPreview) "internote_link_copied_markdown" else "internote_link_copied_editor"
+                )
+                val noteLink = SimplenoteLinkify.getNoteLinkWithTitle(note.title, note.simperiumKey)
+                if (BrowserUtils.copyToClipboard(requireContext(), noteLink)) {
+                    HapticFeedbackUtils.performConfirm(anchorView)
+                    anchorView?.let { Snackbar.make(it, R.string.link_copied, Snackbar.LENGTH_SHORT).show() }
+                } else {
+                    HapticFeedbackUtils.performReject(anchorView)
+                    anchorView?.let { Snackbar.make(it, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show() }
+                }
+
+                true
+            }
+            R.id.menu_collaborators -> {
+                navigateToCollaborators()
+                true
+            }
+            R.id.menu_history -> {
+                showHistory()
+                true
+            }
+            R.id.menu_info -> {
+                showInfo()
+                true
+            }
+            R.id.menu_markdown -> {
+                HapticFeedbackUtils.performConfirm(anchorView)
+                setMarkdown(!item.isChecked)
+                true
+            }
+            R.id.menu_pin -> {
+                HapticFeedbackUtils.performConfirm(anchorView)
+                // The pin is saved with the whole note, which has to have the editor's text by then.
+                saveNote()
+                NoteUtils.setNotePin(mNote, !item.isChecked, requireActivity()) { refreshed ->
+                    // The pane may show another note by the time the pin is stored.
+                    if (refreshed != null && refreshed.simperiumKey == mNote?.simperiumKey) {
+                        mNote = refreshed
+                    }
+
+                    activity?.invalidateOptionsMenu()
+                }
+                true
+            }
+            R.id.menu_publish -> {
+                if (item.isChecked) {
+                    unpublishNote()
+                } else {
+                    publishNote()
+                }
+
+                true
+            }
+            R.id.menu_share -> {
+                shareNote()
+                true
+            }
+            R.id.menu_delete -> {
+                NoteUtils.showDialogDeletePermanently(requireActivity(), mNote)
+                true
+            }
+            R.id.menu_trash -> {
+                if (!isAdded) {
+                    return false
+                }
+
+                HapticFeedbackUtils.performConfirm(anchorView)
+                deleteNote()
+                true
+            }
+            android.R.id.home -> {
+                AppLog.add(Type.ACTION, "Tapped back arrow in app bar (NoteEditorFragment)")
+                if (!isAdded) {
+                    return false
+                }
+
+                requireActivity().finish()
+                true
+            }
+            else -> false
+        }
+    }
+
+    internal fun snackbarAnchorView(hostActivity: Activity? = activity): View? {
+        return hostActivity?.findViewById<View>(R.id.note_editor_root) ?: mRootView
     }
 
     private fun navigateToCollaborators() {
@@ -1381,8 +1437,81 @@ class NoteEditorFragment :
         )
     }
 
+    internal fun prepareEditorMenu(
+        menu: Menu,
+        isPreviewMode: Boolean,
+        context: Context = requireActivity()
+    ) {
+        DrawableUtils.tintMenuWithAttribute(context, menu, R.attr.toolbarIconColor)
+
+        // Every menu with the editor items has all of them, so a missing info item means there are none to prepare.
+        val infoItem = menu.findItem(R.id.menu_info)
+        if (infoItem != null) {
+            val pinItem = menu.findItem(R.id.menu_pin)
+            val shareItem = menu.findItem(R.id.menu_share)
+            val historyItem = menu.findItem(R.id.menu_history)
+            val publishItem = menu.findItem(R.id.menu_publish)
+            val copyLinkItem = menu.findItem(R.id.menu_copy)
+            val markdownItem = menu.findItem(R.id.menu_markdown)
+            val deleteItem = menu.findItem(R.id.menu_delete)
+            val trashItem = menu.findItem(R.id.menu_trash)
+            val checklistItem = menu.findItem(R.id.menu_checklist)
+            mChecklistMenuItem = checklistItem
+            mInformationMenuItem = infoItem
+
+            val isPreview = isPreviewMode || (mMarkdown != null && mMarkdown!!.visibility == View.VISIBLE)
+            val note = mNote
+
+            if (note != null) {
+                infoItem.isVisible = true
+                infoItem.isEnabled = true
+                DrawableUtils.setMenuItemAlpha(infoItem, 1.0) // 1.0 is 100% opacity.
+
+                pinItem.isChecked = note.isPinned
+                publishItem.isChecked = note.isPublished
+                markdownItem.isChecked = note.isMarkdownEnabled
+                trashItem.isEnabled = !mIsLoadingNote
+
+                // Disable note-level actions when note is in Trash.
+                if (note.isDeleted) {
+                    pinItem.isEnabled = false
+                    shareItem.isEnabled = false
+                    historyItem.isEnabled = false
+                    publishItem.isEnabled = false
+                    copyLinkItem.isEnabled = false
+                    markdownItem.isEnabled = false
+                    checklistItem.isEnabled = false
+                    DrawableUtils.setMenuItemAlpha(checklistItem, 0.3) // 0.3 is 30% opacity.
+                } else {
+                    pinItem.isEnabled = true
+                    shareItem.isEnabled = true
+                    historyItem.isEnabled = true
+                    publishItem.isEnabled = true
+                    copyLinkItem.isEnabled = note.isPublished
+                    markdownItem.isEnabled = true
+                    checklistItem.isEnabled = !isPreview
+                    DrawableUtils.setMenuItemAlpha(checklistItem, if (isPreview) 0.3 else 1.0)
+                }
+
+                // Show delete action only when note is in Trash.
+                // Change trash action to restore when note is in Trash.
+                if (note.isDeleted) {
+                    deleteItem.isVisible = true
+                    trashItem.setTitle(R.string.restore)
+                } else {
+                    deleteItem.isVisible = false
+                    trashItem.setTitle(R.string.trash)
+                }
+            } else {
+                deleteItem.isVisible = false
+                trashItem.isEnabled = false
+                checklistItem.isEnabled = !isPreview
+                DrawableUtils.setMenuItemAlpha(checklistItem, if (isPreview) 0.3 else 1.0)
+            }
+        }
+    }
     fun insertChecklist() {
-        DrawableUtils.startAnimatedVectorDrawable(mChecklistMenuItem!!.icon)
+        DrawableUtils.startAnimatedVectorDrawable(mChecklistMenuItem?.icon)
 
         try {
             mContentEditText!!.insertChecklist()
@@ -1462,7 +1591,7 @@ class NoteEditorFragment :
 
     fun shareNote() {
         if (mNote != null) {
-            mContentEditText!!.clearFocus()
+            mContentEditText?.clearFocus()
             showShareSheet()
             AnalyticsTracker.track(
                 EDITOR_NOTE_CONTENT_SHARED,
@@ -1479,11 +1608,11 @@ class NoteEditorFragment :
         }
 
         if (mNote != null && hasOlderVersions(mNote!!)) {
-            mContentEditText!!.clearFocus()
-            mHistoryTimeoutHandler!!.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
+            mContentEditText?.clearFocus()
+            mHistoryTimeoutHandler?.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
             showHistorySheet()
         } else {
-            Toast.makeText(activity, R.string.error_history, Toast.LENGTH_LONG).show()
+            activity?.let { Toast.makeText(it, R.string.error_history, Toast.LENGTH_LONG).show() }
         }
     }
 
@@ -1509,9 +1638,13 @@ class NoteEditorFragment :
 
     private fun setMarkdown(isChecked: Boolean) {
         mIsMarkdownEnabled = isChecked
+        if (!isChecked) {
+            mIsPreviewEnabled = false
+        }
         mIsMarkdownDirty = true
-        showMarkdownActionOrTabs()
+        // Saved first: turning Markdown off on Preview resumes the editor, which reads the note's setting back.
         saveNote(newMarkdownEnabled = isChecked)
+        showMarkdownActionOrTabs()
 
         // Set preference so that next new note will have markdown enabled.
         val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
@@ -1549,7 +1682,11 @@ class NoteEditorFragment :
             }
         } else if (hostActivity is NotesActivity) {
             setMarkdownEnabled(mIsMarkdownEnabled)
-            hostActivity.setMarkdownShowing(false)
+            if (mIsMarkdownEnabled) {
+                hostActivity.invalidateOptionsMenu()
+            } else {
+                hostActivity.setMarkdownShowing(false)
+            }
         }
     }
 
@@ -1673,7 +1810,7 @@ class NoteEditorFragment :
     }
 
     // A sheet that went without telling the editor, e.g. one its host dismissed, no longer holds the preview.
-    private fun isHistoryPreviewActive(): Boolean = mIsHistoryPreviewActive && findHistoryBottomSheet()?.isAdded == true
+    internal fun isHistoryPreviewActive(): Boolean = mIsHistoryPreviewActive && findHistoryBottomSheet()?.isAdded == true
 
     // Shows the stored note after a remote update was held back while the history sheet was showing, or while the
     // editor's edits are in a new note. Returns false if there was neither.
@@ -1717,6 +1854,8 @@ class NoteEditorFragment :
             mHasTypedSinceShown = hadTyped
             markLinksDirty()
         }
+        mIsMarkdownDirty = true
+        updateMarkdownView()
     }
 
     // An editor that was rebuilt has no note yet. Its sheets were rebuilt too, and stay for the note they are about.
@@ -2362,9 +2501,9 @@ class NoteEditorFragment :
         if (!isAdded) {
             return
         }
-        val rootView = mRootView ?: return
+        val anchorView = snackbarAnchorView() ?: return
         val messageRes = if (copied) R.string.link_copied else R.string.link_copied_failure
-        Snackbar.make(rootView, messageRes, Snackbar.LENGTH_SHORT).show()
+        Snackbar.make(anchorView, messageRes, Snackbar.LENGTH_SHORT).show()
     }
 
     fun onShareDismissed() {
@@ -2425,10 +2564,14 @@ class NoteEditorFragment :
             // Keep the restored revision in the editor, but take the markdown flag that synced meanwhile.
             mHasRemoteUpdateDuringHistory = false
             mIsMarkdownEnabled = mNote!!.isMarkdownEnabled
+            // Saved first: leaving Preview resumes the editor, which would see an unsaved change that it missed.
+            saveNote()
             showMarkdownActionOrTabs()
             requireActivity().invalidateOptionsMenu()
         }
 
+        mIsMarkdownDirty = true
+        updateMarkdownView()
         // For leaveRemovedNote: the restored text may not reach other devices before the note is deleted on one.
         mHasTypedSinceShown = true
         saveAndSyncNote()
@@ -2454,6 +2597,8 @@ class NoteEditorFragment :
         val hadTyped = mHasTypedSinceShown
         mContentEditText!!.setText(content)
         mHasTypedSinceShown = hadTyped
+        mIsMarkdownDirty = true
+        updateMarkdownView()
         markLinksDirty()
     }
 
@@ -2501,7 +2646,6 @@ class NoteEditorFragment :
         val newMarkdownEnabled: Boolean?,
         val matchOffsets: String?,
     )
-
 
     /** Copies the editor for a save, or returns null if it holds nothing to save. Earlier copies are out of date. */
     @MainThread
@@ -2552,7 +2696,8 @@ class NoteEditorFragment :
         try {
             val note: Note = mNotesBucket.getNewest(copy.noteKey)
             mNote = note
-            mIsPreviewEnabled = note.isPreviewEnabled
+            // A note with Markdown off can still carry the Preview tag. Dropping it on leaving would count as an edit.
+            mIsPreviewEnabled = note.isPreviewEnabled && copy.newMarkdownEnabled != false
 
             val editorContent = copy.content
             // While a change is being merged, the text it was given counts as saved, and as the note's until the
@@ -2834,33 +2979,36 @@ class NoteEditorFragment :
             return
         }
 
-        val resultSnackbar = if (isSuccess && isAdded) {
-            if (note.isPublished) {
-                if (mHideActionOnSuccess) {
-                    Snackbar.make(mRootView!!, R.string.publish_successful, Snackbar.LENGTH_LONG)
+        val anchorView = snackbarAnchorView()
+        val resultSnackbar = anchorView?.let { anchor ->
+            if (isSuccess && isAdded) {
+                if (note.isPublished) {
+                    if (mHideActionOnSuccess) {
+                        Snackbar.make(anchor, R.string.publish_successful, Snackbar.LENGTH_LONG)
+                    } else {
+                        Snackbar.make(anchor, R.string.publish_successful, Snackbar.LENGTH_LONG)
+                            .setAction(R.string.undo) { actOnPublishedNote(publishNoteKey) { unpublishNote() } }
+                    }
                 } else {
-                    Snackbar.make(mRootView!!, R.string.publish_successful, Snackbar.LENGTH_LONG)
-                        .setAction(R.string.undo) { actOnPublishedNote(publishNoteKey) { unpublishNote() } }
+                    if (mHideActionOnSuccess) {
+                        Snackbar.make(anchor, R.string.unpublish_successful, Snackbar.LENGTH_LONG)
+                    } else {
+                        Snackbar.make(anchor, R.string.unpublish_successful, Snackbar.LENGTH_LONG)
+                            .setAction(R.string.undo) { actOnPublishedNote(publishNoteKey) { publishNote() } }
+                    }
                 }
             } else {
-                if (mHideActionOnSuccess) {
-                    Snackbar.make(mRootView!!, R.string.unpublish_successful, Snackbar.LENGTH_LONG)
+                if (note.isPublished) {
+                    Snackbar.make(anchor, R.string.unpublish_error, Snackbar.LENGTH_LONG)
+                        .setAction(R.string.retry) { actOnPublishedNote(publishNoteKey) { unpublishNote() } }
                 } else {
-                    Snackbar.make(mRootView!!, R.string.unpublish_successful, Snackbar.LENGTH_LONG)
-                        .setAction(R.string.undo) { actOnPublishedNote(publishNoteKey) { publishNote() } }
+                    Snackbar.make(anchor, R.string.publish_error, Snackbar.LENGTH_LONG)
+                        .setAction(R.string.retry) { actOnPublishedNote(publishNoteKey) { publishNote() } }
                 }
-            }
-        } else {
-            if (note.isPublished) {
-                Snackbar.make(mRootView!!, R.string.unpublish_error, Snackbar.LENGTH_LONG)
-                    .setAction(R.string.retry) { actOnPublishedNote(publishNoteKey) { unpublishNote() } }
-            } else {
-                Snackbar.make(mRootView!!, R.string.publish_error, Snackbar.LENGTH_LONG)
-                    .setAction(R.string.retry) { actOnPublishedNote(publishNoteKey) { publishNote() } }
             }
         }
         mPublishResultSnackbar = resultSnackbar
-        resultSnackbar.show()
+        resultSnackbar?.show()
 
         mHideActionOnSuccess = false
         requireActivity().invalidateOptionsMenu()
@@ -2870,15 +3018,15 @@ class NoteEditorFragment :
         if (!isAdded) {
             return
         }
-        val rootView = mRootView ?: return
+        val anchorView = snackbarAnchorView() ?: return
         // Unpublished while the menu was open: there is no link, and the clipboard is left alone.
         val url = mNote?.publishedUrl?.takeIf { it.isNotEmpty() } ?: return
         if (BrowserUtils.copyToClipboard(requireContext(), url)) {
-            HapticFeedbackUtils.performConfirm(rootView)
-            Snackbar.make(rootView, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+            HapticFeedbackUtils.performConfirm(anchorView)
+            Snackbar.make(anchorView, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
         } else {
-            HapticFeedbackUtils.performReject(rootView)
-            Snackbar.make(rootView, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+            HapticFeedbackUtils.performReject(anchorView)
+            Snackbar.make(anchorView, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
         }
     }
 
@@ -2904,9 +3052,11 @@ class NoteEditorFragment :
         }
 
         if (isAdded) {
-            val publishingSnackbar = Snackbar.make(mRootView!!, R.string.publishing, Snackbar.LENGTH_INDEFINITE)
-            mPublishingSnackbar = publishingSnackbar
-            publishingSnackbar.show()
+            snackbarAnchorView()?.let { anchorView ->
+                val publishingSnackbar = Snackbar.make(anchorView, R.string.publishing, Snackbar.LENGTH_INDEFINITE)
+                mPublishingSnackbar = publishingSnackbar
+                publishingSnackbar.show()
+            }
         }
 
         setPublishedNote(true)
@@ -2923,9 +3073,11 @@ class NoteEditorFragment :
         }
 
         if (isAdded) {
-            val publishingSnackbar = Snackbar.make(mRootView!!, R.string.unpublishing, Snackbar.LENGTH_INDEFINITE)
-            mPublishingSnackbar = publishingSnackbar
-            publishingSnackbar.show()
+            snackbarAnchorView()?.let { anchorView ->
+                val publishingSnackbar = Snackbar.make(anchorView, R.string.unpublishing, Snackbar.LENGTH_INDEFINITE)
+                mPublishingSnackbar = publishingSnackbar
+                publishingSnackbar.show()
+            }
         }
 
         setPublishedNote(false)
@@ -2983,7 +3135,7 @@ class NoteEditorFragment :
     private fun reloadHistoryOfRebuiltSheet() {
         val note = mNote
 
-        if (!mIsReloadingHistory || note == null || mIsLoadingNote || !isResumed) {
+        if (!mIsReloadingHistory || note == null || mIsLoadingNote || !canReloadHistory()) {
             return
         }
 
@@ -2997,6 +3149,9 @@ class NoteEditorFragment :
         mHistoryTimeoutHandler!!.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
         requestRevisionsOfRebuiltSheet()
     }
+
+    // Behind the Preview tab the editor gets no further than onStart(), and its History sheet still needs it.
+    private fun canReloadHistory(): Boolean = isResumed || (!mIsStopped && isBehindPreviewTab())
 
     // Simperium refuses the request until it has connected, which takes a moment in a new process, so ask again.
     private fun requestRevisionsOfRebuiltSheet() {
@@ -3017,7 +3172,7 @@ class NoteEditorFragment :
                 stopReloadingHistory()
                 historyViewModel!!.onRevisionsResult(revisionsRequestGeneration, result)
                 historyViewModel!!.currentPreviewContent()?.let(::onHistoryUpdateNote)
-            } else if (!mIsPaused) {
+            } else if (canReloadHistory()) {
                 mHistoryTimeoutHandler!!.postDelayed(mHistoryReloadRunnable, HISTORY_RELOAD_DELAY)
             }
         }
@@ -3043,10 +3198,14 @@ class NoteEditorFragment :
     }
 
     override fun onNoteSaved(note: Note) {
-        if (mIsPaused) {
-            mNoteEditorStreams!!.stopChangeCollection()
-            mNotesBucket.removeOnBeforeUpdateObjectListener(this)
-            AppLog.add(Type.SYNC, "Removed note bucket listener (NoteEditorFragment)")
+        // Behind the Preview tab a paused editor is still needed, until it is stopped and its saves are stored.
+        val isDoneHearing = if (isBehindPreviewTab()) {
+            mIsStopped && mNotesBucket.getUnstored(note.simperiumKey) == null
+        } else {
+            mIsPaused
+        }
+        if (isDoneHearing) {
+            stopHearingOfChanges()
         }
 
         AppLog.add(

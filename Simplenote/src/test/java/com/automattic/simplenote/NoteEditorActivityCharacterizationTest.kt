@@ -212,7 +212,7 @@ class NoteEditorActivityCharacterizationTest {
         activity.onProvideKeyboardShortcuts(data, null, 0)
 
         assertEquals(1, data.size)
-        assertEquals(1, data[0].items.size)
+        assertEquals(4, data[0].items.size)
     }
 
     private fun launch(

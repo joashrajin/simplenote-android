@@ -7,10 +7,10 @@ import android.view.View
 import android.webkit.WebView
 import android.widget.EditText
 import androidx.test.core.app.ApplicationProvider
+import androidx.viewpager2.widget.ViewPager2
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.BrowserUtils
-import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.tabs.TabLayout
 import org.junit.After
 import org.junit.AfterClass

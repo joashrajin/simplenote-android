@@ -13,6 +13,7 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
@@ -24,6 +25,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.annotation.RequiresApi
 import androidx.appcompat.widget.Toolbar
 import androidx.core.os.BundleCompat
+import androidx.core.view.MenuCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
@@ -63,7 +65,6 @@ import com.google.android.material.tabs.TabLayoutMediator
 import com.simperium.Simperium
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
-import java.util.Calendar
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -73,6 +74,7 @@ import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
 import org.wordpress.passcodelock.PasscodeUnlockActivity
 import java.util.Arrays
+import java.util.Calendar
 import java.util.LinkedHashSet
 import java.util.LinkedList
 import javax.inject.Inject
@@ -85,6 +87,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mNoteEditorFragmentStateAdapter: NoteEditorFragmentStateAdapter? = null
     private var mViewPager: ViewPager2? = null
     private var mTabLayoutMediator: TabLayoutMediator? = null
+    private var mLastSelectedPage = INDEX_TAB_EDIT
     private var mSearchMatchBar: RelativeLayout? = null
     private var mNumberPosition: RobotoMediumTextView? = null
     private var mNumberTotal: RobotoMediumTextView? = null
@@ -174,6 +177,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             mNoteEditorStreams!!.loadNote(mNoteId!!) { note ->
                 if (note != null) {
                     mNote = note
+                    invalidateOptionsMenu()
                     if (isPreviewTabSelected()) {
                         refreshMarkdownPreview()
                     }
@@ -218,7 +222,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         if (isMarkdownEnabled) {
             showTabs()
 
-            if (isPreviewEnabled and !isSearchMatch) {
+            // A rebuilt pager returns to its saved page anyway, but only after the editor has started.
+            if (isPreviewEnabled && (savedInstanceState != null || !isSearchMatch)) {
                 mViewPager!!.setCurrentItem(INDEX_TAB_PREVIEW, false)
             } else if (isSearchMatch) {
                 // The search match bar keeps the pager on Edit, so saved state and the large-landscape
@@ -229,6 +234,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
         // Registered after initial tab selection on every create: avoids a spurious write on initial
         // attach while keeping a recreated editor in step with tab changes.
+        mLastSelectedPage = mViewPager!!.currentItem
         mViewPager!!.registerOnPageChangeCallback(mOnPageChangeCallback)
 
         if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.extras != null &&
@@ -484,6 +490,11 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     private val mOnPageChangeCallback = object : ViewPager2.OnPageChangeCallback() {
         override fun onPageSelected(position: Int) {
+            if (position == mLastSelectedPage) {
+                return
+            }
+            mLastSelectedPage = position
+
             isPreviewEnabled = position == INDEX_TAB_PREVIEW
 
             if (position == INDEX_TAB_PREVIEW) {
@@ -504,6 +515,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                     }
                 }
             }
+
+            invalidateOptionsMenu()
         }
     }
 
@@ -521,6 +534,14 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         }
 
         AppLog.add(Type.SCREEN, "Paused (NoteEditorActivity)")
+    }
+
+    override fun onStart() {
+        super.onStart()
+
+        // Not in the editor's own onStart(): Markdown turned off elsewhere switches pages, and the pager can't do
+        // that while a fragment transaction is starting its pages.
+        findNoteEditorFragment()?.catchUpBehindPreview()
     }
 
     override fun onRestart() {
@@ -550,7 +571,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         if (!note.isMarkdownEnabled) {
             setMarkdownEnabled(false)
             mViewPager!!.currentItem = INDEX_TAB_EDIT
-        } else if (hasNewContent) {
+        } else if (hasNewContent && !isShowingHistoryRevision()) {
             getNoteMarkdownFragment()?.updateMarkdown(note.content)
         }
     }
@@ -660,6 +681,25 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         }
     }
 
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.note_editor, menu)
+        MenuCompat.setGroupDividerEnabled(menu, true)
+        return super.onCreateOptionsMenu(menu)
+    }
+
+    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        val isPreview = isPreviewTabSelected() || (isMarkdownEnabled && mViewPager?.currentItem == INDEX_TAB_PREVIEW)
+        findNoteEditorFragment()?.prepareEditorMenu(menu, isPreview, this)
+        return super.onPrepareOptionsMenu(menu)
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (findNoteEditorFragment()?.handleEditorMenuItemSelected(item) == true) {
+            return true
+        }
+        return super.onOptionsItemSelected(item)
+    }
+
     // Nobody receives the result of an editor that a link or a widget opened. The editor a link was followed from can
     // still be below this one, and would hand over its own note next, so the note list has to clear it. A note list at
     // the bottom of the task comes back with its tag and search. A task without one is replaced.
@@ -712,16 +752,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             }
             KeyEvent.KEYCODE_H -> {
                 if (event.isCtrlPressed) {
-                    if (!isPreviewTabSelected()) {
-                        findNoteEditorFragment()?.showHistory()
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditorActivity,
-                            R.string.item_action_show_history_edit_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-
+                    findNoteEditorFragment()?.showHistory()
                     return true
                 } else {
                     return super.onKeyUp(keyCode, event)
@@ -729,16 +760,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             }
             KeyEvent.KEYCODE_I -> {
                 if (event.isCtrlPressed) {
-                    if (!isPreviewTabSelected()) {
-                        findNoteEditorFragment()?.showInfo()
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditorActivity,
-                            R.string.item_action_show_information_edit_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-
+                    findNoteEditorFragment()?.showInfo()
                     return true
                 } else {
                     return super.onKeyUp(keyCode, event)
@@ -763,16 +785,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             }
             KeyEvent.KEYCODE_S -> {
                 if (event.isCtrlPressed) {
-                    if (!isPreviewTabSelected()) {
-                        findNoteEditorFragment()?.shareNote()
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditorActivity,
-                            R.string.item_action_show_share_edit_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-
+                    findNoteEditorFragment()?.shareNote()
                     return true
                 } else {
                     return super.onKeyUp(keyCode, event)
@@ -814,6 +827,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             mViewPager!!.currentItem == INDEX_TAB_PREVIEW
     }
 
+    fun isEditorBehindPreview(): Boolean = mViewPager?.currentItem == INDEX_TAB_PREVIEW
+
+    fun isShowingHistoryRevision(): Boolean = findNoteEditorFragment()?.isHistoryPreviewActive() == true
+
     fun showTabs() {
         mTabLayout!!.visibility = View.VISIBLE
         mViewPager!!.isUserInputEnabled = true
@@ -822,11 +839,26 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     // Keeps the saved flag in step with the tabs, so a restored editor shows the tabs the note has now.
     fun setMarkdownEnabled(enabled: Boolean) {
         isMarkdownEnabled = enabled
+        mNote?.isMarkdownEnabled = enabled
         if (enabled) {
             showTabs()
         } else {
+            val wasPreviewing = isPreviewEnabled || mViewPager?.currentItem == INDEX_TAB_PREVIEW
+            val wasOnPreviewTab = mViewPager?.currentItem == INDEX_TAB_PREVIEW
+            isPreviewEnabled = false
+            mNote?.isPreviewEnabled = false
+            if (wasOnPreviewTab) {
+                mViewPager?.setCurrentItem(INDEX_TAB_EDIT, false)
+            } else if (wasPreviewing && mNoteId != null) {
+                mNoteEditorStreams?.setPreviewEnabled(mNoteId!!, false) { note ->
+                    if (note != null) {
+                        mNote = note
+                    }
+                }
+            }
             hideTabs()
         }
+        invalidateOptionsMenu()
     }
 
     /**

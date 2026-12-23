@@ -127,7 +127,7 @@ class PendingShareNotesTest {
     }
 
     // As after a restart: nothing of the store is kept in memory.
-    private fun shares() = PendingShareStore(directory, clock = { now })
+    private fun shares() = PendingShareStore(directory, clock = { now }, ioDispatcher = coroutinesTestRule.testDispatcher)
 
     private fun killApp() {
         val killed = app

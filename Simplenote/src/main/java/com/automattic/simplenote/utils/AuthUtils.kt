@@ -24,7 +24,7 @@ object AuthUtils {
             PendingSharesEntryPoint::class.java
         )
         if (pendingShares.simperium().user.hasStoredLogin()) {
-            pendingShares.pendingShareStore().clear()
+            pendingShares.pendingShareStore().clearAsync()
         }
 
         // The data core — Simperium deauth, bucket reset/stop sequence, WordPress-token and

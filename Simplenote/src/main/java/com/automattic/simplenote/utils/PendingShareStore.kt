@@ -1,8 +1,19 @@
 package com.automattic.simplenote.utils
 
 import android.content.Context
+import com.automattic.simplenote.di.IoDispatcher
 import com.simperium.client.User
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
@@ -26,50 +37,80 @@ class PendingShareStore internal constructor(
     private val directory: File,
     private val clock: () -> Long = System::currentTimeMillis,
     private val expirationMillis: Long = EXPIRATION_MILLIS,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     @Inject
-    constructor(@ApplicationContext context: Context) : this(File(context.noBackupFilesDir, DIRECTORY_NAME))
+    constructor(
+        @ApplicationContext context: Context,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+    ) : this(
+        directory = File(context.noBackupFilesDir, DIRECTORY_NAME),
+        ioDispatcher = ioDispatcher,
+    )
 
-    private val lock = Any()
+    private val mutex = Mutex()
+    private val clearScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private var hasExpired = false
 
     /** Returns false if the text could not be written. */
-    fun add(text: String): Boolean = synchronized(lock) {
-        val noteKey = UUID.randomUUID().toString().replace("-", "")
-        val file = File(directory, noteKey)
-        val unfinished = File(directory, noteKey + UNFINISHED_SUFFIX)
+    suspend fun add(text: String): Boolean = mutex.withLock {
+        withContext(NonCancellable + ioDispatcher) {
+            val noteKey = UUID.randomUUID().toString().replace("-", "")
+            val file = File(directory, noteKey)
+            val unfinished = File(directory, noteKey + UNFINISHED_SUFFIX)
 
-        try {
-            directory.mkdirs()
-            val json = JSONObject().put(KEY_TEXT, text).put(KEY_CREATED_AT_MILLIS, clock())
-            FileOutputStream(unfinished).use { output ->
-                output.write(json.toString().toByteArray(StandardCharsets.UTF_8))
-                output.fd.sync()
+            try {
+                directory.mkdirs()
+                val json = JSONObject().put(KEY_TEXT, text).put(KEY_CREATED_AT_MILLIS, clock())
+                FileOutputStream(unfinished).use { output ->
+                    output.write(json.toString().toByteArray(StandardCharsets.UTF_8))
+                    output.fd.sync()
+                }
+                unfinished.renameTo(file)
+            } catch (exception: IOException) {
+                AppLog.add(AppLog.Type.SYNC, "Failed to keep a share until login: ${exception.message}")
+                false
             }
-            unfinished.renameTo(file)
-        } catch (exception: IOException) {
-            AppLog.add(AppLog.Type.SYNC, "Failed to keep a share until login: ${exception.message}")
-            false
         }
     }
 
     /** The shares that are still waiting, oldest first. Deletes the expired and the unreadable ones. */
-    fun all(): List<PendingShare> = synchronized(lock) {
-        directory.listFiles().orEmpty()
-            .mapNotNull(::readOrDelete)
-            .sortedBy { (createdAtMillis, _) -> createdAtMillis }
-            .map { (_, share) -> share }
+    suspend fun all(): List<PendingShare> = mutex.withLock {
+        withContext(ioDispatcher) {
+            directory.listFiles().orEmpty()
+                .mapNotNull(::readOrDelete)
+                .sortedBy { (createdAtMillis, _) -> createdAtMillis }
+                .map { (_, share) -> share }
+        }
     }
 
     /** Whether a share was deleted for its age since the last call. */
-    fun takeExpired(): Boolean = synchronized(lock) { hasExpired.also { hasExpired = false } }
+    suspend fun takeExpired(): Boolean = mutex.withLock { hasExpired.also { hasExpired = false } }
 
-    fun remove(noteKey: String) {
-        synchronized(lock) { File(directory, noteKey).delete() }
+    suspend fun remove(noteKey: String) {
+        mutex.withLock {
+            withContext(NonCancellable + ioDispatcher) {
+                File(directory, noteKey).delete()
+            }
+        }
     }
 
-    fun clear() {
-        synchronized(lock) { directory.deleteRecursively() }
+    suspend fun clear() {
+        mutex.withLock {
+            withContext(NonCancellable + ioDispatcher) {
+                directory.deleteRecursively()
+            }
+        }
+    }
+
+    /**
+     * Clears waiting shares off the caller thread while acquiring [mutex] synchronously so subsequent
+     * reads are strictly ordered after the clear.
+     */
+    fun clearAsync() {
+        clearScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            clear()
+        }
     }
 
     private fun readOrDelete(file: File): Pair<Long, PendingShare>? {

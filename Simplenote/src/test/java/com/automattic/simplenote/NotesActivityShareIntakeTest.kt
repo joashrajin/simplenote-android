@@ -18,6 +18,10 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.android.tracks.crashlogging.CrashLogging
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
+import com.automattic.simplenote.di.DefaultDispatcher
+import com.automattic.simplenote.di.IoDispatcher
+import com.automattic.simplenote.di.MainDispatcher
+import com.automattic.simplenote.di.ThreadModule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.screenshottest.AppStyle
@@ -40,10 +44,14 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.android.testing.UninstallModules
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -75,9 +83,10 @@ import javax.inject.Inject
  * Text shared while logged out is kept until the login and then saved, in the account of that login only and without
  * getting past the passcode. The logouts here are the app's own [AuthUtils.logOut].
  */
+@ExperimentalCoroutinesApi
 @HiltAndroidTest
 // The real crash logger needs the real application class, which the two-pane editor would ask for.
-@UninstallModules(CrashLoggingModule::class)
+@UninstallModules(CrashLoggingModule::class, ThreadModule::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [35])
 class NotesActivityShareIntakeTest {
@@ -91,6 +100,21 @@ class NotesActivityShareIntakeTest {
     @JvmField
     val crashLogging: CrashLogging = mock()
 
+    @BindValue
+    @IoDispatcher
+    @JvmField
+    val ioDispatcher: CoroutineDispatcher = UnconfinedTestDispatcher()
+
+    @BindValue
+    @DefaultDispatcher
+    @JvmField
+    val defaultDispatcher: CoroutineDispatcher = UnconfinedTestDispatcher()
+
+    @BindValue
+    @MainDispatcher
+    @JvmField
+    val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
+
     private val user = User()
     private val simperium = mock<Simperium> { on { user } doReturn user }
     private val repository = FakeNotesRepository()
@@ -102,7 +126,7 @@ class NotesActivityShareIntakeTest {
         ScreenshotDataOverrides.simperium = simperium
         ScreenshotDataOverrides.notesRepository = repository
         hiltRule.inject()
-        pendingShareStore.clear()
+        runBlocking { pendingShareStore.clear() }
         ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
         PreferenceManager.getDefaultSharedPreferences(appContext()).edit()
             .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
@@ -113,7 +137,7 @@ class NotesActivityShareIntakeTest {
 
     @After
     fun tearDown() {
-        pendingShareStore.clear()
+        runBlocking { pendingShareStore.clear() }
         LoginLinkRequests.clear(appContext())
         NoteListAdapter.setDiffExecutorForTesting(null)
         activityControllers.asReversed().filterNot { it.get().isDestroyed }.forEach { it.destroy() }
@@ -331,7 +355,7 @@ class NotesActivityShareIntakeTest {
 
     @Test
     fun aSavedShareNeverGetsPastThePasscode() {
-        pendingShareStore.add("Waited")
+        runBlocking { pendingShareStore.add("Waited") }
         logIn(ACCOUNT_A)
         AppLockManager.getInstance().setCurrentAppLock(LockedAppLock())
 
@@ -459,7 +483,7 @@ class NotesActivityShareIntakeTest {
     @Test
     fun loggingOutClearsAWaitingShare() {
         logIn(ACCOUNT_A)
-        pendingShareStore.add("Not saved yet")
+        runBlocking { pendingShareStore.add("Not saved yet") }
 
         AuthUtils.logOut(appContext())
 
@@ -469,7 +493,7 @@ class NotesActivityShareIntakeTest {
     @Test
     fun aLogoutThatEndsNoLoginKeepsAWaitingShare() {
         logOut()
-        pendingShareStore.add("Waits for the login")
+        runBlocking { pendingShareStore.add("Waits for the login") }
 
         AuthUtils.logOut(appContext())
         // A sign-in the app turned down leaves an empty token, which is no login either.
@@ -521,7 +545,7 @@ class NotesActivityShareIntakeTest {
 
     @Test
     fun aWaitingShareOfALoginRejectedSinceIsSavedBeforeTheWarning() {
-        pendingShareStore.add("Waited for A")
+        runBlocking { pendingShareStore.add("Waited for A") }
         rejectLogin(ACCOUNT_A)
 
         launchController()
@@ -532,7 +556,7 @@ class NotesActivityShareIntakeTest {
 
     @Test
     fun aWaitingShareThatCouldNotBeSavedNeverReachesTheNextAccount() {
-        pendingShareStore.add("Waited for A")
+        runBlocking { pendingShareStore.add("Waited for A") }
         rejectLogin(ACCOUNT_A)
         repository.failsToCreate = true
         val controller = launchController()
@@ -566,9 +590,9 @@ class NotesActivityShareIntakeTest {
 
     private fun noteList(activity: NotesActivity): View = activity.findViewById(R.id.drawer_layout)
 
-    private fun addExpiredShare() {
+    private fun addExpiredShare() = runBlocking {
         val yesterday = System.currentTimeMillis() - PendingShareStore.EXPIRATION_MILLIS - 1
-        PendingShareStore(sharesDirectory(), clock = { yesterday }).add("Abandoned")
+        PendingShareStore(sharesDirectory(), clock = { yesterday }, ioDispatcher = ioDispatcher).add("Abandoned")
     }
 
     private fun logIn(account: String) {
@@ -909,7 +933,7 @@ class NotesActivityShareIntakeTest {
 
     private fun showingDialogs() = ShadowDialog.getShownDialogs().filter { it.isShowing }
 
-    private fun waitingShares(): List<String> = pendingShareStore.all().map { it.text }
+    private fun waitingShares(): List<String> = runBlocking { pendingShareStore.all().map { it.text } }
 
     private fun sharesDirectory() = File(appContext().noBackupFilesDir, "pending_shares")
 

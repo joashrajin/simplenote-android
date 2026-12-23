@@ -112,9 +112,11 @@ import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
 import org.wordpress.passcodelock.PasscodeUnlockActivity
@@ -649,28 +651,33 @@ class NotesActivity :
 
         mIsCheckingUnsyncedNotes = true
         PreferencesStreams.hasUnsyncedNotes(lifecycleScope, notesRepository, null) { hasUnsyncedNotes ->
-            mIsCheckingUnsyncedNotes = false
-            // Another screen came on top during the check: onResume asks again.
-            if (!mIsResumed || !isLoginRejected()) {
-                stopWatchingNoteSaves()
-                return@hasUnsyncedNotes
-            }
-            // A share that couldn't be saved as a note would be lost too.
-            val hasUnsavedShares = mSimperium.user.hasStoredLogin() && pendingShareStore.all().isNotEmpty()
-            if (hasUnsyncedNotes || hasUnsavedShares) {
-                stopWatchingNoteSaves()
-                showRejectedLoginWarning()
-                return@hasUnsyncedNotes
-            }
+            lifecycleScope.launch {
+                // A share that couldn't be saved as a note would be lost too.
+                val hasUnsavedShares = try {
+                    mSimperium.user.hasStoredLogin() && pendingShareStore.all().isNotEmpty()
+                } finally {
+                    mIsCheckingUnsyncedNotes = false
+                }
+                // Another screen came on top during the check: onResume asks again.
+                if (!mIsResumed || !isLoginRejected()) {
+                    stopWatchingNoteSaves()
+                    return@launch
+                }
+                if (hasUnsyncedNotes || hasUnsavedShares) {
+                    stopWatchingNoteSaves()
+                    showRejectedLoginWarning()
+                    return@launch
+                }
 
-            val isPaneSaved = saveEditorPane() != paneSavesBeforeCheck
-            stopWatchingNoteSaves()
-            // The bucket reports a save once it is stored, so a save not stored yet counts too. No changes arrive
-            // from the server while the login is rejected, so checking again ends.
-            if (isPaneSaved || noteSaves.isSaved || mNotesBucket.hasUnstoredChanges()) {
-                onLoginRejected()
-            } else {
-                logOutAfterRejectedLogin()
+                val isPaneSaved = saveEditorPane() != paneSavesBeforeCheck
+                stopWatchingNoteSaves()
+                // The bucket reports a save once it is stored, so a save not stored yet counts too. No changes arrive
+                // from the server while the login is rejected, so checking again ends.
+                if (isPaneSaved || noteSaves.isSaved || mNotesBucket.hasUnstoredChanges()) {
+                    onLoginRejected()
+                } else {
+                    logOutAfterRejectedLogin()
+                }
             }
         }
     }
@@ -1160,35 +1167,54 @@ class NotesActivity :
 
     // Logged out, so the login screen comes next, whose logout empties the note store.
     private fun keepShareUntilLogin(text: String) {
-        val isKept = pendingShareStore.add(text)
-        val message = if (isKept) R.string.share_sign_in_required else R.string.share_error_create_note_failed
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        val appContext = applicationContext
+        lifecycleScope.launch {
+            val isKept = pendingShareStore.add(text)
+            val message = if (isKept) R.string.share_sign_in_required else R.string.share_error_create_note_failed
+            Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Saves what was shared while logged out in the account that has logged in since. */
     private fun savePendingShares() {
-        // Also deletes the expired ones, so it comes first.
-        val isNoneWaiting = pendingShareStore.all().isEmpty()
-        if (pendingShareStore.takeExpired()) {
-            showShareNotSaved()
+        val tracksShareSave = !isLoggedOut()
+        if (tracksShareSave) {
+            mShareSaves++
         }
-        if (isNoneWaiting || isLoggedOut()) {
-            return
-        }
+        lifecycleScope.launch {
+            var delegatedToStreams = false
+            try {
+                // Also deletes the expired ones, so it comes first.
+                val isNoneWaiting = pendingShareStore.all().isEmpty()
+                if (pendingShareStore.takeExpired()) {
+                    showShareNotSaved()
+                }
+                if (isNoneWaiting || isLoggedOut()) {
+                    return@launch
+                }
 
-        mShareSaves++
-        mNotesActivityStreams!!.createNotesFromPendingShares(pendingShareStore) { notes, hasFailed ->
-            repeat(notes.size) { AnalyticsTracker.track(LIST_NOTE_CREATED, CATEGORY_NOTE, "external_share") }
-            if (hasFailed) {
-                showShareNotSaved()
+                if (!tracksShareSave) {
+                    mShareSaves++
+                }
+                delegatedToStreams = true
+                mNotesActivityStreams!!.createNotesFromPendingShares(pendingShareStore) { notes, hasFailed ->
+                    repeat(notes.size) { AnalyticsTracker.track(LIST_NOTE_CREATED, CATEGORY_NOTE, "external_share") }
+                    if (hasFailed) {
+                        showShareNotSaved()
+                    }
+                    // These didn't arrive right now, so they get no lock exemption, and with a passcode set no editor
+                    // either: it would open on top of the unlock screen.
+                    val appLock = AppLockManager.getInstance().getAppLock()
+                    if (notes.isNotEmpty() && appLock?.isPasswordLocked() != true) {
+                        selectSharedNote(notes.last())
+                    }
+                    onShareSaved()
+                }
+            } finally {
+                if (tracksShareSave && !delegatedToStreams) {
+                    onShareSaved()
+                }
             }
-            // These didn't arrive right now, so they get no lock exemption, and with a passcode set no editor either:
-            // it would open on top of the unlock screen.
-            val appLock = AppLockManager.getInstance().getAppLock()
-            if (notes.isNotEmpty() && appLock?.isPasswordLocked() != true) {
-                selectSharedNote(notes.last())
-            }
-            onShareSaved()
         }
     }
 
@@ -2119,11 +2145,21 @@ class NotesActivity :
         if (result.resultCode == Activity.RESULT_CANCELED && userAuthenticationIsInvalid()) {
             // Leaving the login gives up the shares that wait for it, unless an emailed link can still log in.
             if (!LoginLinkRequests.hasRecentRequest(this)) {
-                val isAnyWaiting = pendingShareStore.all().isNotEmpty()
-                if (pendingShareStore.takeExpired() || isAnyWaiting) {
-                    showShareNotSaved()
+                val appContext = applicationContext
+                lifecycleScope.launch {
+                    withContext(NonCancellable) {
+                        val isAnyWaiting = pendingShareStore.all().isNotEmpty()
+                        val shouldNotify = pendingShareStore.takeExpired() || isAnyWaiting
+                        pendingShareStore.clear()
+                        if (shouldNotify) {
+                            Toast.makeText(
+                                appContext,
+                                R.string.share_error_create_note_failed,
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
                 }
-                pendingShareStore.clear()
             }
             finish()
         }

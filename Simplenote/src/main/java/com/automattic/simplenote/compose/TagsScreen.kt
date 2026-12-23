@@ -169,7 +169,9 @@ fun AddTagDialog(
     onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val canSave = tagName.isNotEmpty() && errorMsg == null
+    var localTagName by remember { mutableStateOf(tagName) }
+    LaunchedEffect(tagName) { localTagName = tagName }
+    val canSave = localTagName.isNotEmpty() && errorMsg == null
     val focusRequester = remember { FocusRequester() }
 
     AlertDialog(
@@ -177,8 +179,11 @@ fun AddTagDialog(
         title = { Text(stringResource(R.string.add_tag)) },
         text = {
             OutlinedTextField(
-                value = tagName,
-                onValueChange = onTagNameChange,
+                value = localTagName,
+                onValueChange = { updated ->
+                    localTagName = updated
+                    onTagNameChange(updated)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester),

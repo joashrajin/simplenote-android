@@ -1,11 +1,18 @@
 package com.automattic.simplenote
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageInfo
 import android.os.Bundle
 import android.os.Looper
+import android.view.MenuItem
 import android.view.View
 import android.webkit.WebView
+import android.widget.PopupMenu
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.MenuProvider
+import androidx.lifecycle.Lifecycle
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteChange
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -25,6 +32,7 @@ import dagger.hilt.internal.GeneratedComponentManagerHolder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -373,6 +381,176 @@ class NoteMarkdownFragmentTest {
             shadowOf(activity).nextStartedActivity
         )
         assertNotNull("Recovery button must open the browser error dialog", ShadowDialog.getLatestDialog())
+    }
+
+    @Test
+    fun copyLinkMenuIsEnabledForPublishedNoteAndCopiesPublishedUrl() = runTest {
+        val publishedNote = Note("note-pub").apply {
+            content = "# Published note"
+            setProperty(Note.PUBLISH_URL_PROPERTY, "xyz789")
+            isPublished = true
+            isMarkdownEnabled = true
+        }
+        repository.notes["note-pub"] = publishedNote
+
+        val activity = Robolectric.buildActivity(TestNoteMarkdownHostActivity::class.java).setup().get()
+        activity.supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentAttached(
+                    fm: androidx.fragment.app.FragmentManager,
+                    f: androidx.fragment.app.Fragment,
+                    context: Context
+                ) {
+                    if (f is NoteMarkdownFragment) {
+                        f.notesRepository = repository
+                    }
+                }
+            },
+            false
+        )
+
+        val fragment = NoteMarkdownFragment().apply {
+            arguments = Bundle().apply { putString(NoteMarkdownFragment.ARG_ITEM_ID, "note-pub") }
+        }
+        activity.supportFragmentManager.beginTransaction()
+            .add(android.R.id.content, fragment, "markdown_fragment")
+            .commitNow()
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val menuProvider = org.robolectric.util.ReflectionHelpers.getField<MenuProvider>(fragment, "menuProvider")
+        val menu = PopupMenu(activity, fragment.requireView()).menu
+        menuProvider.onCreateMenu(menu, activity.menuInflater)
+        menuProvider.onPrepareMenu(menu)
+
+        val copyItem = menu.findItem(R.id.menu_copy)
+        assertTrue("Copy Link must be enabled for published notes", copyItem.isEnabled)
+
+        assertTrue(menuProvider.onMenuItemSelected(copyItem))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        assertEquals(publishedNote.publishedUrl, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+    }
+
+    @Test
+    fun copyLinkMenuIsDisabledForUnpublishedNote() = runTest {
+        val unpublishedNote = Note("note-unpub").apply {
+            content = "# Draft note"
+            isMarkdownEnabled = true
+        }
+        repository.notes["note-unpub"] = unpublishedNote
+
+        val activity = Robolectric.buildActivity(TestNoteMarkdownHostActivity::class.java).setup().get()
+        activity.supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentAttached(
+                    fm: androidx.fragment.app.FragmentManager,
+                    f: androidx.fragment.app.Fragment,
+                    context: Context
+                ) {
+                    if (f is NoteMarkdownFragment) {
+                        f.notesRepository = repository
+                    }
+                }
+            },
+            false
+        )
+
+        val fragment = NoteMarkdownFragment().apply {
+            arguments = Bundle().apply { putString(NoteMarkdownFragment.ARG_ITEM_ID, "note-unpub") }
+        }
+        activity.supportFragmentManager.beginTransaction()
+            .add(android.R.id.content, fragment, "markdown_fragment")
+            .commitNow()
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val menuProvider = org.robolectric.util.ReflectionHelpers.getField<MenuProvider>(fragment, "menuProvider")
+        val menu = PopupMenu(activity, fragment.requireView()).menu
+        menuProvider.onCreateMenu(menu, activity.menuInflater)
+        menuProvider.onPrepareMenu(menu)
+
+        val copyItem = menu.findItem(R.id.menu_copy)
+        assertFalse("Copy Link must be disabled for unpublished notes", copyItem.isEnabled)
+    }
+
+    @Test
+    fun copyLinkFollowsAnUnpublishMadeBeforeThePreviewResumed() = runTest {
+        repository.notes["note-pub"] = publishedNote()
+        val (activity, fragment) = addPreview("note-pub")
+        activity.supportFragmentManager.beginTransaction()
+            .setMaxLifecycle(fragment, Lifecycle.State.STARTED)
+            .commitNow()
+        repository.notes["note-pub"] = Note("note-pub").apply { content = "# Published note" }
+
+        activity.supportFragmentManager.beginTransaction()
+            .setMaxLifecycle(fragment, Lifecycle.State.RESUMED)
+            .commitNow()
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(copyLinkItem(activity, fragment).second.isEnabled)
+    }
+
+    @Test
+    fun copyLinkFromAMenuLeftOpenOverAnUnpublishedNoteKeepsTheClipboard() = runTest {
+        repository.notes["note-pub"] = publishedNote()
+        val (activity, fragment) = addPreview("note-pub")
+        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("mine", "keep me"))
+        val (menuProvider, copy) = copyLinkItem(activity, fragment)
+
+        fragment.onNoteModifiedRemotely(Note("note-pub").apply { content = "# Published note" })
+        menuProvider.onMenuItemSelected(copy)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("keep me", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+    }
+
+    private fun publishedNote() = Note("note-pub").apply {
+        content = "# Published note"
+        setProperty(Note.PUBLISH_URL_PROPERTY, "xyz789")
+        isPublished = true
+        isMarkdownEnabled = true
+    }
+
+    private fun TestScope.addPreview(key: String): Pair<AppCompatActivity, NoteMarkdownFragment> {
+        val activity = Robolectric.buildActivity(TestNoteMarkdownHostActivity::class.java).setup().get()
+        activity.supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentAttached(
+                    fm: androidx.fragment.app.FragmentManager,
+                    f: androidx.fragment.app.Fragment,
+                    context: Context
+                ) {
+                    if (f is NoteMarkdownFragment) {
+                        f.notesRepository = repository
+                    }
+                }
+            },
+            false
+        )
+        val fragment = NoteMarkdownFragment().apply {
+            arguments = Bundle().apply { putString(NoteMarkdownFragment.ARG_ITEM_ID, key) }
+        }
+        activity.supportFragmentManager.beginTransaction()
+            .add(android.R.id.content, fragment, "markdown_fragment")
+            .commitNow()
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+        return activity to fragment
+    }
+
+    private fun copyLinkItem(
+        activity: AppCompatActivity,
+        fragment: NoteMarkdownFragment
+    ): Pair<MenuProvider, MenuItem> {
+        val menuProvider = org.robolectric.util.ReflectionHelpers.getField<MenuProvider>(fragment, "menuProvider")
+        val menu = PopupMenu(activity, fragment.requireView()).menu
+        menuProvider.onCreateMenu(menu, activity.menuInflater)
+        menuProvider.onPrepareMenu(menu)
+        return menuProvider to menu.findItem(R.id.menu_copy)
     }
 
     class TestNoteMarkdownHostActivity :

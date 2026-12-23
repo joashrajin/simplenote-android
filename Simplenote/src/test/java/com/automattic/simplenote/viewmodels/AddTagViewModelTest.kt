@@ -6,19 +6,28 @@ import androidx.lifecycle.SavedStateHandle
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.R
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.models.TagItem
 import com.automattic.simplenote.repositories.SimperiumCollaboratorsRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.usecases.ValidateTagUseCase
 import com.automattic.simplenote.utils.getLocalRandomStringOfLen
 import com.simperium.client.Bucket
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.Mockito.`when`
 import org.mockito.Mockito.mock
+import org.mockito.kotlin.any
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 
 @ExperimentalCoroutinesApi
 class AddTagViewModelTest {
@@ -47,7 +56,7 @@ class AddTagViewModelTest {
     }
 
     @Test
-    fun repeatedStartShouldPreserveUiStateAndNotReemitStartEvent() {
+    fun repeatedStartShouldPreserveUiStateAndNotReemitStartEvent() = runTest {
         val tagName = "tag1"
         `when`(fakeTagsRepository.isTagValid(tagName)).thenReturn(true)
         `when`(fakeTagsRepository.isTagMissing(tagName)).thenReturn(true)
@@ -80,30 +89,33 @@ class AddTagViewModelTest {
     }
 
     @Test
-    fun validateEmptyTag() {
+    fun validateEmptyTag() = runTest {
         viewModel.updateUiState("")
 
         assertEquals(viewModel.uiState.value?.errorMsg, R.string.tag_error_empty)
+        verify(fakeTagsRepository, never()).isTagMissing(any())
     }
 
     @Test
-    fun validateSpaceTag() {
+    fun validateSpaceTag() = runTest {
         viewModel.updateUiState("tag 5")
 
         assertEquals(viewModel.uiState.value?.errorMsg, R.string.tag_error_spaces)
+        verify(fakeTagsRepository, never()).isTagMissing(any())
     }
 
     @Test
-    fun validateTooLongTag() {
+    fun validateTooLongTag() = runTest {
         val randomLongTag = getLocalRandomStringOfLen(279)
 
         viewModel.updateUiState(randomLongTag)
 
         assertEquals(viewModel.uiState.value?.errorMsg, R.string.tag_error_length)
+        verify(fakeTagsRepository, never()).isTagMissing(any())
     }
 
     @Test
-    fun validateTagExists() {
+    fun validateTagExists() = runTest {
         val tagName = "tag1"
         `when`(fakeTagsRepository.isTagValid(tagName)).thenReturn(true)
         `when`(fakeTagsRepository.isTagMissing(tagName)).thenReturn(false)
@@ -114,18 +126,18 @@ class AddTagViewModelTest {
     }
 
     @Test
-    fun validateTagIsCollaborator() {
+    fun validateTagIsCollaborator() = runTest {
         val tagName = "tag1@email.com"
         `when`(fakeTagsRepository.isTagValid(tagName)).thenReturn(true)
-        `when`(fakeTagsRepository.isTagMissing(tagName)).thenReturn(true)
 
         viewModel.updateUiState(tagName)
 
         assertEquals(viewModel.uiState.value?.errorMsg, R.string.tag_error_collaborator)
+        verify(fakeTagsRepository, never()).isTagMissing(any())
     }
 
     @Test
-    fun validateValidTag() {
+    fun validateValidTag() = runTest {
         val tagName = "tag1"
         `when`(fakeTagsRepository.isTagValid(tagName)).thenReturn(true)
         `when`(fakeTagsRepository.isTagMissing(tagName)).thenReturn(true)
@@ -136,10 +148,10 @@ class AddTagViewModelTest {
     }
 
     @Test
-    fun saveTagCorrectly() {
+    fun saveTagCorrectly() = runTest {
         val tagName = "tag1"
         viewModel.updateUiState(tagName)
-        `when`(fakeTagsRepository.saveTag(tagName)).thenReturn(true)
+        `when`(fakeTagsRepository.saveTagAsync(tagName)).thenReturn(true)
 
         viewModel.saveTag()
 
@@ -147,11 +159,104 @@ class AddTagViewModelTest {
     }
 
     @Test
-    fun saveTagWithError() {
-        viewModel.updateUiState("tag1")
+    fun saveTagWithError() = runTest {
+        val tagName = "tag1"
+        viewModel.updateUiState(tagName)
+        `when`(fakeTagsRepository.saveTagAsync(tagName)).thenReturn(false)
 
         viewModel.saveTag()
 
         assertEquals(viewModel.event.value, AddTagViewModel.Event.SHOW_ERROR)
+    }
+
+    @Test
+    fun updateUiStateCancelsSupersededExistenceCheckAndNeverEmitsStaleResult() = runTest {
+        val firstGate = CompletableDeferred<Boolean>()
+        val secondGate = CompletableDeferred<Boolean>()
+        val gatingRepo = GatingTagsRepository(
+            missingGates = mutableMapOf("first" to firstGate, "second" to secondGate)
+        )
+        val vm = AddTagViewModel(gatingRepo, ValidateTagUseCase(gatingRepo, collaboratorsRepository), SavedStateHandle())
+        val states = mutableListOf<AddTagViewModel.UiState>()
+        val observer = Observer<AddTagViewModel.UiState> { states.add(it) }
+        vm.uiState.observeForever(observer)
+        try {
+            vm.updateUiState("first")
+            vm.updateUiState("second")
+
+            // Even if "first" resolves as existing after being superseded, it must never emit.
+            firstGate.complete(false)
+            assertEquals(emptyList<AddTagViewModel.UiState>(), states)
+
+            secondGate.complete(true)
+            assertEquals(listOf(AddTagViewModel.UiState("second", null)), states)
+        } finally {
+            vm.uiState.removeObserver(observer)
+        }
+    }
+
+    @Test
+    fun saveTagRejectsDuplicateTapsUntilActiveSaveCompletes() = runTest {
+        val firstSave = CompletableDeferred<Boolean>()
+        val secondSave = CompletableDeferred<Boolean>()
+        val gatingRepo = GatingTagsRepository(saveGates = ArrayDeque(listOf(firstSave, secondSave)))
+        val vm = AddTagViewModel(gatingRepo, ValidateTagUseCase(gatingRepo, collaboratorsRepository), SavedStateHandle())
+        vm.updateUiState("tag1")
+
+        vm.saveTag()
+        vm.saveTag()
+        assertEquals(1, gatingRepo.saveCalls)
+
+        firstSave.complete(false)
+        assertEquals(AddTagViewModel.Event.SHOW_ERROR, vm.event.value)
+
+        vm.saveTag()
+        assertEquals(2, gatingRepo.saveCalls)
+        secondSave.complete(true)
+        assertEquals(AddTagViewModel.Event.FINISH, vm.event.value)
+    }
+
+    @Test
+    fun saveTagSavesWhatIsTypedWhileItsExistenceCheckIsStillRunning() = runTest {
+        val slowCheck = CompletableDeferred<Boolean>()
+        val gatingRepo = GatingTagsRepository(missingGates = mutableMapOf("test" to slowCheck))
+        val vm = AddTagViewModel(gatingRepo, ValidateTagUseCase(gatingRepo, collaboratorsRepository), SavedStateHandle())
+        vm.updateUiState("te")
+        vm.updateUiState("test")
+
+        vm.saveTag()
+
+        assertEquals(listOf("test"), gatingRepo.savedNames)
+        slowCheck.complete(true)
+        assertEquals(AddTagViewModel.UiState("test"), vm.uiState.value)
+    }
+
+    private class GatingTagsRepository(
+        private val missingGates: MutableMap<String, CompletableDeferred<Boolean>> = mutableMapOf(),
+        private val saveGates: ArrayDeque<CompletableDeferred<Boolean>> = ArrayDeque(),
+    ) : TagsRepository {
+        var saveCalls = 0
+        val savedNames = mutableListOf<String>()
+
+        override fun saveTag(tagName: String): Boolean = true
+        override suspend fun saveTagAsync(tagName: String): Boolean {
+            saveCalls++
+            savedNames += tagName
+            return saveGates.removeFirstOrNull()?.await() ?: true
+        }
+        override fun isTagValid(tagName: String): Boolean = true
+        override suspend fun isTagMissing(tagName: String): Boolean {
+            return missingGates[tagName]?.await() ?: true
+        }
+        override suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
+        override suspend fun getCanonicalTagName(tagName: String): String = tagName
+        override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = true
+        override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = emptyList()
+        override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> = emptyList()
+        override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = emptyFlow()
+        override suspend fun suggestTags(query: String): List<String> = emptyList()
+        override suspend fun deleteTag(tag: Tag) = Unit
+        override suspend fun isTagOnNotes(tag: Tag): Boolean = false
+        override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
     }
 }

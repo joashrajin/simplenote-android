@@ -71,6 +71,15 @@ class NoteListWidgetFactory(
         return views
     }
 
+    private fun readStringColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): String? =
+        if (index >= 0 && !cursor.isNull(index)) cursor.getString(index) else null
+
+    private fun readIntColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): Int? =
+        if (index >= 0 && !cursor.isNull(index)) cursor.getInt(index) else null
+
+    private fun readBooleanColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): Boolean? =
+        readIntColumn(cursor, index)?.let { it != 0 }
+
     override fun getViewTypeCount(): Int = 1
 
     override fun hasStableIds(): Boolean = false
@@ -109,25 +118,89 @@ class NoteListWidgetFactory(
     /** Throws [IllegalStateException], which [readAgainWhileRowsChange] reads again on, if rows changed meanwhile. */
     private fun readRows(cursor: Bucket.ObjectCursor<Note>): List<Row> {
         val count = cursor.count
-        val rows = LinkedHashMap<String, Row>()
+        val rows = LinkedHashMap<String, Row>(count.coerceAtLeast(0))
+        val titleIndex = cursor.getColumnIndex(Note.TITLE_INDEX_NAME)
+        val contentPreviewIndex = cursor.getColumnIndex(Note.CONTENT_PREVIEW_INDEX_NAME)
+        val pinnedIndex = cursor.getColumnIndex(Note.PINNED_INDEX_NAME)
+        val publishedIndex = cursor.getColumnIndex(Note.PUBLISHED_INDEX_NAME)
+        val markdownIndex = cursor.getColumnIndex(Note.MARKDOWN_INDEX_NAME)
+        val previewIndex = cursor.getColumnIndex(Note.PREVIEW_INDEX_NAME)
+
         for (position in 0 until count) {
             check(cursor.moveToPosition(position)) { "Row $position of $count left the query" }
-            val note = cursor.getObject()
+            val row = readRow(
+                cursor = cursor,
+                titleIndex = titleIndex,
+                contentPreviewIndex = contentPreviewIndex,
+                pinnedIndex = pinnedIndex,
+                publishedIndex = publishedIndex,
+                markdownIndex = markdownIndex,
+                previewIndex = previewIndex,
+            )
             // A window loaded after a note moved up in the list has a row the one before it had.
-            check(rows.put(note.simperiumKey, Row(note)) == null) { "Row $position repeats a note" }
+            check(rows.put(row.key, row) == null) { "Row $position repeats a note" }
         }
         return rows.values.toList()
     }
 
-    private class Row(note: Note) {
-        val key: String = note.simperiumKey
-        val title: String = note.title
-        val contentPreview: String = note.contentPreview
-        val isPinned: Boolean = note.isPinned
-        val isPublished: Boolean = note.isPublished
-        val isMarkdownEnabled: Boolean = note.isMarkdownEnabled
-        val isPreviewEnabled: Boolean = note.isPreviewEnabled
+    private fun readRow(
+        cursor: Bucket.ObjectCursor<Note>,
+        titleIndex: Int,
+        contentPreviewIndex: Int,
+        pinnedIndex: Int,
+        publishedIndex: Int,
+        markdownIndex: Int,
+        previewIndex: Int,
+    ): Row {
+        val cursorKey = cursor.simperiumKey
+        val cursorTitle = readStringColumn(cursor, titleIndex)
+        val cursorContentPreview = readStringColumn(cursor, contentPreviewIndex)
+        val cursorPinned = readBooleanColumn(cursor, pinnedIndex)
+        val cursorPublished = readIntColumn(cursor, publishedIndex)?.let { it == Note.PUBLISHED_INDEX_PUBLISHED }
+        val cursorMarkdown = readBooleanColumn(cursor, markdownIndex)
+        val cursorPreview = readBooleanColumn(cursor, previewIndex)
+
+        val needsFallback = cursorKey == null ||
+            cursorTitle == null ||
+            cursorContentPreview == null ||
+            cursorPinned == null ||
+            cursorPublished == null ||
+            cursorMarkdown == null ||
+            cursorPreview == null
+
+        if (!needsFallback) {
+            return Row(
+                key = cursorKey,
+                title = cursorTitle,
+                contentPreview = cursorContentPreview,
+                isPinned = cursorPinned,
+                isPublished = cursorPublished,
+                isMarkdownEnabled = cursorMarkdown,
+                isPreviewEnabled = cursorPreview,
+            )
+        }
+
+        val note = cursor.getObject()
+        return Row(
+            key = note?.simperiumKey ?: cursorKey.orEmpty(),
+            title = note?.title ?: cursorTitle.orEmpty(),
+            contentPreview = note?.contentPreview ?: cursorContentPreview.orEmpty(),
+            isPinned = note?.isPinned == true,
+            isPublished = note?.isPublished == true,
+            isMarkdownEnabled = note?.isMarkdownEnabled == true,
+            isPreviewEnabled = note?.isPreviewEnabled == true,
+        )
     }
+
+    private class Row(
+        val key: String,
+        val title: String,
+        val contentPreview: String,
+        val isPinned: Boolean,
+        val isPublished: Boolean,
+        val isMarkdownEnabled: Boolean,
+        val isPreviewEnabled: Boolean,
+    )
 
     companion object {
         const val EXTRA_IS_LIGHT = "is_light"

@@ -10,6 +10,7 @@ import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.usecases.ValidateTagUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -23,6 +24,8 @@ class TagDialogViewModel @Inject constructor(
 
     private val _event = SingleLiveEvent<TagDialogEvent>()
     val event: LiveData<TagDialogEvent> = _event
+
+    private var renameJob: Job? = null
 
     fun start(tag: Tag) {
         _uiState.value = UiState(tag.name, tag)
@@ -40,7 +43,7 @@ class TagDialogViewModel @Inject constructor(
             return
         }
 
-        when (validateTagUseCase.isTagValid(tagName)) {
+        when (validateTagUseCase.validateTagFormat(tagName)) {
             ValidateTagUseCase.TagValidationResult.TagEmpty ->
                 _uiState.value = currentUiState.copy(tagName = tagName, errorMsg = R.string.tag_error_empty)
             ValidateTagUseCase.TagValidationResult.TagWithSpaces ->
@@ -56,6 +59,10 @@ class TagDialogViewModel @Inject constructor(
     }
 
     fun renameTagIfValid() {
+        if (renameJob?.isActive == true) {
+            return
+        }
+
         val currentState = uiState.value
 
         if (currentState == null) {
@@ -73,18 +80,24 @@ class TagDialogViewModel @Inject constructor(
             return
         }
 
-        // If there is another tag with the same name
-        if (tagsRepository.isTagConflict(currentState.tagName, currentState.oldTag.name)) {
-            // get canonical name
-            val canonicalTagName = tagsRepository.getCanonicalTagName(currentState.tagName)
-            _event.postValue(TagDialogEvent.ConflictEvent(canonicalTagName, currentState.oldTag.name))
-            return
-        }
+        renameJob = viewModelScope.launch {
+            // If there is another tag with the same name
+            if (tagsRepository.isTagConflict(currentState.tagName, currentState.oldTag.name)) {
+                // get canonical name
+                val canonicalTagName = tagsRepository.getCanonicalTagName(currentState.tagName)
+                _event.postValue(TagDialogEvent.ConflictEvent(canonicalTagName, currentState.oldTag.name))
+                return@launch
+            }
 
-        renameTag()
+            performRename(currentState)
+        }
     }
 
     fun renameTag() {
+        if (renameJob?.isActive == true) {
+            return
+        }
+
         val currentState = _uiState.value
 
         if (currentState == null) {
@@ -96,21 +109,28 @@ class TagDialogViewModel @Inject constructor(
             return
         }
 
-        _uiState.value = currentState.copy(isRenaming = true)
-        viewModelScope.launch {
-            val result = tagsRepository.renameTag(currentState.tagName, currentState.oldTag)
-            _uiState.value = _uiState.value?.copy(isRenaming = false)
+        renameJob = viewModelScope.launch {
+            performRename(currentState)
+        }
+    }
 
-            if (result) {
-                _event.postValue(TagDialogEvent.FinishEvent)
-                AnalyticsTracker.track(
-                        AnalyticsTracker.Stat.TAG_EDITOR_ACCESSED,
-                        AnalyticsTracker.CATEGORY_TAG,
-                        "tag_alert_edit_box"
-                )
-            } else {
-                _event.postValue(TagDialogEvent.ShowErrorEvent)
-            }
+    private suspend fun performRename(currentState: UiState) {
+        _uiState.value = (_uiState.value ?: currentState).copy(isRenaming = true)
+        val result = try {
+            tagsRepository.renameTag(currentState.tagName, currentState.oldTag)
+        } finally {
+            _uiState.value = _uiState.value?.copy(isRenaming = false)
+        }
+
+        if (result) {
+            _event.postValue(TagDialogEvent.FinishEvent)
+            AnalyticsTracker.track(
+                    AnalyticsTracker.Stat.TAG_EDITOR_ACCESSED,
+                    AnalyticsTracker.CATEGORY_TAG,
+                    "tag_alert_edit_box"
+            )
+        } else {
+            _event.postValue(TagDialogEvent.ShowErrorEvent)
         }
     }
 

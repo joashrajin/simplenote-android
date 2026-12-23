@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.NoteIndexer
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
 import com.automattic.simplenote.models.Tag
@@ -41,7 +42,9 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
@@ -201,6 +204,120 @@ class NoteListViewModelTest {
         assertEquals("Ship the <match>recycler</match> migration", item.matchedContent)
         assertEquals("0 0 8 4 1 0 9 8", item.matchOffsets)
         verify(cursor).close()
+    }
+
+    @Test
+    fun projectedCursorRowsPopulateAllMetadataWithoutCallingGetObject() = runTest(coroutinesTestRule.testDispatcher) {
+        val cursor = projectedCursorWithRows(
+            listOf(
+                ProjectedCursorRow(
+                    key = "indexed-1",
+                    title = "Indexed Title",
+                    contentPreview = "Indexed preview body",
+                    createdMillis = 1_700_000_000_000L,
+                    modifiedMillis = 1_700_000_500_000L,
+                    isPinned = true,
+                    isPublished = true,
+                    hasCollaborators = true,
+                    isDeleted = false,
+                    isMarkdownEnabled = true,
+                    isPreviewEnabled = true,
+                )
+            )
+        )
+
+        val items = viewModel.readCursorItems(cursor)
+
+        assertEquals(
+            listOf(
+                NoteListItem(
+                    simperiumKey = "indexed-1",
+                    title = "Indexed Title",
+                    contentPreview = "Indexed preview body",
+                    matchedTitle = null,
+                    matchedContent = null,
+                    matchOffsets = null,
+                    hasMatchColumns = false,
+                    creationDateMillis = 1_700_000_000_000L,
+                    modificationDateMillis = 1_700_000_500_000L,
+                    isPinned = true,
+                    isPublished = true,
+                    hasCollaborators = true,
+                    isDeleted = false,
+                    isMarkdownEnabled = true,
+                    isPreviewEnabled = true,
+                )
+            ),
+            items,
+        )
+        verify(cursor, never()).getObject()
+        verify(cursor).close()
+    }
+
+    @Test
+    fun nullNewIndexColumnFallsBackToGetObjectPerRow() = runTest(coroutinesTestRule.testDispatcher) {
+        val fallbackNote = mockNote(
+            key = "legacy-1",
+            isPinned = true,
+            publishedUrl = "http://simp.ly/p/legacy",
+            hasCollaborators = true,
+            isDeleted = false,
+            isMarkdownEnabled = true,
+            isPreviewEnabled = false,
+        )
+        val cursor = projectedCursorWithRows(
+            listOf(
+                ProjectedCursorRow(
+                    key = "legacy-1",
+                    title = "Legacy Title",
+                    contentPreview = "Legacy preview",
+                    createdMillis = 1_700_000_000_000L,
+                    modifiedMillis = 1_700_000_500_000L,
+                    isPinned = true,
+                    isPublished = null,
+                    hasCollaborators = null,
+                    isDeleted = false,
+                    isMarkdownEnabled = null,
+                    isPreviewEnabled = null,
+                    fallbackNote = fallbackNote,
+                )
+            )
+        )
+
+        val items = viewModel.readCursorItems(cursor)
+
+        assertEquals(1, items.size)
+        val item = items.single()
+        assertEquals("legacy-1", item.simperiumKey)
+        assertEquals("Legacy Title", item.title)
+        assertTrue(item.isPublished)
+        assertTrue(item.hasCollaborators)
+        assertTrue(item.isMarkdownEnabled)
+        assertFalse(item.isPreviewEnabled)
+        verify(cursor).getObject()
+        verify(cursor).close()
+    }
+
+    @Test
+    fun aLinkWithoutTheTagStillMarksTheListRow() = runTest(coroutinesTestRule.testDispatcher) {
+        val unpublishing = Note("unpublishing").apply { setProperty(Note.PUBLISH_URL_PROPERTY, "abc123") }
+        val indexed = NoteIndexer().index(unpublishing).first { it.name == Note.PUBLISHED_INDEX_NAME }.value
+        val cursor = projectedCursorWithRows(listOf(indexedRow("unpublishing")))
+        doReturn(indexed as? Int ?: 0).whenever(cursor).getInt(7)
+
+        assertTrue(viewModel.readCursorItems(cursor).single().isPublished)
+        verify(cursor, never()).getObject()
+    }
+
+    @Test
+    fun aNoteWithNeitherDateShowsTheNotesOwnDatesNotTheIndexedZero() = runTest(coroutinesTestRule.testDispatcher) {
+        val row = indexedRow("undated").copy(createdMillis = 0L, modifiedMillis = 0L, fallbackNote = Note("undated"))
+        val before = System.currentTimeMillis() - 1_000
+
+        val item = viewModel.readCursorItems(projectedCursorWithRows(listOf(row))).single()
+
+        assertTrue("created ${item.creationDateMillis}", item.creationDateMillis!! >= before)
+        assertTrue("modified ${item.modificationDateMillis}", item.modificationDateMillis!! >= before)
     }
 
     @Test
@@ -638,6 +755,84 @@ class NoteListViewModelTest {
         return note
     }
 
+    private data class ProjectedCursorRow(
+        val key: String,
+        val title: String,
+        val contentPreview: String,
+        val createdMillis: Long?,
+        val modifiedMillis: Long?,
+        val isPinned: Boolean?,
+        val isPublished: Boolean?,
+        val hasCollaborators: Boolean?,
+        val isDeleted: Boolean?,
+        val isMarkdownEnabled: Boolean?,
+        val isPreviewEnabled: Boolean?,
+        val fallbackNote: Note? = null,
+    )
+
+    private fun indexedRow(key: String) = ProjectedCursorRow(
+        key = key,
+        title = "Title",
+        contentPreview = "Preview",
+        createdMillis = 1_700_000_000_000L,
+        modifiedMillis = 1_700_000_500_000L,
+        isPinned = false,
+        isPublished = false,
+        hasCollaborators = false,
+        isDeleted = false,
+        isMarkdownEnabled = false,
+        isPreviewEnabled = false,
+    )
+
+    private fun projectedCursorWithRows(rows: List<ProjectedCursorRow>): Bucket.ObjectCursor<Note> {
+        val cursor = mock<Bucket.ObjectCursor<Note>>()
+        var index = -1
+        whenever(cursor.count).thenReturn(rows.size)
+        whenever(cursor.getColumnIndex(any())).thenReturn(-1)
+        whenever(cursor.getColumnIndex(Note.TITLE_INDEX_NAME)).thenReturn(0)
+        whenever(cursor.getColumnIndex(Note.CONTENT_PREVIEW_INDEX_NAME)).thenReturn(1)
+        whenever(cursor.getColumnIndex(Note.PINNED_INDEX_NAME)).thenReturn(2)
+        whenever(cursor.getColumnIndex(Note.MODIFIED_INDEX_NAME)).thenReturn(3)
+        whenever(cursor.getColumnIndex(Note.CREATED_INDEX_NAME)).thenReturn(4)
+        whenever(cursor.getColumnIndex(Note.DELETED_PROPERTY)).thenReturn(5)
+        whenever(cursor.getColumnIndex(Note.HAS_COLLABORATORS_INDEX_NAME)).thenReturn(6)
+        whenever(cursor.getColumnIndex(Note.PUBLISHED_INDEX_NAME)).thenReturn(7)
+        whenever(cursor.getColumnIndex(Note.MARKDOWN_INDEX_NAME)).thenReturn(8)
+        whenever(cursor.getColumnIndex(Note.PREVIEW_INDEX_NAME)).thenReturn(9)
+
+        whenever(cursor.moveToNext()).thenAnswer {
+            index++
+            index < rows.size
+        }
+        whenever(cursor.simperiumKey).thenAnswer { rows[index].key }
+        whenever(cursor.getObject()).thenAnswer { rows[index].fallbackNote }
+        whenever(cursor.isNull(any())).thenAnswer { invocation ->
+            val row = rows[index]
+            when (invocation.getArgument<Int>(0)) {
+                2 -> row.isPinned == null
+                3 -> row.modifiedMillis == null
+                4 -> row.createdMillis == null
+                5 -> row.isDeleted == null
+                6 -> row.hasCollaborators == null
+                7 -> row.isPublished == null
+                8 -> row.isMarkdownEnabled == null
+                9 -> row.isPreviewEnabled == null
+                else -> false
+            }
+        }
+        whenever(cursor.getString(0)).thenAnswer { rows[index].title }
+        whenever(cursor.getString(1)).thenAnswer { rows[index].contentPreview }
+        whenever(cursor.getInt(2)).thenAnswer { if (rows[index].isPinned == true) 1 else 0 }
+        whenever(cursor.getLong(3)).thenAnswer { rows[index].modifiedMillis ?: 0L }
+        whenever(cursor.getLong(4)).thenAnswer { rows[index].createdMillis ?: 0L }
+        whenever(cursor.getInt(5)).thenAnswer { if (rows[index].isDeleted == true) 1 else 0 }
+        whenever(cursor.getInt(6)).thenAnswer { if (rows[index].hasCollaborators == true) 1 else 0 }
+        whenever(cursor.getInt(7)).thenAnswer { if (rows[index].isPublished == true) 1 else 0 }
+        whenever(cursor.getInt(8)).thenAnswer { if (rows[index].isMarkdownEnabled == true) 1 else 0 }
+        whenever(cursor.getInt(9)).thenAnswer { if (rows[index].isPreviewEnabled == true) 1 else 0 }
+        return cursor
+    }
+
     private fun cursorWithRows(
         rows: List<CursorRow>,
         includeSearchColumns: Boolean,
@@ -645,6 +840,7 @@ class NoteListViewModelTest {
         val cursor = mock<Bucket.ObjectCursor<Note>>()
         var index = -1
         whenever(cursor.count).thenReturn(rows.size)
+        whenever(cursor.getColumnIndex(any())).thenReturn(-1)
         whenever(cursor.getColumnIndex(Note.TITLE_INDEX_NAME)).thenReturn(0)
         whenever(cursor.getColumnIndex(Note.CONTENT_PREVIEW_INDEX_NAME)).thenReturn(1)
         whenever(cursor.getColumnIndex(NoteListViewModel.MATCH_OFFSETS_COLUMN))
@@ -767,10 +963,11 @@ class NoteListViewModelTest {
         }
 
         override fun saveTag(tagName: String): Boolean = true
+        override suspend fun saveTagAsync(tagName: String): Boolean = true
         override fun isTagValid(tagName: String): Boolean = true
-        override fun isTagMissing(tagName: String): Boolean = false
-        override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
-        override fun getCanonicalTagName(tagName: String): String = tagName
+        override suspend fun isTagMissing(tagName: String): Boolean = false
+        override suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
+        override suspend fun getCanonicalTagName(tagName: String): String = tagName
         override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = true
         override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
         override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = emptyList()

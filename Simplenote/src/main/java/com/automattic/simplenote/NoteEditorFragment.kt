@@ -168,6 +168,7 @@ class NoteEditorFragment :
     @JvmField
     @VisibleForTesting
     var markdownDispatcher: CoroutineDispatcher = Dispatchers.Default
+
     private var mRootView: View? = null
     private var mTagPadding: View? = null
     private var mContentEditText: SimplenoteEditText? = null
@@ -523,7 +524,7 @@ class NoteEditorFragment :
                 if (filter != null) {
                     query.where(Tag.NAME_PROPERTY, Query.ComparisonType.LIKE, String.format("%s%%", filter))
                 }
-                return query.execute().use { cursor -> filterAutocompleteTags(cursor) }
+                return query.execute().use { withoutCollaborators(it) }
             }
         }
 
@@ -1252,15 +1253,7 @@ class NoteEditorFragment :
                 }
                 R.id.menu_copy -> {
                     // A menu opened before the pane lost its note can still offer the item.
-                    val note = mNote ?: return true
-                    if (BrowserUtils.copyToClipboard(requireContext(), note.publishedUrl)) {
-                        HapticFeedbackUtils.performConfirm(mRootView)
-                        Snackbar.make(mRootView!!, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
-                    } else {
-                        HapticFeedbackUtils.performReject(mRootView)
-                        Snackbar.make(mRootView!!, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
-                    }
-
+                    copyPublishedLink()
                     true
                 }
                 R.id.menu_copy_internal -> {
@@ -1855,6 +1848,19 @@ class NoteEditorFragment :
         mSyncedStoredContent = storedContent
     }
 
+    // A shared note's collaborators are stored as tags, so their addresses are in the tags bucket too.
+    private fun withoutCollaborators(tags: Cursor): Cursor {
+        val names = MatrixCursor(arrayOf(BaseColumns._ID, Tag.NAME_PROPERTY))
+        val nameColumn = tags.getColumnIndexOrThrow(Tag.NAME_PROPERTY)
+        while (tags.moveToNext()) {
+            val name = tags.getString(nameColumn) ?: continue
+            if (!collaboratorsRepository.isValidCollaborator(name)) {
+                names.addRow(arrayOf<Any>(names.count, name))
+            }
+        }
+        return names
+    }
+
     private fun updateTagList(tags: List<String>) {
         setChips(tags)
         mTagInput!!.setText("")
@@ -2165,6 +2171,8 @@ class NoteEditorFragment :
     private fun registerSheetResultListeners() {
         parentFragmentManager.setFragmentResultListener(ShareBottomSheetDialog.REQUEST_KEY, this) { _, bundle ->
             when (bundle.getString(ShareBottomSheetDialog.RESULT_ACTION)) {
+                ShareBottomSheetDialog.ACTION_COPY_LINK ->
+                    onShareCopyLinkClicked(bundle.getBoolean(ShareBottomSheetDialog.RESULT_COPIED))
                 ShareBottomSheetDialog.ACTION_PUBLISH -> onSharePublishClicked()
                 ShareBottomSheetDialog.ACTION_UNPUBLISH -> onShareUnpublishClicked()
                 ShareBottomSheetDialog.ACTION_WORDPRESS_POST -> onWordPressPostClicked()
@@ -2247,6 +2255,15 @@ class NoteEditorFragment :
         if (isShareSheetForOpenNote()) {
             navigateToCollaborators()
         }
+    }
+
+    fun onShareCopyLinkClicked(copied: Boolean) {
+        if (!isAdded) {
+            return
+        }
+        val rootView = mRootView ?: return
+        val messageRes = if (copied) R.string.link_copied else R.string.link_copied_failure
+        Snackbar.make(rootView, messageRes, Snackbar.LENGTH_SHORT).show()
     }
 
     fun onShareDismissed() {
@@ -2693,6 +2710,22 @@ class NoteEditorFragment :
         requireActivity().invalidateOptionsMenu()
     }
 
+    private fun copyPublishedLink() {
+        if (!isAdded) {
+            return
+        }
+        val rootView = mRootView ?: return
+        // Unpublished while the menu was open: there is no link, and the clipboard is left alone.
+        val url = mNote?.publishedUrl?.takeIf { it.isNotEmpty() } ?: return
+        if (BrowserUtils.copyToClipboard(requireContext(), url)) {
+            HapticFeedbackUtils.performConfirm(rootView)
+            Snackbar.make(rootView, R.string.link_copied, Snackbar.LENGTH_SHORT).show()
+        } else {
+            HapticFeedbackUtils.performReject(rootView)
+            Snackbar.make(rootView, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show()
+        }
+    }
+
     // An Undo or Retry acts only while the editor still shows the note whose publish result it came with.
     private fun actOnPublishedNote(noteKey: String?, action: () -> Unit) {
         if (!isAdded || mNote?.simperiumKey != noteKey) {
@@ -3008,7 +3041,7 @@ class NoteEditorFragment :
         mIsLoadingNote = false
 
         if (mNote != null && mShareSheetNoteKey == mNote!!.simperiumKey) {
-            findShareBottomSheet()?.updatePublishedState(mNote!!.isPublished)
+            findShareBottomSheet()?.updatePublishedState(mNote!!.isPublished, mNote!!.publishedUrl)
         }
         reloadHistoryOfRebuiltSheet()
     }
@@ -3109,20 +3142,6 @@ class NoteEditorFragment :
                 mNoteMarkdownFragment!!.markPreviewDirty()
             }
         }
-    }
-
-    @VisibleForTesting
-    internal fun filterAutocompleteTags(cursor: Cursor): MatrixCursor {
-        val filteredCursor = MatrixCursor(arrayOf(BaseColumns._ID, Tag.NAME_PROPERTY))
-        val nameIndex = cursor.getColumnIndexOrThrow(Tag.NAME_PROPERTY)
-        var rowId = 0L
-        while (cursor.moveToNext()) {
-            val name = cursor.getString(nameIndex)
-            if (name != null && !collaboratorsRepository.isValidCollaborator(name)) {
-                filteredCursor.addRow(arrayOf<Any>(rowId++, name))
-            }
-        }
-        return filteredCursor
     }
 
     private fun setChips(tags: List<String>) {

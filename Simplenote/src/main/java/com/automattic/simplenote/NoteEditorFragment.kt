@@ -120,6 +120,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.wordpress.passcodelock.AppLockManager
 import java.util.Calendar
 import java.util.concurrent.FutureTask
 import javax.inject.Inject
@@ -514,6 +515,7 @@ class NoteEditorFragment :
 
             override fun runQueryOnBackgroundThread(filter: CharSequence?): Cursor? {
                 if (activity == null || !this@NoteEditorFragment::mTagsBucket.isInitialized) return null
+                if (isOpenWithoutPasscode()) return null
                 val query: Query<Tag> = mTagsBucket.query()
                 // make the tag name available to the cursor
                 query.include(Tag.NAME_PROPERTY)
@@ -543,7 +545,7 @@ class NoteEditorFragment :
             }
 
             override fun runQueryOnBackgroundThread(filter: CharSequence?): Cursor? {
-                if (filter == null) {
+                if (filter == null || isOpenWithoutPasscode()) {
                     return null
                 }
 
@@ -570,6 +572,12 @@ class NoteEditorFragment :
         }
 
         WidgetUtils.updateNoteWidgets(requireActivity().applicationContext)
+    }
+
+    // A share opens the editor without the passcode, so until an unlock it suggests nothing from other notes.
+    private fun isOpenWithoutPasscode(): Boolean {
+        val appLock = AppLockManager.getInstance().getAppLock() ?: return false
+        return appLock.isExemptActivity(activity?.javaClass?.name) && appLock.isPasswordLocked()
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {

@@ -1,13 +1,20 @@
 package com.automattic.simplenote
 
+import android.annotation.SuppressLint
 import android.app.backup.BackupAgent
 import android.app.backup.BackupDataInput
 import android.app.backup.BackupDataOutput
 import android.app.backup.FullBackupDataOutput
+import android.content.Context
+import android.content.SharedPreferences
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.automattic.simplenote.utils.WordPressTokenStore
+import com.simperium.android.AndroidClient
+import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
+import com.simperium.android.AsyncAuthClient.USER_EMAIL_PREFERENCE
 import org.wordpress.passcodelock.PasscodePreferenceStore
+import java.io.File
 import java.io.IOException
 
 open class SimplenoteBackupAgent : BackupAgent() {
@@ -27,12 +34,37 @@ open class SimplenoteBackupAgent : BackupAgent() {
 
     override fun onFullBackup(data: FullBackupDataOutput?) {
         val tokenPrepared = WordPressTokenStore.from(this).prepareForBackup()
-        val passcodePrepared = PasscodePreferenceStore.from(this).prepareForBackup()
+        val passcode = PasscodePreferenceStore.from(this)
+        val passcodePrepared = passcode.prepareForBackup()
         if (!tokenPrepared || !passcodePrepared) {
             throw IOException("Unable to scrub sensitive preferences before backup")
         }
+        if (!copyLogin(passcode)) {
+            throw IOException("Unable to copy the login for backup")
+        }
 
-        super.onFullBackup(data)
+        try {
+            super.onFullBackup(data)
+        } finally {
+            clearLoginCopy(this)
+        }
+    }
+
+    override fun onRestoreFile(
+        data: ParcelFileDescriptor?,
+        size: Long,
+        destination: File?,
+        type: Int,
+        mode: Long,
+        mtime: Long
+    ) {
+        // 2.40 backed up Simperium's preferences. The rules drop that file on restore, so restore it as the copy.
+        val target = if (destination?.name == SIMPERIUM_FILE && destination.parentFile?.name == "shared_prefs") {
+            File(destination.parentFile, "$LOGIN_COPY.xml")
+        } else {
+            destination
+        }
+        super.onRestoreFile(data, size, target, type, mode, mtime)
     }
 
     override fun onRestoreFinished() {
@@ -41,12 +73,56 @@ open class SimplenoteBackupAgent : BackupAgent() {
         if (!WordPressTokenStore.from(this).clearTokenWithRetry()) {
             Log.e(TAG, "Unable to clear the restored WordPress token")
         }
-        if (!PasscodePreferenceStore.from(this).clearPasscodeWithRetry()) {
+
+        val passcode = PasscodePreferenceStore.from(this)
+        if (!restoreLogin(hasPasscode = passcode.hasPasswordInEitherStore())) {
+            // A login that could not be removed stays behind the restored passcode.
+            Log.e(TAG, "Unable to restore the login")
+            return
+        }
+        if (!passcode.clearPasscodeWithRetry()) {
             Log.e(TAG, "Unable to clear the restored passcode")
         }
     }
 
+    // The rules keep Simperium's preferences out of every backup. Without a passcode, the login travels as a copy.
+    @SuppressLint("UseKtx")
+    private fun copyLogin(passcode: PasscodePreferenceStore): Boolean {
+        val login = AndroidClient.sharedPreferences(this)
+        val copy = loginCopy(this).edit().clear()
+        if (passcode.getPassword() == null) {
+            LOGIN_KEYS.forEach { copy.putString(it, login.getString(it, null)) }
+        }
+        return copy.commit()
+    }
+
+    @SuppressLint("UseKtx")
+    private fun restoreLogin(hasPasscode: Boolean): Boolean {
+        val copy = loginCopy(this)
+        val login = AndroidClient.sharedPreferences(this).edit()
+        if (hasPasscode) {
+            // A 2.40 backup brings its passcode, and an install restored over may have one. Sign out, so the
+            // restored notes never open without it.
+            LOGIN_KEYS.forEach { login.remove(it) }
+        } else if (copy.contains(USER_ACCESS_TOKEN_PREFERENCE)) {
+            LOGIN_KEYS.forEach { login.putString(it, copy.getString(it, null)) }
+        }
+        val restored = login.commit()
+        clearLoginCopy(this)
+        return restored
+    }
+
     companion object {
         private const val TAG = "SimplenoteBackupAgent"
+        private const val SIMPERIUM_FILE = "simperium.xml"
+        private const val LOGIN_COPY = "backup_login"
+        private val LOGIN_KEYS = listOf(USER_ACCESS_TOKEN_PREFERENCE, USER_EMAIL_PREFERENCE)
+
+        private fun loginCopy(context: Context): SharedPreferences =
+            context.getSharedPreferences(LOGIN_COPY, Context.MODE_PRIVATE)
+
+        /** Empties the copy of the login that only exists while a backup or a restore is running. */
+        @SuppressLint("UseKtx")
+        fun clearLoginCopy(context: Context): Boolean = loginCopy(context).edit().clear().commit()
     }
 }

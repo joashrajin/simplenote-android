@@ -8,15 +8,12 @@ import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.automattic.simplenote.Simplenote.Companion.SCROLL_POSITION_PREFERENCES
-import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.databinding.FragmentNoteErrorBinding
 import com.automattic.simplenote.databinding.FragmentNoteMarkdownBinding
 import com.automattic.simplenote.di.DefaultDispatcher
@@ -29,9 +26,10 @@ import com.automattic.simplenote.utils.ContextUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
-import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.automattic.simplenote.utils.ThemeUtils
+import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
 import com.automattic.simplenote.utils.markdown.SimplenoteMarkdownFlavorDescriptor
+import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -49,9 +47,14 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
     companion object {
         const val ARG_ITEM_ID = "item_id"
 
+        private const val CONTENT_SECURITY_POLICY = "<meta http-equiv=\"Content-Security-Policy\" content=\"" +
+                "default-src 'none'; img-src http: https: data:; style-src 'unsafe-inline'; " +
+                "form-action 'none'; base-uri 'none'\">\n"
+
         @JvmStatic
         fun getMarkdownFormattedContent(cssContent: String, sourceContent: String): String {
             val header = "<html><head>" +
+                    CONTENT_SECURITY_POLICY +
                     "<meta name=\"viewport\" content=\"width=device-width,minimum-scale=1,initial-scale=1\">\n" +
                     cssContent + "</head><body>"
 
@@ -122,7 +125,8 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
             mMarkdown = markdownBinding.markdown
 
             val delay = requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
-            mMarkdown?.webViewClient = object : WebViewClient() {
+            mMarkdown?.turnOffLocalAccess()
+            mMarkdown?.webViewClient = object : PreviewWebViewClient(requireActivity()) {
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
 
@@ -133,23 +137,6 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                             }
                         }
                     }, delay)
-                }
-
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val url = request.url.toString()
-
-                    if (url.startsWith(SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX)) {
-                        AnalyticsTracker.track(
-                            AnalyticsTracker.Stat.INTERNOTE_LINK_TAPPED,
-                            AnalyticsTracker.CATEGORY_LINK,
-                            "internote_link_tapped_markdown"
-                        )
-                        SimplenoteLinkify.openNote(requireActivity(), url.replace(SIMPLENOTE_LINK_PREFIX, ""))
-                    } else {
-                        BrowserUtils.launchBrowserOrShowError(requireContext(), url)
-                    }
-
-                    return true
                 }
             }
             mCss = ContextUtils.readCssFile(requireContext(), ThemeUtils.getCssFromStyle(requireContext()))

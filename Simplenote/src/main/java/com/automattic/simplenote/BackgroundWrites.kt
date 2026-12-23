@@ -24,6 +24,7 @@ import java.util.Timer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -59,6 +60,10 @@ class BackgroundWrites @Inject constructor() {
 
         // The change thread of the bucket whose download this has ended.
         var finishedDownloadOf: String? = null
+
+        // The change thread of the bucket with the message that this task handles, itself or for the one that handed
+        // it over.
+        var messageOf: String? = null
     }
 
     /** A change made here that the server hasn't answered, and the login it was made in. */
@@ -99,6 +104,10 @@ class BackgroundWrites @Inject constructor() {
     // The last download of each bucket in a later login, by change thread. It stays after its end.
     private val downloads = ConcurrentHashMap<String, Download>()
 
+    // How many messages of a bucket are being handled and tasks of theirs haven't finished, by the bucket's change
+    // thread and their login. A stuck task of an earlier login doesn't hold back the next one's download.
+    private val unfinished = ConcurrentHashMap<Pair<String, Int>, AtomicInteger>()
+
     // The login that each change thread was told of, or has a marker for in its queue.
     private val markedLogins = ConcurrentHashMap<String, Int>()
 
@@ -115,16 +124,24 @@ class BackgroundWrites @Inject constructor() {
      *
      * The socket's thread and the pool take the lock on this, and wait for Simperium's lock on the changes while they
      * have it. So the main thread, a logout and a thread that has Simperium's lock must not take it.
+     *
+     * A new connection before the end goes on with the download.
      */
-    private class Download(val login: Int, previous: Download?) {
+    private class Download(val login: Int, previous: Download?, isVersionStoredAtStart: Boolean) {
         // Read without the lock.
         @Volatile
         var isOver = false
             private set
 
-        // If the connection was lost, what the download brings when it starts again lacks only what was deleted.
-        private val earlierRemovals: List<JSONObject> =
-            previous?.takeIf { it.login == login && !it.isOver }?.removals().orEmpty()
+        // Whether Simperium has stored the change version, which it does before it has written all of the download.
+        @Volatile
+        var isVersionStored = isVersionStoredAtStart
+
+        // If the connection was lost, the server sends what came after the stored version again. Without one, what the
+        // download brings when it starts again lacks only what was deleted.
+        private val earlierRemovals: List<JSONObject> = previous?.takeIf { it.login == login && !it.isOver }
+            ?.let { if (isVersionStoredAtStart) it.earlierRemovals else it.removals() }
+            .orEmpty()
 
         private val changes = ConcurrentLinkedQueue<JSONObject>()
 
@@ -160,10 +177,29 @@ class BackgroundWrites @Inject constructor() {
         }
     }
 
+    private fun unfinished(thread: String, login: Int) = unfinished.getOrPut(thread to login) { AtomicInteger() }
+
+    // Until [finish], the download of [thread]'s bucket waits for this task.
+    private fun Task.countFor(thread: String?) {
+        if (thread != null) unfinished(thread, login).incrementAndGet()
+        messageOf = thread
+    }
+
+    private fun finish(task: Task) {
+        task.messageOf?.let { unfinished(it, task.login).decrementAndGet() }
+        endDownload(task)
+    }
+
     // Only once Simperium is done with the end of the download: a change thread that runs before that ends at once.
+    // And only once it has written what it downloaded. It writes each entity twice, in two tasks, and stores the change
+    // version after the first. The second would undo a change that was applied in between.
     private fun endDownload(task: Task) {
-        val thread = task.finishedDownloadOf ?: return
-        val download = downloads[thread]?.takeIf { it.login == login } ?: return
+        // A task of an earlier login can finish after the next one's download has started.
+        task.finishedDownloadOf?.let { downloads[it] }?.takeIf { it.login == task.login }?.isVersionStored = true
+
+        val thread = task.messageOf ?: task.finishedDownloadOf ?: return
+        val download = downloads[thread]?.takeIf { it.login == login && it.isVersionStored && !it.isOver } ?: return
+        if (unfinished(thread, download.login).get() > 0) return
         val channel = channels[thread] as? Channel ?: return
 
         download.end(channel.bucket.changeVersion, { unsentMarker(thread, download.login) }) {
@@ -274,15 +310,17 @@ class BackgroundWrites @Inject constructor() {
     }.also { changeQueue = queue }
 
     internal fun guard(executor: Executor) = Executor { runnable ->
-        // What a task hands over belongs to the task's login.
+        // What a task hands over belongs to the task's login, and to the message that it handles.
         val task = Task(threadLogin() ?: login, isInPool = true)
+        task.countFor(currentTask.get()?.messageOf)
 
         executor.execute {
             try {
                 runAs(task) { runnable.run() }
-                endDownload(task)
             } catch (_: DiscardedWriteException) {
                 // Simperium's task has released its lock on the note.
+            } finally {
+                finish(task)
             }
         }
     }
@@ -633,11 +671,12 @@ class BackgroundWrites @Inject constructor() {
                 markedLogins[thread] = startLogin
             }
 
-            val isLaterDownload = firstLogins[channel] != startLogin &&
-                start.getString(Channel.FIELD_COMMAND).startsWith(INDEX_COMMAND)
+            val isIndex = start.getString(Channel.FIELD_COMMAND).startsWith(INDEX_COMMAND)
+            val isUnended = downloads[thread]?.let { it.login == startLogin && !it.isOver } == true
 
-            if (isLaterDownload) {
-                downloads[thread] = Download(startLogin, downloads[thread])
+            if (firstLogins[channel] != startLogin && (isIndex || isUnended)) {
+                // Simperium asks only for changes once it has stored the change version.
+                downloads[thread] = Download(startLogin, downloads[thread], isVersionStoredAtStart = !isIndex)
             } else {
                 downloads.remove(thread)
             }
@@ -654,8 +693,13 @@ class BackgroundWrites @Inject constructor() {
                 listener.onMessage(message)
             } else if (channelLogin == login) {
                 val task = Task(channelLogin, isInPool = false)
-                runAs(task) { deliver(channel, message, channelLogin) }
-                endDownload(task)
+                task.countFor(threads.getValue(channel))
+
+                try {
+                    runAs(task) { deliver(channel, message, channelLogin) }
+                } finally {
+                    finish(task)
+                }
             }
         }
 

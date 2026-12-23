@@ -36,10 +36,10 @@ class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
         val preferences = PasscodePreferenceStore.from(this)
         configureAndMaybePromptBiometric(
             R.string.passcode_biometric_unlock_title,
-            // After a PIN unlock the prompt waits for the fingerprint button, unless no PIN can match any more.
-            promptByItself = !preferences.wasLastUnlockByPin() || keyRecovery == KeyRecovery.USE_BIOMETRIC,
+            // Once the PIN was chosen, the prompt waits for the fingerprint button, unless no PIN can match any more.
+            promptByItself = !preferences.isPinChosen() || keyRecovery == KeyRecovery.USE_BIOMETRIC,
         ) {
-            preferences.setLastUnlockByPin(false)
+            preferences.setPinChosen(false)
             getAppLock()?.unlockWithBiometric()
             authenticationSucceeded()
         }
@@ -57,7 +57,10 @@ class PasscodeUnlockActivity : AbstractPasscodeKeyboardActivity() {
     override fun onPinLockInserted() {
         val passLock = pinCodeField.text.toString()
         if (getAppLock()?.verifyPassword(passLock) == true) {
-            PasscodePreferenceStore.from(this).setLastUnlockByPin(true)
+            // Without a closed prompt the PIN may have been the only way in, which says nothing about a choice.
+            if (isPromptClosedByUser) {
+                PasscodePreferenceStore.from(this).setPinChosen(true)
+            }
             authenticationSucceeded()
         } else {
             updateKeyRecovery()

@@ -257,8 +257,8 @@ class PasscodeKeystoreRecoveryTest {
         assertTrue(appLock.setPassword(PIN))
         assertTrue(appLock.enableFingerprint())
         keyProvider.deleteKey()
-        // With no PIN able to match, the prompt opens by itself even after a PIN unlock.
-        PasscodePreferenceStore.from(application).setLastUnlockByPin(true)
+        // With no PIN able to match, the prompt opens by itself even once the PIN was chosen.
+        PasscodePreferenceStore.from(application).setPinChosen(true)
 
         val activity = launchUnlock()
         val biometricMessage = application.getString(R.string.passcode_key_unavailable_biometric_message)

@@ -106,8 +106,7 @@ class PasscodeBiometricPromptApi30Test {
 
     @Test
     fun afterAPinUnlockThePromptWaitsForTheFingerprintButton() {
-        typePin(openUnlockScreen(), PIN)
-        fakeGateway.reset()
+        choosePin()
 
         val activity = openUnlockScreen()
         assertEquals(0, fakeGateway.promptCount)
@@ -117,10 +116,77 @@ class PasscodeBiometricPromptApi30Test {
     }
 
     @Test
-    fun afterAFingerprintUnlockThePromptOpensByItselfAgain() {
+    fun cancellingThePromptThenUsingThePinAlsoChoosesThePin() {
+        val activity = openUnlockScreen()
+        closePrompt(BiometricPrompt.ERROR_USER_CANCELED)
+        typePin(activity, PIN)
+        fakeGateway.reset()
+
+        openUnlockScreen()
+
+        assertEquals(0, fakeGateway.promptCount)
+    }
+
+    @Test
+    fun aPinUnlockWithoutAPromptKeepsTheEarlierChoice() {
+        choosePin()
+
         typePin(openUnlockScreen(), PIN)
+        openUnlockScreen()
+
+        assertEquals(0, fakeGateway.promptCount)
+    }
+
+    @Test
+    fun afterAFingerprintUnlockThePromptOpensByItselfAgain() {
+        choosePin()
         openUnlockScreen().findViewById<View>(R.id.image_fingerprint).performClick()
         fakeGateway.lastCallback!!.onAuthenticationSucceeded(mock(BiometricPrompt.AuthenticationResult::class.java))
+        fakeGateway.reset()
+
+        openUnlockScreen()
+
+        assertEquals(1, fakeGateway.promptCount)
+    }
+
+    @Test
+    fun aPinUsedWhileFingerprintUnlockWasOffDoesNotStopThePrompt() {
+        assertTrue(appLock.disableFingerprint())
+        typePin(openUnlockScreen(), PIN)
+        assertTrue(appLock.enableFingerprint())
+
+        openUnlockScreen()
+
+        assertEquals(1, fakeGateway.promptCount)
+    }
+
+    @Test
+    fun switchingFingerprintUnlockOffAndOnForgetsTheChoiceOfThePin() {
+        choosePin()
+        assertTrue(appLock.disableFingerprint())
+        assertTrue(appLock.enableFingerprint())
+
+        openUnlockScreen()
+
+        assertEquals(1, fakeGateway.promptCount)
+    }
+
+    @Test
+    fun aPinUsedWhileNoFingerprintCouldBeReadDoesNotStopThePrompt() {
+        AbstractPasscodeKeyboardActivity.biometricGatewayOverride = FakeBiometricGateway(available = false)
+        typePin(openUnlockScreen(), PIN)
+        AbstractPasscodeKeyboardActivity.biometricGatewayOverride = fakeGateway
+
+        openUnlockScreen()
+
+        assertEquals(1, fakeGateway.promptCount)
+    }
+
+    @Test
+    fun aPinUsedAfterALockoutDoesNotStopThePrompt() {
+        val activity = openUnlockScreen()
+        closePrompt(BiometricPrompt.ERROR_LOCKOUT)
+        typePin(activity, PIN)
         fakeGateway.reset()
 
         openUnlockScreen()
@@ -140,7 +206,7 @@ class PasscodeBiometricPromptApi30Test {
 
     @Test
     fun aNewPasscodeStartsWithThePromptOpeningByItself() {
-        typePin(openUnlockScreen(), PIN)
+        choosePin()
         appLock.setPassword(null)
         appLock.setPassword(PIN)
         fakeGateway.reset()
@@ -149,6 +215,15 @@ class PasscodeBiometricPromptApi30Test {
 
         assertEquals(1, fakeGateway.promptCount)
     }
+
+    private fun choosePin() {
+        val activity = openUnlockScreen()
+        closePrompt(BiometricPrompt.ERROR_NEGATIVE_BUTTON)
+        typePin(activity, PIN)
+        fakeGateway.reset()
+    }
+
+    private fun closePrompt(errorCode: Int) = fakeGateway.lastCallback!!.onAuthenticationError(errorCode, "Closed")
 
     private fun openUnlockScreen(): PasscodeUnlockActivity =
         Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()

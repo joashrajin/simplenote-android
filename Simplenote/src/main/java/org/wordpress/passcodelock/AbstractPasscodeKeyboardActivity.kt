@@ -29,6 +29,10 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
     protected lateinit var topMessage: TextView
     private var hasAutoPromptedBiometric: Boolean = false
 
+    /** Whether the user closed the last fingerprint prompt. */
+    protected var isPromptClosedByUser = false
+        private set
+
     private val biometricGateway: PasscodeBiometricGateway
         get() = biometricGatewayOverride ?: DefaultPasscodeBiometricGateway
 
@@ -203,6 +207,7 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
         @StringRes promptTitleRes: Int,
         onBiometricSucceeded: () -> Unit,
     ) {
+        isPromptClosedByUser = false
         val promptInfo = PasscodeBiometricConfig.buildPromptInfo(
             title = getString(promptTitleRes),
             negativeButtonText = getString(R.string.passcode_use_pin),
@@ -216,6 +221,8 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 super.onAuthenticationError(errorCode, errString)
                 // Keep the PIN keypad available on cancel, negative button ("Use PIN"), or lockout.
+                isPromptClosedByUser = errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                    errorCode == BiometricPrompt.ERROR_USER_CANCELED
             }
 
             override fun onAuthenticationFailed() {

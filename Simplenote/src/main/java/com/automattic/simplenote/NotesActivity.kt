@@ -208,6 +208,11 @@ class NotesActivity :
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NotesActivity))
         AppLog.add(Type.SCREEN, "Created (NotesActivity)")
         setContentView(R.layout.activity_notes)
+        // A rebuilt screen starts out visible. Only here: hiding on a resume would take the focus from a field being
+        // typed in.
+        if (isUnlockPending()) {
+            setNoteListHidden(true)
+        }
 
         mFragmentsContainer = findViewById(R.id.note_fragment_container)
 
@@ -641,6 +646,11 @@ class NotesActivity :
     override fun onPause() {
         super.onPause() // Always call the superclass method first
         mIsResumed = false
+        // Closed before the share's note is saved: the next screen resumes ahead of onStop. This runs after super,
+        // so the lock still counts this pause as exempt.
+        if (isFinishing) {
+            clearShareLockExemption()
+        }
         AppLog.add(Type.SCREEN, "Paused (NotesActivity)")
     }
 
@@ -927,6 +937,10 @@ class NotesActivity :
                         )
                         AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
                         mIsShareLockExemptionPending = true
+                        // The exemption is for the shared note only: no named note, and none still waiting to open.
+                        mLinkedNoteId = null
+                        intent.removeExtra(KEY_OPEN_NOTE_ID)
+                        mShouldSelectNewNote = false
                         // No unlock screen comes up, so hide the list until the editor covers it.
                         setNoteListHidden(isPasscodeSet())
                     }
@@ -953,7 +967,9 @@ class NotesActivity :
 
     private fun isPasscodeSet(): Boolean = AppLockManager.getInstance().getAppLock()?.isPasswordLocked() == true
 
-    private fun isUnlockPending(): Boolean = AppLockManager.getInstance().getAppLock()?.isUnlockPending() == true
+    // With the passcode turned off, a leftover pending unlock is never answered.
+    private fun isUnlockPending(): Boolean =
+        isPasscodeSet() && AppLockManager.getInstance().getAppLock()?.isUnlockPending() == true
 
     // Started from here: the lock's own resume check would open it in the app's other task, if there is one.
     // onResume shows the list once it is answered.
@@ -982,6 +998,7 @@ class NotesActivity :
         super.onTopResumedActivityChanged(isTopResumedActivity)
         if (isTopResumedActivity && mIsNoteListAwaitingUnlock) {
             showNoteListIfUnlocked()
+            selectNewNoteIfNeeded()
         }
     }
 
@@ -1056,6 +1073,11 @@ class NotesActivity :
     }
 
     private fun selectNewNoteIfNeeded() {
+        // With one pane, a note selected while the passcode is being asked for waits for the unlock. A share's
+        // own editor, which skips the lock, does not.
+        if (!DisplayUtils.isLargeScreenLandscape(this) && isUnlockPending() && !mIsShareLockExemptionPending) {
+            return
+        }
         val currentNote = mCurrentNote
         if (currentNote != null && mShouldSelectNewNote) {
             onNoteSelected(

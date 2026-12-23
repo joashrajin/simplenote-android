@@ -33,7 +33,7 @@ class NoteEditorViewModel @Inject constructor(
     fun isShowingTagsOf(note: Note): Boolean = _uiState.value?.tags == getTagsUseCase.getTags(note)
 
     fun addTag(tagName: String, note: Note) {
-        when (val result = validateTagUseCase.isTagValid(tagName)) {
+        when (val result = validateTagUseCase.validateTagFormat(tagName)) {
             TagValidationResult.TagEmpty -> _event.value = NoteEditorEvent.InvalidTag(R.string.tag_error_empty)
             TagValidationResult.TagTooLong -> _event.value = NoteEditorEvent.InvalidTag(R.string.tag_error_length)
             TagValidationResult.TagWithSpaces -> _event.value = NoteEditorEvent.InvalidTag(R.string.tag_error_spaces)

@@ -357,7 +357,7 @@ class NoteEditorStreamsTest {
     fun aSavedChangeDeliversTheReReadNote() = runTest {
         repository.notes["a"] = Note("a")
         val streams = NoteEditorStreams(repository, backgroundScope)
-        val listener = RecordingChangeListener()
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
 
         streams.startChangeCollection(listener)
         runCurrent()
@@ -369,9 +369,39 @@ class NoteEditorStreamsTest {
     }
 
     @Test
-    fun aSavedChangeForAVanishedNoteDeliversNothing() = runTest {
+    fun aSavedChangeForANonOpenKeySkipsGetNoteLookupAndCallback() = runTest {
+        repository.notes["b"] = Note("b")
+        val streams = NoteEditorStreams(repository, backgroundScope)
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
+
+        streams.startChangeCollection(listener)
+        runCurrent()
+        repository.changes.emit(NoteChange.Saved("b"))
+        runCurrent()
+
+        assertTrue(listener.events.isEmpty())
+        assertTrue(repository.lookups.isEmpty())
+    }
+
+    @Test
+    fun aSavedChangeWhenNoNoteIsOpenSkipsGetNoteLookupAndCallback() = runTest {
+        repository.notes["a"] = Note("a")
         val streams = NoteEditorStreams(repository, backgroundScope)
         val listener = RecordingChangeListener()
+
+        streams.startChangeCollection(listener)
+        runCurrent()
+        repository.changes.emit(NoteChange.Saved("a"))
+        runCurrent()
+
+        assertTrue(listener.events.isEmpty())
+        assertTrue(repository.lookups.isEmpty())
+    }
+
+    @Test
+    fun aSavedChangeForAVanishedNoteDeliversNothing() = runTest {
+        val streams = NoteEditorStreams(repository, backgroundScope)
+        val listener = RecordingChangeListener().apply { currentKey = "gone" }
 
         streams.startChangeCollection(listener)
         runCurrent()
@@ -379,6 +409,7 @@ class NoteEditorStreamsTest {
         runCurrent()
 
         assertTrue(listener.events.isEmpty())
+        assertEquals(listOf("gone"), repository.lookups)
     }
 
     @Test
@@ -399,7 +430,7 @@ class NoteEditorStreamsTest {
     fun aSavedCallbackCanTearDownTheCollectionLikeTheSaveWhilePausedRemoval() = runTest {
         repository.notes["a"] = Note("a")
         val streams = NoteEditorStreams(repository, backgroundScope)
-        val listener = RecordingChangeListener()
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
         listener.onSaved = { streams.stopChangeCollection() }
 
         streams.startChangeCollection(listener)
@@ -419,7 +450,7 @@ class NoteEditorStreamsTest {
         // the cancel must be cooperative enough for those statements to execute.
         repository.notes["a"] = Note("a")
         val streams = NoteEditorStreams(repository, backgroundScope)
-        val listener = RecordingChangeListener()
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
         listener.onSaved = {
             streams.stopChangeCollection()
             listener.events.add("after-stop")
@@ -439,7 +470,7 @@ class NoteEditorStreamsTest {
         // listener Set deduplicated; a second start must not double-deliver.
         repository.notes["a"] = Note("a")
         val streams = NoteEditorStreams(repository, backgroundScope)
-        val listener = RecordingChangeListener()
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
 
         streams.startChangeCollection(listener)
         runCurrent()
@@ -455,7 +486,7 @@ class NoteEditorStreamsTest {
     fun theChangeCollectionRestartsAfterAStop() = runTest {
         repository.notes["a"] = Note("a")
         val streams = NoteEditorStreams(repository, backgroundScope)
-        val listener = RecordingChangeListener()
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
 
         streams.startChangeCollection(listener)
         runCurrent()

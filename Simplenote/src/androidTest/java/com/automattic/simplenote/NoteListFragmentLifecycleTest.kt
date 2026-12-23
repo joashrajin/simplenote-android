@@ -134,10 +134,11 @@ class NoteListFragmentLifecycleTest {
 
     private class StubTagsRepository : TagsRepository {
         override fun saveTag(tagName: String): Boolean = false
+        override suspend fun saveTagAsync(tagName: String): Boolean = false
         override fun isTagValid(tagName: String): Boolean = false
-        override fun isTagMissing(tagName: String): Boolean = false
-        override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
-        override fun getCanonicalTagName(tagName: String): String = tagName
+        override suspend fun isTagMissing(tagName: String): Boolean = false
+        override suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
+        override suspend fun getCanonicalTagName(tagName: String): String = tagName
         override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = false
         override suspend fun allTags(): List<TagItem> = emptyList()
         override suspend fun searchTags(query: String): List<TagItem> = emptyList()

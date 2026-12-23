@@ -13,7 +13,9 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectNameInvalid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -42,20 +44,27 @@ import kotlinx.coroutines.withContext
 class NotesActivityStreams(
     private val notesRepository: NotesRepository,
     private val scope: CoroutineScope,
+    private val refreshDebounceMs: Long = DEFAULT_REFRESH_DEBOUNCE_MS,
 ) {
     interface Listener {
+        /** The key of the note currently open in NotesActivity (two-pane tablet), or null. */
+        fun currentNoteKey(): String?
+
         /** The legacy onNetworkChange INDEX branch: initial indexing finished, hide the toolbar progress. */
         fun onIndexingComplete()
 
-        /** Every un-muted change, any type: the legacy runOnUiThread { refreshList() } bodies. */
+        /** Coalesced un-muted change notification: refreshes the note list. */
         fun onNotesChanged()
 
         /**
-         * A note was saved and re-read from the bucket, always on Main. Carries the fresh
+         * The open note was saved and re-read from the bucket, always on Main. Carries the fresh
          * instance the legacy onSaveObject received as a callback argument; the activity keys
          * its current-note compare, menu invalidation, and sync log off it.
          */
         fun onNoteSaved(note: Note)
+
+        /** The collection stopped while a refresh was waiting, so [onNotesChanged] won't be called for it. */
+        fun onRefreshDropped() {}
     }
 
     private var muted = false
@@ -104,29 +113,55 @@ class NotesActivityStreams(
      * [mute] lands still delivers, matching the legacy listener whose callback body always ran
      * to completion once invoked.
      */
-    suspend fun collectChanges(listener: Listener) {
-        notesRepository.noteChanges().collect { change ->
-            if (muted) {
-                return@collect
-            }
+    suspend fun collectChanges(listener: Listener) = coroutineScope {
+        var pendingRefreshJob: Job? = null
+        var isRefreshWaiting = false
 
-            when (change) {
-                is NoteChange.NetworkChanged -> {
-                    if (change.type == Bucket.ChangeType.INDEX) {
-                        listener.onIndexingComplete()
-                    }
-                    listener.onNotesChanged()
+        fun scheduleRefresh() {
+            // A waiting refresh covers this change too. Restarting its wait would hold the list still for as long as
+            // changes keep coming.
+            if (pendingRefreshJob?.isActive == true) return
+            isRefreshWaiting = true
+            pendingRefreshJob = launch {
+                if (refreshDebounceMs > 0L) {
+                    delay(refreshDebounceMs)
                 }
-                is NoteChange.Saved -> {
-                    listener.onNotesChanged()
-                    // The legacy callback held the saved instance; the keyed stream re-reads it.
-                    val note = notesRepository.getNote(change.key)
-                    if (note != null) {
-                        listener.onNoteSaved(note)
-                    }
-                }
-                is NoteChange.Deleted -> listener.onNotesChanged()
+                isRefreshWaiting = false
+                listener.onNotesChanged()
             }
+        }
+
+        try {
+            notesRepository.noteChanges().collect { change ->
+                if (muted) {
+                    return@collect
+                }
+
+                when (change) {
+                    is NoteChange.NetworkChanged -> {
+                        if (change.type == Bucket.ChangeType.INDEX) {
+                            listener.onIndexingComplete()
+                        }
+                        scheduleRefresh()
+                    }
+                    is NoteChange.Saved -> {
+                        scheduleRefresh()
+                        if (change.key == listener.currentNoteKey()) {
+                            // The legacy callback held the saved instance; the keyed stream re-reads it.
+                            val note = notesRepository.getNote(change.key)
+                            if (note != null && change.key == listener.currentNoteKey()) {
+                                listener.onNoteSaved(note)
+                            }
+                        } else {
+                            AppLog.add(Type.SYNC, "Saved note (ID: ${change.key})")
+                        }
+                    }
+                    is NoteChange.Deleted -> scheduleRefresh()
+                }
+            }
+        } catch (cancellation: CancellationException) {
+            if (isRefreshWaiting) listener.onRefreshDropped()
+            throw cancellation
         }
     }
 
@@ -300,6 +335,7 @@ class NotesActivityStreams(
 
     companion object {
         const val WELCOME_NOTE_KEY = "welcome-android"
+        const val DEFAULT_REFRESH_DEBOUNCE_MS = 200L
         private val previewWriteMutex = Mutex()
         private val pendingShareMutex = Mutex()
         private val STORED_NOTE_WAITS_MILLIS = listOf(0L, 100L, 400L, 1_500L, 5_000L)

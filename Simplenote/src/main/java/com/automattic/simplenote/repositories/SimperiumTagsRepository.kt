@@ -8,6 +8,7 @@ import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.TagItem
 import com.automattic.simplenote.models.anyNote
 import com.automattic.simplenote.models.changeNotes
+import com.automattic.simplenote.models.readAgainWhileRowsChange
 import com.automattic.simplenote.models.resetCount
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.AppLog
@@ -37,7 +38,19 @@ class SimperiumTagsRepository @Inject constructor(
     private val tagsBucket: Bucket<Tag>,
     private val notesBucket: Bucket<Note>,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    private val collaboratorsRepository: CollaboratorsRepository,
 ) : TagsRepository {
+    internal constructor(
+        tagsBucket: Bucket<Tag>,
+        notesBucket: Bucket<Note>,
+        ioDispatcher: CoroutineDispatcher,
+    ) : this(
+        tagsBucket = tagsBucket,
+        notesBucket = notesBucket,
+        ioDispatcher = ioDispatcher,
+        collaboratorsRepository = SimperiumCollaboratorsRepository(notesBucket, ioDispatcher),
+    )
+
     /** A rename or delete of the tag [key], which gives its notes the tag [newKey] if there is one. */
     private class TagChange(val key: String, val newKey: String?)
 
@@ -65,7 +78,6 @@ class SimperiumTagsRepository @Inject constructor(
             }
         }
     }
-
     override fun saveTag(tagName: String): Boolean {
         return try {
             TagUtils.createTagIfMissing(tagsBucket, tagName)
@@ -75,21 +87,25 @@ class SimperiumTagsRepository @Inject constructor(
         }
     }
 
+    override suspend fun saveTagAsync(tagName: String): Boolean = withContext(ioDispatcher) {
+        saveTag(tagName)
+    }
+
     override fun isTagValid(tagName: String): Boolean {
         return TagUtils.hashTagValid(tagName)
     }
 
-    override fun isTagMissing(tagName: String): Boolean {
-        return TagUtils.isTagMissing(tagsBucket, tagName)
+    override suspend fun isTagMissing(tagName: String): Boolean = withContext(ioDispatcher) {
+        TagUtils.isTagMissing(tagsBucket, tagName)
     }
 
-    override fun isTagConflict(tagName: String, oldTagName: String): Boolean {
-        val isRenamingToLexical = TagUtils.hashTag(tagName).equals(TagUtils.hashTag(oldTagName))
-        return !isRenamingToLexical && !isTagMissing(tagName)
+    override suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean = withContext(ioDispatcher) {
+        val isRenamingToLexical = TagUtils.hashTag(tagName) == TagUtils.hashTag(oldTagName)
+        !isRenamingToLexical && !TagUtils.isTagMissing(tagsBucket, tagName)
     }
 
-    override fun getCanonicalTagName(tagName: String): String {
-        return TagUtils.getCanonicalFromLexical(tagsBucket, tagName) ?: tagName
+    override suspend fun getCanonicalTagName(tagName: String): String = withContext(ioDispatcher) {
+        TagUtils.getCanonicalFromLexical(tagsBucket, tagName) ?: tagName
     }
 
     override fun renamedTo(key: String): String? = renames[key]
@@ -185,7 +201,7 @@ class SimperiumTagsRepository @Inject constructor(
             tagsBucket.removeOnNetworkChangeListener(callbackOnNetworkChange)
             AppLog.add(AppLog.Type.SYNC, "Removed tag bucket listener (TagsActivity)")
         }
-    }.flowOn(ioDispatcher)
+    }.conflate().flowOn(ioDispatcher)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = callbackFlow {
@@ -223,14 +239,14 @@ class SimperiumTagsRepository @Inject constructor(
     }
 
     override suspend fun allTags(): List<TagItem> = withContext(ioDispatcher) {
-        val tagQuery = Tag.all(tagsBucket).reorder().orderByKey().include(Tag.NOTE_COUNT_INDEX_NAME)
+        val tagQuery = Tag.all(tagsBucket).reorder().orderByKey()
         tagQuery.execute().use { cursor -> cursorToTagItems(cursor) }
     }
 
     override suspend fun searchTags(query: String): List<TagItem> = withContext(ioDispatcher) {
         val tags = Tag.all(tagsBucket)
                 .where(Tag.NAME_PROPERTY, Query.ComparisonType.LIKE, "%$query%")
-                .orderByKey().include(Tag.NOTE_COUNT_INDEX_NAME)
+                .orderByKey()
                 .reorder()
         tags.execute().use { cursor -> cursorToTagItems(cursor) }
     }
@@ -252,14 +268,56 @@ class SimperiumTagsRepository @Inject constructor(
     }
 
     private fun cursorToTagItems(cursor: Bucket.ObjectCursor<Tag>): List<TagItem> {
-        return (1 .. cursor.count).map {
-            cursor.moveToNext()
-            val tag = cursor.`object`
-            val noteCount: Int = notesBucket
-                    .query()
-                    .where(Note.TAGS_PROPERTY, Query.ComparisonType.EQUAL_TO, tag.name)
-                    .count()
-            TagItem(tag, noteCount)
+        val count = cursor.count
+        if (count == 0) {
+            return emptyList()
         }
+
+        val tags = ArrayList<Tag>(count)
+        repeat(count) {
+            if (cursor.moveToNext()) {
+                val tag = cursor.`object`
+                if (!collaboratorsRepository.isValidCollaborator(tag.name)) {
+                    tags.add(tag)
+                }
+            }
+        }
+        if (tags.isEmpty()) {
+            return emptyList()
+        }
+
+        val targetTagNames = HashSet<String>(tags.size)
+        for (tag in tags) {
+            targetTagNames.add(tag.name)
+        }
+        val noteCounts = countNotesByTag(targetTagNames)
+        return tags.map { tag -> TagItem(tag, noteCounts[tag.name] ?: 0) }
+    }
+
+    // The walk reads again from the start, with new counts, if notes are deleted meanwhile.
+    private fun countNotesByTag(targetTagNames: Set<String>): Map<String, Int> = readAgainWhileRowsChange {
+        val counts = HashMap<String, Int>(targetTagNames.size)
+        notesBucket.query().execute().use { notesCursor ->
+            while (notesCursor.moveToNext()) {
+                val noteTags = notesCursor.`object`.tags
+                if (noteTags.isEmpty()) {
+                    continue
+                }
+                if (noteTags.size == 1) {
+                    val tagName = noteTags[0]
+                    if (tagName in targetTagNames) {
+                        counts[tagName] = (counts[tagName] ?: 0) + 1
+                    }
+                } else {
+                    val seenOnNote = HashSet<String>(noteTags.size)
+                    for (tagName in noteTags) {
+                        if (tagName in targetTagNames && seenOnNote.add(tagName)) {
+                            counts[tagName] = (counts[tagName] ?: 0) + 1
+                        }
+                    }
+                }
+            }
+        }
+        counts
     }
 }

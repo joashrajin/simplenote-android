@@ -75,6 +75,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mNumberPosition: RobotoMediumTextView? = null
     private var mNumberTotal: RobotoMediumTextView? = null
     private var mNoteId: String? = null
+
+    // Set on resume, when the lock has had its say. The exemption can end or move while this stays resumed.
+    var isResumedWithoutPasscode = false
+        private set
     val currentNoteId: String?
         get() = mNoteId ?: intent?.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
     private var mTabLayout: TabLayout? = null
@@ -366,6 +370,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        isResumedWithoutPasscode = AppLockManager.getInstance().getAppLock()?.isExempt(this) == true
 
         // Opened from a widget or a link, the editor can sit in a task of its own and outlive a logout elsewhere.
         // Its note belongs to the account that logged out, so the note list, which asks for a login, takes its place.

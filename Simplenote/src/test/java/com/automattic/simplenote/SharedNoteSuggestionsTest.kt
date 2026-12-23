@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.content.Intent
 import android.os.Looper
 import android.widget.CursorAdapter
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
@@ -95,6 +96,21 @@ class SharedNoteSuggestionsTest {
     }
 
     @Test
+    fun nothingIsSuggestedAfterATabSwitchOnceTheExemptionHasMoved() {
+        openFromShare(hasPasscode = true)
+        lock().setExemptActivities(arrayOf(NoteEditorActivity::class.java.name), controller.get().taskId + 1)
+
+        // As the pager does between Preview and Edit, without the activity resuming.
+        val editor = editor()
+        listOf(Lifecycle.State.STARTED, Lifecycle.State.RESUMED).forEach { state ->
+            controller.get().supportFragmentManager.beginTransaction().setMaxLifecycle(editor, state).commitNow()
+        }
+
+        assertNull(suggestions(NOTE_ADAPTER))
+        assertNull(suggestions(TAG_ADAPTER))
+    }
+
+    @Test
     fun anEditorLeftInAnotherTaskKeepsTheExemption() {
         openFromShare(hasPasscode = true)
         lock().setExemptActivities(arrayOf(NoteEditorActivity::class.java.name), controller.get().taskId + 1)
@@ -136,10 +152,12 @@ class SharedNoteSuggestionsTest {
 
     // The number of rows offered for "alp", or null when nothing is queried.
     private fun suggestions(adapterField: String): Int? {
-        val editor = controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
-        val adapter = ReflectionHelpers.getField<CursorAdapter>(editor, adapterField)
+        val adapter = ReflectionHelpers.getField<CursorAdapter>(editor(), adapterField)
         return adapter.runQueryOnBackgroundThread("alp")?.use { it.count }
     }
+
+    private fun editor(): NoteEditorFragment =
+        controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
 

@@ -24,7 +24,6 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.internal.GeneratedComponentManager
 import dagger.hilt.internal.GeneratedComponentManagerHolder
-import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,6 +40,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
+import java.util.concurrent.Executor
 
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -83,7 +83,10 @@ class NoteListFragmentSelectionTest {
         assertEquals("0 0 7 3", event.matchOffsets)
         assertTrue(event.isMarkdownEnabled)
         assertFalse(event.isPreviewEnabled)
-        assertFalse("Phone tap must not leave row activated", fragment.mNotesAdapter.currentList.single().isActivated)
+        assertFalse(
+            "Phone tap must not leave row activated",
+            fragment.mNotesAdapter.isKeyActivated(fragment.mNotesAdapter.currentList.single().item.simperiumKey),
+        )
     }
 
     @Test
@@ -96,15 +99,24 @@ class NoteListFragmentSelectionTest {
 
         fragment.onNoteClick(first, 0)
         idle()
-        assertEquals(listOf(true, false), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertEquals(
+            listOf(true, false),
+            fragment.mNotesAdapter.currentList.map { fragment.mNotesAdapter.isKeyActivated(it.item.simperiumKey) },
+        )
 
         fragment.onNoteClick(second, 1)
         idle()
-        assertEquals(listOf(false, true), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertEquals(
+            listOf(false, true),
+            fragment.mNotesAdapter.currentList.map { fragment.mNotesAdapter.isKeyActivated(it.item.simperiumKey) },
+        )
 
         fragment.clearActivatedNote()
         idle()
-        assertEquals(listOf(false, false), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertEquals(
+            listOf(false, false),
+            fragment.mNotesAdapter.currentList.map { fragment.mNotesAdapter.isKeyActivated(it.item.simperiumKey) },
+        )
     }
 
     @Test
@@ -118,7 +130,9 @@ class NoteListFragmentSelectionTest {
         assertFalse(fragment.isInActionMode)
         assertNull(activity.activeActionMode)
         assertEquals(0, activity.actionModeCreatedCount)
-        assertFalse(fragment.mNotesAdapter.currentList.single().isActivated)
+        assertFalse(
+            fragment.mNotesAdapter.isKeyActivated(fragment.mNotesAdapter.currentList.single().item.simperiumKey),
+        )
     }
 
     @Test
@@ -133,7 +147,10 @@ class NoteListFragmentSelectionTest {
         idle()
         assertTrue(fragment.isInActionMode)
         assertEquals(setOf("key-b"), fragment.selectedNoteKeys)
-        assertEquals(listOf(false, true, false), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertEquals(
+            listOf(false, true, false),
+            fragment.mNotesAdapter.currentList.map { fragment.mNotesAdapter.isKeyActivated(it.item.simperiumKey) },
+        )
         val actionMode = requireNotNull(activity.activeActionMode)
         assertEquals(
             activity.resources.getQuantityString(R.plurals.selected_notes, 1, 1),
@@ -143,14 +160,20 @@ class NoteListFragmentSelectionTest {
         // Reorder rows while in ActionMode: selection must stay on key-b, not position 1.
         deliverNotes(fragment, listOf(c, a, b))
         assertEquals(setOf("key-b"), fragment.selectedNoteKeys)
-        assertEquals(listOf(false, false, true), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertEquals(
+            listOf(false, false, true),
+            fragment.mNotesAdapter.currentList.map { fragment.mNotesAdapter.isKeyActivated(it.item.simperiumKey) },
+        )
 
         // Tapping another row adds it to the ActionMode selection instead of opening the editor.
         fragment.onNoteClick(c, 0)
         idle()
         assertEquals(0, activity.selectedNotes.size)
         assertEquals(setOf("key-b", "key-c"), fragment.selectedNoteKeys)
-        assertEquals(listOf(true, false, true), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertEquals(
+            listOf(true, false, true),
+            fragment.mNotesAdapter.currentList.map { fragment.mNotesAdapter.isKeyActivated(it.item.simperiumKey) },
+        )
         assertEquals(
             activity.resources.getQuantityString(R.plurals.selected_notes, 2, 2),
             actionMode.title.toString(),
@@ -163,7 +186,10 @@ class NoteListFragmentSelectionTest {
         assertFalse(fragment.isInActionMode)
         assertEquals(1, activity.actionModeDestroyedCount)
         assertTrue(fragment.selectedNoteKeys.isEmpty())
-        assertEquals(listOf(false, false, false), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertEquals(
+            listOf(false, false, false),
+            fragment.mNotesAdapter.currentList.map { fragment.mNotesAdapter.isKeyActivated(it.item.simperiumKey) },
+        )
     }
 
     @Test

@@ -118,6 +118,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     val searchScope: NoteFilter
         get() = mViewModel.activeSearchFilter
     private var currentItems: List<NoteListItem> = emptyList()
+    private var currentItemsByKey: Map<String, NoteListItem> = emptyMap()
     private var currentRequest: NoteSearchRequest? = null
     private var shownRequest: NoteSearchRequest? = null
 
@@ -128,6 +129,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private var renamedTag: NoteFilter? = null
     private var markedNoteKeys: Set<String> = emptySet()
     private val selectedKeys = linkedSetOf<String>()
+    private var selectedTrashedCount = 0
 
     /**
      * The search string the delivered snapshot was built against, never the live query text.
@@ -150,7 +152,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
         if (activateOnItemClickEnabled) {
             activatedNoteId = item.simperiumKey
-            submitAdapterRows()
+            updateAdapterActivatedKeys()
         }
 
         if (mViewModel.isSearching) {
@@ -176,13 +178,15 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         if (actionMode == null) {
             selectedKeys.clear()
             selectedKeys.add(item.simperiumKey)
+            selectedTrashedCount = if (item.isDeleted) 1 else 0
             actionMode = requireActivity().startActionMode(this)
             if (actionMode == null) {
                 selectedKeys.clear()
+                selectedTrashedCount = 0
                 return false
             }
             updateActionModeTitle()
-            submitAdapterRows()
+            updateAdapterActivatedKeys()
             return true
         }
 
@@ -195,8 +199,16 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     private fun toggleNoteSelection(simperiumKey: String) {
-        if (!selectedKeys.remove(simperiumKey)) {
+        val isTrashed = currentItemsByKey[simperiumKey]?.isDeleted == true
+        if (selectedKeys.remove(simperiumKey)) {
+            if (isTrashed) {
+                selectedTrashedCount = (selectedTrashedCount - 1).coerceAtLeast(0)
+            }
+        } else {
             selectedKeys.add(simperiumKey)
+            if (isTrashed) {
+                selectedTrashedCount++
+            }
         }
 
         if (selectedKeys.isEmpty()) {
@@ -205,7 +217,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         updateActionModeTitle()
-        submitAdapterRows()
+        updateAdapterActivatedKeys()
     }
 
     private fun updateActionModeTitle() {
@@ -250,8 +262,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     private fun configureBulkEditMenu(menu: Menu) {
-        val restores = isRestoreOffered()
-        val holdsTrashed = restores || currentItems.any { it.simperiumKey in selectedKeys && it.isDeleted }
+        val allTrashed = isWholeSelectionTrashed()
+        val restores = if (selectedKeys.isNotEmpty()) allTrashed else isRestoreOffered()
+        val holdsTrashed = restores || selectedTrashedCount > 0
         menu.findItem(R.id.menu_link)?.isVisible = !holdsTrashed
         menu.findItem(R.id.menu_pin)?.isVisible = !holdsTrashed
         menu.findItem(R.id.menu_trash)?.apply {
@@ -259,14 +272,12 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             setTitle(if (restores) R.string.restore else R.string.trash)
             setIcon(if (restores) R.drawable.ic_restore_24dp else R.drawable.ic_trash_24dp)
         }
-        menu.findItem(R.id.menu_delete)?.isVisible = isWholeSelectionTrashed()
+        menu.findItem(R.id.menu_delete)?.isVisible = allTrashed
         DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.colorPrimary)
     }
 
-    private fun isWholeSelectionTrashed(): Boolean {
-        val selected = currentItems.filter { it.simperiumKey in selectedKeys }
-        return selected.isNotEmpty() && selected.all { it.isDeleted }
-    }
+    private fun isWholeSelectionTrashed(): Boolean =
+        selectedKeys.isNotEmpty() && selectedTrashedCount == selectedKeys.size
 
     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
         if (selectedKeys.isNotEmpty()) {
@@ -511,7 +522,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         activatedNoteId = null
         pendingSelectedNoteId = null
         pendingSelectFirstNote = false
-        submitAdapterRows()
+        updateAdapterActivatedKeys()
         return noteToOpen?.simperiumKey
     }
 
@@ -593,6 +604,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         callbacks.onActionModeDestroyed()
         actionMode = null
         selectedKeys.clear()
+        selectedTrashedCount = 0
         val activity = getActivity()
         if (activity != null) {
             setActivateOnItemClick(DisplayUtils.isLargeScreenLandscape(activity))
@@ -600,7 +612,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 activity.showDetailPlaceholder()
             }
         } else {
-            submitAdapterRows()
+            updateAdapterActivatedKeys()
         }
     }
 
@@ -708,13 +720,14 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         markedNoteKeys = syncStatusRepository.syncState.value.markedNoteKeys
+        mNotesAdapter.setPendingSyncKeys(markedNoteKeys)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 syncStatusRepository.syncState.collect { state ->
                     if (markedNoteKeys != state.markedNoteKeys) {
                         markedNoteKeys = state.markedNoteKeys
-                        submitAdapterRows()
-                        // The flow keeps only the latest, so a backlog resubmits the list at most this often.
+                        mNotesAdapter.setPendingSyncKeys(markedNoteKeys)
+                        // The flow keeps only the latest, so a backlog updates badges at most this often.
                         delay(SYNC_ROWS_INTERVAL_MILLIS)
                     }
                 }
@@ -895,6 +908,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         renderedSearchSnapshot = update.searchSnapshot
         val previousItems = currentItems
         currentItems = update.items
+        currentItemsByKey = HashMap<String, NoteListItem>(currentItems.size).apply {
+            for (item in currentItems) {
+                put(item.simperiumKey, item)
+            }
+        }
         currentRequest = update.request
         pruneSelectionToCurrentItems()
         updateEmptyView(currentItems.isEmpty())
@@ -927,14 +945,12 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     private fun pruneSelectionToCurrentItems() {
         if (selectedKeys.isEmpty()) {
+            selectedTrashedCount = 0
             return
         }
 
-        val validKeys = HashSet<String>(currentItems.size)
-        for (item in currentItems) {
-            validKeys.add(item.simperiumKey)
-        }
-        selectedKeys.retainAll(validKeys)
+        selectedKeys.retainAll(currentItemsByKey.keys)
+        selectedTrashedCount = selectedKeys.count { currentItemsByKey[it]?.isDeleted == true }
 
         if (actionMode != null) {
             if (selectedKeys.isEmpty()) {
@@ -950,11 +966,17 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         list?.visibility = if (isEmpty) View.GONE else View.VISIBLE
     }
 
-    private fun isRowActivated(simperiumKey: String): Boolean {
-        if (actionMode != null) {
-            return selectedKeys.contains(simperiumKey)
+    private fun currentActivatedKeys(): Set<String> = when {
+        actionMode != null -> selectedKeys
+        activateOnItemClickEnabled && activatedNoteId != null -> setOf(activatedNoteId!!)
+        else -> emptySet()
+    }
+
+    private fun updateAdapterActivatedKeys() {
+        if (!::mNotesAdapter.isInitialized) {
+            return
         }
-        return activateOnItemClickEnabled && simperiumKey == activatedNoteId
+        mNotesAdapter.setActivatedKeys(currentActivatedKeys())
     }
 
     private fun submitAdapterRows() {
@@ -972,12 +994,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             sortOrder,
         )
 
+        mNotesAdapter.setActivatedKeys(currentActivatedKeys())
+        mNotesAdapter.setPendingSyncKeys(markedNoteKeys)
+
         val rows = currentItems.map { item ->
             NoteListRow(
                 item = item,
                 displayConfig = config,
-                isActivated = isRowActivated(item.simperiumKey),
-                isPendingSync = markedNoteKeys.contains(item.simperiumKey),
             )
         }
 
@@ -1167,7 +1190,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         if (!activateOnItemClick) {
             activatedNoteId = null
         }
-        submitAdapterRows()
+        updateAdapterActivatedKeys()
     }
 
     fun setActivatedPosition(position: Int) {
@@ -1176,13 +1199,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         } else {
             currentItems[position].simperiumKey
         }
-        submitAdapterRows()
+        updateAdapterActivatedKeys()
     }
 
     fun clearActivatedNote() {
         activatedNoteId = null
         pendingSelectedNoteId = null
-        submitAdapterRows()
+        updateAdapterActivatedKeys()
     }
 
     // The list of a renamed tag is the one already shown, not one the user picked.
@@ -1315,13 +1338,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     fun setNoteSelected(selectedNoteId: String?) {
         if (selectedNoteId != null) {
-            for (i in currentItems.indices) {
-                if (selectedNoteId == currentItems[i].simperiumKey) {
-                    activatedNoteId = selectedNoteId
-                    pendingSelectedNoteId = null
-                    submitAdapterRows()
-                    return
-                }
+            if (currentItemsByKey.containsKey(selectedNoteId)) {
+                activatedNoteId = selectedNoteId
+                pendingSelectedNoteId = null
+                updateAdapterActivatedKeys()
+                return
             }
 
             // Didn't find the note yet; try again once the next list update commits.

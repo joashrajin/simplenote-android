@@ -14,8 +14,8 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SearchView
-import androidx.preference.PreferenceManager
 import androidx.lifecycle.lifecycleScope
+import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
@@ -865,8 +865,9 @@ class NotesActivityTabletTrashedNoteTest {
 
     private fun listKeys(): List<String> = noteListFragment().mNotesAdapter.currentList.map { it.item.simperiumKey }
 
-    private fun activatedKey(): String? =
-        noteListFragment().mNotesAdapter.currentList.singleOrNull { it.isActivated }?.item?.simperiumKey
+    private fun activatedKey(): String? = noteListFragment().mNotesAdapter.let { adapter ->
+        adapter.currentList.singleOrNull { adapter.isKeyActivated(it.item.simperiumKey) }?.item?.simperiumKey
+    }
 
     private fun refreshSequence(): Long {
         val viewModel: NoteListViewModel = ReflectionHelpers.getField(noteListFragment(), "mViewModel")

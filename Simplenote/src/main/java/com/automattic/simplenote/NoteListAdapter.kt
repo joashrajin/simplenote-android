@@ -18,7 +18,6 @@ import androidx.recyclerview.widget.AsyncDifferConfig
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import java.util.concurrent.Executor
 import com.automattic.simplenote.databinding.NoteListRowBinding
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.utils.ChecklistUtils
@@ -29,6 +28,7 @@ import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TextHighlighter
 import com.automattic.simplenote.utils.ThemeUtils
 import java.util.Calendar
+import java.util.concurrent.Executor
 
 data class NoteListDisplayConfig(
     val isSearching: Boolean,
@@ -42,8 +42,6 @@ data class NoteListDisplayConfig(
 data class NoteListRow(
     val item: NoteListItem,
     val displayConfig: NoteListDisplayConfig,
-    val isActivated: Boolean,
-    val isPendingSync: Boolean = false,
 )
 
 class NoteListAdapter @JvmOverloads constructor(
@@ -56,10 +54,102 @@ class NoteListAdapter @JvmOverloads constructor(
     ),
 ) : ListAdapter<NoteListRow, NoteListAdapter.NoteViewHolder>(createDiffConfig()) {
 
+    private var activatedKeys: Set<String> = emptySet()
+    private var pendingSyncKeys: Set<String> = emptySet()
+    private var keyToPosition: Map<String, Int> = emptyMap()
+    private val pendingActivatedReconcileKeys = LinkedHashSet<String>()
+    private val pendingSyncReconcileKeys = LinkedHashSet<String>()
+
     interface Listener {
         fun onNoteClick(item: NoteListItem, position: Int)
         fun onNoteLongClick(item: NoteListItem, position: Int): Boolean
         fun onNoteSecondaryClick(view: View, item: NoteListItem, position: Int)
+    }
+
+    fun setActivatedKeys(keys: Set<String>) {
+        if (activatedKeys == keys) {
+            return
+        }
+        val previous = activatedKeys
+        activatedKeys = copyKeySet(keys)
+        notifyTransientDiff(previous, activatedKeys, PAYLOAD_ACTIVATED, pendingActivatedReconcileKeys)
+    }
+
+    fun setPendingSyncKeys(keys: Set<String>) {
+        if (pendingSyncKeys == keys) {
+            return
+        }
+        val previous = pendingSyncKeys
+        pendingSyncKeys = copyKeySet(keys)
+        notifyTransientDiff(previous, pendingSyncKeys, PAYLOAD_PENDING_SYNC, pendingSyncReconcileKeys)
+    }
+
+    fun isKeyActivated(simperiumKey: String): Boolean = simperiumKey in activatedKeys
+
+    fun isKeyPendingSync(simperiumKey: String): Boolean = simperiumKey in pendingSyncKeys
+
+    private fun copyKeySet(keys: Set<String>): Set<String> = when {
+        keys.isEmpty() -> emptySet()
+        keys.size == 1 -> setOf(keys.first())
+        else -> HashSet(keys)
+    }
+
+    private fun notifyTransientDiff(
+        previous: Set<String>,
+        current: Set<String>,
+        payload: String,
+        pendingReconcile: MutableSet<String>,
+    ) {
+        for (key in previous) {
+            if (key !in current) {
+                notifyKeyChangedOrDefer(key, payload, pendingReconcile)
+            }
+        }
+        for (key in current) {
+            if (key !in previous) {
+                notifyKeyChangedOrDefer(key, payload, pendingReconcile)
+            }
+        }
+    }
+
+    private fun notifyKeyChangedOrDefer(
+        key: String,
+        payload: String,
+        pendingReconcile: MutableSet<String>,
+    ) {
+        val position = keyToPosition[key]
+        if (position != null) {
+            notifyItemChanged(position, payload)
+        } else {
+            pendingReconcile.add(key)
+        }
+    }
+
+    override fun onCurrentListChanged(
+        previousList: MutableList<NoteListRow>,
+        currentList: MutableList<NoteListRow>,
+    ) {
+        super.onCurrentListChanged(previousList, currentList)
+        val newIndex = HashMap<String, Int>(currentList.size)
+        for (i in currentList.indices) {
+            newIndex[currentList[i].item.simperiumKey] = i
+        }
+        keyToPosition = newIndex
+
+        if (pendingActivatedReconcileKeys.isNotEmpty()) {
+            val keysToReconcile = pendingActivatedReconcileKeys.toList()
+            pendingActivatedReconcileKeys.clear()
+            for (key in keysToReconcile) {
+                newIndex[key]?.let { notifyItemChanged(it, PAYLOAD_ACTIVATED) }
+            }
+        }
+        if (pendingSyncReconcileKeys.isNotEmpty()) {
+            val keysToReconcile = pendingSyncReconcileKeys.toList()
+            pendingSyncReconcileKeys.clear()
+            for (key in keysToReconcile) {
+                newIndex[key]?.let { notifyItemChanged(it, PAYLOAD_PENDING_SYNC) }
+            }
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): NoteViewHolder {
@@ -72,8 +162,15 @@ class NoteListAdapter @JvmOverloads constructor(
     }
 
     override fun onBindViewHolder(holder: NoteViewHolder, position: Int, payloads: MutableList<Any>) {
-        if (payloads.isNotEmpty() && payloads.all { it == PAYLOAD_ACTIVATED }) {
-            holder.bindActivated(getItem(position).isActivated)
+        if (payloads.isNotEmpty() && payloads.all { it == PAYLOAD_ACTIVATED || it == PAYLOAD_PENDING_SYNC }) {
+            val row = getItem(position)
+            val key = row.item.simperiumKey
+            if (PAYLOAD_ACTIVATED in payloads) {
+                holder.bindActivated(isKeyActivated(key))
+            }
+            if (PAYLOAD_PENDING_SYNC in payloads) {
+                holder.bindPendingSync(row, isKeyPendingSync(key))
+            }
             return
         }
         super.onBindViewHolder(holder, position, payloads)
@@ -126,6 +223,17 @@ class NoteListAdapter @JvmOverloads constructor(
             itemView.isActivated = isActivated
         }
 
+        fun bindPendingSync(row: NoteListRow, isPendingSync: Boolean) {
+            val item = row.item
+            val config = row.displayConfig
+            val isSearching = config.isSearching
+            val showDate = isSearching && dateMillisForSortOrder(item, config.sortOrder) != null
+            pendingSyncView.visibility = if (!isPendingSync || isSearching) View.GONE else View.VISIBLE
+            val hasStatus = item.isPinned || item.isPublished || item.hasCollaborators || isPendingSync
+            val showIcons = !isSearching && hasStatus
+            statusView.visibility = if (showIcons || showDate) View.VISIBLE else View.GONE
+        }
+
         fun bind(row: NoteListRow) {
             val context = itemView.context
             val item = row.item
@@ -141,55 +249,31 @@ class NoteListAdapter @JvmOverloads constructor(
                 boundPreviewFontSize = config.previewFontSize
             }
 
-            itemView.isActivated = row.isActivated
+            itemView.isActivated = isKeyActivated(item.simperiumKey)
             contentView.visibility = if (config.isCondensed) View.GONE else View.VISIBLE
 
             val isSearching = config.isSearching
-            val dateMillis = dateMillisForSortOrder(item, config.sortOrder)
-            val showDate = isSearching && dateMillis != null
-            dateView.text = if (dateMillis != null) {
+            val dateMillis = if (isSearching) dateMillisForSortOrder(item, config.sortOrder) else null
+            val showDate = dateMillis != null
+            if (showDate) {
                 val calendar = Calendar.getInstance().apply { timeInMillis = dateMillis }
-                DateTimeUtils.getDateTextNumeric(calendar)
+                dateView.text = DateTimeUtils.getDateTextNumeric(calendar)
+                dateView.visibility = View.VISIBLE
             } else {
-                ""
+                dateView.text = ""
+                dateView.visibility = View.GONE
             }
-            dateView.visibility = if (showDate) View.VISIBLE else View.GONE
 
+            val isPendingSync = isKeyPendingSync(item.simperiumKey)
             sharedView.visibility = if (!item.hasCollaborators || isSearching) View.GONE else View.VISIBLE
             pinnedView.visibility = if (!item.isPinned || isSearching) View.GONE else View.VISIBLE
             publishedView.visibility = if (!item.isPublished || isSearching) View.GONE else View.VISIBLE
-            pendingSyncView.visibility = if (!row.isPendingSync || isSearching) View.GONE else View.VISIBLE
-            val hasStatus = item.isPinned || item.isPublished || item.hasCollaborators || row.isPendingSync
+            pendingSyncView.visibility = if (!isPendingSync || isSearching) View.GONE else View.VISIBLE
+            val hasStatus = item.isPinned || item.isPublished || item.hasCollaborators || isPendingSync
             val showIcons = !isSearching && hasStatus
             statusView.visibility = if (showIcons || showDate) View.VISIBLE else View.GONE
 
             val titleColorResId = ThemeUtils.getThemeTextColorId(context)
-            val newNoteText = context.getString(R.string.new_note_list)
-            if (item.title.isEmpty()) {
-                val untitled = SpannableString(newNoteText)
-                untitled.setSpan(
-                    TextAppearanceSpan(context, R.style.UntitledNoteAppearance),
-                    0,
-                    untitled.length,
-                    SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-                untitled.setSpan(
-                    AbsoluteSizeSpan(config.titleFontSize, true),
-                    0,
-                    untitled.length,
-                    SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-                titleView.text = untitled
-            } else {
-                titleView.text = ChecklistUtils.addChecklistSpansForRegexAndColor(
-                    context,
-                    SpannableStringBuilder(item.title),
-                    ChecklistUtils.CHECKLIST_REGEX,
-                    titleColorResId,
-                    true,
-                )
-            }
-
             if (!config.searchSnapshot.isNullOrEmpty() && item.hasMatchColumns) {
                 try {
                     contentView.text = SearchSnippetFormatter.formatString(
@@ -208,18 +292,46 @@ class NoteListAdapter @JvmOverloads constructor(
                     titleView.text = StrUtils.notNullStr(item.title)
                     contentView.text = StrUtils.notNullStr(item.contentPreview)
                 }
-            } else if (!config.isCondensed) {
-                val contentPreview = item.contentPreview
-                if (item.title.isEmpty() || item.title == contentPreview || item.title == newNoteText) {
-                    contentView.visibility = View.GONE
+            } else {
+                val newNoteText = context.getString(R.string.new_note_list)
+                if (item.title.isEmpty()) {
+                    val untitled = SpannableString(newNoteText)
+                    untitled.setSpan(
+                        TextAppearanceSpan(context, R.style.UntitledNoteAppearance),
+                        0,
+                        untitled.length,
+                        SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                    untitled.setSpan(
+                        AbsoluteSizeSpan(config.titleFontSize, true),
+                        0,
+                        untitled.length,
+                        SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                    titleView.text = untitled
                 } else {
-                    contentView.text = ChecklistUtils.addChecklistSpansForRegexAndColor(
+                    titleView.text = ChecklistUtils.addChecklistSpansForRegexAndColor(
                         context,
-                        SpannableStringBuilder(contentPreview),
+                        SpannableStringBuilder(item.title),
                         ChecklistUtils.CHECKLIST_REGEX,
-                        R.color.text_title_disabled,
+                        titleColorResId,
                         true,
                     )
+                }
+
+                if (!config.isCondensed) {
+                    val contentPreview = item.contentPreview
+                    if (item.title.isEmpty() || item.title == contentPreview || item.title == newNoteText) {
+                        contentView.visibility = View.GONE
+                    } else {
+                        contentView.text = ChecklistUtils.addChecklistSpansForRegexAndColor(
+                            context,
+                            SpannableStringBuilder(contentPreview),
+                            ChecklistUtils.CHECKLIST_REGEX,
+                            R.color.text_title_disabled,
+                            true,
+                        )
+                    }
                 }
             }
         }
@@ -227,6 +339,7 @@ class NoteListAdapter @JvmOverloads constructor(
 
     companion object {
         const val PAYLOAD_ACTIVATED = "activated"
+        const val PAYLOAD_PENDING_SYNC = "pending_sync"
 
         @Volatile
         private var diffExecutorOverride: Executor? = null
@@ -250,17 +363,6 @@ class NoteListAdapter @JvmOverloads constructor(
 
             override fun areContentsTheSame(oldItem: NoteListRow, newItem: NoteListRow): Boolean =
                 oldItem == newItem
-
-            override fun getChangePayload(oldItem: NoteListRow, newItem: NoteListRow): Any? =
-                if (oldItem.item == newItem.item &&
-                    oldItem.displayConfig == newItem.displayConfig &&
-                    oldItem.isPendingSync == newItem.isPendingSync &&
-                    oldItem.isActivated != newItem.isActivated
-                ) {
-                    PAYLOAD_ACTIVATED
-                } else {
-                    null
-                }
         }
 
         internal fun dateMillisForSortOrder(item: NoteListItem, sortOrder: Int): Long? = when (sortOrder) {

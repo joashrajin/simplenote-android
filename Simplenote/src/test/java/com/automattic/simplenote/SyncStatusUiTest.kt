@@ -286,22 +286,18 @@ class SyncStatusUiTest {
         )
         val item = NoteListItem(simperiumKey = "n1", title = "Road trip", contentPreview = "Pack snacks")
 
-        val pendingRow = NoteListRow(item, config, isActivated = false, isPendingSync = true)
-        val syncedRow = NoteListRow(item, config, isActivated = false, isPendingSync = false)
+        val row = NoteListRow(item, config)
 
-        // DiffUtil must not return PAYLOAD_ACTIVATED when isPendingSync changes.
-        assertNull(NoteListAdapter.DIFF_CALLBACK.getChangePayload(pendingRow, syncedRow.copy(isActivated = true)))
-
-        adapter.submitList(listOf(pendingRow))
+        adapter.setPendingSyncKeys(setOf("n1"))
+        adapter.submitList(listOf(row))
         shadowOf(Looper.getMainLooper()).idle()
         val holder = adapter.onCreateViewHolder(parent, 0)
         adapter.onBindViewHolder(holder, 0)
         assertEquals(View.VISIBLE, holder.itemView.findViewById<View>(R.id.note_status).visibility)
         assertEquals(View.VISIBLE, holder.itemView.findViewById<ImageView>(R.id.note_pending_sync).visibility)
 
-        adapter.submitList(listOf(syncedRow))
-        shadowOf(Looper.getMainLooper()).idle()
-        adapter.onBindViewHolder(holder, 0)
+        adapter.setPendingSyncKeys(emptySet())
+        adapter.onBindViewHolder(holder, 0, mutableListOf(NoteListAdapter.PAYLOAD_PENDING_SYNC))
         assertEquals(View.GONE, holder.itemView.findViewById<ImageView>(R.id.note_pending_sync).visibility)
         assertEquals(View.GONE, holder.itemView.findViewById<View>(R.id.note_status).visibility)
     }
@@ -759,11 +755,15 @@ class SyncStatusUiTest {
             assertTrue("The list never loaded", System.nanoTime() < deadline)
             idle()
         }
-        ReflectionHelpers.setField(fragment, "currentItems", keys.map { NoteListItem(it, it, "") })
+        val items = keys.map { NoteListItem(it, it, "") }
+        ReflectionHelpers.setField(fragment, "currentItems", items)
+        ReflectionHelpers.setField(fragment, "currentItemsByKey", items.associateBy { it.simperiumKey })
+        ReflectionHelpers.callInstanceMethod<Unit>(fragment, "submitAdapterRows")
+        idle()
         return fragment
     }
 
-    // Rows set by listWith are only drawn once something changes, which without an account no mark does.
+    // Rows set by listWith are submitted to the adapter; verify they are present and check pending-sync marks.
     private fun NoteListFragment.drawnAndMarked(): List<String> {
         ReflectionHelpers.callInstanceMethod<Unit>(this, "submitAdapterRows")
         idle()
@@ -772,5 +772,7 @@ class SyncStatusUiTest {
     }
 
     private fun NoteListFragment.marked() =
-        mNotesAdapter.currentList.filter { it.isPendingSync }.map { it.item.simperiumKey }
+        mNotesAdapter.currentList
+            .filter { mNotesAdapter.isKeyPendingSync(it.item.simperiumKey) }
+            .map { it.item.simperiumKey }
 }

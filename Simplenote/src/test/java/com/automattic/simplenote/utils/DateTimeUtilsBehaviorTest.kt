@@ -5,6 +5,8 @@ import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -48,6 +50,38 @@ class DateTimeUtilsBehaviorTest {
             Locale.setDefault(originalLocale)
             TimeZone.setDefault(originalTimeZone)
             Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, originalTimeFormat)
+        }
+    }
+
+    @Test
+    fun getDateTextNumericCachesFormatterAndInvalidatesOnLocaleOrTimeZoneChange() {
+        val originalLocale = Locale.getDefault()
+        val originalTimeZone = TimeZone.getDefault()
+        try {
+            Locale.setDefault(Locale.US)
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            val calendar = fixedUtcCalendar()
+
+            val usUtcFormat1 = DateTimeUtils.getNumericDateFormat()
+            val usUtcFormat2 = DateTimeUtils.getNumericDateFormat()
+            assertSame(usUtcFormat1, usUtcFormat2)
+            assertEquals("01/02/2020", DateTimeUtils.getDateTextNumeric(calendar))
+
+            Locale.setDefault(Locale.UK)
+            val ukUtcFormat = DateTimeUtils.getNumericDateFormat()
+            assertNotSame(usUtcFormat1, ukUtcFormat)
+            assertSame(ukUtcFormat, DateTimeUtils.getNumericDateFormat())
+            assertEquals("02/01/2020", DateTimeUtils.getDateTextNumeric(calendar))
+
+            // 2020-01-02 15:04 UTC is 2020-01-03 05:04 in Pacific/Kiritimati (UTC+14).
+            TimeZone.setDefault(TimeZone.getTimeZone("Pacific/Kiritimati"))
+            val ukPlus14Format = DateTimeUtils.getNumericDateFormat()
+            assertNotSame(ukUtcFormat, ukPlus14Format)
+            assertSame(ukPlus14Format, DateTimeUtils.getNumericDateFormat())
+            assertEquals("03/01/2020", DateTimeUtils.getDateTextNumeric(calendar))
+        } finally {
+            Locale.setDefault(originalLocale)
+            TimeZone.setDefault(originalTimeZone)
         }
     }
 

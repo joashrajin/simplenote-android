@@ -17,9 +17,9 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
-import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
+import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.utils.TagsAdapter
@@ -963,8 +963,9 @@ class NotesActivityTabletResumeSelectionTest {
 
     private fun listKeys(): List<String> = noteListFragment().mNotesAdapter.currentList.map { it.item.simperiumKey }
 
-    private fun activatedKey(): String? =
-        noteListFragment().mNotesAdapter.currentList.singleOrNull { it.isActivated }?.item?.simperiumKey
+    private fun activatedKey(): String? = noteListFragment().mNotesAdapter.let { adapter ->
+        adapter.currentList.singleOrNull { adapter.isKeyActivated(it.item.simperiumKey) }?.item?.simperiumKey
+    }
 
     private fun refreshSequence(): Long {
         val viewModel: NoteListViewModel = ReflectionHelpers.getField(noteListFragment(), "mViewModel")

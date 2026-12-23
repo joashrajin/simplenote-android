@@ -23,8 +23,6 @@ import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SearchSnippetFormatter
 import com.automattic.simplenote.widgets.CenteredImageSpan
 import com.automattic.simplenote.widgets.CheckableSpan
-import java.util.Calendar
-import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,6 +34,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.Calendar
+import java.util.concurrent.Executor
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
@@ -70,7 +70,7 @@ class NoteListAdapterTest {
             title = "- [ ] Go",
             contentPreview = "- [x] Ok",
         )
-        val holder = bindSingleRow(adapter, NoteListRow(item, defaultConfig(), isActivated = false))
+        val holder = bindSingleRow(adapter, NoteListRow(item, defaultConfig()))
 
         val titleView = holder.itemView.findViewById<TextView>(R.id.note_title)
         val contentView = holder.itemView.findViewById<TextView>(R.id.note_content)
@@ -97,7 +97,6 @@ class NoteListAdapterTest {
             NoteListRow(
                 NoteListItem(simperiumKey = "empty", title = "", contentPreview = ""),
                 defaultConfig(titleFontSize = 18),
-                isActivated = false,
             ),
         )
         val untitledTitle = untitledHolder.itemView.findViewById<TextView>(R.id.note_title)
@@ -114,7 +113,6 @@ class NoteListAdapterTest {
             NoteListRow(
                 NoteListItem(simperiumKey = "single", title = "Just one line", contentPreview = "Just one line"),
                 defaultConfig(),
-                isActivated = false,
             ),
         )
         assertEquals(View.GONE, singleLineHolder.itemView.findViewById<View>(R.id.note_content).visibility)
@@ -128,7 +126,6 @@ class NoteListAdapterTest {
                     contentPreview = "Second line",
                 ),
                 defaultConfig(),
-                isActivated = false,
             ),
         )
         assertEquals(View.GONE, literalUntitledHolder.itemView.findViewById<View>(R.id.note_content).visibility)
@@ -142,7 +139,6 @@ class NoteListAdapterTest {
             NoteListRow(
                 NoteListItem(simperiumKey = "c1", title = "Header", contentPreview = "Body preview"),
                 defaultConfig(isCondensed = true),
-                isActivated = false,
             ),
         )
 
@@ -166,7 +162,6 @@ class NoteListAdapterTest {
             NoteListRow(
                 searchItem,
                 defaultConfig(isSearching = true, searchSnapshot = "needle"),
-                isActivated = false,
             ),
         )
 
@@ -186,7 +181,6 @@ class NoteListAdapterTest {
             NoteListRow(
                 searchItem,
                 defaultConfig(isSearching = true, searchSnapshot = "needle"),
-                isActivated = false,
             ),
         )
         assertEquals("Plain Title", fallbackHolder.itemView.findViewById<TextView>(R.id.note_title).text.toString())
@@ -221,14 +215,15 @@ class NoteListAdapterTest {
             NoteListRow(
                 item,
                 defaultConfig(isSearching = false, sortOrder = PrefUtils.DATE_MODIFIED_DESCENDING),
-                isActivated = false,
             ),
         )
-        assertEquals(View.GONE, nonSearchHolder.itemView.findViewById<TextView>(R.id.note_date).visibility)
+        val nonSearchDateView = nonSearchHolder.itemView.findViewById<TextView>(R.id.note_date)
+        assertEquals(View.GONE, nonSearchDateView.visibility)
+        assertEquals("", nonSearchDateView.text.toString())
 
         val createdHolder = bindSingleRow(
             adapter,
-            NoteListRow(item, defaultConfig(isSearching = true, sortOrder = PrefUtils.DATE_CREATED_ASCENDING), false),
+            NoteListRow(item, defaultConfig(isSearching = true, sortOrder = PrefUtils.DATE_CREATED_ASCENDING)),
         )
         val createdDateView = createdHolder.itemView.findViewById<TextView>(R.id.note_date)
         assertEquals(View.VISIBLE, createdDateView.visibility)
@@ -236,7 +231,7 @@ class NoteListAdapterTest {
 
         val modifiedHolder = bindSingleRow(
             adapter,
-            NoteListRow(item, defaultConfig(isSearching = true, sortOrder = PrefUtils.DATE_MODIFIED_DESCENDING), false),
+            NoteListRow(item, defaultConfig(isSearching = true, sortOrder = PrefUtils.DATE_MODIFIED_DESCENDING)),
         )
         val modifiedDateView = modifiedHolder.itemView.findViewById<TextView>(R.id.note_date)
         assertEquals(View.VISIBLE, modifiedDateView.visibility)
@@ -245,7 +240,7 @@ class NoteListAdapterTest {
         for (alphaSort in listOf(PrefUtils.ALPHABETICAL_ASCENDING, PrefUtils.ALPHABETICAL_DESCENDING)) {
             val alphaHolder = bindSingleRow(
                 adapter,
-                NoteListRow(item, defaultConfig(isSearching = true, sortOrder = alphaSort), false),
+                NoteListRow(item, defaultConfig(isSearching = true, sortOrder = alphaSort)),
             )
             val alphaDateView = alphaHolder.itemView.findViewById<TextView>(R.id.note_date)
             assertEquals(View.GONE, alphaDateView.visibility)
@@ -268,7 +263,7 @@ class NoteListAdapterTest {
 
         val normalHolder = bindSingleRow(
             adapter,
-            NoteListRow(item, defaultConfig(isSearching = false), isActivated = false),
+            NoteListRow(item, defaultConfig(isSearching = false)),
         )
         assertEquals(View.VISIBLE, normalHolder.itemView.findViewById<View>(R.id.note_status).visibility)
         assertEquals(View.VISIBLE, normalHolder.itemView.findViewById<ImageView>(R.id.note_pinned).visibility)
@@ -277,7 +272,7 @@ class NoteListAdapterTest {
 
         val searchHolder = bindSingleRow(
             adapter,
-            NoteListRow(item, defaultConfig(isSearching = true, sortOrder = PrefUtils.ALPHABETICAL_ASCENDING), false),
+            NoteListRow(item, defaultConfig(isSearching = true, sortOrder = PrefUtils.ALPHABETICAL_ASCENDING)),
         )
         assertEquals(View.GONE, searchHolder.itemView.findViewById<ImageView>(R.id.note_pinned).visibility)
         assertEquals(View.GONE, searchHolder.itemView.findViewById<ImageView>(R.id.note_published).visibility)
@@ -294,7 +289,7 @@ class NoteListAdapterTest {
         recyclerView.adapter = adapter
 
         val item = NoteListItem(simperiumKey = "r1", title = "Right Click", contentPreview = "Body")
-        adapter.submitList(listOf(NoteListRow(item, defaultConfig(), isActivated = false)))
+        adapter.submitList(listOf(NoteListRow(item, defaultConfig())))
         shadowOf(themedContext.mainLooper).idle()
         recyclerView.measure(
             View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
@@ -330,36 +325,34 @@ class NoteListAdapterTest {
     }
 
     @Test
-    fun diffCallbackChecksKeyEqualityContentEqualityAndActivatedPayload() {
+    fun diffCallbackChecksKeyEqualityContentEqualityAndTransientPayloads() {
         val baseItem = NoteListItem(simperiumKey = "k1", title = "Title", contentPreview = "Body")
-        val baseRow = NoteListRow(baseItem, defaultConfig(), isActivated = false)
-        val sameKeyEditedTitle = NoteListRow(baseItem.copy(title = "Edited"), defaultConfig(), isActivated = false)
-        val sameKeyActivated = baseRow.copy(isActivated = true)
+        val baseRow = NoteListRow(baseItem, defaultConfig())
+        val sameKeyEditedTitle = NoteListRow(baseItem.copy(title = "Edited"), defaultConfig())
         val sameKeyCondensed = baseRow.copy(displayConfig = defaultConfig(isCondensed = true))
-        val otherKeyRow = NoteListRow(baseItem.copy(simperiumKey = "k2"), defaultConfig(), isActivated = false)
+        val otherKeyRow = NoteListRow(baseItem.copy(simperiumKey = "k2"), defaultConfig())
 
         assertTrue(NoteListAdapter.DIFF_CALLBACK.areItemsTheSame(baseRow, sameKeyEditedTitle))
         assertFalse(NoteListAdapter.DIFF_CALLBACK.areItemsTheSame(baseRow, otherKeyRow))
         assertTrue(NoteListAdapter.DIFF_CALLBACK.areContentsTheSame(baseRow, baseRow.copy()))
         assertFalse(NoteListAdapter.DIFF_CALLBACK.areContentsTheSame(baseRow, sameKeyEditedTitle))
-        assertFalse(NoteListAdapter.DIFF_CALLBACK.areContentsTheSame(baseRow, sameKeyActivated))
         assertFalse(NoteListAdapter.DIFF_CALLBACK.areContentsTheSame(baseRow, sameKeyCondensed))
-
-        assertEquals(
-            NoteListAdapter.PAYLOAD_ACTIVATED,
-            NoteListAdapter.DIFF_CALLBACK.getChangePayload(baseRow, sameKeyActivated),
-        )
         assertNull(NoteListAdapter.DIFF_CALLBACK.getChangePayload(baseRow, sameKeyEditedTitle))
         assertNull(NoteListAdapter.DIFF_CALLBACK.getChangePayload(baseRow, sameKeyCondensed))
 
         val adapter = NoteListAdapter(themedContext, listener)
         val holder = bindSingleRow(adapter, baseRow)
         assertFalse(holder.itemView.isActivated)
+        assertEquals(View.GONE, holder.itemView.findViewById<ImageView>(R.id.note_pending_sync).visibility)
 
-        adapter.submitList(listOf(sameKeyActivated))
-        shadowOf(themedContext.mainLooper).idle()
+        adapter.setActivatedKeys(setOf("k1"))
         adapter.onBindViewHolder(holder, 0, mutableListOf(NoteListAdapter.PAYLOAD_ACTIVATED))
         assertTrue(holder.itemView.isActivated)
+
+        adapter.setPendingSyncKeys(setOf("k1"))
+        adapter.onBindViewHolder(holder, 0, mutableListOf(NoteListAdapter.PAYLOAD_PENDING_SYNC))
+        assertEquals(View.VISIBLE, holder.itemView.findViewById<ImageView>(R.id.note_pending_sync).visibility)
+        assertEquals(View.VISIBLE, holder.itemView.findViewById<View>(R.id.note_status).visibility)
     }
 
     private fun bindSingleRow(

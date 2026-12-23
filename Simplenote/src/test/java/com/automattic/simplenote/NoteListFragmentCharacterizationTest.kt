@@ -18,7 +18,6 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.internal.GeneratedComponentManager
 import dagger.hilt.internal.GeneratedComponentManagerHolder
-import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import java.util.concurrent.Executor
 
 /**
  * Characterization tests pinning NoteListFragment behavior that no existing unit test covers:
@@ -183,12 +183,18 @@ class NoteListFragmentCharacterizationTest {
         deliverNotes(fragment, notes("key-a", "key-b", "key-c"))
         fragment.setActivatedPosition(1)
         idle()
-        assertEquals(listOf(false, true, false), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertEquals(
+            listOf(false, true, false),
+            fragment.mNotesAdapter.currentList.map { fragment.mNotesAdapter.isKeyActivated(it.item.simperiumKey) },
+        )
         assertEquals(listOf(1), fragment.selectedNotesPositions)
 
         fragment.setActivatedPosition(RecyclerView.NO_POSITION)
         idle()
-        assertEquals(listOf(false, false, false), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertEquals(
+            listOf(false, false, false),
+            fragment.mNotesAdapter.currentList.map { fragment.mNotesAdapter.isKeyActivated(it.item.simperiumKey) },
+        )
         assertTrue(fragment.selectedNotesPositions.isEmpty())
     }
 
@@ -200,7 +206,10 @@ class NoteListFragmentCharacterizationTest {
 
         fragment.setNoteSelected("key-b")
         idle()
-        assertEquals(listOf(false, true), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertEquals(
+            listOf(false, true),
+            fragment.mNotesAdapter.currentList.map { fragment.mNotesAdapter.isKeyActivated(it.item.simperiumKey) },
+        )
         assertEquals(listOf(1), fragment.selectedNotesPositions)
     }
 
@@ -212,11 +221,17 @@ class NoteListFragmentCharacterizationTest {
 
         fragment.setNoteSelected("key-z")
         idle()
-        assertEquals(listOf(false, false), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertEquals(
+            listOf(false, false),
+            fragment.mNotesAdapter.currentList.map { fragment.mNotesAdapter.isKeyActivated(it.item.simperiumKey) },
+        )
 
         deliverNotes(fragment, notes("key-a", "key-z"))
         idle()
-        assertEquals(listOf(false, true), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertEquals(
+            listOf(false, true),
+            fragment.mNotesAdapter.currentList.map { fragment.mNotesAdapter.isKeyActivated(it.item.simperiumKey) },
+        )
         assertEquals(listOf(1), fragment.selectedNotesPositions)
     }
 
@@ -268,7 +283,10 @@ class NoteListFragmentCharacterizationTest {
 
         fragment.setNoteSelected(null)
         idle()
-        assertEquals(listOf(false, false), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        assertEquals(
+            listOf(false, false),
+            fragment.mNotesAdapter.currentList.map { fragment.mNotesAdapter.isKeyActivated(it.item.simperiumKey) },
+        )
         assertTrue(fragment.selectedNotesPositions.isEmpty())
     }
 

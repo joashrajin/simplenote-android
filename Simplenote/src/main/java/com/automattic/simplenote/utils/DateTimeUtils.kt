@@ -2,6 +2,7 @@ package com.automattic.simplenote.utils
 
 import android.content.Context
 import android.text.format.DateFormat
+import androidx.annotation.VisibleForTesting
 import java.text.ParseException
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -9,14 +10,38 @@ import java.util.Locale
 import java.util.TimeZone
 
 object DateTimeUtils {
+    private data class CachedNumericDateFormat(
+        val locale: Locale,
+        val timeZone: TimeZone,
+        val format: SimpleDateFormat,
+    )
+
+    private val numericDateFormatCache = ThreadLocal<CachedNumericDateFormat?>()
+
     @JvmStatic
     fun getDateTextNumeric(date: Calendar?): String {
         if (date == null) {
             return ""
         }
 
-        val pattern = DateFormat.getBestDateTimePattern(Locale.getDefault(), "MM/dd/yyyy")
-        return SimpleDateFormat(pattern, Locale.getDefault()).format(date.time)
+        return getNumericDateFormat().format(date.time)
+    }
+
+    @VisibleForTesting
+    internal fun getNumericDateFormat(): SimpleDateFormat {
+        val locale = Locale.getDefault()
+        val timeZone = TimeZone.getDefault()
+        val cached = numericDateFormatCache.get()
+        if (cached != null && cached.locale == locale && cached.timeZone == timeZone) {
+            return cached.format
+        }
+
+        val pattern = DateFormat.getBestDateTimePattern(locale, "MM/dd/yyyy")
+        val format = SimpleDateFormat(pattern, locale).apply {
+            this.timeZone = timeZone
+        }
+        numericDateFormatCache.set(CachedNumericDateFormat(locale, timeZone.clone() as TimeZone, format))
+        return format
     }
 
     @JvmStatic

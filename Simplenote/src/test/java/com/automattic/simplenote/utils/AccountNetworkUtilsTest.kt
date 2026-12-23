@@ -94,7 +94,7 @@ class AccountNetworkUtilsTest {
     fun verificationEmailBase64EncodesTheEmailAndReportsTheRequestUrl() {
         val handler = mock<AccountVerificationEmailHandler>()
         val recorder = recordCall { AccountNetworkUtils.makeSendVerificationEmailRequest(EMAIL, handler) }
-        val expectedUrl = "https://app.simplenote.com/verify-email/$encodedEmail"
+        val expectedUrl = "https://app.simplenote.com/account/verify-email/$encodedEmail"
 
         assertEquals(expectedUrl, recorder.request!!.url.toString())
 
@@ -107,7 +107,7 @@ class AccountNetworkUtilsTest {
     fun verificationEmailTreatsAnythingBut200AsAnErrorWithTheCode() {
         val handler = mock<AccountVerificationEmailHandler>()
         val recorder = recordCall { AccountNetworkUtils.makeSendVerificationEmailRequest(EMAIL, handler) }
-        val expectedUrl = "https://app.simplenote.com/verify-email/$encodedEmail"
+        val expectedUrl = "https://app.simplenote.com/account/verify-email/$encodedEmail"
 
         recorder.callback!!.onResponse(recorder.call, response(202))
 
@@ -121,7 +121,7 @@ class AccountNetworkUtilsTest {
     fun verificationEmailFailurePassesTheOriginalErrorAndUrl() {
         val handler = mock<AccountVerificationEmailHandler>()
         val recorder = recordCall { AccountNetworkUtils.makeSendVerificationEmailRequest(EMAIL, handler) }
-        val expectedUrl = "https://app.simplenote.com/verify-email/$encodedEmail"
+        val expectedUrl = "https://app.simplenote.com/account/verify-email/$encodedEmail"
         val failure = IOException("offline")
 
         recorder.callback!!.onFailure(recorder.call, failure)

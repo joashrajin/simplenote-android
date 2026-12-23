@@ -26,7 +26,7 @@ object AccountNetworkUtils {
 
     // URL endpoints
     private const val SIMPLENOTE_DELETE_ACCOUNT = "account/request-delete"
-    private const val SIMPLENOTE_SEND_VERIFICATION_EMAIL = "verify-email/"
+    private const val SIMPLENOTE_SEND_VERIFICATION_EMAIL = "account/verify-email/"
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaTypeOrNull()
 

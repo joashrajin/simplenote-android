@@ -182,6 +182,37 @@ class NewCredentialsActivityRecoveryTest {
         }
     }
 
+    @Test
+    fun resendResultAfterRecreationClosesTheRetainedProgressDialog() {
+        val intent = Intent(RuntimeEnvironment.getApplication(), NewCredentialsActivity::class.java)
+            .putExtra("EXTRA_IS_LOGIN", true)
+        val controller = Robolectric.buildActivity(NewCredentialsActivity::class.java, intent).setup()
+        controller.get().findViewById<TextInputLayout>(R.id.input_email).editText!!.setText(EMAIL)
+        setNetworkAvailable(controller.get(), true)
+        var capturedHandler: AccountVerificationEmailHandler? = null
+
+        mockStatic(AccountNetworkUtils::class.java).use { networkUtils ->
+            networkUtils.`when`<Unit> { AccountNetworkUtils.makeSendVerificationEmailRequest(any(), any()) }
+                .doAnswer { invocation ->
+                    capturedHandler = invocation.getArgument(1)
+                    Unit
+                }
+
+            controller.get().showUnverifiedAccountDialog()
+            (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            controller.recreate()
+            capturedHandler!!.onSuccess("https://app.simplenote.com/account/verify-email/abc")
+            shadowOf(Looper.getMainLooper()).idle()
+            val activity = controller.get()
+            activity.supportFragmentManager.executePendingTransactions()
+
+            assertNull(activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+            assertEquals(activity.getString(R.string.toast_email_sent), ShadowToast.getTextOfLatestToast())
+        }
+    }
+
     private fun launchLogin(email: String): NewCredentialsActivity {
         val intent = Intent(RuntimeEnvironment.getApplication(), NewCredentialsActivity::class.java)
             .putExtra("EXTRA_IS_LOGIN", true)

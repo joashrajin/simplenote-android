@@ -1,6 +1,8 @@
 package com.automattic.simplenote.authentication.magiclink
 
+import android.graphics.Rect
 import android.os.Looper
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import androidx.fragment.app.FragmentManager
@@ -164,6 +166,22 @@ class MagicLinkConfirmationFragmentTest {
                 activity.getString(R.string.magic_link_request_error_message),
                 ShadowToast.getTextOfLatestToast(),
             )
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "+w640dp-h320dp-land")
+    fun theLastButtonCanBeReachedOnAShortScreen() {
+        setState(MagicLinkUiState.Waiting)
+
+        scenario.onActivity { activity ->
+            val view = activity.supportFragmentManager.findFragmentByTag(FRAGMENT_TAG)!!.requireView()
+            val button = view.findViewById<View>(R.id.login_with_password_button)
+            button.requestRectangleOnScreen(Rect(0, 0, button.width, button.height), true)
+
+            val visible = Rect()
+            assertTrue(button.getGlobalVisibleRect(visible))
+            assertEquals(button.height, visible.height())
         }
     }
 

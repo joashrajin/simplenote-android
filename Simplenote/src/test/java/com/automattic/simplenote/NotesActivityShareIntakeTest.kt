@@ -681,6 +681,31 @@ class NotesActivityShareIntakeTest {
     }
 
     @Test
+    @Config(qualifiers = "large-port")
+    fun aTagBeingTypedIsLeftAloneOnALockedResume() {
+        val (controller, lock) = turnTabletWhileSaving("Turned")
+        lock.unlockWithBiometric()
+        resume(controller)
+        val pane = pane(controller.get())
+        val note = ReflectionHelpers.getField<Note>(pane, "mNote")
+        // The fake repository's note has no bucket, and a committed tag saves the note.
+        note.setBucket(mock<Bucket<Note>>())
+        val tagInput = pane.requireView().findViewById<TextView>(R.id.tag_input)
+        assertTrue(tagInput.requestFocus())
+        tagInput.text = "wor"
+
+        // Home, and back after the lock's timeout.
+        controller.pause().stop()
+        lock.forcePasswordLock()
+        controller.restart().start().resume()
+        ScreenshotHarness.settle()
+
+        assertEquals(emptyList<String>(), note.tags)
+        assertTrue(tagInput.hasFocus())
+        assertEquals("wor", tagInput.text.toString())
+    }
+
+    @Test
     fun aRebuiltNoteListStaysHiddenWhileAnUnlockIsPending() {
         logIn(ACCOUNT_A)
         val lock = LockedAppLock()

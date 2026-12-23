@@ -208,6 +208,11 @@ class NotesActivity :
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NotesActivity))
         AppLog.add(Type.SCREEN, "Created (NotesActivity)")
         setContentView(R.layout.activity_notes)
+        // A rebuilt screen starts out visible. Only here: hiding on a resume would take the focus from a field being
+        // typed in.
+        if (isUnlockPending()) {
+            setNoteListHidden(true)
+        }
 
         mFragmentsContainer = findViewById(R.id.note_fragment_container)
 
@@ -973,8 +978,9 @@ class NotesActivity :
             return
         }
         val isAwaitingUnlock = isUnlockPending()
-        // A rebuilt screen starts out visible, so this hides as well as shows.
-        setNoteListHidden(isAwaitingUnlock)
+        if (!isAwaitingUnlock) {
+            setNoteListHidden(false)
+        }
         mIsNoteListAwaitingUnlock = isAwaitingUnlock
     }
 

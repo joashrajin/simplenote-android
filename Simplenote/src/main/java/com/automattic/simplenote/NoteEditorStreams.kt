@@ -11,6 +11,8 @@ import com.automattic.simplenote.repositories.NoteReference
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.SortOrder
+import com.automattic.simplenote.utils.AppLog
+import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.simperium.client.Bucket
 import dagger.hilt.EntryPoint
@@ -160,7 +162,7 @@ class NoteEditorStreams @JvmOverloads constructor(
         /** Another device deleted the open note for good. */
         fun onNoteDeletedRemotely(key: String) = Unit
 
-        /** Every save callback in the bucket, any key, re-read for the fragment's sync log. */
+        /** The open note was saved, re-read from the bucket. Saves of other notes aren't delivered. */
         fun onNoteSaved(note: Note)
     }
 
@@ -217,9 +219,13 @@ class NoteEditorStreams @JvmOverloads constructor(
                     }
                 }
                 is NoteChange.Saved -> {
-                    val note = notesRepository.getNote(change.key)
-                    if (note != null) {
-                        listener.onNoteSaved(note)
+                    if (change.key == listener.currentNoteKey()) {
+                        val note = notesRepository.getNote(change.key)
+                        if (note != null && change.key == listener.currentNoteKey()) {
+                            listener.onNoteSaved(note)
+                        }
+                    } else {
+                        AppLog.add(Type.SYNC, "Saved note (ID: ${change.key})")
                     }
                 }
                 is NoteChange.Deleted -> Unit

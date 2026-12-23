@@ -4,6 +4,7 @@ import com.automattic.simplenote.models.Note.Companion.TAGS_PROPERTY
 import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObject
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.BucketSchema
 import com.simperium.client.Query
@@ -38,12 +39,12 @@ open class Tag : BucketObject {
     /** Returns whether this tag is deleted, as another one took its place. The bucket can still be storing that. */
     @Throws(BucketObjectNameInvalid::class)
     fun renameTo(tagOld: String, tagNew: String, index: Int, notesBucket: Bucket<Note>): Boolean {
-        // When old tag ID is equal to new tag hash, tag is being renamed to lexical variation.
-        val isOldIdEqualToNewHash = simperiumKey == TagUtils.hashTag(tagNew)
-        @Suppress("UNCHECKED_CAST")
-        val tagsBucket = bucket as Bucket<Tag>
         val tagOldHash = TagUtils.hashTag(tagOld)
         val tagNewHash = TagUtils.hashTag(tagNew)
+        // When old tag ID is equal to new tag hash, tag is being renamed to lexical variation.
+        val isOldIdEqualToNewHash = simperiumKey == tagNewHash
+        @Suppress("UNCHECKED_CAST")
+        val tagsBucket = bucket as Bucket<Tag>
 
         // Rename or replace the tag object outside the notes loop, so it changes even when no note has the tag.
         val tagNewOnNotes = if (isOldIdEqualToNewHash) {
@@ -54,23 +55,40 @@ open class Tag : BucketObject {
             }
             tagNew
         } else {
-            // Create new tag if canonical tag doesn't already exist. This tag is deleted below.
-            val canonical = TagUtils.getCanonicalFromLexical(tagsBucket, tagNew) ?: tagNew
-            if (!TagUtils.hasCanonicalOfLexical(tagsBucket, tagNew)) {
-                TagUtils.createTag(tagsBucket, tagNew, index)
+            // Resolve canonical tag once; create new tag only if it doesn't already exist.
+            // This tag is deleted below after all matching notes are updated.
+            val existingTag = try {
+                tagsBucket.getObject(tagNewHash)
+            } catch (_: BucketObjectMissingException) {
+                null
             }
-            canonical
+            if (existingTag != null) {
+                existingTag.name
+            } else {
+                TagUtils.createTag(tagsBucket, tagNew, index)
+                tagNew
+            }
         }
 
         // Get all notes with old tag to update.
         val renameOnNotes = { notes: Query<Note> ->
             // The query is only a pre-filter: skip notes that don't hold the old tag in any case.
             notesBucket.changeNotes(notes, includeUnstored = true, { it.hasTagWithHash(tagOldHash) }) { note ->
+                val tags = note.tags
+                val tagHashes = HashSet<String>(tags.size)
+                val tagsNew = ArrayList<String>(tags.size)
+
                 // Create list of note's tags excluding every case variant of old tag.
-                val tagsNew = note.tags.filterTo(ArrayList<String>()) { TagUtils.hashTag(it) != tagOldHash }
+                for (tag in tags) {
+                    val hash = TagUtils.hashTag(tag)
+                    if (hash != tagOldHash) {
+                        tagsNew.add(tag)
+                        tagHashes.add(hash)
+                    }
+                }
 
                 // Add new tag if note doesn't already have same hashed tag.
-                if (tagsNew.none { TagUtils.hashTag(it) == tagNewHash }) {
+                if (tagNewHash !in tagHashes) {
                     tagsNew.add(tagNewOnNotes)
                 }
 

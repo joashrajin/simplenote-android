@@ -1028,12 +1028,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     fun clearSearch() {
         mViewModel.stopSearching()
         suggestionLayout.visibility = View.GONE
-        refreshList()
-
         if (mViewModel.hasSearchQuery()) {
             mViewModel.clearSearchQuery()
-            refreshList()
         }
+        refreshList()
     }
 
     fun addSearchItem(item: String, index: Int) {

@@ -55,7 +55,7 @@ class EditorRemoteChangeRandomTest {
             0, 1, 2 -> type()
             3, 4 -> receive()
             // The editor hears of changes late, or catches up.
-            5 -> if (app.changesToEditor.isHolding) app.changesToEditor.release() else app.changesToEditor.isHolding = true
+            5 -> with(app.changesToEditor) { if (isHolding) release() else isHolding = true }
             6 -> app.idle()
             // The autosave comes due.
             else -> app.idleFor(Duration.ofSeconds(3))

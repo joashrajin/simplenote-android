@@ -1155,7 +1155,7 @@ class NotesActivity :
             mSearchView!!.setQuery(searchQuery, false)
             mSearchMenuItem!!.expandActionView()
         } else {
-            updateSearchHint(selectedTag.getFilter())
+            updateSearchHint(NoteFilter.AllNotes)
         }
 
         mSearchView!!.setOnQueryTextListener(object : SearchView.OnQueryTextListener {

@@ -66,8 +66,9 @@ class NoteListViewModel @Inject constructor(
     var isSearching: Boolean = false
         private set
 
+    /** What a search is narrowed to. Every search starts on all notes, wherever it was opened. */
     val activeSearchFilter: NoteFilter
-        get() = _searchScope.value ?: filter
+        get() = _searchScope.value ?: NoteFilter.AllNotes
 
     private var refreshJob: Job? = null
     private var refreshSequence = 0L
@@ -95,7 +96,6 @@ class NoteListViewModel @Inject constructor(
         if (isSearching) {
             refreshListForSearch()
         } else {
-            _searchScope.value = filter
             launchRefresh(filter, pinnedFirst = true, fromNavSelect = fromNavSelect)
         }
     }
@@ -109,8 +109,10 @@ class NoteListViewModel @Inject constructor(
         )
     }
 
-    fun clearSearchScope() {
-        _searchScope.value = NoteFilter.AllNotes
+    fun clearSearchScope() = setSearchScope(NoteFilter.AllNotes)
+
+    fun setSearchScope(scope: NoteFilter) {
+        _searchScope.value = scope
         if (isSearching) {
             refreshListForSearch(debounce = false)
         }
@@ -232,10 +234,7 @@ class NoteListViewModel @Inject constructor(
     private fun readStringColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): String? =
         if (index >= 0) cursor.getString(index) else null
 
-    fun searchNotes(searchString: String, isSubmit: Boolean, initialFilter: NoteFilter? = null) {
-        if (!isSearching) {
-            _searchScope.value = initialFilter ?: filter
-        }
+    fun searchNotes(searchString: String, isSubmit: Boolean) {
         isSearching = true
         this.searchString = searchString
 
@@ -251,7 +250,7 @@ class NoteListViewModel @Inject constructor(
     fun stopSearching() {
         isSearching = false
         refreshJob?.cancel()
-        _searchScope.value = filter
+        _searchScope.value = NoteFilter.AllNotes
     }
 
     fun clearSearchQuery() {

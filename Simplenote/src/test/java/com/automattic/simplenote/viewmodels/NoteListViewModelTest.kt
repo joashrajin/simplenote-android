@@ -324,7 +324,31 @@ class NoteListViewModelTest {
     }
 
     @Test
-    fun searchSubmitPreservesActiveTagScopeAndClearSearchScopeWidensToAllNotes() {
+    fun aSearchCoversAllNotesWhereverItStartsAndStaysThatWayThroughASync() {
+        preferencesRepository.sort = SortOrder.MODIFIED_ASC
+        for (place in listOf(NoteFilter.InTag("shopping"), NoteFilter.Untagged, NoteFilter.Trash)) {
+            viewModel.stopSearching()
+            viewModel.clearSearchQuery()
+            notesRepository.results.add(NoteQueryResult.InvalidQuery)
+            viewModel.refreshList(place, false)
+            advanceUntilIdle()
+            notesRepository.requests.clear()
+
+            notesRepository.results.add(NoteQueryResult.InvalidQuery)
+            viewModel.searchNotes("hello", isSubmit = true)
+            advanceUntilIdle()
+            // What a sync or a save does.
+            notesRepository.results.add(NoteQueryResult.InvalidQuery)
+            viewModel.refreshList(place, false)
+            advanceUntilIdle()
+
+            val allNotes = NoteSearchRequest(NoteFilter.AllNotes, "hello", SortOrder.MODIFIED_ASC, pinnedFirst = false)
+            assertEquals(listOf(allNotes, allNotes), notesRepository.requests)
+        }
+    }
+
+    @Test
+    fun aNarrowedSearchIsWidenedToAllNotesAgain() {
         preferencesRepository.sort = SortOrder.MODIFIED_ASC
         notesRepository.results.add(NoteQueryResult.InvalidQuery)
         viewModel.refreshList(NoteFilter.InTag("shopping"), false)
@@ -335,13 +359,20 @@ class NoteListViewModelTest {
         advanceUntilIdle()
 
         notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.setSearchScope(NoteFilter.InTag("shopping"))
+        advanceUntilIdle()
+
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
         viewModel.clearSearchScope()
         advanceUntilIdle()
 
         assertEquals(
             listOf(
                 NoteSearchRequest(NoteFilter.InTag("shopping"), null, SortOrder.MODIFIED_ASC, pinnedFirst = true),
-                NoteSearchRequest(NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.MODIFIED_ASC, pinnedFirst = false),
+                NoteSearchRequest(NoteFilter.AllNotes, "hello tag:x", SortOrder.MODIFIED_ASC, pinnedFirst = false),
+                NoteSearchRequest(
+                    NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.MODIFIED_ASC, pinnedFirst = false,
+                ),
                 NoteSearchRequest(NoteFilter.AllNotes, "hello tag:x", SortOrder.MODIFIED_ASC, pinnedFirst = false),
             ),
             notesRepository.requests
@@ -361,6 +392,10 @@ class NoteListViewModelTest {
         viewModel.searchNotes("hello tag:x", isSubmit = true)
         advanceUntilIdle()
 
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.setSearchScope(NoteFilter.InTag("shopping"))
+        advanceUntilIdle()
+
         val filters = listOf(NoteFilter.InTag("shopping"), NoteFilter.Trash)
         for (filter in filters) {
             notesRepository.results.add(NoteQueryResult.InvalidQuery)
@@ -371,9 +406,16 @@ class NoteListViewModelTest {
         assertEquals(
             listOf(
                 NoteSearchRequest(NoteFilter.InTag("shopping"), null, SortOrder.CREATED_ASC, pinnedFirst = true),
-                NoteSearchRequest(NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false),
-                NoteSearchRequest(NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false),
-                NoteSearchRequest(NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false),
+                NoteSearchRequest(NoteFilter.AllNotes, "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false),
+                NoteSearchRequest(
+                    NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false,
+                ),
+                NoteSearchRequest(
+                    NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false,
+                ),
+                NoteSearchRequest(
+                    NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false,
+                ),
             ),
             notesRepository.requests
         )

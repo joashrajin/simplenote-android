@@ -91,7 +91,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private var currentSuggestions: List<Suggestion> = emptyList()
 
     /** What the chips on screen were built from. */
-    private var renderedChips: Pair<NoteFilter, List<Pair<Int, String>>>? = null
+    private var renderedChips: Triple<NoteFilter?, NoteFilter, List<Pair<Int, String>>>? = null
 
     val isSearching: Boolean
         get() = ::mViewModel.isInitialized && mViewModel.isSearching
@@ -618,35 +618,21 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             if (isShown) suggestion.type to name else null
         }
 
+        // Where the search was opened from.
+        val place = activeScope.takeIf { it != NoteFilter.AllNotes }
+            ?: (getActivity() as? NotesActivity)?.selectedTag?.getFilter()?.takeIf { it != NoteFilter.AllNotes }
         // This runs for every keystroke, which mostly leaves the chips as they are.
-        if (renderedChips == activeScope to suggestions) {
+        val chips = Triple(place, activeScope, suggestions)
+        if (renderedChips == chips) {
             return
         }
-        renderedChips = activeScope to suggestions
+        renderedChips = chips
 
         val inflater = LayoutInflater.from(requireContext())
         searchChipGroup.removeAllViews()
 
-        if (activeScope !is NoteFilter.AllNotes) {
-            val scopeLabel = when (activeScope) {
-                is NoteFilter.InTag -> activeScope.tagName
-                is NoteFilter.Untagged -> getString(R.string.untagged_notes)
-                is NoteFilter.Trash -> getString(R.string.trash)
-                is NoteFilter.AllNotes -> ""
-            }
-            val scopeChip = inflater.inflate(R.layout.search_scope_chip, searchChipGroup, false) as Chip
-            scopeChip.text = getString(R.string.search_scope_chip, scopeLabel)
-            scopeChip.closeIconContentDescription = getString(
-                R.string.search_scope_chip_remove_content_description,
-                scopeLabel,
-            )
-            val clearScopeAction = View.OnClickListener {
-                mViewModel.clearSearchScope()
-                (getActivity() as? NotesActivity)?.updateSearchHint(NoteFilter.AllNotes)
-            }
-            scopeChip.setOnCloseIconClickListener(clearScopeAction)
-            scopeChip.setOnClickListener(clearScopeAction)
-            searchChipGroup.addView(scopeChip)
+        if (place != null) {
+            searchChipGroup.addView(placeChip(inflater, place, activeScope != NoteFilter.AllNotes))
         }
 
         for ((type, rawName) in suggestions) {
@@ -697,6 +683,34 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         searchChipStrip.visibility = if (searchChipGroup.childCount > 0) View.VISIBLE else View.GONE
+    }
+
+    /** Narrows the search to the place it was opened from, or widens it again. */
+    private fun placeChip(inflater: LayoutInflater, place: NoteFilter, isSelected: Boolean): Chip {
+        val label = when (place) {
+            is NoteFilter.InTag -> place.tagName
+            NoteFilter.Untagged -> getString(R.string.untagged_notes)
+            NoteFilter.Trash -> getString(R.string.trash)
+            NoteFilter.AllNotes -> ""
+        }
+        val layout = if (isSelected) R.layout.search_scope_chip else R.layout.search_filter_chip
+        val chip = inflater.inflate(layout, searchChipGroup, false) as Chip
+        chip.text = getString(R.string.search_scope_chip, label)
+        // Checkable, so that TalkBack says whether it is selected.
+        chip.isCheckable = true
+        chip.isCheckedIconVisible = false
+        chip.isChecked = isSelected
+        val toggle = View.OnClickListener {
+            if (isSelected) mViewModel.clearSearchScope() else mViewModel.setSearchScope(place)
+        }
+        chip.setOnClickListener(toggle)
+        if (isSelected) {
+            chip.closeIconContentDescription = getString(R.string.search_scope_chip_remove_content_description, label)
+            chip.setOnCloseIconClickListener(toggle)
+        } else {
+            chip.isCloseIconVisible = false
+        }
+        return chip
     }
 
     private fun onNoteListUpdated(update: NoteListUpdate) {
@@ -1002,14 +1016,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         note.modificationDate = note.creationDate
         note.isMarkdownEnabled = PrefUtils.getBoolPref(getActivity(), PrefUtils.PREF_MARKDOWN_ENABLED, false)
 
-        // Tag the note only when a custom tag is selected (or active search scope is a tag). Go by
+        // Tag the note only when a custom tag is selected, or the search is narrowed to one. Go by
         // the filter, not the display name, so a custom tag named like "Trash" or "All Notes" is
         // still applied.
-        val activeFilter = if (::mViewModel.isInitialized && mViewModel.isSearching) {
-            mViewModel.activeSearchFilter
-        } else {
-            notesActivity.selectedTag.getFilter()
-        }
+        val searchScope = if (::mViewModel.isInitialized) mViewModel.activeSearchFilter else NoteFilter.AllNotes
+        val activeFilter = searchScope as? NoteFilter.InTag ?: notesActivity.selectedTag.getFilter()
         if (activeFilter is NoteFilter.InTag) {
             note.setTagString(activeFilter.tagName)
         }
@@ -1060,12 +1071,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     fun searchNotes(searchString: String, isSubmit: Boolean) {
-        val initialFilter = if (!mViewModel.isSearching) {
-            (getActivity() as? NotesActivity)?.selectedTag?.getFilter()
-        } else {
-            null
-        }
-        mViewModel.searchNotes(searchString, isSubmit, initialFilter)
+        mViewModel.searchNotes(searchString, isSubmit)
         renderSearchChips()
     }
 

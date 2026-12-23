@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.content.Context
+import android.os.Bundle
 import android.view.MenuItem
 import android.view.View
 import android.widget.TextView
@@ -29,11 +30,10 @@ import com.simperium.client.BucketObjectMissingException
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import java.util.concurrent.Executor
-import javax.inject.Inject
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -47,9 +47,12 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import java.util.concurrent.Executor
+import javax.inject.Inject
 
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -82,38 +85,146 @@ class NotesActivityLiveSearchTest {
     }
 
     @Test
-    fun expandingSearchInTagShowsDismissibleScopeChipAndDynamicHint() {
+    fun aSearchStartedInATagCoversAllNotesAndOffersTheTagAsAChip() {
         val activity = launchActivity()
         selectTag(activity, customTag(activity, "work"))
 
-        val searchMenuItem = searchMenuItem(activity)
-        searchMenuItem.expandActionView()
+        val searchView = openSearch(activity)
+        val fragment = activity.getNoteListFragment()
+        val target = activity.resources.getDimensionPixelSize(R.dimen.minimum_target)
+
+        assertEquals(activity.getString(R.string.search_hint), searchView.queryHint.toString())
+        assertEquals(NoteFilter.AllNotes, viewModel(fragment).activeSearchFilter)
+        assertEquals("In: work", placeChip(fragment).text.toString())
+        assertFalse(placeChip(fragment).isCloseIconVisible)
+        assertTrue(placeChip(fragment).height >= target)
+        assertTrue(placeChip(fragment).createAccessibilityNodeInfo().isCheckable)
+        assertFalse(placeChip(fragment).createAccessibilityNodeInfo().isChecked)
+
+        placeChip(fragment).performClick()
         ScreenshotHarness.settle()
 
-        val searchView = searchMenuItem.actionView as SearchView
         assertEquals("Search in work", searchView.queryHint.toString())
-
-        val fragment = activity.getNoteListFragment()
-        val chipStrip = fragment.requireView().findViewById<View>(R.id.search_chip_strip)
-        val chipGroup = fragment.requireView().findViewById<ChipGroup>(R.id.search_chip_group)
-        assertEquals(View.VISIBLE, chipStrip.visibility)
-
-        val scopeChip = chipGroup.getChildAt(0) as Chip
-        assertEquals("In: work", scopeChip.text.toString())
-        assertTrue(scopeChip.isCloseIconVisible)
-        assertTrue(scopeChip.height >= activity.resources.getDimensionPixelSize(R.dimen.minimum_target))
+        assertEquals(NoteFilter.InTag("work"), viewModel(fragment).activeSearchFilter)
+        assertTrue(placeChip(fragment).isCloseIconVisible)
+        assertTrue(placeChip(fragment).height >= target)
+        assertTrue(placeChip(fragment).createAccessibilityNodeInfo().isChecked)
         // TalkBack reads the chip by its text and the icon by what it removes.
         assertEquals(
             "Remove work filter",
-            scopeChip.accessibilityNodeProvider!!.createAccessibilityNodeInfo(1)!!.contentDescription.toString(),
+            placeChip(fragment).accessibilityNodeProvider!!.createAccessibilityNodeInfo(1)!!
+                .contentDescription.toString(),
         )
 
-        scopeChip.performCloseIconClick()
+        placeChip(fragment).performCloseIconClick()
         ScreenshotHarness.settle()
 
         assertEquals(activity.getString(R.string.search_hint), searchView.queryHint.toString())
         assertEquals(NoteFilter.AllNotes, viewModel(fragment).activeSearchFilter)
+        assertFalse(placeChip(fragment).isChecked)
     }
+
+    @Test
+    fun untaggedNotesAndTheTrashAreOfferedTooAndASecondTapWidensAgain() {
+        val activity = launchActivity()
+        val places = listOf(
+            NoteFilter.Untagged to activity.getString(R.string.untagged_notes),
+            NoteFilter.Trash to activity.getString(R.string.trash),
+        )
+        for ((place, name) in places) {
+            selectTag(activity, TagsAdapter(activity).TagMenuItem(3L, name, name, place))
+            openSearch(activity)
+            val fragment = activity.getNoteListFragment()
+            assertEquals(NoteFilter.AllNotes, viewModel(fragment).activeSearchFilter)
+            assertEquals("In: $name", placeChip(fragment).text.toString())
+
+            placeChip(fragment).performClick()
+            ScreenshotHarness.settle()
+            assertEquals(place, viewModel(fragment).activeSearchFilter)
+
+            placeChip(fragment).performClick()
+            ScreenshotHarness.settle()
+            assertEquals(NoteFilter.AllNotes, viewModel(fragment).activeSearchFilter)
+
+            placeChip(fragment).performClick()
+            searchMenuItem(activity).collapseActionView()
+            ScreenshotHarness.settle()
+            openSearch(activity)
+            assertEquals(NoteFilter.AllNotes, viewModel(fragment).activeSearchFilter)
+            searchMenuItem(activity).collapseActionView()
+            ScreenshotHarness.settle()
+        }
+    }
+
+    @Test
+    fun aRotationKeepsTheSearchAndItsChosenPlace() {
+        val activity = searchNarrowedToATagFor("milk")
+
+        RuntimeEnvironment.setQualifiers("+land")
+        activityControllers.single().configurationChange()
+        ScreenshotHarness.settle()
+
+        val item = searchMenuItem(activity)
+        assertTrue(item.isActionViewExpanded)
+        assertEquals("milk", (item.actionView as SearchView).query.toString())
+        assertEquals(NoteFilter.InTag("work"), viewModel(activity.getNoteListFragment()).activeSearchFilter)
+        assertTrue(placeChip(activity.getNoteListFragment()).isChecked)
+    }
+
+    @Test
+    fun aRecreationForAThemeChangeClearsTheSearchAndItsPlaceTogether() {
+        searchNarrowedToATagFor("milk")
+        val controller = activityControllers.single()
+
+        controller.recreate()
+        ScreenshotHarness.settle()
+
+        assertNeitherASearchNorANarrowedList(controller.get())
+    }
+
+    @Test
+    fun aRestoreAfterProcessDeathLeavesNeitherASearchNorItsPlace() {
+        searchNarrowedToATagFor("milk")
+        val state = Bundle()
+        activityControllers.single().pause().stop().saveInstanceState(state).destroy()
+        activityControllers.clear()
+
+        // A new process has no view model left over, only the saved state.
+        val restored = Robolectric.buildActivity(NotesActivity::class.java).create(state).start()
+            .restoreInstanceState(state).postCreate(state).resume().visible()
+        activityControllers += restored
+        ScreenshotHarness.settle()
+
+        assertNeitherASearchNorANarrowedList(restored.get())
+    }
+
+    private fun searchNarrowedToATagFor(query: String): NotesActivity {
+        val activity = launchActivity()
+        selectTag(activity, customTag(activity, "work"))
+        val searchView = openSearch(activity)
+        placeChip(activity.getNoteListFragment()).performClick()
+        searchView.setQuery(query, false)
+        ScreenshotHarness.settle()
+        return activity
+    }
+
+    private fun assertNeitherASearchNorANarrowedList(activity: NotesActivity) {
+        val fragment = activity.getNoteListFragment()
+        assertFalse(fragment.isSearching)
+        assertFalse(searchMenuItem(activity).isActionViewExpanded)
+        assertEquals(NoteFilter.AllNotes, fragment.searchScope)
+        assertEquals(View.GONE, fragment.requireView().findViewById<View>(R.id.search_chip_strip).visibility)
+    }
+
+    private fun openSearch(activity: NotesActivity): SearchView {
+        val item = searchMenuItem(activity)
+        item.expandActionView()
+        ScreenshotHarness.settle()
+        return item.actionView as SearchView
+    }
+
+    private fun placeChip(fragment: NoteListFragment): Chip =
+        fragment.requireView().findViewById<ChipGroup>(R.id.search_chip_group).getChildAt(0) as Chip
 
     @Test
     fun searchingTagAndTextFormatsCleanEmptyButtonAndAttachesTagOnNoteCreation() {
@@ -295,11 +406,11 @@ class NotesActivityLiveSearchTest {
         val activity = launchActivity()
         selectTag(activity, customTag(activity, "<b>work</b>"))
 
-        val searchMenuItem = searchMenuItem(activity)
-        searchMenuItem.expandActionView()
+        val searchView = openSearch(activity)
+        placeChip(activity.getNoteListFragment()).performClick()
         ScreenshotHarness.settle()
 
-        assertEquals("Search in <b>work</b>", (searchMenuItem.actionView as SearchView).queryHint.toString())
+        assertEquals("Search in <b>work</b>", searchView.queryHint.toString())
     }
 
     private fun launchActivity(): NotesActivity {

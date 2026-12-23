@@ -25,6 +25,7 @@ import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.BrowserUtils
+import com.automattic.simplenote.widgets.CheckableSpan
 import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.automattic.simplenote.widgets.SimplenoteEditText
 import dagger.hilt.android.internal.managers.ActivityComponentManager
@@ -54,6 +55,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowWebView
 import org.robolectric.util.ReflectionHelpers
+import java.util.Calendar
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -377,6 +379,87 @@ class MarkdownPreviewRenderingTest {
         assertEquals(1, dispatchCount.get())
         assertEquals(1, countingWebView.loadCount.get())
         assertTrue((countingWebView.lastLoadedHtml ?: "").contains("<h1>Remote Update While Hidden</h1>"))
+    }
+
+    // The preview is now rendered when it is opened, so anything that changes the text has to mark it stale.
+    @Test
+    fun returningToPreviewBeforeTheAutosaveShowsWhatWasJustTyped() {
+        val (activity, editor) = openStoredNote("typed-note", "# First")
+        selectTab(activity, 1)
+        waitForPreview(activity, "<h1>First</h1>")
+        selectTab(activity, 0)
+
+        forgetOtherStaleMarks(activity, editor)
+        ReflectionHelpers.getField<SimplenoteEditText>(editor, "mContentEditText").setText("# Typed")
+        selectTab(activity, 1)
+
+        waitForPreview(activity, "<h1>Typed</h1>")
+    }
+
+    @Test
+    fun returningToPreviewBeforeTheAutosaveShowsABoxThatWasJustTicked() {
+        val (activity, editor) = openStoredNote("ticked-note", "- [ ] task")
+        selectTab(activity, 1)
+        waitForPreview(activity, "task")
+        val unticked = previewHtml(activity)
+        selectTab(activity, 0)
+
+        val editText = ReflectionHelpers.getField<SimplenoteEditText>(editor, "mContentEditText")
+        forgetOtherStaleMarks(activity, editor)
+        editText.text.getSpans(0, editText.length(), CheckableSpan::class.java).single().onClick(editText)
+        selectTab(activity, 1)
+
+        waitUntil("the preview shows the ticked box") { previewHtml(activity) != unticked }
+    }
+
+    // A save that lands after a tab switch marks the preview stale too, which would hide a missing mark.
+    private fun forgetOtherStaleMarks(activity: NoteEditorActivity, editor: NoteEditorFragment) {
+        ReflectionHelpers.setField(activity.getNoteMarkdownFragment(), "mIsPreviewDirty", false)
+        ReflectionHelpers.setField(editor, "mIsMarkdownDirty", false)
+    }
+
+    private fun openStoredNote(key: String, content: String): Pair<NoteEditorActivity, NoteEditorFragment> {
+        val application: Simplenote = ApplicationProvider.getApplicationContext()
+        val note: Note = application.mBuckets.notes.newObject(key)
+        note.content = content
+        note.isMarkdownEnabled = true
+        note.modificationDate = Calendar.getInstance()
+        note.save()
+        val intent = Intent(application, NoteEditorActivity::class.java)
+            .putExtra(NoteEditorFragment.ARG_ITEM_ID, key)
+            .putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, true)
+        val controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
+        controllers.add(controller)
+        val activity = controller.get()
+        val editor = ReflectionHelpers.getField<NoteEditorFragment>(activity, "mNoteEditorFragment")
+        waitUntil("the editor shows the note") {
+            ReflectionHelpers.getField<Note?>(editor, "mNote") != null &&
+                !ReflectionHelpers.getField<Boolean>(editor, "mIsLoadingNote")
+        }
+        return activity to editor
+    }
+
+    private fun selectTab(activity: NoteEditorActivity, position: Int) {
+        activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem = position
+        idleMain()
+    }
+
+    private fun previewHtml(activity: NoteEditorActivity): String {
+        val preview = activity.getNoteMarkdownFragment().requireView().findViewById<WebView>(R.id.markdown)
+        return shadowOf(preview).lastLoadDataWithBaseURL?.data ?: ""
+    }
+
+    private fun waitForPreview(activity: NoteEditorActivity, expected: String) =
+        waitUntil("the preview contains $expected") { previewHtml(activity).contains(expected) }
+
+    // The note is read and the Markdown parsed off the main thread.
+    private fun waitUntil(what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (!condition()) {
+            assertTrue("Timed out waiting until $what", System.nanoTime() < deadline)
+            idleMain()
+            Thread.sleep(10)
+        }
     }
 
     private fun launchPhoneEditor(

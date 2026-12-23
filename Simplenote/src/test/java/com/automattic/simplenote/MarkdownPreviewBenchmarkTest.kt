@@ -198,7 +198,9 @@ class MarkdownPreviewBenchmarkTest {
         val section = buildString {
             appendLine("## Section Heading")
             appendLine()
-            appendLine("This paragraph contains **bold**, *italic*, `inline code`, and a [link](https://simplenote.com).")
+            appendLine(
+                "This paragraph contains **bold**, *italic*, `inline code`, and a [link](https://simplenote.com)."
+            )
             appendLine()
             appendLine("- [ ] Unchecked checklist item for benchmark coverage")
             appendLine("- [x] Checked checklist item for benchmark coverage")

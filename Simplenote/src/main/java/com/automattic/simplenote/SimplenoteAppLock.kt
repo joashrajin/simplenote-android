@@ -6,6 +6,7 @@ import android.content.Intent
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AuthUtils
+import com.automattic.simplenote.utils.IntentUtils
 import org.wordpress.passcodelock.DefaultAppLock
 import org.wordpress.passcodelock.PasscodeUnlockActivity
 
@@ -71,7 +72,7 @@ class SimplenoteAppLock(app: Application) : DefaultAppLock(app) {
 
         AuthUtils.logOut(activity)
 
-        val intent = Intent(activity, NotesActivity::class.java)
+        val intent = IntentUtils.maybeAliasedIntent(activity)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         activity.startActivity(intent)
     }

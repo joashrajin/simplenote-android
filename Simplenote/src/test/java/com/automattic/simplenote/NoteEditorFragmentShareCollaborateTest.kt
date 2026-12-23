@@ -125,7 +125,8 @@ class NoteEditorFragmentShareCollaborateTest {
         ReflectionHelpers.setField(fragment, "mNote", note)
         ReflectionHelpers.callInstanceMethod<Unit>(fragment, "showShareSheet")
         idle()
-        val shareSheet = ReflectionHelpers.getField<ShareBottomSheetDialog>(fragment, "mShareBottomSheet")
+        val shareSheet =
+            activity.supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
         assertTrue(shareSheet.isAdded)
         assertTrue(shareSheet.dialog!!.isShowing)
         return shareSheet

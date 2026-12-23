@@ -75,6 +75,11 @@ class NoteEditorFragmentDetectLinksTest {
         preferences.edit(commit = true) { putBoolean(PrefUtils.PREF_DETECT_LINKS, false) }
 
         openNote()
+        // Links are found in the background, so a search started by mistake needs time to show.
+        repeat(25) {
+            Thread.sleep(20)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
 
         assertEquals(emptyList<String>(), links())
         assertFalse(preferences.getBoolean(PrefUtils.PREF_DETECT_LINKS, true))

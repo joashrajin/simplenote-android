@@ -63,6 +63,7 @@ class WidgetNoteOpenFlagsTest {
         ScreenshotDataOverrides.simperium = mock { on { user } doReturn signedInUser }
         ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
             override suspend fun getNote(key: String): Note = note
+            override suspend fun lookUpNote(key: String): Note = note
             override suspend fun search(request: NoteSearchRequest): NoteQueryResult =
                 NoteQueryResult.Notes(cursorOf(note), searchSnapshot = null)
         }

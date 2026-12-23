@@ -7,7 +7,6 @@ import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.models.getAllUnstored
-import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.hasUnstoredChanges
@@ -20,13 +19,13 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -73,6 +72,14 @@ class SimperiumNotesRepository @Inject constructor(
 
     override suspend fun getStoredNote(key: String): Note? = withContext(ioDispatcher) {
         getStoredOrSkip(key)
+    }
+
+    override suspend fun lookUpNote(key: String): Note? = withContext(ioDispatcher) {
+        notesBucket.getUnstored(key) ?: try {
+            notesBucket.get(key)
+        } catch (exception: BucketObjectMissingException) {
+            null
+        }
     }
 
     // The LoadNoteTask fallback: a note the bucket cannot get yet may still sit in the object store.

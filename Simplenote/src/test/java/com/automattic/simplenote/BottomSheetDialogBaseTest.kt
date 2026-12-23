@@ -10,6 +10,8 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -18,9 +20,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Pins what the editor sheets inherit from [BottomSheetDialogBase]: a retained instance and, on API levels that
- * still honour bar colours (34 here), a sheet navigation bar painted in the sheet surface colour with icons that
- * follow the theme's lightness.
+ * Pins what the editor sheets inherit from [BottomSheetDialogBase]: standard FragmentFactory recreation across
+ * configuration changes and, on API levels that still honour bar colours (34 here), a sheet navigation bar painted
+ * in the sheet surface colour with icons that follow the theme's lightness.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -30,10 +32,27 @@ class BottomSheetDialogBaseTest {
     val hiltRule = HiltAndroidRule(this)
 
     @Test
-    fun sheetIsRetainedAcrossConfigurationChanges() {
-        withShownSheet(darkMode = false) { sheet ->
-            @Suppress("DEPRECATION")
-            assertTrue(sheet.retainInstance)
+    fun sheetRecreatesAndStaysVisibleAcrossConfigurationChanges() {
+        val scenario: ActivityScenario<TagsActivity> =
+            ScreenshotHarness.launchSettled(TagsActivity::class.java, AppStyle.DEFAULT, darkMode = false)
+        scenario.use {
+            lateinit var original: BottomSheetDialogBase
+            it.onActivity { activity ->
+                original = BottomSheetDialogBase()
+                original.showNow(activity.supportFragmentManager, "base-sheet")
+            }
+            ScreenshotHarness.settle()
+
+            it.recreate()
+            ScreenshotHarness.settle()
+
+            it.onActivity { activity ->
+                val recreated = activity.supportFragmentManager.findFragmentByTag("base-sheet")
+                    as? BottomSheetDialogBase
+                assertNotNull(recreated)
+                assertNotSame(original, recreated)
+                assertTrue(recreated!!.dialog!!.isShowing)
+            }
         }
     }
 

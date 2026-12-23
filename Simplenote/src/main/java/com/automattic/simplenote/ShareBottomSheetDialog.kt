@@ -1,71 +1,30 @@
 package com.automattic.simplenote
 
-import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.Toast
-import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import com.automattic.simplenote.databinding.BottomSheetShareBinding
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.utils.BrowserUtils
+import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 
-/**
- * Shows the ways to share a note and reports the choice to the editor that opened it. The system can rebuild the sheet
- * without that editor: from saved state after the process was killed, or as the retained instance after a
- * configuration change the activity does not handle, such as dark mode. Such a sheet closes itself without a dialog.
- */
-class ShareBottomSheetDialog() : BottomSheetDialogBase() {
-    private var fragment: Fragment? = null
-    private var listener: ShareSheetListener? = null
-    private var isWithoutEditor = false
+class ShareBottomSheetDialog : BottomSheetDialogBase() {
     private lateinit var publishButton: TextView
     private lateinit var unpublishButton: TextView
     private lateinit var wordPressButton: TextView
-
-    constructor(fragment: Fragment, listener: ShareSheetListener) : this() {
-        this.fragment = fragment
-        this.listener = listener
-    }
-
-    override fun onAttach(context: Context) {
-        super.onAttach(context)
-
-        // The editor that showed this sheet is added while the sheet attaches. A rebuilt sheet has no editor, or
-        // keeps the destroyed editor of the activity it outlived.
-        isWithoutEditor = fragment?.isAdded != true
-        if (isWithoutEditor) {
-            fragment = null
-            listener = null
-            showsDialog = false
-        }
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        // DialogFragment reads showsDialog again from the saved state.
-        if (isWithoutEditor) {
-            showsDialog = false
-        }
-    }
-
-    override fun onStart() {
-        super.onStart()
-
-        if (isWithoutEditor) {
-            dismissAllowingStateLoss()
-        }
-    }
+    private lateinit var publishedLinkContainer: View
+    private lateinit var publishedUrlText: TextView
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         dialog?.let { dialog ->
-            dialog.setOnDismissListener { listener?.onShareDismissed() }
+            dialog.setOnDismissListener { sendAction(ACTION_DISMISSED) }
 
             // Expand fully so the default peek height does not clip the action labels in landscape.
             dialog.setOnShowListener { dialogInterface ->
@@ -75,14 +34,48 @@ class ShareBottomSheetDialog() : BottomSheetDialogBase() {
             }
 
             dialog.setContentView(R.layout.bottom_sheet_share)
-            val binding = BottomSheetShareBinding.bind(dialog.findViewById(R.id.share_custom_buttons))
+            val binding = BottomSheetShareBinding.bind(dialog.findViewById(R.id.share_sheet_root))
             val collaborateButton = binding.shareCollaborateButton
             val shareOtherButton = binding.shareOtherButton
+            val copyLinkButton = binding.shareCopyLinkButton
+            val openLinkButton = binding.shareOpenLinkButton
+            publishedLinkContainer = binding.sharePublishedLinkContainer
+            publishedUrlText = binding.sharePublishedUrl
             publishButton = binding.sharePublishButton
             unpublishButton = binding.shareUnpublishButton
             wordPressButton = binding.shareWpPost
 
-            collaborateButton.setOnClickListener { listener?.onShareCollaborateClicked() }
+            showPublishedState()
+
+            copyLinkButton.setOnClickListener { view ->
+                val context = context ?: return@setOnClickListener
+                val url = publishedUrl()
+                if (url.isEmpty()) {
+                    return@setOnClickListener
+                }
+
+                val copied = BrowserUtils.copyToClipboard(context, url)
+                if (copied) {
+                    HapticFeedbackUtils.performConfirm(view)
+                } else {
+                    HapticFeedbackUtils.performReject(view)
+                }
+                sendAction(ACTION_COPY_LINK, copied)
+                dismissAllowingStateLoss()
+            }
+
+            openLinkButton.setOnClickListener {
+                val context = context ?: return@setOnClickListener
+                val url = publishedUrl()
+                if (url.isEmpty()) {
+                    return@setOnClickListener
+                }
+
+                BrowserUtils.launchBrowserOrShowError(context, url)
+                dismissAllowingStateLoss()
+            }
+
+            collaborateButton.setOnClickListener { sendAction(ACTION_COLLABORATE) }
 
             publishButton.setOnClickListener {
                 val context = context ?: return@setOnClickListener
@@ -91,7 +84,7 @@ class ShareBottomSheetDialog() : BottomSheetDialogBase() {
                     return@setOnClickListener
                 }
 
-                listener?.onSharePublishClicked()
+                sendAction(ACTION_PUBLISH)
             }
 
             unpublishButton.setOnClickListener {
@@ -101,13 +94,13 @@ class ShareBottomSheetDialog() : BottomSheetDialogBase() {
                     return@setOnClickListener
                 }
 
-                listener?.onShareUnpublishClicked()
+                sendAction(ACTION_UNPUBLISH)
             }
 
-            wordPressButton.setOnClickListener { listener?.onWordPressPostClicked() }
+            wordPressButton.setOnClickListener { sendAction(ACTION_WORDPRESS_POST) }
 
             shareOtherButton.setOnClickListener {
-                listener?.onShareOtherClicked()
+                sendAction(ACTION_OTHER)
                 dismissAllowingStateLoss()
             }
         }
@@ -116,34 +109,70 @@ class ShareBottomSheetDialog() : BottomSheetDialogBase() {
     }
 
     fun show(manager: FragmentManager, note: Note?) {
-        if (note == null || fragment?.isAdded != true || manager.isStateSaved ||
-            isAdded || manager.findFragmentByTag(TAG) != null
-        ) {
+        if (note == null || manager.isStateSaved || isAdded || manager.findFragmentByTag(TAG) != null) {
             return
         }
 
+        arguments = Bundle().apply {
+            putBoolean(ARG_IS_PUBLISHED, note.isPublished)
+            putString(ARG_PUBLISHED_URL, note.publishedUrl)
+        }
         showNow(manager, TAG)
+    }
 
-        if (note.isPublished) {
-            publishButton.visibility = View.GONE
-            unpublishButton.visibility = View.VISIBLE
-        } else {
-            publishButton.visibility = View.VISIBLE
-            unpublishButton.visibility = View.GONE
+    /** The note may have been published or unpublished elsewhere before the system rebuilt this sheet. */
+    fun updatePublishedState(isPublished: Boolean, publishedUrl: String) {
+        arguments?.apply {
+            putBoolean(ARG_IS_PUBLISHED, isPublished)
+            putString(ARG_PUBLISHED_URL, publishedUrl)
+        }
+        if (::unpublishButton.isInitialized) {
+            showPublishedState()
         }
     }
 
-    interface ShareSheetListener {
-        fun onShareCollaborateClicked()
-        fun onShareDismissed()
-        fun onShareOtherClicked()
-        fun onSharePublishClicked()
-        fun onShareUnpublishClicked()
-        fun onWordPressPostClicked()
+    private fun isPublished(): Boolean = arguments?.getBoolean(ARG_IS_PUBLISHED, false) == true
+
+    private fun publishedUrl(): String =
+        if (isPublished()) arguments?.getString(ARG_PUBLISHED_URL).orEmpty() else ""
+
+    private fun showPublishedState() {
+        val isPublished = isPublished()
+        publishedUrlText.text = publishedUrl()
+        publishedLinkContainer.visibility = if (isPublished) View.VISIBLE else View.GONE
+        publishButton.visibility = if (isPublished) View.GONE else View.VISIBLE
+        unpublishButton.visibility = if (isPublished) View.VISIBLE else View.GONE
+    }
+
+    private fun sendAction(action: String, copied: Boolean = false) {
+        if (!isAdded) {
+            return
+        }
+        parentFragmentManager.setFragmentResult(
+            REQUEST_KEY,
+            Bundle().apply {
+                putString(RESULT_ACTION, action)
+                putBoolean(RESULT_COPIED, copied)
+            },
+        )
     }
 
     companion object {
         @JvmField
         val TAG: String = ShareBottomSheetDialog::class.java.simpleName
+
+        const val REQUEST_KEY = "share_bottom_sheet_action"
+        const val RESULT_ACTION = "action"
+        const val RESULT_COPIED = "copied"
+        const val ACTION_COLLABORATE = "collaborate"
+        const val ACTION_COPY_LINK = "copy_link"
+        const val ACTION_DISMISSED = "dismissed"
+        const val ACTION_OTHER = "other"
+        const val ACTION_PUBLISH = "publish"
+        const val ACTION_UNPUBLISH = "unpublish"
+        const val ACTION_WORDPRESS_POST = "wordpress_post"
+
+        private const val ARG_IS_PUBLISHED = "is_published"
+        private const val ARG_PUBLISHED_URL = "published_url"
     }
 }

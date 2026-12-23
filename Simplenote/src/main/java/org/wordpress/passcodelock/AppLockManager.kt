@@ -1,30 +1,9 @@
 package org.wordpress.passcodelock
 
-import android.app.Application
-
 class AppLockManager private constructor() {
     private var currentAppLocker: AbstractAppLock? = null
 
-    fun enableDefaultAppLockIfAvailable(currentApp: Application) {
-        if (!DefaultAppLock.isSupportedApi()) return
-
-        val existing = currentAppLocker
-        if (existing != null) {
-            if (existing is DefaultAppLock) {
-                return
-            }
-            existing.disable()
-        }
-
-        val lock = DefaultAppLock(currentApp)
-        currentAppLocker = lock
-        lock.enable()
-    }
-
-    fun isDefaultLock(): Boolean = currentAppLocker is DefaultAppLock
-
-    fun isAppLockFeatureEnabled(): Boolean =
-        currentAppLocker != null && (!isDefaultLock() || DefaultAppLock.isSupportedApi())
+    fun isAppLockFeatureEnabled(): Boolean = currentAppLocker != null
 
     fun setCurrentAppLock(newAppLocker: AbstractAppLock?) {
         currentAppLocker?.disable()
@@ -32,10 +11,6 @@ class AppLockManager private constructor() {
     }
 
     fun getAppLock(): AbstractAppLock? = currentAppLocker
-
-    fun setExtendedTimeout() {
-        currentAppLocker?.setOneTimeTimeout(AbstractAppLock.EXTENDED_TIMEOUT_S)
-    }
 
     companion object {
         @Volatile

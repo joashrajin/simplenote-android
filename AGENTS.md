@@ -20,7 +20,7 @@ This file provides guidance to coding agents when working with code in this repo
 
 ```
 :Simplenote       — Main application (com.automattic.simplenote)
-:PasscodeLock     — Passcode lock library (org.wordpress.passcodelock)
+:baselineprofile  — Baseline profile generator and startup benchmarks (com.automattic.simplenote.baselineprofile)
 ```
 
 ### Code Navigation (package: `com.automattic.simplenote`)
@@ -42,7 +42,7 @@ This file provides guidance to coding agents when working with code in this repo
 | Instrumented tests                | `Simplenote/src/androidTest/java/.../simplenote/`                |
 | Release config / versioning       | `version.properties` (root)                                      |
 | Fastlane / release automation     | `fastlane/`                                                      |
-| CI pipelines                      | `.buildkite/pipeline.yml`, `.buildkite/release-pipelines/`       |
+| CI pipelines                      | `.github/workflows/android-ci.yml`, `.buildkite/pipeline.yml`, `.buildkite/release-pipelines/` |
 
 ### Key Architectural Patterns
 
@@ -84,7 +84,7 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Build individual modules
 ./gradlew :Simplenote:assembleDebug
-./gradlew :PasscodeLock:assembleDebug
+./gradlew :baselineprofile:assemble
 
 # Install on device
 ./gradlew :Simplenote:installDebug
@@ -94,6 +94,9 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Lint (individual modules)
 ./gradlew :Simplenote:lintDebug
+
+# Unit tests and Roborazzi screenshot verification in one pass (matches CI)
+./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
 
 # Unit tests (all modules)
 ./gradlew --stacktrace testDebugUnitTest
@@ -106,12 +109,19 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Specific test method
 ./gradlew :Simplenote:testDebugUnitTest --tests "com.automattic.simplenote.viewmodels.TagsViewModelTest.testMethodName" --info
+
+# Verify release R8 minification (no release signing secrets required)
+./gradlew --stacktrace :Simplenote:minifyReleaseWithR8
+
+# Verify all GitHub Actions workflows pin external references to 40-character commit SHAs
+./tools/check-workflow-pinning.sh
 ```
 
 ### Build Configuration
 
 - Versions defined in root `build.gradle` (Kotlin, AGP, Hilt, Sentry versions) and `version.properties` (app version)
-- Java 11 target (`compileOptions` 11; AGP 9 built-in Kotlin derives `jvmTarget` from it)
+- JDK runtime pinned in `.java-version` for local and CI builds (currently JDK 21)
+- Java 11 bytecode target (`compileOptions` 11; AGP 9 built-in Kotlin derives `jvmTarget` from it)
 - ViewBinding enabled
 - Max line length: 120 characters (`.editorconfig`)
 - No ktlint or detekt Gradle plugins — lint checking via Android Lint only

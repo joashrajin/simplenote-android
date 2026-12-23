@@ -51,10 +51,6 @@ def gitDescribe() {
     gitOutput('describe', '--always', '--dirty=-dirty')
 }
 
-def gitVersion() {
-    (gitDescribe() =~ /^v/).replaceFirst('')
-}
-
 ext {
     // 5.x (5.8.0 and 5.12.2 tried) fails to apply on AGP 9: it looks up the removed AppExtension.
     sentryVersion = '6.27.0'
@@ -103,10 +99,12 @@ subprojects {
     }
 }
 
-// Matches requested tasks, not the task graph: `lintRelease` and `minifyReleaseWithR8` must keep
-// working without secrets.
-def requestsReleaseArtifact = gradle.startParameter.taskNames.any {
-    it.tokenize(":").last() ==~ /(assemble|bundle).*Release/
+// Matches requested tasks for :Simplenote (or unqualified tasks), not the task graph:
+// `lintRelease`, `minifyReleaseWithR8`, and `:baselineprofile` tasks must keep working without secrets.
+def requestsReleaseArtifact = gradle.startParameter.taskNames.any { taskName ->
+    def parts = taskName.tokenize(":")
+    def isSimplenoteOrUnqualified = parts.size() == 1 || (parts.size() == 2 && parts[0] == "Simplenote")
+    isSimplenoteOrUnqualified && parts.last() ==~ /(assemble|bundle).*Release/
 }
 
 if (requestsReleaseArtifact && !uploadKeyAvailable) {

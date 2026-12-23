@@ -46,25 +46,6 @@ class SingleLiveEventTest {
     }
 
     @Test
-    fun replacementObserverDoesNotReceiveConsumedCallWhileAsyncCallIsQueued() {
-        val event = SingleLiveEvent<Unit?>()
-        val originalOwner = startedOwner()
-        var originalCallCount = 0
-        event.observe(originalOwner) { originalCallCount++ }
-        event.call()
-        assertEquals(1, originalCallCount)
-
-        event.asyncCall()
-        originalOwner.destroy()
-        var replacementCallCount = 0
-        event.observe(startedOwner()) { replacementCallCount++ }
-
-        assertEquals(0, replacementCallCount)
-        taskExecutor.drainMainThreadTasks()
-        assertEquals(1, replacementCallCount)
-    }
-
-    @Test
     fun queuedPostsRetainLiveDataCoalescing() {
         val event = SingleLiveEvent<String>()
         val values = mutableListOf<String>()

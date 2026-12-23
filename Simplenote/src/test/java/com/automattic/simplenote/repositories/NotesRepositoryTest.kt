@@ -2,6 +2,7 @@ package com.automattic.simplenote.repositories
 
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.NotesBucketFixture
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
@@ -15,6 +16,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -25,6 +28,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -133,6 +137,82 @@ class NotesRepositoryTest {
         assertTrue(repository.hasUnsyncedNotes())
 
         verify(objectStore, times(1)).moveToNext()
+        verify(objectStore).close()
+    }
+
+    @Test
+    fun hasUnsyncedNotesWithSyncTimesDetectsAllUnsyncedStatesWithZeroCursorReads() = runTest {
+        val fixture = NotesBucketFixture()
+        var storeReads = 0
+        fixture.store.afterRead = { storeReads++ }
+        val repo = SimperiumNotesRepository(
+            fixture.bucket,
+            SearchQueryBuilder(),
+            coroutinesTestRule.testDispatcher,
+            fixture.noteSyncTimes,
+        )
+
+        fixture.addSyncedNote("synced", "synced")
+        storeReads = 0
+        assertFalse(repo.hasUnsyncedNotes())
+        assertEquals(0, storeReads)
+
+        // Newly created (unstored in NoteWriteQueue)
+        repo.createNote("new content", "new-key")
+        assertTrue(repo.hasUnsyncedNotes())
+        assertEquals(0, storeReads)
+
+        // Stored and queued in Simperium local queue
+        fixture.pool.runAll()
+        fixture.noteSyncTimes.bucketListener.onLocalQueueChange(fixture.bucket, setOf("new-key"))
+        storeReads = 0
+        assertTrue(repo.hasUnsyncedNotes())
+        assertEquals(0, storeReads)
+
+        // Synced again
+        fixture.noteSyncTimes.bucketListener.onLocalQueueChange(fixture.bucket, emptySet())
+        assertFalse(repo.hasUnsyncedNotes())
+        assertEquals(0, storeReads)
+
+        // Modified (unstored in NoteWriteQueue)
+        val existing = fixture.bucket.get("synced")
+        existing.content = "edited"
+        existing.save()
+        storeReads = 0
+        assertTrue(repo.hasUnsyncedNotes())
+        assertEquals(0, storeReads)
+
+        fixture.pool.runAll()
+        fixture.noteSyncTimes.bucketListener.onLocalQueueChange(fixture.bucket, emptySet())
+        assertFalse(repo.hasUnsyncedNotes())
+
+        // Pending delete in NoteWriteQueue
+        repo.permanentlyDelete("synced")
+        storeReads = 0
+        assertTrue(repo.hasUnsyncedNotes())
+        assertEquals(0, storeReads)
+
+        // Restored unsent key at startup
+        fixture.pool.runAll()
+        fixture.noteSyncTimes.bucketListener.onLocalQueueChange(fixture.bucket, setOf("restored-key"))
+        storeReads = 0
+        assertTrue(repo.hasUnsyncedNotes())
+        assertEquals(0, storeReads)
+    }
+
+    @Test
+    fun getStoredNoteMissWithPopulatedCursorKeysDoesNotDeserializeUnrelatedNotes() = runTest {
+        whenever(notesBucket.get("missing")).thenThrow(BucketObjectMissingException())
+        val objectStore = mock<Bucket.ObjectCursor<Note>>()
+        whenever(notesBucket.allObjects()).thenReturn(objectStore)
+        var index = -1
+        val keys = listOf("key1", "key2", "key3")
+        whenever(objectStore.moveToNext()).thenAnswer { ++index < keys.size }
+        whenever(objectStore.simperiumKey).thenAnswer { keys[index] }
+
+        assertNull(repository.getStoredNote("missing"))
+
+        verify(objectStore, never()).getObject()
         verify(objectStore).close()
     }
 

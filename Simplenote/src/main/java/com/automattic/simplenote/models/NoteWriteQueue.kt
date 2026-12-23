@@ -34,9 +34,15 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
             get() = isDelete || waitingDelete != null
     }
 
+    internal class BulkChangeTracker {
+        val mutatedKeys = HashSet<String>()
+        var allKeysInvalidated = false
+    }
+
     private val lock = Any()
     private val writes = HashMap<String, Writes>()
     private val deletedKeys = HashSet<String>()
+    private val activeTrackers = ArrayList<BulkChangeTracker>()
 
     // Deleted before the bucket downloaded its index, which can store a note again without a report.
     private val keysBeforeIndex = HashSet<String>()
@@ -62,6 +68,36 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     internal fun hasDeleted(key: String): Boolean =
         synchronized(lock) { key in deletedKeys && key !in keysBeforeIndex }
 
+    internal fun startTrackingChanges(): BulkChangeTracker = BulkChangeTracker().also { tracker ->
+        synchronized(lock) { activeTrackers.add(tracker) }
+    }
+
+    internal fun stopTrackingChanges(tracker: BulkChangeTracker) {
+        synchronized(lock) { activeTrackers.remove(tracker) }
+    }
+
+    internal fun needsRefresh(tracker: BulkChangeTracker, key: String, fromUnstored: Boolean): Boolean =
+        synchronized(lock) {
+            tracker.allKeysInvalidated ||
+                key in tracker.mutatedKeys ||
+                key in deletedKeys ||
+                (!fromUnstored && key in writes)
+        }
+
+    // Call with the lock held.
+    private fun recordKeyMutation(key: String) {
+        for (i in activeTrackers.indices) {
+            activeTrackers[i].mutatedKeys.add(key)
+        }
+    }
+
+    // Call with the lock held.
+    private fun invalidateAllTrackers() {
+        for (i in activeTrackers.indices) {
+            activeTrackers[i].allKeysInvalidated = true
+        }
+    }
+
     internal fun save(note: Note) {
         val key = note.simperiumKey
 
@@ -78,6 +114,7 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
                 return
             }
 
+            recordKeyMutation(key)
             val pending = writes[key]
 
             if (pending == null) {
@@ -97,6 +134,7 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     internal fun delete(note: Note) {
         val key = note.simperiumKey
         val isNext = synchronized(lock) {
+            recordKeyMutation(key)
             val pending = writes[key]
             deletedKeys.add(key)
             keysBeforeIndex.remove(key)
@@ -118,7 +156,10 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 
     /** A new note can have the key of a deleted one. Its saves wait for the delete. */
     internal fun onCreated(key: String) {
-        synchronized(lock) { deletedKeys.remove(key) }
+        synchronized(lock) {
+            recordKeyMutation(key)
+            deletedKeys.remove(key)
+        }
     }
 
     override fun onSaveObject(bucket: Bucket<Note>?, note: Note?) = onReported(note, isDelete = false)
@@ -131,7 +172,10 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
      */
     override fun onBeforeUpdateObject(bucket: Bucket<Note>?, note: Note?) {
         val key = note?.simperiumKey ?: return
-        val handedOver = synchronized(lock) { writes[key]?.newest.takeIf { it === writes[key]?.handedOver } } ?: return
+        val handedOver = synchronized(lock) {
+            recordKeyMutation(key)
+            writes[key]?.newest.takeIf { it === writes[key]?.handedOver }
+        } ?: return
 
         if (handedOver.hasSameProperties(note)) {
             synchronized(lock) {
@@ -143,21 +187,30 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     override fun onNetworkChange(bucket: Bucket<Note>?, type: ChangeType?, key: String?) {
         synchronized(lock) {
             when (type) {
-                ChangeType.REMOVE -> writes[key]?.newest = null
+                ChangeType.REMOVE -> {
+                    if (key != null) recordKeyMutation(key)
+                    writes[key]?.newest = null
+                }
                 // Another device brought the note back. A delete still on its way removes it again.
-                ChangeType.INSERT, ChangeType.MODIFY ->
+                ChangeType.INSERT, ChangeType.MODIFY -> {
+                    if (key != null) recordKeyMutation(key)
                     if (writes[key]?.isDeletePending != true) {
                         deletedKeys.remove(key)
                     }
+                }
                 ChangeType.RESET -> {
                     resetCount++
+                    invalidateAllTrackers()
                     // Logging out: these belong to the account that is gone, and the bucket won't report the ones it
                     // has, which BackgroundWrites discards.
                     writes.clear()
                     deletedKeys.clear()
                     keysBeforeIndex.clear()
                 }
-                ChangeType.INDEX -> keysBeforeIndex.addAll(deletedKeys)
+                ChangeType.INDEX -> {
+                    invalidateAllTrackers()
+                    keysBeforeIndex.addAll(deletedKeys)
+                }
                 else -> Unit
             }
         }
@@ -166,6 +219,7 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     /** [note] was saved or deleted while the bucket was being emptied, which can be after its [ChangeType.RESET]. */
     internal fun onDiscarded(note: Note) {
         synchronized(lock) {
+            recordKeyMutation(note.simperiumKey)
             if (writes[note.simperiumKey]?.handedOver === note) {
                 writes.remove(note.simperiumKey)
             }
@@ -175,6 +229,7 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     private fun onReported(note: Note?, isDelete: Boolean) {
         val key = note?.simperiumKey ?: return
         val next = synchronized(lock) {
+            recordKeyMutation(key)
             val pending = writes[key]
 
             if (pending == null || pending.handedOver !== note || pending.isDelete != isDelete) {
@@ -275,7 +330,7 @@ fun Bucket<Note>.getNewest(key: String): Note = getUnstored(key) ?: get(key)
 fun Bucket<Note>.anyNote(query: Query<Note>, isWanted: (Note) -> Boolean): Boolean {
     // Before the query, so that a save stored in between is in one of the two.
     val unstored = (schema as? Note.Schema)?.writeQueue?.allNewest().orEmpty()
-    return unstored.any(isWanted) || query.readAll(isWanted).isNotEmpty()
+    return unstored.any(isWanted) || query.anyMatch(isWanted)
 }
 
 /** How often the bucket was emptied, which logging out does. */
@@ -298,28 +353,59 @@ fun Bucket<Note>.changeNotes(
 ): Boolean {
     val queue = (schema as? Note.Schema)?.writeQueue
     val resetCount = queue?.resetCount
-    // Before the query, so that a save stored in between is in one of the two.
-    val unstored = if (includeUnstored) queue?.allNewest().orEmpty().filter(isWanted) else emptyList()
-    val notes = (unstored + query.readAll(isWanted)).distinctBy { it.simperiumKey }
-    // The bucket finds these in a query but can't get them, so they are no sign of a deleted note.
-    val keysWithoutGhost = notes.filter { it.isNew && !containsKey(it.simperiumKey) }.map { it.simperiumKey }.toSet()
+    val tracker = queue?.startTrackingChanges()
+    try {
+        // Before the query, so that a save stored in between is in one of the two.
+        val unstored = if (includeUnstored) queue?.allNewest().orEmpty().filter(isWanted) else emptyList()
+        val unstoredKeys = if (unstored.isEmpty()) {
+            emptySet()
+        } else {
+            unstored.mapTo(HashSet(unstored.size)) { it.simperiumKey }
+        }
+        val notes = (unstored + query.readAll(isWanted)).distinctBy { it.simperiumKey }
+        // The bucket finds these in a query but can't get them, so they are no sign of a deleted note.
+        val keysWithoutGhost = notes.filter { it.isNew && !containsKey(it.simperiumKey) }.map { it.simperiumKey }.toSet()
 
-    for (note in notes) {
-        if (queue?.resetCount != resetCount) {
-            return false
+        for (note in notes) {
+            if (queue?.resetCount != resetCount) {
+                return false
+            }
+
+            val key = note.simperiumKey
+            val needsRefresh = queue == null || tracker == null ||
+                queue.needsRefresh(tracker, key, fromUnstored = key in unstoredKeys)
+            val newest = if (needsRefresh) {
+                try {
+                    getNewest(key)
+                } catch (_: BucketObjectMissingException) {
+                    note.takeIf { key in keysWithoutGhost }
+                }
+            } else {
+                note
+            }
+
+            // What was saved since the read can have made the note unwanted.
+            newest?.takeIf(isStillWanted)?.let(change)
         }
 
-        val newest = try {
-            getNewest(note.simperiumKey)
-        } catch (_: BucketObjectMissingException) {
-            note.takeIf { it.simperiumKey in keysWithoutGhost }
+        return queue?.resetCount == resetCount
+    } finally {
+        if (queue != null && tracker != null) {
+            queue.stopTrackingChanges(tracker)
         }
-
-        // What was saved since the read can have made the note unwanted.
-        newest?.takeIf(isStillWanted)?.let(change)
     }
+}
 
-    return queue?.resetCount == resetCount
+/** Whether any row of the query matches [isWanted], stopping on the first match. */
+private fun Query<Note>.anyMatch(isWanted: (Note) -> Boolean): Boolean = readAgainWhileRowsChange {
+    execute().use { cursor ->
+        while (cursor.moveToNext()) {
+            if (isWanted(cursor.getObject())) {
+                return@use true
+            }
+        }
+        false
+    }
 }
 
 /** The notes of every row that [isWanted]. */

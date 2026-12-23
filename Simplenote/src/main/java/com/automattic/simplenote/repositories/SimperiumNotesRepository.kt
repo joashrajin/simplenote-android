@@ -3,11 +3,11 @@ package com.automattic.simplenote.repositories
 import android.database.sqlite.SQLiteException
 import android.util.Log
 import com.automattic.simplenote.Simplenote
+import com.automattic.simplenote.SyncTimes
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.models.getAllUnstored
-import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.hasUnstoredChanges
@@ -20,13 +20,13 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -37,11 +37,35 @@ import java.util.Calendar
 import javax.inject.Inject
 import kotlin.coroutines.resume
 
-class SimperiumNotesRepository @Inject constructor(
-    private val notesBucket: Bucket<Note>,
-    private val searchQueryBuilder: SearchQueryBuilder,
-    @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
-) : NotesRepository {
+class SimperiumNotesRepository : NotesRepository {
+    private val notesBucket: Bucket<Note>
+    private val searchQueryBuilder: SearchQueryBuilder
+    private val ioDispatcher: CoroutineDispatcher
+    private val noteSyncTimes: SyncTimes<Note>?
+
+    @Inject
+    constructor(
+        notesBucket: Bucket<Note>,
+        searchQueryBuilder: SearchQueryBuilder,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+        noteSyncTimes: SyncTimes<Note>,
+    ) {
+        this.notesBucket = notesBucket
+        this.searchQueryBuilder = searchQueryBuilder
+        this.ioDispatcher = ioDispatcher
+        this.noteSyncTimes = noteSyncTimes
+    }
+
+    internal constructor(
+        notesBucket: Bucket<Note>,
+        searchQueryBuilder: SearchQueryBuilder,
+        ioDispatcher: CoroutineDispatcher,
+    ) {
+        this.notesBucket = notesBucket
+        this.searchQueryBuilder = searchQueryBuilder
+        this.ioDispatcher = ioDispatcher
+        this.noteSyncTimes = null
+    }
 
     override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
         var cursor: Bucket.ObjectCursor<Note>? = null
@@ -79,6 +103,10 @@ class SimperiumNotesRepository @Inject constructor(
     private fun scanObjectStore(key: String): Note? = readAgainWhileRowsChange {
         notesBucket.allObjects().use { cursor ->
             while (cursor.moveToNext()) {
+                val cursorKey = cursor.simperiumKey
+                if (cursorKey != null && cursorKey != key) {
+                    continue
+                }
                 val note = cursor.getObject()
                 if (note != null && note.simperiumKey == key) {
                     return@use note
@@ -138,7 +166,13 @@ class SimperiumNotesRepository @Inject constructor(
 
     override suspend fun hasUnsyncedNotes(): Boolean = withContext(ioDispatcher) {
         // Asked first, as a change can be stored meanwhile.
-        notesBucket.hasUnstoredChanges() || notesBucket.allObjects().use { cursor ->
+        if (notesBucket.hasUnstoredChanges()) {
+            return@withContext true
+        }
+        if (noteSyncTimes != null) {
+            return@withContext noteSyncTimes.getUnsyncedKeys().isNotEmpty()
+        }
+        notesBucket.allObjects().use { cursor ->
             while (cursor.moveToNext()) {
                 val note = cursor.getObject()
                 if (note.isNew || note.isModified) {

@@ -6,7 +6,9 @@ import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NotesBucketFixture
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.models.anyNote
 import com.automattic.simplenote.models.changeNotes
+import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
@@ -158,6 +160,164 @@ class NotesChangedInBulkTest {
 
         fixture.pool.runAll()
         assertTrue(tagsRepository.isTagOnNotes(workTag()))
+    }
+
+    @Test
+    fun anyNoteStopsAtTheFirstMatchingRow() = runTest {
+        addNotes { tags = listOf("work") }
+        var ghostReads = 0
+        fixture.ghosts.beforeRead = { ghostReads++ }
+
+        assertTrue(tagsRepository.isTagOnNotes(workTag()))
+
+        assertEquals(1, ghostReads)
+    }
+
+    @Test
+    fun changeNotesPerformsOneDeserializationPerUncontestedNote() = runTest {
+        addNotes { isDeleted = true }
+        var ghostReads = 0
+        fixture.ghosts.beforeRead = { ghostReads++ }
+
+        notesRepository().emptyTrash()
+
+        assertEquals(NOTE_COUNT, ghostReads)
+    }
+
+    @Test
+    fun changeNotesReReadsAndRechecksIsStillWantedOnConcurrentLocalSave() {
+        fixture.addSyncedNote("note0", "a") { tags = listOf("work") }
+        fixture.addSyncedNote("note1", "b") { tags = listOf("work") }
+        val changedKeys = ArrayList<String>()
+
+        val isFinished = fixture.bucket.changeNotes(
+            Note.all(fixture.bucket),
+            includeUnstored = true,
+            isWanted = { "work" in it.tags },
+            change = { note ->
+                changedKeys.add(note.simperiumKey)
+                if (note.simperiumKey == "note0") {
+                    // Concurrent local edit removes the tag from note1 before changeNotes reaches it.
+                    fixture.bucket.get("note1").apply { tags = emptyList() }.save()
+                }
+                note.removeTag("work")
+            },
+        )
+
+        assertTrue(isFinished)
+        assertEquals(listOf("note0"), changedKeys)
+    }
+
+    @Test
+    fun changeNotesReReadsOnConcurrentRemoteModifyAndSkipsRemoteRemove() {
+        fixture.addSyncedNote("note0", "a") { tags = listOf("work") }
+        fixture.addSyncedNote("note1", "b") { tags = listOf("work") }
+        fixture.addSyncedNote("note2", "c") { tags = listOf("work") }
+        val changedKeys = ArrayList<String>()
+
+        val isFinished = fixture.bucket.changeNotes(
+            Note.all(fixture.bucket),
+            includeUnstored = true,
+            isWanted = { "work" in it.tags },
+            change = { note ->
+                changedKeys.add(note.simperiumKey)
+                if (note.simperiumKey == "note0") {
+                    // Simulate remote modification removing the tag on note1 and remote deletion of note2.
+                    fixture.addSyncedNote("note1", "b") { tags = emptyList() }
+                    fixture.bucket.notifyOnNetworkChangeListeners(Bucket.ChangeType.MODIFY, "note1")
+                    fixture.ghosts.deleteGhost(fixture.bucket, "note2")
+                    fixture.bucket.notifyOnNetworkChangeListeners(Bucket.ChangeType.REMOVE, "note2")
+                }
+                note.removeTag("work")
+            },
+        )
+
+        assertTrue(isFinished)
+        assertEquals(listOf("note0"), changedKeys)
+    }
+
+    @Test
+    fun benchmarkAnyNoteAndChangeNotesReduceDeserializationsAndRuntime() {
+        addNotes { tags = listOf("work") }
+        val tag = workTag()
+
+        // Compare full-scan baseline vs short-circuiting anyNote
+        var baselineAnyReads = 0
+        fixture.ghosts.beforeRead = { baselineAnyReads++ }
+        val baselineAnyStart = System.nanoTime()
+        val baselineAnyMatch = tag.findNotes(fixture.bucket, tag.name).execute().use { cursor ->
+            val matched = LinkedHashMap<String, Note>()
+            while (cursor.moveToNext()) {
+                val note = cursor.getObject()
+                if (TagUtils.findTagsMatch(note.tags, tag.name).isNotEmpty()) {
+                    matched[note.simperiumKey] = note
+                }
+            }
+            matched.isNotEmpty()
+        }
+        val baselineAnyNs = System.nanoTime() - baselineAnyStart
+
+        var fastAnyReads = 0
+        fixture.ghosts.beforeRead = { fastAnyReads++ }
+        val fastAnyStart = System.nanoTime()
+        val fastAnyMatch = fixture.bucket.anyNote(tag.findNotes(fixture.bucket, tag.name)) {
+            TagUtils.findTagsMatch(it.tags, tag.name).isNotEmpty()
+        }
+        val fastAnyNs = System.nanoTime() - fastAnyStart
+
+        assertTrue(baselineAnyMatch)
+        assertTrue(fastAnyMatch)
+        assertEquals(NOTE_COUNT, baselineAnyReads)
+        assertEquals(1, fastAnyReads)
+        assertTrue(
+            "Short-circuiting anyNote ($fastAnyNs ns) should be faster than full scan ($baselineAnyNs ns)",
+            fastAnyNs < baselineAnyNs,
+        )
+
+        // Compare double-read baseline (scan + getNewest per note) vs mutation-tracked changeNotes
+        var baselineChangeReads = 0
+        fixture.ghosts.beforeRead = { baselineChangeReads++ }
+        val baselineChangeStart = System.nanoTime()
+        val scanned = tag.findNotes(fixture.bucket, tag.name).execute().use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val note = cursor.getObject()
+                    if (TagUtils.findTagsMatch(note.tags, tag.name).isNotEmpty()) {
+                        add(note)
+                    }
+                }
+            }
+        }
+        var baselineProcessed = 0
+        for (note in scanned) {
+            val newest = fixture.bucket.getNewest(note.simperiumKey)
+            if (TagUtils.findTagsMatch(newest.tags, tag.name).isNotEmpty()) {
+                baselineProcessed++
+            }
+        }
+        val baselineChangeNs = System.nanoTime() - baselineChangeStart
+
+        var fastChangeReads = 0
+        fixture.ghosts.beforeRead = { fastChangeReads++ }
+        var fastProcessed = 0
+        val fastChangeStart = System.nanoTime()
+        val isFinished = fixture.bucket.changeNotes(
+            tag.findNotes(fixture.bucket, tag.name),
+            includeUnstored = true,
+            isWanted = { TagUtils.findTagsMatch(it.tags, tag.name).isNotEmpty() },
+            change = { fastProcessed++ },
+        )
+        val fastChangeNs = System.nanoTime() - fastChangeStart
+
+        assertTrue(isFinished)
+        assertEquals(NOTE_COUNT, baselineProcessed)
+        assertEquals(NOTE_COUNT, fastProcessed)
+        assertEquals(NOTE_COUNT * 2, baselineChangeReads)
+        assertEquals(NOTE_COUNT, fastChangeReads)
+        assertTrue(
+            "Mutation-tracked changeNotes ($fastChangeNs ns) should be faster than double-read ($baselineChangeNs ns)",
+            fastChangeNs < baselineChangeNs,
+        )
     }
 
     private fun notesRepository() =

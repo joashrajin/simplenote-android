@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.database.sqlite.SQLiteDatabase
 import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.SimperiumBuckets
+import com.automattic.simplenote.SyncTimes
 import com.simperium.Simperium
 import com.simperium.android.PersistentStore
 import com.simperium.client.Bucket
@@ -34,6 +35,7 @@ class NotesBucketFixture(database: SQLiteDatabase? = null, backgroundWrites: Bac
     val ghosts = GhostStore()
     val channel = mock<Bucket.Channel>()
     val bucket: Bucket<Note>
+    val noteSyncTimes: SyncTimes<Note>
     private lateinit var bucketStore: BucketStore<Note>
 
     init {
@@ -63,7 +65,9 @@ class NotesBucketFixture(database: SQLiteDatabase? = null, backgroundWrites: Bac
         whenever(simperium.bucket(any<Tag.Schema>())).thenReturn(mock<Bucket<Tag>>())
         whenever(simperium.bucket(any<Preferences.Schema>())).thenReturn(mock<Bucket<Preferences>>())
         whenever(simperium.bucket(any<Account.Schema>())).thenReturn(mock<Bucket<Account>>())
-        bucket = SimperiumBuckets(context, simperium).notes
+        val buckets = SimperiumBuckets(context, simperium)
+        bucket = buckets.notes
+        noteSyncTimes = buckets.noteSyncTimes
     }
 
     /** A note stored and synced as [content] before the test starts. */

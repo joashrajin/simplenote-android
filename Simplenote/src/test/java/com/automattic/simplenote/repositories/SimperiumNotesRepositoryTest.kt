@@ -2,6 +2,7 @@ package com.automattic.simplenote.repositories
 
 import android.database.sqlite.SQLiteException
 import com.automattic.simplenote.CoroutineTestRule
+import com.automattic.simplenote.SyncTimes
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
@@ -9,13 +10,16 @@ import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SortOrder
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.Ghost
 import com.simperium.client.Query
+import com.simperium.client.Syncable
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -375,6 +379,160 @@ class SimperiumNotesRepositoryTest {
     }
 
     @Test
+    fun hasUnsyncedNotesWithSyncTimesAvoidsBucketScan() = runTest {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        val syncedRepository = SimperiumNotesRepository(
+            notesBucket,
+            SearchQueryBuilder(),
+            coroutinesTestRule.testDispatcher,
+            syncTimes,
+        )
+
+        assertFalse(syncedRepository.hasUnsyncedNotes())
+        verify(notesBucket, never()).allObjects()
+
+        syncTimes.bucketListener.onLocalQueueChange(notesBucket, setOf("unsynced-1"))
+        assertTrue(syncedRepository.hasUnsyncedNotes())
+        verify(notesBucket, never()).allObjects()
+
+        syncTimes.bucketListener.onLocalQueueChange(notesBucket, emptySet())
+        assertFalse(syncedRepository.hasUnsyncedNotes())
+        verify(notesBucket, never()).allObjects()
+    }
+
+    @Test
+    fun getNoteFallbackScanSkipsDeserializingNonMatchingRowsWhenCursorKeyIsPopulated() = runTest {
+        whenever(notesBucket.get("key3")).thenThrow(BucketObjectMissingException())
+        val match = noteWithKey("key3")
+        val allCursor = keyedObjectsCursor(
+            "key1" to noteWithKey("key1"),
+            "key2" to noteWithKey("key2"),
+            "key3" to match,
+        )
+
+        assertSame(match, repository.getNote("key3"))
+        verify(allCursor.cursor, org.mockito.kotlin.times(1)).getObject()
+        verify(allCursor.cursor).close()
+    }
+
+    @Test
+    fun getNoteFallbackScanDeserializesZeroRowsOnMissWhenCursorKeyIsPopulated() = runTest {
+        whenever(notesBucket.get("missing")).thenThrow(BucketObjectMissingException())
+        val allCursor = keyedObjectsCursor(
+            "key1" to noteWithKey("key1"),
+            "key2" to noteWithKey("key2"),
+            "key3" to noteWithKey("key3"),
+        )
+
+        assertNull(repository.getNote("missing"))
+        verify(allCursor.cursor, never()).getObject()
+        verify(allCursor.cursor).close()
+    }
+
+    @Test
+    fun benchmarkHasUnsyncedNotesAndScanObjectStoreAvoidFullDeserialization() = runTest {
+        val noteCount = 500
+        val payload = "Benchmark note payload line for realistic JSON deserialization cost. ".repeat(120)
+        val rawRecords = List(noteCount) { i ->
+            val key = "note-$i"
+            val json = JSONObject().put(Note.CONTENT_PROPERTY, "Title $i\n$payload").toString()
+            key to json
+        }
+
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        val fallbackRepo = SimperiumNotesRepository(
+            notesBucket,
+            SearchQueryBuilder(),
+            coroutinesTestRule.testDispatcher,
+        )
+        val fastRepo = SimperiumNotesRepository(
+            notesBucket,
+            SearchQueryBuilder(),
+            coroutinesTestRule.testDispatcher,
+            syncTimes,
+        )
+
+        var fallbackCursorCalls = 0
+        var fastCursorCalls = 0
+        whenever(notesBucket.get(any())).thenThrow(BucketObjectMissingException())
+
+        // Warmup
+        repeat(3) {
+            whenever(notesBucket.allObjects()).thenAnswer {
+                jsonCursor(rawRecords, exposeKey = false) {}
+            }
+            fallbackRepo.hasUnsyncedNotes()
+            fallbackRepo.getNote("missing")
+            whenever(notesBucket.allObjects()).thenAnswer {
+                jsonCursor(rawRecords, exposeKey = true) {}
+            }
+            fastRepo.hasUnsyncedNotes()
+            fastRepo.getNote("missing")
+        }
+
+        val iterations = 10
+        val baselineUnsyncedStart = System.nanoTime()
+        repeat(iterations) {
+            whenever(notesBucket.allObjects()).thenAnswer {
+                jsonCursor(rawRecords, exposeKey = false) { fallbackCursorCalls++ }
+            }
+            assertFalse(fallbackRepo.hasUnsyncedNotes())
+        }
+        val baselineUnsyncedNs = System.nanoTime() - baselineUnsyncedStart
+
+        val fastUnsyncedStart = System.nanoTime()
+        repeat(iterations) {
+            whenever(notesBucket.allObjects()).thenAnswer {
+                jsonCursor(rawRecords, exposeKey = true) { fastCursorCalls++ }
+            }
+            assertFalse(fastRepo.hasUnsyncedNotes())
+        }
+        val fastUnsyncedNs = System.nanoTime() - fastUnsyncedStart
+
+        assertEquals(noteCount * iterations, fallbackCursorCalls)
+        assertEquals(0, fastCursorCalls)
+        assertTrue(
+            "SyncTimes hasUnsyncedNotes ($fastUnsyncedNs ns) should be faster than full scan ($baselineUnsyncedNs ns)",
+            fastUnsyncedNs < baselineUnsyncedNs,
+        )
+
+        var baselineScanCalls = 0
+        var fastScanMissCalls = 0
+        var fastScanHitCalls = 0
+
+        val baselineScanStart = System.nanoTime()
+        repeat(iterations) {
+            whenever(notesBucket.allObjects()).thenAnswer {
+                jsonCursor(rawRecords, exposeKey = false) { baselineScanCalls++ }
+            }
+            assertNull(fastRepo.getNote("missing"))
+        }
+        val baselineScanNs = System.nanoTime() - baselineScanStart
+
+        val fastScanStart = System.nanoTime()
+        repeat(iterations) {
+            whenever(notesBucket.allObjects()).thenAnswer {
+                jsonCursor(rawRecords, exposeKey = true) { fastScanMissCalls++ }
+            }
+            assertNull(fastRepo.getNote("missing"))
+        }
+        val fastScanNs = System.nanoTime() - fastScanStart
+
+        whenever(notesBucket.allObjects()).thenAnswer {
+            jsonCursor(rawRecords, exposeKey = true) { fastScanHitCalls++ }
+        }
+        assertEquals("note-${noteCount - 1}", fastRepo.getNote("note-${noteCount - 1}")?.simperiumKey)
+
+        assertEquals(noteCount * iterations, baselineScanCalls)
+        assertEquals(0, fastScanMissCalls)
+        assertEquals(1, fastScanHitCalls)
+        assertTrue(
+            "Key-filtered scanObjectStore ($fastScanNs ns) should be faster than full scan ($baselineScanNs ns)",
+            fastScanNs < baselineScanNs,
+        )
+    }
+
+    @Test
     fun allNotesForExportReturnsEveryBucketObjectInCursorOrderAndClosesTheCursor() = runTest {
         val note1 = Note("a")
         val note2 = Note("b")
@@ -395,6 +553,37 @@ class SimperiumNotesRepositoryTest {
         val note = mock<Note>()
         whenever(note.simperiumKey).thenReturn(key)
         return note
+    }
+
+    private class KeyedCursorHolder(val cursor: Bucket.ObjectCursor<Note>)
+
+    private fun keyedObjectsCursor(vararg entries: Pair<String, Note?>): KeyedCursorHolder {
+        val allCursor = mock<Bucket.ObjectCursor<Note>>()
+        whenever(notesBucket.allObjects()).thenReturn(allCursor)
+        var index = -1
+        whenever(allCursor.moveToNext()).thenAnswer { ++index < entries.size }
+        whenever(allCursor.simperiumKey).thenAnswer { entries[index].first }
+        whenever(allCursor.getObject()).thenAnswer { entries[index].second }
+        return KeyedCursorHolder(allCursor)
+    }
+
+    private fun jsonCursor(
+        records: List<Pair<String, String>>,
+        exposeKey: Boolean,
+        onDeserialize: () -> Unit,
+    ): Bucket.ObjectCursor<Note> {
+        val allCursor = mock<Bucket.ObjectCursor<Note>>()
+        var index = -1
+        whenever(allCursor.moveToNext()).thenAnswer { ++index < records.size }
+        whenever(allCursor.simperiumKey).thenAnswer { if (exposeKey) records[index].first else null }
+        val ghostField = Syncable::class.java.getDeclaredField("mGhost").apply { isAccessible = true }
+        whenever(allCursor.getObject()).thenAnswer {
+            onDeserialize()
+            val (key, rawJson) = records[index]
+            val json = JSONObject(rawJson)
+            Note(key, json).also { ghostField.set(it, Ghost(key, 1, json)) }
+        }
+        return allCursor
     }
 
     private fun allObjectsCursor(vararg notes: Note?): Bucket.ObjectCursor<Note> {

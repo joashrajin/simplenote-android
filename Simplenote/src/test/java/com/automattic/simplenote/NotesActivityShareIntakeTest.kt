@@ -623,7 +623,28 @@ class NotesActivityShareIntakeTest {
         assertEquals(View.INVISIBLE, noteList(controller.get()).visibility)
     }
 
-    private fun turnTabletWhileSaving(text: String): Pair<ActivityController<NotesActivity>, AbstractAppLock> {
+    @Test
+    @Config(qualifiers = "large-port")
+    fun theNoteListStaysHiddenWhenTheSaveEndsAfterTheTurnedTabletWasLeft() {
+        val (controller, lock) = turnTabletWhileSaving("Turned") { it.pause().stop() }
+
+        controller.restart().start().resume()
+        ScreenshotHarness.settle()
+
+        assertEquals(listOf("Turned"), repository.created)
+        assertEquals(listOf(PasscodeUnlockActivity::class.java.name), startedScreens(controller.get()))
+        assertEquals(View.INVISIBLE, noteList(controller.get()).visibility)
+
+        lock.unlockWithBiometric()
+        resume(controller)
+
+        assertEquals(View.VISIBLE, noteList(controller.get()).visibility)
+    }
+
+    private fun turnTabletWhileSaving(
+        text: String,
+        beforeTheSaveEnds: (ActivityController<NotesActivity>) -> Unit = {},
+    ): Pair<ActivityController<NotesActivity>, AbstractAppLock> {
         logIn(ACCOUNT_A)
         val lock = LockedAppLock()
         AppLockManager.getInstance().setCurrentAppLock(lock)
@@ -636,6 +657,7 @@ class NotesActivityShareIntakeTest {
         RuntimeEnvironment.setQualifiers("+land")
         controller.configurationChange()
         ScreenshotHarness.settle()
+        beforeTheSaveEnds(controller)
         gate.complete(Unit)
         ScreenshotHarness.settle()
         // The pane's bucket is a bare mock, which has nothing to store the note into when the pane pauses.

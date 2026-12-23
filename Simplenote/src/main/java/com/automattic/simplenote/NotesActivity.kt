@@ -1044,7 +1044,7 @@ class NotesActivity :
                 clearShareLockExemption()
                 if (isUnlockDue) {
                     showUnlockScreen()
-                } else {
+                } else if (!isUnlockPending()) {
                     setNoteListHidden(false)
                 }
             } else {

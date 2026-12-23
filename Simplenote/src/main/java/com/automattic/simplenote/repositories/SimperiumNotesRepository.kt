@@ -6,9 +6,11 @@ import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.changeNotes
+import com.automattic.simplenote.models.getAllUnstored
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
+import com.automattic.simplenote.models.hasUnstoredChanges
 import com.automattic.simplenote.models.readAgainWhileRowsChange
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
@@ -136,7 +138,8 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     override suspend fun hasUnsyncedNotes(): Boolean = withContext(ioDispatcher) {
-        notesBucket.allObjects().use { cursor ->
+        // Asked first, as a change can be stored meanwhile.
+        notesBucket.hasUnstoredChanges() || notesBucket.allObjects().use { cursor ->
             while (cursor.moveToNext()) {
                 val note = cursor.getObject()
                 if (note.isNew || note.isModified) {
@@ -148,12 +151,18 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     override suspend fun allNotesForExport(): List<Note> = withContext(ioDispatcher) {
+        // Asked first, so that a save stored meanwhile is in one of the two.
+        val unstored = notesBucket.getAllUnstored().associateByTo(LinkedHashMap()) { it.simperiumKey }
+
         notesBucket.allObjects().use { cursor ->
             val notes = mutableListOf<Note>()
             while (cursor.moveToNext()) {
-                notes.add(cursor.getObject())
+                val note = cursor.getObject()
+                val key = note.simperiumKey
+                val newest = unstored.remove(key) ?: note.takeUnless { notesBucket.hasDeleted(key) }
+                newest?.let(notes::add)
             }
-            notes
+            notes + unstored.values
         }
     }
 

@@ -44,6 +44,19 @@ class SignupViewModelTest {
     }
 
     @Test
+    fun nonSuccessfulResponsesAreClosedAndReportedAsError() {
+        for (code in listOf(400, 429, 500)) {
+            val viewModel = SignupViewModel()
+            val body: ResponseBody = mock()
+
+            viewModel.buildCallback(EMAIL).onResponse(mock<Call>(), response(body, code))
+
+            verify(body).close()
+            assertEquals(SignupUiState.Error, viewModel.signupUiState.value)
+        }
+    }
+
+    @Test
     fun resetStateReturnsToWaiting() {
         val viewModel = SignupViewModel()
         viewModel.buildCallback(EMAIL).onResponse(mock<Call>(), response(mock()))
@@ -53,11 +66,11 @@ class SignupViewModelTest {
         assertEquals(SignupUiState.Waiting, viewModel.signupUiState.value)
     }
 
-    private fun response(body: ResponseBody): Response = Response.Builder()
+    private fun response(body: ResponseBody, code: Int = 200): Response = Response.Builder()
         .request(Request.Builder().url("https://app.simplenote.com/account/request-signup").build())
         .protocol(Protocol.HTTP_1_1)
-        .code(200)
-        .message("OK")
+        .code(code)
+        .message("Response $code")
         .body(body)
         .build()
 

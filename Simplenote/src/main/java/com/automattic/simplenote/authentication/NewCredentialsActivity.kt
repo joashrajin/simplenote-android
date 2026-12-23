@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.Html
 import android.text.TextWatcher
@@ -30,8 +31,6 @@ import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.R
 import com.automattic.simplenote.ThemedAppCompatActivity
 import com.automattic.simplenote.utils.AccountNetworkUtils
-import com.automattic.simplenote.utils.AccountVerificationEmailHandler
-import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.utils.SystemBarUtils
@@ -139,7 +138,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 inputEmail?.visibility = View.GONE
 
                 val colorLink = getColorStr(R.color.text_link)
-                val boldEmail = "<b><font color=\"#${colorLink}\">${email}<font/></b>"
+                val boldEmail = "<b><font color=\"#${colorLink}\">${email}</font></b>"
                 missingEmailMessage?.text = HtmlCompat.fromHtml(
                     String.format(
                         getString(R.string.login_with_password_message),
@@ -235,7 +234,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 false
             )
         ) {
-            Handler().postDelayed({ startLogin() }, 600L)
+            Handler(Looper.getMainLooper()).postDelayed({ startLogin() }, 600L)
         }
 
         // Edge-to-edge comes from ThemedAppCompatActivity; wire this screen's insets.
@@ -257,6 +256,12 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                     handleResponseFailure(result.error)
                 }
                 null -> Unit
+            }
+        }
+        viewModel.verificationEmailSent.observe(this) { sent ->
+            if (sent != null) {
+                viewModel.consumeVerificationEmailResult()
+                handleVerificationEmailResult(sent)
             }
         }
     }
@@ -456,7 +461,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             .setMessage(com.simperium.R.string.simperium_account_verification_message)
             .setNegativeButton(com.simperium.R.string.simperium_okay, null)
             .setPositiveButton(
-                "Resend Verification Email"
+                R.string.simperium_resend_verification_email
             ) { _, _ -> sendVerificationEmail() }
             .show()
     }
@@ -523,14 +528,28 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
     protected fun getEmail(): String = getEditTextString(inputEmail)
 
     private fun sendVerificationEmail() {
-        AccountNetworkUtils.makeSendVerificationEmailRequest(getEmail(), object : AccountVerificationEmailHandler {
-            override fun onSuccess(url: String) {
-                AppLog.add(AppLog.Type.AUTH, "Email sent (200 - $url)")
-            }
+        if (!NetworkUtil.isNetworkAvailable(this)) {
+            showDialogError(getString(R.string.simperium_dialog_message_network))
+            return
+        }
+        progressDialogFragment = SimplenoteProgressDialogFragment.newInstance(
+            getString(R.string.sending_verification_email)
+        )
+        progressDialogFragment?.show(supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
+        AccountNetworkUtils.makeSendVerificationEmailRequest(getEmail(), viewModel.verificationEmailHandler)
+    }
 
-            override fun onFailure(e: java.lang.Exception, url: String) {
-                AppLog.add(AppLog.Type.AUTH, "Verification email error (" + e.message + " - " + url + ")")
-            }
-        })
+    private fun handleVerificationEmailResult(sent: Boolean) {
+        hideDialogProgress()
+        if (sent) {
+            Toast.makeText(this, R.string.toast_email_sent, Toast.LENGTH_LONG).show()
+        } else {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.simperium_dialog_title_error)
+                .setMessage(R.string.verification_email_send_error)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.retry) { _, _ -> sendVerificationEmail() }
+                .show()
+        }
     }
 }

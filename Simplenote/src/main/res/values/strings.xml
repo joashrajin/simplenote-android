@@ -106,6 +106,7 @@
     <string name="import_unknown">Unknown format</string>
     <string name="import_in_progress">Import in progress</string>
     <string name="import_in_progress_log_out">Import in progress. Log out once it finishes.</string>
+    <string name="export_in_progress_log_out">Export in progress. Log out once it finishes.</string>
     <string name="export_message_failure">Data could not be saved</string>
     <string name="export_message_success">Data saved to file</string>
     <string name="import_setting">Import data</string>
@@ -367,6 +368,8 @@
     <string name="passcode_key_unavailable_message">Your passcode can no longer be checked on this device. Log out to reset it.</string>
     <string name="passcode_log_out_to_reset">Log out to reset passcode</string>
     <string name="passcode_log_out_to_reset_message">Logging out removes your passcode and deletes any notes that haven\'t synced yet. Your synced notes come back when you log in again.</string>
+    <string name="passcode_mismatch">Passcodes do not match</string>
+    <string name="passcode_pin_progress">%1$d of %2$d digits entered</string>
     <string name="passcode_preference_title">Passcode Lock</string>
     <string name="passcode_re_enter_passcode">Confirm your passcode</string>
     <string name="passcode_summary">Screenshots are disabled while passcode lock is on</string>
@@ -457,6 +460,9 @@
     <string name="simperium_url">http://simplenote.com</string>
     <string name="simperium_account_verification">Account Verification Required</string>
     <string name="simperium_account_verification_message">You must verify your email before logging in to your account.</string>
+    <string name="simperium_resend_verification_email">Resend Verification Email</string>
+    <string name="sending_verification_email">Sending verification email&#8230;</string>
+    <string name="verification_email_send_error">Unable to send verification email. Please try again.</string>
     <string name="simperium_compromised_password">Compromised Password</string>
     <string name="simperium_compromised_password_message">This password has appeared in a data breach, which puts your account at high risk of compromise. To protect your data, you\'ll need to update your password before being able to log in again.</string>
     <string name="simperium_not_now">Cancel</string>
@@ -469,11 +475,15 @@
     <string name="login_screen_title">Log In</string>
     <string name="magic_link_general_error">We\'re having problems. Please try again soon.</string>
     <string name="magic_link_request_login_loading_message">Requesting log in link</string>
-    <string name="magic_link_request_error_message">Error requesting Magic Link</string>
+    <string name="magic_link_request_error_message">Unable to send login email. Please try again.</string>
     <string name="magic_link_error_too_many_requests_enter_password_message">Log in with email failed, please enter your password.</string>
     <string name="magic_link_complete_login_loading_message">Logging In</string>
     <string name="magic_link_complete_login_expired_code_error_message">Link no longer valid</string>
-    <string name="magic_link_complete_login_invalid_code_error_message">Invalid code</string>
+    <string name="magic_link_complete_login_invalid_code_error_message">Invalid code. Check your email or request a new code.</string>
+    <string name="magic_link_resend_code">Resend code</string>
+    <string name="magic_link_resend_code_cooldown">Resend code (%1$ds)</string>
+    <string name="magic_link_resend_code_helper">Didn\'t receive an email? Request a new code.</string>
+    <string name="magic_link_resend_code_success">We\'ve sent a new code to your email.</string>
     <string name="magic_link_code_hint">Code</string>
     <string name="magic_link_enter_code_title">Enter Code</string>
     <string name="magic_link_login_with_wordpress_or_break">Or</string>
@@ -484,4 +494,7 @@
     <string name="login_link_unrequested_warning_message">This login link wasn\'t requested from this app. Only continue if you asked for it yourself. Links from other people can sign you into their account.</string>
 
     <string name="signin_login_with_email_manually">We\'ll email you a code to log in, or you can %1$s%2$s%3$slog in manually%4$s.</string>
+
+    <string name="share_sign_in_required">Sign in to save your shared note</string>
+    <string name="share_error_create_note_failed">Couldn\'t save shared note</string>
 </resources>

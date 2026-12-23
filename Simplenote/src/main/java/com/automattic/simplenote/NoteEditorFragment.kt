@@ -68,11 +68,11 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUB
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
 import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
-import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
@@ -2643,7 +2643,6 @@ class NoteEditorFragment :
         val matchOffsets: String?,
     )
 
-
     /** Copies the editor for a save, or returns null if it holds nothing to save. Earlier copies are out of date. */
     @MainThread
     private fun copyForSave(newMarkdownEnabled: Boolean? = null): SaveCopy? {
@@ -3398,18 +3397,16 @@ class NoteEditorFragment :
 
     // A tag, pin or the like that was set here since the merge read the note stays. The text is carried separately.
     private fun withSettingsSetSince(merge: Merge, stored: Note): Note {
-        val content = merge.note.content
-        putChanges(merge.note, merge.storedProperties, stored.diffableValue)
-        merge.note.content = content
+        putChanges(merge.note, merge.storedProperties, stored.diffableValue, except = Note.CONTENT_PROPERTY)
         return merge.note
     }
 
-    /** Gives [note] each property that differs between [before] and [after], as [after] has it. */
-    private fun putChanges(note: Note, before: JSONObject, after: JSONObject) {
+    /** Gives [note] each property, but [except], that differs between [before] and [after], as [after] has it. */
+    private fun putChanges(note: Note, before: JSONObject, after: JSONObject, except: String? = null) {
         // Read back, because a number can have another type before and after it was stored.
-        val from = JSONObject(before.toString())
-        val to = JSONObject(after.toString())
-        val properties = JSONObject(note.diffableValue.toString())
+        val from = readBack(before, except)
+        val to = readBack(after, except)
+        val properties = readBack(note.diffableValue, except)
         for (name in (from.keys().asSequence() + to.keys().asSequence()).toSet()) {
             val old = from.opt(name)
             val new = to.opt(name)
@@ -3422,7 +3419,15 @@ class NoteEditorFragment :
             val isList = old is JSONArray && new is JSONArray && current is JSONArray
             properties.put(name, if (isList) withEntryChanges(current, old, new) else new)
         }
+        except?.let { properties.put(it, note.diffableValue.opt(it)) }
         mNotesBucket.schema.update(note, properties)
+    }
+
+    // A copy of [properties] without [except]: writing a long note's text to JSON and parsing it again, on the main
+    // thread, takes time.
+    private fun readBack(properties: JSONObject, except: String?): JSONObject {
+        val names = properties.keys().asSequence().filter { it != except }.toList().toTypedArray()
+        return JSONObject(JSONObject(properties, names).toString())
     }
 
     private fun withEntryChanges(current: JSONArray, before: JSONArray, after: JSONArray): JSONArray {

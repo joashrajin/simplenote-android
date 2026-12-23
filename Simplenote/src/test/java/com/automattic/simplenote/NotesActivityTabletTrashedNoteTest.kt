@@ -33,6 +33,7 @@ import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -587,11 +588,14 @@ class NotesActivityTabletTrashedNoteTest {
         // A late report of the open note's save rebuilds the menu, which closes an empty search.
         settle()
 
+        val tapped = searchItem()
         // Through the icon itself: expanding the item in code skips its click listener.
         controller.get().findViewById<View>(R.id.toolbar).findViewById<View>(R.id.menu_search).performClick()
         settle()
 
         assertEquals(true, searchItem().isActionViewExpanded)
+        // Not merely opened again after a rebuild closed it.
+        assertSame(tapped, searchItem())
         assertEquals(true, pane().isPlaceholderVisible())
     }
 

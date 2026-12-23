@@ -94,6 +94,15 @@ class NoteMarkdownFragmentTest {
     }
 
     @Test
+    fun thePageLimitsWhatItLoadsBeforeAnyOfItsContent() {
+        val html = NoteMarkdownFragment.getMarkdownFormattedContent("<style></style>", "text")
+        val policy = "default-src 'none'; img-src http: https: data:; style-src 'unsafe-inline'; " +
+            "form-action 'none'; base-uri 'none'"
+
+        assertTrue(html.startsWith("<html><head><meta http-equiv=\"Content-Security-Policy\" content=\"$policy\">"))
+    }
+
+    @Test
     fun `crlf and lf notes render identically`() {
         val lf = "```\ncode\n```\n\ntext after"
         val crlf = lf.replace("\n", "\r\n")

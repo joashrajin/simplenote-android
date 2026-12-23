@@ -8,6 +8,9 @@ import java.util.Calendar
 class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
     private val lastSyncTimes = HashMap<String?, Calendar>()
     private val unsyncedKeys = HashSet<String?>()
+    // Removed elsewhere. Simperium keeps a sent change of one and reports it with its queue. Guarded by unsyncedKeys.
+    private val removedKeys = HashSet<String?>()
+    private var reportedKeys: Set<String?> = emptySet()
     private val listeners = HashSet<SyncTimeListener>()
 
     init {
@@ -16,7 +19,13 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
 
     fun getLastSyncTime(key: String?): Calendar? = lastSyncTimes[key]
 
-    fun isSynced(key: String?): Boolean = !unsyncedKeys.contains(key)
+    fun isSynced(key: String?): Boolean = synchronized(unsyncedKeys) {
+        !unsyncedKeys.contains(key)
+    }
+
+    fun getUnsyncedKeys(): Set<String> = synchronized(unsyncedKeys) {
+        unsyncedKeys.filterNotNull().toSet()
+    }
 
     fun addListener(listener: SyncTimeListener) {
         listeners.add(listener)
@@ -58,20 +67,24 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
         override fun onLocalQueueChange(bucket: Bucket<T>?, entityIds: Set<String?>) {
             val changed = HashSet<String?>()
 
-            for (entityId in unsyncedKeys) {
-                if (!entityIds.contains(entityId)) {
-                    changed.add(entityId)
+            synchronized(unsyncedKeys) {
+                reportedKeys = entityIds.toHashSet()
+                val queued = entityIds - removedKeys
+                for (entityId in unsyncedKeys) {
+                    if (!queued.contains(entityId)) {
+                        changed.add(entityId)
+                    }
                 }
-            }
 
-            for (entityId in entityIds) {
-                if (!unsyncedKeys.contains(entityId)) {
-                    changed.add(entityId)
+                for (entityId in queued) {
+                    if (!unsyncedKeys.contains(entityId)) {
+                        changed.add(entityId)
+                    }
                 }
-            }
 
-            unsyncedKeys.clear()
-            unsyncedKeys.addAll(entityIds)
+                unsyncedKeys.clear()
+                unsyncedKeys.addAll(queued)
+            }
 
             for (entityId in changed) {
                 Log.d(TAG, "updateIsSynced: $entityId (${isSynced(entityId)})")
@@ -80,20 +93,40 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
         }
 
         override fun onNetworkChange(bucket: Bucket<T>?, type: Bucket.ChangeType?, entityId: String?) {
+            // A logout empties the bucket and its queue.
+            if (type == Bucket.ChangeType.RESET) {
+                synchronized(unsyncedKeys) { removedKeys.clear() }
+                onLocalQueueChange(bucket, emptySet())
+                lastSyncTimes.clear()
+                return
+            }
+
             if (entityId == null) {
                 return
             }
 
             if (type == Bucket.ChangeType.REMOVE) {
                 lastSyncTimes.remove(entityId)
+                // Simperium drops a removed entity's unsent changes without reporting its queue.
+                synchronized(unsyncedKeys) {
+                    unsyncedKeys.remove(entityId)
+                    removedKeys.add(entityId)
+                }
                 notifyRemove(entityId)
             } else {
+                synchronized(unsyncedKeys) { removedKeys.remove(entityId) }
                 updateSyncTime(entityId)
                 notifyUpdate(entityId)
             }
         }
 
         override fun onSaveObject(bucket: Bucket<T>?, syncable: T?) {
+            val key = syncable?.simperiumKey ?: return
+            // Saved here again after its removal. The queue was reported just before, and may have dropped it since.
+            val isBack = synchronized(unsyncedKeys) {
+                removedKeys.remove(key) && key in reportedKeys && unsyncedKeys.add(key)
+            }
+            if (isBack) notifyUpdate(key)
         }
 
         override fun onSyncObject(bucket: Bucket<T>?, noteId: String?) {

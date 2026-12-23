@@ -326,7 +326,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         super.onPause()
 
         if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
-            AppLockManager.getInstance().getAppLock()!!.setExemptActivities(null)
+            AppLockManager.getInstance().getAppLock()!!.clearExemption(taskId)
         }
 
         AppLog.add(Type.SCREEN, "Paused (NoteEditorActivity)")

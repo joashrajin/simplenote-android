@@ -50,10 +50,6 @@ class SharedNoteSuggestionsTest {
         waitUntil("the notes and tag are stored") {
             application.mBuckets.notes.count() == 2 && application.mBuckets.tags.count() == 1
         }
-        val intent = Intent(application, NoteEditorActivity::class.java)
-            .putExtra(NoteEditorFragment.ARG_ITEM_ID, SHARED_KEY)
-        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
-        idle()
     }
 
     @After
@@ -70,10 +66,42 @@ class SharedNoteSuggestionsTest {
         assertNull(suggestions(TAG_ADAPTER))
 
         // Leaving the editor ends the exemption, and coming back takes the passcode.
-        lock().setExemptActivities(null)
+        controller.pause()
+        controller.resume()
+        idle()
 
         assertEquals(1, suggestions(NOTE_ADAPTER))
         assertEquals(1, suggestions(TAG_ADAPTER))
+    }
+
+    @Test
+    fun nothingIsSuggestedWhileAnUnlockIsPending() {
+        openFromShare(hasPasscode = true, isExempt = false)
+
+        lock().forcePasswordLock()
+
+        assertNull(suggestions(NOTE_ADAPTER))
+        assertNull(suggestions(TAG_ADAPTER))
+    }
+
+    @Test
+    fun nothingIsSuggestedAfterTheExemptionMovesToAnotherTask() {
+        openFromShare(hasPasscode = true)
+
+        lock().setExemptActivities(arrayOf(NoteEditorActivity::class.java.name), controller.get().taskId + 1)
+
+        assertNull(suggestions(NOTE_ADAPTER))
+        assertNull(suggestions(TAG_ADAPTER))
+    }
+
+    @Test
+    fun anEditorLeftInAnotherTaskKeepsTheExemption() {
+        openFromShare(hasPasscode = true)
+        lock().setExemptActivities(arrayOf(NoteEditorActivity::class.java.name), controller.get().taskId + 1)
+
+        controller.pause()
+
+        assertEquals(1, lock().getExemptActivities().size)
     }
 
     @Test
@@ -90,12 +118,18 @@ class SharedNoteSuggestionsTest {
         note.save()
     }
 
-    private fun openFromShare(hasPasscode: Boolean) {
+    private fun openFromShare(hasPasscode: Boolean, isExempt: Boolean = true) {
         val lock = object : DefaultAppLock(application) {
             override fun isPasswordLocked(): Boolean = hasPasscode
         }
-        lock.setExemptActivities(arrayOf(NoteEditorActivity::class.java.name))
+        if (isExempt) {
+            lock.setExemptActivities(arrayOf(NoteEditorActivity::class.java.name))
+        }
         AppLockManager.getInstance().setCurrentAppLock(lock)
+        val intent = Intent(application, NoteEditorActivity::class.java)
+            .putExtra(NoteEditorFragment.ARG_ITEM_ID, SHARED_KEY)
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
+        idle()
     }
 
     private fun lock(): AbstractAppLock = checkNotNull(AppLockManager.getInstance().getAppLock())

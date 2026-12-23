@@ -262,6 +262,7 @@ class NoteEditorFragment :
     private var mInFlightMarkdownInput: Pair<String, String>? = null
     private var mIsMarkdownDirty = true
     private var mIsPaused = false
+    private var mIsResumedWithoutPasscode = false
 
     // Set from onStop() until the editor starts again.
     private var mIsStopped = false
@@ -574,10 +575,10 @@ class NoteEditorFragment :
         WidgetUtils.updateNoteWidgets(requireActivity().applicationContext)
     }
 
-    // A share opens the editor without the passcode, so until an unlock it suggests nothing from other notes.
+    // A share opens the editor without the passcode, so until it resumes behind the lock it suggests no other notes.
     private fun isOpenWithoutPasscode(): Boolean {
         val appLock = AppLockManager.getInstance().getAppLock() ?: return false
-        return appLock.isExemptActivity(activity?.javaClass?.name) && appLock.isPasswordLocked()
+        return appLock.isPasswordLocked() && (mIsResumedWithoutPasscode || appLock.isUnlockPending())
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
@@ -847,6 +848,8 @@ class NoteEditorFragment :
 
     override fun onResume() {
         super.onResume()
+        // The lock has had its say by now. The exemption can end or move while this screen stays resumed.
+        mIsResumedWithoutPasscode = AppLockManager.getInstance().getAppLock()?.isExempt(requireActivity()) == true
         checkWebView()
         mIsPaused = false
         mNoteEditorStreams!!.startChangeCollection(this)

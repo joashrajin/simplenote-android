@@ -26,13 +26,18 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
+import org.wordpress.passcodelock.DefaultAppLock
+import org.wordpress.passcodelock.PasscodeUnlockActivity
 
 /**
  * Shared text exempts NotesActivity and NoteEditorActivity from the PIN lock before the note is
@@ -144,6 +149,34 @@ class NotesActivityShareLockExemptionTest {
         controller.destroy()
 
         assertTrue(appLock().isExemptActivity(NoteEditorActivity::class.java.name))
+    }
+
+    @Test
+    fun aShareExemptionAppliesToItsOwnTaskOnly() {
+        val lock = object : DefaultAppLock(ApplicationProvider.getApplicationContext()) {
+            override fun isPasswordLocked(): Boolean = true
+        }
+        AppLockManager.getInstance().setCurrentAppLock(lock)
+        val controller = launchController()
+        gateStreams(controller.get())
+        controller.newIntent(shareIntent())
+        val application = shadowOf(RuntimeEnvironment.getApplication())
+        application.clearNextStartedActivities()
+
+        lock.onActivityResumed(screenInTask(controller.get().taskId))
+        assertNull(application.nextStartedActivity)
+
+        lock.onActivityResumed(screenInTask(controller.get().taskId + 1))
+        assertEquals(
+            PasscodeUnlockActivity::class.java.name,
+            application.nextStartedActivity?.component?.className
+        )
+    }
+
+    private fun screenInTask(task: Int): NotesActivity = mock {
+        on { taskId } doReturn task
+        on { applicationContext } doReturn appContext()
+        on { application } doReturn RuntimeEnvironment.getApplication()
     }
 
     private fun launchController(): ActivityController<NotesActivity> {

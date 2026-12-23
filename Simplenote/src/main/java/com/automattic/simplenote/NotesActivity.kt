@@ -127,6 +127,7 @@ class NotesActivity :
     // True from the share flow's lock exemption until NoteEditorActivity is launched to clear it.
     // Reset in the same main-thread pass as the launch, so the onStop it causes keeps the exemption.
     private var mIsShareLockExemptionPending = false
+    private var mIsNoteListAwaitingUnlock = false
 
     // Shares whose notes are still being created: a rejected login must not log out before them.
     private var mShareSaves = 0
@@ -301,9 +302,7 @@ class NotesActivity :
         val intent = this.intent
 
         // The editor can come and go without stopping this screen.
-        if (!mIsShareLockExemptionPending && !isFinishing && !isUnlockPending()) {
-            setNoteListHidden(false)
-        }
+        showNoteListIfUnlocked()
 
         // Settings takes over Simperium's one status listener and does not give it back.
         mSimperium.setUserStatusChangeListener(this)
@@ -916,7 +915,8 @@ class NotesActivity :
                             arrayOf(
                                 "com.automattic.simplenote.NotesActivity",
                                 "com.automattic.simplenote.NoteEditorActivity"
-                            )
+                            ),
+                            taskId
                         )
                         AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
                         mIsShareLockExemptionPending = true
@@ -955,10 +955,31 @@ class NotesActivity :
         appLock.forcePasswordLock()
         // The share left no grace period, and the resume after the unlock needs one.
         appLock.setOneTimeTimeout(AbstractAppLock.DEFAULT_TIMEOUT_S)
+        mIsNoteListAwaitingUnlock = true
         startActivity(Intent(this, PasscodeUnlockActivity::class.java))
     }
 
+    private fun showNoteListIfUnlocked() {
+        if (mIsShareLockExemptionPending || isFinishing) {
+            return
+        }
+        val isAwaitingUnlock = isUnlockPending()
+        if (!isAwaitingUnlock) {
+            setNoteListHidden(false)
+        }
+        mIsNoteListAwaitingUnlock = isAwaitingUnlock
+    }
+
+    // With several windows the unlock screen can open and close in another one, without a resume here.
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (isTopResumedActivity && mIsNoteListAwaitingUnlock) {
+            showNoteListIfUnlocked()
+        }
+    }
+
     private fun setNoteListHidden(isHidden: Boolean) {
+        mIsNoteListAwaitingUnlock = false
         findViewById<View>(R.id.drawer_layout).visibility = if (isHidden) View.INVISIBLE else View.VISIBLE
     }
 
@@ -1045,8 +1066,8 @@ class NotesActivity :
                 clearShareLockExemption()
                 if (isUnlockDue) {
                     showUnlockScreen()
-                } else if (!isUnlockPending()) {
-                    setNoteListHidden(false)
+                } else {
+                    showNoteListIfUnlocked()
                 }
             } else {
                 mIsShareLockExemptionPending = false
@@ -1064,7 +1085,7 @@ class NotesActivity :
         }
         mIsShareLockExemptionPending = false
         if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
-            AppLockManager.getInstance().getAppLock()!!.setExemptActivities(null)
+            AppLockManager.getInstance().getAppLock()!!.clearExemption(taskId)
         }
     }
 

@@ -641,6 +641,45 @@ class NotesActivityShareIntakeTest {
         assertEquals(View.VISIBLE, noteList(controller.get()).visibility)
     }
 
+    @Test
+    @Config(qualifiers = "large-port")
+    fun theNoteListAppearsAfterAnUnlockThatNeverPausedIt() {
+        val (controller, lock) = turnTabletWhileSaving("Turned")
+        val activity = controller.get()
+
+        activity.onTopResumedActivityChanged(true)
+        assertEquals(View.INVISIBLE, noteList(activity).visibility)
+
+        // With two windows the unlock screen can be in the other one, so this one is never paused.
+        lock.unlockWithBiometric()
+        activity.onTopResumedActivityChanged(true)
+
+        assertEquals(View.VISIBLE, noteList(activity).visibility)
+    }
+
+    @Test
+    fun theNoteListStaysHiddenBehindAnEditorOpenedOnResume() {
+        logIn(ACCOUNT_A)
+        val lock = LockedAppLock()
+        AppLockManager.getInstance().setCurrentAppLock(lock)
+        lock.enable()
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+        val controller = launchController(shareIntent("Paused"))
+        controller.pause()
+        gate.complete(Unit)
+        ScreenshotHarness.settle()
+
+        controller.resume()
+        controller.get().onTopResumedActivityChanged(true)
+
+        assertEquals(
+            listOf(NoteEditorActivity::class.java.name),
+            startedForResult(controller.get())
+        )
+        assertEquals(View.INVISIBLE, noteList(controller.get()).visibility)
+    }
+
     private fun turnTabletWhileSaving(
         text: String,
         beforeTheSaveEnds: (ActivityController<NotesActivity>) -> Unit = {},

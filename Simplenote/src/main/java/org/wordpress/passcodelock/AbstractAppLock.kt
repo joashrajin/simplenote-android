@@ -13,14 +13,28 @@ import android.app.Application
 abstract class AbstractAppLock : Application.ActivityLifecycleCallbacks {
     private var lockTimeoutSeconds: Int = DEFAULT_TIMEOUT_S
     private var exemptActivities: Array<String>? = null
+    private var exemptTaskId: Int? = null
 
     open fun isExemptActivity(name: String?): Boolean {
         if (name == null) return false
         return getExemptActivities().any { it == name }
     }
 
-    fun setExemptActivities(exemptActivities: Array<String>?) {
+    /** With a [taskId], the exemption applies to that task's screens only. */
+    fun setExemptActivities(exemptActivities: Array<String>?, taskId: Int? = null) {
         this.exemptActivities = exemptActivities
+        exemptTaskId = taskId
+    }
+
+    open fun isExempt(activity: Activity): Boolean =
+        isExemptActivity(activity.javaClass.name) && (exemptTaskId == null || exemptTaskId == activity.taskId)
+
+    /** Ends the exemption unless it was given to another task than [taskId]. */
+    fun clearExemption(taskId: Int) {
+        // A finishing screen can be left without a task id; the exemption ends then too.
+        if (taskId == NO_TASK_ID || exemptTaskId == null || exemptTaskId == taskId) {
+            setExemptActivities(null)
+        }
     }
 
     fun getExemptActivities(): Array<String> {
@@ -78,5 +92,6 @@ abstract class AbstractAppLock : Application.ActivityLifecycleCallbacks {
 
     companion object {
         const val DEFAULT_TIMEOUT_S: Int = 2
+        private const val NO_TASK_ID = -1
     }
 }

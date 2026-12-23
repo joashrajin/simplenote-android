@@ -32,6 +32,11 @@
         android:theme="@style/Theme.Simplestyle.Splash"
         tools:targetApi="tiramisu">
 
+        <!-- Keeps the app's own startup, which opens the preferences and database, out of backup and restore. -->
+        <property
+            android:name="android.app.backup.PROPERTY_USE_RESTRICTED_BACKUP_MODE"
+            android:value="true" />
+
         <activity
             android:name="com.automattic.simplenote.AboutActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"

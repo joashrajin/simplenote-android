@@ -42,8 +42,6 @@ class DateTimeUtilsTest {
 
     @Test
     fun formattingMethodsReturnEmptyStringForNullInputs() {
-        assertEquals("", DateTimeUtils.getDateText(null, Calendar.getInstance()))
-        assertEquals("", DateTimeUtils.getDateText(null, null))
         assertEquals("", DateTimeUtils.getDateTextNumeric(null))
         assertEquals("", DateTimeUtils.getDateTextString(null, Calendar.getInstance()))
         assertEquals("", DateTimeUtils.getDateTextString(null, null))

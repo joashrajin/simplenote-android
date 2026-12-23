@@ -12,8 +12,8 @@ import com.automattic.simplenote.models.Note
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -26,14 +26,12 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowDialog
-import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
 /**
  * The share sheet calls the editor that opened it. When the system rebuilds NoteEditorActivity with the sheet open,
  * after the process was killed in the background or after a configuration change the activity does not handle (dark
- * mode), the sheet must close itself without a crash, and Share must work again in the new editor. The production
+ * mode), the sheet must stay open and act on the new editor's note, as it is stored by then. The production
  * Simplenote application runs, because the editor loads its note from the application's notes bucket. Robolectric's
  * Bouncy Castle refuses version 1 BKS key stores unless told otherwise, and the Simperium client loads one for its
  * pinned certificates when the application starts.
@@ -68,7 +66,7 @@ class NoteEditorActivityShareRestoreTest {
     }
 
     @Test
-    fun returningAfterProcessDeathClosesTheSheetAndShareWorksAgain() {
+    fun returningAfterProcessDeathKeepsTheSheetWorking() {
         // The system saves the activity's state when it stops, then kills the process in the background.
         val savedState = Bundle()
         controller.pause().stop().saveInstanceState(savedState).destroy()
@@ -76,11 +74,11 @@ class NoteEditorActivityShareRestoreTest {
         controller = Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent())
             .create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
 
-        assertTheSheetClosedAndShareWorksAgain()
+        assertTheRestoredSheetSharesTheNote()
     }
 
     @Test
-    fun switchingDarkModeClosesTheSheetAndShareWorksAgain() {
+    fun switchingDarkModeKeepsTheSheetWorking() {
         val activityBefore = controller.get()
 
         RuntimeEnvironment.setQualifiers("+night")
@@ -88,16 +86,39 @@ class NoteEditorActivityShareRestoreTest {
 
         // NoteEditorActivity does not handle a uiMode change, so the system rebuilds it.
         assertNotSame(activityBefore, controller.get())
-        assertTheSheetClosedAndShareWorksAgain()
+        assertTheRestoredSheetSharesTheNote()
     }
 
-    private fun assertTheSheetClosedAndShareWorksAgain() {
+    @Test
+    fun returningAfterProcessDeathOffersToUnpublishANotePublishedMeanwhile() {
+        val savedState = Bundle()
+        controller.pause().stop().saveInstanceState(savedState).destroy()
+        val published: Note = application.mBuckets.notes.get(NOTE_KEY)
+        published.setProperty(Note.PUBLISH_URL_PROPERTY, "abc123")
+        published.isPublished = true
+        published.save()
+        waitUntil("the note is stored as published") { application.mBuckets.notes.get(NOTE_KEY).isPublished }
+
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent())
+            .create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
         waitUntil("the editor shows the note") { editor()?.text?.toString() == CONTENT }
 
-        assertNull(controller.get().supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG))
-        assertTrue("a sheet is still showing", ShadowDialog.getShownDialogs().none { it.isShowing })
+        val sheet = controller.get().supportFragmentManager
+            .findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
+        val dialog = sheet.requireDialog()
+        assertEquals(View.GONE, dialog.findViewById<View>(R.id.share_publish_button).visibility)
+        assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.share_unpublish_button).visibility)
+    }
 
-        openShareSheet().requireDialog().findViewById<View>(R.id.share_other_button).performClick()
+    private fun assertTheRestoredSheetSharesTheNote() {
+        waitUntil("the editor shows the note") { editor()?.text?.toString() == CONTENT }
+
+        val restoredSheet = controller.get().supportFragmentManager
+            .findFragmentByTag(ShareBottomSheetDialog.TAG) as? ShareBottomSheetDialog
+        assertNotNull(restoredSheet)
+        assertTrue("Share sheet should remain showing after rebuild", restoredSheet!!.requireDialog().isShowing)
+
+        restoredSheet.requireDialog().findViewById<View>(R.id.share_other_button).performClick()
         idle()
 
         val chooser = shadowOf(controller.get()).nextStartedActivity
@@ -111,7 +132,8 @@ class NoteEditorActivityShareRestoreTest {
         val fragment = editorFragment()
         fragment.shareNote()
         idle()
-        return ReflectionHelpers.getField(fragment, "mShareBottomSheet")
+        return fragment.parentFragmentManager
+            .findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
     }
 
     private fun editorIntent(): Intent = Intent(application, NoteEditorActivity::class.java)

@@ -17,7 +17,9 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.ListPreference
 import androidx.preference.Preference
+import androidx.preference.PreferenceManager
 import androidx.preference.SwitchPreferenceCompat
+import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
@@ -42,6 +44,7 @@ import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import kotlinx.coroutines.CompletableDeferred
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -60,6 +63,7 @@ import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
@@ -620,6 +624,18 @@ class PreferencesFragmentTest {
         )
     }
 
+    // The editor shares this default: see NoteEditorFragmentDetectLinksTest.
+    @Test
+    fun detectLinksStartsOnAndIsStoredWhenSettingsOpens() {
+        val stored = PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+        assertFalse(stored.contains(PrefUtils.PREF_DETECT_LINKS))
+
+        launch()
+
+        assertTrue(preference<SwitchPreferenceCompat>(PrefUtils.PREF_DETECT_LINKS).isChecked)
+        assertTrue(stored.getBoolean(PrefUtils.PREF_DETECT_LINKS, false))
+    }
+
     // The listener reads the switch before the change lands, so it tracks when a checked switch is turned off.
     @Test
     fun condensedListTracksOnlyWhileTheSwitchIsChecked() {
@@ -746,6 +762,50 @@ class PreferencesFragmentTest {
             idle()
             authUtils.verify { AuthUtils.logOut(any()) }
         }
+    }
+
+    @Test
+    fun logOutIsBlockedWhileAnExportIsStillReading() {
+        val read = CompletableDeferred<Unit>()
+        notesRepository.stub {
+            onBlocking { hasUnsyncedNotes() } doReturn false
+            onBlocking { allNotesForExport() } doSuspendableAnswer {
+                read.await()
+                emptyList()
+            }
+        }
+        mockStatic(AuthUtils::class.java).use { authUtils ->
+            launch()
+            click("pref_key_export")
+            deliver(shadowOf(activity).nextStartedActivityForResult.intent, Uri.fromFile(tempFolder.newFile()))
+            try {
+                assertTrue(click("pref_key_authenticate"))
+                idle()
+
+                authUtils.verify({ AuthUtils.logOut(any()) }, never())
+                assertFalse(activity.isFinishing)
+                assertEquals(
+                    activity.getString(R.string.export_in_progress_log_out),
+                    ShadowToast.getTextOfLatestToast(),
+                )
+            } finally {
+                read.complete(Unit)
+                awaitExports()
+            }
+
+            assertTrue(click("pref_key_authenticate"))
+            idle()
+            authUtils.verify { AuthUtils.logOut(any()) }
+        }
+    }
+
+    private fun awaitExports() {
+        repeat(500) {
+            idle()
+            if (!PreferencesStreams.isExportRunning) return
+            Thread.sleep(10)
+        }
+        assertFalse(PreferencesStreams.isExportRunning)
     }
 
     @Test

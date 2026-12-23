@@ -38,6 +38,7 @@ import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
@@ -202,7 +203,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                         AnalyticsTracker.CATEGORY_LINK,
                         "internote_link_copied_list",
                     )
-                    BrowserUtils.copyToClipboard(requireContext(), selectedNoteLinks())
+                    copyInternalLinkWithFeedback(requireContext(), selectedNoteLinks())
                     mode.finish()
                     return true
                 }
@@ -269,6 +270,17 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 actionMode?.finish()
                 refreshList()
             }
+        }
+    }
+
+    private fun copyInternalLinkWithFeedback(context: Context, link: String) {
+        val rootView = view
+        if (BrowserUtils.copyToClipboard(context, link)) {
+            HapticFeedbackUtils.performConfirm(rootView)
+            rootView?.let { Snackbar.make(it, R.string.link_copied, Snackbar.LENGTH_SHORT).show() }
+        } else {
+            HapticFeedbackUtils.performReject(rootView)
+            rootView?.let { Snackbar.make(it, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show() }
         }
     }
 
@@ -500,8 +512,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         super.onViewCreated(view, savedInstanceState)
 
         val activity = requireActivity()
-        if (activity is NotesActivity &&
+        // A rebuilt screen, or one opened again from Recents, keeps the intent of a shortcut that was handled.
+        if (savedInstanceState == null &&
+            activity is NotesActivity &&
             ACTION_NEW_NOTE == activity.intent.action &&
+            activity.intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 &&
             !activity.userIsUnauthorized()
         ) {
             createNewNote("", "new_note_shortcut")
@@ -1094,7 +1109,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                         AnalyticsTracker.CATEGORY_LINK,
                         "internote_link_copied_list",
                     )
-                    BrowserUtils.copyToClipboard(
+                    copyInternalLinkWithFeedback(
                         context,
                         SimplenoteLinkify.getNoteLinkWithTitle(noteItem.title, noteItem.simperiumKey),
                     )

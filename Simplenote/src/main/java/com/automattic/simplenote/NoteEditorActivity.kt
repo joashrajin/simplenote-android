@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
@@ -71,6 +72,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mNumberPosition: RobotoMediumTextView? = null
     private var mNumberTotal: RobotoMediumTextView? = null
     private var mNoteId: String? = null
+    val currentNoteId: String?
+        get() = mNoteId ?: intent?.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
     private var mTabLayout: TabLayout? = null
     private var isMarkdownEnabled = false
     private var isPreviewEnabled = false
@@ -133,6 +136,9 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             mNoteEditorStreams!!.loadNote(mNoteId!!) { note ->
                 if (note != null) {
                     mNote = note
+                    if (isPreviewTabSelected()) {
+                        refreshMarkdownPreview()
+                    }
                 }
             }
         }
@@ -255,6 +261,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
             if (position == INDEX_TAB_PREVIEW) {
                 DisplayUtils.hideKeyboard(mViewPager)
+                refreshMarkdownPreview()
             }
 
             if (mNoteId != null) {
@@ -264,6 +271,9 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 ) { note ->
                     if (note != null) {
                         mNote = note
+                        if (isPreviewTabSelected()) {
+                            refreshMarkdownPreview()
+                        }
                     }
                 }
             }
@@ -284,6 +294,38 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         }
 
         AppLog.add(Type.SCREEN, "Paused (NoteEditorActivity)")
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+
+        // The Edit tab refreshes itself when it resumes, which it doesn't while Preview shows.
+        val noteId = mNoteId
+        if (noteId != null && mViewPager?.currentItem == INDEX_TAB_PREVIEW) {
+            mNoteEditorStreams!!.loadNote(noteId) { note -> refreshPreviewChangedElsewhere(note) }
+        }
+    }
+
+    // A link can open the note a second time, and that editor can change it before Back returns to this one.
+    private fun refreshPreviewChangedElsewhere(note: Note?) {
+        if (mViewPager!!.currentItem != INDEX_TAB_PREVIEW) {
+            return
+        }
+
+        if (note == null) {
+            // Deleted for good meanwhile.
+            mNoteId?.let { findNoteEditorFragment()?.closeDeletedNote(it) }
+            return
+        }
+
+        val hasNewContent = note.content != mNote?.content
+        mNote = note
+        if (!note.isMarkdownEnabled) {
+            setMarkdownEnabled(false)
+            mViewPager!!.currentItem = INDEX_TAB_EDIT
+        } else if (hasNewContent) {
+            getNoteMarkdownFragment()?.updateMarkdown(note.content)
+        }
     }
 
     override fun onResume() {
@@ -365,9 +407,35 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null
             )
             setResult(Activity.RESULT_OK, resultIntent)
+            if (callingActivity == null) {
+                openInTwoPaneNoteList()
+            }
             finish()
             ActivityTransitions.overrideClose(this, 0, 0)
         }
+    }
+
+    // Nobody receives the result of an editor that a link or a widget opened. The editor a link was followed from can
+    // still be below this one, and would hand over its own note next, so the note list has to clear it. A note list at
+    // the bottom of the task comes back with its tag and search. A task without one is replaced.
+    private fun openInTwoPaneNoteList() {
+        val intent = IntentUtils.maybeAliasedIntent(applicationContext)
+        intent.putExtra(NotesActivity.KEY_OPEN_NOTE_ID, mNoteId)
+        if (isNoteListAtTaskRoot()) {
+            intent.putExtra(NotesActivity.KEY_KEEP_NOTE_LIST, true)
+            intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        } else {
+            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
+        startActivity(intent)
+    }
+
+    private fun isNoteListAtTaskRoot(): Boolean {
+        val tasks = getSystemService(ActivityManager::class.java).appTasks.map { it.taskInfo }
+        // RecentTaskInfo.taskId needs API 29.
+        @Suppress("DEPRECATION")
+        val root = tasks.firstOrNull { it.id == taskId }?.baseActivity?.className ?: return false
+        return root == NotesActivity::class.java.name || root == IntentUtils.getMainActivityClassName(this)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
@@ -485,6 +553,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     fun getNoteMarkdownFragment(): NoteMarkdownFragment? {
         return supportFragmentManager.findFragmentByTag("f$INDEX_TAB_PREVIEW") as? NoteMarkdownFragment
+    }
+
+    internal fun refreshMarkdownPreview() {
+        findNoteEditorFragment()?.refreshMarkdownPreview()
     }
 
     fun hideTabs() {

@@ -59,6 +59,14 @@ class SignInFragmentErrorStateTest {
         assertNull(shadowOf(controller.get()).nextStartedActivity)
     }
 
+    @Test
+    fun requestErrorCopyUsesPlainLanguageWithoutMagicLinkJargon() {
+        val controller = launchSignIn()
+        val message = controller.get().getString(REQUEST_ERROR)
+
+        assertEquals(false, message.contains("magic link", ignoreCase = true))
+    }
+
     private fun launchSignIn(): ActivityController<SimplenoteSignupActivity> {
         val intent = Intent(ApplicationProvider.getApplicationContext(), SimplenoteSignupActivity::class.java)
         intent.putExtra(SimplenoteSignupActivity.KEY_IS_LOGIN, true)

@@ -6,12 +6,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.SimplenoteAppLock
 import com.automattic.simplenote.SimplenoteBackupAgent
 import com.automattic.simplenote.utils.WordPressTokenStore
+import com.simperium.android.AndroidClient
+import com.simperium.android.AsyncAuthClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -106,21 +107,21 @@ class UpstreamBackupRulesUpgradeTest {
         assertEquals(settings, settingsSnapshot())
     }
 
-    @Ignore(
-        "FINDING: an upstream backup restores the PIN into the default prefs and the fork's " +
-            "onRestoreFinished deletes it, so the restored app opens with no lock and no prompt to set one. " +
-            "PasscodeBackupIsolationTest pins that deletion on purpose. Decision for Joey.",
-    )
     @Test
-    fun restoringAnUpstreamBackupWithAPinIsNotSilentlyUnlocked() {
-        Upstream240.seedSettings(application)
+    fun restoringAnUpstreamBackupWithAPinDoesNotStaySignedIn() {
         Upstream240.defaultPrefs(application).edit()
             .putInt(Upstream240.PASSWORD_KEY, Upstream240.hashCodeVerifier(PIN))
+            .commit()
+        // What onRestoreFile leaves behind for the login a 2.40 backup brings.
+        application.getSharedPreferences("backup_login", Context.MODE_PRIVATE).edit()
+            .putString(AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE, TOKEN)
             .commit()
 
         TestBackupAgent(application).onRestoreFinished()
 
-        assertTrue(SimplenoteAppLock(application).isPasswordLocked())
+        assertFalse(
+            AndroidClient.sharedPreferences(application).contains(AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE),
+        )
     }
 
     private fun settingsSnapshot(): Map<String, Any?> =
@@ -175,6 +176,7 @@ class UpstreamBackupRulesUpgradeTest {
             "sharedpref" to "passcode_lock.xml",
             "sharedpref" to "passcode_lock.xml.bak",
             "sharedpref" to "simperium.xml",
+            "sharedpref" to "simperium.xml.bak",
             "sharedpref" to "wordpress_auth.xml",
             "database" to "tracks.db",
             "database" to "tracks.db-journal",

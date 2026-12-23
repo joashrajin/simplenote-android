@@ -14,6 +14,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -21,6 +22,7 @@ import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnPreDraw
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -629,6 +631,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         renderedChips = chips
 
         val inflater = LayoutInflater.from(requireContext())
+        val scroll = searchChipStrip.findViewById<HorizontalScrollView>(R.id.search_chip_scroll)
+        // Whether the user can have scrolled the chips anywhere.
+        val couldScroll = searchChipStrip.visibility == View.VISIBLE && searchChipGroup.width > scroll.width
         searchChipGroup.removeAllViews()
 
         if (place != null) {
@@ -683,6 +688,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         searchChipStrip.visibility = if (searchChipGroup.childCount > 0) View.VISIBLE else View.GONE
+
+        // Right to left, the first chip is at the far right, and the scroll view only starts there on its first layout.
+        if (!couldScroll && searchChipGroup.layoutDirection == View.LAYOUT_DIRECTION_RTL) {
+            scroll.doOnPreDraw { scroll.scrollTo(searchChipGroup.width, 0) }
+        }
     }
 
     /** Narrows the search to the place it was opened from, or widens it again. */

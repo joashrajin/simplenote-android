@@ -4,12 +4,15 @@ import android.content.Context
 import android.os.Bundle
 import android.view.MenuItem
 import android.view.View
+import android.widget.HorizontalScrollView
 import android.widget.TextView
 import androidx.appcompat.widget.SearchView
+import androidx.lifecycle.MutableLiveData
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
+import com.automattic.simplenote.models.Suggestion
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
@@ -23,6 +26,7 @@ import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.viewmodels.NoteListViewModel
+import com.automattic.simplenote.viewmodels.SuggestionsUpdate
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.simperium.client.Bucket
@@ -373,6 +377,78 @@ class NotesActivityLiveSearchTest {
 
         assertEquals("milk", note.content)
         assertEquals(listOf("Work", "Café"), note.tags)
+    }
+
+    @Test
+    fun aNewNoteFromASearchGetsTheDrawersTagWithTheChipOnOrOff() {
+        val activity = launchActivity()
+        selectTag(activity, customTag(activity, "work"))
+        openSearch(activity).setQuery("milk", false)
+        ScreenshotHarness.settle()
+        val fragment = activity.getNoteListFragment()
+        val notes = listOf("chip-off", "chip-on").map { key -> Note(key).apply { setBucket(fragment.notesBucket) } }
+        whenever(fragment.notesBucket.newObject()).thenReturn(notes[0], notes[1])
+
+        activity.createNewNote(fragment.requireView())
+        placeChip(fragment).performClick()
+        ScreenshotHarness.settle()
+        activity.createNewNote(fragment.requireView())
+
+        assertEquals(listOf(listOf("work"), listOf("work")), notes.map { it.tags })
+    }
+
+    @Test
+    fun tappingATagChipCompletesTheTagAndARecentSearchChipSearchesForIt() {
+        val activity = launchActivity()
+        val searchView = openSearch(activity)
+        val fragment = activity.getNoteListFragment()
+
+        searchView.setQuery("milk tag:wo", false)
+        ScreenshotHarness.settle()
+        postSuggestions(fragment, Suggestion("work", Suggestion.Type.TAG))
+        chipAt(fragment, 0).performClick()
+        ScreenshotHarness.settle()
+
+        assertEquals("milk tag:work", searchView.query.toString().trim())
+        assertEquals("milk tag:work", fragment.searchQuery.trim())
+
+        postSuggestions(fragment, Suggestion("eggs", Suggestion.Type.HISTORY))
+        chipAt(fragment, 0).performClick()
+        ScreenshotHarness.settle()
+
+        assertEquals("eggs", searchView.query.toString())
+        assertEquals("eggs", fragment.searchQuery)
+    }
+
+    @Test
+    fun aRightToLeftChipStripShowsItsFirstChipAfterItGrows() {
+        RuntimeEnvironment.setQualifiers("+ldrtl")
+        val activity = launchActivity()
+        openSearch(activity)
+        val fragment = activity.getNoteListFragment()
+        val scroll = fragment.requireView().findViewById<HorizontalScrollView>(R.id.search_chip_scroll)
+        val group = fragment.requireView().findViewById<ChipGroup>(R.id.search_chip_group)
+
+        postSuggestions(fragment, Suggestion("a", Suggestion.Type.HISTORY))
+        assertTrue(group.width <= scroll.width)
+
+        val many = (1..8).map { Suggestion("a longer recent search $it", Suggestion.Type.HISTORY) }
+        postSuggestions(fragment, *many.toTypedArray())
+
+        assertEquals(View.LAYOUT_DIRECTION_RTL, group.layoutDirection)
+        assertTrue(group.width > scroll.width)
+        assertEquals(group.width - scroll.width, scroll.scrollX)
+    }
+
+    private fun chipAt(fragment: NoteListFragment, index: Int): Chip =
+        fragment.requireView().findViewById<ChipGroup>(R.id.search_chip_group).getChildAt(index) as Chip
+
+    private fun postSuggestions(fragment: NoteListFragment, vararg suggestions: Suggestion) {
+        val field = NoteListViewModel::class.java.getDeclaredField("_suggestions").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val liveData = field.get(viewModel(fragment)) as MutableLiveData<SuggestionsUpdate>
+        liveData.value = SuggestionsUpdate(suggestions.toList(), false)
+        ScreenshotHarness.settle()
     }
 
     @Test

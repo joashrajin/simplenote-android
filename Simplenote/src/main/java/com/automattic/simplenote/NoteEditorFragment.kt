@@ -389,7 +389,6 @@ class NoteEditorFragment :
         }
     }
 
-    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(requireContext()))
@@ -424,9 +423,9 @@ class NoteEditorFragment :
         mCopyIcon = DrawableUtils.tintDrawableWithAttribute(iconContext, R.drawable.ic_copy_24dp, R.attr.colorPrimary)
         mShareIcon = DrawableUtils.tintDrawableWithAttribute(iconContext, R.drawable.ic_share_24dp, R.attr.colorPrimary)
 
-        mAutoSaveHandler = Handler()
-        mPublishTimeoutHandler = Handler()
-        mHistoryTimeoutHandler = Handler()
+        mAutoSaveHandler = Handler(Looper.getMainLooper())
+        mPublishTimeoutHandler = Handler(Looper.getMainLooper())
+        mHistoryTimeoutHandler = Handler(Looper.getMainLooper())
 
         mMatchHighlighter = TextHighlighter(
             requireActivity(),
@@ -508,7 +507,6 @@ class NoteEditorFragment :
         WidgetUtils.updateNoteWidgets(requireActivity().applicationContext)
     }
 
-    @Suppress("DEPRECATION")
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         val rootView = inflater.inflate(R.layout.fragment_note_editor, container, false)
         mRootView = rootView
@@ -621,6 +619,7 @@ class NoteEditorFragment :
             }
         }
 
+        @Suppress("DEPRECATION")
         setHasOptionsMenu(true)
         return mRootView
     }
@@ -1252,7 +1251,6 @@ class NoteEditorFragment :
         }
     }
 
-    @Suppress("DEPRECATION")
     fun showMarkdown() {
         loadMarkdownData()
 
@@ -1262,7 +1260,7 @@ class NoteEditorFragment :
             mError!!.visibility = View.VISIBLE
         }
 
-        Handler().postDelayed(
+        Handler(Looper.getMainLooper()).postDelayed(
             mInvalidateOptionsMenuRunnable,
             resources.getInteger(R.integer.time_animation).toLong()
         )
@@ -2541,7 +2539,6 @@ class NoteEditorFragment :
         mNoteEditorStreams!!.loadNote(noteID!!) { note -> onNoteLoaded(note) }
     }
 
-    @Suppress("DEPRECATION")
     private fun onNoteLoaded(note: Note?) {
         val hostActivity = activity
         if (hostActivity == null || hostActivity.isFinishing) {
@@ -2595,7 +2592,7 @@ class NoteEditorFragment :
             // Show soft keyboard
             mContentEditText!!.requestFocus()
 
-            Handler().postDelayed({
+            Handler(Looper.getMainLooper()).postDelayed({
                 val currentActivity = activity
 
                 if (currentActivity != null) {

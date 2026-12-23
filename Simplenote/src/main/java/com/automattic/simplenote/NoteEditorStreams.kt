@@ -59,7 +59,10 @@ class NoteEditorStreams @JvmOverloads constructor(
         }
     }
 
-    /** [save] is NoteEditorFragment.saveNote, still synchronous and bucket-based this phase. */
+    /**
+     * [save] is NoteEditorFragment.storeCopy, still synchronous and bucket-based this phase. It runs in the background,
+     * so the editor's text has to be read before.
+     */
     fun saveNote(save: Runnable, onSaved: Runnable) {
         scope.launch {
             withContext(NonCancellable + ioDispatcher) {

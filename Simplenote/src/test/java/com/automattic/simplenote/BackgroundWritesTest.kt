@@ -5,7 +5,12 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NotesBucketFixture
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasUnstoredChanges
+import com.simperium.client.Bucket
+import com.simperium.client.Change
 import com.simperium.client.Channel
+import com.simperium.client.ChannelProvider
+import com.simperium.client.ClientFactory
+import com.simperium.client.Ghost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -17,10 +22,13 @@ import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoMoreInteractions
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -94,6 +102,109 @@ class BackgroundWritesTest {
 
         assertTrue(isDone.await(5, TimeUnit.SECONDS))
         assertTrue(fixture.store.rows.isEmpty())
+    }
+
+    // It had stored its note just before the logout, and is about to queue the change.
+    @Test
+    fun aTaskThatALogoutOvertakesLeavesTheQueueToTheNextLogin() {
+        val tasks = ArrayList<Runnable>()
+        val executor = backgroundWrites.guard(Executor(tasks::add))
+        val queue = mock<Channel.Serializer>()
+        val guardedQueue = backgroundWrites.guardQueue(queue)
+        val nextLoginsChange = Change(Change.OPERATION_MODIFY, bucket.name, KEY)
+        executor.execute { guardedQueue.onDequeueChange(nextLoginsChange) }
+        executor.execute { guardedQueue.onQueueChange(Change(Change.OPERATION_MODIFY, bucket.name, KEY)) }
+
+        logOut()
+        guardedQueue.onQueueChange(nextLoginsChange)
+        tasks.forEach(Runnable::run)
+
+        verify(queue).onQueueChange(nextLoginsChange)
+        verifyNoMoreInteractions(queue)
+    }
+
+    @Test
+    fun anOldChangeThatSimperiumThinksItSentIsAnsweredHere() {
+        val simperiumChannel = mock<Channel>()
+        guardedChannel(simperiumChannel)
+        val queue = mock<Channel.Serializer>()
+        val guardedQueue = backgroundWrites.guardQueue(queue)
+        val change = Change(Change.OPERATION_MODIFY, bucket.name, KEY)
+        guardedQueue.onQueueChange(change)
+
+        guardedQueue.onSendChange(change)
+        verify(queue).onSendChange(change)
+        verify(simperiumChannel, never()).receiveMessage(any())
+        logOut()
+        guardedQueue.onSendChange(change)
+
+        verify(queue).onSendChange(change)
+        val answer = """{"clientid":"","id":"$KEY","ccids":["${change.changeId}"],"error":409}"""
+        verify(simperiumChannel).receiveMessage("c:[$answer]")
+    }
+
+    // The bucket's thread is still at what came before the logout. It looks a note up to change it or to send a change.
+    @Test
+    fun onlyWhatSimperiumDroppedIsQueuedAgainAtTheNextLogin() {
+        val simperiumChannel = mock<Channel>()
+        guardedChannel(simperiumChannel)
+        val guardedQueue = backgroundWrites.guardQueue(mock())
+        val ghosts = backgroundWrites.guard(fixture.ghosts)
+        val modify = Change(Change.OPERATION_MODIFY, bucket.name, KEY)
+
+        for (isLookedUpToSend in listOf(true, false)) {
+            logOut()
+            fixture.addSyncedNote(KEY, "synced")
+            guardedQueue.onQueueChange(modify)
+            guardedQueue.onQueueChange(Change(Change.OPERATION_REMOVE, bucket.name, KEY))
+            clearInvocations(simperiumChannel)
+
+            thread(name = "simperium.processor.${bucket.name}") {
+                ghosts.getGhost(bucket, KEY)
+                if (isLookedUpToSend) guardedQueue.onSendChange(modify)
+                // The marker of the login.
+                runCatching { ghosts.getGhost(bucket, if (isLookedUpToSend) "login/1" else "login/2") }
+            }.join(5_000)
+
+            verify(simperiumChannel, times(if (isLookedUpToSend) 0 else 1)).queueLocalDeletion(any())
+        }
+    }
+
+    @Test
+    fun aDeleteStillWaitingAtTheLogoutIsNotSent() {
+        val tasks = ArrayList<Runnable>()
+        val executor = backgroundWrites.guard(Executor(tasks::add))
+        val channel = guardedChannel(fixture.channel)
+        executor.execute { channel.queueLocalDeletion(Note(KEY)) }
+
+        logOut()
+        tasks.forEach(Runnable::run)
+
+        verify(fixture.channel, never()).queueLocalDeletion(any())
+    }
+
+    @Test
+    fun aChangeFromTheServerDuringTheLogoutIsDiscardedWithoutWaitingForIt() {
+        val ghosts = backgroundWrites.guard(fixture.ghosts)
+        fixture.addSyncedNote(KEY, "synced")
+        ghosts.setChangeVersion(bucket, "cv")
+        var hasVersion = true
+
+        backgroundWrites.discardDuring {
+            val changeThread = thread(name = "simperium.processor.${bucket.name}") {
+                hasVersion = ghosts.hasChangeVersion(bucket)
+                ghosts.saveGhost(bucket, Ghost("other"))
+                ghosts.setChangeVersion(bucket, "later cv")
+                ghosts.deleteGhost(bucket, KEY)
+            }
+            changeThread.join(5_000)
+            assertFalse("It waits", changeThread.isAlive)
+        }
+
+        assertFalse(hasVersion)
+        assertFalse(ghosts.hasGhost(bucket, "other"))
+        assertTrue(ghosts.hasGhost(bucket, KEY))
+        assertEquals("cv", ghosts.getChangeVersion(bucket))
     }
 
     @Test
@@ -207,6 +318,12 @@ class BackgroundWritesTest {
         fixture.pool.runAll()
 
         assertEquals("after the login", fixture.storedContent(KEY))
+    }
+
+    private fun guardedChannel(channel: Bucket.Channel): Bucket.Channel {
+        val provider = mock<ChannelProvider> { on { buildChannel(any()) } doReturn channel }
+        val client = mock<ClientFactory> { on { buildChannelProvider(any()) } doReturn provider }
+        return backgroundWrites.guard(client).buildChannelProvider("app").buildChannel(bucket)
     }
 
     private fun logOut() = backgroundWrites.discardDuring { bucket.reset() }

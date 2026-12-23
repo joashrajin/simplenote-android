@@ -32,6 +32,13 @@ object AnalyticsTracker {
     }
 
     @JvmStatic
+    fun unregisterTracker(tracker: Tracker) {
+        synchronized(LOCK) {
+            TRACKERS.remove(tracker)
+        }
+    }
+
+    @JvmStatic
     fun track(stat: Stat, category: String?, label: String?) {
         trackIfEnabled { tracker -> tracker.track(stat, category, label, null) }
     }

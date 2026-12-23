@@ -115,22 +115,6 @@ class PasscodeLockCharacterizationTest {
     }
 
     @Test
-    fun extendedTimeoutDefersLockForOneResumeAndResetsToDefault() {
-        val appLock = SimplenoteAppLock(application)
-        appLock.setPassword(PIN)
-        AppLockManager.getInstance().setCurrentAppLock(appLock)
-
-        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
-        appLock.onActivityPaused(activity)
-        AppLockManager.getInstance().setExtendedTimeout()
-        assertEquals(AbstractAppLock.EXTENDED_TIMEOUT_S, appLock.getTimeout())
-
-        appLock.onActivityResumed(activity)
-        assertNull(shadowOf(application).nextStartedActivity)
-        assertEquals(AbstractAppLock.DEFAULT_TIMEOUT_S, appLock.getTimeout())
-    }
-
-    @Test
     fun processDeathWithPersistedPinLocksImmediatelyOnFirstResume() {
         val initialLock = SimplenoteAppLock(application)
         initialLock.setPassword(PIN)

@@ -4787,7 +4787,6 @@ Lcom/automattic/simplenote/Hilt_Simplenote$1;
 HSPLcom/automattic/simplenote/Hilt_Simplenote$1;-><init>(Lcom/automattic/simplenote/Hilt_Simplenote;)V
 HSPLcom/automattic/simplenote/Hilt_Simplenote$1;->get()Ljava/lang/Object;
 Lcom/automattic/simplenote/HistoryBottomSheetDialog;
-Lcom/automattic/simplenote/HistoryBottomSheetDialog$HistorySheetListener;
 Lcom/automattic/simplenote/InfoBottomSheetDialog;
 Lcom/automattic/simplenote/InfoBottomSheetDialog_GeneratedInjector;
 Lcom/automattic/simplenote/NoteEditorActivity;
@@ -4959,7 +4958,6 @@ Lcom/automattic/simplenote/NotesRepositoryEntryPoint;
 Lcom/automattic/simplenote/PreferencesActivity_GeneratedInjector;
 Lcom/automattic/simplenote/PreferencesFragment_GeneratedInjector;
 Lcom/automattic/simplenote/ShareBottomSheetDialog;
-Lcom/automattic/simplenote/ShareBottomSheetDialog$ShareSheetListener;
 Lcom/automattic/simplenote/SimperiumBuckets;
 HSPLcom/automattic/simplenote/SimperiumBuckets;-><clinit>()V
 HSPLcom/automattic/simplenote/SimperiumBuckets;-><init>(Landroid/content/Context;Lcom/simperium/Simperium;)V
@@ -5110,8 +5108,6 @@ HSPLcom/automattic/simplenote/authentication/SignupFragment;->listenToEmailChang
 HSPLcom/automattic/simplenote/authentication/SignupFragment;->listenToSignupClick(Landroid/widget/Button;Landroid/widget/EditText;)V
 HSPLcom/automattic/simplenote/authentication/SignupFragment;->onCreateView(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;
 HSPLcom/automattic/simplenote/authentication/SignupFragment;->setButtonState(Landroid/widget/Button;Ljava/lang/CharSequence;)V
-Lcom/automattic/simplenote/authentication/SignupFragment$listenToEmailChanges$1;
-HSPLcom/automattic/simplenote/authentication/SignupFragment$listenToEmailChanges$1;-><init>(Lcom/automattic/simplenote/authentication/SignupFragment;Landroid/widget/Button;)V
 Lcom/automattic/simplenote/authentication/SimplenoteAuthenticationActivity;
 HSPLcom/automattic/simplenote/authentication/SimplenoteAuthenticationActivity;-><init>()V
 HSPLcom/automattic/simplenote/authentication/SimplenoteAuthenticationActivity;->buttonSignupClicked()V

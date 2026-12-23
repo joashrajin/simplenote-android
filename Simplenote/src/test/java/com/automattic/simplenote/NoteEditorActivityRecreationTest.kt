@@ -120,6 +120,25 @@ class NoteEditorActivityRecreationTest {
     }
 
     @Test
+    fun openShareSheetSurvivesRecreationAndDeliversActionToRecreatedEditor() {
+        assertTrue(pressKey(KeyEvent.KEYCODE_S, KeyEvent.META_CTRL_ON))
+        idle()
+        assertNotNull(controller.get().supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG))
+
+        controller.recreate()
+        waitForNoteInEditor()
+
+        val recreatedSheet = controller.get().supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG)
+            as? ShareBottomSheetDialog
+        assertNotNull(recreatedSheet)
+        recreatedSheet!!.dialog!!.findViewById<View>(R.id.share_collaborate_button).performClick()
+        idle()
+
+        val launched = shadowOf(controller.get()).nextStartedActivity
+        assertEquals(CollaboratorsActivity::class.java.name, launched?.component?.className)
+    }
+
+    @Test
     fun aSavedStateWithoutTheEditorStillOpensTheNote() {
         controller.pause().stop().destroy()
         val intent = Intent(ApplicationProvider.getApplicationContext(), NoteEditorActivity::class.java)

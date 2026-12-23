@@ -292,10 +292,12 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
 
     private fun closeProgressDialogDeleteAccount() {
         val dialog = progressDialogFragment
+            ?: activity?.supportFragmentManager?.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
+                as? SimplenoteProgressDialogFragment
         if (dialog != null && !dialog.isHidden) {
             dialog.dismiss()
-            progressDialogFragment = null
         }
+        progressDialogFragment = null
     }
 
     private fun showDeleteAccountDialog() {

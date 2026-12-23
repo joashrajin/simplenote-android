@@ -12,6 +12,7 @@ import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.screenshottest.ScreenshotSyncStatusRepository
 import com.automattic.simplenote.utils.DateTimeUtils
+import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.viewmodels.InfoBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.ReferenceState
 import com.simperium.client.Bucket
@@ -28,6 +29,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.mock
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -169,6 +171,50 @@ class InfoBottomSheetDialogTest {
 
                 dialog.dismissNow()
                 assertNull(ReflectionHelpers.getField<String?>(dialog, "noteKey"))
+            }
+        }
+    }
+
+    @Test
+    fun tappingReferenceRowDismissesSheetAndOpensLinkedNote() {
+        ScreenshotHarness.launchSettled(TagsActivity::class.java, AppStyle.DEFAULT, darkMode = false).use { scenario ->
+            scenario.onActivity { activity ->
+                val note = sampleNote()
+                val dialog = InfoBottomSheetDialog()
+                dialog.show(activity.supportFragmentManager, note)
+                ScreenshotHarness.settle()
+
+                val view = dialog.requireView()
+                val referencesList = view.findViewById<RecyclerView>(R.id.references)
+                val requestId = ReflectionHelpers.getField<Long>(dialog, "referenceRequest")
+                val viewModel = ViewModelProvider(activity)[InfoBottomSheetViewModel::class.java]
+                val liveData = ReflectionHelpers.getField<androidx.lifecycle.MutableLiveData<ReferenceState>>(
+                    viewModel,
+                    "_referenceState",
+                )
+
+                val refs = listOf(
+                    NoteReference(
+                        key = "other-note",
+                        title = "Linked Note",
+                        date = calendarAt(2024, Calendar.MARCH, 1, 10, 0),
+                        count = 1,
+                    ),
+                )
+                liveData.value = ReferenceState.Loaded(requestId, "info-note-1", refs)
+                referencesList.measure(
+                    View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.AT_MOST),
+                )
+                referencesList.layout(0, 0, 500, 500)
+
+                mockStatic(SimplenoteLinkify::class.java).use { linkify ->
+                    referencesList.findViewHolderForAdapterPosition(0)!!.itemView.performClick()
+                    ScreenshotHarness.settle()
+
+                    assertNull(activity.supportFragmentManager.findFragmentByTag(InfoBottomSheetDialog.TAG))
+                    linkify.verify { SimplenoteLinkify.openNote(activity, "other-note") }
+                }
             }
         }
     }

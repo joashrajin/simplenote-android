@@ -292,10 +292,12 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
 
     private fun closeProgressDialogDeleteAccount() {
         val dialog = progressDialogFragment
+            ?: activity?.supportFragmentManager?.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
+                as? SimplenoteProgressDialogFragment
         if (dialog != null && !dialog.isHidden) {
             dialog.dismiss()
-            progressDialogFragment = null
         }
+        progressDialogFragment = null
     }
 
     private fun showDeleteAccountDialog() {
@@ -411,6 +413,11 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         // The import keeps saving notes after logout empties the store, so it has to finish first.
         if (PreferencesStreams.isImportRunning) {
             toast(R.string.import_in_progress_log_out)
+            return
+        }
+        // Nor while an export is still reading the notes.
+        if (PreferencesStreams.isExportRunning) {
+            toast(R.string.export_in_progress_log_out)
             return
         }
 

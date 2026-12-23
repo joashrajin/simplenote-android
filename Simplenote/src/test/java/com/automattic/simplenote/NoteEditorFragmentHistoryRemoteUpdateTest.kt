@@ -67,7 +67,7 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
         waitUntil("the editor shows the note") { editor()?.text?.toString() == SAVED }
 
         val fragment = editorFragment()
-        sheet = ReflectionHelpers.getField(fragment, "mHistoryBottomSheet")
+        sheet = HistoryBottomSheetDialog()
         sheet.show(fragment.parentFragmentManager, ReflectionHelpers.getField<Note>(fragment, "mNote"))
         val olderRevision = Note(NOTE_KEY).apply {
             content = REVISION

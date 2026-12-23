@@ -1,8 +1,12 @@
 package com.automattic.simplenote
 
 import android.content.Context
+import android.os.Looper
 import android.view.Menu
 import android.view.MenuItem
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ProgressBar
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -26,9 +30,10 @@ import com.simperium.client.Bucket
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import java.util.concurrent.Executor
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -40,8 +45,11 @@ import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import java.time.Duration
+import java.util.concurrent.Executor
 
 /** The note list stays at its top, with more notes than fit on the screen, and keeps its place once scrolled. */
 @HiltAndroidTest
@@ -64,6 +72,8 @@ class NotesActivityListTopTest {
 
     @Volatile
     private var sort = SortOrder.MODIFIED_DESC
+    // Holds every read back until it completes.
+    private var gate: CompletableDeferred<Unit>? = null
     private val diffs = HoldableExecutor()
     private lateinit var controller: ActivityController<NotesActivity>
 
@@ -72,7 +82,9 @@ class NotesActivityListTopTest {
         NoteListAdapter.setDiffExecutorForTesting(diffs)
         ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
             override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
+                gate?.await()
                 val keys = when {
+                    request.rawSearch == "nothing" -> emptyList()
                     request.filter == NoteFilter.Trash -> trashRows
                     request.filter is NoteFilter.InTag -> tagRows
                     request.sort == SortOrder.CONTENT_ASC -> rows.reversed()
@@ -99,6 +111,118 @@ class NotesActivityListTopTest {
         ScreenshotDataOverrides.notesRepository = null
         ScreenshotDataOverrides.preferencesRepository = null
         NoteListAdapter.setDiffExecutorForTesting(null)
+    }
+
+    @Test
+    fun aListThatTakesAWhileToReadShowsThatItIsLoading() {
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+
+        // Not for a list that is read at once.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        assertFalse(isLoadingShown())
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(isLoadingShown())
+        assertFalse(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+
+        reading.complete(Unit)
+        await(notes)
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun anEmptyListStopsLoadingAndSaysThatItIsEmpty() {
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+        rows = emptyList()
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        reading.complete(Unit)
+        // The list is read on Dispatchers.IO, which idling the main looper does not wait for.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (isLoadingShown() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            ScreenshotHarness.settle()
+        }
+
+        assertFalse(isLoadingShown())
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+    }
+
+    @Test
+    fun anEmptyListLeftBehindDoesNotSayThatTheNextOneIsEmpty() {
+        trashRows = emptyList()
+        launch()
+        activity().selectTrashTag()
+        await(trashRows)
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+
+        activity().selectDefaultTag()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertFalse(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertTrue(isLoadingShown())
+        reading.complete(Unit)
+        await(notes)
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun aListReadAtOnceNeverShowsThatItIsLoading() {
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        // Without advancing the clock, so that the delay cannot pass before the list is in.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (fragment().mNotesAdapter.currentList.size != notes.size && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals(notes.size, fragment().mNotesAdapter.currentList.size)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun anEmptyListReadAgainKeepsSayingThatItIsEmpty() {
+        trashRows = emptyList()
+        launch()
+        activity().selectTrashTag()
+        await(trashRows)
+        gate = CompletableDeferred()
+
+        activity().onNotesChanged()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun aClosedSearchThatFoundNothingDoesNotSayThatTheListIsEmpty() {
+        launch()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        fragment().searchNotes("nothing", true)
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        searchItem().collapseActionView()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertFalse(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertTrue(isLoadingShown())
+    }
+
+    private fun isLoadingShown(): Boolean {
+        fun shown(view: View): Boolean = view is ProgressBar && view.isShown ||
+            view is ViewGroup && (0 until view.childCount).any { shown(view.getChildAt(it)) }
+        return shown(fragment().requireView())
     }
 
     @Test

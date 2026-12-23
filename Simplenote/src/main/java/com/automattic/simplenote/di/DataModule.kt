@@ -25,7 +25,7 @@ import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.utils.crashlogging.CrashLoggingInitializer
 import com.simperium.Simperium
-import com.simperium.android.AndroidClient
+import com.simperium.android.GuardedAndroidClient
 import com.simperium.client.Bucket
 import dagger.Binds
 import dagger.Module
@@ -54,7 +54,9 @@ abstract class DataModule {
         ): Simperium = Simperium.newClient(
             BuildConfig.SIMPERIUM_APP_ID,
             BuildConfig.SIMPERIUM_APP_KEY,
-            backgroundWrites.guard(AndroidClient(context)),
+            backgroundWrites.guard(
+                GuardedAndroidClient(context, backgroundWrites::guardQueue, backgroundWrites::guardSockets)
+            ),
         ).apply {
             setAuthProvider(SIMPERIUM_AUTH_PROVIDER)
         }

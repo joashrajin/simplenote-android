@@ -1,0 +1,266 @@
+package com.automattic.simplenote
+
+import com.simperium.android.WebSocketManager.Connection
+import com.simperium.android.WebSocketManager.ConnectionListener
+import com.simperium.android.WebSocketManager.ConnectionProvider
+import com.simperium.util.JSONDiff
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * Speaks Simperium's protocol over sockets that call their listeners on one thread, as the real ones do. A token is the
+ * account's name. Whatever an account holds is downloaded after a login, and later changes are sent to its socket.
+ */
+class FakeSimperiumServer : ConnectionProvider {
+    class Entity(val version: Int, val data: JSONObject)
+
+    /** The entities of each bucket, and every change made to them. */
+    class Account(private val name: String) {
+        val entities = HashMap<String, LinkedHashMap<String, Entity>>()
+        val changes = HashMap<String, ArrayList<JSONObject>>()
+
+        /** Each version of each entity, by bucket, key and version. */
+        val versions = HashMap<Triple<String, String, Int>, JSONObject>()
+
+        fun entitiesOf(bucket: String) = entities.getOrPut(bucket) { LinkedHashMap() }
+        fun changesOf(bucket: String) = changes.getOrPut(bucket) { ArrayList() }
+
+        fun hasChange(bucket: String, id: String) =
+            changesOf(bucket).any { it.getJSONArray("ccids").getString(0) == id }
+
+        /** As the real ones, no other account has it. */
+        fun changeVersion(changeCount: Int) = "$name-$changeCount"
+
+        /** The latest change version of [bucket]. */
+        fun changeVersion(bucket: String) = changeVersion(changesOf(bucket).size)
+    }
+
+    inner class Socket(private val listener: ConnectionListener) : Connection {
+        /** The bucket of each channel. */
+        val buckets = HashMap<String, String>()
+        lateinit var account: Account
+
+        override fun close() = Unit
+
+        override fun send(message: String) = onThread {
+            requests.add(message)
+            answer(this, message)
+        }
+
+        /** Sends an answer to this socket, now or in [releaseReplies]. */
+        fun reply(message: String) {
+            if (holdsReplies) heldReplies.add { receive(message) } else receive(message)
+        }
+
+        fun open() = listener.onConnect(this)
+
+        fun disconnect() = listener.onDisconnect(null)
+
+        fun receive(message: String) = listener.onMessage(message)
+
+        /** A message to [bucket]'s channel. */
+        fun receive(bucket: String, message: String) =
+            receive("${buckets.entries.single { it.value == bucket }.key}:$message")
+    }
+
+    private val thread = Executors.newSingleThreadExecutor { Thread(it, THREAD_NAME) }
+    private val accounts = HashMap<String, Account>()
+    private val heldAnswers = ArrayList<() -> Unit>()
+    private val heldReplies = ArrayDeque<() -> Unit>()
+
+    /** What clients sent. */
+    val requests = CopyOnWriteArrayList<String>()
+
+    @Volatile
+    lateinit var socket: Socket
+        private set
+
+    @Volatile
+    var socketCount = 0
+        private set
+
+    /** Keeps the answers to the client's changes until [sendHeldAnswers]. */
+    @Volatile
+    var holdsAnswers = false
+
+    /** Keeps everything the server sends, from the answer to a login on, until [releaseReplies]. */
+    @Volatile
+    var holdsReplies = false
+
+    /** How long the server takes to look up what a client has missed, after it has accepted the login. */
+    @Volatile
+    var lookupMillis = 0L
+
+    /** A change from another device that an account gets as soon as a channel of the bucket has started. */
+    @Volatile
+    var onChannelStarted: (bucket: String) -> Unit = {}
+
+    override fun connect(listener: ConnectionListener) = onThread {
+        // A channel only notes that it has to start on connecting after it has asked for the socket.
+        Thread.sleep(CONNECT_MILLIS)
+        socket = Socket(listener)
+        socketCount++
+        socket.open()
+    }
+
+    /** What the clients sent to each bucket since the last [requests].clear(), without the ids of the changes. */
+    fun requestsByBucket(): Map<String, List<String>> {
+        val buckets = HashMap<String, String>()
+        return requests.map { it.split(":", limit = 3) }.filter { it.size == 3 }.map { (channel, command, content) ->
+            when (command) {
+                "init" -> {
+                    val start = JSONObject(content)
+                    buckets[channel] = start.getString("name")
+                    channel to "init with ${start.getString("cmd")}"
+                }
+                "c" -> channel to "c:" + JSONObject(content).apply { remove("ccid") }
+                else -> channel to "$command:$content"
+            }
+        }.groupBy({ (channel, _) -> buckets[channel] ?: channel }, { (_, request) -> request })
+    }
+
+    fun onThread(action: () -> Unit) = thread.execute(action)
+
+    /** Runs [action] on the server's thread after everything it was handed before. */
+    fun <T> await(action: () -> T): T = thread.submit(action).get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+
+    fun stop() {
+        thread.shutdownNow()
+    }
+
+    fun account(name: String): Account = accounts.getOrPut(name) { Account(name) }
+
+    /** Another device stores [data], or deletes the entity if that is null. Returns the change that clients get. */
+    fun change(account: Account, bucket: String, key: String, data: JSONObject?): JSONObject {
+        val old = account.entitiesOf(bucket)[key]
+        val change = JSONObject().put("id", key).put("ccid", "device-$key-${account.changesOf(bucket).size}")
+
+        if (data == null) {
+            change.put("o", "-")
+        } else {
+            change.put("o", "M").put("v", JSONDiff.diff(old?.data ?: JSONObject(), data).getJSONObject("v"))
+        }
+
+        return apply(account, bucket, change, "another-device")
+    }
+
+    fun sendHeldAnswers() {
+        val answers = heldAnswers.toList()
+        heldAnswers.clear()
+        answers.forEach { it() }
+    }
+
+    /**
+     * Sends what [holdsReplies] kept, one message at a time. What the client asks for meanwhile is answered last. Keeps
+     * the rest once [isEnough].
+     */
+    fun releaseReplies(pauseMillis: Long, isEnough: () -> Boolean = { false }) {
+        while (true) {
+            val reply = await {
+                heldReplies.removeFirstOrNull().also { if (it == null) holdsReplies = false }
+            } ?: return
+            await(reply)
+            Thread.sleep(pauseMillis)
+            if (isEnough()) return
+        }
+    }
+
+    /** What [holdsReplies] kept is gone, as with a connection that was lost. */
+    fun loseReplies() = heldReplies.clear()
+
+    private fun apply(account: Account, bucket: String, change: JSONObject, client: String): JSONObject {
+        val key = change.getString("id")
+        val entities = account.entitiesOf(bucket)
+        val old = entities[key]
+        val version = (old?.version ?: 0) + 1
+        val applied = JSONObject()
+            .put("clientid", client)
+            .put("id", key)
+            .put("ccids", JSONArray(listOf(change.getString("ccid"))))
+            .put("o", change.getString("o"))
+            .put("cv", account.changeVersion(account.changesOf(bucket).size + 1))
+
+        if (change.getString("o") == "-") {
+            entities.remove(key)
+        } else {
+            val data = JSONDiff.apply(old?.data ?: JSONObject(), change.getJSONObject("v"))
+            entities[key] = Entity(version, data)
+            account.versions[Triple(bucket, key, version)] = data
+            applied.put("v", change.getJSONObject("v")).put("ev", version)
+            old?.let { applied.put("sv", it.version) }
+        }
+
+        account.changesOf(bucket).add(applied)
+        return applied
+    }
+
+    private fun answer(socket: Socket, message: String) {
+        val (channel, command) = message.split(":", limit = 2)
+        val content = command.substringAfter(":", "")
+
+        // Heartbeats, and what a channel sends without being logged in.
+        if (!command.startsWith("init:") && channel !in socket.buckets) {
+            return
+        }
+
+        when (command.substringBefore(":")) {
+            "init" -> {
+                val start = JSONObject(content)
+                if (!start.has("token")) return
+                val bucket = start.getString("name")
+                socket.buckets[channel] = bucket
+                socket.account = account(start.getString("token"))
+                socket.reply("$channel:auth:${start.getString("token")}")
+                onChannelStarted(bucket)
+                Thread.sleep(lookupMillis)
+                answer(socket, "$channel:${start.getString("cmd")}")
+            }
+            "i" -> socket.reply("$channel:i:${index(socket.account, socket.buckets.getValue(channel))}")
+            "cv" -> {
+                val changes = socket.account.changesOf(socket.buckets.getValue(channel))
+                val known = (0..changes.size).find { socket.account.changeVersion(it) == content }
+                socket.reply("$channel:" + if (known == null) "cv:?" else "c:${JSONArray(changes.drop(known))}")
+            }
+            "e" -> {
+                val key = content.substringBeforeLast(".")
+                val version = content.substringAfterLast(".").toInt()
+                val data = socket.account.versions[Triple(socket.buckets.getValue(channel), key, version)]
+                socket.reply("$channel:e:$content\n" + if (data == null) "?" else JSONObject().put("data", data))
+            }
+            "c" -> {
+                val bucket = socket.buckets.getValue(channel)
+                val change = JSONObject(content)
+                val result = if (socket.account.hasChange(bucket, change.getString("ccid"))) {
+                    // A client sends its change again when the answer takes longer than five seconds.
+                    refuse(change)
+                } else {
+                    apply(socket.account, bucket, change, "this-device")
+                }
+                val answer = { socket.reply("$channel:c:${JSONArray(listOf(result))}") }
+                if (holdsAnswers) heldAnswers.add(answer) else answer()
+            }
+        }
+    }
+
+    private fun refuse(change: JSONObject) = JSONObject()
+        .put("clientid", "this-device")
+        .put("id", change.getString("id"))
+        .put("ccids", JSONArray(listOf(change.getString("ccid"))))
+        .put("error", 409)
+
+    private fun index(account: Account, bucket: String): JSONObject {
+        val versions = account.entitiesOf(bucket).map { (key, entity) ->
+            JSONObject().put("id", key).put("v", entity.version)
+        }
+        return JSONObject().put("current", account.changeVersion(bucket)).put("index", JSONArray(versions))
+    }
+
+    companion object {
+        const val THREAD_NAME = "simperium server"
+        private const val CONNECT_MILLIS = 20L
+        private const val TIMEOUT_SECONDS = 20L
+    }
+}

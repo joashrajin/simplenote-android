@@ -77,10 +77,35 @@ object ChecklistUtils {
      */
     @JvmStatic
     fun addEditorChecklistSpans(context: Context, editable: Editable, checkedColor: Int, uncheckedColor: Int) {
-        val checked = collectChecklistMatches(editable, CHECKLIST_REGEX_LINES_CHECKED)
-        val boxes = (checked.map { it to checkedColor } +
-            uncheckedAfter(editable, checked).map { it to uncheckedColor })
+        addEditorChecklistSpans(context, editable, checkedColor, uncheckedColor, 0, editable.length)
+    }
+
+    @JvmStatic
+    fun addEditorChecklistSpans(
+        context: Context,
+        editable: Editable,
+        checkedColor: Int,
+        uncheckedColor: Int,
+        rangeStart: Int = 0,
+        rangeEnd: Int = editable.length,
+        beforeReplace: (() -> Unit)? = null
+    ): Int {
+        val safeStart = rangeStart.coerceIn(0, editable.length)
+        val safeEnd = rangeEnd.coerceIn(safeStart, editable.length)
+        if (safeStart == safeEnd) {
+            return 0
+        }
+
+        val checked = collectChecklistMatches(editable, CHECKLIST_REGEX_LINES_CHECKED, safeStart, safeEnd)
+        val unchecked = uncheckedAfter(editable, checked, safeStart, safeEnd)
+        if (checked.isEmpty() && unchecked.isEmpty()) {
+            return 0
+        }
+
+        val boxes = (checked.map { it to checkedColor } + unchecked.map { it to uncheckedColor })
             .sortedBy { it.first.start }
+
+        beforeReplace?.invoke()
 
         var removed = 0
         for ((match, _) in boxes) {
@@ -91,6 +116,7 @@ object ChecklistUtils {
             val start = editable.getSpanStart(match.checkableSpan)
             addCheckboxIcon(context, editable, start, match.checkableSpan.isChecked, color, false)
         }
+        return boxes.size
     }
 
     /**
@@ -98,23 +124,32 @@ object ChecklistUtils {
      * as space before a marker that follows it. A plain space stands for the box: Android's \s matches the no-break
      * space a box is made of, the JVM's does not. The offsets are those of [text] as it is now.
      */
-    private fun uncheckedAfter(text: CharSequence, checked: List<ChecklistMatch>): List<ChecklistMatch> {
-        val boxed = StringBuilder(text.length)
-        var copied = 0
+    private fun uncheckedAfter(
+        text: CharSequence,
+        checked: List<ChecklistMatch>,
+        rangeStart: Int,
+        rangeEnd: Int
+    ): List<ChecklistMatch> {
+        if (checked.isEmpty()) {
+            return collectChecklistMatches(text, CHECKLIST_REGEX_LINES_UNCHECKED, rangeStart, rangeEnd)
+        }
+
+        val boxed = StringBuilder(rangeEnd - rangeStart)
+        var copied = rangeStart
         for (match in checked) {
             boxed.append(text, copied, match.start).append(' ')
             copied = match.end
         }
-        boxed.append(text, copied, text.length)
+        boxed.append(text, copied, rangeEnd)
 
         var next = 0
         var removed = 0
         return collectChecklistMatches(boxed, CHECKLIST_REGEX_LINES_UNCHECKED).map { match ->
-            while (next < checked.size && checked[next].start - removed < match.start) {
+            while (next < checked.size && checked[next].start - rangeStart - removed < match.start) {
                 removed += checked[next].end - checked[next].start - 1
                 next++
             }
-            match.copy(start = match.start + removed, end = match.end + removed)
+            match.copy(start = rangeStart + match.start + removed, end = rangeStart + match.end + removed)
         }
     }
 
@@ -179,9 +214,23 @@ object ChecklistUtils {
      * [java.util.regex.Matcher.find] runs off the end. Collecting first also drops the positionAdjustment rebasing:
      * applying the matches back to front leaves every earlier match at the offsets it was collected with.
      */
-    private fun collectChecklistMatches(editable: CharSequence, regex: String): List<ChecklistMatch> {
-        val matches = mutableListOf<ChecklistMatch>()
+    private fun collectChecklistMatches(
+        editable: CharSequence,
+        regex: String,
+        rangeStart: Int = 0,
+        rangeEnd: Int = editable.length
+    ): List<ChecklistMatch> {
+        val safeStart = rangeStart.coerceIn(0, editable.length)
+        val safeEnd = rangeEnd.coerceIn(safeStart, editable.length)
+        if (safeStart == safeEnd) {
+            return emptyList()
+        }
+
+        var matches: MutableList<ChecklistMatch>? = null
         val matcher = patternFor(regex).matcher(editable)
+        matcher.region(safeStart, safeEnd)
+        matcher.useTransparentBounds(true)
+        matcher.useAnchoringBounds(false)
 
         while (matcher.find()) {
             val match: String? = matcher.group(2)
@@ -202,10 +251,13 @@ object ChecklistUtils {
 
             val checkableSpan = CheckableSpan()
             checkableSpan.isChecked = match.contains("x") || match.contains("X")
+            if (matches == null) {
+                matches = mutableListOf()
+            }
             matches.add(ChecklistMatch(start, end, checkableSpan))
         }
 
-        return matches
+        return matches ?: emptyList()
     }
 
     private data class ChecklistMatch(val start: Int, val end: Int, val checkableSpan: CheckableSpan)

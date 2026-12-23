@@ -3,7 +3,6 @@ package com.automattic.simplenote
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
-import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -96,9 +95,7 @@ class Simplenote : Application(), HeartbeatListener {
 
         AppCompatDelegate.setCompatVectorFromResourcesEnabled(true)
 
-        val applicationLifecycleMonitor = ApplicationLifecycleMonitor()
-        registerComponentCallbacks(applicationLifecycleMonitor)
-        registerActivityLifecycleCallbacks(applicationLifecycleMonitor)
+        registerActivityLifecycleCallbacks(ApplicationLifecycleMonitor())
 
         analyticsTracker = AnalyticsTrackerNosara(this).also(AnalyticsTracker::registerTracker)
         AnalyticsTracker.refreshMetadata(mSimperium.user.email)
@@ -117,6 +114,11 @@ class Simplenote : Application(), HeartbeatListener {
         analyticsTracker?.let(AnalyticsTracker::unregisterTracker)
         analyticsTracker = null
         super.onTerminate()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        AppLog.add(AppLog.Type.LAYOUT, DisplayUtils.getDisplaySizeAndOrientation(this))
     }
 
     override fun onBeat() {
@@ -197,13 +199,50 @@ class Simplenote : Application(), HeartbeatListener {
             .show(fragmentManager, FullScreenDialogFragment.TAG)
     }
 
-    private inner class ApplicationLifecycleMonitor : ActivityLifecycleCallbacks, ComponentCallbacks2 {
-        // ComponentCallbacks
-        @Deprecated("Deprecated in Java")
-        override fun onTrimMemory(level: Int) {
-            @Suppress("DEPRECATION")
-            if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+    private inner class ApplicationLifecycleMonitor : ActivityLifecycleCallbacks {
+        private var startedActivityCount = 0
+
+        // ActivityLifecycleCallbacks
+        @SuppressLint("LongLogTag")
+        override fun onActivityResumed(activity: Activity) {
+            if (isInBackground) {
+                AnalyticsTracker.track(
+                    AnalyticsTracker.Stat.APPLICATION_OPENED,
+                    AnalyticsTracker.CATEGORY_USER,
+                    "application_opened"
+                )
+
                 isInBackground = false
+                AppLog.add(AppLog.Type.ACTION, "App opened")
+                WorkManager.getInstance(applicationContext).cancelUniqueWork(TAG_SYNC)
+                Log.d("Simplenote.onActivityResumed", "Stopped worker")
+            }
+
+            val activitySimpleName = activity.javaClass.simpleName
+
+            mBuckets.account.start()
+            AppLog.add(AppLog.Type.SYNC, "Started account bucket ($activitySimpleName)")
+            mBuckets.preferences.start()
+            AppLog.add(AppLog.Type.SYNC, "Started preference bucket ($activitySimpleName)")
+            mBuckets.notes.start()
+            AppLog.add(AppLog.Type.SYNC, "Started note bucket ($activitySimpleName)")
+            mBuckets.tags.start()
+            AppLog.add(AppLog.Type.SYNC, "Started tag bucket ($activitySimpleName)")
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+        override fun onActivityStarted(activity: Activity) {
+            startedActivityCount++
+            currentActivity = activity
+        }
+
+        override fun onActivityPaused(activity: Activity) = Unit
+
+        @SuppressLint("LongLogTag")
+        override fun onActivityStopped(activity: Activity) {
+            startedActivityCount = maxOf(0, startedActivityCount - 1)
+            if (isInBackground || startedActivityCount != 0 || activity.isChangingConfigurations) {
                 return
             }
 
@@ -240,10 +279,10 @@ class Simplenote : Application(), HeartbeatListener {
                 .build()
             WorkManager.getInstance(applicationContext).enqueueUniquePeriodicWork(
                 TAG_SYNC,
-                ExistingPeriodicWorkPolicy.REPLACE,
+                ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE,
                 syncWorkRequest
             )
-            Log.d("Simplenote.onTrimMemory", "Started worker")
+            Log.d("Simplenote.onActivityStopped", "Started worker")
 
             // Send analytics if app is in the background
             AnalyticsTracker.track(
@@ -254,51 +293,6 @@ class Simplenote : Application(), HeartbeatListener {
             AnalyticsTracker.flush()
             AppLog.add(AppLog.Type.ACTION, "App closed")
         }
-
-        override fun onConfigurationChanged(newConfig: Configuration) {
-            AppLog.add(AppLog.Type.LAYOUT, DisplayUtils.getDisplaySizeAndOrientation(this@Simplenote))
-        }
-
-        @Deprecated("Deprecated in Java")
-        override fun onLowMemory() = Unit
-
-        // ActivityLifecycleCallbacks
-        @SuppressLint("LongLogTag")
-        override fun onActivityResumed(activity: Activity) {
-            if (isInBackground) {
-                AnalyticsTracker.track(
-                    AnalyticsTracker.Stat.APPLICATION_OPENED,
-                    AnalyticsTracker.CATEGORY_USER,
-                    "application_opened"
-                )
-
-                isInBackground = false
-                AppLog.add(AppLog.Type.ACTION, "App opened")
-                WorkManager.getInstance(applicationContext).cancelUniqueWork(TAG_SYNC)
-                Log.d("Simplenote.onActivityResumed", "Stopped worker")
-            }
-
-            val activitySimpleName = activity.javaClass.simpleName
-
-            mBuckets.account.start()
-            AppLog.add(AppLog.Type.SYNC, "Started account bucket ($activitySimpleName)")
-            mBuckets.preferences.start()
-            AppLog.add(AppLog.Type.SYNC, "Started preference bucket ($activitySimpleName)")
-            mBuckets.notes.start()
-            AppLog.add(AppLog.Type.SYNC, "Started note bucket ($activitySimpleName)")
-            mBuckets.tags.start()
-            AppLog.add(AppLog.Type.SYNC, "Started tag bucket ($activitySimpleName)")
-        }
-
-        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
-
-        override fun onActivityStarted(activity: Activity) {
-            currentActivity = activity
-        }
-
-        override fun onActivityPaused(activity: Activity) = Unit
-
-        override fun onActivityStopped(activity: Activity) = Unit
 
         override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
 

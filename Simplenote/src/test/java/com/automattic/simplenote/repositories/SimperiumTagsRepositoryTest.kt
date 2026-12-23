@@ -432,7 +432,8 @@ class SimperiumTagsRepositoryTest {
         cursorReturns("work")
 
         val notesCursor = mock<Bucket.ObjectCursor<Note>>()
-        val failure = IllegalStateException("note cursor failed")
+        // Not an IllegalStateException, which means rows were deleted meanwhile and the notes are read again.
+        val failure = IllegalArgumentException("note cursor failed")
         whenever(notesCursor.moveToNext()).thenReturn(true)
         whenever(notesCursor.getObject()).thenThrow(failure)
         whenever(notesBucket.searchObjects(any())).thenReturn(notesCursor)
@@ -440,7 +441,7 @@ class SimperiumTagsRepositoryTest {
         val thrown = try {
             repository.allTags()
             null
-        } catch (exception: IllegalStateException) {
+        } catch (exception: IllegalArgumentException) {
             exception
         }
 
@@ -512,6 +513,28 @@ class SimperiumTagsRepositoryTest {
         verify(tagsBucket).removeOnSaveObjectListener(same(saveListener))
         verify(tagsBucket).removeOnDeleteObjectListener(same(deleteListener))
         verify(tagsBucket).removeOnNetworkChangeListener(same(networkListener))
+    }
+
+    @Test
+    fun allTagsCountsFromTheStartWhenNotesAreDeletedDuringTheWalk() = runTest {
+        whenever(notesBucket.query()).thenAnswer { Query<Note>(notesBucket) }
+        whenever(cursor.count).thenReturn(1)
+        cursorReturns("tag1")
+        val kept = Note("n1").apply { tags = listOf("tag1") }
+        // A later window of rows is read by running the query again, which fails on a row that has gone.
+        val interrupted = mock<Bucket.ObjectCursor<Note>>()
+        whenever(interrupted.moveToNext()).thenReturn(true)
+        whenever(interrupted.getObject())
+            .thenReturn(kept)
+            .thenThrow(IllegalStateException("Couldn't read row 1"))
+        val complete = mockNotesCursor(listOf(kept, Note("n2").apply { tags = listOf("tag1") }))
+        whenever(notesBucket.searchObjects(any())).thenReturn(interrupted, complete)
+
+        val items = repository.allTags()
+
+        assertEquals(listOf(2), items.map { it.noteCount })
+        verify(interrupted).close()
+        verify(complete).close()
     }
 
     private fun mockNotesCursor(notes: List<Note>): Bucket.ObjectCursor<Note> {

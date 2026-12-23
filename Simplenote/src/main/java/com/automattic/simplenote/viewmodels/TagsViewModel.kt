@@ -34,8 +34,10 @@ class TagsViewModel @Inject constructor(
     private var uiStateSequence = 0L
     private var cachedAllTags: List<TagItem>? = null
     private var refreshInFlight = false
+    private var wasAway = false
 
     fun start() {
+        wasAway = false
         activeSearchQuery = null
         pendingSearchUpdate = false
         requestUiState(forceRefresh = true)
@@ -52,6 +54,11 @@ class TagsViewModel @Inject constructor(
         jobTagsBeingChanged?.cancel()
         jobTagsBeingChanged = viewModelScope.launch {
             tagsRepository.tagsBeingChanged().collect(::showTagsBeingChanged)
+        }
+        // Notes changed while the screen was away move the counts without changing a tag.
+        if (wasAway) {
+            wasAway = false
+            requestUiState(forceRefresh = true)
         }
     }
 
@@ -140,6 +147,7 @@ class TagsViewModel @Inject constructor(
     }
 
     fun stopListeningTagChanges() {
+        wasAway = true
         // When the job for tagsFlow is cancelled, the awaitClose block is called
         // This remove the listeners for the tags bucket
         jobTagsFlow?.cancel()

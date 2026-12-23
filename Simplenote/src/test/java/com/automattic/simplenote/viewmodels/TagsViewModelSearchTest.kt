@@ -12,6 +12,7 @@ import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.usecases.GetTagsUseCase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -279,6 +280,39 @@ class TagsViewModelSearchTest {
             secondReload.complete(allTags)
             assertEquals(3, allTagsCalls)
             assertEquals(allTags, vm.uiState.value?.tagItems)
+        } finally {
+            localStore.clear()
+        }
+    }
+
+    @Test
+    fun comingBackToTheScreenReadsTheCountsAgain() = runTest {
+        var counted = listOf(alpha)
+        val fakeRepo = object : TagsRepository by tagsRepository {
+            override suspend fun allTags(): List<TagItem> = counted
+
+            override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
+        }
+        val localStore = ViewModelStore()
+        try {
+            val vm = ViewModelProvider(
+                localStore,
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                        return TagsViewModel(fakeRepo, GetTagsUseCase(fakeRepo, collaboratorsRepository)) as T
+                    }
+                }
+            )[TagsViewModel::class.java]
+            vm.start()
+            vm.startListeningTagChanges()
+            vm.stopListeningTagChanges()
+
+            // A sync adds a note with the tag while the screen is away. No tag changes.
+            counted = listOf(alpha.copy(noteCount = alpha.noteCount + 1))
+            vm.startListeningTagChanges()
+
+            assertEquals(counted, vm.uiState.value?.tagItems)
         } finally {
             localStore.clear()
         }

@@ -8,6 +8,7 @@ import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.TagItem
 import com.automattic.simplenote.models.anyNote
 import com.automattic.simplenote.models.changeNotes
+import com.automattic.simplenote.models.readAgainWhileRowsChange
 import com.automattic.simplenote.models.resetCount
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.AppLog
@@ -264,7 +265,8 @@ class SimperiumTagsRepository @Inject constructor(
         return tags.map { tag -> TagItem(tag, noteCounts[tag.name] ?: 0) }
     }
 
-    private fun countNotesByTag(targetTagNames: Set<String>): Map<String, Int> {
+    // The walk reads again from the start, with new counts, if notes are deleted meanwhile.
+    private fun countNotesByTag(targetTagNames: Set<String>): Map<String, Int> = readAgainWhileRowsChange {
         val counts = HashMap<String, Int>(targetTagNames.size)
         notesBucket.query().execute().use { notesCursor ->
             while (notesCursor.moveToNext()) {
@@ -287,6 +289,6 @@ class SimperiumTagsRepository @Inject constructor(
                 }
             }
         }
-        return counts
+        counts
     }
 }

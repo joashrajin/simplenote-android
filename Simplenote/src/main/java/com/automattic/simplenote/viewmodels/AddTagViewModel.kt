@@ -76,7 +76,8 @@ class AddTagViewModel @Inject constructor(
 
         validationJob?.cancel()
 
-        val tagName = _uiState.value?.tagName ?: ""
+        // The UI state is behind what is typed while a name's existence check is still running.
+        val tagName = latestTagName ?: _uiState.value?.tagName ?: ""
         // Keyboard should be closed
         _uiState.value = UiState(tagName)
 

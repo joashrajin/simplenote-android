@@ -216,15 +216,32 @@ class AddTagViewModelTest {
         assertEquals(AddTagViewModel.Event.FINISH, vm.event.value)
     }
 
+    @Test
+    fun saveTagSavesWhatIsTypedWhileItsExistenceCheckIsStillRunning() = runTest {
+        val slowCheck = CompletableDeferred<Boolean>()
+        val gatingRepo = GatingTagsRepository(missingGates = mutableMapOf("test" to slowCheck))
+        val vm = AddTagViewModel(gatingRepo, ValidateTagUseCase(gatingRepo, collaboratorsRepository), SavedStateHandle())
+        vm.updateUiState("te")
+        vm.updateUiState("test")
+
+        vm.saveTag()
+
+        assertEquals(listOf("test"), gatingRepo.savedNames)
+        slowCheck.complete(true)
+        assertEquals(AddTagViewModel.UiState("test"), vm.uiState.value)
+    }
+
     private class GatingTagsRepository(
         private val missingGates: MutableMap<String, CompletableDeferred<Boolean>> = mutableMapOf(),
         private val saveGates: ArrayDeque<CompletableDeferred<Boolean>> = ArrayDeque(),
     ) : TagsRepository {
         var saveCalls = 0
+        val savedNames = mutableListOf<String>()
 
         override fun saveTag(tagName: String): Boolean = true
         override suspend fun saveTagAsync(tagName: String): Boolean {
             saveCalls++
+            savedNames += tagName
             return saveGates.removeFirstOrNull()?.await() ?: true
         }
         override fun isTagValid(tagName: String): Boolean = true

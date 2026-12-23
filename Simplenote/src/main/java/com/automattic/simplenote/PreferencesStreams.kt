@@ -14,6 +14,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The coroutine seam between PreferencesFragment and [NotesRepository]: the logout unsynced-notes
@@ -36,6 +37,13 @@ object PreferencesStreams {
     @JvmStatic
     val isImportRunning: Boolean
         get() = importRunning.get()
+
+    private val runningExports = AtomicInteger()
+
+    /** True while an export reads the store. Logging out then would empty it and leave the file short. */
+    @JvmStatic
+    val isExportRunning: Boolean
+        get() = runningExports.get() > 0
 
     sealed interface ImportResult {
         data object Success : ImportResult
@@ -79,6 +87,7 @@ object PreferencesStreams {
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) {
         scope.launch {
+            runningExports.incrementAndGet()
             val success = withContext(NonCancellable + ioDispatcher) {
                 try {
                     write.apply(repository.allNotesForExport())
@@ -86,6 +95,8 @@ object PreferencesStreams {
                     throw e
                 } catch (e: Exception) {
                     false
+                } finally {
+                    runningExports.decrementAndGet()
                 }
             }
             if (isActive) {

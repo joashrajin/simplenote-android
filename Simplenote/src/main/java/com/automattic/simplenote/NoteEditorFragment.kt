@@ -2625,10 +2625,15 @@ class NoteEditorFragment :
      * note stays, the editor's text becomes a new note with the same tags, and the editor shows the stored note.
      * Until it has, every save of the editor comes here. Runs on the main thread or the save's background thread.
      */
-    private fun keepEditsChangedElsewhere(storedNote: Note, editorContent: String, isMarkdownEnabled: Boolean) {
+    private fun keepEditsChangedElsewhere(
+        storedNote: Note,
+        editorContent: String,
+        isMarkdownEnabled: Boolean,
+        keptContent: String = editorContent,
+    ) {
         synchronized(mSaveLock) {
             mNote = storedNote
-            storeKeptEdits(storedNote, editorContent, isMarkdownEnabled)
+            storeKeptEdits(storedNote, editorContent, isMarkdownEnabled, keptContent)
         }
 
         Handler(Looper.getMainLooper()).post { showStoredNoteAfterKeptEdits(editorContent) }
@@ -2640,7 +2645,12 @@ class NoteEditorFragment :
      * Stores the editor's edits of [openNote], its text and Markdown setting, in the new note they already have, or in
      * one it makes. Does nothing if that note has them, or if it is gone and there are no newer ones. Needs mSaveLock.
      */
-    private fun storeKeptEdits(openNote: Note, editorContent: String, isMarkdownEnabled: Boolean) {
+    private fun storeKeptEdits(
+        openNote: Note,
+        editorContent: String,
+        isMarkdownEnabled: Boolean,
+        keptContent: String = editorContent,
+    ) {
         val keptNote = findKeptEdits()
         val isMarkdownKept = keptNote == null || keptNote.isMarkdownEnabled == isMarkdownEnabled
         if (mKeptEditsKey != null && editorContent == mSyncedEditorContent && isMarkdownKept) {
@@ -2652,7 +2662,7 @@ class NoteEditorFragment :
             creationDate = now
             tags = openNote.tags
         }
-        note.content = editorContent
+        note.content = keptContent
         note.modificationDate = now
         note.isMarkdownEnabled = isMarkdownEnabled
         note.save()
@@ -3171,8 +3181,8 @@ class NoteEditorFragment :
         val note = if (isMerged) withSettingsSetSince(merge, stored) else withRemoteChange(merge, stored)
         // Null if what was typed doesn't fit, and then it goes to a new note.
         val content = if (isMerged) {
-            // The bucket merges character by character, which can put words into the middle of other words. Its text
-            // is never used: the two sides are merged again, or the note takes the other side's.
+            // The bucket merges character by character, which can put words into the middle of other words. For a
+            // merge that ends here its text isn't used: the two sides are merged again, or the note takes the other's.
             val theirs = merge.note.syncedGhost.content
             val merged = carryEdits(merge.ghost.content, merge.content, theirs)
             note.content = theirs
@@ -3187,9 +3197,10 @@ class NoteEditorFragment :
         note.save()
         mSaveCount++
 
+        val kept = if (content == null) textForNewNote(merge, typed, note) else typed
         if (!isOpen) {
             if (content == null) {
-                saveAsNewNote(note, typed)
+                saveAsNewNote(note, kept)
             }
             return
         }
@@ -3197,10 +3208,20 @@ class NoteEditorFragment :
         mNote = note
         mHasStoredMerge = true
         if (content == null) {
-            keepEditsChangedElsewhere(note, typed, mIsMarkdownEnabled)
+            keepEditsChangedElsewhere(note, typed, mIsMarkdownEnabled, kept)
         } else {
             recordSyncedContent(typed, content.takeIf { it == typed })
         }
+    }
+
+    // The editor's text on top of what went into the merge, which can have unsynced text that the editor didn't show.
+    // Where the two don't fit, that text gets a new note of its own.
+    private fun textForNewNote(merge: Merge, typed: String, note: Note): String {
+        val own = carryEdits(merge.editorContent, typed, merge.content)
+        if (own == null && merge.content != note.content) {
+            saveAsNewNote(note, merge.content)
+        }
+        return own ?: typed
     }
 
     private val Ghost?.content: String

@@ -47,7 +47,11 @@ class FakeSimperiumServer : ConnectionProvider {
 
         override fun send(message: String) = onThread {
             requests.add(message)
-            answer(this, message)
+            if (holdsChanges && message.substringAfter(":").startsWith("c:")) {
+                heldChanges.add { answer(this, message) }
+            } else {
+                answer(this, message)
+            }
         }
 
         /** Sends an answer to this socket, now or in [releaseReplies]. */
@@ -70,6 +74,11 @@ class FakeSimperiumServer : ConnectionProvider {
     private val accounts = HashMap<String, Account>()
     private val heldAnswers = ArrayList<() -> Unit>()
     private val heldReplies = ArrayDeque<() -> Unit>()
+    private val heldChanges = ArrayList<() -> Unit>()
+
+    /** Keeps the client's changes from arriving until [sendHeldChanges], as with a device that is offline. */
+    @Volatile
+    var holdsChanges = false
 
     /** Runs on the server's thread before a change to [bucket] is answered. */
     @Volatile
@@ -149,6 +158,12 @@ class FakeSimperiumServer : ConnectionProvider {
         }
 
         return apply(account, bucket, change, "another-device")
+    }
+
+    fun sendHeldChanges() = onThread {
+        holdsChanges = false
+        heldChanges.forEach { it() }
+        heldChanges.clear()
     }
 
     fun sendHeldAnswers() {

@@ -38,6 +38,20 @@ class CarryEditsTest {
         assertEquals("a\none\ntwo\ntheirs", carryEdits("a\n", "a\none\ntwo", "a\ntheirs"))
     }
 
+    // The empty line is one of several that a side replaced, so where the other side's words belong can't be told.
+    @Test
+    fun anEmptyLineRewrittenWithItsNeighboursIsAConflict() {
+        assertNull(carryEdits("Work\n\nHome", "Work\nHome list\n- [ ] b", "Work\n- [ ] call boss\nHome"))
+        assertNull(carryEdits("\negs", "One.\nTwo.\neggs", "Theirs.\negs"))
+    }
+
+    @Test
+    fun aBoxWithNothingInItIsALineWithoutText() {
+        // Kept as two lines, this would leave an empty checkbox behind.
+        assertNull(carryEdits("", "milk", "- [] "))
+        assertEquals("- [ ] milk", carryEdits("- [] ", "- [ ] ", "- [] milk"))
+    }
+
     @Test
     fun linesBothWroteWhereThereWasNoTextStayOnce() {
         assertEquals("- [ ] milk\n- [ ] eggs", carryEdits("- [ ] ", "- [ ] milk", "- [ ] milk\n- [ ] eggs"))

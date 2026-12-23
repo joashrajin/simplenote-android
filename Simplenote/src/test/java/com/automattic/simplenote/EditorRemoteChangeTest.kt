@@ -386,6 +386,59 @@ class EditorRemoteChangeTest {
         app.pane().onHistoryUpdateNote("Title\n\nAn older paragraph.")
     }
 
+    // Another window of the same note changed it and left, while offline. This editor still shows the older text.
+    @Test
+    fun textThatOnlyTheStoredNoteHadGoesToTheNewNoteOnAConflict() {
+        changeInAnotherWindowOffline()
+
+        app.changeElsewhere({ it.replace("tent", "tarp") })
+        app.waitUntilReceived()
+
+        assertOtherWindowsTextKept()
+    }
+
+    @Test
+    fun textThatOnlyTheStoredNoteHadIsKeptWhenTheEditorClosesDuringTheMerge() {
+        changeInAnotherWindowOffline()
+
+        app.changeElsewhereUpToTheMerge { it.replace("tent", "tarp") }
+        removePane()
+        app.waitUntilReceived()
+
+        app.server.sendHeldChanges()
+        app.waitUntil("the other window's text is kept") { app.otherNotes().any { "tents" in it } }
+    }
+
+    @Test
+    fun textTypedDuringTheMergeAndTextOnlyTheStoredNoteHadAreBothKept() {
+        changeInAnotherWindowOffline()
+
+        app.changeElsewhereUpToTheMerge { it.replace("tent", "tarp") }
+        app.type("pole", before = " and the stove")
+        app.finishChangeElsewhere()
+        app.waitUntilReceived()
+
+        assertKeptElsewhere("tentpole")
+        assertOtherWindowsTextKept()
+    }
+
+    private fun changeInAnotherWindowOffline() {
+        app.open(TRIP)
+        app.server.holdsChanges = true
+        app.notes.get(SyncedEditor.KEY).apply { content = TRIP.replace("tent", "tents") }.save()
+        app.waitUntil("the other window's save is stored") { app.storedContent()!!.contains("tents") }
+        app.idle()
+        assertEquals("the editor still shows the older text", TRIP, app.text())
+    }
+
+    private fun assertOtherWindowsTextKept() {
+        app.server.sendHeldChanges()
+        app.settle()
+
+        assertEverywhere(TRIP.replace("tent", "tarp"))
+        assertKeptElsewhere("tents")
+    }
+
     @Test
     fun aHalfTypedTagSurvivesAChange() {
         app.open(NOTE)

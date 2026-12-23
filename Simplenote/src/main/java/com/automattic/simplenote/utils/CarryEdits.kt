@@ -23,6 +23,8 @@ private class Block(val removed: List<String>, val items: List<String>) {
  * before each of them and after the last one, and the block that each replaced line was in.
  */
 private class LineChanges(val lines: Array<String?>, val added: Array<List<String>>, val blocks: Array<Block?>) {
+    fun isReplacedAlone(index: Int) = blocks[index]?.removed?.size == 1
+
     /**
      * Whether it is clear that [line], the one at [index], became what this side has there: it kept at least half of
      * it, or only lost some, and no other line that was removed or added with them is as close to either.
@@ -82,7 +84,7 @@ private const val HALF = 50
 private const val PERCENT = 100
 
 // The marker of a checklist item or list item, which says nothing about which line became which.
-private val LIST_MARKER = Regex("^\\s*+(?:- \\[[ xX]\\]|[-*+\u2022]|\\d++\\.)(?=\\s|$)")
+private val LIST_MARKER = Regex("^\\s*+(?:- \\[[ xX]?\\]|[-*+\u2022]|\\d++\\.)(?=\\s|$)")
 
 // Scripts written without spaces between words: Thai, Japanese and Chinese. Each character is taken alone.
 private val UNSPACED = listOf(0x0E00..0x0E7F, 0x3040..0x30FF, 0x3400..0x4DBF, 0x4E00..0x9FFF)
@@ -124,7 +126,9 @@ fun carryEdits(base: String, edited: String, newest: String): String? {
             our == their || their == line -> our?.let(merged::add)
             our == line -> their?.let(merged::add)
             else -> {
-                val both = bothFilled(line, our, their)
+                // Only where the line was replaced on its own: with others, where the words belong can't be told.
+                val isAlone = ours.isReplacedAlone(index) && theirs.isReplacedAlone(index)
+                val both = if (isAlone) bothFilled(line, our, their) else null
                 if (both != null) {
                     merged.addAll(both)
                     continue

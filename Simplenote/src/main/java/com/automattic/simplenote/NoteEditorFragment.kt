@@ -296,7 +296,8 @@ class NoteEditorFragment :
             if (historyBottomSheet != null && dialog != null && dialog.isShowing &&
                 !historyBottomSheet.isHistoryLoaded
             ) {
-                historyBottomSheet.dismiss()
+                // Behind the Preview tab the editor gets no onPause(), so this can run on a stopped screen.
+                historyBottomSheet.dismissAllowingStateLoss()
                 Toast.makeText(activity, R.string.error_history, Toast.LENGTH_LONG).show()
                 refreshRemoteUpdateHeldDuringHistory()
                 mIsHistoryPreviewActive = false
@@ -427,6 +428,7 @@ class NoteEditorFragment :
     private var mPublishResultSnackbar: Snackbar? = null
     // The note the pending publish or unpublish was started for, so its result never acts on another note.
     private var mPublishNoteKey: String? = null
+    private var mPublishGiveUpRunnable: Runnable? = null
     private var mHideActionOnSuccess = false
 
     // Resets note publish status if Simperium never returned the new publish status
@@ -861,8 +863,17 @@ class NoteEditorFragment :
         mIsStopped = false
         if (isBehindPreviewTab()) {
             startHearingOfChanges()
+        }
+
+        resumePublishRequest()
+    }
+
+    // What onResume() does for the Edit tab. Behind the Preview tab the editor gets no further than onStart().
+    internal fun catchUpBehindPreview() {
+        if (isAdded && isBehindPreviewTab()) {
             refreshSettingsChangedElsewhere()
             showNoteChangedWhileAway()
+            reloadHistoryOfRebuiltSheet()
         }
     }
 
@@ -892,6 +903,7 @@ class NoteEditorFragment :
         refreshSettingsChangedElsewhere()
         mTagInput!!.setOnTagAddedListener(this)
         showNoteChangedWhileAway()
+        resumePublishRequest()
         reloadHistoryOfRebuiltSheet()
 
         val contentEditText = mContentEditText
@@ -1042,6 +1054,47 @@ class NoteEditorFragment :
         }
     }
 
+    // The timeout stops while the editor is paused or stopped, and an answer can go unheard then. One that reached
+    // the stored note is reported. Otherwise the wait starts over, but ends without putting anything back: the server
+    // may have acted on the request already.
+    private fun resumePublishRequest() {
+        val note = mNote ?: return
+        val waiting = mPublishingSnackbar ?: return
+        if (note.simperiumKey != mPublishNoteKey) {
+            return
+        }
+
+        val storedNote = try {
+            mNotesBucket.getNewest(note.simperiumKey)
+        } catch (exception: BucketObjectMissingException) {
+            note
+        }
+        val systemTags = storedNote.getSystemTags()
+        val isTagged = (0 until systemTags.length()).any { systemTags.optString(it) == Note.PUBLISHED_TAG }
+
+        // The tag is what was asked for, and the server answers by giving the note a link or taking it away.
+        if (isTagged == storedNote.publishedUrl.isNotEmpty()) {
+            mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
+            // The editor's copy can predate the answer.
+            note.isPublished = isTagged
+            note.setProperty(Note.PUBLISH_URL_PROPERTY, storedNote.getProperty(Note.PUBLISH_URL_PROPERTY))
+            updatePublishedState(true)
+            return
+        }
+
+        // The wait starts over, so an earlier one must not end it.
+        mPublishGiveUpRunnable?.let { mPublishTimeoutHandler?.removeCallbacks(it) }
+        mPublishGiveUpRunnable = Runnable {
+            // A later request has a snackbar of its own.
+            if (isAdded && !mIsStopped && mPublishingSnackbar === waiting) {
+                waiting.dismiss()
+                mPublishingSnackbar = null
+                mPublishNoteKey = null
+                mHideActionOnSuccess = false
+            }
+        }.also { mPublishTimeoutHandler?.postDelayed(it, PUBLISH_TIMEOUT) }
+    }
+
     private fun checkWebView() {
         // When a WebView is installed and mMarkdown is null on a large landscape device, a WebView
         // was not installed when the fragment was created.  So, recreate the activity to refresh
@@ -1127,7 +1180,10 @@ class NoteEditorFragment :
             handler.post(mAutoSaveRunnable)
         }
 
-        mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
+        // Switching to the Preview tab pauses the editor too, but it goes on hearing of changes there.
+        if (!isBehindPreviewTab()) {
+            mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
+        }
 
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryReloadRunnable)
@@ -1550,8 +1606,9 @@ class NoteEditorFragment :
             mIsPreviewEnabled = false
         }
         mIsMarkdownDirty = true
-        showMarkdownActionOrTabs()
+        // Saved first: turning Markdown off on Preview resumes the editor, which reads the note's setting back.
         saveNote(newMarkdownEnabled = isChecked)
+        showMarkdownActionOrTabs()
 
         // Set preference so that next new note will have markdown enabled.
         val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
@@ -2391,6 +2448,8 @@ class NoteEditorFragment :
             // Keep the restored revision in the editor, but take the markdown flag that synced meanwhile.
             mHasRemoteUpdateDuringHistory = false
             mIsMarkdownEnabled = mNote!!.isMarkdownEnabled
+            // Saved first: leaving Preview resumes the editor, which would see an unsaved change that it missed.
+            saveNote()
             showMarkdownActionOrTabs()
             requireActivity().invalidateOptionsMenu()
         }
@@ -2905,7 +2964,7 @@ class NoteEditorFragment :
     private fun reloadHistoryOfRebuiltSheet() {
         val note = mNote
 
-        if (!mIsReloadingHistory || note == null || mIsLoadingNote || !isResumed) {
+        if (!mIsReloadingHistory || note == null || mIsLoadingNote || !canReloadHistory()) {
             return
         }
 
@@ -2919,6 +2978,9 @@ class NoteEditorFragment :
         mHistoryTimeoutHandler!!.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
         requestRevisionsOfRebuiltSheet()
     }
+
+    // Behind the Preview tab the editor gets no further than onStart(), and its History sheet still needs it.
+    private fun canReloadHistory(): Boolean = isResumed || (!mIsStopped && isBehindPreviewTab())
 
     // Simperium refuses the request until it has connected, which takes a moment in a new process, so ask again.
     private fun requestRevisionsOfRebuiltSheet() {
@@ -2939,7 +3001,7 @@ class NoteEditorFragment :
                 stopReloadingHistory()
                 historyViewModel!!.onRevisionsResult(revisionsRequestGeneration, result)
                 historyViewModel!!.currentPreviewContent()?.let(::onHistoryUpdateNote)
-            } else if (!mIsPaused) {
+            } else if (canReloadHistory()) {
                 mHistoryTimeoutHandler!!.postDelayed(mHistoryReloadRunnable, HISTORY_RELOAD_DELAY)
             }
         }

@@ -256,7 +256,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         if (isMarkdownEnabled) {
             showTabs()
 
-            if (isPreviewEnabled and !isSearchMatch) {
+            // A rebuilt pager returns to its saved page anyway, but only after the editor has started.
+            if (isPreviewEnabled && (savedInstanceState != null || !isSearchMatch)) {
                 mViewPager!!.currentItem = mNoteEditorFragmentPagerAdapter!!.count - 1
             } else if (isSearchMatch) {
                 // The search match bar keeps the pager on Edit, so saved state and the large-landscape
@@ -337,6 +338,14 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         AppLog.add(Type.SCREEN, "Paused (NoteEditorActivity)")
     }
 
+    override fun onStart() {
+        super.onStart()
+
+        // Not in the editor's own onStart(): Markdown turned off elsewhere switches pages, and the pager can't do
+        // that while a fragment transaction is starting its pages.
+        mNoteEditorFragment?.catchUpBehindPreview()
+    }
+
     override fun onRestart() {
         super.onRestart()
 
@@ -364,7 +373,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         if (!note.isMarkdownEnabled) {
             setMarkdownEnabled(false)
             mViewPager!!.currentItem = INDEX_TAB_EDIT
-        } else if (hasNewContent) {
+        } else if (hasNewContent && !isShowingHistoryRevision()) {
             getNoteMarkdownFragment().updateMarkdown(note.content)
         }
     }
@@ -641,15 +650,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             isPreviewEnabled = false
             mNote?.isPreviewEnabled = false
             if (wasOnPreviewTab) {
-                val viewPager = mViewPager
-                if (viewPager != null) {
-                    try {
-                        viewPager.setCurrentItem(INDEX_TAB_EDIT, false)
-                    } catch (_: IllegalStateException) {
-                        // Switching pages commits a FragmentPagerAdapter transaction; defer if called from onStart().
-                        viewPager.post { viewPager.setCurrentItem(INDEX_TAB_EDIT, false) }
-                    }
-                }
+                mViewPager?.setCurrentItem(INDEX_TAB_EDIT, false)
             } else if (wasPreviewing && mNoteId != null) {
                 mNoteEditorStreams?.setPreviewEnabled(mNoteId!!, false) { note ->
                     if (note != null) {

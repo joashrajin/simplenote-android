@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito
+import java.util.Calendar
 
 class NoteTest {
 
@@ -37,6 +38,24 @@ class NoteTest {
     }
 
     @Test
+    fun testTagStringWithSingleCharacterTag() {
+        note.setTagString("a")
+        assertEquals(tagList("a"), note.tags)
+
+        note.setTagString("家")
+        assertEquals(tagList("家"), note.tags)
+    }
+
+    @Test
+    fun testTagStringWithOnlyASpaceHasNoTags() {
+        note.setTagString(" ")
+        assertEquals(emptyList<String>(), note.tags)
+
+        note.setTagString("")
+        assertEquals(emptyList<String>(), note.tags)
+    }
+
+    @Test
     fun testRemoveDupsFromTagString() {
         note.setTagString(" one two tWo three two four ")
         assertEquals(tagList("one", "two", "three", "four"), note.tags)
@@ -48,6 +67,27 @@ class NoteTest {
         note.content = CONTENT
         assertEquals(CONTENT_TITLE, note.title)
         assertEquals(CONTENT_PREVIEW, note.contentPreview)
+    }
+
+    // Search offsets are counted from the start of the content, so the title must keep what java.lang.String.trim kept.
+    @Test
+    fun testTitleKeepsALeadingIdeographicSpace() {
+        note.content = "\u3000\u6771\u4eac \u306e \u5929\u6c17\n\u660e\u65e5 \u3082 \u6771\u4eac"
+        assertEquals("\u3000\u6771\u4eac \u306e \u5929\u6c17", note.title)
+    }
+
+    @Test
+    fun testTitleKeepsALeadingNoBreakSpace() {
+        note.content = "\u00a0Milk\nbread and milk"
+        assertEquals("\u00a0Milk", note.title)
+    }
+
+    // Widgets and the WordPress post show this below the title, so both have to split at the same line.
+    @Test
+    fun testContentAfterTitleLineStartsAfterATitleThatIsOnlyANoBreakSpace() {
+        note.content = "\u00a0\nShopping\nmilk"
+        assertEquals("\u00a0", note.title)
+        assertEquals("\nShopping\nmilk", note.contentAfterTitleLine)
     }
 
     @Test
@@ -279,6 +319,22 @@ class NoteTest {
     }
 
     @Test
+    fun removingATagDatesTheNoteUnlessItIsInTheTrash() {
+        for (isTrashed in listOf(false, true)) {
+            val testNote = Note("note-test")
+            testNote.tags = listOf("tag1", "tag2")
+            testNote.isDeleted = isTrashed
+            testNote.modificationDate = Calendar.getInstance().apply { timeInMillis = 1_000 }
+            testNote.bucket = mockBucket
+
+            testNote.removeTag("tag2")
+
+            assertEquals(listOf("tag1"), testNote.tags)
+            assertEquals(isTrashed, testNote.modificationDate.timeInMillis == 1_000L)
+        }
+    }
+
+    @Test
     fun testRemoveTagSameCanonicalName() {
         val initialTags = mutableListOf("tag1", "tag2")
 
@@ -292,6 +348,23 @@ class NoteTest {
         val expectedTags = listOf("tag1")
 
         assertEquals(expectedTags, testNote.tags)
+    }
+
+    @Test
+    fun testHasCollaboratorsScansTagsDirectly() {
+        assertEquals(false, note.hasCollaborators())
+
+        note.setTagString("work personal")
+        assertEquals(false, note.hasCollaborators())
+
+        note.setTagString("work teammate@example.com")
+        assertEquals(true, note.hasCollaborators())
+    }
+
+    @Test
+    fun testNumberToDateMillisHandlesSecondsAndMilliseconds() {
+        assertEquals(1_379_018_823_000L, Note.numberToDateMillis(1_379_018_823L))
+        assertEquals(1_500_000_000_000L, Note.numberToDateMillis(1_500_000_000_000.0))
     }
 
     private companion object {

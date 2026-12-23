@@ -5,15 +5,19 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.automattic.simplenote.di.IoDispatcher
+import com.automattic.simplenote.models.MAX_READ_ATTEMPTS
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
+import com.automattic.simplenote.models.READ_RETRY_DELAY_MILLIS
 import com.automattic.simplenote.models.Suggestion
+import com.automattic.simplenote.models.isCausedByChangedRows
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
+import com.automattic.simplenote.search.SearchQueryBuilder
 import com.simperium.client.Bucket
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicBoolean
@@ -22,8 +26,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,6 +56,9 @@ class NoteListViewModel @Inject constructor(
     private val _suggestions = MutableLiveData<SuggestionsUpdate>()
     val suggestions: LiveData<SuggestionsUpdate> = _suggestions
 
+    private val _searchScope = MutableLiveData<NoteFilter>(NoteFilter.AllNotes)
+    val searchScope: LiveData<NoteFilter> = _searchScope
+
     var filter: NoteFilter = NoteFilter.AllNotes
         private set
 
@@ -58,8 +68,17 @@ class NoteListViewModel @Inject constructor(
     var isSearching: Boolean = false
         private set
 
+    /** What a search is narrowed to. Every search starts on all notes, wherever it was opened. */
+    val activeSearchFilter: NoteFilter
+        get() = _searchScope.value ?: NoteFilter.AllNotes
+
     private var refreshJob: Job? = null
     private var refreshSequence = 0L
+    // The refresh whose query is running, and which list it reads.
+    private var queryJob: Job? = null
+    private var queriedList: List<Any>? = null
+    private var isQueryDropped = false
+    private val loadMutex = Mutex()
     private var suggestionsJob: Job? = null
     private val recentSearchMutex = Mutex()
     private var removedRecentSearchIndex = 0
@@ -67,7 +86,9 @@ class NoteListViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             preferencesRepository.preferencesChanged().collect {
-                loadRecentSuggestions()
+                if (!isSearching || searchString.isNullOrEmpty()) {
+                    loadRecentOrTopTagSuggestions()
+                }
             }
         }
     }
@@ -75,7 +96,7 @@ class NoteListViewModel @Inject constructor(
     /**
      * Replaces RefreshListTask. Outside search mode, reproduces queryNotes: the selected filter,
      * pinned ordering first, then the preferred sort. While search mode is active, callbacks
-     * preserve the global, unpinned query shape established by [refreshListForSearch].
+     * preserve the active search scope established by [refreshListForSearch].
      */
     fun refreshList(filter: NoteFilter, fromNavSelect: Boolean) {
         this.filter = filter
@@ -86,38 +107,102 @@ class NoteListViewModel @Inject constructor(
         }
     }
 
-    fun refreshListForSearch() {
-        launchRefresh(NoteFilter.AllNotes, pinnedFirst = false, fromNavSelect = false)
+    fun refreshListForSearch(debounce: Boolean = false) {
+        launchRefresh(
+            filter = activeSearchFilter,
+            // With nothing typed yet it is still the normal list, pinned notes first.
+            pinnedFirst = searchString.isNullOrBlank(),
+            fromNavSelect = false,
+            debounceMs = if (debounce) SEARCH_DEBOUNCE_MS else 0L,
+        )
     }
 
-    private fun launchRefresh(filter: NoteFilter, pinnedFirst: Boolean, fromNavSelect: Boolean) {
-        val search = searchString
-        val sequence = ++refreshSequence
-        refreshJob?.cancel()
-        refreshJob = viewModelScope.launch {
-            val sort = preferencesRepository.sortOrder()
-            val result = notesRepository.search(NoteSearchRequest(filter, search, sort, pinnedFirst))
-            val update = when (result) {
-                is NoteQueryResult.Notes -> {
-                    if (sequence != refreshSequence) {
-                        result.cursor.close()
-                        return@launch
-                    }
-                    val items = readCursorItems(result.cursor)
-                    if (sequence != refreshSequence) {
-                        return@launch
-                    }
-                    NoteListUpdate(items, result.searchSnapshot, fromNavSelect)
-                }
+    fun clearSearchScope() = setSearchScope(NoteFilter.AllNotes)
 
-                NoteQueryResult.InvalidQuery -> {
-                    if (sequence != refreshSequence) {
-                        return@launch
-                    }
-                    NoteListUpdate(emptyList(), null, fromNavSelect)
+    fun setSearchScope(scope: NoteFilter) {
+        _searchScope.value = scope
+        if (isSearching) {
+            refreshListForSearch(debounce = false)
+        }
+    }
+
+    private fun launchRefresh(
+        filter: NoteFilter,
+        pinnedFirst: Boolean,
+        fromNavSelect: Boolean,
+        debounceMs: Long = 0L,
+    ) {
+        val search = searchString
+        val openTag = if (isSearching) SearchQueryBuilder.openTag(search) else null
+        // A search is another list even over the same notes, or a drawer pick could finish into it and open a note.
+        val list = listOf(filter, search.orEmpty(), pinnedFirst, isSearching)
+        val sequence = ++refreshSequence
+        dropSuperseded(list)
+        refreshJob = viewModelScope.launch {
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
+            val sort = preferencesRepository.sortOrder()
+            // A name that is a tag means that tag. Any other may be only the start of one.
+            val isLastTagPrefix = openTag != null && tagsRepository.isTagMissing(openTag)
+            val request = NoteSearchRequest(filter, search, sort, pinnedFirst, isLastTagPrefix)
+
+            // A query can't be interrupted, so they run one at a time, and one cancelled while waiting never starts.
+            loadMutex.withLock {
+                if (sequence == refreshSequence) {
+                    queryJob = coroutineContext.job
+                    queriedList = list
+                    val update = loadListRetrying(request, fromNavSelect)
+                    queryJob = null
+                    isQueryDropped = false
+                    _noteList.value = update
                 }
             }
-            _noteList.value = update
+        }
+    }
+
+    private fun dropSuperseded(list: List<Any>) {
+        val running = queryJob?.takeIf { it.isActive }
+        // Syncs can come faster than a slow query. Dropping each for the next would leave the list unchanged until
+        // they stop, so a list drops one running query and shows the one after it.
+        if (running != null && (list != queriedList || !isQueryDropped)) {
+            isQueryDropped = list == queriedList
+            running.cancel()
+        }
+        // The new refresh covers one that is still waiting.
+        if (refreshJob !== running) {
+            refreshJob?.cancel()
+        }
+    }
+
+    private suspend fun loadListRetrying(request: NoteSearchRequest, fromNavSelect: Boolean): NoteListUpdate {
+        var attempt = 1
+        while (true) {
+            try {
+                return loadList(request, fromNavSelect)
+            } catch (exception: RuntimeException) {
+                if (!exception.isCausedByChangedRows() || attempt++ == MAX_READ_ATTEMPTS) {
+                    throw exception
+                }
+                delay(READ_RETRY_DELAY_MILLIS)
+            }
+        }
+    }
+
+    private suspend fun loadList(request: NoteSearchRequest, fromNavSelect: Boolean): NoteListUpdate {
+        // Which list this is. No query and a blank one read the same notes.
+        val list = request.copy(rawSearch = request.rawSearch.orEmpty().ifBlank { "" })
+        val result = notesRepository.search(request)
+        // Nothing of a cancelled refresh is shown, even if its read came back.
+        if (!currentCoroutineContext().isActive) {
+            (result as? NoteQueryResult.Notes)?.cursor?.close()
+            currentCoroutineContext().ensureActive()
+        }
+        return when (result) {
+            is NoteQueryResult.Notes ->
+                NoteListUpdate(readCursorItems(result.cursor), result.searchSnapshot, fromNavSelect, list)
+
+            NoteQueryResult.InvalidQuery -> NoteListUpdate(emptyList(), null, fromNavSelect, list)
         }
     }
 
@@ -130,6 +215,14 @@ class NoteListViewModel @Inject constructor(
                     val items = ArrayList<NoteListItem>(activeCursor.count.coerceAtLeast(0))
                     val titleIndex = activeCursor.getColumnIndex(Note.TITLE_INDEX_NAME)
                     val contentPreviewIndex = activeCursor.getColumnIndex(Note.CONTENT_PREVIEW_INDEX_NAME)
+                    val pinnedIndex = activeCursor.getColumnIndex(Note.PINNED_INDEX_NAME)
+                    val modifiedIndex = activeCursor.getColumnIndex(Note.MODIFIED_INDEX_NAME)
+                    val createdIndex = activeCursor.getColumnIndex(Note.CREATED_INDEX_NAME)
+                    val deletedIndex = activeCursor.getColumnIndex(Note.DELETED_PROPERTY)
+                    val hasCollaboratorsIndex = activeCursor.getColumnIndex(Note.HAS_COLLABORATORS_INDEX_NAME)
+                    val publishedIndex = activeCursor.getColumnIndex(Note.PUBLISHED_INDEX_NAME)
+                    val markdownIndex = activeCursor.getColumnIndex(Note.MARKDOWN_INDEX_NAME)
+                    val previewIndex = activeCursor.getColumnIndex(Note.PREVIEW_INDEX_NAME)
                     val matchOffsetsIndex = activeCursor.getColumnIndex(MATCH_OFFSETS_COLUMN)
                     val hasMatchColumns = matchOffsetsIndex != -1
                     val matchedTitleIndex = if (hasMatchColumns) {
@@ -145,16 +238,38 @@ class NoteListViewModel @Inject constructor(
 
                     while (activeCursor.moveToNext()) {
                         ensureActive()
-                        val note = activeCursor.getObject()
-                        val key = activeCursor.simperiumKey ?: note?.simperiumKey ?: continue
-                        val title = readStringColumn(activeCursor, titleIndex) ?: note?.title.orEmpty()
+                        val cursorKey = activeCursor.simperiumKey
+                        val title = readStringColumn(activeCursor, titleIndex)
                         val contentPreview = readStringColumn(activeCursor, contentPreviewIndex)
-                            ?: note?.contentPreview.orEmpty()
+                        val creationDateMillis = readDateColumn(activeCursor, createdIndex)
+                        val modificationDateMillis = readDateColumn(activeCursor, modifiedIndex)
+                        val isPinned = readBooleanColumn(activeCursor, pinnedIndex)
+                        val isPublished = readBooleanColumn(activeCursor, publishedIndex)
+                        val hasCollaborators = readBooleanColumn(activeCursor, hasCollaboratorsIndex)
+                        val isDeleted = readBooleanColumn(activeCursor, deletedIndex)
+                        val isMarkdownEnabled = readBooleanColumn(activeCursor, markdownIndex)
+                        val isPreviewEnabled = readBooleanColumn(activeCursor, previewIndex)
+
+                        val needsFallback = cursorKey == null ||
+                            title == null ||
+                            contentPreview == null ||
+                            creationDateMillis == null ||
+                            modificationDateMillis == null ||
+                            isPinned == null ||
+                            isPublished == null ||
+                            hasCollaborators == null ||
+                            isDeleted == null ||
+                            isMarkdownEnabled == null ||
+                            isPreviewEnabled == null
+
+                        val note = if (needsFallback) activeCursor.getObject() else null
+                        val key = cursorKey ?: note?.simperiumKey ?: continue
+
                         items.add(
                             NoteListItem(
                                 simperiumKey = key,
-                                title = title,
-                                contentPreview = contentPreview,
+                                title = title ?: note?.title.orEmpty(),
+                                contentPreview = contentPreview ?: note?.contentPreview.orEmpty(),
                                 matchedTitle = readStringColumn(activeCursor, matchedTitleIndex),
                                 matchedContent = readStringColumn(activeCursor, matchedContentIndex),
                                 matchOffsets = if (hasMatchColumns) {
@@ -163,14 +278,14 @@ class NoteListViewModel @Inject constructor(
                                     null
                                 },
                                 hasMatchColumns = hasMatchColumns,
-                                creationDateMillis = note?.creationDate?.timeInMillis,
-                                modificationDateMillis = note?.modificationDate?.timeInMillis,
-                                isPinned = note?.isPinned == true,
-                                isPublished = !note?.publishedUrl.isNullOrEmpty(),
-                                hasCollaborators = note?.hasCollaborators() == true,
-                                isDeleted = note?.isDeleted == true,
-                                isMarkdownEnabled = note?.isMarkdownEnabled == true,
-                                isPreviewEnabled = note?.isPreviewEnabled == true,
+                                creationDateMillis = creationDateMillis ?: note?.creationDate?.timeInMillis,
+                                modificationDateMillis = modificationDateMillis ?: note?.modificationDate?.timeInMillis,
+                                isPinned = isPinned ?: (note?.isPinned == true),
+                                isPublished = isPublished ?: !note?.publishedUrl.isNullOrEmpty(),
+                                hasCollaborators = hasCollaborators ?: (note?.hasCollaborators() == true),
+                                isDeleted = isDeleted ?: (note?.isDeleted == true),
+                                isMarkdownEnabled = isMarkdownEnabled ?: (note?.isMarkdownEnabled == true),
+                                isPreviewEnabled = isPreviewEnabled ?: (note?.isPreviewEnabled == true),
                             )
                         )
                     }
@@ -185,25 +300,34 @@ class NoteListViewModel @Inject constructor(
     }
 
     private fun readStringColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): String? =
-        if (index >= 0) cursor.getString(index) else null
+        if (index >= 0 && !cursor.isNull(index)) cursor.getString(index) else null
+
+    // NoteIndexer stores 0 for a note with neither date, which the note itself reads as now.
+    private fun readDateColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): Long? =
+        if (index >= 0 && !cursor.isNull(index)) cursor.getLong(index).takeIf { it != 0L } else null
+
+    private fun readBooleanColumn(cursor: Bucket.ObjectCursor<Note>, index: Int): Boolean? =
+        if (index >= 0 && !cursor.isNull(index)) cursor.getInt(index) != 0 else null
 
     fun searchNotes(searchString: String, isSubmit: Boolean) {
         isSearching = true
         this.searchString = searchString
 
         if (searchString.isEmpty()) {
-            loadRecentSuggestions()
+            loadRecentOrTopTagSuggestions()
         } else {
             loadTagSuggestions(searchString)
         }
 
-        if (isSubmit) {
-            refreshListForSearch()
-        }
+        refreshListForSearch(debounce = !isSubmit)
     }
 
     fun stopSearching() {
         isSearching = false
+        refreshJob?.cancel()
+        queryJob?.cancel()
+        isQueryDropped = false
+        _searchScope.value = NoteFilter.AllNotes
     }
 
     fun clearSearchQuery() {
@@ -215,7 +339,7 @@ class NoteListViewModel @Inject constructor(
     fun addRecentSearch(query: String, index: Int) {
         viewModelScope.launch {
             recentSearchMutex.withLock {
-                preferencesRepository.addRecentSearch(query, index)
+                preferencesRepository.addRecentSearch(query.trim(), index)
             }
         }
     }
@@ -236,25 +360,42 @@ class NoteListViewModel @Inject constructor(
         }
     }
 
-    private fun loadRecentSuggestions() {
+    private fun loadRecentOrTopTagSuggestions() {
         suggestionsJob?.cancel()
         suggestionsJob = viewModelScope.launch {
             val recents = preferencesRepository.recentSearches()
-            _suggestions.value = SuggestionsUpdate(
-                recents.map { recent -> Suggestion(recent, Suggestion.Type.HISTORY) },
-                isRecentSearches = true,
-            )
+            if (recents.isNotEmpty()) {
+                _suggestions.value = SuggestionsUpdate(
+                    recents.map { recent -> Suggestion(recent, Suggestion.Type.HISTORY) },
+                    isRecentSearches = true,
+                )
+            } else {
+                val topTags = tagsRepository.suggestTags(SearchQueryBuilder.TAG_PREFIX)
+                _suggestions.value = SuggestionsUpdate(
+                    topTags.map { tagName -> Suggestion(tagName, Suggestion.Type.TAG) },
+                    isRecentSearches = false,
+                )
+            }
         }
     }
 
     private fun loadTagSuggestions(query: String) {
         suggestionsJob?.cancel()
         suggestionsJob = viewModelScope.launch {
-            val suggestions = mutableListOf(Suggestion(query, Suggestion.Type.QUERY))
-            for (tagName in tagsRepository.suggestTags(query)) {
-                suggestions.add(Suggestion(tagName, Suggestion.Type.TAG))
-            }
+            val tagQuery = extractTagSuggestionQuery(query)
+            val suggestions = tagsRepository.suggestTags(tagQuery)
+                .map { tagName -> Suggestion(tagName, Suggestion.Type.TAG) }
             _suggestions.value = SuggestionsUpdate(suggestions, isRecentSearches = false)
+        }
+    }
+
+    private fun extractTagSuggestionQuery(rawQuery: String): String {
+        val lastToken = rawQuery.substringAfterLast(' ')
+        return when {
+            lastToken.equals(SearchQueryBuilder.TAG_PREFIX, ignoreCase = false) -> SearchQueryBuilder.TAG_PREFIX
+            lastToken.startsWith(SearchQueryBuilder.TAG_PREFIX) ->
+                lastToken.removePrefix(SearchQueryBuilder.TAG_PREFIX)
+            else -> lastToken.ifEmpty { rawQuery }
         }
     }
 
@@ -282,8 +423,25 @@ class NoteListViewModel @Inject constructor(
         }
     }
 
+    fun permanentlyDeleteNotes(noteIds: List<String>, onComplete: Runnable) {
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                for (noteId in noteIds) {
+                    // The confirmation can sit open while another device restores a note, which is then kept.
+                    if (notesRepository.getNote(noteId)?.isDeleted == true) {
+                        notesRepository.permanentlyDelete(noteId)
+                    }
+                }
+            }
+            if (isActive) {
+                onComplete.run()
+            }
+        }
+    }
+
     companion object {
         const val MATCH_OFFSETS_COLUMN = "match_offsets"
+        const val SEARCH_DEBOUNCE_MS = 150L
     }
 }
 
@@ -296,6 +454,7 @@ class NoteListUpdate(
     val items: List<NoteListItem>,
     val searchSnapshot: String?,
     val isFromNavSelect: Boolean,
+    val request: NoteSearchRequest? = null,
 ) {
     private val sideEffectsConsumed = AtomicBoolean(false)
 

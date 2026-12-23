@@ -6,12 +6,10 @@
     <string name="theme_light">Jasny</string>
     <string name="theme_dark">Ciemny</string>
     <string name="theme">Motyw</string>
-    <string name="passcode_manage">Zarządzaj blokadą PIN</string>
     <string name="passcode_enter_passcode">Wprowadź PIN</string>
     <string name="passcode_enter_old_passcode">Wprowadź stary PIN</string>
     <string name="passcode_re_enter_passcode">Powtórz PIN</string>
     <string name="passcode_change_passcode">Zmień PIN</string>
-    <string name="passcode_set">PIN ustawiony</string>
     <string name="passcode_wrong_passcode">Nieprawidłowy PIN, spróbuj ponownie.</string>
     <string name="passcode_preference_title">Blokada kodem PIN</string>
     <string name="passcode_turn_off">Wyłącz blokadę kodem PIN</string>
@@ -61,8 +59,6 @@
     <string name="confirm_empty_trash">Czy na pewno chcesz opróżnić kosz?</string>
     <string name="yes">Tak</string>
     <string name="no">Nie</string>
-    <string name="character">Znak</string>
-    <string name="word">Wyraz</string>
     <string name="no_tags_found">Brak tagów.</string>
     <string name="website">Odwiedź simplenote.com</string>
     <string name="more_info">Więcej informacji</string>

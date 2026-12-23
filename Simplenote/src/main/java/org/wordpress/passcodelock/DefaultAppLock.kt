@@ -32,18 +32,30 @@ open class DefaultAppLock internal constructor(
 
     private var lostFocusTimeMillis: Long? = null
 
-    /** [PasscodeUnlockActivity] is always exempt. */
+    /**
+     * True from the moment the unlock screen is shown (or the lock is forced) until a successful
+     * PIN or biometric unlock, or until the passcode is cleared. While set, pausing an activity
+     * does not start a new grace period, and every non-exempt resume shows the unlock screen.
+     */
+    private var unlockPending = false
+
+    /** [PasscodeUnlockActivity] is always exempt, in any task. */
     override fun isExemptActivity(name: String?): Boolean =
         UNLOCK_CLASS_NAME == name || super.isExemptActivity(name)
 
+    override fun isExempt(activity: Activity): Boolean =
+        UNLOCK_CLASS_NAME == activity.javaClass.name || super.isExempt(activity)
+
     override fun onActivityPaused(activity: Activity) {
-        if (!isExemptActivity(activity.javaClass.name)) {
+        // Showing the unlock screen pauses the activity underneath; that must not open a grace window.
+        if (!unlockPending && !isExempt(activity)) {
             lostFocusTimeMillis = clockMillis()
         }
     }
 
     override fun onActivityResumed(activity: Activity) {
-        if (!isExemptActivity(activity.javaClass.name) && shouldShowUnlockScreen()) {
+        if (!isExempt(activity) && shouldShowUnlockScreen()) {
+            markUnlockPending()
             val intent = Intent(activity.applicationContext, PasscodeUnlockActivity::class.java)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             activity.application.startActivity(intent)
@@ -58,16 +70,12 @@ open class DefaultAppLock internal constructor(
 
     override fun enable() {
         if (!isPasswordLocked()) return
-        if (isSupportedApi()) {
-            currentApp.unregisterActivityLifecycleCallbacks(this)
-            currentApp.registerActivityLifecycleCallbacks(this)
-        }
+        currentApp.unregisterActivityLifecycleCallbacks(this)
+        currentApp.registerActivityLifecycleCallbacks(this)
     }
 
     override fun disable() {
-        if (isSupportedApi()) {
-            currentApp.unregisterActivityLifecycleCallbacks(this)
-        }
+        currentApp.unregisterActivityLifecycleCallbacks(this)
     }
 
     override fun isPasswordLocked(): Boolean = preferenceStore.getPassword() != null
@@ -76,6 +84,7 @@ open class DefaultAppLock internal constructor(
         if (password.isNullOrEmpty()) {
             val cleared = preferenceStore.clearPassword()
             if (cleared) {
+                unlockPending = false
                 hmacVerifier.deleteKey()
                 disable()
             }
@@ -90,18 +99,30 @@ open class DefaultAppLock internal constructor(
         return true
     }
 
+    override fun isPasscodeKeyUnavailable(): Boolean =
+        preferenceStore.getPassword() is StoredPassword.HmacV1 && !hmacVerifier.isKeyUsable()
+
     override fun isFingerprintEnabled(): Boolean = preferenceStore.isFingerprintEnabled()
 
     override fun enableFingerprint(): Boolean = preferenceStore.setFingerprintEnabled(true)
 
     override fun disableFingerprint(): Boolean = preferenceStore.setFingerprintEnabled(false)
 
+    override fun isUnlockPending(): Boolean = unlockPending
+
     override fun forcePasswordLock() {
         lostFocusTimeMillis = null
+        unlockPending = true
     }
 
     override fun unlockWithBiometric() {
         lostFocusTimeMillis = clockMillis()
+        unlockPending = false
+    }
+
+    /** Records that an unlock screen was shown, so nothing is unlocked until it is answered. */
+    protected fun markUnlockPending() {
+        unlockPending = true
     }
 
     override fun verifyPassword(password: String?): Boolean {
@@ -135,15 +156,22 @@ open class DefaultAppLock internal constructor(
             }
         }
         lostFocusTimeMillis = clockMillis()
+        unlockPending = false
         return true
     }
 
     private fun shouldShowUnlockScreen(): Boolean {
-        if (!isPasswordLocked()) return false
-        val lostFocus = lostFocusTimeMillis ?: return true
-
+        if (!isPasswordLocked()) {
+            // Covers a passcode cleared by any route, so a stale prompt cannot lock a later passcode.
+            unlockPending = false
+            return false
+        }
+        // A one-time timeout applies to the next lock check only, including one that shows the unlock screen.
         val currentTimeoutSeconds = getTimeout()
         setOneTimeTimeout(DEFAULT_TIMEOUT_S)
+
+        if (unlockPending) return true
+        val lostFocus = lostFocusTimeMillis ?: return true
 
         if (timeSinceLockedSeconds(lostFocus) < currentTimeoutSeconds) return false
         lostFocusTimeMillis = null
@@ -183,9 +211,6 @@ open class DefaultAppLock internal constructor(
         private const val LEGACY_DES_SECRET = "5-maggio-2002-Karel-Poborsky"
         private const val LEGACY_DES_SALT = "71a6d8bd-e860-4bf8-9970-eb2d904f6bc7"
         private const val LEGACY_DES_TRANSFORMATION = "DES/ECB/PKCS5Padding"
-
-        @JvmStatic
-        fun isSupportedApi(): Boolean = true
 
         // Read-only decryption for the legacy 2014 DES/ECB format; never used for encryption.
         @SuppressLint("GetInstance")

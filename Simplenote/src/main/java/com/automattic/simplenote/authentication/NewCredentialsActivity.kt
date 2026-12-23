@@ -1,8 +1,6 @@
 package com.automattic.simplenote.authentication
 
 import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
@@ -10,18 +8,17 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import android.text.Editable
-import android.text.Html
 import android.text.TextWatcher
 import android.util.Patterns
-import android.view.ContextThemeWrapper
 import android.view.MenuItem
 import android.view.View
 import android.view.View.OnFocusChangeListener
 import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.viewModels
 import androidx.appcompat.widget.AppCompatButton
 import androidx.appcompat.widget.Toolbar
 import androidx.core.content.ContextCompat
@@ -29,12 +26,13 @@ import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.R
 import com.automattic.simplenote.ThemedAppCompatActivity
 import com.automattic.simplenote.utils.AccountNetworkUtils
-import com.automattic.simplenote.utils.AccountVerificationEmailHandler
-import com.automattic.simplenote.utils.AppLog
+import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.utils.SystemBarUtils
 import com.automattic.simplenote.utils.getColorStr
+import com.automattic.simplenote.viewmodels.NewCredentialsViewModel
+import com.automattic.simplenote.viewmodels.NewCredentialsViewModel.AuthResult
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
 import com.simperium.Simperium
@@ -43,7 +41,6 @@ import com.simperium.android.CredentialsActivity
 import com.simperium.client.AuthException
 import com.simperium.client.AuthException.FailureType
 import com.simperium.client.AuthProvider
-import com.simperium.client.AuthResponseListener
 import com.simperium.client.User
 import com.simperium.util.Logger
 import com.simperium.util.NetworkUtil
@@ -66,33 +63,9 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
     private var inputEmail: TextInputLayout? = null
     private var inputPassword: TextInputLayout? = null
     protected var isLogin: Boolean = false
-    private var authListener: AuthResponseListener = object : AuthResponseListener {
-        override fun onFailure(user: User, error: AuthException) {
-            this@NewCredentialsActivity.runOnUiThread {
-                when (error.failureType) {
-                    FailureType.EXISTING_ACCOUNT -> showDialogErrorExistingAccount()
-                    FailureType.COMPROMISED_PASSWORD -> showCompromisedPasswordDialog()
-                    FailureType.UNVERIFIED_ACCOUNT -> showUnverifiedAccountDialog()
-                    FailureType.TOO_MANY_REQUESTS -> showDialogError(getString(R.string.simperium_too_many_attempts))
-                    FailureType.INVALID_ACCOUNT -> showDialogError(
-                        getString(
-                            if (isLogin) com.simperium.R.string.simperium_dialog_message_login else com.simperium.R.string.simperium_dialog_message_signup
-                        )
-                    )
-                    else -> showDialogError(
-                        getString(
-                            if (isLogin) com.simperium.R.string.simperium_dialog_message_login else com.simperium.R.string.simperium_dialog_message_signup
-                        )
-                    )
-                }
-                Logger.log(error.message, error)
-            }
-        }
 
-        override fun onSuccess(user: User, userId: String, token: String, provider: AuthProvider) {
-            handleResponseSuccess(user, userId, token, provider)
-        }
-    }
+    // Holds the Simperium listener so a result that lands after a configuration change reaches this instance.
+    private val viewModel: NewCredentialsViewModel by viewModels()
 
     @SuppressLint("RestrictedApi")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -161,7 +134,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 inputEmail?.visibility = View.GONE
 
                 val colorLink = getColorStr(R.color.text_link)
-                val boldEmail = "<b><font color=\"#${colorLink}\">${email}<font/></b>"
+                val boldEmail = "<b><font color=\"#${colorLink}\">${email}</font></b>"
                 missingEmailMessage?.text = HtmlCompat.fromHtml(
                     String.format(
                         getString(R.string.login_with_password_message),
@@ -220,7 +193,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         }
         val colorLink = Integer.toHexString(ContextCompat.getColor(this, R.color.text_link) and 16777215)
         val footer = findViewById<View>(R.id.text_footer) as TextView
-        footer.text = Html.fromHtml(
+        footer.text = HtmlCompat.fromHtml(
             String.format(
                 if (this.isLogin) this.resources.getString(R.string.simperium_footer_login) else this.resources.getString(
                     R.string.simperium_footer_signup
@@ -232,18 +205,9 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 val url: String =
                     if (isLogin) getString(
                         R.string.simperium_footer_login_url,
-                        arrayOf<Any>(getEditTextString(it))
+                        URLEncoder.encode(getEditTextString(it), "UTF-8")
                     ) else getString(R.string.simperium_footer_signup_url)
-                if (isBrowserInstalled()) {
-                    startActivity(
-                        Intent(
-                            "android.intent.action.VIEW",
-                            Uri.parse(url)
-                        )
-                    )
-                } else {
-                    showDialogErrorBrowser(url)
-                }
+                BrowserUtils.launchBrowserOrShowError(this, url)
             }
         }
         this.setButtonState()
@@ -257,7 +221,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 false
             )
         ) {
-            Handler().postDelayed({ startLogin() }, 600L)
+            Handler(Looper.getMainLooper()).postDelayed({ startLogin() }, 600L)
         }
 
         // Edge-to-edge comes from ThemedAppCompatActivity; wire this screen's insets.
@@ -265,7 +229,28 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             findViewById(R.id.main_parent_view),
             toolbar,
             findViewById(R.id.content_view)
-        );
+        )
+
+        // Lifecycle-aware, so the result is handled by the screen that is showing, once it is started.
+        viewModel.authResult.observe(this) { result ->
+            when (result) {
+                is AuthResult.Success -> {
+                    viewModel.consumeAuthResult()
+                    handleResponseSuccess(result.user, result.userId, result.token, result.provider)
+                }
+                is AuthResult.Failure -> {
+                    viewModel.consumeAuthResult()
+                    handleResponseFailure(result.error)
+                }
+                null -> Unit
+            }
+        }
+        viewModel.verificationEmailSent.observe(this) { sent ->
+            if (sent != null) {
+                viewModel.consumeVerificationEmailResult()
+                handleVerificationEmailResult(sent)
+            }
+        }
     }
 
     protected fun handleResponseSuccess(user: User, userId: String?, token: String?, provider: AuthProvider) {
@@ -291,6 +276,25 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         }
     }
 
+    private fun handleResponseFailure(error: AuthException) {
+        val defaultMessage = getString(
+            if (isLogin) {
+                com.simperium.R.string.simperium_dialog_message_login
+            } else {
+                com.simperium.R.string.simperium_dialog_message_signup
+            }
+        )
+        when (error.failureType) {
+            FailureType.EXISTING_ACCOUNT -> showDialogErrorExistingAccount()
+            FailureType.COMPROMISED_PASSWORD -> showCompromisedPasswordDialog()
+            FailureType.UNVERIFIED_ACCOUNT -> showUnverifiedAccountDialog()
+            FailureType.TOO_MANY_REQUESTS -> showDialogError(getString(R.string.simperium_too_many_attempts))
+            FailureType.INVALID_ACCOUNT -> showDialogError(defaultMessage)
+            else -> showDialogError(defaultMessage)
+        }
+        Logger.log(error.message, error)
+    }
+
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId == android.R.id.home) {
             onBackPressedDispatcher.onBackPressed()
@@ -312,34 +316,21 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         }
     }
 
-    private fun copyToClipboard(url: String) {
-        val context: Context = ContextThemeWrapper(this, this.theme)
-
-        try {
-            val clipboard = this.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = ClipData.newPlainText(this.getString(R.string.app_name), url)
-            clipboard.setPrimaryClip(clip)
-            Toast.makeText(context, R.string.simperium_error_browser_copy_success, Toast.LENGTH_SHORT).show()
-        } catch (var5: Exception) {
-            Toast.makeText(context, R.string.simperium_error_browser_copy_failure, Toast.LENGTH_SHORT).show()
-        }
-    }
-
     private fun getEditTextString(inputLayout: TextInputLayout?): String {
         if (inputLayout == null) return ""
         return if (inputLayout.editText != null) inputLayout.editText!!.text.toString() else ""
     }
 
     protected fun hideDialogProgress() {
-        if (this.progressDialogFragment != null && !progressDialogFragment!!.isHidden) {
-            progressDialogFragment!!.dismiss()
+        // After a configuration change the field is empty, but the retained dialog is still showing.
+        val dialog = progressDialogFragment
+            ?: supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
+                as? SimplenoteProgressDialogFragment
+            ?: return
+        if (!dialog.isHidden) {
+            dialog.dismiss()
             this.progressDialogFragment = null
         }
-    }
-
-    private fun isBrowserInstalled(): Boolean {
-        val intent = Intent("android.intent.action.VIEW", Uri.parse(this.getString(R.string.simperium_url)))
-        return intent.resolveActivity(this.packageManager) != null
     }
 
     private fun isValidEmail(text: String): Boolean {
@@ -388,8 +379,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error)
             .setMessage(R.string.simperium_dialog_message_signup_existing)
             .setNegativeButton(R.string.cancel, null as DialogInterface.OnClickListener?)
-            .setPositiveButton(R.string.simperium_button_login
-            ) { _, _ ->
+            .setPositiveButton(R.string.simperium_button_login) { _, _ ->
                 val intent = Intent(this, CredentialsActivity::class.java)
                 intent.putExtra("EXTRA_IS_LOGIN", true)
                 intent.putExtra(
@@ -406,32 +396,30 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             }.show()
     }
 
+    private fun launchPasswordResetBrowser() {
+        try {
+            val url: String = getString(
+                R.string.simperium_dialog_button_reset_url,
+                URLEncoder.encode(getEditTextString(inputEmail), "UTF-8")
+            )
+            if (BrowserUtils.isBrowserInstalled(this)) {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                clearPassword()
+            } else {
+                BrowserUtils.showDialogErrorBrowser(this, url)
+            }
+        } catch (e: UnsupportedEncodingException) {
+            throw RuntimeException("Unable to parse URL", e)
+        }
+    }
+
     private fun showDialogErrorLoginReset() {
         this.hideDialogProgress()
         MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error).setMessage(
             this.getString(R.string.simperium_dialog_message_login_reset, PASSWORD_LENGTH_MINIMUM)
         ).setNegativeButton(R.string.cancel, null as DialogInterface.OnClickListener?)
-            .setPositiveButton(R.string.simperium_button_login_reset
-            ) { _, _ ->
-                try {
-                    val url: String =
-                        getString(
-                            R.string.simperium_dialog_button_reset_url, arrayOf<Any>(
-                                URLEncoder.encode(
-                                    getEditTextString(inputEmail),
-                                    "UTF-8"
-                                )
-                            )
-                        )
-                    if (isBrowserInstalled()) {
-                        startActivity(Intent("android.intent.action.VIEW", Uri.parse(url)))
-                        clearPassword()
-                    } else {
-                        showDialogErrorBrowser(url)
-                    }
-                } catch (e: UnsupportedEncodingException) {
-                    throw RuntimeException("Unable to parse URL", e)
-                }
+            .setPositiveButton(R.string.simperium_button_login_reset) { _, _ ->
+                launchPasswordResetBrowser()
             }.show()
     }
 
@@ -443,16 +431,9 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             .setMessage(com.simperium.R.string.simperium_account_verification_message)
             .setNegativeButton(com.simperium.R.string.simperium_okay, null)
             .setPositiveButton(
-                "Resend Verification Email"
+                R.string.simperium_resend_verification_email
             ) { _, _ -> sendVerificationEmail() }
             .show()
-    }
-
-    private fun showDialogErrorBrowser(url: String) {
-        MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error_browser)
-            .setMessage(R.string.simperium_error_browser).setNeutralButton(R.string.simperium_dialog_button_copy_url
-            ) { _, _ -> copyToClipboard(url) }
-            .setPositiveButton(R.string.simperium_okay, null as DialogInterface.OnClickListener?).show()
     }
 
     protected fun showCompromisedPasswordDialog() {
@@ -460,27 +441,8 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_compromised_password)
             .setMessage(R.string.simperium_compromised_password_message)
             .setNegativeButton(R.string.simperium_not_now, null as DialogInterface.OnClickListener?)
-            .setPositiveButton(R.string.simperium_change_password
-            ) { _, _ ->
-                try {
-                    val url: String =
-                        getString(
-                            R.string.simperium_dialog_button_reset_url, arrayOf<Any>(
-                                URLEncoder.encode(
-                                    getEditTextString(inputEmail),
-                                    "UTF-8"
-                                )
-                            )
-                        )
-                    if (isBrowserInstalled()) {
-                        startActivity(Intent("android.intent.action.VIEW", Uri.parse(url)))
-                        clearPassword()
-                    } else {
-                        showDialogErrorBrowser(url)
-                    }
-                } catch (e: UnsupportedEncodingException) {
-                    throw RuntimeException("Unable to parse URL", e)
-                }
+            .setPositiveButton(R.string.simperium_change_password) { _, _ ->
+                launchPasswordResetBrowser()
             }.show()
     }
 
@@ -491,7 +453,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             this.progressDialogFragment =
                 SimplenoteProgressDialogFragment.newInstance(this.getString(R.string.simperium_dialog_progress_logging_in))
             progressDialogFragment?.show(this.supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
-            simperium?.authorizeUser(email, password, this.authListener)
+            simperium?.authorizeUser(email, password, viewModel.authListener)
         } else {
             this.showDialogError(this.getString(R.string.simperium_dialog_message_password_login, PASSWORD_LENGTH_LOGIN))
         }
@@ -505,7 +467,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 this.getString(R.string.simperium_dialog_progress_signing_up)
             )
             progressDialogFragment?.show(this.supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
-            simperium?.createUser(email, password, this.authListener)
+            simperium?.createUser(email, password, viewModel.authListener)
         } else {
             this.showDialogError(this.getString(R.string.simperium_dialog_message_password, PASSWORD_LENGTH_MINIMUM))
         }
@@ -514,14 +476,28 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
     protected fun getEmail(): String = getEditTextString(inputEmail)
 
     private fun sendVerificationEmail() {
-        AccountNetworkUtils.makeSendVerificationEmailRequest(getEmail(), object : AccountVerificationEmailHandler {
-            override fun onSuccess(url: String) {
-                AppLog.add(AppLog.Type.AUTH, "Email sent (200 - $url)")
-            }
+        if (!NetworkUtil.isNetworkAvailable(this)) {
+            showDialogError(getString(R.string.simperium_dialog_message_network))
+            return
+        }
+        progressDialogFragment = SimplenoteProgressDialogFragment.newInstance(
+            getString(R.string.sending_verification_email)
+        )
+        progressDialogFragment?.show(supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
+        AccountNetworkUtils.makeSendVerificationEmailRequest(getEmail(), viewModel.verificationEmailHandler)
+    }
 
-            override fun onFailure(e: java.lang.Exception, url: String) {
-                AppLog.add(AppLog.Type.AUTH, "Verification email error (" + e.message + " - " + url + ")")
-            }
-        })
+    private fun handleVerificationEmailResult(sent: Boolean) {
+        hideDialogProgress()
+        if (sent) {
+            Toast.makeText(this, R.string.toast_email_sent, Toast.LENGTH_LONG).show()
+        } else {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.simperium_dialog_title_error)
+                .setMessage(R.string.verification_email_send_error)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.retry) { _, _ -> sendVerificationEmail() }
+                .show()
+        }
     }
 }

@@ -2,8 +2,16 @@
 
 <resources>
 
+    <!-- PASSCODE -->
+    <color name="passcodelock_background">@color/background_dark</color>
+    <color name="passcodelock_button_image_color">@color/text_body_dark</color>
+    <color name="passcodelock_button_text_color">@color/text_title_dark</color>
+    <color name="passcodelock_dialog_button_color">@color/simplenote_blue_20</color>
+    <color name="passcodelock_divider">@color/divider_dark</color>
+    <color name="passcodelock_field_text_color">@color/text_title_dark</color>
+    <color name="passcodelock_prompt_text_color">@color/text_title_dark</color>
+
     <!-- SEMANTIC -->
-    <color name="authentication_logo">@color/simplenote_blue_20</color>
     <color name="background_list_black_activated">@color/background_dark_black_8</color>
     <color name="background_list_black_ripple">@color/background_dark_black_2</color>
     <color name="background_list_classic_activated">@color/blue_70</color>
@@ -23,8 +31,15 @@
     <color name="style_preview_default_title">@color/text_title_dark</color>
     <color name="style_preview_stroke">@color/style_stroke_dark</color>
     <color name="text_button_red">@color/red_20</color>
+    <color name="sync_offline_surface">#3d2814</color>
+    <color name="sync_offline_details_surface">#2e1e0f</color>
+    <color name="sync_offline_on_surface">#ffdcc3</color>
+    <color name="sync_offline_icon">@color/orange_20</color>
 
     <!-- SIMPERIUM -->
+    <!-- These override the Simperium library's colors, which its sign-in layouts use, so some look unused to lint but
+         are not. -->
+    <color name="authentication_logo">@color/simplenote_blue_20</color>
     <color name="background">@color/background_dark</color>
     <color name="background_button_disabled">@color/gray_50</color>
     <color name="background_button_primary">@color/simplenote_blue_20</color>

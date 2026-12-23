@@ -1,12 +1,16 @@
 package com.automattic.simplenote.utils
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.os.Looper
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.CompletionInfo
 import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ApplicationProvider
@@ -23,6 +27,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -90,6 +95,35 @@ class TagsMultiAutoCompleteTextViewTest {
         input.onItemClick(mock<AdapterView<*>>(), mock<View>(), 0, 0)
 
         verify(listener).onTagAdded("canonical")
+    }
+
+    @Test
+    fun keyboardCompletionOfASuggestionThatIsNotOnScreenNotifiesTheListener() {
+        val controller = Robolectric.buildActivity(Activity::class.java)
+        val activity = controller.get().apply { setTheme(R.style.Theme_Simplestyle) }
+        controller.setup()
+        val listener = mock<OnTagAddedListener>()
+        val input = TagsMultiAutoCompleteTextView(activity)
+        activity.setContentView(
+            LinearLayout(activity).apply { addView(input, LayoutParams(400, LayoutParams.WRAP_CONTENT)) }
+        )
+        input.setOnTagAddedListener(listener)
+        input.setTokenizer(SpaceTokenizer())
+        input.setAdapter(
+            ArrayAdapter(activity, android.R.layout.simple_dropdown_item_1line, List(20) { "tag$it" })
+        )
+        input.threshold = 1
+        input.dropDownHeight = 60
+        input.requestFocus()
+        input.setText("tag")
+        input.setSelection(3)
+        input.showDropDown()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(input.isPopupShowing)
+
+        input.onCommitCompletion(CompletionInfo(19L, 19, "tag19"))
+
+        verify(listener).onTagAdded("tag19")
     }
 
     @Test

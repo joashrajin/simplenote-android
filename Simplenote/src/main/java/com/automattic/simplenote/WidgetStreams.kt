@@ -82,9 +82,9 @@ object WidgetStreams {
 
     /**
      * The one query the whole widget stack ran: Note.all with title and preview included, plus
-     * PrefUtils.sortNoteQuery's pinned-first ordering and preference sort. SearchQueryBuilder's
-     * pinnedFirst also includes the pinned index in the projection, which the legacy widget
-     * query left out; no widget consumer reads cursor columns it did not already have.
+     * pinned-first ordering and the user's preference sort. SearchQueryBuilder's pinnedFirst
+     * also includes the pinned index in the projection, which the legacy widget query left out;
+     * no widget consumer reads cursor columns it did not already have.
      */
     @JvmStatic
     fun widgetListRequest(context: Context): NoteSearchRequest =

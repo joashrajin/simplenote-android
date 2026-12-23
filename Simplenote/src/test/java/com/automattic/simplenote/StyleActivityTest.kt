@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Looper
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
@@ -43,6 +44,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,6 +72,15 @@ class StyleActivityTest {
     val composeRule = createEmptyComposeRule()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
+
+    // A night mode change recreates every activity AppCompat still tracks, and earlier tests leave theirs alive.
+    @Before
+    fun forgetActivitiesFromOtherTests() {
+        val delegates = AppCompatDelegate::class.java.getDeclaredField("sActivityDelegates")
+            .apply { isAccessible = true }
+            .get(null) as MutableCollection<*>
+        delegates.clear()
+    }
 
     @Test
     fun listsEveryStyleInOrder() {
@@ -131,12 +142,14 @@ class StyleActivityTest {
         row(ThemeUtils.STYLE_DEFAULT).assertIsNotSelected()
         assertTrue(activity.isFinishing)
 
-        val relaunch = shadowOf(activity).nextStartedActivity
-        assertEquals(StyleActivity::class.java.name, relaunch.component?.className)
-        assertEquals(Intent.FLAG_ACTIVITY_CLEAR_TOP, relaunch.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        assertTrue(relaunch.hasExtra(EXTRA_SCROLL))
-        assertEquals(android.R.anim.fade_in, shadowOf(activity).pendingTransitionEnterAnimationResourceId)
-        assertEquals(android.R.anim.fade_out, shadowOf(activity).pendingTransitionExitAnimationResourceId)
+        val relaunch = shadowOf(activity).peekNextStartedActivityForResult()
+        assertEquals(StyleActivity::class.java.name, relaunch.intent.component?.className)
+        assertEquals(Intent.FLAG_ACTIVITY_CLEAR_TOP, relaunch.intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        assertTrue(relaunch.intent.hasExtra(EXTRA_SCROLL))
+        val options = relaunch.options
+        assertNotNull("expected an ActivityOptions bundle on the relaunch intent", options)
+        assertEquals(android.R.anim.fade_in, options!!.getInt(KEY_ANIM_ENTER_RES_ID))
+        assertEquals(android.R.anim.fade_out, options.getInt(KEY_ANIM_EXIT_RES_ID))
     }
 
     @Test
@@ -286,6 +299,10 @@ class StyleActivityTest {
         const val SHORT = "w360dp-h640dp"
 
         private const val EXTRA_SCROLL = "EXTRA_SCROLL"
+
+        // ActivityOptions.KEY_ANIM_ENTER_RES_ID / KEY_ANIM_EXIT_RES_ID are @hide in the SDK stubs.
+        private const val KEY_ANIM_ENTER_RES_ID = "android:activity.animEnterRes"
+        private const val KEY_ANIM_EXIT_RES_ID = "android:activity.animExitRes"
 
         // ThemeUtils.THEME_LIGHT / THEME_DARK are private; PREF_THEME is read through getStringPref.
         private const val THEME_LIGHT = "0"

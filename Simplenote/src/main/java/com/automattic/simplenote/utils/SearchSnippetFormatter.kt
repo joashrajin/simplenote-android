@@ -66,8 +66,6 @@ class SearchSnippetFormatter(
     }
 
     companion object {
-        @Suppress("unused")
-        const val OPEN_BRACKET = '<'
         const val OPEN_MATCH = "<match>"
         const val CLOSE_MATCH = "</match>"
 

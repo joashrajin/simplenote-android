@@ -171,7 +171,9 @@ class SimperiumNotesRepositoryWritesTest {
         whenever(notesBucket.get("key1")).thenReturn(note1)
         whenever(notesBucket.get("key2")).thenReturn(note2)
 
-        repository.setTrashed(listOf("key1", "key2"), true)
+        val saved = repository.setTrashed(listOf("key1", "key2"), true)
+
+        assertEquals(listOf(note1, note2), saved)
 
         inOrder(notesBucket, note1, note2) {
             verify(notesBucket).get("key1")
@@ -207,7 +209,9 @@ class SimperiumNotesRepositoryWritesTest {
         whenever(note.isDeleted).thenReturn(true)
         whenever(notesBucket.get("key1")).thenReturn(note)
 
-        repository.setTrashed(listOf("key1"), true)
+        val saved = repository.setTrashed(listOf("key1"), true)
+
+        assertSame(note, saved.single())
 
         verify(note, never()).isDeleted = any()
         verify(note, never()).save()
@@ -220,7 +224,9 @@ class SimperiumNotesRepositoryWritesTest {
         whenever(notesBucket.get("key2")).thenReturn(note)
         objectStoreWith()
 
-        repository.setTrashed(listOf("missing", "key2"), true)
+        val saved = repository.setTrashed(listOf("missing", "key2"), true)
+
+        assertSame(note, saved.single())
 
         verify(note).isDeleted = true
         verify(note).save()
@@ -265,10 +271,12 @@ class SimperiumNotesRepositoryWritesTest {
         whenever(note.isPinned).thenReturn(true)
         whenever(notesBucket.get("key1")).thenReturn(note)
 
-        repository.setPinned(listOf("key1"), true)
+        val saved = repository.setPinned(listOf("key1"), true)
 
         verify(note, never()).isPinned = any()
         verify(note, never()).save()
+        // Nothing to write, and the caller still gets the note as it is.
+        assertSame(note, saved.single())
     }
 
     @Test
@@ -361,8 +369,8 @@ class SimperiumNotesRepositoryWritesTest {
 
     @Test
     fun emptyTrashDeletesEachTrashedNoteAndClosesTheCursor() = runTest {
-        val note1 = mock<Note>()
-        val note2 = mock<Note>()
+        val note1 = trashedNote("key1")
+        val note2 = trashedNote("key2")
         whenever(cursor.moveToNext()).thenReturn(true, true, false)
         whenever(cursor.getObject()).thenReturn(note1, note2)
 
@@ -512,4 +520,12 @@ class SimperiumNotesRepositoryWritesTest {
             verify(notesBucket).addOnDeleteObjectListener(capture())
             firstValue
         }
+
+    private fun trashedNote(key: String): Note {
+        val note = mock<Note>()
+        whenever(note.simperiumKey).thenReturn(key)
+        whenever(note.isDeleted).thenReturn(true)
+        whenever(notesBucket.get(key)).thenReturn(note)
+        return note
+    }
 }

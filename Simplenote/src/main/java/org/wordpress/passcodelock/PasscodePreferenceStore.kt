@@ -21,6 +21,15 @@ class PasscodePreferenceStore internal constructor(
         getEffectiveStateLocked().getPassword()
     }
 
+    /**
+     * A passcode in either store. Unlike [getPassword] it also counts one that a restore put back into the old
+     * store of an install that had already moved to the new one, and it changes nothing.
+     */
+    internal fun hasPasswordInEitherStore(): Boolean = synchronized(PASSCODE_LOCK) {
+        PasscodeState.merge(readSnapshot(preferences).state, readSnapshot(legacyPreferences).state)
+            .getPassword() != null
+    }
+
     internal fun setPasswordHmac(encodedHmac: String): Boolean = synchronized(PASSCODE_LOCK) {
         val state = getEffectiveStateLocked().withPasswordHmac(encodedHmac)
         commitMutationLocked(state)

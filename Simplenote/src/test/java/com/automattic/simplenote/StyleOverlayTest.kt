@@ -544,7 +544,7 @@ class StyleOverlayTest {
     class RecordingProbeActivity : ProbeActivity() {
         var recreateCount = 0
 
-        override fun recreate() {
+        public override fun restart() {
             recreateCount++
         }
     }

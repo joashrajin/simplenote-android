@@ -6,8 +6,6 @@ import android.os.Looper
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
-import com.automattic.simplenote.analytics.AnalyticsTracker
-import com.automattic.simplenote.analytics.AnalyticsTrackerNosara
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.PrefUtils
 import com.simperium.Simperium
@@ -74,7 +72,6 @@ class NoteEditorActivityLoggedOutTest {
         // The user mock's answer holds this test, which holds the mocks, so they would keep their calls, and the
         // activity with them, for the rest of the test run.
         reset(user, simperium)
-        dropApplicationTrackers()
     }
 
     @Test
@@ -172,15 +169,6 @@ class NoteEditorActivityLoggedOutTest {
 
         assertFalse(controller.get().isFinishing)
         assertNull(shadowOf(controller.get()).nextStartedActivity)
-    }
-
-    // The application registers an analytics tracker, which holds the application and its last activity, in a list
-    // that outlives the test. Dropping the applications' trackers lets them go.
-    private fun dropApplicationTrackers() {
-        val field = AnalyticsTracker::class.java.getDeclaredField("TRACKERS").apply { isAccessible = true }
-        @Suppress("UNCHECKED_CAST")
-        val trackers = field.get(null) as MutableList<Any?>
-        trackers.removeAll { it is AnalyticsTrackerNosara }
     }
 
     private fun signIn(email: String) {

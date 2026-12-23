@@ -252,7 +252,9 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
                     AnalyticsTracker.CATEGORY_LINK,
                     "internote_link_tapped_info",
                 )
-                SimplenoteLinkify.openNote(requireActivity(), reference.key)
+                val hostActivity = requireActivity()
+                dismiss()
+                SimplenoteLinkify.openNote(hostActivity, reference.key)
             }
         }
 

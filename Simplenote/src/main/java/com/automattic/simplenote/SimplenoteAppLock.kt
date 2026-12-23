@@ -29,9 +29,7 @@ class SimplenoteAppLock(app: Application) : DefaultAppLock(app) {
 
     override fun onActivityDestroyed(activity: Activity) {
         super.onActivityDestroyed(activity)
-        if ((activity is NoteWidgetLightConfigureActivity || activity is NoteWidgetDarkConfigureActivity) &&
-            !activity.isChangingConfigurations
-        ) {
+        if (activity is BaseNoteWidgetConfigureActivity && !activity.isChangingConfigurations) {
             isAlreadyLocked = false
         }
     }
@@ -47,9 +45,7 @@ class SimplenoteAppLock(app: Application) : DefaultAppLock(app) {
     }
 
     override fun onActivityResumed(activity: Activity) {
-        if ((activity is NoteWidgetDarkConfigureActivity || activity is NoteWidgetLightConfigureActivity) &&
-            isPasswordLocked() && !isAlreadyLocked
-        ) {
+        if (activity is BaseNoteWidgetConfigureActivity && isPasswordLocked() && !isAlreadyLocked) {
             val intent = Intent(activity.applicationContext, PasscodeUnlockActivity::class.java)
             activity.startActivity(intent)
             isAlreadyLocked = true

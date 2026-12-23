@@ -41,6 +41,19 @@ class SimplenoteProgressDialogFragmentTest {
     }
 
     @Test
+    fun dismissImmediatelyAfterShowRemovesPendingDialog() {
+        val controller = launchHost()
+        val fragmentManager = controller.get().supportFragmentManager
+        val dialog = SimplenoteProgressDialogFragment.newInstance("Loading")
+        dialog.show(fragmentManager, SimplenoteProgressDialogFragment.TAG)
+
+        dialog.dismiss()
+        fragmentManager.executePendingTransactions()
+
+        assertNull(fragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+    }
+
+    @Test
     fun dismissAfterHostDestroyedDoesNotThrow() {
         val controller = launchHost()
         val dialog = SimplenoteProgressDialogFragment.newInstance("Loading")

@@ -10,6 +10,7 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
     private val unsyncedKeys = HashSet<String?>()
     // Removed elsewhere. Simperium keeps a sent change of one and reports it with its queue. Guarded by unsyncedKeys.
     private val removedKeys = HashSet<String?>()
+    private var reportedKeys: Set<String?> = emptySet()
     private val listeners = HashSet<SyncTimeListener>()
 
     init {
@@ -67,6 +68,7 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
             val changed = HashSet<String?>()
 
             synchronized(unsyncedKeys) {
+                reportedKeys = entityIds.toHashSet()
                 val queued = entityIds - removedKeys
                 for (entityId in unsyncedKeys) {
                     if (!queued.contains(entityId)) {
@@ -120,8 +122,10 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
 
         override fun onSaveObject(bucket: Bucket<T>?, syncable: T?) {
             val key = syncable?.simperiumKey ?: return
-            // Saved here again after its removal. Its queue was reported just before, without it.
-            val isBack = synchronized(unsyncedKeys) { removedKeys.remove(key) && unsyncedKeys.add(key) }
+            // Saved here again after its removal. The queue was reported just before, and may have dropped it since.
+            val isBack = synchronized(unsyncedKeys) {
+                removedKeys.remove(key) && key in reportedKeys && unsyncedKeys.add(key)
+            }
             if (isBack) notifyUpdate(key)
         }
 

@@ -252,10 +252,24 @@ class SyncTimesTest {
         syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY, OTHER_KEY))
         assertEquals(setOf(OTHER_KEY), syncTimes.getUnsyncedKeys())
 
-        // Saved here again, so it waits again.
+        // Saved here again. The queue is reported before the save is, so the save alone counts it.
+        val listener = RecordingListener()
+        syncTimes.addListener(listener)
         syncTimes.bucketListener.onSaveObject(bucket, Note(KEY))
-        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY, OTHER_KEY))
         assertEquals(setOf(KEY, OTHER_KEY), syncTimes.getUnsyncedKeys())
+        assertEquals(listOf("update $KEY null false"), listener.events)
+    }
+
+    @Test
+    fun savingARemovedKeyDoesNotCountAChangeTheQueueHasSinceDropped() {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.REMOVE, KEY)
+
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+        syncTimes.bucketListener.onLocalQueueChange(bucket, emptySet())
+        syncTimes.bucketListener.onSaveObject(bucket, Note(KEY))
+
+        assertTrue(syncTimes.isSynced(KEY))
     }
 
     @Test

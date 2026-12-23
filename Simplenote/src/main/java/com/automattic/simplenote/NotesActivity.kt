@@ -791,6 +791,13 @@ class NotesActivity :
         mDrawerLayout!!.addDrawerListener(mDrawerToggle!!)
     }
 
+    // The New Note button, and the room the list leaves for it. Trash has neither, and nor does a search.
+    private fun updateNewNoteButton(isSearching: Boolean) {
+        val show = !isSearching && mSelectedTag?.id != TRASH_ID.toLong()
+        mNoteListFragment?.setFloatingActionButtonVisible(show)
+        mNoteListFragment?.showListPadding(show)
+    }
+
     private fun filterListBySelectedTag() {
         applySelectedTagFilter(trackSelection = true, revealList = true, fromNavSelect = true)
     }
@@ -830,8 +837,7 @@ class NotesActivity :
             fragmentTransaction.commitNowAllowingStateLoss()
         }
 
-        // Disable long press on notes when viewing Trash.
-        getNoteListFragment().setLongClickable(mSelectedTag!!.id != TRASH_ID.toLong())
+        updateNewNoteButton(isSearching = mSearchMenuItem?.isActionViewExpanded == true)
 
         if (fromNavSelect) {
             getNoteListFragment().refreshListFromNavSelect()
@@ -1304,11 +1310,7 @@ class NotesActivity :
                     updateActionsForLargeLandscape(menu)
                 }
 
-                // Show floating action button and list bottom padding.
-                if (mNoteListFragment != null) {
-                    mNoteListFragment!!.setFloatingActionButtonVisible(true)
-                    mNoteListFragment!!.showListPadding(true)
-                }
+                updateNewNoteButton(isSearching = false)
 
                 mTabletSearchQuery = ""
                 mSearchView!!.setQuery("", false)
@@ -1726,7 +1728,7 @@ class NotesActivity :
             fragmentTransaction.commitNowAllowingStateLoss()
         }
 
-        getNoteListFragment().setLongClickable(mSelectedTag!!.id != TRASH_ID.toLong())
+        updateNewNoteButton(isSearching = mSearchMenuItem?.isActionViewExpanded == true)
         getNoteListFragment().refreshList()
         setSelectedTagActive()
     }

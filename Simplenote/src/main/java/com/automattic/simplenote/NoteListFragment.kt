@@ -14,6 +14,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -44,6 +45,7 @@ import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.utils.WidgetUtils
+import com.automattic.simplenote.viewmodels.NoteListKey
 import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.automattic.simplenote.viewmodels.SuggestionsUpdate
@@ -107,6 +109,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     val searchScope: NoteFilter
         get() = mViewModel.activeSearchFilter
     private var currentItems: List<NoteListItem> = emptyList()
+    private var currentKey: NoteListKey? = null
+    private var shownKey: NoteListKey? = null
     private val selectedKeys = linkedSetOf<String>()
 
     /**
@@ -661,6 +665,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         searchChipStrip = view.findViewById(R.id.search_chip_strip)
         searchChipGroup = view.findViewById(R.id.search_chip_group)
         renderedChips = null
+        shownKey = null
 
         val recyclerView = view.findViewById<RecyclerView>(android.R.id.list)
         list = recyclerView
@@ -729,10 +734,29 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val scroll = searchChipStrip.findViewById<HorizontalScrollView>(R.id.search_chip_scroll)
         // Whether the user can have scrolled the chips anywhere.
         val couldScroll = searchChipStrip.visibility == View.VISIBLE && searchChipGroup.width > scroll.width
-        searchChipGroup.removeAllViews()
+        // Only the place chip is checkable.
+        val oldPlace = (searchChipGroup.getChildAt(0) as? Chip)?.takeIf { it.isCheckable }
+        val hadFocus = oldPlace?.isFocused == true
+        // The suggestions of a new scope can replace a chip again before its first frame.
+        val hadAccessibilityFocus = oldPlace != null &&
+            (oldPlace.tag == AWAITING_ACCESSIBILITY_FOCUS || oldPlace.hasAccessibilityFocus())
 
-        if (place != null) {
-            searchChipGroup.addView(placeChip(inflater, place, activeScope != NoteFilter.AllNotes))
+        val newPlace = place?.let { placeChip(inflater, it, activeScope != NoteFilter.AllNotes) }
+        if (newPlace == null) {
+            searchChipGroup.removeAllViews()
+        } else {
+            // Takes the focus while the old chip is still there, so the window does not move it elsewhere.
+            searchChipGroup.addView(newPlace, 0)
+            if (hadFocus) newPlace.requestFocus()
+            searchChipGroup.removeViews(1, searchChipGroup.childCount - 1)
+            // A screen reader needs the new chip's bounds, which it has only after layout.
+            if (hadAccessibilityFocus) {
+                newPlace.tag = AWAITING_ACCESSIBILITY_FOCUS
+                newPlace.doOnPreDraw {
+                    it.tag = null
+                    it.takeAccessibilityFocus()
+                }
+            }
         }
 
         for ((type, rawName) in suggestions) {
@@ -790,6 +814,16 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
+    /** On the chip or on its remove icon, which TalkBack focuses by itself. */
+    private fun Chip.hasAccessibilityFocus() = isAccessibilityFocused ||
+        accessibilityNodeProvider?.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) != null
+
+    // Gives back the focus that went away with the chip this one replaces.
+    @SuppressLint("AccessibilityFocus")
+    private fun View.takeAccessibilityFocus() {
+        performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+    }
+
     /** Narrows the search to the place it was opened from, or widens it again. */
     private fun placeChip(inflater: LayoutInflater, place: NoteFilter, isSelected: Boolean): Chip {
         val label = when (place) {
@@ -827,6 +861,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         renderedSearchSnapshot = update.searchSnapshot
         val previousItems = currentItems
         currentItems = update.items
+        currentKey = update.key
         pruneSelectionToCurrentItems()
         updateEmptyView(currentItems.isEmpty())
 
@@ -913,6 +948,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             return
         }
 
+        scrollToTopOfANewSearch()
+
         if (pendingSelectFirstNote) {
             pendingSelectFirstNote = false
             selectFirstNote()
@@ -923,6 +960,16 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             pendingSelectedNoteId = null
             setNoteSelected(pendingNoteId)
         }
+    }
+
+    // Compared once the rows are in, as a newer submit drops an older one's commit callback.
+    private fun scrollToTopOfANewSearch() {
+        val key = currentKey ?: return
+        val shown = shownKey
+        if (key == shown) return
+        shownKey = key
+        // A view's first rows keep the restored position. Outside search, the list keeps its place as before.
+        if (shown != null && (key.isSearch || shown.isSearch)) list?.scrollToPosition(0)
     }
 
     fun showListPadding(show: Boolean) {
@@ -1272,6 +1319,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     companion object {
         private const val MAX_TAG_CHIPS = 20
+        private const val AWAITING_ACCESSIBILITY_FOCUS = "awaiting-accessibility-focus"
         private const val STATE_ACTIVATED_NOTE_ID = "activated_note_id"
         const val ACTION_NEW_NOTE = "com.automattic.simplenote.NEW_NOTE"
 

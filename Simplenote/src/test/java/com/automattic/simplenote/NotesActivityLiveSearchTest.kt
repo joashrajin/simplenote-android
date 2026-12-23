@@ -2,8 +2,11 @@ package com.automattic.simplenote
 
 import android.content.Context
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.MenuItem
 import android.view.View
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.HorizontalScrollView
 import android.widget.TextView
 import androidx.appcompat.widget.SearchView
@@ -22,6 +25,7 @@ import com.automattic.simplenote.screenshottest.ScreenshotCollaboratorsRepositor
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.screenshottest.ScreenshotTagsRepository
 import com.automattic.simplenote.search.NoteFilter
+import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.utils.TagsAdapter
@@ -38,12 +42,14 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.mock
@@ -55,6 +61,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.Executor
 import javax.inject.Inject
 
@@ -200,6 +207,103 @@ class NotesActivityLiveSearchTest {
         ScreenshotHarness.settle()
 
         assertNeitherASearchNorANarrowedList(restored.get())
+    }
+
+    @Test
+    fun theSearchShortcutLeavesAnOpenSearchAsItIs() {
+        val activity = launchActivity()
+        val searchView = openSearch(activity)
+        searchView.setQuery("milk", false)
+        ScreenshotHarness.settle()
+        val meta = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+
+        activity.onKeyUp(KeyEvent.KEYCODE_S, KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_S, 0, meta))
+        ScreenshotHarness.settle()
+
+        assertEquals("milk", searchView.query.toString())
+        assertEquals("milk", activity.getNoteListFragment().searchQuery)
+    }
+
+    @Test
+    fun openingTheLoginScreenClosesTheSearchAndDropsItsTag() {
+        val activity = searchNarrowedToATagFor("milk")
+
+        mockStatic(AuthUtils::class.java).use { activity.startLoginActivity() }
+        // As a returning login does.
+        activity.invalidateOptionsMenu()
+        ScreenshotHarness.settle()
+
+        assertNeitherASearchNorANarrowedList(activity)
+    }
+
+    @Test
+    fun theKeyboardStaysOnThePlaceChipWhenItIsSwitched() {
+        val activity = launchActivity()
+        selectTag(activity, customTag(activity, "work"))
+        openSearch(activity)
+        val fragment = activity.getNoteListFragment()
+        // Leaves touch mode, as a key press would.
+        assertTrue(placeChip(fragment).requestFocusFromTouch())
+        val focused = mutableListOf<View?>()
+        fragment.requireView().viewTreeObserver.addOnGlobalFocusChangeListener { _, view -> focused.add(view) }
+
+        for (isNarrowed in listOf(true, false)) {
+            val old = placeChip(fragment)
+            focused.clear()
+            old.performClick()
+
+            assertNotSame(old, placeChip(fragment))
+            // Straight to the new chip, by way of nothing else.
+            assertEquals(listOf<View?>(placeChip(fragment)), focused)
+            ScreenshotHarness.settle()
+            assertEquals(isNarrowed, placeChip(fragment).isChecked)
+            assertTrue(placeChip(fragment).isFocused)
+        }
+    }
+
+    @Test
+    fun talkBackStaysOnThePlaceChipWhenItOrItsRemoveIconIsActivated() {
+        val activity = launchActivity()
+        selectTag(activity, customTag(activity, "work"))
+        openSearch(activity)
+        val fragment = activity.getNoteListFragment()
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).apply {
+            setEnabled(true)
+            setTouchExplorationEnabled(true)
+        }
+        val focus = AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS
+
+        showWindow(activity)
+
+        val offered = placeChip(fragment)
+        assertTrue(offered.performAccessibilityAction(focus, null))
+        offered.performClick()
+        ScreenshotHarness.settle()
+        val narrowed = placeChip(fragment)
+        assertNotSame(offered, narrowed)
+        assertTrue(narrowed.isAccessibilityFocused)
+
+        // Virtual view 1 is the remove icon.
+        assertTrue(narrowed.accessibilityNodeProvider!!.performAction(1, focus, null))
+        assertFalse(narrowed.isAccessibilityFocused)
+        narrowed.performCloseIconClick()
+        ScreenshotHarness.settle()
+
+        assertNotSame(narrowed, placeChip(fragment))
+        assertFalse(placeChip(fragment).isChecked)
+        assertTrue(placeChip(fragment).isAccessibilityFocused)
+    }
+
+    // Robolectric leaves this window hidden, and a hidden window drops TalkBack's focus at every traversal.
+    private fun showWindow(activity: NotesActivity) {
+        val root = ReflectionHelpers.callInstanceMethod<Any>(activity.window.decorView, "getViewRootImpl")
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            root,
+            "handleAppVisibility",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        ScreenshotHarness.settle()
+        assertEquals(View.VISIBLE, activity.window.decorView.windowVisibility)
     }
 
     private fun searchNarrowedToATagFor(query: String): NotesActivity {

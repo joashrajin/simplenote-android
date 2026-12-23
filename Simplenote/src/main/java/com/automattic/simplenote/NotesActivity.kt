@@ -16,6 +16,7 @@ import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.view.Window
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Toast
@@ -134,7 +135,8 @@ class NotesActivity :
     private var mShareSaves = 0
 
     private var mMenu: Menu? = null
-    private var mTabletSearchQuery: String? = null
+    // What a menu rebuild just emptied the search box of. Only held for the main loop message that rebuilds.
+    private var mEmptiedSearchQuery: String? = null
     private var mUndoBarController: UndoBarController? = null
     private var mFragmentsContainer: View? = null
     private var mSearchView: SearchView? = null
@@ -146,6 +148,7 @@ class NotesActivity :
     private var mLastTrashedNoteCount: Int? = null
     private var mInvalidateOptionsMenuHandler: Handler? = Handler(Looper.getMainLooper())
     private val mInvalidateOptionsMenuRunnable = Runnable { invalidateOptionsMenu() }
+    private val mUpdateOptionsMenuRunnable = Runnable { updateOptionsMenu() }
 
     // Menu drawer
     private var mDrawerLayout: DrawerLayout? = null
@@ -660,6 +663,7 @@ class NotesActivity :
         // recreated instance does not re-run the share), so the editor will never open.
         clearShareLockExemption()
         mInvalidateOptionsMenuHandler?.removeCallbacks(mInvalidateOptionsMenuRunnable)
+        mInvalidateOptionsMenuHandler?.removeCallbacks(mUpdateOptionsMenuRunnable)
         // A recreated activity shows the warning again when it resumes.
         mUnsyncedNotesDialog?.dismiss()
         mAlreadyLoggedInDialog?.dismiss()
@@ -1247,27 +1251,19 @@ class NotesActivity :
         MenuCompat.setGroupDividerEnabled(menu, true)
         mMenu = menu
 
-        // restore the search query if on a landscape tablet
-        var searchQuery: String? = null
-        if (DisplayUtils.isLargeScreenLandscape(this) && mSearchView != null) {
-            searchQuery = mSearchView!!.query.toString()
-        }
-
         mSearchMenuItem = menu.findItem(R.id.menu_search)
         mSearchView = mSearchMenuItem!!.actionView as SearchView?
         val searchEditFrame = mSearchView!!.findViewById<LinearLayout>(R.id.search_edit_frame)
         (searchEditFrame.layoutParams as LinearLayout.LayoutParams).leftMargin = 0
 
-        if (!TextUtils.isEmpty(searchQuery)) {
-            mSearchView!!.setQuery(searchQuery, false)
-            mSearchMenuItem!!.expandActionView()
-        } else {
-            updateSearchHint(NoteFilter.AllNotes)
-        }
+        updateSearchHint(NoteFilter.AllNotes)
 
         mSearchView!!.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextChange(newText: String): Boolean {
                 if (mSearchMenuItem!!.isActionViewExpanded) {
+                    if (newText.isEmpty()) {
+                        rememberEmptiedSearchQuery()
+                    }
                     getNoteListFragment().searchNotes(newText, false)
                     checkEmptyListText(true)
                 }
@@ -1320,7 +1316,6 @@ class NotesActivity :
 
                 updateNewNoteButton(isSearching = false)
 
-                mTabletSearchQuery = ""
                 mSearchView!!.setQuery("", false)
                 checkEmptyListText(false)
                 getNoteListFragment().clearSearch()
@@ -1350,13 +1345,6 @@ class NotesActivity :
         }
 
         if (DisplayUtils.isLargeScreenLandscape(this@NotesActivity)) {
-            // Restore the search query on landscape tablets
-            if (!TextUtils.isEmpty(mTabletSearchQuery)) {
-                mSearchMenuItem!!.expandActionView()
-                mSearchView!!.setQuery(mTabletSearchQuery, true)
-                mSearchView!!.clearFocus()
-            }
-
             updateActionsForLargeLandscape(menu)
         } else {
             menu.findItem(R.id.menu_search).setVisible(true)
@@ -1403,14 +1391,24 @@ class NotesActivity :
         return true
     }
 
-    // A rebuilt menu comes with a closed search view, and the old one goes without saying that it closed. With nothing
-    // above to open it again, the list would go on searching with nothing on screen to end it.
+    // A menu rebuild empties the old search box just before it calls onCreateOptionsMenu, in the same main loop
+    // message. A box the user empties forgets the text before anything else runs.
+    private fun rememberEmptiedSearchQuery() {
+        val query = getNoteListFragment().searchQuery
+        if (query.isNotEmpty()) {
+            mEmptiedSearchQuery = query
+            Handler(Looper.getMainLooper()).postAtFrontOfQueue { mEmptiedSearchQuery = null }
+        }
+    }
+
+    // A rebuilt menu comes with a closed search view, and the old one goes without saying that it closed. Unless it is
+    // opened again, the list would go on searching with nothing on screen to end it.
     private fun restoreOpenSearch() {
         val list = mNoteListFragment ?: return
         val searchMenuItem = mSearchMenuItem ?: return
         if (!list.isSearching || searchMenuItem.isActionViewExpanded) return
 
-        val query = list.searchQuery
+        val query = mEmptiedSearchQuery ?: list.searchQuery
         searchMenuItem.expandActionView()
         mSearchView?.setQuery(query, false)
         mSearchView?.clearFocus()
@@ -1728,10 +1726,6 @@ class NotesActivity :
             getNoteListFragment().setNoteSelected(noteID)
             setMarkdownShowing(isPreviewEnabled && matchOffsets == null)
 
-            if (isSearchQueryNotNull()) {
-                mTabletSearchQuery = mSearchView!!.query.toString()
-            }
-
             mNoteEditorFragment!!.clearMarkdown()
 
             if (!isMarkdownEnabled && mIsShowingMarkdown) {
@@ -1840,6 +1834,9 @@ class NotesActivity :
         if (isFinishing || isDestroyed) {
             return
         }
+
+        // The next account gets neither this one's search, with its tag chip, nor its text as a recent search.
+        mSearchMenuItem?.takeIf { it.isActionViewExpanded }?.collapseActionView()
 
         val intent = Intent(this@NotesActivity, SimplenoteAuthenticationActivity::class.java)
         mLoginLauncher.launch(intent)
@@ -2158,7 +2155,14 @@ class NotesActivity :
 
             KeyEvent.KEYCODE_S -> return if (event.isShiftPressed && event.isCtrlPressed) {
                 if (mSearchMenuItem != null && mSearchView != null) {
-                    mSearchMenuItem!!.expandActionView()
+                    if (!mSearchMenuItem!!.isActionViewExpanded) {
+                        // Search leaves trashed notes out, and a refresh that takes the pane's note away rebuilds the
+                        // menu, which takes the focus from the search box.
+                        if (isTrashSelected() && emptyDetailPane()) {
+                            mNoteListFragment?.beginLocalRemoval(null)
+                        }
+                        mSearchMenuItem!!.expandActionView()
+                    }
                     mSearchView!!.requestFocus()
                 }
 
@@ -2376,9 +2380,9 @@ class NotesActivity :
             mCurrentNote = note
 
             mInvalidateOptionsMenuHandler?.let { handler ->
-                handler.removeCallbacks(mInvalidateOptionsMenuRunnable)
+                handler.removeCallbacks(mUpdateOptionsMenuRunnable)
                 handler.postDelayed(
-                    mInvalidateOptionsMenuRunnable,
+                    mUpdateOptionsMenuRunnable,
                     resources.getInteger(R.integer.time_animation).toLong()
                 )
             }
@@ -2391,6 +2395,13 @@ class NotesActivity :
                 " / Characters: " + NoteUtils.getCharactersCount(note.content) +
                 " / Words: " + NoteUtils.getWordCount(note.content) + ")"
         )
+    }
+
+    // Not invalidateOptionsMenu(): a rebuild closes an open search box, which hides the keyboard, and opening it again
+    // takes the focus from the note editor.
+    private fun updateOptionsMenu() {
+        val menu = mMenu ?: return
+        onPreparePanel(Window.FEATURE_OPTIONS_PANEL, null, menu)
     }
 
     companion object {

@@ -1,0 +1,547 @@
+package com.automattic.simplenote
+
+import android.view.ViewGroup
+import android.view.Window
+import android.widget.PopupMenu
+import android.widget.TextView
+import com.google.android.material.chip.Chip
+import org.json.JSONArray
+import org.junit.After
+import org.junit.AfterClass
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
+import java.util.concurrent.Executor
+import kotlin.concurrent.thread
+
+/**
+ * Changes from other devices reach a note that is open in the editor. What is typed here and what was changed there
+ * both have to stay, in the editor, in the app and on the server.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class EditorRemoteChangeTest {
+    private val app = SyncedEditor()
+
+    @After
+    fun close() = app.close()
+
+    @Test
+    fun twoChangesInOneMessageBothStayWhenTheEditorHasNothingNew() {
+        app.open(NOTE)
+        app.changesToEditor.isHolding = true
+
+        app.changeElsewhere(editTitle, editMiddle)
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph, changed.\n\nLast paragraph.")
+    }
+
+    @Test
+    fun typingOnTopOfAChangeThatIsNotShownYetKeepsBoth() {
+        app.open(NOTE)
+        app.changesToEditor.isHolding = true
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+
+        app.type(" Mine.")
+        app.changeElsewhere(editMiddle)
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph, changed.\n\nLast paragraph. Mine.")
+    }
+
+    @Test
+    fun typedTextThatOneChangeTookSurvivesTheNext() {
+        app.open(NOTE)
+        app.type(" Mine.")
+        app.changesToEditor.isHolding = true
+
+        app.changeElsewhere(editTitle, editMiddle)
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph, changed.\n\nLast paragraph. Mine.")
+    }
+
+    @Test
+    fun aSaveStillWaitingToBeStoredSurvivesAChange() {
+        app.open(NOTE)
+        val releaseStore = holdStores()
+        app.type(" Mine.")
+        app.pane().saveNoteNow()
+        app.changesToEditor.isHolding = true
+
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        releaseStore()
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph. Mine.")
+    }
+
+    @Test
+    fun aSaveStillWaitingToBeStoredSurvivesTwoChanges() {
+        app.open(NOTE)
+        val releaseStore = holdStores()
+        app.type(" Mine.")
+        app.pane().saveNoteNow()
+        app.changesToEditor.isHolding = true
+
+        app.changeElsewhere(editTitle, editMiddle)
+        app.waitUntilReceived()
+        releaseStore()
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph, changed.\n\nLast paragraph. Mine.")
+    }
+
+    @Test
+    fun lettersTypedAfterAChangeTookTheTextAreKept() {
+        app.open(NOTE)
+        app.changesToEditor.isHolding = true
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+
+        app.type(" Late.")
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph. Late.")
+    }
+
+    @Test
+    fun lettersTypedIntoTextThatAChangeRemovedAreKeptInANewNote() {
+        app.open(TRIP)
+        app.changesToEditor.isHolding = true
+        app.changeElsewhere({ TRIP_WITHOUT_TENT })
+        app.waitUntilReceived()
+
+        app.type("small ", before = "stove")
+        app.settle()
+
+        assertEverywhere(TRIP_WITHOUT_TENT)
+        assertKeptElsewhere("small stove")
+    }
+
+    @Test
+    fun whenTheTextCannotBeMergedTheTypingIsKeptAndTheOtherEditStays() {
+        app.open(TRIP)
+        app.type("small ", before = "stove")
+
+        app.changeElsewhere({ TRIP_WITHOUT_TENT })
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEverywhere(TRIP_WITHOUT_TENT)
+        assertKeptElsewhere("small stove")
+    }
+
+    @Test
+    fun aCursorAtTheEndStaysAtTheEnd() {
+        app.open(NOTE)
+        app.editor().requestFocus()
+        app.editor().setSelection(app.editor().length())
+
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEquals(app.editor().length(), app.editor().selectionStart)
+    }
+
+    @Test
+    fun aCursorAfterACheckboxStaysWhereItIs() {
+        app.open("Title\n- [ ] milk\nshopping list for today")
+        app.editor().requestFocus()
+        app.editor().setSelection(app.editor().text.toString().indexOf("shopping"))
+
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEquals(app.editor().text.toString().indexOf("shopping"), app.editor().selectionStart)
+    }
+
+    @Test
+    fun aNoteDeletedForGoodElsewhereKeepsTheTypingAndCloses() {
+        app.open(NOTE)
+        app.type(" Mine.")
+
+        app.deleteElsewhere()
+
+        app.waitUntil("the editor closes") { app.activity.isFinishing }
+        assertKeptElsewhere("Last paragraph. Mine.")
+    }
+
+    @Test
+    fun aNoteTrashedAndThenDeletedForGoodElsewhereKeepsTheTyping() =
+        assertTypingKeptWhenDeletedAfter { app.changeNoteElsewhere({ it.put("deleted", true) }) }
+
+    @Test
+    fun aNoteChangedAndThenDeletedForGoodElsewhereKeepsTheTyping() =
+        assertTypingKeptWhenDeletedAfter { app.changeElsewhere(editTitle) }
+
+    @Test
+    fun aNoteChangedWhileAwayAndThenDeletedForGoodKeepsTheTyping() = assertTypingKeptWhenDeletedAfter {
+        app.controller.pause()
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.controller.resume()
+    }
+
+    private fun assertTypingKeptWhenDeletedAfter(change: () -> Unit) {
+        app.open(NOTE)
+        app.type(" Mine.")
+        app.settle()
+        change()
+        app.waitUntilReceived()
+        app.settle()
+
+        app.deleteElsewhere()
+
+        app.waitUntil("the editor closes") { app.activity.isFinishing }
+        assertKeptElsewhere("Last paragraph. Mine.")
+    }
+
+    @Test
+    fun aNoteWithNothingTypedThatIsChangedAndDeletedElsewhereLeavesNoCopy() {
+        app.open(NOTE)
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.settle()
+
+        app.deleteElsewhere()
+
+        app.waitUntil("the editor closes") { app.activity.isFinishing }
+        assertEquals(emptyList<String>(), app.otherNotes())
+    }
+
+    @Test
+    fun typingThatAlreadyHasANewNoteGetsNoSecondOneWhenTheNoteIsDeleted() {
+        app.open(TRIP)
+        app.type("small ", before = "stove")
+        app.changeElsewhere({ TRIP_WITHOUT_TENT })
+        app.waitUntilReceived()
+        app.settle()
+
+        app.deleteElsewhere()
+
+        app.waitUntil("the editor closes") { app.activity.isFinishing }
+        assertEquals(1, app.otherNotes().count { "small stove" in it })
+    }
+
+    @Test
+    fun publishingDoesNotDropTextThatIsAutosavedWhileTheNoteIsRead() {
+        app.open(NOTE)
+        app.type(" Mine.")
+        app.changesToEditor.isHolding = true
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            app.pane(),
+            "setPublishedNote",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true)
+        )
+        app.idle()
+        // The autosave comes between the publish reading the note and saving it.
+        app.afterNextRead {
+            app.idleFor(Duration.ofSeconds(3))
+            app.waitUntil("the typing is autosaved") { app.storedContent()?.endsWith(" Mine.") == true }
+        }
+        app.changesToEditor.runHeld()
+        app.settle()
+
+        assertEverywhere("$NOTE Mine.")
+    }
+
+    // The editor writes this box as "- [ ]", which isn't something that was typed.
+    @Test
+    fun aTickOnABoxWrittenAnotherWayArrivesAsItIs() {
+        app.open("Title\n\n- [] milk")
+
+        app.changeElsewhere({ it.replace("- []", "- [x]") })
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEverywhere("Title\n\n- [x] milk")
+        assertEquals(emptyList<String>(), app.otherNotes())
+    }
+
+    @Test
+    fun aHalfTypedTagSurvivesAChange() {
+        app.open(NOTE)
+        tagInput().requestFocus()
+        tagInput().setText("wor")
+
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEquals("wor", tagInput().text.toString())
+    }
+
+    @Test
+    fun aTagAddedBeforeTheChangeIsShownDoesNotRemoveIt() {
+        app.open(NOTE)
+        app.changesToEditor.isHolding = true
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+
+        app.pane().onTagAdded("work")
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph.")
+        assertEquals(listOf("work"), app.serverTags())
+    }
+
+    @Test
+    fun aTagRemovedBeforeTheChangeIsShownDoesNotRemoveIt() {
+        app.open(NOTE, tags = listOf("work"))
+        app.changesToEditor.isHolding = true
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+
+        val chips = ReflectionHelpers.getField<ViewGroup>(app.pane(), "mTagChips")
+        (chips.getChildAt(0) as Chip).performCloseIconClick()
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph.")
+        assertEquals(emptyList<String>(), app.serverTags())
+    }
+
+    @Test
+    fun pinningDoesNotUndoTextThatIsStoredMeanwhile() {
+        app.open(NOTE)
+        app.changesToEditor.isHolding = true
+        val pin = PopupMenu(app.activity, app.activity.window.decorView).menu.add(0, R.id.menu_pin, 0, "")
+        pin.isCheckable = true
+        app.type(" Mine.")
+        app.activity.onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, pin)
+        app.waitUntil("the pin waits to be stored") { app.changesToEditor.heldCount > 0 }
+
+        // The autosave comes due between the pin reading the note and storing it.
+        app.afterNextRead { app.pane().saveNoteNow() }
+        app.changesToEditor.runHeld()
+        app.settle()
+
+        assertEverywhere("$NOTE Mine.")
+        assertTrue("the note is pinned", app.notes.get(SyncedEditor.KEY).isPinned)
+    }
+
+    @Test
+    fun aHalfTypedTagInAStoppedEditorDoesNotUndoAChange() {
+        stopWithAHalfTypedTag()
+
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.controller.destroy()
+        app.settle()
+
+        assertEquals(TITLE_EDITED, app.serverContent())
+    }
+
+    @Test
+    fun aHalfTypedTagInAStoppedPaneThatIsRemovedDoesNotUndoAChange() {
+        stopWithAHalfTypedTag()
+
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        removePane()
+        app.settle()
+
+        assertEquals(TITLE_EDITED, app.serverContent())
+        assertEquals(listOf("wor"), app.serverTags())
+    }
+
+    @Test
+    fun aHalfTypedTagDoesNotUndoAChangeThatIsDatedBeforeTheEditorsCopy() {
+        stopWithAHalfTypedTag()
+
+        // A device that was offline sends an edit made an hour ago.
+        app.changeNoteElsewhere({
+            it.put("content", editTitle(it.getString("content")))
+            it.put("modificationDate", it.getLong("modificationDate") - 3600)
+        })
+        app.waitUntilReceived()
+        removePane()
+        app.settle()
+
+        assertEquals(TITLE_EDITED, app.serverContent())
+        assertEquals(listOf("wor"), app.serverTags())
+    }
+
+    @Test
+    fun aHalfTypedTagDoesNotUndoATagThatIsDatedBeforeTheEditorsCopy() {
+        stopWithAHalfTypedTag()
+
+        // As above, but only the tags differ.
+        app.changeNoteElsewhere({
+            it.put("tags", JSONArray(listOf("other")))
+            it.put("modificationDate", it.getLong("modificationDate") - 3600)
+        })
+        app.waitUntilReceived()
+        removePane()
+        app.settle()
+
+        assertEquals(listOf("other", "wor"), app.serverTags())
+    }
+
+    /** Leaves the editor stopped, no longer hearing of changes to its note, with a tag in the tag field. */
+    private fun stopWithAHalfTypedTag() {
+        app.open(NOTE)
+        tagInput().requestFocus()
+        tagInput().setText("wor")
+        app.controller.pause().stop()
+        // A save of the open note, here a pin from outside the editor, stops a paused editor hearing of changes.
+        val streams = ReflectionHelpers.getField<NoteEditorStreams>(app.pane(), "mNoteEditorStreams")
+        app.notes.get(SyncedEditor.KEY).apply { isPinned = true }.save()
+        app.waitUntil("the editor stops hearing of changes") { !streams.isCollectingChanges }
+        app.settle()
+    }
+
+    // As NotesActivity removes a two-pane editor: the tag field loses focus, which adds its tag.
+    private fun removePane() {
+        app.activity.supportFragmentManager.beginTransaction().remove(app.pane()).commitNowAllowingStateLoss()
+        app.idle()
+    }
+
+    @Test
+    fun aSaveBetweenTheStoreAndTheEditorDoesNotUndoTheChange() {
+        app.open(NOTE)
+
+        app.changeElsewhereUpToTheStore(editTitle)
+        app.pane().saveNoteNow()
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph.")
+    }
+
+    @Test
+    fun typingSavedBetweenTheStoreAndTheEditorIsKeptWithTheChange() {
+        app.open(NOTE)
+
+        app.changeElsewhereUpToTheStore(editTitle)
+        app.type(" Mine.")
+        app.pane().saveNoteNow()
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph. Mine.")
+    }
+
+    @Test
+    fun conflictingTypingSavedBetweenTheStoreAndTheEditorDoesNotUndoTheChange() {
+        app.open(NOTE)
+
+        app.changeElsewhereUpToTheStore(editTitle)
+        app.editor().text!!.replace(0, "Title".length, "Heading")
+        app.pane().saveNoteNow()
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph.")
+        assertKeptElsewhere("Heading")
+    }
+
+    @Test
+    fun leavingBetweenTheStoreAndTheEditorKeepsBoth() {
+        app.open(NOTE)
+
+        app.changeElsewhereUpToTheStore(editTitle)
+        app.type(" Mine.")
+        app.destroy()
+        app.settle()
+
+        assertEquals(
+            "Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph. Mine.",
+            app.serverContent()
+        )
+    }
+
+    @Test
+    fun aReadFromBeforeAChangeThatCannotBeMergedDoesNotBringTheOldTextBack() {
+        app.open(TRIP)
+        val readBefore = app.notes.get(SyncedEditor.KEY)
+        app.type("small ", before = "stove")
+        // The update that follows the merge is kept from arriving, so that nothing puts right what the older one shows.
+        app.changesToEditor.isHolding = true
+
+        app.changeElsewhereUpToTheMerge { TRIP_WITHOUT_TENT }
+        app.finishChangeElsewhere()
+        // As an update that was read while the change was still being stored.
+        app.pane().onNoteModifiedRemotely(readBefore)
+        app.idle()
+
+        assertEquals("in the editor", TRIP_WITHOUT_TENT, app.text())
+        app.settle()
+        assertEverywhere(TRIP_WITHOUT_TENT)
+        assertKeptElsewhere("small stove")
+    }
+
+    @Test
+    fun aMergeThatIsNeverStoredDoesNotKeepTheTypingFromBeingSaved() {
+        app.open(NOTE)
+        app.type(" Mine.")
+        // As the bucket does for a change it then can't apply: the editor's text goes in, and nothing is stored.
+        val note = app.notes.get(SyncedEditor.KEY)
+        val merge = thread { app.pane().onBeforeUpdateObject(app.notes, note) }
+        app.waitUntil("the editor's text is read") { !merge.isAlive }
+
+        app.pane().saveNoteNow()
+        app.type(" More.")
+        app.pane().saveNoteNow()
+        app.settle()
+
+        assertEverywhere("$NOTE Mine. More.")
+        assertEquals(emptyList<String>(), app.otherNotes())
+    }
+
+    private fun tagInput(): TextView = ReflectionHelpers.getField(app.pane(), "mTagInput")
+
+    /** Keeps the bucket from storing what the app saves, until the returned function runs. */
+    private fun holdStores(): () -> Unit {
+        val pool = ReflectionHelpers.getField<Executor>(app.notes, "mExecutor")
+        val held = ArrayList<Runnable>()
+        ReflectionHelpers.setField(app.notes, "mExecutor", Executor { held.add(it) })
+        return {
+            ReflectionHelpers.setField(app.notes, "mExecutor", pool)
+            held.forEach(pool::execute)
+        }
+    }
+
+    private fun assertEverywhere(content: String) {
+        assertEquals("on the server", content, app.serverContent())
+        assertEquals("in the app", content, app.storedContent())
+        assertEquals("in the editor", content, app.text())
+    }
+
+    private fun assertKeptElsewhere(text: String) {
+        val others = app.otherNotes()
+        assertTrue("\"$text\" is in another note: $others", others.any { text in it })
+    }
+
+    private companion object {
+        const val NOTE = "Title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph."
+        const val TITLE_EDITED = "Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph."
+        const val TRIP = "Title\n\nPack the tent and the stove before Friday.\n\nBook the ferry."
+        const val TRIP_WITHOUT_TENT = "Title\n\nBook the ferry."
+        val editTitle: (String) -> String = { it.replace("Title", "Big title") }
+        val editMiddle: (String) -> String = { it.replace("Middle paragraph.", "Middle paragraph, changed.") }
+
+        @JvmStatic
+        @BeforeClass
+        fun allowSimperiumTrustStore() {
+            System.setProperty("org.bouncycastle.bks.enable_v1", "true")
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun restoreTrustStoreDefault() {
+            System.clearProperty("org.bouncycastle.bks.enable_v1")
+        }
+    }
+}

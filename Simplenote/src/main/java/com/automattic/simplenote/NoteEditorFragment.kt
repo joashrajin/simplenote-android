@@ -1701,11 +1701,12 @@ class NoteEditorFragment :
         if (!refreshRemoteUpdateHeldDuringHistory()) {
             val note = mNote ?: return
             val contentEditText = mContentEditText!!
+            val hadTyped = mHasTypedSinceShown
             contentEditText.setText(note.content)
             // An editor rebuilt under the sheet has only recorded the revision as its text. Left like that, the
             // note would pass for a local edit, and the next save could write it over newer stored text.
             recordSyncedContent(contentEditText.plainTextContent, note.content)
-            mHasTypedSinceShown = false
+            mHasTypedSinceShown = hadTyped
             markLinksDirty()
         }
     }
@@ -2396,6 +2397,8 @@ class NoteEditorFragment :
             requireActivity().invalidateOptionsMenu()
         }
 
+        // For leaveRemovedNote: the restored text may not reach other devices before the note is deleted on one.
+        mHasTypedSinceShown = true
         saveAndSyncNote()
     }
 
@@ -2415,7 +2418,10 @@ class NoteEditorFragment :
     }
 
     fun onHistoryUpdateNote(content: String) {
+        // Looking at a revision isn't typing.
+        val hadTyped = mHasTypedSinceShown
         mContentEditText!!.setText(content)
+        mHasTypedSinceShown = hadTyped
         markLinksDirty()
     }
 
@@ -3113,7 +3119,12 @@ class NoteEditorFragment :
         val note = if (isMerged) withSettingsSetSince(merge, stored) else withRemoteChange(merge, stored)
         // Null if what was typed doesn't fit, and then it goes to a new note.
         val content = if (isMerged) {
-            carryEdits(merge.editorContent, typed, note.content)
+            // The bucket merges character by character, which can put words into the middle of other words. Its text
+            // is never used: the two sides are merged again, or the note takes the other side's.
+            val theirs = merge.note.syncedGhost.content
+            val merged = carryEdits(merge.ghost.content, merge.content, theirs)
+            note.content = theirs
+            merged?.let { carryEdits(merge.editorContent, typed, it) }
         } else {
             note.content.takeIf { it == typed }
         }
@@ -3139,6 +3150,9 @@ class NoteEditorFragment :
             recordSyncedContent(typed, content.takeIf { it == typed })
         }
     }
+
+    private val Ghost?.content: String
+        get() = this?.diffableValue?.optString(Note.CONTENT_PROPERTY).orEmpty()
 
     // The bucket couldn't merge and left the note without the change. Saving it as it is would undo the change on
     // every device, so the note takes what the change did.

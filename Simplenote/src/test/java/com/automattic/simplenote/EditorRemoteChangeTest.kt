@@ -273,6 +273,119 @@ class EditorRemoteChangeTest {
         assertEquals(emptyList<String>(), app.otherNotes())
     }
 
+    // Simperium's own merge patches by characters, and put typed words into the middle of others here.
+    @Test
+    fun wordsTypedOnNeighbouringLinesStayWholeWhenAWordArrivesBetweenThem() {
+        app.open("line7.\nline8.\nline9.")
+        app.type(" t1x", before = "\nline8.")
+        app.type(" t2x", before = "\nline9.")
+
+        app.changeElsewhere({ it.replace("line8.", "r1x line8.") })
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEverywhere("line7. t1x\nr1x line8. t2x\nline9.")
+        assertEquals(emptyList<String>(), app.otherNotes())
+    }
+
+    @Test
+    fun amountsTypedOnAListStayWholeWhenTheOtherDeviceAddsAWord() {
+        app.open("milk\neggs\nbread")
+        app.type(" 2l", before = "\neggs")
+        app.type(" 12", before = "\nbread")
+
+        app.changeElsewhere({ it.replace("eggs", "fresh eggs") })
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEverywhere("milk 2l\nfresh eggs 12\nbread")
+    }
+
+    @Test
+    fun aWordBothDevicesChangedKeepsTheOtherOneWholeAndTheTypingInANewNote() {
+        app.open(TRIP)
+        app.type("s", before = " and the stove")
+
+        app.changeElsewhere({ it.replace("tent", "tarp") })
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEverywhere(TRIP.replace("tent", "tarp"))
+        assertKeptElsewhere("tents")
+    }
+
+    @Test
+    fun bothDevicesFillingTheEmptyLastLineKeepsBothLines() =
+        assertBothKept("Title\n\nBread\n", "Mine", "Theirs", "Title\n\nBread\nMine\nTheirs")
+
+    @Test
+    fun bothDevicesFillingAnEmptyChecklistItemKeepsBothItems() =
+        assertBothKept("Shopping\n- [ ] ", "milk", "bread", "Shopping\n- [ ] milk\n- [ ] bread")
+
+    private fun assertBothKept(content: String, mine: String, theirs: String, expected: String) {
+        app.open(content)
+        app.type(mine)
+
+        app.changeElsewhere({ it + theirs })
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEverywhere(expected)
+        assertEquals(emptyList<String>(), app.otherNotes())
+    }
+
+    @Test
+    fun aRevisionLookedAtIsNotTakenForTypingWhenTheNoteIsDeletedElsewhere() {
+        openHistory()
+        app.changeElsewhere(editMiddle)
+        app.waitUntilReceived()
+        app.settle()
+        app.pane().onHistoryCancelClicked()
+        app.settle()
+
+        app.deleteElsewhere()
+
+        app.waitUntil("the editor closes") { app.activity.isFinishing }
+        assertEquals(emptyList<String>(), app.otherNotes())
+    }
+
+    @Test
+    fun typingFromBeforeHistoryWasOpenedIsKeptWhenTheNoteIsDeletedElsewhere() {
+        openHistory(typed = " Mine.")
+        app.pane().onHistoryCancelClicked()
+        app.settle()
+
+        app.deleteElsewhere()
+
+        app.waitUntil("the editor closes") { app.activity.isFinishing }
+        assertKeptElsewhere("Last paragraph. Mine.")
+    }
+
+    @Test
+    fun aRestoredRevisionIsKeptWhenTheNoteIsDeletedElsewhere() {
+        openHistory()
+        app.pane().onHistoryRestoreClicked()
+        app.settle()
+
+        app.deleteElsewhere()
+
+        app.waitUntil("the editor closes") { app.activity.isFinishing }
+        assertKeptElsewhere("An older paragraph.")
+    }
+
+    /** Opens the history of the note, which has a version before this one, and looks at that. */
+    private fun openHistory(typed: String? = null) {
+        app.open(NOTE)
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.settle()
+        typed?.let { app.type(it) }
+        app.settle()
+        app.pane().showHistory()
+        app.idle()
+        app.pane().onHistoryUpdateNote("Title\n\nAn older paragraph.")
+    }
+
     @Test
     fun aHalfTypedTagSurvivesAChange() {
         app.open(NOTE)

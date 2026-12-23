@@ -124,6 +124,12 @@ fun carryEdits(base: String, edited: String, newest: String): String? {
             our == their || their == line -> our?.let(merged::add)
             our == line -> their?.let(merged::add)
             else -> {
+                val both = bothFilled(line, our, their)
+                if (both != null) {
+                    merged.addAll(both)
+                    continue
+                }
+
                 if (!ours.isClear(index, line) || !theirs.isClear(index, line)) {
                     return null
                 }
@@ -134,6 +140,25 @@ fun carryEdits(base: String, edited: String, newest: String): String? {
     }
     merged.addAll(mergeAdded(ours.added[baseLines.size], theirs.added[baseLines.size]))
     return merged.joinToString("\n")
+}
+
+// The lines to keep where each side wrote its own where there was no text, e.g. on an empty checklist item, or null
+// if that isn't what happened. One text that goes on from the other is the same typing, further on.
+private fun bothFilled(line: String, our: String?, their: String?): List<String>? {
+    if (our == null || their == null || textOf(line).isNotEmpty()) {
+        return null
+    }
+
+    val ourLines = our.split('\n')
+    val theirLines = their.split('\n')
+    val ours = textOf(our)
+    val theirs = textOf(their)
+    val isEachItsOwn = ours.isNotEmpty() && theirs.isNotEmpty() && !ours.startsWith(theirs) && !theirs.startsWith(ours)
+    return if (ourLines.isAtAnEndOf(theirLines) || theirLines.isAtAnEndOf(ourLines) || isEachItsOwn) {
+        mergeAdded(ourLines, theirLines)
+    } else {
+        null
+    }
 }
 
 /** The edits that turn [base] into [changed], or null if there is too much in them to compare. */
@@ -207,6 +232,11 @@ private fun textOf(line: String) = line.replaceFirst(LIST_MARKER, "").filterNot(
 private fun keepSplitLinesWhole(before: List<String>, after: List<String>): List<String> {
     if (after.size < 2 || before.size.toLong() * after.size > MAX_PAIRINGS) {
         return after
+    }
+
+    // All that was written on a line with no text stays together.
+    if (before.size == 1 && textOf(before[0]).isEmpty()) {
+        return listOf(after.joinToString("\n"))
     }
 
     val texts = before.map(::textOf).filterTo(HashSet()) { it.isNotEmpty() }

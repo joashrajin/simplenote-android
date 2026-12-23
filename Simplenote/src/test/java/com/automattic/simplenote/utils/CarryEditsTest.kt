@@ -30,6 +30,21 @@ class CarryEditsTest {
     }
 
     @Test
+    fun bothFillingAnEmptyLineKeepsBothLinesAndThisSideFirst() {
+        assertEquals("a\nmine\ntheirs", carryEdits("a\n", "a\nmine", "a\ntheirs"))
+        assertEquals("a\nmine\ntheirs\nb", carryEdits("a\n\nb", "a\nmine\nb", "a\ntheirs\nb"))
+        assertEquals("- [ ] milk\n- [ ] bread", carryEdits("- [ ] ", "- [ ] milk", "- [ ] bread"))
+        assertEquals("- [x] milk\n- [ ] bread", carryEdits("- [ ] ", "- [x] milk", "- [ ] bread"))
+        assertEquals("a\none\ntwo\ntheirs", carryEdits("a\n", "a\none\ntwo", "a\ntheirs"))
+    }
+
+    @Test
+    fun linesBothWroteWhereThereWasNoTextStayOnce() {
+        assertEquals("- [ ] milk\n- [ ] eggs", carryEdits("- [ ] ", "- [ ] milk", "- [ ] milk\n- [ ] eggs"))
+        assertEquals("milk\neggs", carryEdits("", "milk\neggs", "milk"))
+    }
+
+    @Test
     fun typingOnAfterWordsTheOtherSideAddedAfter() {
         assertEquals("wording more", carryEdits("word", "wording", "word more"))
     }
@@ -60,7 +75,7 @@ class CarryEditsTest {
 
     @Test
     fun wordsBothSidesAddAtOnePlaceAreNotRunTogether() {
-        assertNull(carryEdits("Groceries\n", "Groceries\nbread", "Groceries\neggs"))
+        assertEquals("Groceries\nbread\neggs", carryEdits("Groceries\n", "Groceries\nbread", "Groceries\neggs"))
     }
 
     @Test
@@ -77,9 +92,9 @@ class CarryEditsTest {
 
     @Test
     fun whatBothSidesAddAtOnePlaceIsNotRunOntoOneLine() {
-        assertNull(carryEdits("- [ ] a\n", "- [ ] a\nmilk", "- [ ] a\n- [ ] eggs"))
-        assertNull(carryEdits("Notes\n", "Notes\ncall mom.", "Notes\nbuy milk."))
-        assertNull(carryEdits("Log\n", "Log\nparty \uD83C\uDF89", "Log\neggs"))
+        assertEquals("- [ ] a\nmilk\n- [ ] eggs", carryEdits("- [ ] a\n", "- [ ] a\nmilk", "- [ ] a\n- [ ] eggs"))
+        assertEquals("Notes\ncall mom.\nbuy milk.", carryEdits("Notes\n", "Notes\ncall mom.", "Notes\nbuy milk."))
+        assertEquals("Log\nparty \uD83C\uDF89\neggs", carryEdits("Log\n", "Log\nparty \uD83C\uDF89", "Log\neggs"))
         assertEquals("a\nmilk\n- eggs", carryEdits("a\n", "a\nmilk", "a\n\n- eggs"))
     }
 

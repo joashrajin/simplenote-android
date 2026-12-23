@@ -13,6 +13,7 @@ import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.MagicLinkRepository
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.utils.crashlogging.CrashLoggingModule
 import com.simperium.Simperium
@@ -47,7 +48,8 @@ object ScreenshotDataModule {
         ScreenshotDataOverrides.notesRepository ?: ScreenshotNotesRepository()
 
     @Provides
-    fun providesPreferencesRepository(): PreferencesRepository = ScreenshotPreferencesRepository()
+    fun providesPreferencesRepository(): PreferencesRepository =
+        ScreenshotDataOverrides.preferencesRepository ?: ScreenshotPreferencesRepository()
 
     @Provides
     fun providesMagicLinkRepository(): MagicLinkRepository = ScreenshotMagicLinkRepository()
@@ -85,7 +87,13 @@ object ScreenshotDataModule {
     // InfoBottomSheetDialog injects the sync-time lookup; with no Simperium session every
     // screenshot note reads as never synced.
     @Provides
-    fun providesNoteSyncTimes(): SyncTimes<Note> = SyncTimes(emptyMap())
+    fun providesNoteSyncTimes(): SyncTimes<Note> =
+        ScreenshotDataOverrides.noteSyncTimes ?: SyncTimes(emptyMap())
+
+    @Provides
+    fun providesSyncStatusRepository(): SyncStatusRepository =
+        ScreenshotDataOverrides.syncStatusRepository
+            ?: ScreenshotSyncStatusRepository(ScreenshotDataOverrides.noteSyncTimes ?: SyncTimes(emptyMap()))
 
     @Provides
     fun providesCrashLogging(): CrashLogging = mock()
@@ -101,4 +109,13 @@ object ScreenshotDataOverrides {
 
     @Volatile
     var notesRepository: NotesRepository? = null
+
+    @Volatile
+    var preferencesRepository: PreferencesRepository? = null
+
+    @Volatile
+    var noteSyncTimes: SyncTimes<Note>? = null
+
+    @Volatile
+    var syncStatusRepository: SyncStatusRepository? = null
 }

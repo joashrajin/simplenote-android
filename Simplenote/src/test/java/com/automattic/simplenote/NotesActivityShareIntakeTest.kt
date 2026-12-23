@@ -11,6 +11,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.StyleSpan
 import android.view.View
+import android.widget.TextView
 import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.PreferenceManager
@@ -28,6 +29,8 @@ import com.automattic.simplenote.utils.PendingShareStore
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.ThemeUtils
 import com.simperium.Simperium
+import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -42,19 +45,24 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.reset
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
 import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
 import org.wordpress.passcodelock.DefaultAppLock
+import org.wordpress.passcodelock.PasscodeUnlockActivity
 import java.io.File
 import java.util.concurrent.Executor
 import javax.inject.Inject
@@ -570,6 +578,288 @@ class NotesActivityShareIntakeTest {
         user.status = User.Status.NOT_AUTHORIZED
     }
 
+    @Test
+    @Config(qualifiers = "large-port")
+    fun aTabletTurnedWhileASharedNoteIsSavedAsksForThePasscodeBeforeShowingIt() {
+        val (controller, lock) = turnTabletWhileSaving("Turned")
+        val activity = controller.get()
+
+        assertEquals(listOf("Turned"), repository.created)
+        assertEquals(listOf(PasscodeUnlockActivity::class.java.name), startedScreens(activity))
+        assertEquals(View.INVISIBLE, noteList(activity).visibility)
+        assertTrue(lock.getExemptActivities().isEmpty())
+
+        // The PIN is accepted and the unlock screen closes.
+        lock.unlockWithBiometric()
+        resume(controller)
+
+        assertEquals(View.VISIBLE, noteList(activity).visibility)
+        assertEquals("note-0", paneNoteKey(activity))
+        assertEquals("Turned", pane(activity).requireView().findViewById<TextView>(R.id.note_content).text.toString())
+        assertTrue(startedScreens(activity).isEmpty())
+        assertEquals(listOf("Turned"), repository.created)
+    }
+
+    @Test
+    @Config(qualifiers = "large-port")
+    fun theNoteListStaysHiddenWhenTheTurnedTabletIsLeftWithoutThePasscode() {
+        val (controller, lock) = turnTabletWhileSaving("Turned")
+
+        // Back on the unlock screen goes home, and the app is opened again.
+        lock.forcePasswordLock()
+        controller.pause().stop().restart().start().resume()
+        ScreenshotHarness.settle()
+
+        assertEquals(View.INVISIBLE, noteList(controller.get()).visibility)
+    }
+
+    @Test
+    @Config(qualifiers = "large-port")
+    fun theNoteListStaysHiddenWhenTheSaveEndsAfterTheTurnedTabletWasLeft() {
+        val (controller, lock) = turnTabletWhileSaving("Turned") { it.pause().stop() }
+
+        controller.restart().start().resume()
+        ScreenshotHarness.settle()
+
+        assertEquals(listOf("Turned"), repository.created)
+        assertEquals(listOf(PasscodeUnlockActivity::class.java.name), startedScreens(controller.get()))
+        assertEquals(View.INVISIBLE, noteList(controller.get()).visibility)
+
+        lock.unlockWithBiometric()
+        resume(controller)
+
+        assertEquals(View.VISIBLE, noteList(controller.get()).visibility)
+    }
+
+    @Test
+    @Config(qualifiers = "large-port")
+    fun theNoteListAppearsAfterAnUnlockThatNeverPausedIt() {
+        val (controller, lock) = turnTabletWhileSaving("Turned")
+        val activity = controller.get()
+
+        activity.onTopResumedActivityChanged(true)
+        assertEquals(View.INVISIBLE, noteList(activity).visibility)
+
+        // With two windows the unlock screen can be in the other one, so this one is never paused.
+        lock.unlockWithBiometric()
+        activity.onTopResumedActivityChanged(true)
+
+        assertEquals(View.VISIBLE, noteList(activity).visibility)
+    }
+
+    @Test
+    fun theNoteListStaysHiddenBehindAnEditorOpenedOnResume() {
+        logIn(ACCOUNT_A)
+        val lock = LockedAppLock()
+        AppLockManager.getInstance().setCurrentAppLock(lock)
+        lock.enable()
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+        val controller = launchController(shareIntent("Paused"))
+        controller.pause()
+        gate.complete(Unit)
+        ScreenshotHarness.settle()
+
+        controller.resume()
+        controller.get().onTopResumedActivityChanged(true)
+
+        assertEquals(
+            listOf(NoteEditorActivity::class.java.name),
+            startedForResult(controller.get())
+        )
+        assertEquals(View.INVISIBLE, noteList(controller.get()).visibility)
+    }
+
+    @Test
+    @Config(qualifiers = "large-port")
+    fun aTagBeingTypedIsLeftAloneOnALockedResume() {
+        val (controller, lock) = turnTabletWhileSaving("Turned")
+        lock.unlockWithBiometric()
+        resume(controller)
+        val pane = pane(controller.get())
+        val note = ReflectionHelpers.getField<Note>(pane, "mNote")
+        // The fake repository's note has no bucket, and a committed tag saves the note.
+        note.setBucket(mock<Bucket<Note>>())
+        val tagInput = pane.requireView().findViewById<TextView>(R.id.tag_input)
+        assertTrue(tagInput.requestFocus())
+        tagInput.text = "wor"
+
+        // Home, and back after the lock's timeout.
+        controller.pause().stop()
+        lock.forcePasswordLock()
+        controller.restart().start().resume()
+        ScreenshotHarness.settle()
+
+        assertEquals(emptyList<String>(), note.tags)
+        assertTrue(tagInput.hasFocus())
+        assertEquals("wor", tagInput.text.toString())
+    }
+
+    @Test
+    fun aRebuiltNoteListStaysHiddenWhileAnUnlockIsPending() {
+        logIn(ACCOUNT_A)
+        val lock = LockedAppLock()
+        AppLockManager.getInstance().setCurrentAppLock(lock)
+        val controller = launchController()
+        lock.forcePasswordLock()
+
+        // As on a switch to or from dark mode.
+        controller.recreate()
+        ScreenshotHarness.settle()
+
+        assertEquals(View.INVISIBLE, noteList(controller.get()).visibility)
+        lock.unlockWithBiometric()
+        resume(controller)
+        assertEquals(View.VISIBLE, noteList(controller.get()).visibility)
+    }
+
+    @Test
+    fun anUnlockLeftPendingWithNoPasscodeLeavesTheNoteListShown() {
+        logIn(ACCOUNT_A)
+        // An unlock screen left open while the passcode was turned off locks again on Back.
+        checkNotNull(AppLockManager.getInstance().getAppLock()).forcePasswordLock()
+
+        val controller = launchController()
+
+        assertEquals(View.VISIBLE, noteList(controller.get()).visibility)
+    }
+
+    @Test
+    fun aShareDoesNotAlsoOpenANamedNote() {
+        repository.notes["other-note"] = Note("other-note").apply {
+            tags = emptyList()
+            content = "Other"
+        }
+        val (controller, gate) = shareIntoALockedApp(
+            shareIntent("Shared").putExtra(NotesActivity.KEY_OPEN_NOTE_ID, "other-note")
+        )
+
+        assertEquals(emptyList<String?>(), startedForResult(controller.get()))
+        gate.complete(Unit)
+        ScreenshotHarness.settle()
+
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedForResult(controller.get()))
+    }
+
+    @Test
+    fun aShareSavedWhileAwayOpensAfterOneUnlock() {
+        val (controller, gate) = shareIntoALockedApp(shareIntent("Away"))
+        leaveAndReturnAfterTheSave(controller, gate)
+
+        assertEquals(listOf(PasscodeUnlockActivity::class.java.name), startedScreens(controller.get()))
+        appLock().unlockWithBiometric()
+        resume(controller)
+
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedScreens(controller.get()))
+        assertEquals(listOf("Away"), repository.created)
+    }
+
+    @Test
+    fun aShareSavedWhileAwayOpensAfterAnUnlockThatNeverPausedTheList() {
+        val (controller, gate) = shareIntoALockedApp(shareIntent("Away"))
+        leaveAndReturnAfterTheSave(controller, gate)
+        startedScreens(controller.get())
+
+        appLock().unlockWithBiometric()
+        controller.get().onTopResumedActivityChanged(true)
+
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedScreens(controller.get()))
+    }
+
+    @Test
+    fun aLaterShareOpensItsOwnNoteOnly() {
+        val (controller, gate) = shareIntoALockedApp(shareIntent("First"))
+        leaveAndReturnAfterTheSave(controller, gate)
+        // Backing out of the unlock screen leaves the app.
+        controller.pause().stop()
+        startedScreens(controller.get())
+        val second = CompletableDeferred<Unit>()
+        repository.gate = second
+
+        controller.newIntent(shareIntent("Second"))
+        controller.restart().start().resume()
+        ScreenshotHarness.settle()
+
+        assertEquals(emptyList<String?>(), startedScreens(controller.get()))
+        second.complete(Unit)
+        ScreenshotHarness.settle()
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedScreens(controller.get()))
+        assertEquals(listOf("First", "Second"), repository.created)
+    }
+
+    @Test
+    fun aShareWhileAnUnlockIsPendingStillOpensItsEditor() {
+        logIn(ACCOUNT_A)
+        val lock = LockedAppLock()
+        AppLockManager.getInstance().setCurrentAppLock(lock)
+        lock.enable()
+        lock.forcePasswordLock()
+
+        val controller = launchController(shareIntent("Pending"))
+
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedForResult(controller.get()))
+    }
+
+    private fun shareIntoALockedApp(
+        intent: Intent,
+    ): Pair<ActivityController<NotesActivity>, CompletableDeferred<Unit>> {
+        logIn(ACCOUNT_A)
+        val lock = LockedAppLock()
+        AppLockManager.getInstance().setCurrentAppLock(lock)
+        lock.enable()
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+        return launchController(intent) to gate
+    }
+
+    private fun leaveAndReturnAfterTheSave(
+        controller: ActivityController<NotesActivity>,
+        gate: CompletableDeferred<Unit>,
+    ) {
+        startedScreens(controller.get())
+        controller.pause().stop()
+        gate.complete(Unit)
+        ScreenshotHarness.settle()
+        controller.restart().start().resume()
+        ScreenshotHarness.settle()
+    }
+
+    private fun turnTabletWhileSaving(
+        text: String,
+        beforeTheSaveEnds: (ActivityController<NotesActivity>) -> Unit = {},
+    ): Pair<ActivityController<NotesActivity>, AbstractAppLock> {
+        logIn(ACCOUNT_A)
+        val lock = LockedAppLock()
+        AppLockManager.getInstance().setCurrentAppLock(lock)
+        lock.enable()
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+        val controller = launchController(shareIntent(text))
+        startedScreens(controller.get())
+
+        RuntimeEnvironment.setQualifiers("+land")
+        controller.configurationChange()
+        ScreenshotHarness.settle()
+        beforeTheSaveEnds(controller)
+        gate.complete(Unit)
+        ScreenshotHarness.settle()
+        // The pane's bucket is a bare mock, which has nothing to store the note into when the pane pauses.
+        val bucket: Bucket<Note> = mock { on { get(any()) } doThrow BucketObjectMissingException() }
+        ReflectionHelpers.setField(pane(controller.get()), "mNotesBucket", bucket)
+        return controller to lock
+    }
+
+    private fun startedScreens(activity: NotesActivity): List<String?> =
+        generateSequence { shadowOf(activity.application).nextStartedActivity }
+            .map { it.component?.className }
+            .toList()
+
+    private fun pane(activity: NotesActivity): NoteEditorFragment =
+        activity.supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
+
+    private fun paneNoteKey(activity: NotesActivity): String? =
+        ReflectionHelpers.getField<Note?>(pane(activity), "mNote")?.simperiumKey
+
     private fun shareIntent(text: CharSequence): Intent =
         Intent(appContext(), NotesActivity::class.java)
             .setAction(Intent.ACTION_SEND)
@@ -639,6 +929,9 @@ class NotesActivityShareIntakeTest {
                 throw IllegalStateException("create failed")
             }
             val note = Note(key ?: "note-${created.size}")
+            // The schema gives a stored note its empty tag list, which the editor reads.
+            note.tags = emptyList()
+            note.content = content
             created += content
             notes[note.simperiumKey] = note
             return note

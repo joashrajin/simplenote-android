@@ -5,4 +5,6 @@ data class NoteSearchRequest(
     val rawSearch: String?,
     val sort: SortOrder,
     val pinnedFirst: Boolean,
+    // Whether a last "tag:" term with no space after it matches the tags it begins.
+    val isLastTagPrefix: Boolean = false,
 )

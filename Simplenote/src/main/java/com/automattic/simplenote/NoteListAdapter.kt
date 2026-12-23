@@ -43,6 +43,7 @@ data class NoteListRow(
     val item: NoteListItem,
     val displayConfig: NoteListDisplayConfig,
     val isActivated: Boolean,
+    val isPendingSync: Boolean = false,
 )
 
 class NoteListAdapter @JvmOverloads constructor(
@@ -85,6 +86,7 @@ class NoteListAdapter @JvmOverloads constructor(
         private val sharedView: ImageView = binding.noteShared
         private val pinnedView: ImageView = binding.notePinned
         private val publishedView: ImageView = binding.notePublished
+        private val pendingSyncView: ImageView = binding.notePendingSync
         private val statusView: View = binding.noteStatus
 
         private var boundTitleFontSize: Int = -1
@@ -156,7 +158,9 @@ class NoteListAdapter @JvmOverloads constructor(
             sharedView.visibility = if (!item.hasCollaborators || isSearching) View.GONE else View.VISIBLE
             pinnedView.visibility = if (!item.isPinned || isSearching) View.GONE else View.VISIBLE
             publishedView.visibility = if (!item.isPublished || isSearching) View.GONE else View.VISIBLE
-            val showIcons = !isSearching && (item.isPinned || item.isPublished || item.hasCollaborators)
+            pendingSyncView.visibility = if (!row.isPendingSync || isSearching) View.GONE else View.VISIBLE
+            val hasStatus = item.isPinned || item.isPublished || item.hasCollaborators || row.isPendingSync
+            val showIcons = !isSearching && hasStatus
             statusView.visibility = if (showIcons || showDate) View.VISIBLE else View.GONE
 
             val titleColorResId = ThemeUtils.getThemeTextColorId(context)
@@ -250,6 +254,7 @@ class NoteListAdapter @JvmOverloads constructor(
             override fun getChangePayload(oldItem: NoteListRow, newItem: NoteListRow): Any? =
                 if (oldItem.item == newItem.item &&
                     oldItem.displayConfig == newItem.displayConfig &&
+                    oldItem.isPendingSync == newItem.isPendingSync &&
                     oldItem.isActivated != newItem.isActivated
                 ) {
                     PAYLOAD_ACTIVATED

@@ -621,7 +621,7 @@ class NoteEditorFragment :
         trackKeyboardVisibility()
 
         if (DisplayUtils.isLargeScreenLandscape(requireActivity()) && mNote == null) {
-            mPlaceholderView!!.visibility = View.VISIBLE
+            showPlaceholderView(true)
             requireActivity().invalidateOptionsMenu()
 
             if (BrowserUtils.isWebViewInstalled(requireContext())) {
@@ -1098,6 +1098,8 @@ class NoteEditorFragment :
         mIsMarkdownDirty = true
         mHasActiveView = false
         cancelLinkifyJob()
+        // The link's action bar belongs to the activity, which can stay when this editor goes.
+        mActionMode?.finish()
         mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
         removeWindowFocusListener()
         removeKeyboardStateFocusListener()
@@ -1552,7 +1554,7 @@ class NoteEditorFragment :
 
         val endedHistoryPreview = isLeavingNoteOfSheets(noteID) && closeSheetsBeforeNoteChange()
 
-        mPlaceholderView!!.visibility = View.GONE
+        showPlaceholderView(false)
         // The editor's own edits were saved when History opened, and since then it held a revision and maybe an
         // update it never applied. Saving now could write that older copy over the stored note.
         if (!endedHistoryPreview) {
@@ -2024,7 +2026,23 @@ class NoteEditorFragment :
             cancelLinkifyJob()
         }
 
-        mPlaceholderView?.visibility = if (isVisible) View.VISIBLE else View.GONE
+        showPlaceholderView(isVisible)
+    }
+
+    // The placeholder only covers the note's fields. In the pane, which stays up without a note, they must not keep or
+    // take the focus: what is typed into them then is stored nowhere.
+    private fun showPlaceholderView(isShown: Boolean) {
+        mPlaceholderView?.visibility = if (isShown) View.VISIBLE else View.GONE
+
+        val editor = mRootView as ViewGroup? ?: return
+        val isBlockingFields = isShown && activity is NotesActivity
+        editor.descendantFocusability =
+            if (isBlockingFields) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
+
+        if (isBlockingFields && editor.hasFocus()) {
+            DisplayUtils.hideKeyboard(mContentEditText)
+            editor.clearFocus()
+        }
     }
 
     override fun onFocusChange(v: View, hasFocus: Boolean) {

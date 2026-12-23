@@ -59,6 +59,10 @@ class NotesActivityStreamsTest {
         override fun onNoteSaved(note: Note) {
             recorded.add("saved:" + note.simperiumKey)
         }
+
+        override fun onRefreshDropped() {
+            recorded.add("dropped")
+        }
     }
 
     private fun TestScope.collectingStreams(): NotesActivityStreams {
@@ -196,6 +200,36 @@ class NotesActivityStreamsTest {
         }
 
         assertEquals(listOf("changed", "changed"), recorded)
+    }
+
+    @Test
+    fun aScreenThatStopsBeforeARefreshRanSaysSoOnce() = runTest {
+        val streams = NotesActivityStreams(repository, backgroundScope)
+        val collection = backgroundScope.launch { streams.collectChanges(listener) }
+        runCurrent()
+
+        repository.changes.emit(NoteChange.Deleted("a"))
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS - 1)
+        collection.cancel()
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
+        runCurrent()
+
+        assertEquals(listOf("dropped"), recorded)
+    }
+
+    @Test
+    fun aScreenThatStopsAfterItsRefreshHasNothingToSay() = runTest {
+        val streams = NotesActivityStreams(repository, backgroundScope)
+        val collection = backgroundScope.launch { streams.collectChanges(listener) }
+        runCurrent()
+
+        repository.changes.emit(NoteChange.Deleted("a"))
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
+        runCurrent()
+        collection.cancel()
+        runCurrent()
+
+        assertEquals(listOf("changed"), recorded)
     }
 
     @Test

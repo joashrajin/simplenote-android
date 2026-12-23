@@ -62,6 +62,9 @@ class NotesActivityStreams(
          * its current-note compare, menu invalidation, and sync log off it.
          */
         fun onNoteSaved(note: Note)
+
+        /** The collection stopped while a refresh was waiting, so [onNotesChanged] won't be called for it. */
+        fun onRefreshDropped() {}
     }
 
     private var muted = false
@@ -112,45 +115,53 @@ class NotesActivityStreams(
      */
     suspend fun collectChanges(listener: Listener) = coroutineScope {
         var pendingRefreshJob: Job? = null
+        var isRefreshWaiting = false
 
         fun scheduleRefresh() {
             // A waiting refresh covers this change too. Restarting its wait would hold the list still for as long as
             // changes keep coming.
             if (pendingRefreshJob?.isActive == true) return
+            isRefreshWaiting = true
             pendingRefreshJob = launch {
                 if (refreshDebounceMs > 0L) {
                     delay(refreshDebounceMs)
                 }
+                isRefreshWaiting = false
                 listener.onNotesChanged()
             }
         }
 
-        notesRepository.noteChanges().collect { change ->
-            if (muted) {
-                return@collect
-            }
+        try {
+            notesRepository.noteChanges().collect { change ->
+                if (muted) {
+                    return@collect
+                }
 
-            when (change) {
-                is NoteChange.NetworkChanged -> {
-                    if (change.type == Bucket.ChangeType.INDEX) {
-                        listener.onIndexingComplete()
-                    }
-                    scheduleRefresh()
-                }
-                is NoteChange.Saved -> {
-                    scheduleRefresh()
-                    if (change.key == listener.currentNoteKey()) {
-                        // The legacy callback held the saved instance; the keyed stream re-reads it.
-                        val note = notesRepository.getNote(change.key)
-                        if (note != null && change.key == listener.currentNoteKey()) {
-                            listener.onNoteSaved(note)
+                when (change) {
+                    is NoteChange.NetworkChanged -> {
+                        if (change.type == Bucket.ChangeType.INDEX) {
+                            listener.onIndexingComplete()
                         }
-                    } else {
-                        AppLog.add(Type.SYNC, "Saved note (ID: ${change.key})")
+                        scheduleRefresh()
                     }
+                    is NoteChange.Saved -> {
+                        scheduleRefresh()
+                        if (change.key == listener.currentNoteKey()) {
+                            // The legacy callback held the saved instance; the keyed stream re-reads it.
+                            val note = notesRepository.getNote(change.key)
+                            if (note != null && change.key == listener.currentNoteKey()) {
+                                listener.onNoteSaved(note)
+                            }
+                        } else {
+                            AppLog.add(Type.SYNC, "Saved note (ID: ${change.key})")
+                        }
+                    }
+                    is NoteChange.Deleted -> scheduleRefresh()
                 }
-                is NoteChange.Deleted -> scheduleRefresh()
             }
+        } catch (cancellation: CancellationException) {
+            if (isRefreshWaiting) listener.onRefreshDropped()
+            throw cancellation
         }
     }
 

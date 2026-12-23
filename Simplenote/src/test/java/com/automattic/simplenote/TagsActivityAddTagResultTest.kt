@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Looper
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.lifecycle.ViewModelProvider
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
@@ -11,6 +12,7 @@ import com.automattic.simplenote.viewmodels.TagsViewModel
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -34,30 +36,41 @@ class TagsActivityAddTagResultTest {
         ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
     }
 
+    @After
+    fun tearDown() {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+    }
+
     @Test
     fun onlyAConfirmedAddTagResultReloadsTheTags() {
-        val activity = Robolectric.buildActivity(TagsActivity::class.java).setup().get()
-        val viewModel = ViewModelProvider(activity)[TagsViewModel::class.java]
-        var emissions = 0
-        viewModel.uiState.observe(activity) { emissions++ }
-        idle()
-        val baseline = emissions
+        val controller = Robolectric.buildActivity(TagsActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val viewModel = ViewModelProvider(activity)[TagsViewModel::class.java]
+            var emissions = 0
+            viewModel.uiState.observe(activity) { emissions++ }
+            idle()
+            val baseline = emissions
 
-        viewModel.clickAddTag()
-        idle()
-        val request = shadowOf(activity).nextStartedActivityForResult.intent
-        assertEquals(ComponentName(activity, AddTagActivity::class.java), request.component)
+            viewModel.clickAddTag()
+            idle()
+            val request = shadowOf(activity).nextStartedActivityForResult.intent
+            assertEquals(ComponentName(activity, AddTagActivity::class.java), request.component)
 
-        shadowOf(activity).receiveResult(request, Activity.RESULT_CANCELED, null)
-        idle()
-        assertEquals(baseline, emissions)
+            shadowOf(activity).receiveResult(request, Activity.RESULT_CANCELED, null)
+            idle()
+            assertEquals(baseline, emissions)
 
-        viewModel.clickAddTag()
-        idle()
-        val confirmed = shadowOf(activity).nextStartedActivityForResult.intent
-        shadowOf(activity).receiveResult(confirmed, Activity.RESULT_OK, Intent())
-        idle()
-        assertEquals(baseline + 1, emissions)
+            viewModel.clickAddTag()
+            idle()
+            val confirmed = shadowOf(activity).nextStartedActivityForResult.intent
+            shadowOf(activity).receiveResult(confirmed, Activity.RESULT_OK, Intent())
+            idle()
+            assertEquals(baseline + 1, emissions)
+        } finally {
+            controller.pause().stop().destroy()
+            idle()
+        }
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()

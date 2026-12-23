@@ -148,7 +148,6 @@ class PasscodePreferenceStore internal constructor(
             .remove(OLD_PASSWORD_KEY)
             .remove(PASSWORD_KEY)
             .remove(FINGERPRINT_KEY)
-            .remove(KEY_ERROR_STARTS_KEY)
         if (state.hmacPasswordPresent) {
             editor.putString(HMAC_PASSWORD_KEY, state.hmacPassword as String)
         }

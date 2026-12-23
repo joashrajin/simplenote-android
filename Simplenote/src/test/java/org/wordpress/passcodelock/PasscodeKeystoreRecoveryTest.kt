@@ -273,6 +273,18 @@ class PasscodeKeystoreRecoveryTest {
         repeat(2) { assertEquals(View.GONE, startAppAndEnterPinTwice()) }
     }
 
+    @Test
+    fun aNewPasscodeStartsTheCountAgain() {
+        assertTrue(createAppLock(canSignOut = true).setPassword(PIN))
+        val failure = KeyStoreException("Simulated passing Keystore failure")
+
+        keyProvider.alwaysFail = failure
+        repeat(2) { assertEquals(View.GONE, startAppAndEnterPinTwice()) }
+
+        assertTrue(createAppLock(canSignOut = true).setPassword(PIN))
+        repeat(2) { assertEquals(View.GONE, startAppAndEnterPinTwice()) }
+    }
+
     /** A new lock stands for a new process. Returns the visibility of the log out button. */
     private fun startAppAndEnterPinTwice(): Int {
         createAppLock(canSignOut = true)

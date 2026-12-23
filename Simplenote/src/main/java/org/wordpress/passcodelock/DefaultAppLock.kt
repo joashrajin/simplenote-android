@@ -90,6 +90,7 @@ open class DefaultAppLock internal constructor(
         if (password.isNullOrEmpty()) {
             val cleared = preferenceStore.clearPassword()
             if (cleared) {
+                forgetKeyErrors()
                 unlockPending = false
                 hmacVerifier.deleteKey()
                 disable()
@@ -101,6 +102,7 @@ open class DefaultAppLock internal constructor(
         if (!preferenceStore.setPasswordHmac(encodedHmac)) {
             return false
         }
+        forgetKeyErrors()
         enable()
         return true
     }

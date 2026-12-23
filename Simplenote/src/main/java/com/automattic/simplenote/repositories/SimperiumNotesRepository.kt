@@ -56,7 +56,7 @@ class SimperiumNotesRepository @Inject constructor(
         var cursor: Bucket.ObjectCursor<Note>? = null
         return try {
             val result = withContext(ioDispatcher) {
-                val queryCursor = searchQueryBuilder.build(notesBucket, request).execute()
+                val queryCursor = execute(request)
                 cursor = queryCursor
                 // The cursor fills lazily, so an invalid Query.FullTextMatch term surfaces on the first count.
                 queryCursor.count
@@ -76,11 +76,19 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
+    private fun execute(request: NoteSearchRequest): Bucket.ObjectCursor<Note> {
+        val query = searchQueryBuilder.build(notesBucket, request)
+        // A search for words is read in parts by openTextSearch, and whole only when that fails.
+        val statements = searchDatabase.statements().takeUnless { query.hasWords() }
+        return if (statements == null) query.execute() else NoteRows(statements.allRows(query), notesBucket, statements)
+    }
+
+    private fun Query<Note>.hasWords() = conditions.any { it.comparisonType == Query.ComparisonType.MATCH }
+
     override suspend fun openTextSearch(request: NoteSearchRequest): TextSearch? = try {
         cancellingQuery { signal ->
             val order = searchQueryBuilder.buildOrder(notesBucket, request)
-            val hasWords = order.conditions.any { it.comparisonType == Query.ComparisonType.MATCH }
-            val statements = if (hasWords) searchDatabase.statements() else null
+            val statements = if (order.hasWords()) searchDatabase.statements() else null
             statements?.order(order, signal)?.use { cursor ->
                 val docids = LinkedHashMap<String, Long>()
                 while (cursor.moveToNext()) {
@@ -128,7 +136,7 @@ class SimperiumNotesRepository @Inject constructor(
                 }
                 // Read while cancelling can still stop it.
                 cursor.count
-                return NoteRows(cursor, notesBucket)
+                return NoteRows(cursor, notesBucket, statements)
             } catch (exception: Throwable) {
                 cursor.close()
                 throw exception
@@ -430,14 +438,20 @@ class SimperiumNotesRepository @Inject constructor(
 
 private const val KEY_COLUMN = "object_key"
 
-private class NoteRows(cursor: Cursor, private val bucket: Bucket<Note>) :
-    CursorWrapper(cursor), Bucket.ObjectCursor<Note> {
-    override fun getSimperiumKey(): String = getString(getColumnIndexOrThrow(KEY_COLUMN))
+/** Rows without the notes' data, which is read for the one note asked for. */
+private class NoteRows(
+    cursor: Cursor,
+    private val bucket: Bucket<Note>,
+    private val statements: SearchStatements<Note>,
+) : CursorWrapper(cursor), Bucket.ObjectCursor<Note> {
+    private val keyColumn = cursor.getColumnIndexOrThrow(KEY_COLUMN)
 
-    // Asked for a row with something missing from the index, which search() would take from the data it selects.
+    override fun getSimperiumKey(): String = getString(keyColumn)
+
     override fun getObject(): Note? = try {
         bucket.get(simperiumKey)
     } catch (_: BucketObjectMissingException) {
-        null
+        // A query also finds a note that has no synced copy, which the bucket doesn't give.
+        statements.storedNote(simperiumKey)
     }
 }

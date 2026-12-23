@@ -170,7 +170,7 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
             )
         }
 
-        override fun getItem(position: Int): Note {
+        override fun getItem(position: Int): Note? {
             mCursor.moveToPosition(position)
             return mCursor.getObject()
         }

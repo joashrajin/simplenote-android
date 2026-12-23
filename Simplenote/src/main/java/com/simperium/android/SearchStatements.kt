@@ -6,20 +6,45 @@ import android.os.CancellationSignal
 import com.simperium.client.BucketSchema
 import com.simperium.client.Query
 import com.simperium.client.Syncable
+import org.json.JSONException
+import org.json.JSONObject
 
 /**
- * The SQL that Simperium builds for a full-text search, run in parts, which its queries can't be: the order of the
- * matches alone, and the rows of some of them without their stored data. It is in Simperium's package because the
- * builder is private to it.
+ * The SQL that Simperium builds for a query, without each note's stored data. With it, SQLite gets through a few
+ * hundred rows at a time, and runs the whole query again for each such part of a long list. A full-text search can
+ * also be run in parts, which Simperium's queries can't be: the order of the matches alone, and the rows of some of
+ * them. It is in Simperium's package because the builder is private to it.
  */
 class SearchStatements<T : Syncable>(
     private val database: SQLiteDatabase,
-    bucketName: String,
-    schema: BucketSchema<T>,
+    private val bucketName: String,
+    private val schema: BucketSchema<T>,
 ) {
     @Suppress("UNCHECKED_CAST")
     private val store = PersistentStore(database).createStore(bucketName, schema) as PersistentStore.DataStore<T>
     private val fullText = "`${bucketName}_ft`"
+
+    /** The rows of [query], which has no full-text match, in its order. */
+    fun allRows(query: Query<T>): Cursor {
+        val builder = PersistentStore.QueryBuilder(store, query)
+        return database.rawQuery(columns(builder) + builder.mStatement, builder.mArgs)
+    }
+
+    /** The note as Simperium's own cursor would give it, or null if it isn't stored. */
+    fun storedNote(key: String): T? = database.rawQuery(
+        "SELECT data FROM `objects` WHERE bucket = ? AND key = ?",
+        arrayOf(bucketName, key),
+    ).use { cursor ->
+        if (!cursor.moveToFirst()) {
+            return null
+        }
+        val data = try {
+            JSONObject(cursor.getString(0))
+        } catch (_: JSONException) {
+            JSONObject()
+        }
+        schema.buildWithDefaults(key, data)
+    }
 
     /** The docid of its text and the key of each match, in the query's order. A key can come up more than once. */
     fun order(query: Query<T>, signal: CancellationSignal): Cursor {
@@ -36,11 +61,12 @@ class SearchStatements<T : Syncable>(
 
     private fun rows(query: Query<T>, condition: String, args: List<String>, signal: CancellationSignal): Cursor {
         val builder = PersistentStore.QueryBuilder(store, query)
-        val columns = builder.mSelection.toString().replace(DATA_COLUMN, "")
         // The conditions are all joined with AND, and the order comes last.
         val matches = fullTextFirst(builder).substringBeforeLast("ORDER BY")
-        return database.rawQuery("$columns$matches AND $condition", builder.mArgs + args, signal)
+        return database.rawQuery("${columns(builder)}$matches AND $condition", builder.mArgs + args, signal)
     }
+
+    private fun columns(builder: PersistentStore.QueryBuilder) = builder.mSelection.toString().replace(DATA_COLUMN, "")
 
     // SQLite runs the full-text match once when it reads the text table first. Asked for some docids or keys, it
     // would otherwise start from the objects, and run the whole match again for every one of them.

@@ -6,10 +6,12 @@ import android.os.Looper
 import android.text.style.URLSpan
 import android.view.ActionMode
 import android.view.KeyEvent
+import android.view.MenuItem
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.SeekBar
+import androidx.appcompat.widget.SearchView
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
@@ -541,7 +543,7 @@ class NotesActivityTabletResumeSelectionTest {
     fun turningToPortraitShowsAHiddenListWhenThePaneHasNoNote() {
         openNotes()
         assertEquals(true, controller.get().onKeyUp(KeyEvent.KEYCODE_L, fullScreenShortcut()))
-        // E.g. opening the search.
+        // E.g. trashing the last note.
         controller.get().showDetailPlaceholder()
         idle()
 
@@ -549,6 +551,45 @@ class NotesActivityTabletResumeSelectionTest {
 
         assertEquals(false, noteListFragment().isHidden)
         assertOnlyTheNoteList()
+    }
+
+    @Test
+    fun turningToPortraitAfterOpeningTheSearchFromAFullScreenPaneShowsTheNotes() {
+        openNotes()
+        assertEquals(true, controller.get().onKeyUp(KeyEvent.KEYCODE_L, fullScreenShortcut()))
+        openSearch()
+        assertEquals(View.VISIBLE, searchSuggestions().visibility)
+
+        resizeTo("+port")
+
+        assertNotSearching()
+    }
+
+    @Test
+    fun turningToPortraitWithASearchTypedShowsTheNotes() {
+        openNotes()
+        openSearch()
+        searchView().setQuery("note", true)
+        idle()
+
+        resizeTo("+port")
+
+        assertNotSearching()
+    }
+
+    @Test
+    fun turningBackToLandscapeBringsBackTheSearchANoteWasPickedFrom() {
+        openNotes()
+        openSearch()
+        searchView().setQuery("note", true)
+        settle()
+        selectInList(SECOND_KEY)
+        resizeTo("+port")
+
+        resizeTo(LARGE_LANDSCAPE)
+
+        waitUntil("the search is back") { searchItem().isActionViewExpanded }
+        assertEquals("note", searchView().query.toString())
     }
 
     @Test
@@ -766,6 +807,23 @@ class NotesActivityTabletResumeSelectionTest {
         idle()
         ReflectionHelpers.getField<ActionMode>(noteListFragment(), "actionMode").finish()
         idle()
+    }
+
+    private fun openSearch() {
+        controller.get().findViewById<View>(R.id.toolbar).findViewById<View>(R.id.menu_search).performClick()
+        idle()
+    }
+
+    private fun searchItem(): MenuItem = ReflectionHelpers.getField(controller.get(), "mSearchMenuItem")
+
+    private fun searchView(): SearchView = ReflectionHelpers.getField(controller.get(), "mSearchView")
+
+    private fun searchSuggestions(): View = noteListFragment().requireView().findViewById(R.id.suggestion_layout)
+
+    private fun assertNotSearching() {
+        assertEquals(View.GONE, searchSuggestions().visibility)
+        assertEquals(View.VISIBLE, noteListFragment().requireView().findViewById<View>(R.id.fab_button).visibility)
+        assertOnlyTheNoteList()
     }
 
     private fun linkActionBar(editor: NoteEditorFragment): Any? = ReflectionHelpers.getField(editor, "mActionMode")

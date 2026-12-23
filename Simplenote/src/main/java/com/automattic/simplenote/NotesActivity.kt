@@ -1975,6 +1975,13 @@ class NotesActivity :
             mNoteEditorFragment = null
             ft.commitAllowingStateLoss()
             fm.executePendingTransactions()
+            // The rebuilt menu closes an open search box without collapsing it, leaving the list searching.
+            if (mSearchMenuItem?.isActionViewExpanded == true) {
+                // Collapsing forgets the query that two panes restore.
+                val tabletSearchQuery = mTabletSearchQuery
+                mSearchMenuItem?.collapseActionView()
+                mTabletSearchQuery = tabletSearchQuery
+            }
             invalidateOptionsMenu()
         }
     }

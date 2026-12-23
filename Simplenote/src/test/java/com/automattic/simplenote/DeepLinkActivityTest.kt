@@ -9,11 +9,19 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
+import com.automattic.simplenote.repositories.SimperiumAccountRepository
 import com.automattic.simplenote.screenshottest.ScreenshotAccountRepository
+import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.utils.LoginLinkRequests
+import com.simperium.Simperium
+import com.simperium.android.AndroidClient
+import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
+import com.simperium.android.AsyncAuthClient.USER_EMAIL_PREFERENCE
+import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +32,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -41,9 +51,70 @@ class DeepLinkActivityTest {
 
     @After
     fun resetSignedInState() {
+        ScreenshotDataOverrides.accountRepository = null
+        ScreenshotDataOverrides.simperium = null
         ScreenshotAccountRepository.loggedIn = false
         ScreenshotAccountRepository.tokenLogins.clear()
+        AndroidClient.sharedPreferences(context).edit().clear().commit()
         LoginLinkRequests.clear(context)
+    }
+
+    @Test
+    fun signedInTokenLinkWithMatchingEmailKeepsExistingTokenAndForwardsAlreadyLoggedInState() {
+        val simperiumUser = User().apply {
+            email = VICTIM_EMAIL
+            accessToken = ORIGINAL_TOKEN
+            status = User.Status.AUTHORIZED
+        }
+        AndroidClient.sharedPreferences(context).edit()
+            .putString(USER_ACCESS_TOKEN_PREFERENCE, ORIGINAL_TOKEN)
+            .putString(USER_EMAIL_PREFERENCE, VICTIM_EMAIL)
+            .commit()
+        val simperium = mock<Simperium> { on { user } doReturn simperiumUser }
+        ScreenshotDataOverrides.simperium = simperium
+        ScreenshotDataOverrides.accountRepository = SimperiumAccountRepository(
+            simperium = simperium,
+            accountBucket = mock(),
+            notesBucket = mock(),
+            tagsBucket = mock(),
+            preferencesBucket = mock(),
+            backgroundWrites = BackgroundWrites(),
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Main.immediate,
+            context = context,
+        )
+
+        val activity = launch(
+            "simplenote://login?email=$ENCODED_VICTIM_EMAIL&token=inert-replacement-token-marker"
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(ORIGINAL_TOKEN, simperiumUser.accessToken)
+        assertEquals(
+            ORIGINAL_TOKEN,
+            AndroidClient.sharedPreferences(context).getString(USER_ACCESS_TOKEN_PREFERENCE, null)
+        )
+        assertEquals(VICTIM_EMAIL, simperiumUser.email)
+        assertNull(ShadowDialog.getLatestDialog()?.takeIf { it.isShowing })
+        val startedIntent = shadowOf(activity).nextStartedActivity
+        assertNotNull(startedIntent)
+        assertTrue(startedIntent.getBooleanExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, false))
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    fun signedInTokenLinkWithDifferentEmailForwardsAlreadyLoggedInState() {
+        ScreenshotAccountRepository.loggedIn = true
+
+        val activity = launch(LOGIN_LINK)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(ScreenshotAccountRepository.tokenLogins.isEmpty())
+        assertNull(ShadowDialog.getLatestDialog()?.takeIf { it.isShowing })
+        val startedIntent = shadowOf(activity).nextStartedActivity
+        assertNotNull(startedIntent)
+        assertTrue(startedIntent.getBooleanExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, false))
+        assertTrue(activity.isFinishing)
     }
 
     @Test
@@ -300,5 +371,8 @@ class DeepLinkActivityTest {
         const val LOGIN_LINK = "simplenote://login?email=$ENCODED_EMAIL&token=$TOKEN"
         const val AUTH_CODE = "123456"
         const val AUTH_CODE_LINK = "https://app.simplenote.com/login?email=$ENCODED_EMAIL&auth_code=$AUTH_CODE"
+        const val VICTIM_EMAIL = "victim@example.com"
+        const val ENCODED_VICTIM_EMAIL = "dmljdGltQGV4YW1wbGUuY29t"
+        const val ORIGINAL_TOKEN = "original-victim-token"
     }
 }

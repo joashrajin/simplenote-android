@@ -64,17 +64,13 @@ class DeepLinkActivity : AppCompatActivity() {
                     val token = uri.getQueryParameter(AuthUtils.TOKEN_QUERY)
                     if (email == null) {
                         Log.w(TAG, "Ignoring login link without a valid email")
-                    } else if (accountRepository.isLoggedIn() &&
-                        email.lowercase() != accountRepository.userEmail()?.lowercase()
-                    ) {
+                    } else if (accountRepository.isLoggedIn()) {
                         intent.putExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, true)
                     } else if (isForAnotherStoredAccount(email)) {
                         Log.w(TAG, "Ignoring login link for another account while a login is stored")
                         intent.putExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, !isStoredLoginRejected())
                     } else if (token.isNullOrBlank()) {
                         Log.w(TAG, "Ignoring login link without a token")
-                    } else if (accountRepository.isLoggedIn()) {
-                        AuthUtils.magicLinkLogin(this, uri)
                     } else {
                         // Signed out: ask before signing in, so a link cannot silently sign the
                         // user into someone else's account.

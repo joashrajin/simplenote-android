@@ -48,7 +48,8 @@ object ScreenshotDataModule {
     fun providesMagicLinkRepository(): MagicLinkRepository = ScreenshotMagicLinkRepository()
 
     @Provides
-    fun providesAccountRepository(): AccountRepository = ScreenshotAccountRepository()
+    fun providesAccountRepository(): AccountRepository =
+        ScreenshotDataOverrides.accountRepository ?: ScreenshotAccountRepository()
 
     // Never exercised by the screenshot surfaces; provided only to keep the object graph of the
     // replaced module complete for bindings that inject Simperium types (including the
@@ -93,4 +94,7 @@ object ScreenshotDataOverrides {
 
     @Volatile
     var notesRepository: NotesRepository? = null
+
+    @Volatile
+    var accountRepository: AccountRepository? = null
 }

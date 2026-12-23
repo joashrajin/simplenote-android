@@ -1,11 +1,11 @@
 package com.automattic.simplenote.repositories
 
+import android.database.sqlite.SQLiteException
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.simperium.client.Bucket
 import com.simperium.client.Query
-import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -31,6 +31,7 @@ import org.mockito.kotlin.same
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Characterization tests pinning [SimperiumTagsRepository.suggestTags] to the exact query
@@ -535,6 +536,114 @@ class SimperiumTagsRepositoryTest {
         assertEquals(listOf(2), items.map { it.noteCount })
         verify(interrupted).close()
         verify(complete).close()
+    }
+
+    @Test
+    fun allTagsUsesTagNoteCountReaderWithoutScanningNotesBucket() = runTest {
+        whenever(cursor.count).thenReturn(3)
+        cursorReturns("alpha", "beta", "empty")
+        var requestedTargets: Set<String>? = null
+        val reader = TagNoteCountReader { targetTagNames ->
+            requestedTargets = targetTagNames
+            mapOf("alpha" to 4, "beta" to 1, "unrelated" to 9)
+        }
+        val readerRepository = SimperiumTagsRepository(
+            tagsBucket,
+            notesBucket,
+            coroutinesTestRule.testDispatcher,
+            reader,
+        )
+
+        val items = readerRepository.allTags()
+
+        assertEquals(setOf("alpha", "beta", "empty"), requestedTargets)
+        assertEquals(
+            listOf("alpha" to 4, "beta" to 1, "empty" to 0),
+            items.map { it.tag.name to it.noteCount },
+        )
+        verify(notesBucket, never()).query()
+        verify(notesBucket, never()).searchObjects(any())
+        verify(notesBucket, never()).count(any<Query<Note>>())
+        verify(cursor).close()
+    }
+
+    @Test
+    fun searchTagsUsesTagNoteCountReaderWithoutScanningNotesBucket() = runTest {
+        whenever(cursor.count).thenReturn(2)
+        cursorReturns("grocery", "groceries")
+        var requestedTargets: Set<String>? = null
+        val reader = TagNoteCountReader { targetTagNames ->
+            requestedTargets = targetTagNames
+            mapOf("grocery" to 3, "groceries" to 2)
+        }
+        val readerRepository = SimperiumTagsRepository(
+            tagsBucket,
+            notesBucket,
+            coroutinesTestRule.testDispatcher,
+            reader,
+        )
+
+        val items = readerRepository.searchTags("gro")
+
+        assertEquals(setOf("grocery", "groceries"), requestedTargets)
+        assertEquals(
+            listOf("grocery" to 3, "groceries" to 2),
+            items.map { it.tag.name to it.noteCount },
+        )
+        verify(notesBucket, never()).query()
+        verify(notesBucket, never()).searchObjects(any())
+        verify(notesBucket, never()).count(any<Query<Note>>())
+        verify(cursor).close()
+    }
+
+    @Test
+    fun allTagsExcludesCollaboratorEmailsBeforeInvokingTagNoteCountReader() = runTest {
+        whenever(cursor.count).thenReturn(2)
+        cursorReturns("alice@example.com", "work")
+        var requestedTargets: Set<String>? = null
+        val reader = TagNoteCountReader { targetTagNames ->
+            requestedTargets = targetTagNames
+            mapOf("work" to 2, "alice@example.com" to 5)
+        }
+        val readerRepository = SimperiumTagsRepository(
+            tagsBucket,
+            notesBucket,
+            coroutinesTestRule.testDispatcher,
+            reader,
+        )
+
+        val items = readerRepository.allTags()
+
+        assertEquals(setOf("work"), requestedTargets)
+        assertEquals(listOf("work" to 2), items.map { it.tag.name to it.noteCount })
+        verify(notesBucket, never()).searchObjects(any())
+    }
+
+    @Test
+    fun allTagsRetriesTagNoteCountReaderOnTransientSQLiteException() = runTest {
+        whenever(cursor.count).thenReturn(1)
+        cursorReturns("work")
+        var attempts = 0
+        val reader = TagNoteCountReader { targetTagNames ->
+            attempts++
+            if (attempts == 1) {
+                throw SQLiteException("database is locked")
+            }
+            assertEquals(setOf("work"), targetTagNames)
+            mapOf("work" to 7)
+        }
+        val readerRepository = SimperiumTagsRepository(
+            tagsBucket,
+            notesBucket,
+            coroutinesTestRule.testDispatcher,
+            reader,
+        )
+
+        val items = readerRepository.allTags()
+
+        assertEquals(2, attempts)
+        assertEquals(listOf("work" to 7), items.map { it.tag.name to it.noteCount })
+        verify(notesBucket, never()).searchObjects(any())
     }
 
     private fun mockNotesCursor(notes: List<Note>): Bucket.ObjectCursor<Note> {

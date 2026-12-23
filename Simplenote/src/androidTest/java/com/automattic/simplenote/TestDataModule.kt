@@ -19,6 +19,7 @@ import com.automattic.simplenote.repositories.SimperiumPreferencesRepository
 import com.automattic.simplenote.repositories.SimperiumSyncStatusRepository
 import com.automattic.simplenote.repositories.SimperiumTagsRepository
 import com.automattic.simplenote.repositories.SyncStatusRepository
+import com.automattic.simplenote.repositories.TagNoteCountReader
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.utils.TestBucket
 import com.simperium.Simperium
@@ -68,6 +69,10 @@ object TestDataModule {
     @Provides
     @Singleton
     fun providesNoteSyncTimes(): SyncTimes<Note> = SyncTimes(emptyMap())
+
+    @Provides
+    @Singleton
+    fun providesTagNoteCountReader(): TagNoteCountReader = TagNoteCountReader.NONE
 
     // Constructed only if a test's object graph actually requests it. Creating the client opens no
     // network connection (nothing starts the real buckets in tests), but it is not side-effect

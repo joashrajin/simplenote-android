@@ -39,16 +39,19 @@ class SimperiumTagsRepository @Inject constructor(
     private val notesBucket: Bucket<Note>,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     private val collaboratorsRepository: CollaboratorsRepository,
+    private val tagNoteCountReader: TagNoteCountReader,
 ) : TagsRepository {
     internal constructor(
         tagsBucket: Bucket<Tag>,
         notesBucket: Bucket<Note>,
         ioDispatcher: CoroutineDispatcher,
+        tagNoteCountReader: TagNoteCountReader = TagNoteCountReader.NONE,
     ) : this(
         tagsBucket = tagsBucket,
         notesBucket = notesBucket,
         ioDispatcher = ioDispatcher,
         collaboratorsRepository = SimperiumCollaboratorsRepository(notesBucket, ioDispatcher),
+        tagNoteCountReader = tagNoteCountReader,
     )
 
     /** A rename or delete of the tag [key], which gives its notes the tag [newKey] if there is one. */
@@ -294,8 +297,12 @@ class SimperiumTagsRepository @Inject constructor(
         return tags.map { tag -> TagItem(tag, noteCounts[tag.name] ?: 0) }
     }
 
-    // The walk reads again from the start, with new counts, if notes are deleted meanwhile.
+    // The read retries if concurrent note writes interrupt SQLite or invalidate cursor rows.
     private fun countNotesByTag(targetTagNames: Set<String>): Map<String, Int> = readAgainWhileRowsChange {
+        tagNoteCountReader.countNotesByTag(targetTagNames) ?: countNotesByTagFromBucket(targetTagNames)
+    }
+
+    private fun countNotesByTagFromBucket(targetTagNames: Set<String>): Map<String, Int> {
         val counts = HashMap<String, Int>(targetTagNames.size)
         notesBucket.query().execute().use { notesCursor ->
             while (notesCursor.moveToNext()) {
@@ -318,6 +325,6 @@ class SimperiumTagsRepository @Inject constructor(
                 }
             }
         }
-        counts
+        return counts
     }
 }

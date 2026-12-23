@@ -22,6 +22,7 @@ import com.automattic.simplenote.repositories.SimperiumPreferencesRepository
 import com.automattic.simplenote.repositories.SimperiumSyncStatusRepository
 import com.automattic.simplenote.repositories.SimperiumTagsRepository
 import com.automattic.simplenote.repositories.SyncStatusRepository
+import com.automattic.simplenote.repositories.TagNoteCountReader
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.utils.crashlogging.CrashLoggingInitializer
 import com.simperium.Simperium
@@ -94,6 +95,13 @@ abstract class DataModule {
         @Provides
         @Singleton
         fun providesNoteSyncTimes(buckets: SimperiumBuckets): SyncTimes<Note> = buckets.noteSyncTimes
+
+        @Provides
+        @Singleton
+        fun providesTagNoteCountReader(client: GuardedAndroidClient): TagNoteCountReader =
+            TagNoteCountReader { targetTagNames ->
+                client.countDistinctKeysByIndexValue(Note.BUCKET_NAME, Note.TAGS_PROPERTY, targetTagNames)
+            }
     }
 
     // The buckets are constructed once in [SimperiumBuckets] and are never replaced for the life

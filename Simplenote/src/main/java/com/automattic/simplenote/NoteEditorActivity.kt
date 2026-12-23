@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -15,7 +16,9 @@ import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.RelativeLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.RequiresApi
@@ -27,7 +30,9 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentPagerAdapter
 import androidx.fragment.app.FragmentStatePagerAdapter.BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.viewpager.widget.PagerAdapter
 import androidx.viewpager.widget.ViewPager
 import com.automattic.simplenote.analytics.AnalyticsTracker
@@ -36,7 +41,10 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_NOTE_TAPPED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_TAPPED
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NoteSyncState
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.SyncConnectionState
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.utils.ActivityTransitions
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
@@ -48,6 +56,7 @@ import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_IN
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SystemBarUtils
+import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
@@ -57,6 +66,12 @@ import com.google.android.material.tabs.TabLayout
 import com.simperium.Simperium
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
+import java.util.Calendar
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
 import org.wordpress.passcodelock.PasscodeUnlockActivity
@@ -99,6 +114,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mSearchMatchesCleared = false
 
     @Inject lateinit var notesRepository: NotesRepository
+    @Inject lateinit var syncStatusRepository: SyncStatusRepository
 
     @Inject lateinit var mSimperium: Simperium
 
@@ -106,6 +122,16 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mAccountEmail: String? = null
     private var mIsAccountEmailKnown = false
     private var mNoteEditorStreams: NoteEditorStreams? = null
+    private var mSyncStatusChip: View? = null
+    private var mSyncStatusIcon: ImageView? = null
+    private var mSyncStatusText: TextView? = null
+    private var mWasNotSynced = false
+    private var mHideSyncedChipJob: Job? = null
+
+    /** Set while the note has had changes that the server has not confirmed. */
+    private var mIsAwaitingServer = false
+    private var mSyncTimeWhenUnsent: Calendar? = null
+    private var mUnconfirmedChipJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val isWidgetClickDropped = WidgetUtils.dropUnreadableWidgetClicks(intent)
@@ -147,6 +173,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
         val intent = intent
         mNoteId = intent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
+
+        configureSyncStatusChip()
 
         mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
 
@@ -312,6 +340,195 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
         mReturnToNoteListOnBack.isEnabled = isTaskRoot
         onBackPressedDispatcher.addCallback(this, mReturnToNoteListOnBack)
+    }
+
+    private fun configureSyncStatusChip() {
+        mSyncStatusChip = findViewById(R.id.editor_sync_status_chip)
+        mSyncStatusIcon = findViewById(R.id.editor_sync_status_icon)
+        mSyncStatusText = findViewById(R.id.editor_sync_status_text)
+
+        mSyncStatusChip?.setOnClickListener {
+            val fragment = mNoteEditorFragment
+            if (fragment != null && fragment.isAdded) {
+                fragment.showInfoFromToolbar()
+            } else {
+                mNote?.let { note ->
+                    if (supportFragmentManager.findFragmentByTag(InfoBottomSheetDialog.TAG) == null) {
+                        InfoBottomSheetDialog().show(supportFragmentManager, note)
+                    }
+                }
+            }
+        }
+
+        val noteId = mNoteId
+        val noteSyncFlow = if (noteId != null) {
+            syncStatusRepository.observeNoteSyncState(noteId)
+        } else {
+            syncStatusRepository.syncState.map { state ->
+                NoteSyncState(
+                    noteKey = "",
+                    isSynced = state.unsyncedNoteKeys.isEmpty(),
+                    lastSyncTime = null,
+                    isOnline = state.isOnline,
+                    isSyncing = state.connectionState == SyncConnectionState.SYNCING,
+                )
+            }
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                noteSyncFlow.collectLatest { state ->
+                    renderSyncStatusChip(state)
+                    // The note list holds Simperium's one status listener, so look again while saying "Syncing".
+                    if (state.isOnline && state.isSyncing) {
+                        while (!isLoginRejected()) delay(LOGIN_CHECK_MILLIS)
+                        renderSyncStatusChip(state)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun renderSyncStatusChip(state: NoteSyncState) {
+        val chip = mSyncStatusChip ?: return
+        if (!state.isSynced) {
+            mIsAwaitingServer = true
+            mSyncTimeWhenUnsent = state.lastSyncTime
+        }
+        // A change leaves the queue whether the server takes it or refuses it. A new sync time can say it was taken.
+        val isConfirmed = state.lastSyncTime != null && state.lastSyncTime != mSyncTimeWhenUnsent
+        if (isConfirmed || !state.isSynced || !state.isOnline) mUnconfirmedChipJob?.cancel()
+        // Nothing is sent without an accepted login, and a logout empties the queue unsent.
+        val isHeld = isLoginRejected()
+
+        when {
+            !state.isOnline -> {
+                mHideSyncedChipJob?.cancel()
+                mWasNotSynced = true
+                applyChipStyle(
+                    label = getString(R.string.sync_chip_offline),
+                    iconRes = R.drawable.ic_cloud_off_16dp,
+                    bgColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineSurfaceColor),
+                    textColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineOnSurfaceColor),
+                    iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineIconColor),
+                )
+                chip.visibility = View.VISIBLE
+            }
+            isHeld -> {
+                mHideSyncedChipJob?.cancel()
+                mUnconfirmedChipJob?.cancel()
+                mWasNotSynced = false
+                mIsAwaitingServer = false
+                when {
+                    !state.isSynced -> showPendingChip()
+                    mNoteId == null -> chip.visibility = View.GONE
+                    // A change refused before the login was is not queued, and only the stored note tells.
+                    else -> mUnconfirmedChipJob = lifecycleScope.launch { settleUnqueued(state.noteKey, 0L) }
+                }
+            }
+            state.isSyncing -> {
+                mHideSyncedChipJob?.cancel()
+                mWasNotSynced = true
+                applyChipStyle(
+                    label = getString(R.string.sync_chip_syncing),
+                    iconRes = R.drawable.ic_sync_16dp,
+                    bgColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorSecondaryContainer),
+                    textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurface),
+                    iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSecondaryContainer),
+                )
+                chip.visibility = View.VISIBLE
+            }
+            !state.isSynced -> {
+                // Just edited: leave the chip as it is until the change has waited a while.
+            }
+            // Nothing is queued, but only the stored note can say whether the server has its last change.
+            mNoteId != null -> {
+                if (mUnconfirmedChipJob?.isActive != true) {
+                    val wait = if (mIsAwaitingServer && !isConfirmed) CONFIRMATION_WAIT_MILLIS else 0L
+                    mUnconfirmedChipJob = lifecycleScope.launch { settleUnqueued(state.noteKey, wait) }
+                }
+            }
+            else -> {
+                mIsAwaitingServer = false
+                showSyncedOrHideChip()
+            }
+        }
+    }
+
+    private fun isLoginRejected() = mSimperium.user.status == User.Status.NOT_AUTHORIZED
+
+    /**
+     * A refused change leaves the queue like a taken one, and only leaves the stored note differing from the server's
+     * copy. The sync time of a taken one can follow its leaving the queue by a moment, so that case waits first.
+     */
+    private suspend fun settleUnqueued(noteKey: String, waitMillis: Long) {
+        delay(waitMillis)
+        val note = notesRepository.getStoredNote(noteKey)
+
+        when {
+            note == null -> {
+                mWasNotSynced = false
+                mIsAwaitingServer = false
+                mSyncStatusChip?.visibility = View.GONE
+            }
+            note.differsFromServer() -> showPendingChip()
+            else -> {
+                mIsAwaitingServer = false
+                showSyncedOrHideChip()
+            }
+        }
+    }
+
+    private fun showSyncedOrHideChip() {
+        when {
+            mWasNotSynced -> showSyncedChip()
+            // Leave the "Synced" chip up while its auto-hide timer runs.
+            mHideSyncedChipJob?.isActive != true -> mSyncStatusChip?.visibility = View.GONE
+        }
+    }
+
+    private fun showSyncedChip() {
+        mHideSyncedChipJob?.cancel()
+        mWasNotSynced = false
+        applyChipStyle(
+            label = getString(R.string.sync_chip_synced),
+            iconRes = R.drawable.ic_cloud_done_16dp,
+            bgColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorSurfaceContainerHigh),
+            textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
+            iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
+        )
+        mSyncStatusChip?.visibility = View.VISIBLE
+        mHideSyncedChipJob = lifecycleScope.launch {
+            delay(SYNCED_CHIP_DISPLAY_MILLIS)
+            mSyncStatusChip?.visibility = View.GONE
+        }
+    }
+
+    private fun showPendingChip() {
+        mHideSyncedChipJob?.cancel()
+        applyChipStyle(
+            label = getString(R.string.sync_status_pending),
+            iconRes = R.drawable.ic_cloud_off_16dp,
+            bgColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorSurfaceContainerHigh),
+            textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurface),
+            iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
+        )
+        mSyncStatusChip?.visibility = View.VISIBLE
+    }
+
+    private fun applyChipStyle(
+        label: String,
+        iconRes: Int,
+        bgColor: Int,
+        textColor: Int,
+        iconColor: Int,
+    ) {
+        mSyncStatusChip?.backgroundTintList = ColorStateList.valueOf(bgColor)
+        mSyncStatusChip?.contentDescription = getString(R.string.sync_chip_content_description, label)
+        mSyncStatusText?.text = label
+        mSyncStatusText?.setTextColor(textColor)
+        mSyncStatusIcon?.setImageResource(iconRes)
+        mSyncStatusIcon?.imageTintList = ColorStateList.valueOf(iconColor)
     }
 
     // The editor can be the task root when it comes from an action on a widget. In these cases,
@@ -870,5 +1087,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         private const val STATE_ACCOUNT_EMAIL = "ACCOUNT_EMAIL"
         private const val INDEX_TAB_EDIT = 0
         private const val INDEX_TAB_PREVIEW = 1
+        private const val SYNCED_CHIP_DISPLAY_MILLIS = 2_000L
+        private const val CONFIRMATION_WAIT_MILLIS = 2_000L
+        private const val LOGIN_CHECK_MILLIS = 1_000L
     }
 }

@@ -24,6 +24,47 @@
             android:background="?attr/colorSurfaceContainerLow"
             app:contentInsetStart="@dimen/toolbar_title_keyline"
             style="@style/ToolbarTheme">
+
+            <LinearLayout
+                android:id="@+id/editor_sync_status_chip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="start|center_vertical"
+                android:background="@drawable/bg_sync_status_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="@dimen/minimum_target"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="4dp"
+                android:visibility="gone"
+                tools:visibility="visible">
+
+                <ImageView
+                    android:id="@+id/editor_sync_status_icon"
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_cloud_off_16dp"
+                    app:tint="?attr/syncOfflineIconColor" />
+
+                <TextView
+                    android:id="@+id/editor_sync_status_text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:fontFamily="?attr/styleFontFamily"
+                    android:maxLines="1"
+                    android:textColor="?attr/syncOfflineOnSurfaceColor"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    tools:text="Offline" />
+
+            </LinearLayout>
+
         </androidx.appcompat.widget.Toolbar>
 
         <com.google.android.material.tabs.TabLayout

@@ -41,6 +41,9 @@
     <string name="notes_selected">%d notes selected</string>
     <string name="search">Search Notes or Tags</string>
     <string name="search_hint">Search notes or tags</string>
+    <string name="search_hint_in_scope">Search in %1$s</string>
+    <string name="search_scope_chip">In: %1$s</string>
+    <string name="search_scope_chip_remove_content_description">Remove %1$s filter</string>
     <string name="search_collaborators">Search Collaborators</string>
     <string name="search_collaborators_hint">Search collaborators</string>
     <string name="search_tags">Search Tags</string>
@@ -489,6 +492,27 @@
     <string name="login_link_unrequested_warning_message">This login link wasn\'t requested from this app. Only continue if you asked for it yourself. Links from other people can sign you into their account.</string>
 
     <string name="signin_login_with_email_manually">We\'ll email you a code to log in, or you can %1$s%2$s%3$slog in manually%4$s.</string>
+
+    <string name="note_pending_sync">Pending sync</string>
+    <string name="sync_banner_offline">Offline</string>
+    <plurals name="sync_banner_offline_pending">
+        <item quantity="one">Offline · %1$d note waiting to sync</item>
+        <item quantity="other">Offline · %1$d notes waiting to sync</item>
+    </plurals>
+    <plurals name="sync_banner_syncing">
+        <item quantity="one">Syncing · %1$d note</item>
+        <item quantity="other">Syncing · %1$d notes</item>
+    </plurals>
+    <string name="sync_banner_offline_details">Changes are saved locally on this device and will sync automatically when you reconnect.</string>
+    <string name="sync_banner_syncing_details">Syncing your latest changes to Simplenote.</string>
+    <string name="sync_banner_expand">Show sync details</string>
+    <string name="sync_banner_collapse">Hide sync details</string>
+    <string name="sync_chip_offline">Offline</string>
+    <string name="sync_chip_syncing">Syncing</string>
+    <string name="sync_chip_synced">Synced</string>
+    <string name="sync_chip_content_description">%1$s. Tap to view note sync info</string>
+    <string name="sync_status_pending">Pending sync</string>
+    <string name="sync_status_offline_pending">Offline · Pending sync</string>
 
     <string name="share_sign_in_required">Sign in to save your shared note</string>
     <string name="share_error_create_note_failed">Couldn\'t save shared note</string>

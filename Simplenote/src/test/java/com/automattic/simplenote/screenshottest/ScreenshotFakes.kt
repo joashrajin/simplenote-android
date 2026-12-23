@@ -1,5 +1,6 @@
 package com.automattic.simplenote.screenshottest
 
+import com.automattic.simplenote.SyncTimes
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.TagItem
@@ -12,18 +13,27 @@ import com.automattic.simplenote.repositories.MagicLinkResponseResult
 import com.automattic.simplenote.repositories.NoteChange
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NoteReference
+import com.automattic.simplenote.repositories.NoteSyncState
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
+import com.automattic.simplenote.repositories.SyncConnectionState
+import com.automattic.simplenote.repositories.SyncStatusRepository
+import com.automattic.simplenote.repositories.SyncStatusState
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.repositories.UserSession
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import org.json.JSONObject
 import org.mockito.kotlin.mock
+import java.util.Calendar
 
 /**
  * Deterministic in-memory repositories backing the screenshot surfaces. They replace the
@@ -153,5 +163,71 @@ class ScreenshotAccountRepository : AccountRepository {
 
         /** Every [loginWithToken] call as (email, token), for tests that check sign-in. */
         val tokenLogins = mutableListOf<Pair<String?, String?>>()
+    }
+}
+
+class ScreenshotSyncStatusRepository(
+    private val noteSyncTimes: SyncTimes<Note> = SyncTimes(emptyMap()),
+    initialOnline: Boolean = true,
+) : SyncStatusRepository {
+    private val isOnline = MutableStateFlow(initialOnline)
+    private val revision = MutableStateFlow(0L)
+    private val _syncState = MutableStateFlow(computeState())
+
+    override val syncState: StateFlow<SyncStatusState> = _syncState.asStateFlow()
+
+    init {
+        noteSyncTimes.addListener(
+            object : SyncTimes.SyncTimeListener {
+                override fun onRemove(entityId: String?) {
+                    notifyChanged()
+                }
+
+                override fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean) {
+                    notifyChanged()
+                }
+            },
+        )
+    }
+
+    fun setOnline(online: Boolean) {
+        isOnline.value = online
+        notifyChanged()
+    }
+
+    fun notifyChanged() {
+        revision.value = revision.value + 1L
+        _syncState.value = computeState()
+    }
+
+    override fun observeNoteSyncState(noteKey: String): Flow<NoteSyncState> = combine(
+        isOnline,
+        revision,
+    ) { online, _ ->
+        NoteSyncState(
+            noteKey = noteKey,
+            isSynced = noteSyncTimes.isSynced(noteKey),
+            lastSyncTime = noteSyncTimes.getLastSyncTime(noteKey),
+            isOnline = online,
+            isSyncing = !noteSyncTimes.isSynced(noteKey),
+        )
+    }
+
+    override fun isNoteSynced(noteKey: String?): Boolean = noteSyncTimes.isSynced(noteKey)
+
+    private fun computeState(): SyncStatusState {
+        val unsynced = noteSyncTimes.getUnsyncedKeys()
+        val online = isOnline.value
+        val connectionState = when {
+            !online -> SyncConnectionState.OFFLINE
+            unsynced.isNotEmpty() -> SyncConnectionState.SYNCING
+            else -> SyncConnectionState.ONLINE
+        }
+        return SyncStatusState(
+            connectionState = connectionState,
+            isOnline = online,
+            unsyncedNoteKeys = unsynced,
+            markedNoteKeys = unsynced,
+        )
     }
 }

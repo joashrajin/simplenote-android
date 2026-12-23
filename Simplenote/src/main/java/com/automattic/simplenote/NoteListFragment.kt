@@ -14,16 +14,21 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageButton
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.RelativeLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.appcompat.widget.PopupMenu
+import androidx.core.content.ContextCompat
+import androidx.core.view.doOnPreDraw
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -31,6 +36,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
@@ -49,12 +55,16 @@ import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.automattic.simplenote.viewmodels.SuggestionsUpdate
 import com.automattic.simplenote.widgets.RobotoRegularTextView
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.snackbar.Snackbar
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Collections
 import javax.inject.Inject
@@ -72,6 +82,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     @Inject
     lateinit var notesBucket: Bucket<Note>
 
+    @Inject
+    lateinit var syncStatusRepository: SyncStatusRepository
+
     internal lateinit var mNotesAdapter: NoteListAdapter
     private var actionMode: ActionMode? = null
     var rootView: View? = null
@@ -87,12 +100,24 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private var longClickable = true
     private var pendingSelectFirstNote = false
     private var list: RecyclerView? = null
-    private lateinit var suggestionList: RecyclerView
-    private lateinit var suggestionLayout: RelativeLayout
+    private lateinit var searchChipStrip: View
+    private lateinit var searchChipGroup: ChipGroup
     private var activatedNoteId: String? = null
     private var pendingSelectedNoteId: String? = null
-    private lateinit var suggestionAdapter: SuggestionAdapter
     private lateinit var mViewModel: NoteListViewModel
+    private var currentSuggestions: List<Suggestion> = emptyList()
+
+    /** What the chips on screen were built from. */
+    private var renderedChips: Triple<NoteFilter?, NoteFilter, List<Pair<Int, String>>>? = null
+
+    val isSearching: Boolean
+        get() = ::mViewModel.isInitialized && mViewModel.isSearching
+
+    val searchQuery: String
+        get() = mViewModel.searchString.orEmpty()
+
+    val searchScope: NoteFilter
+        get() = mViewModel.activeSearchFilter
     private var currentItems: List<NoteListItem> = emptyList()
     private var currentRequest: NoteSearchRequest? = null
     private var shownRequest: NoteSearchRequest? = null
@@ -102,6 +127,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     // The selected tag under its new name, until its list comes.
     private var renamedTag: NoteFilter? = null
+    private var markedNoteKeys: Set<String> = emptySet()
     private val selectedKeys = linkedSetOf<String>()
 
     /**
@@ -126,6 +152,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         if (activateOnItemClickEnabled) {
             activatedNoteId = item.simperiumKey
             submitAdapterRows()
+        }
+
+        if (mViewModel.isSearching) {
+            val activeQuery = mViewModel.searchString
+            if (!activeQuery.isNullOrBlank()) {
+                mViewModel.addRecentSearch(activeQuery, 0)
+            }
         }
 
         callbacks.onNoteSelected(
@@ -646,11 +679,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             true
         }
 
-        suggestionLayout = view.findViewById(R.id.suggestion_layout)
-        suggestionList = view.findViewById(R.id.suggestion_list)
-        suggestionAdapter = SuggestionAdapter(arrayListOf())
-        suggestionList.adapter = suggestionAdapter
-        suggestionList.layoutManager = LinearLayoutManager(requireContext())
+        searchChipStrip = view.findViewById(R.id.search_chip_strip)
+        searchChipGroup = view.findViewById(R.id.search_chip_group)
+        renderedChips = null
 
         val recyclerView = view.findViewById<RecyclerView>(android.R.id.list)
         list = recyclerView
@@ -666,6 +697,26 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
         mViewModel.noteList.observe(viewLifecycleOwner) { update -> onNoteListUpdated(update) }
         mViewModel.suggestions.observe(viewLifecycleOwner) { update -> onSuggestionsUpdated(update) }
+        mViewModel.searchScope.observe(viewLifecycleOwner) { scope ->
+            renderSearchChips()
+            if (mViewModel.isSearching) {
+                (getActivity() as? NotesActivity)?.updateSearchHint(scope)
+            }
+        }
+
+        markedNoteKeys = syncStatusRepository.syncState.value.markedNoteKeys
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                syncStatusRepository.syncState.collect { state ->
+                    if (markedNoteKeys != state.markedNoteKeys) {
+                        markedNoteKeys = state.markedNoteKeys
+                        submitAdapterRows()
+                        // The flow keeps only the latest, so a backlog resubmits the list at most this often.
+                        delay(SYNC_ROWS_INTERVAL_MILLIS)
+                    }
+                }
+            }
+        }
     }
 
     override fun onDestroyView() {
@@ -674,12 +725,162 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     private fun onSuggestionsUpdated(update: SuggestionsUpdate) {
-        if (update.isRecentSearches) {
-            suggestionAdapter.updateItems(update.suggestions)
-        } else {
-            suggestionAdapter = SuggestionAdapter(update.suggestions)
-            suggestionList.adapter = suggestionAdapter
+        currentSuggestions = update.suggestions
+        renderSearchChips()
+    }
+
+    private fun renderSearchChips() {
+        if (!::searchChipGroup.isInitialized || !::searchChipStrip.isInitialized || !isAdded) {
+            return
         }
+
+        if (!mViewModel.isSearching) {
+            renderedChips = null
+            searchChipGroup.removeAllViews()
+            searchChipStrip.visibility = View.GONE
+            return
+        }
+
+        val activeScope = mViewModel.activeSearchFilter
+        val activeTagName = (activeScope as? NoteFilter.InTag)?.tagName
+        var tagChips = 0
+        val suggestions = currentSuggestions.mapNotNull { suggestion ->
+            val name = suggestion.name?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val isShown = suggestion.type != Suggestion.Type.TAG ||
+                (!name.equals(activeTagName, ignoreCase = true) && tagChips++ < MAX_TAG_CHIPS)
+            if (isShown) suggestion.type to name else null
+        }
+
+        // Where the search was opened from.
+        val place = activeScope.takeIf { it != NoteFilter.AllNotes }
+            ?: (getActivity() as? NotesActivity)?.selectedTag?.getFilter()?.takeIf { it != NoteFilter.AllNotes }
+        // This runs for every keystroke, which mostly leaves the chips as they are.
+        val chips = Triple(place, activeScope, suggestions)
+        if (renderedChips == chips) {
+            return
+        }
+        renderedChips = chips
+
+        val inflater = LayoutInflater.from(requireContext())
+        val scroll = searchChipStrip.findViewById<HorizontalScrollView>(R.id.search_chip_scroll)
+        // Whether the user can have scrolled the chips anywhere.
+        val couldScroll = searchChipStrip.visibility == View.VISIBLE && searchChipGroup.width > scroll.width
+        // Only the place chip is checkable.
+        val oldPlace = (searchChipGroup.getChildAt(0) as? Chip)?.takeIf { it.isCheckable }
+        val hadFocus = oldPlace?.isFocused == true
+        // The suggestions of a new scope can replace a chip again before its first frame.
+        val hadAccessibilityFocus = oldPlace != null &&
+            (oldPlace.tag == AWAITING_ACCESSIBILITY_FOCUS || oldPlace.hasAccessibilityFocus())
+
+        val newPlace = place?.let { placeChip(inflater, it, activeScope != NoteFilter.AllNotes) }
+        if (newPlace == null) {
+            searchChipGroup.removeAllViews()
+        } else {
+            // Takes the focus while the old chip is still there, so the window does not move it elsewhere.
+            searchChipGroup.addView(newPlace, 0)
+            if (hadFocus) newPlace.requestFocus()
+            searchChipGroup.removeViews(1, searchChipGroup.childCount - 1)
+            // A screen reader needs the new chip's bounds, which it has only after layout.
+            if (hadAccessibilityFocus) {
+                newPlace.tag = AWAITING_ACCESSIBILITY_FOCUS
+                newPlace.doOnPreDraw {
+                    it.tag = null
+                    it.takeAccessibilityFocus()
+                }
+            }
+        }
+
+        for ((type, rawName) in suggestions) {
+            val chip = inflater.inflate(R.layout.search_filter_chip, searchChipGroup, false) as Chip
+            when (type) {
+                Suggestion.Type.HISTORY -> {
+                    chip.text = rawName
+                    chip.chipIcon = ContextCompat.getDrawable(requireContext(), R.drawable.ic_history_24dp)
+                    chip.isChipIconVisible = true
+                    chip.isCloseIconVisible = true
+                    // Room for the chip itself beside the square that removes it.
+                    chip.minWidth = 2 * resources.getDimensionPixelSize(R.dimen.minimum_target)
+                    chip.closeIconContentDescription = getString(R.string.description_delete_item)
+                    chip.setOnCloseIconClickListener {
+                        if (!isAdded) {
+                            return@setOnCloseIconClickListener
+                        }
+                        mViewModel.removeRecentSearch(rawName)
+                        Snackbar
+                            .make(requireView(), R.string.snackbar_deleted_recent_search, Snackbar.LENGTH_LONG)
+                            .setAction(getString(R.string.undo)) { mViewModel.restoreRemovedRecentSearch(rawName) }
+                            .show()
+                    }
+                    chip.setOnClickListener {
+                        (getActivity() as? NotesActivity)?.submitSearch(rawName)
+                        AnalyticsTracker.track(
+                            AnalyticsTracker.Stat.RECENT_SEARCH_TAPPED,
+                            AnalyticsTracker.CATEGORY_SEARCH,
+                            "recent_search_tapped",
+                        )
+                    }
+                    searchChipGroup.addView(chip)
+                }
+
+                Suggestion.Type.TAG -> {
+                    val tagToken = SearchQueryBuilder.TAG_PREFIX + rawName
+                    chip.text = tagToken
+                    chip.isChipIconVisible = false
+                    chip.isCloseIconVisible = false
+                    chip.setOnClickListener {
+                        (getActivity() as? NotesActivity)?.applySearchChip(tagToken)
+                    }
+                    searchChipGroup.addView(chip)
+                }
+
+                Suggestion.Type.QUERY -> Unit
+            }
+        }
+
+        searchChipStrip.visibility = if (searchChipGroup.childCount > 0) View.VISIBLE else View.GONE
+
+        // Right to left, the first chip is at the far right, and the scroll view only starts there on its first layout.
+        if (!couldScroll && searchChipGroup.layoutDirection == View.LAYOUT_DIRECTION_RTL) {
+            scroll.doOnPreDraw { scroll.scrollTo(searchChipGroup.width, 0) }
+        }
+    }
+
+    /** On the chip or on its remove icon, which TalkBack focuses by itself. */
+    private fun Chip.hasAccessibilityFocus() = isAccessibilityFocused ||
+        accessibilityNodeProvider?.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) != null
+
+    // Gives back the focus that went away with the chip this one replaces.
+    @SuppressLint("AccessibilityFocus")
+    private fun View.takeAccessibilityFocus() {
+        performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+    }
+
+    /** Narrows the search to the place it was opened from, or widens it again. */
+    private fun placeChip(inflater: LayoutInflater, place: NoteFilter, isSelected: Boolean): Chip {
+        val label = when (place) {
+            is NoteFilter.InTag -> place.tagName
+            NoteFilter.Untagged -> getString(R.string.untagged_notes)
+            NoteFilter.Trash -> getString(R.string.trash)
+            NoteFilter.AllNotes -> ""
+        }
+        val layout = if (isSelected) R.layout.search_scope_chip else R.layout.search_filter_chip
+        val chip = inflater.inflate(layout, searchChipGroup, false) as Chip
+        chip.text = getString(R.string.search_scope_chip, label)
+        // Checkable, so that TalkBack says whether it is selected.
+        chip.isCheckable = true
+        chip.isCheckedIconVisible = false
+        chip.isChecked = isSelected
+        val toggle = View.OnClickListener {
+            if (isSelected) mViewModel.clearSearchScope() else mViewModel.setSearchScope(place)
+        }
+        chip.setOnClickListener(toggle)
+        if (isSelected) {
+            chip.closeIconContentDescription = getString(R.string.search_scope_chip_remove_content_description, label)
+            chip.setOnCloseIconClickListener(toggle)
+        } else {
+            chip.isCloseIconVisible = false
+        }
+        return chip
     }
 
     private fun onNoteListUpdated(update: NoteListUpdate) {
@@ -759,7 +960,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         val config = NoteListDisplayConfig(
-            ::mViewModel.isInitialized && mViewModel.isSearching,
+            // A search with nothing typed is the normal list, and looks like it.
+            ::mViewModel.isInitialized && mViewModel.isSearching && !currentRequest?.rawSearch.isNullOrBlank(),
             renderedSearchSnapshot,
             isCondensedNoteList,
             titleFontSize,
@@ -767,7 +969,14 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             sortOrder,
         )
 
-        val rows = currentItems.map { item -> NoteListRow(item, config, isRowActivated(item.simperiumKey)) }
+        val rows = currentItems.map { item ->
+            NoteListRow(
+                item = item,
+                displayConfig = config,
+                isActivated = isRowActivated(item.simperiumKey),
+                isPendingSync = markedNoteKeys.contains(item.simperiumKey),
+            )
+        }
 
         mNotesAdapter.submitList(rows, this::onRowsCommitted)
     }
@@ -799,18 +1008,14 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val recyclerView = list ?: return
         val request = currentRequest ?: return
         val shown = shownRequest
-        // Behind the search suggestions the list is out of sight, so it is not one the user sees change.
-        val isCovered = suggestionLayout.visibility == View.VISIBLE
         val isRenamed = request.filter == renamedTag && shown?.filter is NoteFilter.InTag &&
             shown.copy(filter = request.filter) == request
         if (request.filter == renamedTag) {
             renamedTag = null
         }
-        if (!isCovered) {
-            shownRequest = request
-        }
+        shownRequest = request
 
-        if (!isCovered && !isRenamed && shown != null && shown != request) {
+        if (!isRenamed && shown != null && shown != request) {
             // Another list starts at its top, or at the note a link asked for.
             val linked = currentItems.indexOfFirst { it.simperiumKey == noteToShow }
             noteToShow = null
@@ -820,7 +1025,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         } else if (recyclerView.isRestingAtTop()) {
             // Not the view's own scrollToPosition, which also flashes the scrollbar.
             recyclerView.layoutManager?.scrollToPosition(0)
-        } else if (!isCovered) {
+        } else {
             recyclerView.holdPlaceWhenFirstRowMovesUp()
         }
     }
@@ -856,12 +1061,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         )
     }
 
-    fun createNewNote(title: String, label: String) {
+    @JvmOverloads
+    fun createNewNote(title: String, label: String, extraTags: List<String> = emptyList()) {
         if (!isAdded) {
             return
         }
 
-        addNote(title)
+        addNote(title, extraTags)
         AnalyticsTracker.track(
             AnalyticsTracker.Stat.LIST_NOTE_CREATED,
             AnalyticsTracker.CATEGORY_NOTE,
@@ -981,6 +1187,20 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         renamedTag = filter
     }
 
+    // A search narrowed to a tag follows it to its new name, or widens when it is gone.
+    fun onTagsChangedInSearch(names: List<String>, previousName: String?, selected: NoteFilter) {
+        if (!::mViewModel.isInitialized || !mViewModel.isSearching) {
+            return
+        }
+        val scope = mViewModel.activeSearchFilter
+        if (scope is NoteFilter.InTag && scope.tagName !in names) {
+            // A link can have moved the selection elsewhere while the search stayed on its tag.
+            val isRenamed = scope.tagName == previousName && selected is NoteFilter.InTag
+            mViewModel.setSearchScope(if (isRenamed) selected else NoteFilter.AllNotes)
+        }
+        renderSearchChips()
+    }
+
     fun scrollToNote(noteId: String?) {
         if (noteId == null) {
             return
@@ -1038,7 +1258,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         refreshList(true)
     }
 
-    fun addNote(title: String) {
+    @JvmOverloads
+    fun addNote(title: String, extraTags: List<String> = emptyList()) {
         val notesActivity = requireActivity() as NotesActivity
 
         if (!DisplayUtils.isLargeScreenLandscape(notesActivity)) {
@@ -1051,11 +1272,18 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         note.modificationDate = note.creationDate
         note.isMarkdownEnabled = PrefUtils.getBoolPref(getActivity(), PrefUtils.PREF_MARKDOWN_ENABLED, false)
 
-        // Tag the note only when a custom tag is selected. Go by the filter, not the display name, so a
-        // custom tag named like "Trash" or "All Notes" is still applied.
-        val selectedTagFilter = notesActivity.selectedTag.getFilter()
-        if (selectedTagFilter is NoteFilter.InTag) {
-            note.setTagString(selectedTagFilter.tagName)
+        // Tag the note only when a custom tag is selected, or the search is narrowed to one. Go by
+        // the filter, not the display name, so a custom tag named like "Trash" or "All Notes" is
+        // still applied.
+        val searchScope = if (::mViewModel.isInitialized) mViewModel.activeSearchFilter else NoteFilter.AllNotes
+        val activeFilter = searchScope as? NoteFilter.InTag ?: notesActivity.selectedTag.getFilter()
+        if (activeFilter is NoteFilter.InTag) {
+            note.setTagString(activeFilter.tagName)
+        }
+        for (tag in extraTags) {
+            if (tag.isNotBlank()) {
+                note.addTag(tag)
+            }
         }
 
         note.save()
@@ -1099,13 +1327,14 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     fun searchNotes(searchString: String, isSubmit: Boolean) {
-        suggestionLayout.visibility = if (isSubmit) View.GONE else View.VISIBLE
         mViewModel.searchNotes(searchString, isSubmit)
+        renderSearchChips()
     }
 
     fun clearSearch() {
         mViewModel.stopSearching()
-        suggestionLayout.visibility = View.GONE
+        currentSuggestions = emptyList()
+        renderSearchChips()
         if (mViewModel.hasSearchQuery()) {
             mViewModel.clearSearchQuery()
         }
@@ -1127,116 +1356,6 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             isMarkdownEnabled: Boolean,
             isPreviewEnabled: Boolean,
         )
-    }
-
-    private inner class SuggestionAdapter(suggestions: List<Suggestion>) :
-        RecyclerView.Adapter<SuggestionAdapter.ViewHolder>() {
-        private val items = ArrayList(suggestions)
-
-        override fun getItemCount(): Int = items.size
-
-        override fun getItemViewType(position: Int): Int = items[position].type
-
-        @SuppressLint("SetTextI18n")
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            when (holder.viewType) {
-                Suggestion.Type.HISTORY -> {
-                    holder.suggestionText.text = items[position].name
-                    holder.suggestionIcon.setImageResource(R.drawable.ic_history_24dp)
-                    holder.buttonDelete.visibility = View.VISIBLE
-                }
-
-                Suggestion.Type.QUERY -> {
-                    holder.suggestionText.text = items[position].name
-                    holder.suggestionIcon.setImageResource(R.drawable.ic_search_24dp)
-                    holder.buttonDelete.visibility = View.GONE
-                }
-
-                Suggestion.Type.TAG -> {
-                    holder.suggestionText.text = SearchQueryBuilder.TAG_PREFIX + items[position].name
-                    holder.suggestionIcon.setImageResource(R.drawable.ic_tag_24dp)
-                    holder.buttonDelete.visibility = View.GONE
-                }
-            }
-
-            holder.buttonDelete.setOnClickListener {
-                if (!isAdded) {
-                    return@setOnClickListener
-                }
-
-                val item = holder.suggestionText.text.toString()
-                mViewModel.removeRecentSearch(item)
-                Snackbar
-                    .make(requireView(), R.string.snackbar_deleted_recent_search, Snackbar.LENGTH_LONG)
-                    .setAction(getString(R.string.undo)) { mViewModel.restoreRemovedRecentSearch(item) }
-                    .show()
-            }
-            holder.buttonDelete.setOnLongClickListener { v ->
-                if (v.isHapticFeedbackEnabled) {
-                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                }
-
-                Toast.makeText(
-                    context,
-                    requireContext().getString(R.string.description_delete_item),
-                    Toast.LENGTH_SHORT,
-                ).show()
-                true
-            }
-
-            holder.itemView.setOnClickListener {
-                val activity = getActivity()
-                if (activity is NotesActivity) {
-                    activity.submitSearch(holder.suggestionText.text.toString())
-                }
-
-                if (holder.viewType == Suggestion.Type.HISTORY) {
-                    AnalyticsTracker.track(
-                        AnalyticsTracker.Stat.RECENT_SEARCH_TAPPED,
-                        AnalyticsTracker.CATEGORY_SEARCH,
-                        "recent_search_tapped",
-                    )
-                }
-            }
-        }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val itemView = LayoutInflater.from(requireContext())
-                .inflate(R.layout.search_suggestion, parent, false)
-            return ViewHolder(itemView, viewType)
-        }
-
-        private inner class ViewHolder(itemView: View, val viewType: Int) : RecyclerView.ViewHolder(itemView) {
-            val buttonDelete: ImageButton = itemView.findViewById(R.id.suggestion_delete)
-            val suggestionIcon: ImageView = itemView.findViewById(R.id.suggestion_icon)
-            val suggestionText: TextView = itemView.findViewById(R.id.suggestion_text)
-        }
-
-        internal fun updateItems(suggestions: List<Suggestion>) {
-            val diffResult = DiffUtil.calculateDiff(SuggestionDiffCallback(items, suggestions))
-            items.clear()
-            items.addAll(suggestions)
-            diffResult.dispatchUpdatesTo(this)
-        }
-    }
-
-    private class SuggestionDiffCallback(
-        private val oldList: List<Suggestion>,
-        private val newList: List<Suggestion>,
-    ) : DiffUtil.Callback() {
-        override fun areContentsTheSame(itemPositionOld: Int, itemPositionNew: Int): Boolean {
-            val oldName = oldList[itemPositionOld].name
-            return oldName?.equals(newList[itemPositionNew].name, ignoreCase = true) == true
-        }
-
-        override fun areItemsTheSame(itemPositionOld: Int, itemPositionNew: Int): Boolean {
-            val oldName = oldList[itemPositionOld].name
-            return oldName?.equals(newList[itemPositionNew].name, ignoreCase = true) == true
-        }
-
-        override fun getNewListSize(): Int = newList.size
-
-        override fun getOldListSize(): Int = oldList.size
     }
 
     private fun showPopupMenuAtPosition(view: View, noteItem: NoteListItem) {
@@ -1303,6 +1422,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     companion object {
+        private const val MAX_TAG_CHIPS = 20
+        private const val AWAITING_ACCESSIBILITY_FOCUS = "awaiting-accessibility-focus"
+        private const val SYNC_ROWS_INTERVAL_MILLIS = 500L
         private const val STATE_ACTIVATED_NOTE_ID = "activated_note_id"
         const val ACTION_NEW_NOTE = "com.automattic.simplenote.NEW_NOTE"
 

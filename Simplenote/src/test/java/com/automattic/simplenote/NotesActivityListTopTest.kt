@@ -310,22 +310,6 @@ class NotesActivityListTopTest {
     }
 
     @Test
-    fun aChangeArrivingBehindTheSearchSuggestionsKeepsThePlace() {
-        launch()
-        scrollTo(10)
-        val search = searchItem()
-
-        search.expandActionView()
-        ScreenshotHarness.settle()
-        refresh(notes + "synced")
-        search.collapseActionView()
-        ScreenshotHarness.settle()
-        await(rows)
-
-        assertEquals("note10", firstVisible())
-    }
-
-    @Test
     fun aRenamedTagKeepsItsPlace() {
         launch()
         selectWorkTag()

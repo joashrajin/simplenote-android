@@ -96,7 +96,7 @@ class NotesActivityCharacterizationTest {
         assertEquals(View.GONE, fab(activity).visibility)
         assertEquals(appContext().getString(R.string.empty_notes_search), emptyText(activity))
         assertEquals(
-            appContext().getString(R.string.empty_notes_search_button, ""),
+            appContext().getString(R.string.empty_notes_search_button_default),
             emptyButtonText(activity)
         )
     }

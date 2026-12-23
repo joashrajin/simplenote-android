@@ -4,14 +4,21 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
 import android.os.Looper
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.SystemClock
 import android.view.ActionMode
+import android.view.InputDevice
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ListView
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.widget.ImageButton
+import android.widget.ListView
 import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -26,6 +33,8 @@ import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.automattic.simplenote.viewmodels.SuggestionsUpdate
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import dagger.hilt.android.internal.managers.ActivityComponentManager
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -49,8 +58,8 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
 import org.robolectric.Robolectric
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
@@ -265,47 +274,48 @@ class NoteListFragmentGapsTest {
         assertNull(clipboardText(activity))
     }
 
-    // Search suggestions
+    // Inline search filter chips
 
     @Test
-    fun typingShowsTheQueryAndMatchingTagSuggestions() {
+    fun typingShowsMatchingTagChipsWhileKeepingNoteListVisible() {
         val (_, fragment) = launch()
+        deliver(fragment, listOf(first))
 
         fragment.searchNotes("re", isSubmit = false)
         idle()
 
-        assertEquals(View.VISIBLE, suggestionLayout(fragment).visibility)
-        val rows = suggestionRows(fragment)
-        assertEquals("re", rows.first().text)
-        assertEquals(SearchQueryBuilder.TAG_PREFIX + "Recipes", rows[1].text)
-        assertTrue(rows.all { it.deleteVisibility == View.GONE })
+        assertEquals(View.VISIBLE, searchChipStrip(fragment).visibility)
+        assertEquals(View.VISIBLE, fragment.requireView().findViewById<View>(android.R.id.list).visibility)
+        val chips = searchChips(fragment)
+        assertEquals(SearchQueryBuilder.TAG_PREFIX + "Recipes", chips.first().text.toString())
+        assertTrue(chips.all { !it.isCloseIconVisible })
     }
 
     @Test
-    fun submittingOrClearingTheSearchHidesTheSuggestions() {
+    fun clearingTheSearchHidesTheFilterChipStrip() {
         val (_, fragment) = launch()
         fragment.searchNotes("re", isSubmit = false)
         idle()
+        assertEquals(View.VISIBLE, searchChipStrip(fragment).visibility)
 
-        fragment.searchNotes("re", isSubmit = true)
-        assertEquals(View.GONE, suggestionLayout(fragment).visibility)
-
-        fragment.searchNotes("re", isSubmit = false)
         fragment.clearSearch()
-        assertEquals(View.GONE, suggestionLayout(fragment).visibility)
+        idle()
+        assertEquals(View.GONE, searchChipStrip(fragment).visibility)
     }
 
     @Test
-    fun recentSearchRowsCanBeDeletedWithAnUndoableSnackbar() {
+    fun recentSearchChipsCanBeDeletedWithAnUndoableSnackbar() {
         val (activity, fragment) = launch()
+        fragment.searchNotes("", isSubmit = false)
         postSuggestions(fragment, SuggestionsUpdate(listOf(Suggestion("groceries", Suggestion.Type.HISTORY)), true))
         idle()
 
-        val row = suggestionRows(fragment).single()
-        assertEquals("groceries", row.text)
-        assertEquals(View.VISIBLE, row.deleteVisibility)
+        val chip = searchChips(fragment).single()
+        assertEquals("groceries", chip.text.toString())
+        assertTrue(chip.isCloseIconVisible)
+        assertEquals(activity.getString(R.string.description_delete_item), chip.closeIconContentDescription?.toString())
 
-        row.view.findViewById<ImageButton>(R.id.suggestion_delete).performClick()
+        chip.performCloseIconClick()
         idle()
 
         val snackbarText = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
@@ -314,35 +324,90 @@ class NoteListFragmentGapsTest {
     }
 
     @Test
-    fun longPressingTheDeleteButtonExplainsIt() {
+    fun aRecentSearchChipAndItsRemoveIconBothHaveRoomForAFingerAndAName() {
         val (activity, fragment) = launch()
-        postSuggestions(fragment, SuggestionsUpdate(listOf(Suggestion("groceries", Suggestion.Type.HISTORY)), true))
+        fragment.searchNotes("", isSubmit = false)
+        postSuggestions(fragment, SuggestionsUpdate(listOf(Suggestion("a", Suggestion.Type.HISTORY)), true))
         idle()
+        val chip = drawn(searchChips(fragment).single())
+        val target = fragment.resources.getDimensionPixelSize(R.dimen.minimum_target)
+        var searches = 0
+        chip.setOnClickListener { searches++ }
 
-        suggestionRows(fragment).single().view.findViewById<ImageButton>(R.id.suggestion_delete).performLongClick()
+        assertTrue(chip.height >= target)
+        assertTrue(chip.width >= 2 * target)
+        assertEquals("a", chip.text.toString())
+        assertEquals(
+            activity.getString(R.string.description_delete_item),
+            chip.accessibilityNodeProvider!!.createAccessibilityNodeInfo(1)!!.contentDescription.toString(),
+        )
 
-        assertEquals(activity.getString(R.string.description_delete_item), ShadowToast.getTextOfLatestToast())
+        // Just outside the square the chip is still the search.
+        tap(chip, chip.width - target - 2f, 1f)
+        assertEquals(1, searches)
+        assertNull(activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text))
+
+        // The square's far corner is well off the icon as drawn.
+        tap(chip, chip.width - target + 1f, 1f)
+        assertEquals(1, searches)
+        assertNotNull(activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text))
     }
 
     @Test
-    fun tappingARecentSearchIsTrackedButAQueryRowIsNot() {
+    fun exploringByTouchFindsTheRemoveIconAcrossItsSquare() {
+        val (activity, fragment) = launch()
+        fragment.searchNotes("", isSubmit = false)
+        postSuggestions(fragment, SuggestionsUpdate(listOf(Suggestion("groceries", Suggestion.Type.HISTORY)), true))
+        idle()
+        val chip = drawn(searchChips(fragment).single())
+        val target = fragment.resources.getDimensionPixelSize(R.dimen.minimum_target)
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).apply {
+            setEnabled(true)
+            setTouchExplorationEnabled(true)
+        }
+        val spoken = mutableListOf<String>()
+        (chip.parent as ViewGroup).accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onRequestSendAccessibilityEvent(
+                host: ViewGroup,
+                child: View,
+                event: AccessibilityEvent,
+            ): Boolean {
+                if (event.eventType == AccessibilityEvent.TYPE_VIEW_HOVER_ENTER) {
+                    spoken += event.contentDescription?.toString() ?: event.text.joinToString()
+                }
+                return false
+            }
+        }
+
+        val now = SystemClock.uptimeMillis()
+        val hover = MotionEvent.obtain(now, now, MotionEvent.ACTION_HOVER_ENTER, chip.width - target + 1f, 1f, 0)
+        hover.source = InputDevice.SOURCE_TOUCHSCREEN
+        chip.dispatchGenericMotionEvent(hover)
+        hover.recycle()
+
+        assertEquals(listOf(activity.getString(R.string.description_delete_item)), spoken)
+    }
+
+    @Test
+    fun tappingARecentSearchChipIsTrackedButATagChipIsNot() {
         val (_, fragment) = launch()
+        fragment.searchNotes("", isSubmit = false)
         postSuggestions(
             fragment,
             SuggestionsUpdate(
-                listOf(Suggestion("groceries", Suggestion.Type.HISTORY), Suggestion("gro", Suggestion.Type.QUERY)),
+                listOf(Suggestion("groceries", Suggestion.Type.HISTORY), Suggestion("Recipes", Suggestion.Type.TAG)),
                 isRecentSearches = false,
             ),
         )
         idle()
 
-        suggestionRows(fragment)[1].view.performClick()
+        searchChips(fragment)[1].performClick()
         analytics.verify(
             { AnalyticsTracker.track(eq(AnalyticsTracker.Stat.RECENT_SEARCH_TAPPED), any(), any()) },
             never(),
         )
 
-        suggestionRows(fragment)[0].view.performClick()
+        searchChips(fragment)[0].performClick()
         analytics.verify {
             AnalyticsTracker.track(
                 AnalyticsTracker.Stat.RECENT_SEARCH_TAPPED,
@@ -411,20 +476,28 @@ class NoteListFragmentGapsTest {
         return list.findViewHolderForAdapterPosition(position)!!.itemView
     }
 
-    private fun suggestionLayout(fragment: NoteListFragment): View =
-        fragment.requireView().findViewById(R.id.suggestion_layout)
+    // A chip knows where its icon is once it has been drawn, as it has been before anyone can touch it.
+    private fun drawn(chip: Chip): Chip {
+        chip.draw(Canvas(Bitmap.createBitmap(chip.width, chip.height, Bitmap.Config.ARGB_8888)))
+        return chip
+    }
 
-    private fun suggestionRows(fragment: NoteListFragment): List<SuggestionRow> {
-        val list = fragment.requireView().findViewById<RecyclerView>(R.id.suggestion_list)
-        layOut(list)
-        return (0 until list.adapter!!.itemCount).map { position ->
-            val view = list.findViewHolderForAdapterPosition(position)!!.itemView
-            SuggestionRow(
-                view,
-                view.findViewById<TextView>(R.id.suggestion_text).text.toString(),
-                view.findViewById<View>(R.id.suggestion_delete).visibility,
-            )
+    private fun tap(view: View, x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { action ->
+            val event = MotionEvent.obtain(now, now, action, x, y, 0)
+            view.dispatchTouchEvent(event)
+            event.recycle()
         }
+        idle()
+    }
+
+    private fun searchChipStrip(fragment: NoteListFragment): View =
+        fragment.requireView().findViewById(R.id.search_chip_strip)
+
+    private fun searchChips(fragment: NoteListFragment): List<Chip> {
+        val group = fragment.requireView().findViewById<ChipGroup>(R.id.search_chip_group)
+        return (0 until group.childCount).map { group.getChildAt(it) as Chip }
     }
 
     private fun layOut(list: RecyclerView) {

@@ -26,26 +26,33 @@ class SearchSuggestionOverlayAccessibilityTest {
 
         try {
             val root = LayoutInflater.from(activity).inflate(R.layout.fragment_notes_list, null) as ViewGroup
-            val overlay = root.findViewById<ViewGroup>(R.id.suggestion_layout)
-            val suggestion = TextView(activity).apply {
-                contentDescription = "Suggestion"
+            val chipStrip = root.findViewById<ViewGroup>(R.id.search_chip_strip)
+            val chipScroll = root.findViewById<ViewGroup>(R.id.search_chip_scroll)
+            val chipGroup = root.findViewById<ViewGroup>(R.id.search_chip_group)
+            val noteList = root.findViewById<View>(android.R.id.list)
+            val chip = TextView(activity).apply {
+                contentDescription = "tag:work"
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             }
 
             activity.setContentView(root)
-            overlay.visibility = View.VISIBLE
-            overlay.addView(suggestion)
+            chipStrip.visibility = View.VISIBLE
+            chipGroup.addView(chip)
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(1_000, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(2_000, View.MeasureSpec.EXACTLY),
+            )
+            root.layout(0, 0, 1_000, 2_000)
 
-            val accessibleChildren = arrayListOf<View>()
-            root.addChildrenForAccessibility(accessibleChildren)
+            val rootChildren = arrayListOf<View>()
+            root.addChildrenForAccessibility(rootChildren)
+            val chipChildren = arrayListOf<View>()
+            chipGroup.addChildrenForAccessibility(chipChildren)
 
-            assertTrue(overlay.isClickable)
-            assertTrue(overlay.isFocusable)
-            assertFalse(overlay.isImportantForAccessibility)
-            assertTrue(overlay.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO)
-            assertTrue(suggestion.isImportantForAccessibility)
-            assertFalse(accessibleChildren.contains(overlay))
-            assertTrue(accessibleChildren.contains(suggestion))
+            assertTrue(chip.isImportantForAccessibility)
+            assertTrue(rootChildren.contains(chipScroll))
+            assertTrue(chipChildren.contains(chip))
+            assertTrue(noteList.visibility == View.VISIBLE)
         } finally {
             controller.pause().stop().destroy()
         }

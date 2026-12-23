@@ -136,7 +136,9 @@ class NoteEditorActivityHistoryRestoreTest {
         historySheet()!!.beginRevisionsRequest()
 
         RuntimeEnvironment.setQualifiers("+night")
-        controller.configurationChange(Configuration(application.resources.configuration))
+        // Robolectric's configurationChange() resumes the rebuilt activity without attaching its window,
+        // so ViewPager2 does not lay out until visible() is called.
+        controller.configurationChange(Configuration(application.resources.configuration)).visible()
 
         assertTheOpenSheetClosesOnceTheRevisionsTimeOut()
     }
@@ -146,7 +148,7 @@ class NoteEditorActivityHistoryRestoreTest {
         val activityBefore = controller.get()
 
         RuntimeEnvironment.setQualifiers("+night")
-        controller.configurationChange(Configuration(application.resources.configuration))
+        controller.configurationChange(Configuration(application.resources.configuration)).visible()
 
         // NoteEditorActivity does not handle a uiMode change, so the system rebuilds it.
         assertNotSame(activityBefore, controller.get())
@@ -260,7 +262,7 @@ class NoteEditorActivityHistoryRestoreTest {
         application.registerActivityLifecycleCallbacks(callbacks)
         try {
             RuntimeEnvironment.setQualifiers("+night")
-            controller.configurationChange(Configuration(application.resources.configuration))
+            controller.configurationChange(Configuration(application.resources.configuration)).visible()
         } finally {
             application.unregisterActivityLifecycleCallbacks(callbacks)
         }

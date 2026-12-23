@@ -496,6 +496,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             mViewPager!!.currentItem == INDEX_TAB_PREVIEW
     }
 
+    fun isEditorBehindPreview(): Boolean = mViewPager?.currentItem == INDEX_TAB_PREVIEW
+
+    fun isShowingHistoryRevision(): Boolean = mNoteEditorFragment?.isHistoryPreviewActive() == true
+
     fun showTabs() {
         mTabLayout!!.visibility = View.VISIBLE
         mViewPager!!.isPagingEnabled = true

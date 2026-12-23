@@ -179,7 +179,10 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
 
     override fun onNoteModifiedRemotely(refreshed: Note) {
         mNote = refreshed
-        updateMarkdown(refreshed.content)
+        // Preview goes on showing the History revision that Restore would save.
+        if ((activity as? NoteEditorActivity)?.isShowingHistoryRevision() != true) {
+            updateMarkdown(refreshed.content)
+        }
         activity?.invalidateMenu()
     }
 

@@ -747,13 +747,45 @@ class NoteEditorFragment :
         }
     }
 
+    // The Preview tab hides the editor without resuming it, while the menu there acts on the editor's note.
+    private fun isBehindPreviewTab(): Boolean = (activity as? NoteEditorActivity)?.isEditorBehindPreview() == true
+
+    private fun startHearingOfChanges() {
+        mNoteEditorStreams!!.startChangeCollection(this)
+        mNotesBucket.addOnBeforeUpdateObjectListener(this)
+        AppLog.add(Type.SYNC, "Added note bucket listener (NoteEditorFragment)")
+    }
+
+    private fun stopHearingOfChanges() {
+        mNoteEditorStreams!!.stopChangeCollection()
+        mNotesBucket.removeOnBeforeUpdateObjectListener(this)
+        AppLog.add(Type.SYNC, "Removed note bucket listener (NoteEditorFragment)")
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (isBehindPreviewTab()) {
+            startHearingOfChanges()
+            refreshTagsChangedElsewhere()
+            showNoteChangedWhileAway()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // As onPause does for the Edit tab: a confirmation can go unheard from here on, and the timeout would then
+        // reverse the publish or unpublish.
+        mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
+        if (isBehindPreviewTab()) {
+            stopHearingOfChanges()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         checkWebView()
         mIsPaused = false
-        mNoteEditorStreams!!.startChangeCollection(this)
-        mNotesBucket.addOnBeforeUpdateObjectListener(this)
-        AppLog.add(Type.SYNC, "Added note bucket listener (NoteEditorFragment)")
+        startHearingOfChanges()
         refreshTagsChangedElsewhere()
         mTagInput!!.setOnTagAddedListener(this)
         showNoteChangedWhileAway()
@@ -840,7 +872,9 @@ class NoteEditorFragment :
     private fun showStoredNoteChangedWhileAway(storedNote: Note) {
         val contentEditText = mContentEditText ?: return
 
-        if (!isResumed || mIsLoadingNote || mNote?.simperiumKey != storedNote.simperiumKey) {
+        if ((!isResumed && !isBehindPreviewTab()) || mIsLoadingNote ||
+            mNote?.simperiumKey != storedNote.simperiumKey
+        ) {
             return
         }
 
@@ -1410,7 +1444,7 @@ class NoteEditorFragment :
     }
 
     // A sheet that went without telling the editor, e.g. one its host dismissed, no longer holds the preview.
-    private fun isHistoryPreviewActive(): Boolean = mIsHistoryPreviewActive && mHistoryBottomSheet?.isAdded == true
+    internal fun isHistoryPreviewActive(): Boolean = mIsHistoryPreviewActive && mHistoryBottomSheet?.isAdded == true
 
     // Applies a remote update held back while the history sheet was showing. Returns false if there was none.
     private fun refreshRemoteUpdateHeldDuringHistory(): Boolean {
@@ -2381,10 +2415,8 @@ class NoteEditorFragment :
     }
 
     override fun onNoteSaved(note: Note) {
-        if (mIsPaused) {
-            mNoteEditorStreams!!.stopChangeCollection()
-            mNotesBucket.removeOnBeforeUpdateObjectListener(this)
-            AppLog.add(Type.SYNC, "Removed note bucket listener (NoteEditorFragment)")
+        if (mIsPaused && !isBehindPreviewTab()) {
+            stopHearingOfChanges()
         }
 
         AppLog.add(

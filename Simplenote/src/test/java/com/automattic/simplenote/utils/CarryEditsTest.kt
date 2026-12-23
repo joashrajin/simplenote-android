@@ -122,7 +122,10 @@ class CarryEditsTest {
             "- [ ] milk (oat)\n- [ ] eggs",
             carryEdits("- [ ] milk", "- [ ] milk\n- [ ] eggs", "- [ ] milk (oat)")
         )
-        assertEquals("Call mom today\nCall dad today", carryEdits("Call mom", "Call mom today", "Call mom\nCall dad today"))
+        assertEquals(
+            "Call mom today\nCall dad today",
+            carryEdits("Call mom", "Call mom today", "Call mom\nCall dad today")
+        )
         assertEquals(
             "- [ ] b tea\n- [ ] green tea",
             carryEdits("- [ ] b", "- [ ] b tea", "- [ ] b\n- [ ] green tea")
@@ -131,7 +134,10 @@ class CarryEditsTest {
 
     @Test
     fun aLineAddedByOneSideDoesNotTakeWhatTheOtherTypesOnTheNextOne() {
-        assertEquals("Shopping\neggs\noat milk", carryEdits("Shopping\nmilk", "Shopping\noat milk", "Shopping\neggs\nmilk"))
+        assertEquals(
+            "Shopping\neggs\noat milk",
+            carryEdits("Shopping\nmilk", "Shopping\noat milk", "Shopping\neggs\nmilk")
+        )
         assertEquals("bread\noat milk\nrice", carryEdits("milk\nrice", "bread\nrice", "milk\noat milk\nrice"))
         assertEquals("bread\noat milk", carryEdits("milk", "bread", "milk\noat milk"))
     }
@@ -144,7 +150,8 @@ class CarryEditsTest {
     @Test
     fun aVeryLongWordDoesNotCutOffTheNote() {
         val blob = "a".repeat(600_000)
-        assertEquals("Intro $blob end remote", carryEdits("intro $blob end", "Intro $blob end", "intro $blob end remote"))
+        val merged = carryEdits("intro $blob end", "Intro $blob end", "intro $blob end remote")
+        assertEquals("Intro $blob end remote", merged)
     }
 
     // Each side changes lines of its own and adds lines, so every line has to come out whole.

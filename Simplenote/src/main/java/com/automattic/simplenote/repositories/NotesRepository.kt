@@ -36,6 +36,9 @@ import java.util.Calendar
 interface NotesRepository {
     suspend fun search(request: NoteSearchRequest): NoteQueryResult
 
+    /** [request] to read in parts, or null when [search] is to read it whole. */
+    suspend fun openTextSearch(request: NoteSearchRequest): TextSearch? = null
+
     /** The note as last saved, even if the bucket hasn't stored that save yet. */
     suspend fun getNote(key: String): Note?
 

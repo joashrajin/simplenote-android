@@ -63,6 +63,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowToast
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -335,12 +336,19 @@ class NoteListFragmentGapsTest {
         chip.setOnClickListener { searches++ }
 
         assertTrue(chip.height >= target)
-        assertTrue(chip.width >= 2 * target)
+        // The middle of the chip and its label are outside the square.
+        assertTrue(chip.width - target > chip.width / 2)
+        assertTrue(chip.compoundPaddingRight >= target)
         assertEquals("a", chip.text.toString())
         assertEquals(
             activity.getString(R.string.description_delete_item),
             chip.accessibilityNodeProvider!!.createAccessibilityNodeInfo(1)!!.contentDescription.toString(),
         )
+
+        // A tap in the middle searches.
+        tap(chip, chip.width / 2f, chip.height / 2f)
+        assertEquals(1, searches)
+        searches = 0
 
         // Just outside the square the chip is still the search.
         tap(chip, chip.width - target - 2f, 1f)
@@ -351,6 +359,20 @@ class NoteListFragmentGapsTest {
         tap(chip, chip.width - target + 1f, 1f)
         assertEquals(1, searches)
         assertNotNull(activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text))
+    }
+
+    @Test
+    // Text has its real width only when it is drawn natively.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theRemoveSquareOfALongerRecentSearchChipIsClearOfItsLabel() {
+        val (_, fragment) = launch()
+        fragment.searchNotes("", isSubmit = false)
+        postSuggestions(fragment, SuggestionsUpdate(listOf(Suggestion("meeting notes", Suggestion.Type.HISTORY)), true))
+        idle()
+        val chip = drawn(searchChips(fragment).single())
+        val target = fragment.resources.getDimensionPixelSize(R.dimen.minimum_target)
+
+        assertTrue(chip.compoundPaddingLeft + chip.layout.getLineRight(0) <= chip.width - target)
     }
 
     @Test

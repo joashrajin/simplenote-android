@@ -1,0 +1,205 @@
+package com.automattic.simplenote
+
+import android.os.Looper
+import androidx.lifecycle.Observer
+import androidx.preference.PreferenceManager
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.search.NoteFilter
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.viewmodels.NoteListUpdate
+import com.automattic.simplenote.viewmodels.NoteListViewModel
+import org.junit.After
+import org.junit.AfterClass
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.BeforeClass
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
+import java.util.Calendar
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+
+/** A search over more notes than a screen shows, on the app's own database. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class NotesActivitySearchPagesTest {
+    private lateinit var application: Simplenote
+    private lateinit var controller: ActivityController<NotesActivity>
+    private val updates = mutableListOf<NoteListUpdate>()
+    private val observer = Observer<NoteListUpdate> { updates.add(it) }
+    private val keys = List(NOTES) { "note%03d".format(it) }
+
+    @Before
+    fun openTheList() {
+        // Rows are in the list as soon as they are submitted.
+        NoteListAdapter.setDiffExecutorForTesting(Executor(Runnable::run))
+        application = ApplicationProvider.getApplicationContext()
+        // The application cancels its sync worker when an activity resumes.
+        WorkManagerTestInitHelper.initializeTestWorkManager(application)
+        PreferenceManager.getDefaultSharedPreferences(application).edit()
+            .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
+            .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, false)
+            .commit()
+        // Newest first, so the list shows them in this order.
+        keys.forEachIndexed { index, key ->
+            val note: Note = application.mBuckets.notes.newObject(key)
+            note.content = "Title $index\nA needle among the hay of note $index"
+            note.creationDate = Calendar.getInstance().apply { add(Calendar.MINUTE, -index - 1) }
+            note.modificationDate = note.creationDate
+            note.save()
+        }
+        waitUntil("the notes are stored") { application.mBuckets.notes.count() == NOTES }
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        viewModel().noteList.observeForever(observer)
+        waitUntil("the list") { updates.any { it.items.size == NOTES } }
+    }
+
+    @After
+    fun close() {
+        viewModel().noteList.removeObserver(observer)
+        runCatching { controller.pause().stop().destroy() }
+        NoteListAdapter.setDiffExecutorForTesting(null)
+    }
+
+    @Test
+    fun aSearchShowsItsFirstRowsBeforeAllOfThem() {
+        search("needle")
+
+        val delivered = updates.filter { it.searchSnapshot == "needle" }
+        assertEquals(listOf(FIRST_ROWS, NOTES), delivered.map { it.items.size })
+        assertEquals(keys.take(FIRST_ROWS), delivered.first().items.map { it.simperiumKey })
+        assertEquals(keys, delivered.last().items.map { it.simperiumKey })
+        assertTrue(delivered.all { update -> update.items.all { it.matchOffsets != null } })
+        assertTrue(delivered.first().items.first().matchedContent!!.contains("<match>needle</match>"))
+    }
+
+    @Test
+    fun aSearchThatIsShownIsNotCutShortWhenItIsReadAgain() {
+        search("needle")
+        updates.clear()
+
+        viewModel().refreshListForSearch()
+        waitUntil("the list again") { updates.any { it.searchSnapshot == "needle" } }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertEquals(listOf(NOTES), updates.map { it.items.size }.distinct())
+    }
+
+    @Test
+    fun aSelectionWaitsForAllOfTheNextSearch() {
+        search("needle")
+        val adapter = fragment().mNotesAdapter
+        val position = adapter.currentList.indexOfFirst { it.item.simperiumKey == keys[100] }
+        fragment().onNoteLongClick(adapter.currentList[position].item, position)
+        val shownWithFirstRows = mutableListOf<Int>()
+        viewModel().noteList.observeForever { update ->
+            // The fragment hears of it first. Bulk actions go over its list.
+            if (update.isPartial) {
+                shownWithFirstRows.add(ReflectionHelpers.getField<List<Any>>(fragment(), "currentItems").size)
+            }
+        }
+
+        search("need")
+
+        assertEquals(listOf(NOTES), shownWithFirstRows)
+        assertEquals(setOf(keys[100]), ReflectionHelpers.getField<Set<String>>(fragment(), "selectedKeys"))
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "+sw800dp-w1280dp-h800dp-land")
+    fun theFirstRowsOfASearchDoNotMoveThePaneOffANoteBelowThem() {
+        keys.forEach { key ->
+            val note = application.mBuckets.notes.get(key)
+            note.isDeleted = true
+            note.save()
+        }
+        waitUntil("the notes are trashed") { keys.all { application.mBuckets.notes.get(it).isDeleted } }
+        search("needle") { viewModel().setSearchScope(NoteFilter.Trash) }
+        fragment().setNoteSelected(keys[100])
+
+        search("need")
+
+        assertEquals(keys[100], ReflectionHelpers.getField<String>(fragment(), "activatedNoteId"))
+    }
+
+    @Test
+    fun theFirstRowsReplaceALongListAtOnce() {
+        repeat(LONG_LIST) { index ->
+            val note: Note = application.mBuckets.notes.newObject("other$index")
+            note.content = "Nothing to find"
+            note.save()
+        }
+        waitUntil("the other notes are stored") { application.mBuckets.notes.count() == NOTES + LONG_LIST }
+        updates.clear()
+        viewModel().refreshList(NoteFilter.AllNotes, false)
+        waitUntil("the long list") { updates.any { it.items.size == NOTES + LONG_LIST } }
+        val adapter = fragment().mNotesAdapter
+        waitUntil("its rows") { adapter.currentList.size == NOTES + LONG_LIST }
+        val rowsAfterTheFirst = mutableListOf<Int>()
+        viewModel().noteList.observeForever { update ->
+            if (update.isPartial) rowsAfterTheFirst.add(adapter.currentList.size)
+        }
+
+        search("needle")
+
+        // Not left to a comparison of the two lists, which takes long with thousands of notes.
+        assertEquals(listOf(FIRST_ROWS), rowsAfterTheFirst)
+    }
+
+    private fun fragment(): NoteListFragment = controller.get().getNoteListFragment()
+
+    private fun viewModel(): NoteListViewModel =
+        ReflectionHelpers.getField(fragment(), "mViewModel")
+
+    private fun search(text: String, then: () -> Unit = {}) {
+        updates.clear()
+        fragment().searchNotes(text, true)
+        then()
+        waitUntil("every match") {
+            updates.lastOrNull()?.let { it.searchSnapshot == text && it.items.size == NOTES && !it.isPartial } == true
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun waitUntil(what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (!condition()) {
+            assertTrue("Never saw $what", System.nanoTime() < deadline)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            Thread.sleep(10)
+        }
+    }
+
+    companion object {
+        private const val NOTES = 120
+        private const val FIRST_ROWS = 50
+        private const val LONG_LIST = 500
+
+        // The Simperium client loads a key store of this old kind for its pinned certificates.
+        private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
+
+        @JvmStatic
+        @BeforeClass
+        fun allowSimperiumTrustStore() {
+            System.setProperty(BKS_V1_PROPERTY, "true")
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun restoreTrustStoreDefault() {
+            System.clearProperty(BKS_V1_PROPERTY)
+        }
+    }
+}

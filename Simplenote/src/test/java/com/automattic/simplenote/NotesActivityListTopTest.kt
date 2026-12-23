@@ -239,6 +239,32 @@ class NotesActivityListTopTest {
     }
 
     @Test
+    fun aScrolledListKeepsItsPlaceWhenItsFirstNoteMovesDown() {
+        launch()
+        scrollTo(10, offset = -40)
+        val secondTop = layoutManager().findViewByPosition(11)!!.top
+
+        // As when the oldest first order holds the note being edited in the pane.
+        refresh(notes - "note10" + "note10")
+
+        // The notes below it stay where they are.
+        assertEquals(secondTop, layoutManager().findViewByPosition(10)?.top)
+        assertEquals("note11", fragment().mNotesAdapter.currentList[10].item.simperiumKey)
+    }
+
+    @Test
+    fun aScrolledListKeepsItsPlaceWhenItsFirstNoteSwapsWithTheNext() {
+        launch()
+        scrollTo(10, offset = -40)
+        val secondTop = layoutManager().findViewByPosition(11)!!.top
+
+        refresh(notes.take(10) + "note11" + "note10" + notes.drop(12))
+
+        val second = fragment().mNotesAdapter.currentList.indexOfFirst { it.item.simperiumKey == "note11" }
+        assertEquals(secondTop, layoutManager().findViewByPosition(second)?.top)
+    }
+
+    @Test
     fun theFirstTwoNotesInSightMovingAwayTogetherKeepThePlace() {
         launch()
         scrollTo(10, offset = -40)

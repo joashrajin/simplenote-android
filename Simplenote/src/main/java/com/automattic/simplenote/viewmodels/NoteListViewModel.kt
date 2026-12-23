@@ -13,6 +13,7 @@ import com.automattic.simplenote.models.Suggestion
 import com.automattic.simplenote.models.isCausedByChangedRows
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.TextSearch
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.search.NoteFilter
@@ -192,6 +193,10 @@ class NoteListViewModel @Inject constructor(
     private suspend fun loadList(request: NoteSearchRequest, fromNavSelect: Boolean): NoteListUpdate {
         // Which list this is. No query and a blank one read the same notes.
         val list = request.copy(rawSearch = request.rawSearch.orEmpty().ifBlank { "" })
+        val textSearch = notesRepository.openTextSearch(request)
+        if (textSearch != null) {
+            return loadInParts(textSearch, request.rawSearch, list, fromNavSelect)
+        }
         val result = notesRepository.search(request)
         // Nothing of a cancelled refresh is shown, even if its read came back.
         if (!currentCoroutineContext().isActive) {
@@ -204,6 +209,36 @@ class NoteListViewModel @Inject constructor(
 
             NoteQueryResult.InvalidQuery -> NoteListUpdate(emptyList(), null, fromNavSelect, list)
         }
+    }
+
+    private suspend fun loadInParts(
+        search: TextSearch,
+        searchSnapshot: String?,
+        list: NoteSearchRequest,
+        fromNavSelect: Boolean,
+    ): NoteListUpdate {
+        val keys = search.keys
+        val items = ArrayList<NoteListItem>(keys.size)
+        var firstRows = 0
+        // A list that isn't showing yet shows its first rows at once. One that is stays until all of it is read again.
+        if (_noteList.value?.request != list && keys.size > FIRST_ROWS) {
+            firstRows = FIRST_ROWS
+            items += readRows(search, keys.subList(0, firstRows))
+            currentCoroutineContext().ensureActive()
+            _noteList.value =
+                NoteListUpdate(ArrayList(items), searchSnapshot, fromNavSelect, list, isPartial = true)
+            // While keys keep coming, the rest isn't read at all.
+            delay(REST_DELAY_MILLIS)
+        }
+        for (chunk in keys.subList(firstRows, keys.size).chunked(REST_CHUNK_ROWS)) {
+            items += readRows(search, chunk)
+        }
+        return NoteListUpdate(items, searchSnapshot, fromNavSelect && firstRows == 0, list)
+    }
+
+    private suspend fun readRows(search: TextSearch, keys: List<String>): List<NoteListItem> {
+        val rows = readCursorItems(search.rows(keys)).associateBy { it.simperiumKey }
+        return keys.mapNotNull(rows::get)
     }
 
     internal suspend fun readCursorItems(cursor: Bucket.ObjectCursor<Note>): List<NoteListItem> {
@@ -442,6 +477,12 @@ class NoteListViewModel @Inject constructor(
     companion object {
         const val MATCH_OFFSETS_COLUMN = "match_offsets"
         const val SEARCH_DEBOUNCE_MS = 150L
+        // More than a screen holds.
+        const val FIRST_ROWS = 50
+        // Longer than the pause between two typed keys.
+        const val REST_DELAY_MILLIS = 300L
+        // Few enough that one is read in a moment, and fits a cursor window.
+        const val REST_CHUNK_ROWS = 500
     }
 }
 
@@ -455,6 +496,8 @@ class NoteListUpdate(
     val searchSnapshot: String?,
     val isFromNavSelect: Boolean,
     val request: NoteSearchRequest? = null,
+    /** Only the first rows of a search. All of them follow. */
+    val isPartial: Boolean = false,
 ) {
     private val sideEffectsConsumed = AtomicBoolean(false)
 

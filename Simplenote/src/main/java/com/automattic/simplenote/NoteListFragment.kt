@@ -119,6 +119,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     val searchScope: NoteFilter
         get() = mViewModel.activeSearchFilter
     private var currentItems: List<NoteListItem> = emptyList()
+
+    // The last list that had all of its notes, which shows where one that left it was.
+    private var completeItems: List<NoteListItem> = emptyList()
     private var currentRequest: NoteSearchRequest? = null
     private var shownRequest: NoteSearchRequest? = null
 
@@ -798,8 +801,12 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                     chip.chipIcon = ContextCompat.getDrawable(requireContext(), R.drawable.ic_history_24dp)
                     chip.isChipIconVisible = true
                     chip.isCloseIconVisible = true
-                    // Room for the chip itself beside the square that removes it.
-                    chip.minWidth = 2 * resources.getDimensionPixelSize(R.dimen.minimum_target)
+                    // The square that removes it stays clear of the label, and of the middle of a short chip.
+                    val square = resources.getDimensionPixelSize(R.dimen.minimum_target)
+                    chip.textEndPadding = square - chip.closeIconStartPadding - chip.closeIconSize -
+                        chip.closeIconEndPadding - chip.chipEndPadding
+                    // Set after the padding, which would put back the smallest width of a touch target.
+                    chip.minWidth = resources.getDimensionPixelSize(R.dimen.recent_search_chip_min_width)
                     chip.closeIconContentDescription = getString(R.string.description_delete_item)
                     chip.setOnCloseIconClickListener {
                         if (!isAdded) {
@@ -889,11 +896,22 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             return
         }
 
+        // The first rows of a search are only something to look at while the rest is read. Selected notes, and a
+        // place held through a rename, wait for all of it.
+        if (update.isPartial && (selectedKeys.isNotEmpty() || update.request?.filter == renamedTag)) {
+            return
+        }
+
         renderedSearchSnapshot = update.searchSnapshot
-        val previousItems = currentItems
+        // A note opened from the first rows of a search may be new since the last complete list.
+        val previousItems = completeItems.takeIf { items -> items.any { it.simperiumKey == activatedNoteId } }
+            ?: currentItems
         currentItems = update.items
         currentRequest = update.request
-        pruneSelectionToCurrentItems()
+        if (!update.isPartial) {
+            completeItems = update.items
+            pruneSelectionToCurrentItems()
+        }
         updateEmptyView(currentItems.isEmpty())
 
         if (update.consumeSideEffects()) {
@@ -910,7 +928,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 } else {
                     pendingSelectFirstNote = true
                 }
-            } else if (DisplayUtils.isLargeScreenLandscape(activity)) {
+            } else if (!update.isPartial && DisplayUtils.isLargeScreenLandscape(activity)) {
                 moveSelectionOffRemovedNote(previousItems)
             }
 
@@ -919,6 +937,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             }
         }
 
+        // Comparing a long list with the first rows of another takes longer than showing those anew.
+        if (update.isPartial && mNotesAdapter.itemCount > LONG_LIST_ROWS) {
+            mNotesAdapter.submitList(null)
+        }
         submitAdapterRows()
     }
 
@@ -1026,21 +1048,26 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             // Not the view's own scrollToPosition, which also flashes the scrollbar.
             recyclerView.layoutManager?.scrollToPosition(0)
         } else {
-            recyclerView.holdPlaceWhenFirstRowMovesUp()
+            recyclerView.holdPlaceWhenFirstRowMovesAway()
         }
     }
 
-    // The layout follows its first row wherever that goes. When that row moved up and away, hold the first one that
-    // did not, so the rows in sight keep their numbers, as in the ListView.
-    private fun RecyclerView.holdPlaceWhenFirstRowMovesUp() {
+    // The layout follows its first row wherever that goes. When that row moved away, up or down past the next one,
+    // hold the first one that stayed, so the rows in sight don't jump after it.
+    private fun RecyclerView.holdPlaceWhenFirstRowMovesAway() {
         val manager = layoutManager as LinearLayoutManager
         if (manager.isSmoothScrolling) return
         val rows = (0 until manager.childCount).map { manager.getChildAt(it)!! }
             .filter { getChildAdapterPosition(it) != RecyclerView.NO_POSITION }
         // How far a row is going, with the changes not yet laid out.
         fun move(row: View) = getChildAdapterPosition(row) - getChildLayoutPosition(row)
-        if (rows.isEmpty() || move(rows.first()) >= 0) return
-        val anchor = rows.firstOrNull { move(it) >= 0 } ?: return
+        val first = rows.firstOrNull() ?: return
+        val anchor = when {
+            move(first) < 0 -> rows.firstOrNull { move(it) >= 0 }
+            // Notes added above move the next row too, and as far.
+            move(first) > 0 -> rows.getOrNull(1)?.takeIf { move(it) < 0 }
+            else -> null
+        } ?: return
 
         val margin = (anchor.layoutParams as ViewGroup.MarginLayoutParams).topMargin
         val offset = manager.getDecoratedTop(anchor) - margin - paddingTop
@@ -1423,6 +1450,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     companion object {
         private const val MAX_TAG_CHIPS = 20
+        private const val LONG_LIST_ROWS = 500
         private const val AWAITING_ACCESSIBILITY_FOCUS = "awaiting-accessibility-focus"
         private const val SYNC_ROWS_INTERVAL_MILLIS = 500L
         private const val STATE_ACTIVATED_NOTE_ID = "activated_note_id"

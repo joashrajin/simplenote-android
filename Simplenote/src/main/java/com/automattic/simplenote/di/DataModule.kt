@@ -13,6 +13,7 @@ import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.AccountRepository
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.MagicLinkRepository
+import com.automattic.simplenote.repositories.NoteSearchDatabase
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.SimperiumAccountRepository
@@ -26,6 +27,7 @@ import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.utils.crashlogging.CrashLoggingInitializer
 import com.simperium.Simperium
 import com.simperium.android.GuardedAndroidClient
+import com.simperium.android.SearchStatements
 import com.simperium.client.Bucket
 import dagger.Binds
 import dagger.Module
@@ -51,6 +53,13 @@ abstract class DataModule {
             @ApplicationContext context: Context,
             backgroundWrites: BackgroundWrites,
         ) = GuardedAndroidClient(context, backgroundWrites::guardQueue, backgroundWrites::guardSockets)
+
+        @Provides
+        @Singleton
+        fun providesNoteSearchDatabase(client: GuardedAndroidClient): NoteSearchDatabase {
+            val statements by lazy { SearchStatements(client.database, Note.BUCKET_NAME, Note.Schema()) }
+            return NoteSearchDatabase { statements }
+        }
 
         @Provides
         @Singleton

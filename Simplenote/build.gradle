@@ -108,9 +108,6 @@ android {
         // block on Kotlin 2.x.
         compose = true
     }
-    lint {
-        checkReleaseBuilds = false
-    }
 }
 
 // Known issue: AGP 9.5 registers generate<Variant>ComposePreviewRunfiles for every Compose variant, and creating it

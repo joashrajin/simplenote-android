@@ -7,7 +7,10 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
-import com.automattic.simplenote.HistoryBottomSheetDialog.HistorySheetListener
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.CreationExtras
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
@@ -21,19 +24,18 @@ import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.kotlin.atLeastOnce
-import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
-import org.mockito.kotlin.never
+import org.mockito.kotlin.spy
 import org.mockito.kotlin.stub
-import org.mockito.kotlin.verify
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -45,28 +47,37 @@ import org.robolectric.shadows.ShadowToast
 @Config(application = Application::class, sdk = [35])
 class HistoryBottomSheetDialogBehaviorTest {
     private lateinit var defaultTimeZone: TimeZone
-    private lateinit var controller: ActivityController<FragmentActivity>
+    private lateinit var controller: ActivityController<TestHistoryHostActivity>
     private lateinit var activity: FragmentActivity
     private lateinit var host: Fragment
-    private lateinit var listener: HistorySheetListener
     private lateinit var notesRepository: NotesRepository
     private var isOnline: Boolean = true
-    private lateinit var viewModel: HistoryBottomSheetViewModel
+    private val actions = mutableListOf<String>()
+    private val updatedContents = mutableListOf<String>()
 
     @Before
     fun setUp() {
         defaultTimeZone = TimeZone.getDefault()
         TimeZone.setDefault(TimeZone.getTimeZone("GMT"))
         ShadowToast.reset()
-        controller = Robolectric.buildActivity(FragmentActivity::class.java)
+        notesRepository = mock()
+        isOnline = true
+        TestHistoryHostActivity.factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+                return HistoryBottomSheetViewModel(
+                    notesRepository,
+                    NetworkChecker { isOnline },
+                    extras.createSavedStateHandle(),
+                ) as T
+            }
+        }
+        controller = Robolectric.buildActivity(TestHistoryHostActivity::class.java)
         controller.get().setTheme(R.style.Theme_Simplestyle)
         activity = controller.setup().get()
         host = Fragment()
         activity.supportFragmentManager.beginTransaction().add(host, "history-host").commitNow()
-        listener = mock()
-        notesRepository = mock()
-        isOnline = true
-        viewModel = HistoryBottomSheetViewModel(notesRepository, NetworkChecker { isOnline })
+        registerListeners(activity, host)
     }
 
     @After
@@ -83,7 +94,7 @@ class HistoryBottomSheetDialogBehaviorTest {
             onBlocking { getRevisions("rev-current", HistoryBottomSheetViewModel.MAX_REVISIONS) }
                 .doSuspendableAnswer { gate.await() }
         }
-        val sheet = createSheet()
+        val sheet = HistoryBottomSheetDialog()
 
         sheet.show(activity.supportFragmentManager, currentNote)
         assertFalse(sheet.isHistoryLoaded)
@@ -102,12 +113,12 @@ class HistoryBottomSheetDialogBehaviorTest {
         assertEquals(1, seekBar.progress)
 
         seekBar.progress = 0
-        verify(listener, atLeastOnce()).onHistoryUpdateNote("Older body")
+        assertTrue(updatedContents.contains("Older body"))
         assertTrue(restoreButton.isEnabled)
         assertEquals(DateTimeUtils.getDateTextString(activity, olderRevision.modificationDate), dateView.text.toString())
 
         seekBar.progress = 1
-        verify(listener, atLeastOnce()).onHistoryUpdateNote("Current body")
+        assertTrue(updatedContents.contains("Current body"))
         assertFalse(restoreButton.isEnabled)
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -117,22 +128,23 @@ class HistoryBottomSheetDialogBehaviorTest {
         val currentNote = note("rev-current", "Current body", 2024, Calendar.FEBRUARY, 2, version = 2)
         val olderRevision = note("rev-old", "Older body", 2024, Calendar.JANUARY, 15, version = 1)
         val syncedNote = note("rev-current", "Synced body", 2024, Calendar.MARCH, 3, version = 3)
-        val sheet = createSheet()
+        val sheet = HistoryBottomSheetDialog()
         sheet.show(activity.supportFragmentManager, currentNote)
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
         val dialog = sheet.requireDialog()
         val seekBar = dialog.findViewById<SeekBar>(R.id.seek_bar)
         val dateView = dialog.findViewById<TextView>(R.id.history_date)
         seekBar.progress = 0
+        updatedContents.clear()
 
         sheet.onNoteUpdated(syncedNote)
 
-        verify(listener, never()).onHistoryUpdateNote("Synced body")
+        assertFalse(updatedContents.contains("Synced body"))
         val olderDate = DateTimeUtils.getDateTextString(activity, olderRevision.modificationDate)
         assertEquals(olderDate, dateView.text.toString())
 
         seekBar.progress = 1
-        verify(listener).onHistoryUpdateNote("Synced body")
+        assertEquals(listOf("Synced body"), updatedContents)
         assertEquals(DateTimeUtils.getDateTextString(activity, syncedNote.modificationDate), dateView.text.toString())
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -142,13 +154,14 @@ class HistoryBottomSheetDialogBehaviorTest {
         val currentNote = note("rev-current", "Current body", 2024, Calendar.FEBRUARY, 2, version = 2)
         val olderRevision = note("rev-old", "Older body", 2024, Calendar.JANUARY, 15, version = 1)
         val syncedNote = note("rev-current", "Synced body", 2024, Calendar.MARCH, 3, version = 3)
-        val sheet = createSheet()
+        val sheet = HistoryBottomSheetDialog()
         sheet.show(activity.supportFragmentManager, currentNote)
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
+        updatedContents.clear()
 
         sheet.onNoteUpdated(syncedNote)
 
-        verify(listener).onHistoryUpdateNote("Synced body")
+        assertEquals(listOf("Synced body"), updatedContents)
         val dateView = sheet.requireDialog().findViewById<TextView>(R.id.history_date)
         assertEquals(DateTimeUtils.getDateTextString(activity, syncedNote.modificationDate), dateView.text.toString())
         shadowOf(Looper.getMainLooper()).idle()
@@ -164,57 +177,91 @@ class HistoryBottomSheetDialogBehaviorTest {
             onBlocking { getRevisions("rev-current", HistoryBottomSheetViewModel.MAX_REVISIONS) }
                 .doSuspendableAnswer { gate.await() }
         }
-        val sheet = createSheet()
+        val sheet = HistoryBottomSheetDialog()
         sheet.show(activity.supportFragmentManager, currentNote)
         controller.pause().stop()
         assertFalse(sheet.requireDialog().isShowing)
 
-        // Before the revisions load, the editor shows the newest copy.
+        // Before the revisions load, the editor receives the newest copy once the host starts again.
         sheet.onNoteUpdated(syncedNote)
-        verify(listener).onHistoryUpdateNote("Synced body")
 
         controller.restart().resume()
+        assertEquals(listOf("Synced body"), updatedContents)
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
         val seekBar = sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar)
         seekBar.progress = 0
-        clearInvocations(listener)
+        updatedContents.clear()
         seekBar.progress = 1
-        verify(listener).onHistoryUpdateNote("Synced body")
+        assertEquals(listOf("Synced body"), updatedContents)
         shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
     fun cancelRestoreAndDismissNotifyListener() {
         val currentNote = note("rev-current", "Body", 2024, Calendar.FEBRUARY, 2, version = 2)
-        val sheet = createSheet()
+        val sheet = HistoryBottomSheetDialog()
         sheet.show(activity.supportFragmentManager, currentNote)
+        actions.clear()
 
         val dialog = sheet.requireDialog()
         dialog.findViewById<View>(R.id.cancel_history_button).performClick()
         assertTrue(sheet.didTapOnButton())
-        verify(listener).onHistoryCancelClicked()
+        assertEquals(listOf(HistoryBottomSheetDialog.ACTION_CANCEL), actions)
 
         sheet.requireDialog().dismiss()
         shadowOf(Looper.getMainLooper()).idle()
-        verify(listener).onHistoryDismissed()
+        assertEquals(listOf(HistoryBottomSheetDialog.ACTION_CANCEL, HistoryBottomSheetDialog.ACTION_DISMISSED), actions)
 
-        val secondSheet = createSheet()
+        actions.clear()
+        val secondSheet = HistoryBottomSheetDialog()
         secondSheet.show(activity.supportFragmentManager, currentNote)
         assertFalse(secondSheet.didTapOnButton())
 
         secondSheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
         assertTrue(secondSheet.didTapOnButton())
-        verify(listener).onHistoryRestoreClicked()
+        assertTrue(actions.contains(HistoryBottomSheetDialog.ACTION_RESTORE))
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun survivesActivityRecreationPreservingSliderPositionAndDeliveringActions() {
+        val currentNote = note("rev-current", "Current body", 2024, Calendar.FEBRUARY, 2, version = 2)
+        val olderRevision = note("rev-old", "Older body", 2024, Calendar.JANUARY, 15, version = 1)
+        val original = HistoryBottomSheetDialog()
+        original.show(activity.supportFragmentManager, currentNote)
+        original.onRevisionsResult(original.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
+        original.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        actions.clear()
+        updatedContents.clear()
+
+        controller.recreate()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val recreatedActivity = controller.get()
+        val recreatedHost = recreatedActivity.supportFragmentManager.findFragmentByTag("history-host")!!
+        registerListeners(recreatedActivity, recreatedHost)
+        val recreatedSheet = recreatedActivity.supportFragmentManager.findFragmentByTag(HistoryBottomSheetDialog.TAG)
+            as? HistoryBottomSheetDialog
+        assertNotNull(recreatedSheet)
+        assertNotSame(original, recreatedSheet)
+        assertTrue(recreatedSheet!!.isHistoryLoaded)
+        val recreatedDialog = recreatedSheet.requireDialog()
+        assertEquals(0, recreatedDialog.findViewById<SeekBar>(R.id.seek_bar).progress)
+        assertTrue(recreatedDialog.findViewById<View>(R.id.restore_history_button).isEnabled)
+
+        recreatedDialog.findViewById<View>(R.id.restore_history_button).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(HistoryBottomSheetDialog.ACTION_RESTORE), actions)
     }
 
     @Test
     fun singleVersionNoteShowsEmptyStateWithCloseButtonAndNoToast() {
         val singleVersionNote = note("new-note", "Just created", 2024, Calendar.FEBRUARY, 2, version = 1)
-        val sheet = createSheet()
+        val sheet = HistoryBottomSheetDialog()
 
         sheet.show(activity.supportFragmentManager, singleVersionNote)
         shadowOf(Looper.getMainLooper()).idle()
+        actions.clear()
 
         val dialog = sheet.requireDialog()
         assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.history_empty_view).visibility)
@@ -226,7 +273,7 @@ class HistoryBottomSheetDialogBehaviorTest {
 
         dialog.findViewById<View>(R.id.history_empty_close_button).performClick()
         assertTrue(sheet.didTapOnButton())
-        verify(listener).onHistoryCancelClicked()
+        assertEquals(listOf(HistoryBottomSheetDialog.ACTION_CANCEL), actions)
     }
 
     @Test
@@ -238,7 +285,7 @@ class HistoryBottomSheetDialogBehaviorTest {
             onBlocking { getRevisions("rev-current", HistoryBottomSheetViewModel.MAX_REVISIONS) }
                 .doReturn(RevisionsResult.Success(listOf(olderRevision)))
         }
-        val sheet = createSheet()
+        val sheet = HistoryBottomSheetDialog()
 
         sheet.show(activity.supportFragmentManager, currentNote)
         shadowOf(Looper.getMainLooper()).idle()
@@ -271,7 +318,7 @@ class HistoryBottomSheetDialogBehaviorTest {
                     if (attempts == 1) RevisionsResult.Timeout else RevisionsResult.Success(listOf(olderRevision))
                 }
         }
-        val sheet = createSheet()
+        val sheet = HistoryBottomSheetDialog()
 
         sheet.show(activity.supportFragmentManager, currentNote)
         shadowOf(Looper.getMainLooper()).idle()
@@ -303,7 +350,7 @@ class HistoryBottomSheetDialogBehaviorTest {
             onBlocking { getRevisions("rev-current", HistoryBottomSheetViewModel.MAX_REVISIONS) }
                 .doReturn(RevisionsResult.Success(emptyList()))
         }
-        val sheet = createSheet()
+        val sheet = HistoryBottomSheetDialog()
 
         sheet.show(activity.supportFragmentManager, currentNote)
         shadowOf(Looper.getMainLooper()).idle()
@@ -315,8 +362,20 @@ class HistoryBottomSheetDialogBehaviorTest {
         assertEquals(View.GONE, dialog.findViewById<View>(R.id.history_slider_view).visibility)
     }
 
-    private fun createSheet(): HistoryBottomSheetDialog =
-        HistoryBottomSheetDialog(host, listener) { viewModel }
+    private fun registerListeners(targetActivity: FragmentActivity, owner: Fragment) {
+        targetActivity.supportFragmentManager.setFragmentResultListener(
+            HistoryBottomSheetDialog.REQUEST_KEY_ACTION,
+            owner,
+        ) { _, bundle ->
+            bundle.getString(HistoryBottomSheetDialog.RESULT_ACTION)?.let(actions::add)
+        }
+        targetActivity.supportFragmentManager.setFragmentResultListener(
+            HistoryBottomSheetDialog.REQUEST_KEY_UPDATE_NOTE,
+            owner,
+        ) { _, bundle ->
+            bundle.getString(HistoryBottomSheetDialog.RESULT_CONTENT)?.let(updatedContents::add)
+        }
+    }
 
     private fun note(
         key: String,
@@ -325,7 +384,7 @@ class HistoryBottomSheetDialogBehaviorTest {
         month: Int,
         day: Int,
         version: Int = 2,
-    ): Note = org.mockito.kotlin.spy(
+    ): Note = spy(
         Note(key).apply {
             content = body
             modificationDate = Calendar.getInstance(TimeZone.getTimeZone("GMT")).apply {
@@ -335,5 +394,14 @@ class HistoryBottomSheetDialogBehaviorTest {
         }
     ).apply {
         doReturn(version).`when`(this).version
+    }
+
+    class TestHistoryHostActivity : FragmentActivity() {
+        override val defaultViewModelProviderFactory: ViewModelProvider.Factory
+            get() = factory
+
+        companion object {
+            lateinit var factory: ViewModelProvider.Factory
+        }
     }
 }

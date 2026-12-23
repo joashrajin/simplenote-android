@@ -1284,8 +1284,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
+    /** [isRecheck] when the screen asks again, just after resuming, for the list it asked for as it resumed. */
     @JvmOverloads
-    fun refreshList(fromNav: Boolean = false) {
+    fun refreshList(fromNav: Boolean = false, isRecheck: Boolean = false) {
         // Detached-refresh contract, pinned by NoteListFragmentLifecycleTest: schedule nothing,
         // throw nothing. The guard must run before any view model access because a never-attached
         // fragment has no view model at all.
@@ -1305,7 +1306,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             emptyView?.visibility = View.GONE
             loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
         }
-        mViewModel.refreshList(filter, fromNav)
+        mViewModel.refreshList(filter, fromNav, isRecheck)
 
         if (!fromNav) {
             WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)

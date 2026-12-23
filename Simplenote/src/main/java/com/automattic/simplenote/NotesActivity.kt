@@ -973,7 +973,7 @@ class NotesActivity :
     }
 
     private fun reconcileSelectedTagAfterResume() {
-        applySelectedTagFilter(trackSelection = true, revealList = false, fromNavSelect = false)
+        applySelectedTagFilter(trackSelection = true, revealList = false, fromNavSelect = false, isRecheck = true)
     }
 
     // Returns whether the list should open its first note. Asking with notes in the list settles it.
@@ -989,7 +989,12 @@ class NotesActivity :
         applySelectedTagFilter(trackSelection = false, revealList = false, fromNavSelect = false)
     }
 
-    private fun applySelectedTagFilter(trackSelection: Boolean, revealList: Boolean, fromNavSelect: Boolean) {
+    private fun applySelectedTagFilter(
+        trackSelection: Boolean,
+        revealList: Boolean,
+        fromNavSelect: Boolean,
+        isRecheck: Boolean = false,
+    ) {
         mSelectedTag = mTagsAdapter!!.rebindSelection(mSelectedTag).item
         val selectedMenuItem = mNavigationMenu!!.findItem(mSelectedTag!!.id.toInt())
 
@@ -1012,7 +1017,7 @@ class NotesActivity :
         if (fromNavSelect) {
             getNoteListFragment().refreshListFromNavSelect()
         } else {
-            getNoteListFragment().refreshList()
+            getNoteListFragment().refreshList(isRecheck = isRecheck)
         }
 
         val properties: Map<String, String>? = when (mSelectedTag!!.id.toInt()) {

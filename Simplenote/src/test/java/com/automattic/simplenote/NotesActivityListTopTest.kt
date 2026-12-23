@@ -30,6 +30,7 @@ import com.simperium.client.Bucket
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -50,6 +51,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import java.time.Duration
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 
 /** The note list stays at its top, with more notes than fit on the screen, and keeps its place once scrolled. */
 @HiltAndroidTest
@@ -74,6 +76,7 @@ class NotesActivityListTopTest {
     private var sort = SortOrder.MODIFIED_DESC
     // Holds every read back until it completes.
     private var gate: CompletableDeferred<Unit>? = null
+    private val givenUp = AtomicInteger()
     private val diffs = HoldableExecutor()
     private lateinit var controller: ActivityController<NotesActivity>
 
@@ -82,7 +85,12 @@ class NotesActivityListTopTest {
         NoteListAdapter.setDiffExecutorForTesting(diffs)
         ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
             override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
-                gate?.await()
+                try {
+                    gate?.await()
+                } catch (exception: CancellationException) {
+                    givenUp.incrementAndGet()
+                    throw exception
+                }
                 val keys = when {
                     request.rawSearch == "nothing" -> emptyList()
                     request.filter == NoteFilter.Trash -> trashRows
@@ -130,6 +138,24 @@ class NotesActivityListTopTest {
         reading.complete(Unit)
         await(notes)
         assertFalse(isLoadingShown())
+    }
+
+    // The drawer's tags arrive after the screen resumes, and have it ask for the list again.
+    @Test
+    fun theListBeingReadAsTheScreenResumesIsNotGivenUpForAnotherReadOfIt() {
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        val deadline = System.currentTimeMillis() + 1_000
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            ScreenshotHarness.settle()
+        }
+
+        reading.complete(Unit)
+        await(notes)
+
+        assertEquals(0, givenUp.get())
     }
 
     @Test

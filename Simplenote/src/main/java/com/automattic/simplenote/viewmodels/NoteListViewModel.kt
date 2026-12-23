@@ -100,23 +100,27 @@ class NoteListViewModel @Inject constructor(
      * Replaces RefreshListTask. Outside search mode, reproduces queryNotes: the selected filter,
      * pinned ordering first, then the preferred sort. While search mode is active, callbacks
      * preserve the active search scope established by [refreshListForSearch].
+     *
+     * [isRecheck] asks for a list that was just asked for, only to be sure of it: a query for that list that is
+     * running is let finish and shown, and this one follows it.
      */
-    fun refreshList(filter: NoteFilter, fromNavSelect: Boolean) {
+    fun refreshList(filter: NoteFilter, fromNavSelect: Boolean, isRecheck: Boolean = false) {
         this.filter = filter
         if (isSearching) {
-            refreshListForSearch()
+            refreshListForSearch(isRecheck = isRecheck)
         } else {
-            launchRefresh(filter, pinnedFirst = true, fromNavSelect = fromNavSelect)
+            launchRefresh(filter, pinnedFirst = true, fromNavSelect = fromNavSelect, isRecheck = isRecheck)
         }
     }
 
-    fun refreshListForSearch(debounce: Boolean = false) {
+    fun refreshListForSearch(debounce: Boolean = false, isRecheck: Boolean = false) {
         launchRefresh(
             filter = activeSearchFilter,
             // With nothing typed yet it is still the normal list, pinned notes first.
             pinnedFirst = searchString.isNullOrBlank(),
             fromNavSelect = false,
             debounceMs = if (debounce) SEARCH_DEBOUNCE_MS else 0L,
+            isRecheck = isRecheck,
         )
     }
 
@@ -134,13 +138,14 @@ class NoteListViewModel @Inject constructor(
         pinnedFirst: Boolean,
         fromNavSelect: Boolean,
         debounceMs: Long = 0L,
+        isRecheck: Boolean = false,
     ) {
         val search = searchString
         val openTag = if (isSearching) SearchQueryBuilder.openTag(search) else null
         // A search is another list even over the same notes, or a drawer pick could finish into it and open a note.
         val list = listOf(filter, search.orEmpty(), pinnedFirst, isSearching)
         val sequence = ++refreshSequence
-        dropSuperseded(list)
+        dropSuperseded(list, isRecheck)
         refreshJob = viewModelScope.launch {
             if (debounceMs > 0L) {
                 delay(debounceMs)
@@ -164,11 +169,11 @@ class NoteListViewModel @Inject constructor(
         }
     }
 
-    private fun dropSuperseded(list: List<Any>) {
+    private fun dropSuperseded(list: List<Any>, isRecheck: Boolean) {
         val running = queryJob?.takeIf { it.isActive }
         // Syncs can come faster than a slow query. Dropping each for the next would leave the list unchanged until
         // they stop, so a list drops one running query and shows the one after it.
-        if (running != null && (list != queriedList || !isQueryDropped)) {
+        if (running != null && (list != queriedList || !isQueryDropped && !isRecheck)) {
             isQueryDropped = list == queriedList
             running.cancel()
         }

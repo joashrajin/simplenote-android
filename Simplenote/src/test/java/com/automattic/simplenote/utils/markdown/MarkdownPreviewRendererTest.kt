@@ -1,5 +1,6 @@
 package com.automattic.simplenote.utils.markdown
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -8,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.coroutines.CoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MarkdownPreviewRendererTest {
@@ -70,7 +72,8 @@ class MarkdownPreviewRendererTest {
 
     @Test
     fun identicalInFlightInputIsDeduplicatedWithoutCanceling() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
+        // Run by hand, so a formatted result can be held back before the renderer receives it.
+        val dispatcher = HeldDispatcher()
         var formatCalls = 0
         val loadedHtml = mutableListOf<String>()
         val renderer = MarkdownPreviewRenderer { css, text ->
@@ -87,6 +90,8 @@ class MarkdownPreviewRendererTest {
             isTargetValid = { true },
             onHtmlReady = { loadedHtml.add(it) },
         )
+        runCurrent()
+        dispatcher.runHeld()
         assertTrue(renderer.hasRenderedOrActiveJob())
 
         // Re-requesting the same in-flight input is a no-op.
@@ -99,6 +104,8 @@ class MarkdownPreviewRendererTest {
             isTargetValid = { true },
             onHtmlReady = { loadedHtml.add(it) },
         )
+        runCurrent()
+        dispatcher.runHeld()
         runCurrent()
 
         assertEquals(1, formatCalls)
@@ -322,5 +329,17 @@ class MarkdownPreviewRendererTest {
         assertEquals(2, skippedCount)
         assertTrue(loadedHtml.isEmpty())
         assertFalse(renderer.hasRenderedOrActiveJob())
+    }
+
+    private class HeldDispatcher : CoroutineDispatcher() {
+        private val held = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            held.add(block)
+        }
+
+        fun runHeld() {
+            while (held.isNotEmpty()) held.removeFirst().run()
+        }
     }
 }

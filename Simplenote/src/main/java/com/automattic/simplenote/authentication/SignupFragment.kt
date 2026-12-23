@@ -1,7 +1,5 @@
 package com.automattic.simplenote.authentication
 
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
@@ -125,11 +123,7 @@ class SignupFragment : MagicLinkableFragment() {
         )
         footer.setOnClickListener {
             val url = getString(com.simperium.R.string.simperium_footer_signup_url)
-            if (BrowserUtils.isBrowserInstalled(requireContext())) {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            } else {
-                BrowserUtils.showDialogErrorBrowser(requireContext(), url)
-            }
+            BrowserUtils.launchBrowserOrShowError(requireContext(), url)
         }
     }
 

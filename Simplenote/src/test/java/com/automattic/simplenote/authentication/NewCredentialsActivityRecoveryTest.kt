@@ -94,6 +94,60 @@ class NewCredentialsActivityRecoveryTest {
     }
 
     @Test
+    fun loginResetDialogClearsPasswordOnlyWhenBrowserIsInstalled() {
+        val activity = launchLogin(EMAIL)
+        val passwordInput = activity.findViewById<TextInputLayout>(R.id.input_password).editText!!
+        passwordInput.setText(PASSWORD)
+
+        ReflectionHelpers.callInstanceMethod<Any?>(activity, "showDialogErrorLoginReset")
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(PASSWORD, passwordInput.text.toString())
+        assertNull(shadowOf(activity).nextStartedActivity)
+        val fallbackDialog = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(
+            activity.getString(R.string.simperium_error_browser),
+            fallbackDialog.findViewById<TextView>(android.R.id.message)?.text.toString(),
+        )
+
+        registerFakeBrowser(activity)
+        ReflectionHelpers.callInstanceMethod<Any?>(activity, "showDialogErrorLoginReset")
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("", passwordInput.text.toString())
+        assertNotNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    fun compromisedPasswordDialogClearsPasswordOnlyWhenBrowserIsInstalled() {
+        val activity = launchLogin(EMAIL)
+        val passwordInput = activity.findViewById<TextInputLayout>(R.id.input_password).editText!!
+        passwordInput.setText(PASSWORD)
+
+        ReflectionHelpers.callInstanceMethod<Any?>(activity, "showCompromisedPasswordDialog")
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(PASSWORD, passwordInput.text.toString())
+        assertNull(shadowOf(activity).nextStartedActivity)
+        val fallbackDialog = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(
+            activity.getString(R.string.simperium_error_browser),
+            fallbackDialog.findViewById<TextView>(android.R.id.message)?.text.toString(),
+        )
+
+        registerFakeBrowser(activity)
+        ReflectionHelpers.callInstanceMethod<Any?>(activity, "showCompromisedPasswordDialog")
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("", passwordInput.text.toString())
+        assertNotNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
     fun hiddenEmailMessageDisplaysEmailTextCleanly() {
         val intent = Intent(RuntimeEnvironment.getApplication(), NewCredentialsActivity::class.java)
             .putExtra("EXTRA_IS_LOGIN", true)
@@ -247,5 +301,6 @@ class NewCredentialsActivityRecoveryTest {
     private companion object {
         const val EMAIL = "user@example.com"
         const val EMAIL_WITH_PLUS = "user+tag@example.com"
+        const val PASSWORD = "secret-password"
     }
 }

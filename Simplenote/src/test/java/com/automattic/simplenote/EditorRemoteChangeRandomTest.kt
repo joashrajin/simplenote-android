@@ -15,7 +15,7 @@ import kotlin.random.Random
 /**
  * Types in the open note while another device sends one to four changes at a time, at random moments from a fixed seed:
  * before and after the editor shows the last ones, and around its saves. Every word typed here and every word of the
- * other device has to be in a note at the end.
+ * other device has to be in a note at the end, and in the open note on the line it was written to.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -24,6 +24,9 @@ class EditorRemoteChangeRandomTest {
     private val random = Random(SEED)
     private val typed = ArrayList<String>()
     private val remote = ArrayList<String>()
+
+    /** The line each word was written to. */
+    private val lineOf = HashMap<String, Int>()
 
     @After
     fun close() = app.close()
@@ -47,6 +50,15 @@ class EditorRemoteChangeRandomTest {
         val lostRemote = remote.filter { word -> everything.none { word in it } }
         assertEquals("typed words lost, seed $SEED, note: $server", emptyList<String>(), lostTyped)
         assertEquals("remote words lost, seed $SEED, note: $server", emptyList<String>(), lostRemote)
+        // The note keeps its lines: the other device's words before "line<K>.", the typed ones after it, nothing else.
+        val lines = server.split('\n')
+        val damaged = lines.filterIndexed { line, text -> !Regex("(r\\d+x )*line$line\\.( t\\d+x)*").matches(text) }
+        assertEquals("lines damaged, seed $SEED, note: $server", emptyList<String>(), damaged)
+        assertEquals("lines, seed $SEED, note: $server", LINES, lines.size)
+        // A word that isn't in the note is in a new one.
+        val words = lines.map { it.split(' ') }
+        val moved = lineOf.filter { (word, line) -> word !in words[line] && words.any { word in it } }.keys.toList()
+        assertEquals("words moved, seed $SEED, note: $server", emptyList<String>(), moved)
         assertTrue("words were typed and received", typed.size > ROUNDS && remote.size > ROUNDS)
     }
 
@@ -67,8 +79,11 @@ class EditorRemoteChangeRandomTest {
     private fun type() {
         val word = "t${typed.size}x"
         typed.add(word)
-        val editable = app.editor().text!!
-        app.typeAt(endOfLine(editable.toString()), " $word")
+        val text = app.editor().text!!.toString()
+        val end = endOfLine(text)
+        val line = text.substring(0, end).substringAfterLast('\n')
+        lineOf[word] = checkNotNull(MARKER.find(line)) { "no marker in \"$line\"" }.groupValues[1].toInt()
+        app.typeAt(end, " $word")
     }
 
     /** One to four changes in one message, each a word at the start of a random line. */
@@ -77,6 +92,7 @@ class EditorRemoteChangeRandomTest {
             val word = "r${remote.size}x"
             remote.add(word)
             val line = random.nextInt(LINES)
+            lineOf[word] = line
             val edit: (String) -> String = { content -> content.replaceFirst("line$line.", "$word line$line.") }
             edit
         }
@@ -93,6 +109,7 @@ class EditorRemoteChangeRandomTest {
         private const val LINES = 12
         private const val ROUNDS = 150
         private const val ROUNDS_PER_CATCH_UP = 7
+        private val MARKER = Regex("line(\\d+)\\.")
 
         @JvmStatic
         @BeforeClass

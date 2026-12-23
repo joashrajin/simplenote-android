@@ -23,6 +23,8 @@ private class Block(val removed: List<String>, val items: List<String>) {
  * before each of them and after the last one, and the block that each replaced line was in.
  */
 private class LineChanges(val lines: Array<String?>, val added: Array<List<String>>, val blocks: Array<Block?>) {
+    fun isReplacedAlone(index: Int) = blocks[index]?.removed?.size == 1
+
     /**
      * Whether it is clear that [line], the one at [index], became what this side has there: it kept at least half of
      * it, or only lost some, and no other line that was removed or added with them is as close to either.
@@ -82,7 +84,7 @@ private const val HALF = 50
 private const val PERCENT = 100
 
 // The marker of a checklist item or list item, which says nothing about which line became which.
-private val LIST_MARKER = Regex("^\\s*+(?:- \\[[ xX]\\]|[-*+\u2022]|\\d++\\.)(?=\\s|$)")
+private val LIST_MARKER = Regex("^\\s*+(?:- \\[[ xX]?\\]|[-*+\u2022]|\\d++\\.)(?=\\s|$)")
 
 // Scripts written without spaces between words: Thai, Japanese and Chinese. Each character is taken alone.
 private val UNSPACED = listOf(0x0E00..0x0E7F, 0x3040..0x30FF, 0x3400..0x4DBF, 0x4E00..0x9FFF)
@@ -124,6 +126,14 @@ fun carryEdits(base: String, edited: String, newest: String): String? {
             our == their || their == line -> our?.let(merged::add)
             our == line -> their?.let(merged::add)
             else -> {
+                // Only where the line was replaced on its own: with others, where the words belong can't be told.
+                val isAlone = ours.isReplacedAlone(index) && theirs.isReplacedAlone(index)
+                val both = if (isAlone) bothFilled(line, our, their) else null
+                if (both != null) {
+                    merged.addAll(both)
+                    continue
+                }
+
                 if (!ours.isClear(index, line) || !theirs.isClear(index, line)) {
                     return null
                 }
@@ -134,6 +144,25 @@ fun carryEdits(base: String, edited: String, newest: String): String? {
     }
     merged.addAll(mergeAdded(ours.added[baseLines.size], theirs.added[baseLines.size]))
     return merged.joinToString("\n")
+}
+
+// The lines to keep where each side wrote its own where there was no text, e.g. on an empty checklist item, or null
+// if that isn't what happened. One text that goes on from the other is the same typing, further on.
+private fun bothFilled(line: String, our: String?, their: String?): List<String>? {
+    if (our == null || their == null || textOf(line).isNotEmpty()) {
+        return null
+    }
+
+    val ourLines = our.split('\n')
+    val theirLines = their.split('\n')
+    val ours = textOf(our)
+    val theirs = textOf(their)
+    val isEachItsOwn = ours.isNotEmpty() && theirs.isNotEmpty() && !ours.startsWith(theirs) && !theirs.startsWith(ours)
+    return if (ourLines.isAtAnEndOf(theirLines) || theirLines.isAtAnEndOf(ourLines) || isEachItsOwn) {
+        mergeAdded(ourLines, theirLines)
+    } else {
+        null
+    }
 }
 
 /** The edits that turn [base] into [changed], or null if there is too much in them to compare. */
@@ -207,6 +236,11 @@ private fun textOf(line: String) = line.replaceFirst(LIST_MARKER, "").filterNot(
 private fun keepSplitLinesWhole(before: List<String>, after: List<String>): List<String> {
     if (after.size < 2 || before.size.toLong() * after.size > MAX_PAIRINGS) {
         return after
+    }
+
+    // All that was written on a line with no text stays together.
+    if (before.size == 1 && textOf(before[0]).isEmpty()) {
+        return listOf(after.joinToString("\n"))
     }
 
     val texts = before.map(::textOf).filterTo(HashSet()) { it.isNotEmpty() }

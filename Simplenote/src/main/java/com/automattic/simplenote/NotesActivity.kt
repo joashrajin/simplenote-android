@@ -960,7 +960,9 @@ class NotesActivity :
 
     private fun isPasscodeSet(): Boolean = AppLockManager.getInstance().getAppLock()?.isPasswordLocked() == true
 
-    private fun isUnlockPending(): Boolean = AppLockManager.getInstance().getAppLock()?.isUnlockPending() == true
+    // With the passcode turned off, a leftover pending unlock is never answered.
+    private fun isUnlockPending(): Boolean =
+        isPasscodeSet() && AppLockManager.getInstance().getAppLock()?.isUnlockPending() == true
 
     // Started from here: the lock's own resume check would open it in the app's other task, if there is one.
     // onResume shows the list once it is answered.

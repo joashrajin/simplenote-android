@@ -81,6 +81,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     // Set on resume, when the lock has had its say. The exemption can end or move while this stays resumed.
     var isResumedWithoutPasscode = false
         private set
+
+    // Until the next resume, a second tap on a link would stack another note and passcode screen.
+    var isAskingForPasscode = false
+        private set
     val currentNoteId: String?
         get() = mNoteId ?: intent?.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
     private var mTabLayout: TabLayout? = null
@@ -382,12 +386,14 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         appLock.forcePasswordLock()
         // The share left no grace period, and the resume after the unlock needs one.
         appLock.setOneTimeTimeout(AbstractAppLock.DEFAULT_TIMEOUT_S)
+        isAskingForPasscode = true
         startActivity(Intent(this, PasscodeUnlockActivity::class.java))
     }
 
     override fun onResume() {
         super.onResume()
         isResumedWithoutPasscode = AppLockManager.getInstance().getAppLock()?.isExempt(this) == true
+        isAskingForPasscode = false
 
         // Opened from a widget or a link, the editor can sit in a task of its own and outlive a logout elsewhere.
         // Its note belongs to the account that logged out, so the note list, which asks for a login, takes its place.

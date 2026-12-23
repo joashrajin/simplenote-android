@@ -724,6 +724,17 @@ class NotesActivityShareIntakeTest {
     }
 
     @Test
+    fun anUnlockLeftPendingWithNoPasscodeLeavesTheNoteListShown() {
+        logIn(ACCOUNT_A)
+        // An unlock screen left open while the passcode was turned off locks again on Back.
+        checkNotNull(AppLockManager.getInstance().getAppLock()).forcePasswordLock()
+
+        val controller = launchController()
+
+        assertEquals(View.VISIBLE, noteList(controller.get()).visibility)
+    }
+
+    @Test
     fun aShareDoesNotAlsoOpenANamedNote() {
         repository.notes["other-note"] = Note("other-note").apply {
             tags = emptyList()

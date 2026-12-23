@@ -151,6 +151,27 @@ class SharedNoteSuggestionsTest {
     }
 
     @Test
+    fun aSecondTapOnALinkInASharedNoteOpensNothingMore() {
+        openFromShare(hasPasscode = true)
+
+        SimplenoteLinkify.openNote(controller.get(), "other-note")
+        SimplenoteLinkify.openNote(controller.get(), "other-note")
+
+        assertEquals(
+            listOf(NoteEditorActivity::class.java.name, PasscodeUnlockActivity::class.java.name),
+            startedScreens()
+        )
+        // Back in the shared note after an unlock, its links open again.
+        (lock() as DefaultAppLock).unlockWithBiometric()
+        controller.pause()
+        controller.resume()
+        idle()
+        SimplenoteLinkify.openNote(controller.get(), "other-note")
+
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedScreens())
+    }
+
+    @Test
     fun aLinkedNoteOpensAsUsualFromAnEditorOpenedWithThePasscode() {
         openFromShare(hasPasscode = true, isExempt = false)
 

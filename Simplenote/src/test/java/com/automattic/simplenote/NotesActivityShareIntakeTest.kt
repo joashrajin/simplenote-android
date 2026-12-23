@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
 import android.graphics.Typeface
+import android.os.Bundle
 import android.os.Looper
 import android.text.SpannableString
 import android.text.Spanned
@@ -24,6 +25,7 @@ import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.PendingShareStore
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.ThemeUtils
 import com.simperium.Simperium
 import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -32,6 +34,7 @@ import dagger.hilt.android.testing.HiltTestApplication
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -343,6 +346,42 @@ class NotesActivityShareIntakeTest {
     }
 
     @Test
+    fun aThemeRestartDoesNotSaveTheShareAgain() {
+        logIn(ACCOUNT_A)
+        val activity = launchController(shareIntent("Once")).get()
+
+        restartForTheme(activity)
+
+        assertEquals(listOf("Once"), repository.created)
+    }
+
+    @Test
+    fun aThemeRestartDoesNotKeepASignedOutShareTwice() {
+        logOut()
+        val activity = launchController(shareIntent("Once")).get()
+
+        restartForTheme(activity)
+
+        assertEquals(listOf("Once"), waitingShares())
+    }
+
+    @Test
+    fun aThemeRestartOfARestoredNoteListDoesNotCarryTheShare() {
+        logIn(ACCOUNT_A)
+        val state = Bundle()
+        launchController(shareIntent("Once")).saveInstanceState(state).pause().stop().destroy()
+        // After process death the system hands back the intent as it first arrived.
+        val restored = Robolectric.buildActivity(NotesActivity::class.java, shareIntent("Once")).setup(state)
+        activityControllers += restored
+        ScreenshotHarness.settle()
+
+        val restart = restartForTheme(restored.get())
+
+        assertFalse(restart.hasExtra(Intent.EXTRA_TEXT))
+        assertEquals(listOf("Once"), repository.created)
+    }
+
+    @Test
     fun loggingOutClearsAWaitingShare() {
         logIn(ACCOUNT_A)
         pendingShareStore.add("Not saved yet")
@@ -435,6 +474,20 @@ class NotesActivityShareIntakeTest {
         assertTrue(repository.created.isEmpty())
         assertTrue(waitingShares().isEmpty())
     }
+
+    /** Changes the style, which restarts the note list, and opens what it restarts with. */
+    private fun restartForTheme(activity: NotesActivity): Intent {
+        startedActivities(activity)
+        PreferenceManager.getDefaultSharedPreferences(appContext()).edit()
+            .putInt(PrefUtils.PREF_STYLE_INDEX, ThemeUtils.STYLE_BLACK)
+            .commit()
+        val restart = startedActivities(activity).single { it.component?.className == NotesActivity::class.java.name }
+        launchController(Intent(restart))
+        return restart
+    }
+
+    private fun startedActivities(activity: NotesActivity): List<Intent> =
+        generateSequence { shadowOf(activity).nextStartedActivity }.toList()
 
     private fun addExpiredShare() {
         val yesterday = System.currentTimeMillis() - PendingShareStore.EXPIRATION_MILLIS - 1

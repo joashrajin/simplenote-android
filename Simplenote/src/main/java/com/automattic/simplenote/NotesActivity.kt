@@ -253,6 +253,9 @@ class NotesActivity :
 
         if (savedInstanceState == null) {
             checkForSharedContent(intent)
+        } else {
+            // Handled when it arrived. A theme restart would copy it into a new intent.
+            intent.removeExtra(Intent.EXTRA_TEXT)
         }
 
         mSimperium.setOnUserCreatedListener(this)
@@ -798,10 +801,13 @@ class NotesActivity :
     private fun checkForSharedContent(intent: Intent) {
         // Opened again from Recents, the activity gets the intent of a share that was handled when it arrived.
         val isFromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        if (intent.hasExtra(Intent.EXTRA_TEXT) && !isFromRecents) {
+        val hasShare = intent.hasExtra(Intent.EXTRA_TEXT) && !isFromRecents
+        var text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        // Used once: a theme restart copies the extras into a new intent, which would save the share again.
+        intent.removeExtra(Intent.EXTRA_TEXT)
+        if (hasShare) {
             // Check share action
             val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
-            var text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
 
             // Don't add the 'Note to self' subject or open the note if this was shared from a voice search
             val intentAction = StrUtils.notNullStr(intent.action)

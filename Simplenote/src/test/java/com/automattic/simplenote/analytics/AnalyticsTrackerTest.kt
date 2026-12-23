@@ -79,16 +79,31 @@ class AnalyticsTrackerTest {
 
         analyticsEnabled.set(true)
         AnalyticsTracker.flush()
-        AnalyticsTracker.track(Stat.EDITOR_NOTE_CREATED)
+        AnalyticsTracker.track(Stat.LIST_NOTE_CREATED)
 
         assertEquals(
             listOf(
                 "flush",
                 "metadata:null",
-                "track3:EDITOR_NOTE_CREATED:null:null",
+                "track3:LIST_NOTE_CREATED:null:null",
             ),
             tracker.calls,
         )
+    }
+
+    @Test
+    fun anUnregisteredTrackerGetsNoMoreCalls() {
+        val kept = RecordingTracker()
+        val removed = RecordingTracker()
+        AnalyticsTracker.registerTracker(kept)
+        AnalyticsTracker.registerTracker(removed)
+
+        AnalyticsTracker.unregisterTracker(removed)
+        AnalyticsTracker.track(Stat.LIST_NOTE_CREATED)
+        AnalyticsTracker.flush()
+
+        assertEquals(listOf("track3:LIST_NOTE_CREATED:null:null", "flush"), kept.calls)
+        assertTrue(removed.calls.isEmpty())
     }
 
     @Test
@@ -198,6 +213,61 @@ class AnalyticsTrackerTest {
         } finally {
             tracker.continueMetadata.countDown()
             tracker.continueFirstEvent.countDown()
+            executor.shutdownNow()
+            assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun blockedAnalyticsCheckDoesNotBlockOtherThreads() {
+        assertUnlockedAnalyticsCheck { AnalyticsTracker.track(Stat.APPLICATION_CLOSED) }
+        assertUnlockedAnalyticsCheck { AnalyticsTracker.refreshMetadata("blocked@example.com") }
+        assertUnlockedAnalyticsCheck { AnalyticsTracker.flush() }
+    }
+
+    private fun assertUnlockedAnalyticsCheck(blockedCall: () -> Unit) {
+        resetTrackerState()
+        val inCheck = CountDownLatch(1)
+        val releaseCheck = CountDownLatch(1)
+        val blockNextCall = AtomicBoolean(true)
+        AnalyticsTracker.isAnalyticsEnabled = {
+            if (blockNextCall.compareAndSet(true, false)) {
+                inCheck.countDown()
+                try {
+                    assertTrue(releaseCheck.await(5, TimeUnit.SECONDS))
+                } catch (exception: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw AssertionError(exception)
+                }
+            }
+            true
+        }
+
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val blocked = executor.submit(blockedCall)
+            assertTrue(inCheck.await(2, TimeUnit.SECONDS))
+
+            val tracker = RecordingTracker()
+            val unblocked = executor.submit {
+                AnalyticsTracker.registerTracker(tracker)
+                AnalyticsTracker.refreshMetadata("unblocked@example.com")
+                AnalyticsTracker.track(Stat.APPLICATION_OPENED)
+            }
+
+            unblocked.get(2, TimeUnit.SECONDS)
+            assertEquals(
+                listOf(
+                    "metadata:unblocked@example.com",
+                    "track3:APPLICATION_OPENED:null:null",
+                ),
+                tracker.calls,
+            )
+
+            releaseCheck.countDown()
+            blocked.get(2, TimeUnit.SECONDS)
+        } finally {
+            releaseCheck.countDown()
             executor.shutdownNow()
             assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS))
         }

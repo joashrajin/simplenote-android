@@ -104,6 +104,8 @@
     <string name="import_error_parse">Cannot parse file</string>
     <string name="import_message_success">Data loaded</string>
     <string name="import_unknown">Unknown format</string>
+    <string name="import_in_progress">Import in progress</string>
+    <string name="import_in_progress_log_out">Import in progress. Log out once it finishes.</string>
     <string name="export_message_failure">Data could not be saved</string>
     <string name="export_message_success">Data saved to file</string>
     <string name="import_setting">Import data</string>
@@ -227,7 +229,6 @@
     <string name="retry">Retry</string>
 
     <string name="collaborate">Collaborate</string>
-    <string name="collaborate_message">Add an email in the tag field to collaborate with other users.</string>
 
     <!-- Font Sizes -->
     <string name="font_size">Font size</string>
@@ -263,6 +264,10 @@
     <string name="restore">Restore</string>
     <string name="history">History</string>
     <string name="error_history">Couldn\'t retrieve history.</string>
+    <string name="note_trashed_elsewhere_while_editing">This note was moved to the trash on another device. Your edits are with it in the trash.</string>
+    <string name="note_deleted_elsewhere_while_editing">This note was deleted on another device.</string>
+    <string name="note_deleted_elsewhere_edits_saved_as_new_note">This note was deleted on another device. Your edits are saved as a new note.</string>
+    <string name="note_edits_saved_as_new_note">This note changed elsewhere. Your edits are in a new note.</string>
     <string name="wordpress_post">WordPress Post</string>
     <string name="send_post">Post</string>
     <string name="wordpress_post_draft">Set status to draft</string>
@@ -409,7 +414,10 @@
     <string name="key_single_s" translatable="false">S</string>
 
     <!-- SIMPERIUM -->
+    <!-- simperium_title, simperium_subtitle and simperium_button_login_email override the Simperium library's strings,
+         which its sign-in layouts use, so they look unused to lint but are not. -->
     <string name="simperium_button_login">Log In</string>
+    <string name="simperium_button_login_email">Log In with Email</string>
     <string name="simperium_button_login_other">Log In with WordPress.com</string>
     <string name="simperium_button_login_reset">Reset</string>
     <string name="simperium_button_signup">Sign Up</string>
@@ -437,6 +445,8 @@
     <string name="simperium_footer_signup_url">https://simplenote.com/terms/</string>
     <string name="simperium_hint_email">Email</string>
     <string name="simperium_hint_password">Password</string>
+    <string name="simperium_subtitle">The simplest way to keep notes.</string>
+    <string name="simperium_title" translatable="false">@string/app_name</string>
     <string name="simperium_url">http://simplenote.com</string>
     <string name="simperium_account_verification">Account Verification Required</string>
     <string name="simperium_account_verification_message">You must verify your email before logging in to your account.</string>
@@ -467,4 +477,7 @@
     <string name="login_link_unrequested_warning_message">This login link wasn\'t requested from this app. Only continue if you asked for it yourself. Links from other people can sign you into their account.</string>
 
     <string name="signin_login_with_email_manually">We\'ll email you a code to log in, or you can %1$s%2$s%3$slog in manually%4$s.</string>
+
+    <string name="share_sign_in_required">Sign in to save your shared note</string>
+    <string name="share_error_create_note_failed">Couldn\'t save shared note</string>
 </resources>

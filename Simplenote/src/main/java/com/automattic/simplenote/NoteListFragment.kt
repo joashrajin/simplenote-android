@@ -38,6 +38,7 @@ import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
@@ -49,6 +50,7 @@ import com.automattic.simplenote.widgets.RobotoRegularTextView
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.snackbar.Snackbar
 import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Calendar
 import java.util.Collections
@@ -201,7 +203,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                         AnalyticsTracker.CATEGORY_LINK,
                         "internote_link_copied_list",
                     )
-                    BrowserUtils.copyToClipboard(requireContext(), selectedNoteLinks())
+                    copyInternalLinkWithFeedback(requireContext(), selectedNoteLinks())
                     mode.finish()
                     return true
                 }
@@ -268,6 +270,17 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 actionMode?.finish()
                 refreshList()
             }
+        }
+    }
+
+    private fun copyInternalLinkWithFeedback(context: Context, link: String) {
+        val rootView = view
+        if (BrowserUtils.copyToClipboard(context, link)) {
+            HapticFeedbackUtils.performConfirm(rootView)
+            rootView?.let { Snackbar.make(it, R.string.link_copied, Snackbar.LENGTH_SHORT).show() }
+        } else {
+            HapticFeedbackUtils.performReject(rootView)
+            rootView?.let { Snackbar.make(it, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show() }
         }
     }
 
@@ -354,8 +367,49 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             }
         }
 
-        if (positionToSelect != -1) {
-            val noteToSelect = currentItems[positionToSelect]
+        selectInPlaceOfRemovedNote(if (positionToSelect != -1) currentItems[positionToSelect] else null)
+    }
+
+    /**
+     * The user removes notes for good from here: Delete forever removes [removedKeys], Empty Trash every trashed
+     * note. Simperium removes them one at a time, and the list refreshes in between. Clear the selection first,
+     * so none of those refreshes takes the move for a note deleted elsewhere. Returns the note to open once the
+     * removal is done: the next note after the open one that the list keeps, else the one before it, or null.
+     */
+    fun beginLocalRemoval(removedKeys: Collection<String>?): String? {
+        val activated = activatedNoteId
+        val removedPosition = currentItems.indexOfFirst { it.simperiumKey == activated }
+        val noteToOpen = if (removedKeys == null || removedPosition < 0) {
+            null
+        } else {
+            val keeps = { item: NoteListItem -> item.simperiumKey !in removedKeys }
+            currentItems.subList(removedPosition + 1, currentItems.size).firstOrNull(keeps)
+                ?: currentItems.subList(0, removedPosition).lastOrNull(keeps)
+        }
+
+        activatedNoteId = null
+        pendingSelectedNoteId = null
+        pendingSelectFirstNote = false
+        submitAdapterRows()
+        return noteToOpen?.simperiumKey
+    }
+
+    // True while the list has a note selected for the pane, or is about to select one.
+    fun hasSelection(): Boolean = activatedNoteId != null || pendingSelectedNoteId != null || pendingSelectFirstNote
+
+    // After [beginLocalRemoval]: opens the note it returned if the list still has it, else the placeholder.
+    fun finishLocalRemoval(noteToOpen: String?) {
+        val activity = getActivity()
+        if (activity == null || !DisplayUtils.isLargeScreenLandscape(activity)) {
+            return
+        }
+
+        selectInPlaceOfRemovedNote(currentItems.firstOrNull { it.simperiumKey == noteToOpen })
+    }
+
+    // Opens [noteToSelect] in the two-pane editor, or shows its placeholder when no note is left to open.
+    private fun selectInPlaceOfRemovedNote(noteToSelect: NoteListItem?) {
+        if (noteToSelect != null) {
             callbacks.onNoteSelected(
                 noteToSelect.simperiumKey,
                 null,
@@ -366,10 +420,52 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         } else {
             activatedNoteId = null
             pendingSelectedNoteId = null
-            if (activity is NotesActivity) {
-                activity.showDetailPlaceholder()
-            }
+            (getActivity() as? NotesActivity)?.showDetailPlaceholder()
         }
+    }
+
+    /**
+     * A refresh that is not a navigation selection keeps the pane's note, but the note may have left the list
+     * because another device trashed or deleted it. Move the pane as a local trash does: to the next note the
+     * list still has after it, else the one before it, else the placeholder. A note that left the list for any
+     * other reason, e.g. a search that does not match it, stays in the pane. While the user types in the pane,
+     * it shows the placeholder instead, so the next keystrokes cannot land in another note.
+     */
+    private fun moveSelectionOffRemovedNote(previousItems: List<NoteListItem>) {
+        val activated = activatedNoteId ?: return
+
+        if (pendingSelectFirstNote || pendingSelectedNoteId != null ||
+            currentItems.any { it.simperiumKey == activated } || !isTrashedOrDeleted(activated)
+        ) {
+            return
+        }
+
+        val notesActivity = getActivity() as? NotesActivity
+        if (notesActivity != null && notesActivity.isEditingInPane()) {
+            activatedNoteId = null
+            pendingSelectedNoteId = null
+            notesActivity.leaveRemovedNoteInPane()
+            return
+        }
+
+        val remainingItems = currentItems.associateBy { it.simperiumKey }
+        val removedPosition = previousItems.indexOfFirst { it.simperiumKey == activated }
+        val noteToSelect = if (removedPosition < 0) {
+            currentItems.firstOrNull()
+        } else {
+            previousItems.subList(removedPosition + 1, previousItems.size)
+                .firstNotNullOfOrNull { remainingItems[it.simperiumKey] }
+                ?: previousItems.subList(0, removedPosition).asReversed()
+                    .firstNotNullOfOrNull { remainingItems[it.simperiumKey] }
+        }
+
+        selectInPlaceOfRemovedNote(noteToSelect)
+    }
+
+    private fun isTrashedOrDeleted(key: String): Boolean = try {
+        notesBucket.get(key).isDeleted
+    } catch (exception: BucketObjectMissingException) {
+        true
     }
 
     override fun onDestroyActionMode(mode: ActionMode) {
@@ -500,12 +596,17 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         renderedSearchSnapshot = update.searchSnapshot
+        val previousItems = currentItems
         currentItems = update.items
         pruneSelectionToCurrentItems()
         updateEmptyView(currentItems.isEmpty())
 
         if (update.consumeSideEffects()) {
-            if (update.isFromNavSelect && DisplayUtils.isLargeScreenLandscape(activity)) {
+            // Search results never open by themselves; the first note waits until the search closes.
+            val isFirstNotePending = activity is NotesActivity && !mViewModel.isSearching &&
+                activity.takePendingFirstNote(currentItems.isNotEmpty())
+
+            if ((update.isFromNavSelect || isFirstNotePending) && DisplayUtils.isLargeScreenLandscape(activity)) {
                 if (currentItems.isEmpty()) {
                     pendingSelectFirstNote = false
                     if (activity is NotesActivity) {
@@ -514,6 +615,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 } else {
                     pendingSelectFirstNote = true
                 }
+            } else if (DisplayUtils.isLargeScreenLandscape(activity)) {
+                moveSelectionOffRemovedNote(previousItems)
             }
 
             if (activity is NotesActivity) {
@@ -765,7 +868,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
         mViewModel.refreshList(activity.selectedTag.getFilter(), fromNav)
 
-        WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)
+        if (!fromNav) {
+            WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)
+        }
     }
 
     fun refreshListFromNavSelect() {
@@ -1001,7 +1106,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                         AnalyticsTracker.CATEGORY_LINK,
                         "internote_link_copied_list",
                     )
-                    BrowserUtils.copyToClipboard(
+                    copyInternalLinkWithFeedback(
                         context,
                         SimplenoteLinkify.getNoteLinkWithTitle(noteItem.title, noteItem.simperiumKey),
                     )

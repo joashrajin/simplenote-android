@@ -11,6 +11,7 @@ import com.automattic.simplenote.repositories.NoteReference
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.SortOrder
+import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.simperium.client.Bucket
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -43,8 +44,11 @@ class NoteEditorStreams @JvmOverloads constructor(
     private val notesRepository: NotesRepository,
     private val scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
+    @Volatile
     private var changeCollection: Job? = null
+    private var linkifyJob: Job? = null
 
     fun loadNote(key: String, onLoaded: Consumer<Note?>) {
         scope.launch {
@@ -55,7 +59,10 @@ class NoteEditorStreams @JvmOverloads constructor(
         }
     }
 
-    /** [save] is NoteEditorFragment.saveNote, still synchronous and bucket-based this phase. */
+    /**
+     * [save] is NoteEditorFragment.storeCopy, still synchronous and bucket-based this phase. It runs in the background,
+     * so the editor's text has to be read before.
+     */
     fun saveNote(save: Runnable, onSaved: Runnable) {
         scope.launch {
             withContext(NonCancellable + ioDispatcher) {
@@ -171,6 +178,10 @@ class NoteEditorStreams @JvmOverloads constructor(
         }
     }
 
+    /** Whether [startChangeCollection] runs, so the listener hears of changes to its note. */
+    val isCollectingChanges: Boolean
+        get() = changeCollection?.isActive == true
+
     fun stopChangeCollection() {
         changeCollection?.cancel()
         changeCollection = null
@@ -189,7 +200,9 @@ class NoteEditorStreams @JvmOverloads constructor(
                 is NoteChange.NetworkChanged -> {
                     val key = change.key
                     if (change.type == Bucket.ChangeType.MODIFY && key != null && key == listener.currentNoteKey()) {
-                        val refreshed = notesRepository.getNote(key)
+                        // The stored copy has the change merged in. A save of this editor that isn't stored yet
+                        // doesn't, and the editor saves the merged note after it.
+                        val refreshed = notesRepository.getStoredNote(key)
                         // The read suspends; on a two-pane tablet another note may have opened meanwhile.
                         if (refreshed != null && key == listener.currentNoteKey()) {
                             listener.onNoteModifiedRemotely(refreshed)
@@ -205,6 +218,36 @@ class NoteEditorStreams @JvmOverloads constructor(
                 is NoteChange.Deleted -> Unit
             }
         }
+    }
+
+    fun computeLinks(
+        textSnapshot: String,
+        mask: Int,
+        onComputed: Consumer<List<SimplenoteLinkify.LinkMatch>>,
+    ): Job = computeLinks(textSnapshot, mask, SimplenoteLinkify::computeLinks, onComputed)
+
+    internal fun computeLinks(
+        textSnapshot: String,
+        mask: Int,
+        computer: (CharSequence, Int) -> List<SimplenoteLinkify.LinkMatch>,
+        onComputed: Consumer<List<SimplenoteLinkify.LinkMatch>>,
+    ): Job {
+        linkifyJob?.cancel()
+        val job = scope.launch {
+            val matches = withContext(defaultDispatcher) {
+                computer(textSnapshot, mask)
+            }
+            if (isActive) {
+                onComputed.accept(matches)
+            }
+        }
+        linkifyJob = job
+        return job
+    }
+
+    fun cancelLinkify() {
+        linkifyJob?.cancel()
+        linkifyJob = null
     }
 
     fun setTrashed(key: String, trashed: Boolean) {

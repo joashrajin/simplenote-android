@@ -903,7 +903,9 @@ class NoteEditorFragment :
             saveNote()
         }
 
-        if (isBehindPreviewTab()) {
+        // A change merged without this editor would be lost under a save that isn't stored yet, so until then
+        // onNoteSaved() is left to end it.
+        if (isBehindPreviewTab() && mNotesBucket.getUnstored(mNote?.simperiumKey) == null) {
             stopHearingOfChanges()
         }
     }
@@ -3166,7 +3168,13 @@ class NoteEditorFragment :
     }
 
     override fun onNoteSaved(note: Note) {
-        if (mIsPaused && !isBehindPreviewTab()) {
+        // Behind the Preview tab a paused editor is still needed, until it is stopped and its saves are stored.
+        val isDoneHearing = if (isBehindPreviewTab()) {
+            mIsStopped && mNotesBucket.getUnstored(note.simperiumKey) == null
+        } else {
+            mIsPaused
+        }
+        if (isDoneHearing) {
             stopHearingOfChanges()
         }
 

@@ -6,6 +6,9 @@ import android.content.SharedPreferences
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
+import java.math.BigInteger
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 
 /**
  * Isolates passcode verifiers and biometric preferences into a dedicated SharedPreferences file
@@ -62,10 +65,10 @@ class PasscodePreferenceStore internal constructor(
     fun prepareForBackup(): Boolean = synchronized(PASSCODE_LOCK) {
         val dedicated = readSnapshot(preferences)
         val legacy = readSnapshot(legacyPreferences)
-        val state = if (dedicated.migrationComplete) {
-            dedicated.state
-        } else {
-            PasscodeState.merge(dedicated.state, legacy.state)
+        val state = when {
+            !dedicated.migrationComplete -> PasscodeState.merge(dedicated.state, legacy.state)
+            legacy.hasPinSetSinceTheMove(dedicated) -> legacy.state.withoutHmac()
+            else -> dedicated.state
         }
 
         if (!state.hasValidTypes()) {
@@ -91,6 +94,12 @@ class PasscodePreferenceStore internal constructor(
         val dedicated = readSnapshot(preferences)
         val legacy = readSnapshot(legacyPreferences)
         if (dedicated.migrationComplete) {
+            // Only 2.40 writes there, so a PIN it set after the move is the one the user knows.
+            if (legacy.hasPinSetSinceTheMove(dedicated)) {
+                val newer = legacy.state.withoutHmac()
+                persistDedicatedStateBeforeRemovingLegacy(newer, hasLegacyState = true)
+                return newer
+            }
             persistDedicatedStateBeforeRemovingLegacy(
                 dedicated.state,
                 legacy.hasPasscodeValues || legacyCleanupPending,
@@ -158,6 +167,15 @@ class PasscodePreferenceStore internal constructor(
             editor.remove(PIN_CHOSEN_KEY)
         }
         editor.putBoolean(MIGRATION_COMPLETE_KEY, true)
+        // What is about to be removed from the old place is noted, so that if the removal fails, the leftover isn't
+        // taken for a new PIN. After a failed removal the values only look gone until the process ends, so the note
+        // stays then.
+        val legacy = readSnapshot(legacyPreferences)
+        if (legacy.hasPasscodeValues) {
+            editor.putString(SUPERSEDED_PIN_KEY, legacy.state.pinDigest())
+        } else if (!legacyCleanupPending) {
+            editor.remove(SUPERSEDED_PIN_KEY)
+        }
         return editor.commit()
     }
 
@@ -176,6 +194,9 @@ class PasscodePreferenceStore internal constructor(
             .remove(FINGERPRINT_KEY)
             .commit()
         legacyCleanupPending = !removed
+        if (removed) {
+            preferences.edit().remove(SUPERSEDED_PIN_KEY).commit()
+        }
         return removed
     }
 
@@ -191,7 +212,12 @@ class PasscodePreferenceStore internal constructor(
         val state: PasscodeState,
         val migrationComplete: Boolean,
         val hasPasscodeValues: Boolean,
-    )
+        val supersededPin: Any?,
+    ) {
+        /** For the old place: whether it holds a PIN that wasn't there when [moved] took over from it. */
+        fun hasPinSetSinceTheMove(moved: Snapshot): Boolean =
+            state.hasPin() && state.hasValidTypes() && state.pinDigest() != moved.supersededPin
+    }
 
     private data class PasscodeState(
         val hmacPasswordPresent: Boolean,
@@ -232,6 +258,17 @@ class PasscodePreferenceStore internal constructor(
             fingerprintPresent = true,
             fingerprintEnabled = enabled,
         )
+
+        fun withoutHmac(): PasscodeState = copy(hmacPasswordPresent = false, hmacPassword = null)
+
+        /** A PIN in one of the forms 2.40 and earlier stored. */
+        fun hasPin(): Boolean = passwordPresent || oldPasswordPresent
+
+        fun pinDigest(): String {
+            val pin = "${password?.javaClass?.simpleName}:$password|$oldPassword"
+            val digest = MessageDigest.getInstance("SHA-256").digest(pin.toByteArray(StandardCharsets.UTF_8))
+            return BigInteger(1, digest).toString(16)
+        }
 
         fun hasPasscodeValues(): Boolean =
             hmacPasswordPresent || oldPasswordPresent || passwordPresent || fingerprintPresent
@@ -307,6 +344,7 @@ class PasscodePreferenceStore internal constructor(
         const val FINGERPRINT_KEY = "passcode_lock_prefs_fingerprint_enabled_key"
         const val MIGRATION_COMPLETE_KEY = "legacy_migration_complete"
         const val PIN_CHOSEN_KEY = "passcode_lock_prefs_pin_chosen_key"
+        const val SUPERSEDED_PIN_KEY = "legacy_pin_being_removed"
 
         private val PASSCODE_LOCK = Any()
         private var legacyCleanupPending = false
@@ -336,6 +374,7 @@ class PasscodePreferenceStore internal constructor(
                 state = state,
                 migrationComplete = values[MIGRATION_COMPLETE_KEY] == true,
                 hasPasscodeValues = state.hasPasscodeValues(),
+                supersededPin = values[SUPERSEDED_PIN_KEY],
             )
         }
 

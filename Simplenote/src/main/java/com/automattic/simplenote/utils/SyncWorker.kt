@@ -8,7 +8,7 @@ import androidx.concurrent.futures.CallbackToFutureAdapter
 import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import com.automattic.simplenote.Simplenote
-import com.automattic.simplenote.Simplenote.TEN_SECONDS_MILLIS
+import com.automattic.simplenote.Simplenote.Companion.TEN_SECONDS_MILLIS
 import com.automattic.simplenote.di.AppEntryPoint
 import com.automattic.simplenote.models.Account
 import com.automattic.simplenote.models.Note

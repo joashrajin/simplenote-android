@@ -55,6 +55,7 @@ class AccountNetworkUtilsTest {
         val request = recorder.request!!
         assertEquals("POST", request.method)
         assertEquals("https://app.simplenote.com/account/request-delete", request.url.toString())
+        assertEquals("application/json; charset=utf-8", request.body!!.contentType().toString())
         val body = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
         val json = JSONObject(body)
         assertEquals(EMAIL, json.getString("username"))
@@ -93,7 +94,7 @@ class AccountNetworkUtilsTest {
     fun verificationEmailBase64EncodesTheEmailAndReportsTheRequestUrl() {
         val handler = mock<AccountVerificationEmailHandler>()
         val recorder = recordCall { AccountNetworkUtils.makeSendVerificationEmailRequest(EMAIL, handler) }
-        val expectedUrl = "https://app.simplenote.com/verify-email/$encodedEmail"
+        val expectedUrl = "https://app.simplenote.com/account/verify-email/$encodedEmail"
 
         assertEquals(expectedUrl, recorder.request!!.url.toString())
 
@@ -106,7 +107,7 @@ class AccountNetworkUtilsTest {
     fun verificationEmailTreatsAnythingBut200AsAnErrorWithTheCode() {
         val handler = mock<AccountVerificationEmailHandler>()
         val recorder = recordCall { AccountNetworkUtils.makeSendVerificationEmailRequest(EMAIL, handler) }
-        val expectedUrl = "https://app.simplenote.com/verify-email/$encodedEmail"
+        val expectedUrl = "https://app.simplenote.com/account/verify-email/$encodedEmail"
 
         recorder.callback!!.onResponse(recorder.call, response(202))
 
@@ -120,12 +121,21 @@ class AccountNetworkUtilsTest {
     fun verificationEmailFailurePassesTheOriginalErrorAndUrl() {
         val handler = mock<AccountVerificationEmailHandler>()
         val recorder = recordCall { AccountNetworkUtils.makeSendVerificationEmailRequest(EMAIL, handler) }
-        val expectedUrl = "https://app.simplenote.com/verify-email/$encodedEmail"
+        val expectedUrl = "https://app.simplenote.com/account/verify-email/$encodedEmail"
         val failure = IOException("offline")
 
         recorder.callback!!.onFailure(recorder.call, failure)
 
         verify(handler).onFailure(failure, expectedUrl)
+    }
+
+    @Test
+    fun verificationEmailUsesThirtySecondReadTimeout() {
+        val handler = mock<AccountVerificationEmailHandler>()
+        val recorder = recordCall { AccountNetworkUtils.makeSendVerificationEmailRequest(EMAIL, handler) }
+
+        assertEquals(30L, recorder.readTimeoutValue)
+        assertEquals(TimeUnit.SECONDS, recorder.readTimeoutUnit)
     }
 
     @Test
@@ -153,7 +163,11 @@ class AccountNetworkUtilsTest {
         val construction = mockConstruction(OkHttpClient::class.java) { client, _ ->
             val builder = mock<OkHttpClient.Builder>()
             whenever(client.newBuilder()).thenReturn(builder)
-            whenever(builder.readTimeout(any<Long>(), any<TimeUnit>())).thenReturn(builder)
+            whenever(builder.readTimeout(any<Long>(), any<TimeUnit>())).thenAnswer { invocation ->
+                recorder.readTimeoutValue = invocation.getArgument(0)
+                recorder.readTimeoutUnit = invocation.getArgument(1)
+                builder
+            }
             whenever(builder.build()).thenReturn(client)
 
             val call = mock<Call>()
@@ -180,6 +194,8 @@ class AccountNetworkUtilsTest {
         lateinit var call: Call
         var request: Request? = null
         var callback: Callback? = null
+        var readTimeoutValue: Long? = null
+        var readTimeoutUnit: TimeUnit? = null
     }
 
     private companion object {

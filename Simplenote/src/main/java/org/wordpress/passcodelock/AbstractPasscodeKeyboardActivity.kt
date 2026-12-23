@@ -65,20 +65,33 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
 
     /**
      * Below Android 13 the app language set through AppCompatDelegate only reaches AppCompat
-     * activities; these extend FragmentActivity (to host BiometricPrompt without AppCompat's view
-     * inflation changing the keypad buttons), so the locale override is applied here.
+     * activities; similarly, AppCompatDelegate's night mode override only applies automatically to
+     * AppCompatActivity subclasses. These screens extend FragmentActivity (to host BiometricPrompt
+     * without AppCompat's view inflation changing the keypad buttons), so both overrides are
+     * applied here.
      */
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            return
+        val nightModeOverride = when (AppCompatDelegate.getDefaultNightMode()) {
+            AppCompatDelegate.MODE_NIGHT_YES -> Configuration.UI_MODE_NIGHT_YES
+            AppCompatDelegate.MODE_NIGHT_NO -> Configuration.UI_MODE_NIGHT_NO
+            else -> null
         }
-
-        val appLocales = AppCompatDelegate.getApplicationLocales()
-        if (!appLocales.isEmpty) {
+        val appLocales = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            AppCompatDelegate.getApplicationLocales()
+        } else {
+            null
+        }
+        val hasLocaleOverride = appLocales != null && !appLocales.isEmpty
+        if (nightModeOverride != null || hasLocaleOverride) {
             val override = Configuration()
             override.fontScale = 0f
-            ConfigurationCompat.setLocales(override, appLocales)
+            if (nightModeOverride != null) {
+                override.uiMode = nightModeOverride
+            }
+            if (hasLocaleOverride) {
+                ConfigurationCompat.setLocales(override, appLocales)
+            }
             applyOverrideConfiguration(override)
         }
     }
@@ -99,6 +112,9 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
         }
 
         pinCodeField = findViewById(R.id.pin_field)
+        pinCodeField.showSoftInputOnFocus = false
+        ViewCompat.setScreenReaderFocusable(pinCodeField, true)
+        updatePinProgressAccessibility(announce = false)
 
         val digitButtons = listOf(
             R.id.button0 to "0",
@@ -119,6 +135,7 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
                 }
                 pinCodeField.append(digit)
                 pinCodeField.setSelection(pinCodeField.length())
+                updatePinProgressAccessibility(announce = true)
                 if (pinCodeField.length() >= PIN_LENGTH) {
                     onPinLockInserted()
                 }
@@ -133,8 +150,14 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
             if (currentText.isNotEmpty()) {
                 pinCodeField.setText(currentText.substring(0, currentText.length - 1))
                 pinCodeField.setSelection(pinCodeField.length())
+                updatePinProgressAccessibility(announce = true)
             }
         }
+    }
+
+    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+        super.onRestoreInstanceState(savedInstanceState)
+        updatePinProgressAccessibility(announce = false)
     }
 
     override fun onStop() {
@@ -202,22 +225,41 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
         biometricGateway.authenticate(this, promptInfo, callback)
     }
 
+    protected fun clearPinCodeField(announce: Boolean = false) {
+        pinCodeField.setText("")
+        updatePinProgressAccessibility(announce = announce)
+    }
+
+    protected fun updatePinProgressAccessibility(announce: Boolean) {
+        val description = getString(R.string.passcode_pin_progress, pinCodeField.length(), PIN_LENGTH)
+        pinCodeField.contentDescription = description
+        if (announce) {
+            announceAccessibilityMessage(description)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun announceAccessibilityMessage(message: CharSequence) {
+        pinCodeField.announceForAccessibility(message)
+    }
+
     protected fun authenticationSucceeded() {
         setResult(RESULT_OK)
         finish()
     }
 
-    protected fun authenticationFailed() {
+    protected fun authenticationFailed(@StringRes errorMessageRes: Int? = null) {
         runOnUiThread {
             val shake = AnimationUtils.loadAnimation(this, R.anim.shake)
             findViewById<View>(R.id.AppUnlockLinearLayout1).startAnimation(shake)
-            showPasswordError()
-            pinCodeField.setText("")
+            showPasswordError(errorMessageRes)
+            clearPinCodeField()
         }
     }
 
-    protected open fun showPasswordError() {
-        Toast.makeText(this, R.string.passcode_wrong_passcode, Toast.LENGTH_SHORT).show()
+    protected open fun showPasswordError(@StringRes errorMessageRes: Int? = null) {
+        val messageRes = errorMessageRes ?: R.string.passcode_wrong_passcode
+        Toast.makeText(this, messageRes, Toast.LENGTH_SHORT).show()
     }
 
     protected abstract fun onPinLockInserted()

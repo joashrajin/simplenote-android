@@ -2,6 +2,7 @@ package org.wordpress.passcodelock
 
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.annotation.VisibleForTesting
@@ -10,6 +11,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.Security
+import java.security.UnrecoverableKeyException
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
@@ -116,23 +118,60 @@ internal class PasscodeHmacVerifier(
         }.getOrNull()
     }
 
-    fun verify(password: String, encodedVerifier: String): Boolean {
-        if (password.isEmpty() || encodedVerifier.isEmpty()) return false
+    fun verify(password: String, encodedVerifier: String): Boolean =
+        checkPassword(password, encodedVerifier) == VerifyResult.MATCH
+
+    /**
+     * Like [verify], but tells a wrong PIN ([VerifyResult.MISMATCH]) apart from a Keystore key that is
+     * missing or unusable ([VerifyResult.KEY_UNAVAILABLE]), in which case no PIN can ever match.
+     */
+    fun checkPassword(password: String, encodedVerifier: String): VerifyResult {
+        if (password.isEmpty() || encodedVerifier.isEmpty()) return VerifyResult.MISMATCH
         return runCatching {
             val parts = encodedVerifier.split(SEPARATOR)
             if (parts.size != 3 || parts[0] != FORMAT_VERSION) {
-                return false
+                return VerifyResult.MISMATCH
             }
             val salt = Base64.decode(parts[1], Base64.NO_WRAP)
             val expectedMac = Base64.decode(parts[2], Base64.NO_WRAP)
             if (salt.size != SALT_LENGTH_BYTES || expectedMac.size != HMAC_SHA256_LENGTH_BYTES) {
-                return false
+                return VerifyResult.MISMATCH
             }
-            val key = keyProvider.getKey() ?: return false
-            val actualMac = computeMac(key, salt, password)
-            MessageDigest.isEqual(expectedMac, actualMac)
-        }.getOrDefault(false)
+            when (val result = computeMacWithStoredKey(salt, password)) {
+                is KeyMac.Computed ->
+                    if (MessageDigest.isEqual(expectedMac, result.mac)) VerifyResult.MATCH else VerifyResult.MISMATCH
+                KeyMac.Lost -> VerifyResult.KEY_UNAVAILABLE
+                KeyMac.Failed -> VerifyResult.MISMATCH
+            }
+        }.getOrDefault(VerifyResult.MISMATCH)
     }
+
+    /**
+     * False only when the Keystore key is missing or permanently unusable. A transient Keystore error
+     * doesn't count as a lost key. Never creates a key.
+     */
+    fun isKeyUsable(): Boolean = computeMacWithStoredKey(ByteArray(SALT_LENGTH_BYTES), "") != KeyMac.Lost
+
+    /**
+     * Retries once on a Keystore error that isn't permanent, and reports [KeyMac.Failed] (not
+     * [KeyMac.Lost]) if it still fails, so a passing hiccup is never mistaken for a lost key.
+     */
+    private fun computeMacWithStoredKey(salt: ByteArray, password: String): KeyMac {
+        repeat(KEY_ATTEMPTS) {
+            try {
+                val key = keyProvider.getKey() ?: return KeyMac.Lost
+                return KeyMac.Computed(computeMac(key, salt, password))
+            } catch (e: Exception) {
+                if (e.isPermanentKeyFailure()) return KeyMac.Lost
+            }
+        }
+        return KeyMac.Failed
+    }
+
+    private fun Throwable.isPermanentKeyFailure(): Boolean =
+        generateSequence(this) { it.cause }
+            .take(MAX_CAUSE_DEPTH)
+            .any { it is KeyPermanentlyInvalidatedException || it is UnrecoverableKeyException }
 
     fun deleteKey() {
         runCatching { keyProvider.deleteKey() }
@@ -146,6 +185,14 @@ internal class PasscodeHmacVerifier(
         return mac.doFinal(password.toByteArray(StandardCharsets.UTF_8))
     }
 
+    enum class VerifyResult { MATCH, MISMATCH, KEY_UNAVAILABLE }
+
+    private sealed interface KeyMac {
+        class Computed(val mac: ByteArray) : KeyMac
+        object Lost : KeyMac
+        object Failed : KeyMac
+    }
+
     companion object {
         const val HMAC_ALGORITHM = "HmacSHA256"
         private const val FORMAT_VERSION = "v1"
@@ -153,5 +200,7 @@ internal class PasscodeHmacVerifier(
         private const val DOMAIN_SEPARATOR: Byte = 0
         private const val SALT_LENGTH_BYTES = 16
         private const val HMAC_SHA256_LENGTH_BYTES = 32
+        private const val KEY_ATTEMPTS = 2
+        private const val MAX_CAUSE_DEPTH = 8
     }
 }

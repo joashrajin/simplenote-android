@@ -1,5 +1,7 @@
 package com.automattic.simplenote
 
+import android.content.res.Configuration
+import android.graphics.Rect
 import android.view.WindowManager
 import android.widget.EditText
 import androidx.test.core.app.ActivityScenario
@@ -91,6 +93,51 @@ class TagDialogFragmentTest {
     }
 
     @Test
+    @Config(qualifiers = "h360dp")
+    fun aVeryShortWindowPansSoTheNameFieldStaysInSight() {
+        scenario.onActivity {
+            assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN, adjustMode(it))
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "h568dp")
+    @Suppress("DEPRECATION")
+    fun aSmallPhoneInPortraitResizesTheDialogAboveTheKeyboard() {
+        scenario.onActivity {
+            assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, adjustMode(it))
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "h800dp-port")
+    fun theDialogKeepsSmallMarginsSoTheNameFieldFits() {
+        scenario.onActivity { activity ->
+            val margins = Rect()
+            dialogFragment(activity)!!.requireDialog().window!!.decorView.background.getPadding(margins)
+            val expected = activity.resources.getDimensionPixelSize(R.dimen.rename_tag_dialog_vertical_inset)
+
+            assertEquals(expected, margins.top)
+            assertEquals(expected, margins.bottom)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "h568dp")
+    @Suppress("DEPRECATION")
+    fun anOpenDialogPansWhenTurnedShortAndResizesWhenTurnedBack() {
+        scenario.onActivity {
+            val upright = Configuration(it.resources.configuration)
+
+            it.onConfigurationChanged(Configuration(upright).apply { screenHeightDp = 320 })
+            assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN, adjustMode(it))
+
+            it.onConfigurationChanged(upright)
+            assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, adjustMode(it))
+        }
+    }
+
+    @Test
     fun recreatedDialogLooksTheTagUpByKeyAndShowsItsName() {
         var original: TagDialogFragment? = null
         scenario.onActivity { original = dialogFragment(it) }
@@ -145,6 +192,10 @@ class TagDialogFragmentTest {
 
     private fun dialogFragment(activity: TagsActivity) =
         activity.supportFragmentManager.findFragmentByTag(TagDialogFragment.DIALOG_TAG) as TagDialogFragment?
+
+    private fun adjustMode(activity: TagsActivity) =
+        dialogFragment(activity)!!.requireDialog().window!!.attributes.softInputMode and
+            WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
 
     private fun nameField(fragment: TagDialogFragment): EditText =
         fragment.requireDialog().findViewById<TextInputLayout>(R.id.input_tag_name).editText!!

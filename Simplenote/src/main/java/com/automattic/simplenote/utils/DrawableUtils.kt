@@ -14,6 +14,8 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.FloatRange
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.DrawableCompat
+import androidx.core.view.get
+import androidx.core.view.size
 import androidx.vectordrawable.graphics.drawable.AnimatedVectorDrawableCompat
 
 object DrawableUtils {
@@ -80,8 +82,8 @@ object DrawableUtils {
     }
 
     private fun tintMenu(menu: Menu, @ColorInt color: Int) {
-        for (i in 0 until menu.size()) {
-            val item = menu.getItem(i)
+        for (i in 0 until menu.size) {
+            val item = menu[i]
             tintMenuItem(item, color)
         }
     }

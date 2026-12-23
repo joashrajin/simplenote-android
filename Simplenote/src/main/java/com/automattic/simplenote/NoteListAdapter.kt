@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import java.util.concurrent.Executor
+import com.automattic.simplenote.databinding.NoteListRowBinding
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.utils.ChecklistUtils
 import com.automattic.simplenote.utils.DateTimeUtils
@@ -42,6 +43,7 @@ data class NoteListRow(
     val item: NoteListItem,
     val displayConfig: NoteListDisplayConfig,
     val isActivated: Boolean,
+    val isPendingSync: Boolean = false,
 )
 
 class NoteListAdapter @JvmOverloads constructor(
@@ -61,8 +63,8 @@ class NoteListAdapter @JvmOverloads constructor(
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): NoteViewHolder {
-        val view = LayoutInflater.from(parent.context).inflate(R.layout.note_list_row, parent, false)
-        return NoteViewHolder(view)
+        val binding = NoteListRowBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+        return NoteViewHolder(binding)
     }
 
     override fun onBindViewHolder(holder: NoteViewHolder, position: Int) {
@@ -77,14 +79,15 @@ class NoteListAdapter @JvmOverloads constructor(
         super.onBindViewHolder(holder, position, payloads)
     }
 
-    inner class NoteViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
-        private val titleView: TextView = itemView.findViewById(R.id.note_title)
-        private val contentView: TextView = itemView.findViewById(R.id.note_content)
-        private val dateView: TextView = itemView.findViewById(R.id.note_date)
-        private val sharedView: ImageView = itemView.findViewById(R.id.note_shared)
-        private val pinnedView: ImageView = itemView.findViewById(R.id.note_pinned)
-        private val publishedView: ImageView = itemView.findViewById(R.id.note_published)
-        private val statusView: View = itemView.findViewById(R.id.note_status)
+    inner class NoteViewHolder(private val binding: NoteListRowBinding) : RecyclerView.ViewHolder(binding.root) {
+        private val titleView: TextView = binding.noteTitle
+        private val contentView: TextView = binding.noteContent
+        private val dateView: TextView = binding.noteDate
+        private val sharedView: ImageView = binding.noteShared
+        private val pinnedView: ImageView = binding.notePinned
+        private val publishedView: ImageView = binding.notePublished
+        private val pendingSyncView: ImageView = binding.notePendingSync
+        private val statusView: View = binding.noteStatus
 
         private var boundTitleFontSize: Int = -1
         private var boundPreviewFontSize: Int = -1
@@ -155,7 +158,9 @@ class NoteListAdapter @JvmOverloads constructor(
             sharedView.visibility = if (!item.hasCollaborators || isSearching) View.GONE else View.VISIBLE
             pinnedView.visibility = if (!item.isPinned || isSearching) View.GONE else View.VISIBLE
             publishedView.visibility = if (!item.isPublished || isSearching) View.GONE else View.VISIBLE
-            val showIcons = !isSearching && (item.isPinned || item.isPublished || item.hasCollaborators)
+            pendingSyncView.visibility = if (!row.isPendingSync || isSearching) View.GONE else View.VISIBLE
+            val hasStatus = item.isPinned || item.isPublished || item.hasCollaborators || row.isPendingSync
+            val showIcons = !isSearching && hasStatus
             statusView.visibility = if (showIcons || showDate) View.VISIBLE else View.GONE
 
             val titleColorResId = ThemeUtils.getThemeTextColorId(context)
@@ -249,6 +254,7 @@ class NoteListAdapter @JvmOverloads constructor(
             override fun getChangePayload(oldItem: NoteListRow, newItem: NoteListRow): Any? =
                 if (oldItem.item == newItem.item &&
                     oldItem.displayConfig == newItem.displayConfig &&
+                    oldItem.isPendingSync == newItem.isPendingSync &&
                     oldItem.isActivated != newItem.isActivated
                 ) {
                     PAYLOAD_ACTIVATED

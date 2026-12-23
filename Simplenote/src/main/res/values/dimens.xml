@@ -11,6 +11,8 @@
     <dimen name="padding_extra_small">4dp</dimen>
     <dimen name="padding_small">8dp</dimen>
     <dimen name="padding_medium">12dp</dimen>
+    <!-- Material's own landscape value. Its 80dp leaves no room for the name field above a keyboard. -->
+    <dimen name="rename_tag_dialog_vertical_inset">24dp</dimen>
     <dimen name="padding_large">16dp</dimen>
     <dimen name="padding_extra_large">20dp</dimen>
     <dimen name="padding_extra_extra_large">24dp</dimen>
@@ -42,7 +44,6 @@
     <dimen name="passcodelock_divider">1dp</dimen>
 
     <!-- SIZE -->
-    <dimen name="button_floating">56dp</dimen>
     <dimen name="bottom_sheet_max_width">-1px</dimen>  <!-- -1 means unclamped; large overrides clamp -->
     <dimen name="bottom_sheet_row_height">48dp</dimen>
     <dimen name="cell_widget">40dp</dimen>
@@ -84,9 +85,5 @@
     <dimen name="text_fullscreen_title">24sp</dimen>
     <dimen name="text_widget">12sp</dimen>
 
-    <!-- BOTTOM SHEET HANDLE -->
-    <dimen name="bottom_sheet_handle_width">32dp</dimen>
-    <dimen name="bottom_sheet_handle_height">4dp</dimen>
-    <dimen name="bottom_sheet_handle_radius">4dp</dimen>
 
 </resources>

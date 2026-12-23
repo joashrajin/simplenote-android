@@ -1,5 +1,6 @@
 package org.wordpress.passcodelock
 
+import android.app.Activity
 import android.app.Application
 
 /**
@@ -12,14 +13,28 @@ import android.app.Application
 abstract class AbstractAppLock : Application.ActivityLifecycleCallbacks {
     private var lockTimeoutSeconds: Int = DEFAULT_TIMEOUT_S
     private var exemptActivities: Array<String>? = null
+    private var exemptTaskId: Int? = null
 
     open fun isExemptActivity(name: String?): Boolean {
         if (name == null) return false
         return getExemptActivities().any { it == name }
     }
 
-    fun setExemptActivities(exemptActivities: Array<String>?) {
+    /** With a [taskId], the exemption applies to that task's screens only. */
+    fun setExemptActivities(exemptActivities: Array<String>?, taskId: Int? = null) {
         this.exemptActivities = exemptActivities
+        exemptTaskId = taskId
+    }
+
+    open fun isExempt(activity: Activity): Boolean =
+        isExemptActivity(activity.javaClass.name) && (exemptTaskId == null || exemptTaskId == activity.taskId)
+
+    /** Ends the exemption unless it was given to another task than [taskId]. */
+    fun clearExemption(taskId: Int) {
+        // A finishing screen can be left without a task id; the exemption ends then too.
+        if (taskId == NO_TASK_ID || exemptTaskId == null || exemptTaskId == taskId) {
+            setExemptActivities(null)
+        }
     }
 
     fun getExemptActivities(): Array<String> {
@@ -50,6 +65,24 @@ abstract class AbstractAppLock : Application.ActivityLifecycleCallbacks {
      */
     open fun unlockWithBiometric() {}
 
+    /**
+     * True when a passcode is set but can no longer be checked on this device, for example because
+     * its Android Keystore key was lost. Every PIN is then rejected; the lock stays on.
+     */
+    open fun isPasscodeKeyUnavailable(): Boolean = false
+
+    /** Whether the app can sign the user out to reset a passcode that can no longer be checked. */
+    open fun canSignOutToResetPasscode(): Boolean = false
+
+    /**
+     * Signs the user out, which also clears the passcode. Only called after the user confirms, and
+     * only when [canSignOutToResetPasscode] is true.
+     */
+    open fun signOutToResetPasscode(activity: Activity) {}
+
+    /** True from when an unlock screen is called for until it is answered. */
+    open fun isUnlockPending(): Boolean = false
+
     abstract fun enable()
     abstract fun disable()
     abstract fun forcePasswordLock()
@@ -59,6 +92,6 @@ abstract class AbstractAppLock : Application.ActivityLifecycleCallbacks {
 
     companion object {
         const val DEFAULT_TIMEOUT_S: Int = 2
-        const val EXTENDED_TIMEOUT_S: Int = 60
+        private const val NO_TASK_ID = -1
     }
 }

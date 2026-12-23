@@ -8,6 +8,7 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
+import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.simperium.client.Bucket
 import java.util.Calendar
 import kotlin.coroutines.CoroutineContext
@@ -35,7 +36,7 @@ import org.mockito.kotlin.mock
 /**
  * The AsyncTask-replacement semantics NoteEditorStreams carries for the editor: loads deliver on
  * the scope and are dropped with it, writes survive the scope the way a started AsyncTask always
- * ran to completion, and the write-then-re-read mutations hand the caller a refreshed note.
+ * ran to completion, and the mutations hand the caller the note the repository saved.
  */
 @ExperimentalCoroutinesApi
 class NoteEditorStreamsTest {
@@ -117,9 +118,9 @@ class NoteEditorStreamsTest {
     }
 
     @Test
-    fun setPreviewEnabledWritesThenHandsBackTheReReadNote() = runTest {
-        val refreshed = Note("a")
-        repository.notes["a"] = refreshed
+    fun setPreviewEnabledHandsBackTheSavedNoteWithoutReadingItAgain() = runTest {
+        val saved = Note("a")
+        repository.notes["a"] = saved
         val streams = NoteEditorStreams(repository, backgroundScope)
         val received = mutableListOf<Note?>()
 
@@ -127,14 +128,14 @@ class NoteEditorStreamsTest {
         runCurrent()
 
         assertEquals(listOf("setPreviewEnabled(a, true)"), repository.operations)
-        assertEquals(listOf("a"), repository.lookups)
-        assertEquals(listOf<Note?>(refreshed), received)
+        assertEquals(emptyList<String>(), repository.lookups)
+        assertEquals(listOf<Note?>(saved), received)
     }
 
     @Test
-    fun setPinnedWritesThenHandsBackTheReReadNote() = runTest {
-        val refreshed = Note("a")
-        repository.notes["a"] = refreshed
+    fun setPinnedHandsBackTheSavedNoteWithoutReadingItAgain() = runTest {
+        val saved = Note("a")
+        repository.notes["a"] = saved
         val streams = NoteEditorStreams(repository, backgroundScope)
         val received = mutableListOf<Note?>()
 
@@ -142,7 +143,8 @@ class NoteEditorStreamsTest {
         runCurrent()
 
         assertEquals(listOf("setPinned([a], true)"), repository.operations)
-        assertEquals(listOf<Note?>(refreshed), received)
+        assertEquals(emptyList<String>(), repository.lookups)
+        assertEquals(listOf<Note?>(saved), received)
     }
 
     @Test
@@ -180,9 +182,9 @@ class NoteEditorStreamsTest {
     }
 
     @Test
-    fun setPublishedWritesThenHandsBackTheReReadNote() = runTest {
-        val refreshed = Note("a")
-        repository.notes["a"] = refreshed
+    fun setPublishedHandsBackTheSavedNoteWithoutReadingItAgain() = runTest {
+        val saved = Note("a")
+        repository.notes["a"] = saved
         val streams = NoteEditorStreams(repository, backgroundScope)
         val received = mutableListOf<Note?>()
 
@@ -190,8 +192,8 @@ class NoteEditorStreamsTest {
         runCurrent()
 
         assertEquals(listOf("setPublished(a, true)"), repository.operations)
-        assertEquals(listOf("a"), repository.lookups)
-        assertEquals(listOf<Note?>(refreshed), received)
+        assertEquals(emptyList<String>(), repository.lookups)
+        assertEquals(listOf<Note?>(saved), received)
     }
 
     @Test
@@ -271,6 +273,26 @@ class NoteEditorStreamsTest {
         assertEquals(listOf("a"), repository.lookups)
     }
 
+    // Two-pane tablet: another note was opened while the refreshed copy was being read.
+    @Test
+    fun aRemoteModifyIsDroppedWhenAnotherNoteOpenedDuringTheRead() = runTest {
+        repository.notes["a"] = Note("a")
+        repository.getNoteGate = CompletableDeferred()
+        val streams = NoteEditorStreams(repository, backgroundScope)
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
+
+        streams.startChangeCollection(listener)
+        runCurrent()
+        repository.changes.emit(NoteChange.NetworkChanged(Bucket.ChangeType.MODIFY, "a"))
+        runCurrent()
+        listener.currentKey = "b"
+        repository.getNoteGate?.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("a"), repository.lookups)
+        assertTrue(listener.events.isEmpty())
+    }
+
     @Test
     fun aRemoteModifyForAnotherKeyIsIgnored() = runTest {
         repository.notes["b"] = Note("b")
@@ -335,7 +357,7 @@ class NoteEditorStreamsTest {
     fun aSavedChangeDeliversTheReReadNote() = runTest {
         repository.notes["a"] = Note("a")
         val streams = NoteEditorStreams(repository, backgroundScope)
-        val listener = RecordingChangeListener()
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
 
         streams.startChangeCollection(listener)
         runCurrent()
@@ -347,9 +369,39 @@ class NoteEditorStreamsTest {
     }
 
     @Test
-    fun aSavedChangeForAVanishedNoteDeliversNothing() = runTest {
+    fun aSavedChangeForANonOpenKeySkipsGetNoteLookupAndCallback() = runTest {
+        repository.notes["b"] = Note("b")
+        val streams = NoteEditorStreams(repository, backgroundScope)
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
+
+        streams.startChangeCollection(listener)
+        runCurrent()
+        repository.changes.emit(NoteChange.Saved("b"))
+        runCurrent()
+
+        assertTrue(listener.events.isEmpty())
+        assertTrue(repository.lookups.isEmpty())
+    }
+
+    @Test
+    fun aSavedChangeWhenNoNoteIsOpenSkipsGetNoteLookupAndCallback() = runTest {
+        repository.notes["a"] = Note("a")
         val streams = NoteEditorStreams(repository, backgroundScope)
         val listener = RecordingChangeListener()
+
+        streams.startChangeCollection(listener)
+        runCurrent()
+        repository.changes.emit(NoteChange.Saved("a"))
+        runCurrent()
+
+        assertTrue(listener.events.isEmpty())
+        assertTrue(repository.lookups.isEmpty())
+    }
+
+    @Test
+    fun aSavedChangeForAVanishedNoteDeliversNothing() = runTest {
+        val streams = NoteEditorStreams(repository, backgroundScope)
+        val listener = RecordingChangeListener().apply { currentKey = "gone" }
 
         streams.startChangeCollection(listener)
         runCurrent()
@@ -357,6 +409,7 @@ class NoteEditorStreamsTest {
         runCurrent()
 
         assertTrue(listener.events.isEmpty())
+        assertEquals(listOf("gone"), repository.lookups)
     }
 
     @Test
@@ -377,7 +430,7 @@ class NoteEditorStreamsTest {
     fun aSavedCallbackCanTearDownTheCollectionLikeTheSaveWhilePausedRemoval() = runTest {
         repository.notes["a"] = Note("a")
         val streams = NoteEditorStreams(repository, backgroundScope)
-        val listener = RecordingChangeListener()
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
         listener.onSaved = { streams.stopChangeCollection() }
 
         streams.startChangeCollection(listener)
@@ -397,7 +450,7 @@ class NoteEditorStreamsTest {
         // the cancel must be cooperative enough for those statements to execute.
         repository.notes["a"] = Note("a")
         val streams = NoteEditorStreams(repository, backgroundScope)
-        val listener = RecordingChangeListener()
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
         listener.onSaved = {
             streams.stopChangeCollection()
             listener.events.add("after-stop")
@@ -417,7 +470,7 @@ class NoteEditorStreamsTest {
         // listener Set deduplicated; a second start must not double-deliver.
         repository.notes["a"] = Note("a")
         val streams = NoteEditorStreams(repository, backgroundScope)
-        val listener = RecordingChangeListener()
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
 
         streams.startChangeCollection(listener)
         runCurrent()
@@ -433,7 +486,7 @@ class NoteEditorStreamsTest {
     fun theChangeCollectionRestartsAfterAStop() = runTest {
         repository.notes["a"] = Note("a")
         val streams = NoteEditorStreams(repository, backgroundScope)
-        val listener = RecordingChangeListener()
+        val listener = RecordingChangeListener().apply { currentKey = "a" }
 
         streams.startChangeCollection(listener)
         runCurrent()
@@ -445,6 +498,75 @@ class NoteEditorStreamsTest {
         runCurrent()
 
         assertEquals(listOf("saved:a"), listener.events)
+    }
+
+    @Test
+    fun computeLinksDispatchesOnDefaultDispatcherAndDeliversMatches() = runTest {
+        val defaultDispatcher = RecordingDispatcher(StandardTestDispatcher(testScheduler))
+        val streams = NoteEditorStreams(
+            repository,
+            backgroundScope,
+            defaultDispatcher = defaultDispatcher
+        )
+        val expected = listOf(SimplenoteLinkify.LinkMatch(0, 19, "https://example.com"))
+        val received = mutableListOf<List<SimplenoteLinkify.LinkMatch>>()
+
+        streams.computeLinks("https://example.com", 1, { _, _ -> expected }) { matches ->
+            received.add(matches)
+        }
+        runCurrent()
+
+        assertTrue(defaultDispatcher.dispatched)
+        assertEquals(listOf(expected), received)
+    }
+
+    @Test
+    fun computeLinksCancelsPriorInFlightJobBeforeLaunchingNewOne() = runTest {
+        val defaultDispatcher = StandardTestDispatcher(testScheduler)
+        val streams = NoteEditorStreams(
+            repository,
+            backgroundScope,
+            defaultDispatcher = defaultDispatcher
+        )
+        val firstResult = listOf(SimplenoteLinkify.LinkMatch(0, 5, "https://first.example"))
+        val secondResult = listOf(SimplenoteLinkify.LinkMatch(0, 6, "https://second.example"))
+        val received = mutableListOf<List<SimplenoteLinkify.LinkMatch>>()
+
+        val firstJob = streams.computeLinks("first", 1, { _, _ -> firstResult }) { matches ->
+            received.add(matches)
+        }
+        val secondJob = streams.computeLinks("second", 1, { _, _ -> secondResult }) { matches ->
+            received.add(matches)
+        }
+        runCurrent()
+
+        assertTrue(firstJob.isCancelled)
+        assertTrue(secondJob.isCompleted)
+        assertEquals(listOf(secondResult), received)
+    }
+
+    @Test
+    fun cancelLinkifyCancelsInFlightComputationAndSuppressesCallback() = runTest {
+        val defaultDispatcher = StandardTestDispatcher(testScheduler)
+        val streams = NoteEditorStreams(
+            repository,
+            backgroundScope,
+            defaultDispatcher = defaultDispatcher
+        )
+        val received = mutableListOf<List<SimplenoteLinkify.LinkMatch>>()
+
+        val job = streams.computeLinks(
+            "https://example.com",
+            1,
+            { _, _ -> listOf(SimplenoteLinkify.LinkMatch(0, 19, "https://example.com")) }
+        ) { matches ->
+            received.add(matches)
+        }
+        streams.cancelLinkify()
+        runCurrent()
+
+        assertTrue(job.isCancelled)
+        assertTrue(received.isEmpty())
     }
 
     private class RecordingDispatcher(private val delegate: CoroutineDispatcher) : CoroutineDispatcher() {
@@ -495,20 +617,24 @@ class NoteEditorStreamsTest {
             return notes[key]
         }
 
-        override suspend fun setPinned(keys: List<String>, pinned: Boolean) {
+        override suspend fun setPinned(keys: List<String>, pinned: Boolean): List<Note> {
             record("setPinned($keys, $pinned)")
+            return keys.mapNotNull { notes[it] }
         }
 
-        override suspend fun setPreviewEnabled(key: String, enabled: Boolean) {
+        override suspend fun setPreviewEnabled(key: String, enabled: Boolean): Note? {
             record("setPreviewEnabled($key, $enabled)")
+            return notes[key]
         }
 
-        override suspend fun setPublished(key: String, published: Boolean) {
+        override suspend fun setPublished(key: String, published: Boolean): Note? {
             record("setPublished($key, $published)")
+            return notes[key]
         }
 
-        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) {
+        override suspend fun setTrashed(keys: List<String>, trashed: Boolean): List<Note> {
             record("setTrashed($keys, $trashed)")
+            return keys.mapNotNull { notes[it] }
         }
 
         override suspend fun permanentlyDelete(key: String) {

@@ -4,8 +4,6 @@ import android.text.TextUtils
 import androidx.core.util.PatternsCompat.EMAIL_ADDRESS
 
 object StrUtils {
-    const val SPACE_STRING = " "
-
     @JvmStatic
     fun isEmail(str: String?): Boolean {
         // TextUtils.isEmpty has no Kotlin contract, so the compiler cannot smart-cast str here.

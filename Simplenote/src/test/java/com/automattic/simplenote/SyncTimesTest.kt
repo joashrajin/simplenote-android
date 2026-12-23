@@ -244,6 +244,21 @@ class SyncTimesTest {
     }
 
     @Test
+    fun aKeyRemovedElsewhereStaysGoneWhenTheQueueReportsItAgain() {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+        syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.REMOVE, KEY)
+
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY, OTHER_KEY))
+        assertEquals(setOf(OTHER_KEY), syncTimes.getUnsyncedKeys())
+
+        // Saved here again, so it waits again.
+        syncTimes.bucketListener.onSaveObject(bucket, Note(KEY))
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY, OTHER_KEY))
+        assertEquals(setOf(KEY, OTHER_KEY), syncTimes.getUnsyncedKeys())
+    }
+
+    @Test
     fun deletingAnObjectHereKeepsItsUnsentDeleteCounted() {
         val syncTimes = SyncTimes<Note>(emptyMap())
         syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))

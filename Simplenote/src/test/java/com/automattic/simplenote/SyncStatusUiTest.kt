@@ -15,11 +15,11 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.SimperiumSyncStatusRepository
+import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.screenshottest.ScreenshotNotesRepository
 import com.automattic.simplenote.screenshottest.ScreenshotSyncStatusRepository
-import com.automattic.simplenote.utils.AppStyle
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.simperium.Simperium
@@ -68,6 +68,7 @@ class SyncStatusUiTest {
     private lateinit var syncRepository: ScreenshotSyncStatusRepository
     private val bucket = mock<Bucket<Note>>()
     private var userStatus = User.Status.AUTHORIZED
+    private var storedNote: Note? = null
 
     @Before
     fun setUp() {
@@ -300,7 +301,8 @@ class SyncStatusUiTest {
         idle()
         assertEquals(synced, label.text.toString())
 
-        // Refused: it leaves the queue and no time follows.
+        // Refused: it leaves the queue, no time follows and the note still differs from the server's copy.
+        storedNote = note("sent-note", isModified = true)
         queue("sent-note")
         queue()
         assertNotEquals(synced, label.text.toString())
@@ -310,11 +312,20 @@ class SyncStatusUiTest {
     }
 
     @Test
+    fun theEditorDoesNotSayPendingWhenThereWasNothingToSend() = inEditor("same-note") { activity, _, label ->
+        storedNote = note("same-note", isModified = false)
+        queue("same-note")
+        queue()
+        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
+        assertEquals(activity.getString(R.string.sync_chip_synced), label.text.toString())
+    }
+
+    @Test
     fun theEditorHidesItsChipWhenTheNoteIsRemovedElsewhere() = inEditor("removed-note") { _, chip, _ ->
-        syncTimes.bucketListener.onSyncObject(bucket, "removed-note")
         syncRepository.setOnline(false)
         queue("removed-note")
         syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.REMOVE, "removed-note")
+        storedNote = null
         syncRepository.setOnline(true)
         idle()
         assertEquals(View.GONE, chip.visibility)
@@ -328,6 +339,16 @@ class SyncStatusUiTest {
             assertEquals(View.VISIBLE, chip.visibility)
             assertEquals(activity.getString(R.string.sync_status_pending), label.text.toString())
         }
+    }
+
+    @Test
+    fun theEditorStopsSayingSyncingWhenTheLoginIsRejected() = inEditor("late-note") { activity, _, label ->
+        queue("late-note")
+        assertEquals(activity.getString(R.string.sync_chip_syncing), label.text.toString())
+
+        userStatus = User.Status.NOT_AUTHORIZED
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+        assertEquals(activity.getString(R.string.sync_status_pending), label.text.toString())
     }
 
     @Test
@@ -478,8 +499,10 @@ class SyncStatusUiTest {
             creationDate = Calendar.getInstance()
             modificationDate = Calendar.getInstance()
         }
+        storedNote = note
         ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
             override suspend fun getNote(key: String): Note? = note.takeIf { it.simperiumKey == key }
+            override suspend fun getStoredNote(key: String): Note? = storedNote
         }
         val intent = Intent(ApplicationProvider.getApplicationContext(), NoteEditorActivity::class.java)
             .putExtra(NoteEditorFragment.ARG_ITEM_ID, key)
@@ -495,6 +518,11 @@ class SyncStatusUiTest {
         } finally {
             controller.stop().destroy()
         }
+    }
+
+    private fun note(key: String, isModified: Boolean) = mock<Note> {
+        on { simperiumKey } doReturn key
+        on { this.isModified } doReturn isModified
     }
 
     // The list's own loads would otherwise replace the rows that the test sets.

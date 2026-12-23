@@ -53,7 +53,7 @@ abstract class ThemedAppCompatActivity :
     override fun onRestart() {
         super.onRestart()
         if (themeChanged) {
-            recreate()
+            restart()
             themeChanged = false
         }
     }
@@ -61,14 +61,18 @@ abstract class ThemedAppCompatActivity :
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
         if (key == PrefUtils.PREF_THEME || key == PrefUtils.PREF_STYLE_INDEX) {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                recreate()
+                restart()
             } else {
                 themeChanged = true
             }
         }
     }
 
-    override fun recreate() {
+    /**
+     * Rebuilds the screen from a new intent after a theme or style change. This is not [recreate], which AppCompat also
+     * calls on stopped screens, where [Intent.FLAG_ACTIVITY_CLEAR_TOP] would close the screens above them.
+     */
+    protected open fun restart() {
         val intent = Intent(this, javaClass).apply {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             this@ThemedAppCompatActivity.intent.extras?.let { putExtras(it) }

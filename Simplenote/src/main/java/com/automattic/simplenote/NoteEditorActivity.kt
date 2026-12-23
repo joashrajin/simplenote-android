@@ -68,7 +68,6 @@ import com.google.android.material.tabs.TabLayout
 import com.simperium.Simperium
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
-import java.util.Calendar
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -78,6 +77,7 @@ import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
 import org.wordpress.passcodelock.PasscodeUnlockActivity
 import java.util.Arrays
+import java.util.Calendar
 import java.util.LinkedHashSet
 import java.util.LinkedList
 import javax.inject.Inject
@@ -377,6 +377,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                     lastSyncTime = null,
                     isOnline = state.isOnline,
                     isSyncing = state.connectionState == SyncConnectionState.SYNCING,
+                    isSyncExpected = state.isSyncExpected,
                 )
             }
         }
@@ -397,6 +398,14 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     private fun renderSyncStatusChip(state: NoteSyncState) {
         val chip = mSyncStatusChip ?: return
+        if (!state.isSyncExpected) {
+            mHideSyncedChipJob?.cancel()
+            mUnconfirmedChipJob?.cancel()
+            mWasNotSynced = false
+            mIsAwaitingServer = false
+            chip.visibility = View.GONE
+            return
+        }
         if (!state.isSynced) {
             mIsAwaitingServer = true
             mSyncTimeWhenUnsent = state.lastSyncTime

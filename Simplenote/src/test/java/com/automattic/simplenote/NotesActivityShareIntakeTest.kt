@@ -202,11 +202,28 @@ class NotesActivityShareIntakeTest {
     fun canceledLoginClearsPendingShare() {
         logOut()
         val activity = launchController(shareIntent("Will be canceled")).get()
+        ShadowToast.reset()
 
         cancelLogin(activity)
 
         assertTrue(activity.isFinishing)
         assertTrue(waitingShares().isEmpty())
+        assertEquals(
+            appContext().getString(R.string.share_error_create_note_failed),
+            ShadowToast.getTextOfLatestToast()
+        )
+    }
+
+    @Test
+    fun leavingTheLoginWithNoWaitingShareSaysNothing() {
+        logOut()
+        val activity = launchController().get()
+        ShadowToast.reset()
+
+        cancelLogin(activity)
+
+        assertTrue(activity.isFinishing)
+        assertEquals(0, ShadowToast.shownToastCount())
     }
 
     @Test
@@ -214,23 +231,43 @@ class NotesActivityShareIntakeTest {
         logOut()
         val activity = launchController(shareIntent("Waits for the link")).get()
         LoginLinkRequests.record(appContext(), ACCOUNT_A)
+        ShadowToast.reset()
 
         cancelLogin(activity)
 
         assertTrue(activity.isFinishing)
         assertEquals(listOf("Waits for the link"), waitingShares())
+        assertEquals(0, ShadowToast.shownToastCount())
     }
 
     @Test
     fun aShareThatNobodyLoggedInForIsDeletedOnceItExpires() {
         logOut()
-        val yesterday = System.currentTimeMillis() - PendingShareStore.EXPIRATION_MILLIS - 1
-        PendingShareStore(sharesDirectory(), clock = { yesterday }).add("Abandoned")
+        addExpiredShare()
         assertEquals(1, sharesDirectory().listFiles().orEmpty().size)
 
         launchController()
 
         assertEquals(0, sharesDirectory().listFiles().orEmpty().size)
+        assertEquals(
+            appContext().getString(R.string.share_error_create_note_failed),
+            ShadowToast.getTextOfLatestToast()
+        )
+    }
+
+    @Test
+    fun leavingTheLoginAfterTheWaitingShareExpiredSaysItWasNotSaved() {
+        logOut()
+        val activity = launchController().get()
+        addExpiredShare()
+        ShadowToast.reset()
+
+        cancelLogin(activity)
+
+        assertEquals(
+            appContext().getString(R.string.share_error_create_note_failed),
+            ShadowToast.getTextOfLatestToast()
+        )
     }
 
     @Test
@@ -397,6 +434,11 @@ class NotesActivityShareIntakeTest {
 
         assertTrue(repository.created.isEmpty())
         assertTrue(waitingShares().isEmpty())
+    }
+
+    private fun addExpiredShare() {
+        val yesterday = System.currentTimeMillis() - PendingShareStore.EXPIRATION_MILLIS - 1
+        PendingShareStore(sharesDirectory(), clock = { yesterday }).add("Abandoned")
     }
 
     private fun logIn(account: String) {

@@ -31,6 +31,7 @@ class PendingShareStore internal constructor(
     constructor(@ApplicationContext context: Context) : this(File(context.noBackupFilesDir, DIRECTORY_NAME))
 
     private val lock = Any()
+    private var hasExpired = false
 
     /** Returns false if the text could not be written. */
     fun add(text: String): Boolean = synchronized(lock) {
@@ -60,6 +61,9 @@ class PendingShareStore internal constructor(
             .map { (_, share) -> share }
     }
 
+    /** Whether a share was deleted for its age since the last call. */
+    fun takeExpired(): Boolean = synchronized(lock) { hasExpired.also { hasExpired = false } }
+
     fun remove(noteKey: String) {
         synchronized(lock) { File(directory, noteKey).delete() }
     }
@@ -72,9 +76,14 @@ class PendingShareStore internal constructor(
         try {
             val json = JSONObject(file.readText(StandardCharsets.UTF_8))
             val createdAtMillis = json.getLong(KEY_CREATED_AT_MILLIS)
-            val isExpired = clock() - createdAtMillis !in 0..expirationMillis
-            if (!isExpired && !file.name.endsWith(UNFINISHED_SUFFIX)) {
+            // The clock can be set back while a share waits, which puts the share in the future.
+            val isExpired = clock() - createdAtMillis !in -expirationMillis..expirationMillis
+            val isUnfinished = file.name.endsWith(UNFINISHED_SUFFIX)
+            if (!isExpired && !isUnfinished) {
                 return createdAtMillis to PendingShare(file.name, json.getString(KEY_TEXT))
+            }
+            if (!isUnfinished) {
+                hasExpired = true
             }
         } catch (_: JSONException) {
             // Deleted below.

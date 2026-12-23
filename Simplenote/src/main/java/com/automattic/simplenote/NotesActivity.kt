@@ -852,7 +852,11 @@ class NotesActivity :
     /** Saves what was shared while logged out in the account that has logged in since. */
     private fun savePendingShares() {
         // Also deletes the expired ones, so it comes first.
-        if (pendingShareStore.all().isEmpty() || isLoggedOut()) {
+        val isNoneWaiting = pendingShareStore.all().isEmpty()
+        if (pendingShareStore.takeExpired()) {
+            showShareNotSaved()
+        }
+        if (isNoneWaiting || isLoggedOut()) {
             return
         }
 
@@ -860,7 +864,7 @@ class NotesActivity :
         mNotesActivityStreams!!.createNotesFromPendingShares(pendingShareStore) { notes, hasFailed ->
             repeat(notes.size) { AnalyticsTracker.track(LIST_NOTE_CREATED, CATEGORY_NOTE, "external_share") }
             if (hasFailed) {
-                Toast.makeText(this, R.string.share_error_create_note_failed, Toast.LENGTH_LONG).show()
+                showShareNotSaved()
             }
             // These didn't arrive right now, so they get no lock exemption, and with a passcode set no editor either:
             // it would open on top of the unlock screen.
@@ -870,6 +874,10 @@ class NotesActivity :
             }
             onShareSaved()
         }
+    }
+
+    private fun showShareNotSaved() {
+        Toast.makeText(this, R.string.share_error_create_note_failed, Toast.LENGTH_LONG).show()
     }
 
     private fun onShareSaved() {
@@ -1724,6 +1732,10 @@ class NotesActivity :
         if (result.resultCode == Activity.RESULT_CANCELED && userAuthenticationIsInvalid()) {
             // Leaving the login gives up the shares that wait for it, unless an emailed link can still log in.
             if (!LoginLinkRequests.hasRecentRequest(this)) {
+                val isAnyWaiting = pendingShareStore.all().isNotEmpty()
+                if (pendingShareStore.takeExpired() || isAnyWaiting) {
+                    showShareNotSaved()
+                }
                 pendingShareStore.clear()
             }
             finish()

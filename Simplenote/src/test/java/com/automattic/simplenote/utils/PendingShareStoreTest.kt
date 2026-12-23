@@ -69,8 +69,33 @@ class PendingShareStoreTest {
     }
 
     @Test
-    fun aShareFromTheFutureIsDeleted() {
+    fun anExpiredShareIsReportedOnce() {
+        store.add("Stale share")
+        store.all()
+        assertFalse(store.takeExpired())
+
+        now += EXPIRATION_MILLIS + 1L
+        store.all()
+
+        assertTrue(store.takeExpired())
+        assertFalse(store.takeExpired())
+    }
+
+    @Test
+    fun aShareIsKeptWhenTheClockIsSetBackALittle() {
+        store.add("Shared note")
+        now -= 1L
+
+        assertEquals(listOf("Shared note"), store.all().map { it.text })
+    }
+
+    @Test
+    fun aShareFromTheFutureIsKeptOnlyUpToTheExpirationBoundary() {
         store.add("Future share")
+        now -= EXPIRATION_MILLIS
+
+        assertEquals(listOf("Future share"), store.all().map { it.text })
+
         now -= 1L
 
         assertTrue(store.all().isEmpty())
@@ -96,6 +121,7 @@ class PendingShareStoreTest {
 
         assertEquals(listOf("Shared note"), store.all().map { it.text })
         assertEquals(listOf(complete), directory.listFiles().orEmpty().toList())
+        assertFalse(store.takeExpired())
     }
 
     @Test

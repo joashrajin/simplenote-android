@@ -490,8 +490,12 @@ class NoteEditorActivityPreviewSyncTest {
         open()
         selectPreviewTab()
         chooseFromMenu(R.id.menu_history)
-        // No versions arrive.
+        // No versions arrive; rebuild the sheet so the rebuilt-sheet timeout path runs behind Preview.
         historySheet()!!.beginRevisionsRequest()
+
+        RuntimeEnvironment.setQualifiers("+night")
+        controller.configurationChange(Configuration(application.resources.configuration))
+        waitForNote()
 
         controller.pause().stop()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))

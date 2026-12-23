@@ -17,9 +17,6 @@ import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.DateTimeUtils
 import com.automattic.simplenote.utils.NetworkChecker
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
-import java.time.Duration
-import java.util.Calendar
-import java.util.TimeZone
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -42,6 +39,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
+import java.time.Duration
+import java.util.Calendar
+import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])

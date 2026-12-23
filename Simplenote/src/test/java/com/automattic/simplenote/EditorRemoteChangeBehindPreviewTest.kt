@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import com.automattic.simplenote.models.Note
 import com.google.android.material.tabs.TabLayout
 import org.junit.After
 import org.junit.AfterClass
@@ -61,6 +62,34 @@ class EditorRemoteChangeBehindPreviewTest {
         app.settle()
 
         assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph, changed.\n\nLast paragraph.")
+    }
+
+    @Test
+    fun aSecondChangeDuringThatReadIsNotTakenForTyping() {
+        openWithMarkdown()
+        selectPreview()
+        app.settle()
+        app.controller.pause().stop()
+        app.changeElsewhere({ "$it Typ" })
+        app.waitUntilReceived()
+        app.settle()
+        app.changesToEditor.isHolding = true
+        app.controller.restart().resume().visible()
+        app.idle()
+        // What the return's read delivers: the note as it is before the second change.
+        val read = app.notes.get(SyncedEditor.KEY)
+
+        app.changeElsewhereUpToTheMerge { "${it}ing more." }
+        assertEquals("$NOTE Typ", read.content)
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            app.pane(),
+            "showStoredNoteChangedWhileAway",
+            ReflectionHelpers.ClassParameter.from(Note::class.java, read),
+        )
+        app.finishChangeElsewhere()
+        app.settle()
+
+        assertEverywhere("$NOTE Typing more.")
     }
 
     private fun openWithMarkdown() {

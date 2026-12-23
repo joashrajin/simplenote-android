@@ -1056,6 +1056,13 @@ class NoteEditorFragment :
             return
         }
 
+        // This read can predate a change that is still being merged, and shown now it would pass for typing.
+        // finishMerge() shows the note instead.
+        mMerge?.takeIf { it.note.simperiumKey == storedNote.simperiumKey }?.let {
+            it.isUpdateWaiting = true
+            return
+        }
+
         if (isHistoryPreviewActive()) {
             // The sheet takes it as its newest version, and the editor shows it when the sheet closes.
             updateNote(storedNote)

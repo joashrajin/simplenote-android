@@ -212,6 +212,7 @@ class NoteMarkdownFragmentTest {
                 ) {
                     if (f is NoteMarkdownFragment) {
                         f.notesRepository = repository
+                        f.markdownDispatcher = coroutinesTestRule.testDispatcher
                     }
                 }
             },

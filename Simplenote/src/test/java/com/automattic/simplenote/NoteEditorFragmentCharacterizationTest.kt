@@ -1,8 +1,13 @@
 package com.automattic.simplenote
 
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.graphics.Typeface
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -10,8 +15,13 @@ import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.view.ContextThemeWrapper
+import android.view.MenuItem
+import androidx.appcompat.view.ActionMode
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentHostCallback
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.widgets.SimplenoteEditText
 import org.junit.Assert.assertEquals
@@ -20,6 +30,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.mockStatic
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
@@ -236,6 +249,39 @@ class NoteEditorFragmentCharacterizationTest {
         fragment.onHistoryUpdateNote("older revision")
 
         assertEquals("older revision", editor.text.toString())
+    }
+
+    @Test
+    fun nonHttpLinkWithoutHandlerAppShowsErrorDialogInsteadOfCrashing() {
+        val themedContext = ContextThemeWrapper(app, ThemeUtils.getStyle(app))
+        val host = object : FragmentHostCallback<Context>(themedContext, Handler(Looper.getMainLooper()), 0) {
+            override fun onGetHost(): Context = themedContext
+
+            override fun onStartActivityFromFragment(
+                fragment: Fragment,
+                intent: Intent,
+                requestCode: Int,
+                options: Bundle?,
+            ) {
+                throw ActivityNotFoundException("No handler")
+            }
+        }
+        val testFragment = NoteEditorFragment()
+        ReflectionHelpers.setField(testFragment, "mHost", host)
+        ReflectionHelpers.setField(testFragment, "componentContext", themedContext)
+        ReflectionHelpers.setField(testFragment, "mLinkText", "user@example.com")
+        ReflectionHelpers.setField(testFragment, "mLinkUrl", "mailto:user@example.com")
+
+        val callback = ReflectionHelpers.getField<ActionMode.Callback>(testFragment, "mActionModeCallback")
+        val mode = mock(ActionMode::class.java)
+        val item = mock(MenuItem::class.java)
+        doReturn(R.id.menu_view_link).`when`(item).itemId
+
+        mockStatic(BrowserUtils::class.java).use { browserUtils ->
+            assertTrue(callback.onActionItemClicked(mode, item))
+
+            browserUtils.verify { BrowserUtils.showDialogErrorException(themedContext, "mailto:user@example.com") }
+        }
     }
 
     private fun newCursorLocation(newText: String, oldText: String, cursorLocation: Int): Int =

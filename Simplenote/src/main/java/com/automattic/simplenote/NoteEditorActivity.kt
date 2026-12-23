@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
@@ -45,12 +46,16 @@ import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_COUNT
 import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_START
 import com.automattic.simplenote.utils.NetworkUtils
+import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SystemBarUtils
+import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
 import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.automattic.simplenote.widgets.RobotoMediumTextView
 import com.google.android.material.tabs.TabLayout
+import com.simperium.Simperium
+import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import org.wordpress.passcodelock.AppLockManager
 import java.util.Arrays
@@ -70,6 +75,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mNumberPosition: RobotoMediumTextView? = null
     private var mNumberTotal: RobotoMediumTextView? = null
     private var mNoteId: String? = null
+    val currentNoteId: String?
+        get() = mNoteId ?: intent?.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
     private var mTabLayout: TabLayout? = null
     private var isMarkdownEnabled = false
     private var isPreviewEnabled = false
@@ -82,10 +89,25 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mSearchMatchesCleared = false
 
     @Inject lateinit var notesRepository: NotesRepository
+
+    @Inject lateinit var mSimperium: Simperium
+
+    // The account the editor opened with, read on its first resume. Null when there was none.
+    private var mAccountEmail: String? = null
+    private var mIsAccountEmailKnown = false
     private var mNoteEditorStreams: NoteEditorStreams? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val isWidgetClickDropped = WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onCreate(savedInstanceState)
+        mIsAccountEmailKnown = savedInstanceState?.getBoolean(STATE_ACCOUNT_EMAIL_KNOWN) ?: false
+        mAccountEmail = savedInstanceState?.getString(STATE_ACCOUNT_EMAIL)
+
+        if (isWidgetClickDropped && !intent.hasExtra(NoteEditorFragment.ARG_ITEM_ID)) {
+            // The note to open was lost with the click.
+            openNoteList()
+            return
+        }
 
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NoteEditorActivity))
         AppLog.add(Type.SCREEN, "Created (NoteEditorActivity)")
@@ -122,6 +144,9 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             mNoteEditorStreams!!.loadNote(mNoteId!!) { note ->
                 if (note != null) {
                     mNote = note
+                    if (isPreviewTabSelected()) {
+                        refreshMarkdownPreview()
+                    }
                 }
             }
         }
@@ -135,6 +160,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
                     if (position == INDEX_TAB_PREVIEW) {
                         DisplayUtils.hideKeyboard(mViewPager)
+                        refreshMarkdownPreview()
                     }
 
                     if (mNoteId != null) {
@@ -144,6 +170,9 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                         ) { note ->
                             if (note != null) {
                                 mNote = note
+                                if (isPreviewTabSelected()) {
+                                    refreshMarkdownPreview()
+                                }
                             }
                         }
                     }
@@ -281,12 +310,16 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private val mReturnToNoteListOnBack: OnBackPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             AppLog.add(Type.ACTION, "Returned to note list instead of home (NoteEditorActivity)")
-            val intent = IntentUtils.maybeAliasedIntent(applicationContext)
-            intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP
-            startActivity(intent)
-
-            finish()
+            openNoteList()
         }
+    }
+
+    private fun openNoteList() {
+        val intent = IntentUtils.maybeAliasedIntent(applicationContext)
+        intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP
+        startActivity(intent)
+
+        finish()
     }
 
     override fun onPause() {
@@ -299,11 +332,82 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         AppLog.add(Type.SCREEN, "Paused (NoteEditorActivity)")
     }
 
+    override fun onRestart() {
+        super.onRestart()
+
+        // The Edit tab refreshes itself when it resumes, which it doesn't while Preview shows.
+        val noteId = mNoteId
+        if (noteId != null && mViewPager?.currentItem == INDEX_TAB_PREVIEW) {
+            mNoteEditorStreams!!.loadNote(noteId) { note -> refreshPreviewChangedElsewhere(note) }
+        }
+    }
+
+    // A link can open the note a second time, and that editor can change it before Back returns to this one.
+    private fun refreshPreviewChangedElsewhere(note: Note?) {
+        if (mViewPager!!.currentItem != INDEX_TAB_PREVIEW) {
+            return
+        }
+
+        if (note == null) {
+            // Deleted for good meanwhile.
+            mNoteId?.let { mNoteEditorFragment!!.closeDeletedNote(it) }
+            return
+        }
+
+        val hasNewContent = note.content != mNote?.content
+        mNote = note
+        if (!note.isMarkdownEnabled) {
+            setMarkdownEnabled(false)
+            mViewPager!!.currentItem = INDEX_TAB_EDIT
+        } else if (hasNewContent) {
+            getNoteMarkdownFragment().updateMarkdown(note.content)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+
+        // Opened from a widget or a link, the editor can sit in a task of its own and outlive a logout elsewhere.
+        // Its note belongs to the account that logged out, so the note list, which asks for a login, takes its place.
+        if (isLoggedOutWhileAccountRequired()) {
+            AppLog.add(Type.ACCOUNT, "Closed editor with no logged-in user (NoteEditorActivity)")
+            openNoteList()
+            return
+        }
+
+        // Another account logged in elsewhere meanwhile. The note is the old account's, and a tag added to it would
+        // save the whole note into the new account.
+        if (isFromAnotherAccount()) {
+            AppLog.add(Type.ACCOUNT, "Closed editor opened with another account (NoteEditorActivity)")
+            openNoteList()
+            return
+        }
+
         disableScreenshotsIfLocked(this)
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NoteEditorActivity))
         AppLog.add(Type.SCREEN, "Resumed (NoteEditorActivity)")
+    }
+
+    // A rejected token is still there until the note list logs out, so the editor stays open for that one.
+    private fun isLoggedOutWhileAccountRequired(): Boolean {
+        val user = mSimperium.user
+        return PrefUtils.getBoolPref(this, PrefUtils.PREF_ACCOUNT_REQUIRED, false) &&
+            user.status == User.Status.NOT_AUTHORIZED && !user.hasAccessToken()
+    }
+
+    // Notes written without an account are kept when one logs in, so an editor opened without one stays open.
+    private fun isFromAnotherAccount(): Boolean {
+        val user = mSimperium.user
+        val currentEmail = if (user.hasAccessToken()) user.email else null
+
+        if (!mIsAccountEmailKnown) {
+            mAccountEmail = currentEmail
+            mIsAccountEmailKnown = true
+            return false
+        }
+
+        val openedEmail = mAccountEmail ?: return false
+        return currentEmail != null && !currentEmail.equals(openedEmail, ignoreCase = true)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -332,6 +436,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         outState.putInt(STATE_MATCHES_INDEX, mSearchMatchIndex)
         outState.putIntArray(STATE_MATCHES_LOCATIONS, mSearchMatchIndexes)
         outState.putBoolean(STATE_MATCHES_CLEARED, mSearchMatchesCleared)
+        outState.putBoolean(STATE_ACCOUNT_EMAIL_KNOWN, mIsAccountEmailKnown)
+        outState.putString(STATE_ACCOUNT_EMAIL, mAccountEmail)
         super.onSaveInstanceState(outState)
     }
 
@@ -357,9 +463,35 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null
             )
             setResult(Activity.RESULT_OK, resultIntent)
+            if (callingActivity == null) {
+                openInTwoPaneNoteList()
+            }
             finish()
             ActivityTransitions.overrideClose(this, 0, 0)
         }
+    }
+
+    // Nobody receives the result of an editor that a link or a widget opened. The editor a link was followed from can
+    // still be below this one, and would hand over its own note next, so the note list has to clear it. A note list at
+    // the bottom of the task comes back with its tag and search. A task without one is replaced.
+    private fun openInTwoPaneNoteList() {
+        val intent = IntentUtils.maybeAliasedIntent(applicationContext)
+        intent.putExtra(NotesActivity.KEY_OPEN_NOTE_ID, mNoteId)
+        if (isNoteListAtTaskRoot()) {
+            intent.putExtra(NotesActivity.KEY_KEEP_NOTE_LIST, true)
+            intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        } else {
+            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
+        startActivity(intent)
+    }
+
+    private fun isNoteListAtTaskRoot(): Boolean {
+        val tasks = getSystemService(ActivityManager::class.java).appTasks.map { it.taskInfo }
+        // RecentTaskInfo.taskId needs API 29.
+        @Suppress("DEPRECATION")
+        val root = tasks.firstOrNull { it.id == taskId }?.baseActivity?.className ?: return false
+        return root == NotesActivity::class.java.name || root == IntentUtils.getMainActivityClassName(this)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
@@ -481,6 +613,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     fun getNoteMarkdownFragment(): NoteMarkdownFragment {
         return mNoteEditorFragmentPagerAdapter!!.getItem(1) as NoteMarkdownFragment
+    }
+
+    internal fun refreshMarkdownPreview() {
+        mNoteEditorFragment?.refreshMarkdownPreview()
     }
 
     fun hideTabs() {
@@ -702,6 +838,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         private const val STATE_MATCHES_INDEX = "MATCHES_INDEX"
         private const val STATE_MATCHES_LOCATIONS = "MATCHES_LOCATIONS"
         private const val STATE_MATCHES_CLEARED = "MATCHES_CLEARED"
+        private const val STATE_ACCOUNT_EMAIL_KNOWN = "ACCOUNT_EMAIL_KNOWN"
+        private const val STATE_ACCOUNT_EMAIL = "ACCOUNT_EMAIL"
         private const val INDEX_TAB_EDIT = 0
         private const val INDEX_TAB_PREVIEW = 1
     }

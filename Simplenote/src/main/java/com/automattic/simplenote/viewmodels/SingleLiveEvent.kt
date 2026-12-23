@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * This avoids a common problem with events: on configuration change (like rotation) an update
  * can be emitted if the observer is active. This LiveData only calls the observable if there's an
- * explicit call to setValue() or call().
+ * explicit call to setValue().
  *
  *
  * Note that only one observer is going to be notified of changes.
@@ -44,18 +44,6 @@ open class SingleLiveEvent<T> : MutableLiveData<T>() {
 
     override fun postValue(value: T) {
         super.postValue(value)
-    }
-
-    /**
-     * Used for cases where T is Void, to make calls cleaner.
-     */
-    @MainThread
-    fun call() {
-        value = null
-    }
-
-    fun asyncCall() {
-        super.postValue(null)
     }
 
     companion object {

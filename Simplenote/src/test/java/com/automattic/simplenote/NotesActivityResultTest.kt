@@ -28,6 +28,7 @@ import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import java.time.Duration
 import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -90,6 +91,7 @@ class NotesActivityResultTest {
         AnalyticsTracker.isAnalyticsEnabled = { Simplenote.analyticsIsEnabled() }
         trackers().clear()
         NoteListAdapter.setDiffExecutorForTesting(null)
+        ScreenshotHarness.settle()
         activityControllers.asReversed().forEach { it.destroy() }
         activityControllers.clear()
     }
@@ -495,7 +497,7 @@ class NotesActivityResultTest {
 
     private fun appContext(): Context = ApplicationProvider.getApplicationContext()
 
-    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+    private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
 
     private fun setAccountRequired(required: Boolean) {
         PreferenceManager.getDefaultSharedPreferences(appContext()).edit()

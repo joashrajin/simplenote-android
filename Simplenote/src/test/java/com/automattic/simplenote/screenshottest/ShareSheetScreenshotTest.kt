@@ -1,6 +1,5 @@
 package com.automattic.simplenote.screenshottest
 
-import androidx.fragment.app.Fragment
 import com.automattic.simplenote.ShareBottomSheetDialog
 import com.automattic.simplenote.TagsActivity
 import com.automattic.simplenote.models.Note
@@ -75,28 +74,17 @@ class ShareSheetScreenshotTest {
     private fun capture(style: AppStyle, darkMode: Boolean, published: Boolean, goldenName: String) {
         ScreenshotHarness.launchSettled(TagsActivity::class.java, style, darkMode).use { scenario ->
             scenario.onActivity { activity ->
-                val host = Fragment()
-                activity.supportFragmentManager.beginTransaction().add(host, "screenshot-host").commitNow()
                 val note = Note("screenshot-share-note").apply {
                     if (published) {
                         setProperty(Note.PUBLISH_URL_PROPERTY, "4x9K2m")
                         isPublished = true
                     }
                 }
-                ShareBottomSheetDialog(host, NoOpShareSheetListener)
+                ShareBottomSheetDialog()
                     .show(activity.supportFragmentManager, note)
             }
             ScreenshotHarness.settle()
             captureScreenRoboImage(ScreenshotHarness.goldenFilePath(goldenName))
         }
-    }
-
-    private object NoOpShareSheetListener : ShareBottomSheetDialog.ShareSheetListener {
-        override fun onShareCollaborateClicked() {}
-        override fun onShareDismissed() {}
-        override fun onShareOtherClicked() {}
-        override fun onSharePublishClicked() {}
-        override fun onShareUnpublishClicked() {}
-        override fun onWordPressPostClicked() {}
     }
 }

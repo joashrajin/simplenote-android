@@ -25,6 +25,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 import java.time.Duration
 
 /**
@@ -113,6 +114,18 @@ class NoteEditorActivitySearchMatchesClearedTest {
         assertEquals("1", controller.get().findViewById<TextView>(R.id.text_position).text.toString())
     }
 
+    @Test
+    fun theEditorClosesWhenItsNoteWasDeletedSinceItWasTapped() {
+        controller.pause().stop().destroy()
+        (application.mBuckets.notes.get(NOTE_KEY) as Note).delete()
+        waitUntil("the note is deleted") { storedContent() == null }
+
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, searchIntent()).setup()
+        waitUntil("the editor closes") { controller.get().isFinishing }
+
+        assertEquals(application.getString(R.string.open_note_error), ShadowToast.getTextOfLatestToast())
+    }
+
     // The system saves the activity's state when it stops, kills the process in the background, and later rebuilds
     // the activity from that state and the intent that launched it, search offsets included.
     private fun returnAfterProcessDeath() {
@@ -134,7 +147,8 @@ class NoteEditorActivitySearchMatchesClearedTest {
 
     private fun searchMatchBar(): View = controller.get().findViewById(R.id.search_match_bar)
 
-    private fun storedContent(): String = application.mBuckets.notes.get(NOTE_KEY).content
+    // Null until the bucket's background store has written the note.
+    private fun storedContent(): String? = runCatching { application.mBuckets.notes.get(NOTE_KEY).content }.getOrNull()
 
     private fun editorText(): String? = editor()?.text?.toString()
 

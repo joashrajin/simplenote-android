@@ -244,13 +244,18 @@ class NotesActivity :
 
         mIsTabletFullscreen = mNoteListFragment!!.isHidden
 
-        if (DisplayUtils.isLargeScreen(this)) {
-            if (supportFragmentManager.findFragmentByTag(TAG_NOTE_EDITOR) != null) {
-                mNoteEditorFragment =
-                    supportFragmentManager.findFragmentByTag(TAG_NOTE_EDITOR) as NoteEditorFragment?
-            } else if (DisplayUtils.isLandscape(this)) {
+        val restoredPane = supportFragmentManager.findFragmentByTag(TAG_NOTE_EDITOR) as NoteEditorFragment?
+        if (DisplayUtils.isLargeScreenLandscape(this)) {
+            if (restoredPane != null) {
+                mNoteEditorFragment = restoredPane
+            } else {
                 addEditorFragment()
             }
+        } else if (restoredPane != null) {
+            // The system restores the pane in any layout, but only two panes load a note into it.
+            dismissPaneSheets()
+            supportFragmentManager.beginTransaction().remove(restoredPane).commitNow()
+            mIsTabletFullscreen = false
         }
 
         // enable ActionBar app icon to behave as action to toggle nav drawer
@@ -1952,26 +1957,7 @@ class NotesActivity :
             }
 
             // Dismiss all bottom sheet dialogs when going from editor to list view.
-            val dialogHistory =
-                supportFragmentManager.findFragmentByTag(HistoryBottomSheetDialog.TAG) as HistoryBottomSheetDialog?
-
-            if (dialogHistory != null) {
-                dialogHistory.dismiss()
-            }
-
-            val dialogInfo =
-                supportFragmentManager.findFragmentByTag(InfoBottomSheetDialog.TAG) as InfoBottomSheetDialog?
-
-            if (dialogInfo != null) {
-                dialogInfo.dismiss()
-            }
-
-            val dialogShare =
-                supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog?
-
-            if (dialogShare != null) {
-                dialogShare.dismiss()
-            }
+            dismissPaneSheets()
         }
 
         if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT && mNoteEditorFragment != null) {
@@ -1990,6 +1976,12 @@ class NotesActivity :
             ft.commitAllowingStateLoss()
             fm.executePendingTransactions()
             invalidateOptionsMenu()
+        }
+    }
+
+    private fun dismissPaneSheets() {
+        listOf(HistoryBottomSheetDialog.TAG, InfoBottomSheetDialog.TAG, ShareBottomSheetDialog.TAG).forEach { tag ->
+            (supportFragmentManager.findFragmentByTag(tag) as? BottomSheetDialogBase)?.dismiss()
         }
     }
 

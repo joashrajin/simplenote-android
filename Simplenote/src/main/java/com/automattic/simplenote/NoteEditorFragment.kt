@@ -110,6 +110,8 @@ import dagger.hilt.android.AndroidEntryPoint
 import java.util.Calendar
 import java.util.concurrent.FutureTask
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 
 @AndroidEntryPoint
 class NoteEditorFragment :
@@ -244,6 +246,12 @@ class NoteEditorFragment :
     private var viewModel: NoteEditorViewModel? = null
 
     private var mNoteEditorStreams: NoteEditorStreams? = null
+    private var mTextVersion: Long = 0L
+    private var mLinksDirty = false
+    private var mHasActiveView = false
+
+    @VisibleForTesting
+    internal var mLinkifyDispatcher: CoroutineDispatcher = Dispatchers.Default
 
     // Hides the history bottom sheet if no revisions are loaded
     private val mHistoryTimeoutRunnable = Runnable {
@@ -418,7 +426,11 @@ class NoteEditorFragment :
         viewModel = ViewModelProvider(this)[NoteEditorViewModel::class.java]
         setObservers()
 
-        mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
+        mNoteEditorStreams = NoteEditorStreams(
+            notesRepository,
+            lifecycleScope,
+            defaultDispatcher = mLinkifyDispatcher
+        )
 
         val iconContext = requireActivity()
         mCallIcon = DrawableUtils.tintDrawableWithAttribute(
@@ -526,6 +538,7 @@ class NoteEditorFragment :
         mRootView = rootView
         val contentEditText: SimplenoteEditText = rootView.findViewById(R.id.note_content)
         mContentEditText = contentEditText
+        mHasActiveView = true
         mChecklistTyping = ChecklistTyping(contentEditText)
         // DODROID-884: don't persist the (potentially huge) note body in saved instance
         // state — it overflows the binder transaction limit on activityStopped. The content
@@ -1048,6 +1061,8 @@ class NoteEditorFragment :
 
     override fun onDestroyView() {
         super.onDestroyView()
+        mHasActiveView = false
+        cancelLinkifyJob()
         mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
         removeWindowFocusListener()
         removeKeyboardStateFocusListener()
@@ -1435,6 +1450,7 @@ class NoteEditorFragment :
 
     fun setNote(noteID: String?, matchOffsets: String?) {
         mAutoSaveHandler?.removeCallbacks(mAutoSaveRunnable)
+        cancelLinkifyJob()
 
         val endedHistoryPreview = noteID != mNote?.simperiumKey && closeSheetsBeforeNoteChange()
 
@@ -1508,6 +1524,7 @@ class NoteEditorFragment :
             val note = mNote ?: return
             mContentEditText!!.setText(note.content)
             mHasTypedSinceShown = false
+            markLinksDirty()
         }
     }
 
@@ -1636,6 +1653,7 @@ class NoteEditorFragment :
                 contentEditText.selectionEnd
             )
             contentEditText.setText(mNote!!.content)
+            markLinksDirty()
             // Set the scroll position after the note's content has been rendered
             mRootView!!.post { setScroll() }
 
@@ -1760,6 +1778,7 @@ class NoteEditorFragment :
 
     override fun onTextChanged(charSequence: CharSequence, start: Int, before: Int, count: Int) {
         mHasTypedSinceShown = true
+        markLinksDirty()
 
         // When text changes, start timer that will fire after AUTOSAVE_DELAY_MILLIS passes
         scheduleAutosave()
@@ -1868,6 +1887,7 @@ class NoteEditorFragment :
             }
             mNote = null
             mContentEditText!!.setText("")
+            cancelLinkifyJob()
         }
 
         mPlaceholderView?.visibility = if (isVisible) View.VISIBLE else View.GONE
@@ -2120,6 +2140,7 @@ class NoteEditorFragment :
 
     override fun onHistoryUpdateNote(content: String) {
         mContentEditText!!.setText(content)
+        markLinksDirty()
     }
 
     private fun dismissBottomSheet(bottomSheet: BottomSheetDialogBase?) {
@@ -2723,15 +2744,53 @@ class NoteEditorFragment :
         }
     }
 
+    private fun markLinksDirty() {
+        mTextVersion++
+        mLinksDirty = true
+    }
+
+    private fun cancelLinkifyJob() {
+        mNoteEditorStreams?.cancelLinkify()
+        mTextVersion++
+        mLinksDirty = false
+    }
+
     private fun linkifyEditorContent() {
         val hostActivity = activity
         if (hostActivity == null || hostActivity.isFinishing) {
             return
         }
 
-        if (PrefUtils.isDetectLinksEnabled(hostActivity)) {
-            SimplenoteLinkify.addLinks(mContentEditText!!, Linkify.ALL)
+        if (!mLinksDirty || !PrefUtils.isDetectLinksEnabled(hostActivity)) {
+            return
         }
+
+        val editable = mContentEditText?.text ?: return
+        val streams = mNoteEditorStreams ?: return
+        val textSnapshot = editable.toString()
+        val capturedVersion = mTextVersion
+        val capturedNoteKey = currentNoteKey()
+        mLinksDirty = false
+
+        streams.computeLinks(textSnapshot, Linkify.ALL) { matches ->
+            applyComputedLinks(capturedVersion, capturedNoteKey, matches)
+        }
+    }
+
+    private fun applyComputedLinks(
+        capturedVersion: Long,
+        capturedNoteKey: String?,
+        matches: List<SimplenoteLinkify.LinkMatch>,
+    ) {
+        val hostActivity = activity
+        if (!mHasActiveView || hostActivity == null || hostActivity.isFinishing) {
+            return
+        }
+        if (capturedVersion != mTextVersion || capturedNoteKey != currentNoteKey()) {
+            return
+        }
+        val editable = mContentEditText?.text ?: return
+        SimplenoteLinkify.applyLinkDiff(editable, matches)
     }
 
     // Show tabs if markdown is enabled globally, for current note, and not tablet landscape

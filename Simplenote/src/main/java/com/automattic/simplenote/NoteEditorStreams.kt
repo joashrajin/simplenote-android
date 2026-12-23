@@ -156,7 +156,7 @@ class NoteEditorStreams @JvmOverloads constructor(
         /** The legacy onNetworkChange MODIFY branch for the open note, with the re-read done. */
         fun onNoteModifiedRemotely(refreshed: Note)
 
-        /** Every save callback in the bucket, any key, re-read for the fragment's sync log. */
+        /** The open note was saved, re-read from the bucket. Saves of other notes aren't delivered. */
         fun onNoteSaved(note: Note)
     }
 

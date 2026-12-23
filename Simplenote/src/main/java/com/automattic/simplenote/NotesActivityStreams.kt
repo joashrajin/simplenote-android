@@ -114,7 +114,9 @@ class NotesActivityStreams(
         var pendingRefreshJob: Job? = null
 
         fun scheduleRefresh() {
-            pendingRefreshJob?.cancel()
+            // A waiting refresh covers this change too. Restarting its wait would hold the list still for as long as
+            // changes keep coming.
+            if (pendingRefreshJob?.isActive == true) return
             pendingRefreshJob = launch {
                 if (refreshDebounceMs > 0L) {
                     delay(refreshDebounceMs)

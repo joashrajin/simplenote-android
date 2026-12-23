@@ -9,21 +9,14 @@ import android.content.Intent
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
-import com.automattic.simplenote.models.Tag
-import com.automattic.simplenote.models.TagItem
-import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NoteChange
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NoteReference
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
-import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
-import com.automattic.simplenote.usecases.GetTagsUseCase
 import com.automattic.simplenote.utils.WidgetUtils
-import com.automattic.simplenote.viewmodels.TagsViewModel
-import com.simperium.client.Bucket
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -37,17 +30,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.kotlin.any
-import org.mockito.kotlin.mock
-import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
  * Before-and-after benchmark comparing uncoalesced/unguarded burst dispatch against the coalesced
- * and guarded production collectors ([NotesActivityStreams], [NoteEditorStreams], [WidgetUtils],
- * and [TagsViewModel]) for 100 synthetic note changes and 50 tag changes.
+ * and guarded production collectors ([NotesActivityStreams], [NoteEditorStreams] and [WidgetUtils])
+ * for 100 synthetic note changes.
  *
  * Fails if debouncing or open-note/widget guards are reverted.
  */
@@ -62,19 +52,16 @@ class BurstCoalescingBenchmarkTest {
     val coroutinesTestRule = CoroutineTestRule(UnconfinedTestDispatcher())
 
     @Test
-    fun noteAndTagBurstsAchieveAtLeast90PercentReductionInReloadsReadsAndWidgetBroadcasts() = runTest {
+    fun noteBurstsAchieveAtLeast90PercentReductionInReloadsReadsAndWidgetBroadcasts() = runTest {
         val noteBurstSize = 100
-        val tagBurstSize = 50
         val openKey = "note-0"
 
         // Baseline (pre-fix): every note event triggers a list reload, 4 widget broadcasts, and a
-        // getNote() read in both NotesActivityStreams and NoteEditorStreams; every tag event triggers
-        // allTags().
+        // getNote() read in both NotesActivityStreams and NoteEditorStreams.
         val baselineListReloads = noteBurstSize
         val baselineActivityGetNoteReads = noteBurstSize
         val baselineEditorGetNoteReads = noteBurstSize
         val baselineWidgetBroadcasts = noteBurstSize * 4
-        val baselineTagReloads = tagBurstSize
 
         val baseContext = ApplicationProvider.getApplicationContext<Context>()
         val sentWidgetBroadcasts = mutableListOf<Intent>()
@@ -139,30 +126,11 @@ class BurstCoalescingBenchmarkTest {
         runCurrent()
         val singleActiveWidgetBroadcastCount = sentWidgetBroadcasts.size
 
-        // Benchmark TagsViewModel with 50 synthetic tag changes.
-        val tagsRepo = BenchmarkTagsRepository()
-        val collaboratorsRepo = mock<CollaboratorsRepository>()
-        whenever(collaboratorsRepo.isValidCollaborator(any())).thenReturn(false)
-        val tagsViewModel = TagsViewModel(tagsRepo, GetTagsUseCase(tagsRepo, collaboratorsRepo))
-        tagsViewModel.startListeningTagChanges()
-        runCurrent()
-
-        val tagStartNanos = System.nanoTime()
-        repeat(tagBurstSize) {
-            tagsRepo.changes.emit(true)
-            advanceTimeBy(1)
-        }
-        advanceTimeBy(TagsViewModel.TAG_CHANGES_DEBOUNCE_MS)
-        runCurrent()
-        val tagElapsedMicros = (System.nanoTime() - tagStartNanos) / 1_000L
-        tagsViewModel.stopListeningTagChanges()
-
         val listReloadReduction = 1.0 - (firstBurstListReloads.toDouble() / baselineListReloads)
         val activityReadReduction = 1.0 - (firstBurstActivityGetNoteCount.toDouble() / baselineActivityGetNoteReads)
         val editorReadReduction = 1.0 - (editorRepo.getNoteCount.toDouble() / baselineEditorGetNoteReads)
         val emptyWidgetReduction = 1.0 - (emptyWidgetsBroadcastCount.toDouble() / baselineWidgetBroadcasts)
         val activeWidgetReduction = 1.0 - (singleActiveWidgetBroadcastCount.toDouble() / baselineWidgetBroadcasts)
-        val tagReloadReduction = 1.0 - (tagsRepo.allTagsCount.toDouble() / baselineTagReloads)
 
         println(
             "BurstCoalescingBenchmark: notes=${noteBurstSize} (${noteElapsedMicros}us) " +
@@ -170,9 +138,7 @@ class BurstCoalescingBenchmarkTest {
                 "activityGetNote=$firstBurstActivityGetNoteCount/$baselineActivityGetNoteReads, " +
                 "editorGetNote=${editorRepo.getNoteCount}/$baselineEditorGetNoteReads, " +
                 "widgetBroadcasts(none)=$emptyWidgetsBroadcastCount/$baselineWidgetBroadcasts, " +
-                "widgetBroadcasts(1-active)=$singleActiveWidgetBroadcastCount/$baselineWidgetBroadcasts; " +
-                "tags=${tagBurstSize} (${tagElapsedMicros}us) " +
-                "allTags=${tagsRepo.allTagsCount}/$baselineTagReloads"
+                "widgetBroadcasts(1-active)=$singleActiveWidgetBroadcastCount/$baselineWidgetBroadcasts"
         )
 
         assertTrue("Expected >=90% list reload reduction, got $listReloadReduction", listReloadReduction >= 0.90)
@@ -180,7 +146,6 @@ class BurstCoalescingBenchmarkTest {
         assertTrue("Expected >=90% editor getNote reduction, got $editorReadReduction", editorReadReduction >= 0.90)
         assertTrue("Expected >=90% empty widget broadcast reduction, got $emptyWidgetReduction", emptyWidgetReduction >= 0.90)
         assertTrue("Expected >=90% active widget broadcast reduction, got $activeWidgetReduction", activeWidgetReduction >= 0.90)
-        assertTrue("Expected >=90% tag reload reduction, got $tagReloadReduction", tagReloadReduction >= 0.90)
     }
 
     private class BenchmarkNotesRepository(count: Int) : NotesRepository {
@@ -213,28 +178,5 @@ class BurstCoalescingBenchmarkTest {
         override suspend fun setPreviewEnabled(key: String, enabled: Boolean): Note? = error("unused")
         override suspend fun setPublished(key: String, published: Boolean): Note? = error("unused")
         override suspend fun getRevisions(key: String, max: Int): RevisionsResult = error("unused")
-    }
-
-    private class BenchmarkTagsRepository : TagsRepository {
-        val changes = MutableSharedFlow<Boolean>()
-        var allTagsCount = 0
-
-        override suspend fun tagsChanged(): Flow<Boolean> = changes
-        override suspend fun allTags(): List<TagItem> {
-            allTagsCount++
-            return listOf(TagItem(Tag("work"), 5))
-        }
-
-        override fun saveTag(tagName: String): Boolean = error("unused")
-        override fun isTagValid(tagName: String): Boolean = error("unused")
-        override fun isTagMissing(tagName: String): Boolean = error("unused")
-        override fun isTagConflict(tagName: String, oldTagName: String): Boolean = error("unused")
-        override fun getCanonicalTagName(tagName: String): String = error("unused")
-        override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = error("unused")
-        override suspend fun deleteTag(tag: Tag) = error("unused")
-        override suspend fun isTagOnNotes(tag: Tag): Boolean = error("unused")
-        override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = error("unused")
-        override suspend fun searchTags(query: String): List<TagItem> = emptyList()
-        override suspend fun suggestTags(query: String): List<String> = emptyList()
     }
 }

@@ -173,6 +173,32 @@ class NotesActivityStreamsTest {
     }
 
     @Test
+    fun changesThatKeepComingStillRefreshTheList() = runTest {
+        collectingStreams()
+
+        repeat(10) { index ->
+            repository.changes.emit(NoteChange.Saved("note-$index"))
+            advanceTimeBy(100)
+        }
+        runCurrent()
+
+        assertTrue("Refreshed ${recorded.size} times in one second", recorded.size >= 4)
+    }
+
+    @Test
+    fun aChangeAfterARefreshSchedulesAnother() = runTest {
+        collectingStreams()
+
+        repeat(2) {
+            repository.changes.emit(NoteChange.Deleted("a"))
+            advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
+            runCurrent()
+        }
+
+        assertEquals(listOf("changed", "changed"), recorded)
+    }
+
+    @Test
     fun mutedChangesAreDroppedForGoodAndUnmuteResumesDelivery() = runTest {
         repository.notes["a"] = Note("a")
         currentKey = "a"

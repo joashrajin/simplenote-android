@@ -100,14 +100,6 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private var previewFontSize = 0
     private var sortOrder = 0
     private var callbacks: Callbacks = defaultCallbacks
-    private val widgetUpdateHandler = Handler(Looper.getMainLooper())
-    private var pendingWidgetUpdateContext: Context? = null
-    private val widgetUpdateRunnable = Runnable {
-        pendingWidgetUpdateContext?.let { appContext ->
-            pendingWidgetUpdateContext = null
-            WidgetUtils.updateNoteWidgets(appContext)
-        }
-    }
 
     override fun onNoteClick(item: NoteListItem, position: Int) {
         if (!isAdded) {
@@ -572,8 +564,6 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     override fun onDestroyView() {
-        widgetUpdateHandler.removeCallbacks(widgetUpdateRunnable)
-        pendingWidgetUpdateContext = null
         actionMode?.finish()
         super.onDestroyView()
     }
@@ -744,8 +734,6 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     override fun onDetach() {
-        widgetUpdateHandler.removeCallbacks(widgetUpdateRunnable)
-        pendingWidgetUpdateContext = null
         super.onDetach()
         callbacks = defaultCallbacks
     }
@@ -869,9 +857,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         mViewModel.refreshList(activity.selectedTag.getFilter(), fromNav)
 
         if (!fromNav) {
-            pendingWidgetUpdateContext = fragmentContext.applicationContext
-            widgetUpdateHandler.removeCallbacks(widgetUpdateRunnable)
-            widgetUpdateHandler.postDelayed(widgetUpdateRunnable, WIDGET_UPDATE_DEBOUNCE_MS)
+            WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)
         }
     }
 
@@ -1137,7 +1123,6 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     companion object {
         private const val STATE_ACTIVATED_NOTE_ID = "activated_note_id"
-        private const val WIDGET_UPDATE_DEBOUNCE_MS = 150L
         const val ACTION_NEW_NOTE = "com.automattic.simplenote.NEW_NOTE"
 
         private val defaultCallbacks = object : Callbacks {

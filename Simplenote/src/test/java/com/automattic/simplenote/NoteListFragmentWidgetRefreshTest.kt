@@ -3,7 +3,6 @@ package com.automattic.simplenote
 import android.app.Application
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
-import android.os.Looper
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.screenshottest.AppStyle
@@ -25,7 +24,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import java.util.concurrent.Executor
-import java.util.concurrent.TimeUnit
 
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -66,7 +64,6 @@ class NoteListFragmentWidgetRefreshTest {
         shadowOf(app).clearBroadcastIntents()
 
         fragment.refreshList(fromNav = true)
-        shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
 
         val widgetBroadcasts = shadowOf(app).broadcastIntents.filter {
             it.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE
@@ -87,7 +84,6 @@ class NoteListFragmentWidgetRefreshTest {
         shadowOf(app).clearBroadcastIntents()
 
         fragment.refreshList(fromNav = false)
-        shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
 
         val widgetBroadcasts = shadowOf(app).broadcastIntents.filter {
             it.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE

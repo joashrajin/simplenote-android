@@ -137,6 +137,17 @@ bundle exec rubocop --force-exclusion
 - **Ruby lint**: `bundle exec rubocop --force-exclusion` (uses `.rubocop.yml`, matching `Dangerfile`).
 - **Android CI parity**: `.github/workflows/android-ci.yml` runs `:Simplenote:verifyRoborazziDebug` (unit tests and screenshots), `:Simplenote:minifyReleaseWithR8`, `lintDebug`, `assembleDebug`, and `:Simplenote:connectedDebugAndroidTest` on an emulator.
 
+### Robolectric Unit Test Synchronization
+
+- **Avoid unconditional wall-clock sleeps**: Do not add fixed `SETTLE_MILLIS` or multi-hundred-millisecond `Thread.sleep` loops to wait for background work in unit tests. They slow down `:Simplenote:verifyRoborazziDebug` in CI and mask race conditions.
+- **Use `RobolectricTestSync`** (`Simplenote/src/test/java/com/automattic/simplenote/RobolectricTestSync.kt`):
+  - `RobolectricTestSync.waitUntil(what) { predicate }` — drains the main looper and polls an explicit state predicate with a short bounded interval until it holds.
+  - `RobolectricTestSync.waitWithoutMainLooper(what) { predicate }` — polls off-main-thread progress without draining the main looper.
+  - `RobolectricTestSync.settleApp(application, *activities, advanceLooper = ...)` — drains the main looper, advances virtual looper time when flushing delayed handlers/autosaves, and waits for Simperium bucket executors, `NoteWriteQueue`, and UI coroutine jobs to become idle.
+  - `RobolectricTestSync.settleSyncedApp(app, server)` — waits until `SyncedApp` buckets, change threads, client executor, and `FakeSimperiumServer` are idle.
+  - `RobolectricTestSync.waitUntilBucketExecutorIdle(bucket)` — waits for a bucket's backing `ThreadPoolExecutor` to drain.
+- **Local verification**: Run `./gradlew --stacktrace :Simplenote:verifyRoborazziDebug` (or scoped `./gradlew :Simplenote:testDebugUnitTest --tests "<ClassName>"` while iterating) to verify unit tests and Roborazzi screenshot goldens locally.
+
 ### Build Configuration
 
 - Versions defined in root `build.gradle` (Kotlin, AGP, Hilt, Sentry versions) and `version.properties` (app version)

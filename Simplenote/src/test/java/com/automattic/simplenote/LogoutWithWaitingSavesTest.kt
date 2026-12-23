@@ -64,18 +64,19 @@ class LogoutWithWaitingSavesTest {
     }
 
     private fun waitUntilStored(notes: Bucket<Note>) {
-        val deadline = System.currentTimeMillis() + 30_000
-        while (System.currentTimeMillis() < deadline) {
+        RobolectricTestSync.waitWithoutMainLooper(
+            what = "the new note is stored",
+            timeoutMillis = 30_000L,
+        ) {
             try {
                 notes.get(NEW_KEY)
-                // The pool's other threads can still be busy with the last of the old ones.
-                Thread.sleep(500)
-                return
+                true
             } catch (_: BucketObjectMissingException) {
-                Thread.sleep(20)
+                false
             }
         }
-        throw AssertionError("Timed out waiting for the new note")
+        // The pool's other threads can still be busy with the last of the old ones.
+        RobolectricTestSync.waitUntilBucketExecutorIdle(notes, timeoutMillis = 30_000L)
     }
 
     private fun keys(bucket: Bucket<out Syncable>): List<String> =

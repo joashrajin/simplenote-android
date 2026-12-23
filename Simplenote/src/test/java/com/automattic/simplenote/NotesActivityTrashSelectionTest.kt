@@ -3,8 +3,8 @@ package com.automattic.simplenote
 import android.content.DialogInterface
 import android.content.res.Configuration
 import android.os.Looper
-import android.view.MenuItem
 import android.view.ActionMode
+import android.view.MenuItem
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
@@ -380,30 +380,21 @@ class NotesActivityTrashSelectionTest {
 
     // Lets the list query, a selection it triggers and the pane's note load run on their background threads.
     private fun settle() {
-        val deadline = System.currentTimeMillis() + SETTLE_MILLIS
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            Thread.sleep(20)
-        }
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+        val activities = if (::controller.isInitialized) arrayOf(controller.get()) else emptyArray()
+        RobolectricTestSync.settleApp(application, *activities)
     }
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            if (runCatching(condition).getOrDefault(false)) {
-                return
-            }
-            Thread.sleep(20)
-        }
-        val state = runCatching { "list=${listKeys()} pane=${runCatching { paneKey() }.getOrNull()}" }
-        throw AssertionError("Timed out waiting until $what (${state.getOrNull()})")
+        RobolectricTestSync.waitUntil(
+            what = what,
+            ignoreExceptions = true,
+            onTimeout = { "list=${listKeys()} pane=${runCatching { paneKey() }.getOrNull()}" },
+            condition = condition,
+        )
     }
 
     companion object {
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
-        private const val SETTLE_MILLIS = 1_000L
         private const val FIRST_KEY = "trash-first-note"
         private const val SECOND_KEY = "trash-second-note"
         private const val THIRD_KEY = "trash-third-note"

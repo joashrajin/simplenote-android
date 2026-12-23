@@ -875,24 +875,12 @@ class NoteEditorActivityPreviewSyncTest {
 
     // The editor reads and writes its note on a background thread and hands the result to the main thread.
     private fun waitUntil(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            if (condition()) {
-                return
-            }
-
-            Thread.sleep(20)
-        }
-
-        throw AssertionError("Timed out waiting until $what")
+        RobolectricTestSync.waitUntil(what, idleStep = Duration.ofMillis(50), condition = condition)
     }
 
     private fun settle() {
-        repeat(20) {
-            idle()
-            Thread.sleep(20)
-        }
+        val activities = if (::controller.isInitialized) arrayOf(controller.get()) else emptyArray()
+        RobolectricTestSync.settleApp(application, *activities, advanceLooper = Duration.ofSeconds(1))
     }
 
     private fun idle() {

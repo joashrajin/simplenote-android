@@ -256,32 +256,16 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
 
     // Lets the list query, a selection it triggers, the pane's note load and a pending autosave run.
     private fun settle() {
-        val deadline = System.currentTimeMillis() + SETTLE_MILLIS
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            Thread.sleep(20)
-        }
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
-        Thread.sleep(200)
-        idle()
+        val activities = if (::controller.isInitialized) arrayOf(controller.get()) else emptyArray()
+        RobolectricTestSync.settleApp(application, *activities)
     }
 
-    private fun waitUntil(what: String, condition: () -> Boolean) = waitFor(what, ::idle, condition)
+    private fun waitUntil(what: String, condition: () -> Boolean) {
+        RobolectricTestSync.waitUntil(what, condition = condition)
+    }
 
-    private fun waitWithoutTheMainThread(what: String, condition: () -> Boolean) = waitFor(what, {}, condition)
-
-    private fun waitFor(what: String, beforeEachCheck: () -> Unit, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            beforeEachCheck()
-            if (condition()) {
-                return
-            }
-
-            Thread.sleep(20)
-        }
-
-        throw AssertionError("Timed out waiting until $what")
+    private fun waitWithoutTheMainThread(what: String, condition: () -> Boolean) {
+        RobolectricTestSync.waitWithoutMainLooper(what, condition = condition)
     }
 
     private fun idle() {
@@ -291,7 +275,6 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
     companion object {
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val PROCESSOR_CLASS = "com.simperium.client.Channel\$ChangeProcessor"
-        private const val SETTLE_MILLIS = 1_500L
         private const val OPEN_KEY = "logout-open-note"
         private const val OTHER_KEY = "logout-other-note"
         private const val ADDED_KEY = "logout-added-note"

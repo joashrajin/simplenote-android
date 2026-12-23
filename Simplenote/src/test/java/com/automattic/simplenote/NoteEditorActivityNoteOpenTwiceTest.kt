@@ -30,6 +30,7 @@ import org.robolectric.shadows.ShadowToast
 import org.robolectric.shadows.ShadowWebView
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.time.Duration
 import java.util.Calendar
 import java.util.concurrent.CountDownLatch
 
@@ -382,29 +383,21 @@ class NoteEditorActivityNoteOpenTwiceTest {
 
     // Lets the editors' reads and saves, which run in the background, finish.
     private fun settle() {
-        val deadline = System.currentTimeMillis() + SETTLE_MILLIS
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            Thread.sleep(20)
-        }
-        idle()
+        val activities = controllers.map { it.get() }.toTypedArray()
+        RobolectricTestSync.settleApp(application, *activities, advanceLooper = Duration.ZERO)
     }
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            if (runCatching(condition).getOrDefault(false)) {
-                return
-            }
-            Thread.sleep(20)
-        }
-        throw AssertionError("Timed out waiting until $what")
+        RobolectricTestSync.waitUntil(
+            what = what,
+            idleStep = Duration.ZERO,
+            ignoreExceptions = true,
+            condition = condition,
+        )
     }
 
     companion object {
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
-        private const val SETTLE_MILLIS = 500L
         private const val NOTE_KEY = "note-key"
         private const val CONTENT = "Linked from another note"
         private const val NEW_CONTENT = "Changed in the newer editor"

@@ -332,17 +332,13 @@ class NotesActivityTabletSearchTest {
     private fun searchItem(): MenuItem = ReflectionHelpers.getField(controller.get(), "mSearchMenuItem")
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (!condition()) {
-            assertTrue("Timed out waiting until $what", System.currentTimeMillis() < deadline)
-            idle()
-            Thread.sleep(20)
-        }
+        RobolectricTestSync.waitUntil(what, condition = condition)
     }
 
-    private fun settle() = repeat(25) {
-        idle()
-        Thread.sleep(20)
+    private fun settle() {
+        val application = ApplicationProvider.getApplicationContext<Simplenote>()
+        val activities = if (::controller.isInitialized) arrayOf(controller.get()) else emptyArray()
+        RobolectricTestSync.settleApp(application, *activities, advanceLooper = Duration.ofSeconds(2))
     }
 
     private fun idle() {

@@ -9,13 +9,13 @@ permissions:
   contents: read
 
 jobs:
-  with-fix:
+  pr-as-is:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,9 +32,79 @@ jobs:
           restore-keys: robolectric-v2-
       - name: Tests
         run: |
-          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletPaneAutosaveTest" --tests "com.automattic.simplenote.NotesActivityTabletLogoutDuringRemoteChangeTest" --tests "com.automattic.simplenote.utils.MatchOffsetHighlighterLifecycleTest" --tests "com.automattic.simplenote.LogoutDuringSyncTest" --tests "com.automattic.simplenote.ChangesAfterLoginTest" --tests "com.automattic.simplenote.BackgroundWritesTest" --tests "com.automattic.simplenote.LogoutWithWaitingSavesTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
-          python3 probe/failures.py
-  without-489:
+          rm -rf /tmp/p && cp -r probe /tmp/p
+          python3 /tmp/p/search_flake.py as-is
+          ./gradlew -q :Simplenote:compileDebugUnitTestKotlin || true
+          for i in 1 2 3 4; do (while :; do :; done) & done
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletTrashedNoteTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
+          kill $(jobs -p) || true
+          python3 /tmp/p/failures.py
+          python3 /tmp/p/show_menu.py
+  trunk-as-is:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-v2-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-v2-
+      - name: Tests
+        run: |
+          rm -rf /tmp/p && cp -r probe /tmp/p
+          git checkout -q fa4c67c8f994ff2ac5d85cdee6baff34d9b8cd17 -- Simplenote && git clean -fdq Simplenote
+          git diff --name-only --diff-filter=A fa4c67c8f994ff2ac5d85cdee6baff34d9b8cd17 HEAD -- Simplenote | xargs -r rm -f
+          python3 /tmp/p/search_flake.py as-is
+          ./gradlew -q :Simplenote:compileDebugUnitTestKotlin || true
+          for i in 1 2 3 4; do (while :; do :; done) & done
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletTrashedNoteTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
+          kill $(jobs -p) || true
+          python3 /tmp/p/failures.py
+          python3 /tmp/p/show_menu.py
+  pr-settled:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-v2-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-v2-
+      - name: Tests
+        run: |
+          rm -rf /tmp/p && cp -r probe /tmp/p
+          python3 /tmp/p/search_flake.py settled
+          ./gradlew -q :Simplenote:compileDebugUnitTestKotlin || true
+          for i in 1 2 3 4; do (while :; do :; done) & done
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletTrashedNoteTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
+          kill $(jobs -p) || true
+          python3 /tmp/p/failures.py
+          python3 /tmp/p/show_menu.py
+  trunk-forced:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -53,58 +123,11 @@ jobs:
           restore-keys: robolectric-v2-
       - name: Tests
         run: |
-          T=fa4c67c8f994ff2ac5d85cdee6baff34d9b8cd17; S=Simplenote/src; J=java/com/automattic/simplenote
-          git checkout $T -- $S/main/$J/BackgroundWrites.kt $S/main/$J/di/DataModule.kt $S/test/$J/BackgroundWritesTest.kt $S/test/$J/LogoutWithWaitingSavesTest.kt
-          rm $S/main/java/com/simperium/android/GuardedAndroidClient.kt $S/test/$J/LogoutDuringSyncTest.kt $S/test/$J/FakeSimperiumServer.kt $S/test/$J/ChangesAfterLoginTest.kt $S/test/$J/SyncedApp.kt
-          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletLogoutDuringRemoteChangeTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
-          python3 probe/failures.py
-  all-tests-with-466:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.m2/repository/org/robolectric
-          key: robolectric-v2-${{ hashFiles('build.gradle') }}
-          restore-keys: robolectric-v2-
-      - name: Tests
-        run: |
-          git -c user.name=probe -c user.email=probe@example.com merge --no-commit origin/stitch/migrate-dialogs-to-viewmodel-fragment-result-jm1-f394005e-d401-49f6-8a4a-aa630bb08550 || true
-          cp probe/with-466.kt.txt Simplenote/src/main/java/com/automattic/simplenote/NoteEditorFragment.kt
-          git diff --name-only --diff-filter=U
-          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue  2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
-          python3 probe/failures.py | grep -v SUITE
-          python3 -c 'import glob,re; s=[open(f,errors="ignore").read(3000) for f in glob.glob("Simplenote/build/test-results/**/TEST-*.xml",recursive=True)]; print("PROBETOTAL",len(s),{k:sum(int(re.search(k+r"=.(\d+)",x).group(1)) for x in s) for k in ("tests","skipped","failures","errors")})'
-  all-tests-with-483:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.m2/repository/org/robolectric
-          key: robolectric-v2-${{ hashFiles('build.gradle') }}
-          restore-keys: robolectric-v2-
-      - name: Tests
-        run: |
-          git -c user.name=probe -c user.email=probe@example.com merge --no-commit origin/stitch/unify-note-link-routing-and-navigation-jm1-4a977c3d-d67a-4d36-ab56-391d97fcb328 || true
-          cp probe/with-483.kt.txt Simplenote/src/main/java/com/automattic/simplenote/NoteEditorFragment.kt
-          git diff --name-only --diff-filter=U
-          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue  2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
-          python3 probe/failures.py | grep -v SUITE
-          python3 -c 'import glob,re; s=[open(f,errors="ignore").read(3000) for f in glob.glob("Simplenote/build/test-results/**/TEST-*.xml",recursive=True)]; print("PROBETOTAL",len(s),{k:sum(int(re.search(k+r"=.(\d+)",x).group(1)) for x in s) for k in ("tests","skipped","failures","errors")})'
+          rm -rf /tmp/p && cp -r probe /tmp/p
+          git checkout -q fa4c67c8f994ff2ac5d85cdee6baff34d9b8cd17 -- Simplenote && git clean -fdq Simplenote
+          git diff --name-only --diff-filter=A fa4c67c8f994ff2ac5d85cdee6baff34d9b8cd17 HEAD -- Simplenote | xargs -r rm -f
+          python3 /tmp/p/search_flake.py forced
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --rerun --continue --tests "com.automattic.simplenote.NotesActivityTabletTrashedNoteTest" 2>&1 | grep -v "^\s*at " | grep -E "^e: |error:|FAILED|tests completed|BUILD|What went wrong" | head -60 || true
+          kill $(jobs -p) || true
+          python3 /tmp/p/failures.py
+          python3 /tmp/p/show_menu.py

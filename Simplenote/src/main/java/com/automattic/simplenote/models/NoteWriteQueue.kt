@@ -2,7 +2,6 @@ package com.automattic.simplenote.models
 
 import android.database.sqlite.SQLiteException
 import android.util.Log
-import androidx.annotation.VisibleForTesting
 import com.simperium.client.Bucket
 import com.simperium.client.Bucket.ChangeType
 import com.simperium.client.BucketObjectMissingException
@@ -343,7 +342,7 @@ private fun Query<Note>.readAll(isWanted: (Note) -> Boolean): List<Note> {
 }
 
 /** Calls [read], which must run its query itself, until no other write fails it: see [isCausedByChangedRows]. */
-internal fun <T> readAgainWhileRowsChange(read: () -> T): T {
+internal fun <T> readAgainWhileRowsChange(retryDelayMillis: Long = READ_RETRY_DELAY_MILLIS, read: () -> T): T {
     var attempt = 1
 
     while (true) {
@@ -353,10 +352,7 @@ internal fun <T> readAgainWhileRowsChange(read: () -> T): T {
             if (!exception.isCausedByChangedRows() || attempt++ == MAX_READ_ATTEMPTS) {
                 throw exception
             }
-            val delayMillis = readRetryDelayMillis
-            if (delayMillis > 0L) {
-                Thread.sleep(delayMillis)
-            }
+            Thread.sleep(retryDelayMillis)
         }
     }
 }
@@ -369,10 +365,6 @@ fun RuntimeException.isCausedByChangedRows(): Boolean =
     this is SQLiteException || this is IllegalStateException && this !is CancellationException
 
 const val READ_RETRY_DELAY_MILLIS = 250L
-
-@VisibleForTesting
-@Volatile
-internal var readRetryDelayMillis: Long = READ_RETRY_DELAY_MILLIS
 
 // Changing thousands of notes can take well over ten seconds.
 const val MAX_READ_ATTEMPTS = 120

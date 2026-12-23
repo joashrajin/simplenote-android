@@ -450,16 +450,20 @@ class NotesActivityTabletPaneStaleSaveTest {
     }
 
     // Lets the list query, a selection it triggers and the pane's note load run on their background threads.
-    private fun settle() {
-        val activities = listOfNotNull(
-            if (::controller.isInitialized) controller.get() else null,
-            editorController?.get(),
-        ).toTypedArray()
-        RobolectricTestSync.settleApp(application, *activities)
-    }
+    private fun settle() = RobolectricTestSync.settle(SETTLE_TIME)
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
-        RobolectricTestSync.waitUntil(what, condition = condition)
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            idle()
+            if (condition()) {
+                return
+            }
+
+            Thread.sleep(20)
+        }
+
+        throw AssertionError("Timed out waiting until $what")
     }
 
     private fun idle() {
@@ -498,6 +502,7 @@ class NotesActivityTabletPaneStaleSaveTest {
     }
 
     companion object {
+        private val SETTLE_TIME = Duration.ofMillis(12_500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val OPEN_KEY = "tablet-pane-open-note"
         private const val OTHER_KEY = "tablet-pane-other-note"

@@ -30,7 +30,6 @@ import org.robolectric.shadows.ShadowToast
 import org.robolectric.shadows.ShadowWebView
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
-import java.time.Duration
 import java.util.Calendar
 import java.util.concurrent.CountDownLatch
 
@@ -382,18 +381,18 @@ class NoteEditorActivityNoteOpenTwiceTest {
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
     // Lets the editors' reads and saves, which run in the background, finish.
-    private fun settle() {
-        val activities = controllers.map { it.get() }.toTypedArray()
-        RobolectricTestSync.settleApp(application, *activities, advanceLooper = Duration.ZERO)
-    }
+    private fun settle() = RobolectricTestSync.settle()
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
-        RobolectricTestSync.waitUntil(
-            what = what,
-            idleStep = Duration.ZERO,
-            ignoreExceptions = true,
-            condition = condition,
-        )
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            idle()
+            if (runCatching(condition).getOrDefault(false)) {
+                return
+            }
+            Thread.sleep(20)
+        }
+        throw AssertionError("Timed out waiting until $what")
     }
 
     companion object {

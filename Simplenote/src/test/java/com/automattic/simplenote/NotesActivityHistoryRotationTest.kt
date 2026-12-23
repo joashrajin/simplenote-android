@@ -204,14 +204,23 @@ class NotesActivityHistoryRotationTest {
 
     // Runs any pending autosave, then lets the bucket's background store finish.
     private fun settledStoredContent(): String? {
-        val activities = if (::controller.isInitialized) arrayOf(controller.get()) else emptyArray()
-        RobolectricTestSync.settleApp(application, *activities)
+        RobolectricTestSync.settle(Duration.ofSeconds(5))
         return storedContent()
     }
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
         // The editor loads its note and the bucket stores on background threads.
-        RobolectricTestSync.waitUntil(what, condition = condition)
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            idle()
+            if (condition()) {
+                return
+            }
+
+            Thread.sleep(20)
+        }
+
+        throw AssertionError("Timed out waiting until $what")
     }
 
     private fun idle() {

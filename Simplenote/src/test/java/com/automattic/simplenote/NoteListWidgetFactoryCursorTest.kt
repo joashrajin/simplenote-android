@@ -4,14 +4,11 @@ import android.content.Context
 import android.content.Intent
 import com.automattic.simplenote.models.MAX_READ_ATTEMPTS
 import com.automattic.simplenote.models.Note
-import com.automattic.simplenote.models.READ_RETRY_DELAY_MILLIS
-import com.automattic.simplenote.models.readRetryDelayMillis
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.simperium.client.Bucket
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Before
 import org.junit.Test
 import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.MockedStatic
@@ -23,11 +20,6 @@ import org.mockito.kotlin.anyOrNull
 
 class NoteListWidgetFactoryCursorTest {
     private var openStreams: MockedStatic<WidgetStreams>? = null
-
-    @Before
-    fun disableRetryDelay() {
-        readRetryDelayMillis = 0L
-    }
 
     @Test
     @Suppress("UNCHECKED_CAST")
@@ -71,7 +63,7 @@ class NoteListWidgetFactoryCursorTest {
             NoteQueryResult.Notes(alwaysFailingCursor().also(failingCursors::add), null)
         }
 
-        // Reads again until it gives up across all MAX_READ_ATTEMPTS retries.
+        // Reads again until it gives up.
         factory.onDataSetChanged()
 
         assertEquals(2, factory.count)
@@ -130,12 +122,12 @@ class NoteListWidgetFactoryCursorTest {
         streams.`when`<NoteQueryResult> { WidgetStreams.searchBlocking(anyOrNull(), anyOrNull()) }
             .thenReturn(first)
             .thenAnswer { later(++queries) }
-        return NoteListWidgetFactory(context, mock(Intent::class.java)).apply { onDataSetChanged() }
+        return NoteListWidgetFactory(context, mock(Intent::class.java), retryDelayMillis = 0)
+            .apply { onDataSetChanged() }
     }
 
     @After
     fun closeStreams() {
-        readRetryDelayMillis = READ_RETRY_DELAY_MILLIS
         openStreams?.close()
     }
 

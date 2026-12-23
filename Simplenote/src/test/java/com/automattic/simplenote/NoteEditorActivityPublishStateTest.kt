@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -284,13 +285,20 @@ class NoteEditorActivityPublishStateTest {
 
     // The editor reads and writes its note on a background thread and hands the result to the main thread.
     private fun waitUntil(what: String, condition: () -> Boolean) {
-        RobolectricTestSync.waitUntil(what, idleStep = Duration.ofMillis(50), condition = condition)
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            idle()
+            if (condition()) {
+                return
+            }
+
+            Thread.sleep(20)
+        }
+
+        throw AssertionError("Timed out waiting until $what")
     }
 
-    private fun settle() {
-        val activities = if (::controller.isInitialized) arrayOf(controller.get()) else emptyArray()
-        RobolectricTestSync.settleApp(application, *activities, advanceLooper = Duration.ofSeconds(1))
-    }
+    private fun settle() = RobolectricTestSync.settle(Duration.ofSeconds(1))
 
     private fun idle() {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))

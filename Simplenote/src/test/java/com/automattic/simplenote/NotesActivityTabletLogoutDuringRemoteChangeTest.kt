@@ -255,17 +255,24 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
         runCatching { application.mBuckets.notes.get(key).content }.getOrNull()
 
     // Lets the list query, a selection it triggers, the pane's note load and a pending autosave run.
-    private fun settle() {
-        val activities = if (::controller.isInitialized) arrayOf(controller.get()) else emptyArray()
-        RobolectricTestSync.settleApp(application, *activities)
-    }
+    private fun settle() = RobolectricTestSync.settle(SETTLE_TIME)
 
-    private fun waitUntil(what: String, condition: () -> Boolean) {
-        RobolectricTestSync.waitUntil(what, condition = condition)
-    }
+    private fun waitUntil(what: String, condition: () -> Boolean) = waitFor(what, ::idle, condition)
 
-    private fun waitWithoutTheMainThread(what: String, condition: () -> Boolean) {
-        RobolectricTestSync.waitWithoutMainLooper(what, condition = condition)
+    private fun waitWithoutTheMainThread(what: String, condition: () -> Boolean) = waitFor(what, {}, condition)
+
+    private fun waitFor(what: String, beforeEachCheck: () -> Unit, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            beforeEachCheck()
+            if (condition()) {
+                return
+            }
+
+            Thread.sleep(20)
+        }
+
+        throw AssertionError("Timed out waiting until $what")
     }
 
     private fun idle() {
@@ -273,6 +280,7 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
     }
 
     companion object {
+        private val SETTLE_TIME = Duration.ofMillis(12_500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val PROCESSOR_CLASS = "com.simperium.client.Channel\$ChangeProcessor"
         private const val OPEN_KEY = "logout-open-note"

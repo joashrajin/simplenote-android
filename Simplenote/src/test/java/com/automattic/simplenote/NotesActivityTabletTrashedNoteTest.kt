@@ -14,8 +14,8 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SearchView
-import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
+import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
@@ -884,13 +884,20 @@ class NotesActivityTabletTrashedNoteTest {
         runCatching { application.mBuckets.notes.get(key).content }.getOrNull()
 
     // Lets the list query, a selection it triggers and the pane's note load run on their background threads.
-    private fun settle() {
-        val activities = if (::controller.isInitialized) arrayOf(controller.get()) else emptyArray()
-        RobolectricTestSync.settleApp(application, *activities, onTimeout = ::screenState)
-    }
+    private fun settle() = RobolectricTestSync.settle(SETTLE_TIME)
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
-        RobolectricTestSync.waitUntil(what, onTimeout = ::screenState, condition = condition)
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            idle()
+            if (condition()) {
+                return
+            }
+
+            Thread.sleep(20)
+        }
+
+        throw AssertionError("Timed out waiting until $what (${screenState()})")
     }
 
     private fun screenState(): String {
@@ -976,6 +983,7 @@ class NotesActivityTabletTrashedNoteTest {
     }
 
     companion object {
+        private val SETTLE_TIME = Duration.ofMillis(12_500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val FIRST_KEY = "tablet-trashed-first-note"
         private const val SECOND_KEY = "tablet-trashed-second-note"

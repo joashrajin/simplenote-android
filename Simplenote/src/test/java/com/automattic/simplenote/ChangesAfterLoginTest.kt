@@ -938,7 +938,9 @@ class ChangesAfterLoginTest {
         .mapTo(HashSet()) { JSONObject(it.removePrefix("c:")).getString("ccid") }
 
     private fun settle(app: SyncedApp) {
-        RobolectricTestSync.settleSyncedApp(app, server)
+        app.waitUntil("nothing waits") { app.allWaitingChanges().isEmpty() }
+        Thread.sleep(1_500)
+        app.waitUntil("nothing waits") { app.allWaitingChanges().isEmpty() }
     }
 
     private fun awaitOnServer(app: SyncedApp, key: String, text: String, account: String = OTHER_ACCOUNT) =

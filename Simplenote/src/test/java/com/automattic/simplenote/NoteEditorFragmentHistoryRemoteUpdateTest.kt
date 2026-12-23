@@ -9,9 +9,9 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.repositories.RevisionsResult
-import com.simperium.client.Bucket
 import org.junit.After
 import org.junit.AfterClass
+import com.simperium.client.Bucket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Before
@@ -264,8 +264,7 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
 
     // Runs the editor's pending autosave, then lets the bucket's background store finish.
     private fun settledStoredContent(): String {
-        val activities = if (::controller.isInitialized) arrayOf(controller.get()) else emptyArray()
-        RobolectricTestSync.settleApp(application, *activities)
+        RobolectricTestSync.settle(Duration.ofSeconds(5))
         return storedContent()
     }
 
@@ -280,7 +279,17 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
         // The editor loads and saves its note on a background thread and reports back on the main thread.
-        RobolectricTestSync.waitUntil(what, condition = condition)
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            idle()
+            if (condition()) {
+                return
+            }
+
+            Thread.sleep(20)
+        }
+
+        throw AssertionError("Timed out waiting until $what")
     }
 
     private fun idle() {

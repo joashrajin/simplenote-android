@@ -3,8 +3,8 @@ package com.automattic.simplenote
 import android.content.DialogInterface
 import android.content.res.Configuration
 import android.os.Looper
-import android.view.ActionMode
 import android.view.MenuItem
+import android.view.ActionMode
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
@@ -379,21 +379,23 @@ class NotesActivityTrashSelectionTest {
     private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
 
     // Lets the list query, a selection it triggers and the pane's note load run on their background threads.
-    private fun settle() {
-        val activities = if (::controller.isInitialized) arrayOf(controller.get()) else emptyArray()
-        RobolectricTestSync.settleApp(application, *activities)
-    }
+    private fun settle() = RobolectricTestSync.settle(SETTLE_TIME)
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
-        RobolectricTestSync.waitUntil(
-            what = what,
-            ignoreExceptions = true,
-            onTimeout = { "list=${listKeys()} pane=${runCatching { paneKey() }.getOrNull()}" },
-            condition = condition,
-        )
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            idle()
+            if (runCatching(condition).getOrDefault(false)) {
+                return
+            }
+            Thread.sleep(20)
+        }
+        val state = runCatching { "list=${listKeys()} pane=${runCatching { paneKey() }.getOrNull()}" }
+        throw AssertionError("Timed out waiting until $what (${state.getOrNull()})")
     }
 
     companion object {
+        private val SETTLE_TIME = Duration.ofMillis(10_000)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val FIRST_KEY = "trash-first-note"
         private const val SECOND_KEY = "trash-second-note"

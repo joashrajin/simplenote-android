@@ -10,6 +10,7 @@ import android.widget.RemoteViewsService.RemoteViewsFactory
 import androidx.annotation.LayoutRes
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_NOTE_TAPPED
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.READ_RETRY_DELAY_MILLIS
 import com.automattic.simplenote.models.readAgainWhileRowsChange
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.utils.ChecklistUtils
@@ -21,6 +22,7 @@ import com.simperium.client.Bucket
 class NoteListWidgetFactory(
     private val context: Context,
     intent: Intent,
+    private val retryDelayMillis: Long = READ_RETRY_DELAY_MILLIS,
 ) : RemoteViewsFactory {
     private var rows: List<Row> = emptyList()
     private val isLight: Boolean = intent.extras?.getBoolean(EXTRA_IS_LIGHT, true) ?: true
@@ -96,7 +98,7 @@ class NoteListWidgetFactory(
         // what lets the blocking bridge stand in for the legacy synchronous query.
         val loaded = try {
             val repository = WidgetStreams.notesRepository(context)
-            readAgainWhileRowsChange {
+            readAgainWhileRowsChange(retryDelayMillis) {
                 val result = WidgetStreams.searchBlocking(repository, WidgetStreams.widgetListRequest(context))
                 (result as? NoteQueryResult.Notes)?.cursor?.use(::readRows)
             }

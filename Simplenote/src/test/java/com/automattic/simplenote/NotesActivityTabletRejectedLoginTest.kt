@@ -126,9 +126,7 @@ class NotesActivityTabletRejectedLoginTest {
         // The check reads the store off the main thread and its answer waits for the main thread, so the tag comes
         // after the check has read every note.
         rejectLogin()
-        RobolectricTestSync.waitWithoutMainLooper("the unsynced-notes check posts its result") {
-            !shadowOf(Looper.getMainLooper()).isIdle
-        }
+        RobolectricTestSync.awaitQuiet(runMainLooper = false)
         pane().onTagAdded(ADDED_TAG)
         waitUntil("the warning shows") { isWarningShowing() }
 
@@ -191,13 +189,20 @@ class NotesActivityTabletRejectedLoginTest {
         runCatching { application.mBuckets.notes.get(key).content }.getOrNull()
 
     // Lets the list query, a selection it triggers and the pane's note load run on their background threads.
-    private fun settle() {
-        val activities = if (::controller.isInitialized) arrayOf(controller.get()) else emptyArray()
-        RobolectricTestSync.settleApp(application, *activities)
-    }
+    private fun settle() = RobolectricTestSync.settle(SETTLE_TIME)
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
-        RobolectricTestSync.waitUntil(what, condition = condition)
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            idle()
+            if (condition()) {
+                return
+            }
+
+            Thread.sleep(20)
+        }
+
+        throw AssertionError("Timed out waiting until $what")
     }
 
     private fun idle() {
@@ -205,6 +210,7 @@ class NotesActivityTabletRejectedLoginTest {
     }
 
     companion object {
+        private val SETTLE_TIME = Duration.ofMillis(12_500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val ADDED_TAG = "added-during-check"
         private const val OPEN_KEY = "tablet-rejected-login-open-note"

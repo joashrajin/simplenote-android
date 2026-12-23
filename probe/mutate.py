@@ -17,6 +17,11 @@ if part == 'trunk':
 elif part.startswith('repeat-'):
     T = 'Simplenote/src/test/java/com/automattic/simplenote/ChangesAfterLoginTest.kt'
     edit(T, ('    @Test\n    fun aNewConnectionSendsWhatSimperiumDoesByItself() =', ''.join('    @Test\n    fun repeated%d() = assertSendsWhatSimperiumDoesByItself(isRestarted = false, hasLoggedOut = false)\n\n' % i for i in range(40)) + '    @Test\n    fun aNewConnectionSendsWhatSimperiumDoesByItself() ='))
+elif part.startswith('slow-'):
+    edit(BW, ('            writeUnlessLoggedOut({ endLocalChange(note) }) { store.save(note, key, json, indexes) }', '            writeUnlessLoggedOut({ endLocalChange(note) }) { Thread.sleep(150); store.save(note, key, json, indexes) }'))
+    if 'old' in part:
+        T = 'Simplenote/src/test/java/com/automattic/simplenote/ChangesAfterLoginTest.kt'
+        open(T, 'w').write(subprocess.check_output(['git', 'show', '45c72c52778486c0e59c08a9b6df0a0cb16029c9:' + T], text=True))
 elif part.startswith('old-helper'):
     T = 'Simplenote/src/test/java/com/automattic/simplenote/ChangesAfterLoginTest.kt'
     open(T, 'w').write(subprocess.check_output(['git', 'show', '45c72c52778486c0e59c08a9b6df0a0cb16029c9:' + T], text=True).replace('releaseReplies(pauseMillis = 20) { app', 'releaseReplies(pauseMillis = 0) { app'))

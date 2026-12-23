@@ -226,14 +226,33 @@ class TagsRepositoryTest {
         val cursor = mock<Bucket.ObjectCursor<Tag>>()
         val tag1 = mock<Tag>()
         val tag2 = mock<Tag>()
+        whenever(tag1.name).thenReturn("tag1")
+        whenever(tag2.name).thenReturn("tag2")
         whenever(tagsBucket.searchObjects(any())).thenReturn(cursor)
         whenever(cursor.count).thenReturn(2)
         whenever(cursor.moveToNext()).thenReturn(true, true, false)
         whenever(cursor.getObject()).thenReturn(tag1, tag2)
-        whenever(notesBucket.count(any<Query<Note>>())).thenReturn(3, 5)
+
+        val notes = listOf(
+            Note("n1").apply { tags = listOf("tag1", "tag2") },
+            Note("n2").apply { tags = listOf("tag1", "tag2") },
+            Note("n3").apply { tags = listOf("tag1", "tag2") },
+            Note("n4").apply { tags = listOf("tag2") },
+            Note("n5").apply { tags = listOf("tag2") },
+        )
+        val notesCursor = mock<Bucket.ObjectCursor<Note>>()
+        var noteIndex = -1
+        whenever(notesCursor.moveToNext()).thenAnswer {
+            noteIndex++
+            noteIndex < notes.size
+        }
+        whenever(notesCursor.getObject()).thenAnswer { notes[noteIndex] }
+        whenever(notesBucket.searchObjects(any())).thenReturn(notesCursor)
 
         assertEquals(listOf(TagItem(tag1, 3), TagItem(tag2, 5)), repository.allTags())
         verify(cursor).close()
+        verify(notesCursor).close()
+        verify(notesBucket, never()).count(any<Query<Note>>())
     }
 
     @Test

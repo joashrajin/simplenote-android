@@ -36,28 +36,33 @@ class TagsActivityAddTagResultTest {
 
     @Test
     fun onlyAConfirmedAddTagResultReloadsTheTags() {
-        val activity = Robolectric.buildActivity(TagsActivity::class.java).setup().get()
-        val viewModel = ViewModelProvider(activity)[TagsViewModel::class.java]
-        var emissions = 0
-        viewModel.uiState.observe(activity) { emissions++ }
-        idle()
-        val baseline = emissions
+        val controller = Robolectric.buildActivity(TagsActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val viewModel = ViewModelProvider(activity)[TagsViewModel::class.java]
+            var emissions = 0
+            viewModel.uiState.observe(activity) { emissions++ }
+            idle()
+            val baseline = emissions
 
-        viewModel.clickAddTag()
-        idle()
-        val request = shadowOf(activity).nextStartedActivityForResult.intent
-        assertEquals(ComponentName(activity, AddTagActivity::class.java), request.component)
+            viewModel.clickAddTag()
+            idle()
+            val request = shadowOf(activity).nextStartedActivityForResult.intent
+            assertEquals(ComponentName(activity, AddTagActivity::class.java), request.component)
 
-        shadowOf(activity).receiveResult(request, Activity.RESULT_CANCELED, null)
-        idle()
-        assertEquals(baseline, emissions)
+            shadowOf(activity).receiveResult(request, Activity.RESULT_CANCELED, null)
+            idle()
+            assertEquals(baseline, emissions)
 
-        viewModel.clickAddTag()
-        idle()
-        val confirmed = shadowOf(activity).nextStartedActivityForResult.intent
-        shadowOf(activity).receiveResult(confirmed, Activity.RESULT_OK, Intent())
-        idle()
-        assertEquals(baseline + 1, emissions)
+            viewModel.clickAddTag()
+            idle()
+            val confirmed = shadowOf(activity).nextStartedActivityForResult.intent
+            shadowOf(activity).receiveResult(confirmed, Activity.RESULT_OK, Intent())
+            idle()
+            assertEquals(baseline + 1, emissions)
+        } finally {
+            controller.destroy()
+        }
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()

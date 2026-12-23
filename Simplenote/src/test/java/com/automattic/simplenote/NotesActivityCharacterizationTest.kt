@@ -14,6 +14,7 @@ import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.utils.PrefUtils
@@ -41,6 +42,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Characterization tests pinning NotesActivity behavior no existing unit test covers: search
@@ -160,6 +162,27 @@ class NotesActivityCharacterizationTest {
             appContext().getString(R.string.empty_notes_tag, "Recipes"),
             emptyText(activity)
         )
+    }
+
+    @Test
+    fun drawerKeepsTheTagsHeaderAndItsEditButtonWithNoTags() {
+        val activity = launchActivity()
+
+        ReflectionHelpers.callInstanceMethod<Any>(
+            activity,
+            "updateNavigationDrawerItems",
+            ReflectionHelpers.ClassParameter.from(List::class.java, emptyList<Tag>()),
+        )
+        val menu = navigationView(activity).menu
+        val header = (0 until menu.size()).map { menu.getItem(it) }
+            .single { it.title == appContext().getString(R.string.tags) }
+        header.actionView!!.findViewById<View>(R.id.edit).performClick()
+
+        assertEquals(
+            TagsActivity::class.java.name,
+            shadowOf(activity).nextStartedActivity.component?.className
+        )
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.empty_tags_hint_text).visibility)
     }
 
     @Test

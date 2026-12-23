@@ -1052,13 +1052,13 @@ class NotesActivity :
         val emptyTagsDivider = findViewById<View>(R.id.empty_tags_hint_divider)
         val emptyTagsHint = findViewById<View>(R.id.empty_tags_hint_text)
 
-        if (mTagsAdapter!!.getCountCustom() > 0) {
-            val tagsHeader = mNavigationMenu!!.add(GROUP_SECONDARY, TAGS_ID, Menu.NONE, getString(R.string.tags))
-                .setActionView(R.layout.drawer_action_edit).setEnabled(false)
-            tagsHeader.actionView!!.findViewById<View>(R.id.edit).setOnClickListener {
-                startActivity(Intent(this@NotesActivity, TagsActivity::class.java))
-            }
+        val tagsHeader = mNavigationMenu!!.add(GROUP_SECONDARY, TAGS_ID, Menu.NONE, getString(R.string.tags))
+            .setActionView(R.layout.drawer_action_edit).setEnabled(false)
+        tagsHeader.actionView!!.findViewById<View>(R.id.edit).setOnClickListener {
+            startActivity(Intent(this@NotesActivity, TagsActivity::class.java))
+        }
 
+        if (mTagsAdapter!!.getCountCustom() > 0) {
             for (i in 0 until mTagsAdapter!!.getCount()) {
                 val name = mTagsAdapter!!.getItem(i).name
                 val id = mTagsAdapter!!.getItem(i).id.toInt()

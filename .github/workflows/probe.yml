@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [with-fix-1, with-fix-2, with-fix-3, with-fix-4, marker-on-every-socket, p1-applied-counts-as-dropped, overtaken-tasks-queue, p3-any-login, p5-refused-queued-again]
+        part: [old-helper-1, old-helper-2, old-helper-3, new-helper-1, new-helper-2, new-helper-3, with-fix-1, with-fix-2, with-fix-3, with-fix-4, with-fix-5, with-fix-6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

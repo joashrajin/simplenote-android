@@ -24,6 +24,8 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTrackerNosara
 import com.automattic.simplenote.repositories.AccountStatus
 import com.automattic.simplenote.repositories.PreferencesRepository
+import com.automattic.simplenote.repositories.SimperiumSyncStatusRepository
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.PrefUtils
@@ -73,6 +75,9 @@ class Simplenote : Application(), HeartbeatListener {
     @Inject
     internal lateinit var mBuckets: SimperiumBuckets
 
+    @Inject
+    internal lateinit var syncStatusRepository: SyncStatusRepository
+
     override fun onCreate() {
         super.onCreate()
         sInstance = this
@@ -106,6 +111,9 @@ class Simplenote : Application(), HeartbeatListener {
     // Android never calls this on a device. Robolectric calls it after each unit test, and the tracker list outlives
     // the application, so removing this application's tracker lets the test's application and activities go.
     override fun onTerminate() {
+        if (::syncStatusRepository.isInitialized) {
+            (syncStatusRepository as? SimperiumSyncStatusRepository)?.close()
+        }
         analyticsTracker?.let(AnalyticsTracker::unregisterTracker)
         analyticsTracker = null
         super.onTerminate()

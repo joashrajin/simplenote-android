@@ -13,4 +13,9 @@
 
     <attr name="styleFontFamily" format="reference|string"/>
 
+    <attr name="syncOfflineSurfaceColor" format="reference|color"/>
+    <attr name="syncOfflineDetailsSurfaceColor" format="reference|color"/>
+    <attr name="syncOfflineOnSurfaceColor" format="reference|color"/>
+    <attr name="syncOfflineIconColor" format="reference|color"/>
+
 </resources>

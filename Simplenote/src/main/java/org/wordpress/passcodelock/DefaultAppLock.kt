@@ -39,19 +39,22 @@ open class DefaultAppLock internal constructor(
      */
     private var unlockPending = false
 
-    /** [PasscodeUnlockActivity] is always exempt. */
+    /** [PasscodeUnlockActivity] is always exempt, in any task. */
     override fun isExemptActivity(name: String?): Boolean =
         UNLOCK_CLASS_NAME == name || super.isExemptActivity(name)
 
+    override fun isExempt(activity: Activity): Boolean =
+        UNLOCK_CLASS_NAME == activity.javaClass.name || super.isExempt(activity)
+
     override fun onActivityPaused(activity: Activity) {
         // Showing the unlock screen pauses the activity underneath; that must not open a grace window.
-        if (!unlockPending && !isExemptActivity(activity.javaClass.name)) {
+        if (!unlockPending && !isExempt(activity)) {
             lostFocusTimeMillis = clockMillis()
         }
     }
 
     override fun onActivityResumed(activity: Activity) {
-        if (!isExemptActivity(activity.javaClass.name) && shouldShowUnlockScreen()) {
+        if (!isExempt(activity) && shouldShowUnlockScreen()) {
             markUnlockPending()
             val intent = Intent(activity.applicationContext, PasscodeUnlockActivity::class.java)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -104,6 +107,8 @@ open class DefaultAppLock internal constructor(
     override fun enableFingerprint(): Boolean = preferenceStore.setFingerprintEnabled(true)
 
     override fun disableFingerprint(): Boolean = preferenceStore.setFingerprintEnabled(false)
+
+    override fun isUnlockPending(): Boolean = unlockPending
 
     override fun forcePasswordLock() {
         lostFocusTimeMillis = null

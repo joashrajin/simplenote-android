@@ -207,6 +207,9 @@ object SimplenoteLinkify {
                 activity.scrollToSelectedNote(note.simperiumKey)
             }
             is NoteEditorActivity -> {
+                if (activity.isAskingForPasscode) {
+                    return
+                }
                 val intent = Intent(activity, NoteEditorActivity::class.java).apply {
                     putExtra(NoteEditorFragment.ARG_IS_FROM_WIDGET, false)
                     putExtra(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey)
@@ -215,6 +218,7 @@ object SimplenoteLinkify {
                 }
                 val isSameNote = note.simperiumKey != null && note.simperiumKey == activity.currentNoteId
                 activity.startActivity(intent)
+                activity.askForPasscodeIfResumedWithoutIt()
                 if (isSameNote) {
                     activity.finish()
                 }

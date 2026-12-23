@@ -98,6 +98,7 @@ class NotesActivityListScrollTest {
         val activity = launchActivity()
         val searchView = openSearch(activity)
         awaitList(activity, notes)
+        scrollTo(activity, 10)
 
         searchView.setQuery("milk", false)
         awaitList(activity, listOf("fresh") + notes)
@@ -112,6 +113,7 @@ class NotesActivityListScrollTest {
         val activity = launchActivity()
         openSearch(activity)
         awaitList(activity, notes)
+        scrollTo(activity, 10)
 
         viewModel(activity).setSearchScope(NoteFilter.InTag("work"))
         awaitList(activity, listOf("tagged") + notes)

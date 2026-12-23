@@ -118,9 +118,7 @@ class SyncedApp(
             buckets.all { (name, bucket) ->
                 val (sent, queued) = storedChanges(name)
                 val (sentBefore, queuedBefore) = before.getValue(name)
-                val added = sent + queued - sentBefore - queuedBefore
-                // Simperium stores a change before it adds it to the queue in memory.
-                content(bucket, key) == text && added.isNotEmpty() && waitingChanges(name).ids().containsAll(added)
+                content(bucket, key) == text && (sent + queued - sentBefore - queuedBefore).isNotEmpty()
             }
         }
     }

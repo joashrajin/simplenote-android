@@ -1,8 +1,13 @@
 package com.automattic.simplenote
 
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ResolveInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.view.View
 import android.widget.TextView
 import androidx.fragment.app.Fragment
@@ -95,14 +100,72 @@ class ShareBottomSheetDialogTest {
 
         assertEquals(View.VISIBLE, sheet.button(R.id.share_publish_button).visibility)
         assertEquals(View.GONE, sheet.button(R.id.share_unpublish_button).visibility)
+        assertEquals(View.GONE, sheet.dialog!!.findViewById<View>(R.id.share_published_link_container).visibility)
     }
 
     @Test
     fun publishedNoteOffersUnpublish() {
-        val sheet = show(note(published = true))
+        val publishedNote = note(published = true)
+        val sheet = show(publishedNote)
 
         assertEquals(View.GONE, sheet.button(R.id.share_publish_button).visibility)
         assertEquals(View.VISIBLE, sheet.button(R.id.share_unpublish_button).visibility)
+        assertEquals(View.VISIBLE, sheet.dialog!!.findViewById<View>(R.id.share_published_link_container).visibility)
+        assertEquals(publishedNote.publishedUrl, sheet.button(R.id.share_published_url).text.toString())
+    }
+
+    @Test
+    fun copyLinkCopiesPublishedUrlReportsItAndDismisses() {
+        val publishedNote = note(published = true)
+        val sheet = show(publishedNote)
+
+        sheet.dialog!!.findViewById<View>(R.id.share_copy_link_button).performClick()
+        ScreenshotHarness.settle()
+
+        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        assertEquals(publishedNote.publishedUrl, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertEquals(listOf("${ShareBottomSheetDialog.ACTION_COPY_LINK}:true"), events)
+        assertFalse(sheet.isAdded)
+    }
+
+    @Test
+    fun openLinkLaunchesBrowserWithPublishedUrlAndDismisses() {
+        val publishedNote = note(published = true)
+        val browserResolveInfo = ResolveInfo().apply {
+            activityInfo = ActivityInfo().apply {
+                packageName = "com.example.browser"
+                name = "com.example.browser.BrowserActivity"
+            }
+        }
+        @Suppress("DEPRECATION")
+        shadowOf(activity.packageManager).addResolveInfoForIntent(
+            Intent(Intent.ACTION_VIEW, Uri.parse(activity.getString(R.string.simperium_url))),
+            browserResolveInfo
+        )
+
+        val sheet = show(publishedNote)
+        sheet.dialog!!.findViewById<View>(R.id.share_open_link_button).performClick()
+        ScreenshotHarness.settle()
+
+        val startedIntent = shadowOf(activity).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, startedIntent?.action)
+        assertEquals(Uri.parse(publishedNote.publishedUrl), startedIntent?.data)
+        assertFalse(sheet.isAdded)
+    }
+
+    @Test
+    fun reusingSheetFromPublishedToUnpublishedHidesPublishedLinkContainer() {
+        val sheet = show(note(published = true))
+        assertEquals(View.VISIBLE, sheet.dialog!!.findViewById<View>(R.id.share_published_link_container).visibility)
+        sheet.dismiss()
+        ScreenshotHarness.settle()
+
+        sheet.show(activity.supportFragmentManager, note(published = false))
+        ScreenshotHarness.settle()
+
+        assertEquals(View.GONE, sheet.dialog!!.findViewById<View>(R.id.share_published_link_container).visibility)
+        assertEquals(View.VISIBLE, sheet.button(R.id.share_publish_button).visibility)
+        assertEquals(View.GONE, sheet.button(R.id.share_unpublish_button).visibility)
     }
 
     @Test
@@ -223,6 +286,10 @@ class ShareBottomSheetDialogTest {
             assertNotSame(original, recreatedSheet)
             assertEquals(View.GONE, recreatedSheet!!.button(R.id.share_publish_button).visibility)
             assertEquals(View.VISIBLE, recreatedSheet.button(R.id.share_unpublish_button).visibility)
+            assertEquals(
+                note(published = true).publishedUrl,
+                recreatedSheet.button(R.id.share_published_url).text.toString(),
+            )
 
             recreatedSheet.button(R.id.share_collaborate_button).performClick()
         }
@@ -280,7 +347,13 @@ class ShareBottomSheetDialogTest {
             ShareBottomSheetDialog.REQUEST_KEY,
             owner,
         ) { _, bundle ->
-            bundle.getString(ShareBottomSheetDialog.RESULT_ACTION)?.let(events::add)
+            bundle.getString(ShareBottomSheetDialog.RESULT_ACTION)?.let { action ->
+                events += if (action == ShareBottomSheetDialog.ACTION_COPY_LINK) {
+                    "$action:${bundle.getBoolean(ShareBottomSheetDialog.RESULT_COPIED)}"
+                } else {
+                    action
+                }
+            }
         }
     }
 

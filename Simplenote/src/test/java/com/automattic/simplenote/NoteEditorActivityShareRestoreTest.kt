@@ -1,11 +1,14 @@
 package com.automattic.simplenote
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.widget.EditText
+import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
@@ -108,6 +111,32 @@ class NoteEditorActivityShareRestoreTest {
         val dialog = sheet.requireDialog()
         assertEquals(View.GONE, dialog.findViewById<View>(R.id.share_publish_button).visibility)
         assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.share_unpublish_button).visibility)
+    }
+
+    @Test
+    fun aLinkPublishedWhileTheProcessWasGoneCanBeCopiedFromTheRestoredSheet() {
+        val savedState = Bundle()
+        controller.pause().stop().saveInstanceState(savedState).destroy()
+        val published: Note = application.mBuckets.notes.get(NOTE_KEY)
+        published.setProperty(Note.PUBLISH_URL_PROPERTY, "abc123")
+        published.isPublished = true
+        published.save()
+        waitUntil("the note is stored as published") { application.mBuckets.notes.get(NOTE_KEY).isPublished }
+
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent())
+            .create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
+        waitUntil("the editor shows the note") { editor()?.text?.toString() == CONTENT }
+        val dialog = (controller.get().supportFragmentManager
+            .findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog).requireDialog()
+        assertEquals(published.publishedUrl, dialog.findViewById<TextView>(R.id.share_published_url).text.toString())
+
+        dialog.findViewById<View>(R.id.share_copy_link_button).performClick()
+        idle()
+
+        val clipboard = application.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        assertEquals(published.publishedUrl, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        val snackbar = controller.get().findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
+        assertEquals(application.getString(R.string.link_copied), snackbar?.text?.toString())
     }
 
     private fun assertTheRestoredSheetSharesTheNote() {

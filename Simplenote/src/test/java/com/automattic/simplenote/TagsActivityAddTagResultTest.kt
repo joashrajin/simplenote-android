@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Looper
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.lifecycle.ViewModelProvider
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
@@ -11,6 +12,7 @@ import com.automattic.simplenote.viewmodels.TagsViewModel
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -32,6 +34,11 @@ class TagsActivityAddTagResultTest {
     @Before
     fun setUp() {
         ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
+    }
+
+    @After
+    fun tearDown() {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
     }
 
     @Test
@@ -62,6 +69,7 @@ class TagsActivityAddTagResultTest {
             assertEquals(baseline + 1, emissions)
         } finally {
             controller.pause().stop().destroy()
+            idle()
         }
     }
 

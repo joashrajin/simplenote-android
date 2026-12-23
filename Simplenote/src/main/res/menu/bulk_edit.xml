@@ -27,4 +27,12 @@
         app:showAsAction="always">
     </item>
 
+    <item
+        android:id="@+id/menu_delete"
+        android:icon="@drawable/ic_trash_24dp"
+        android:title="@string/delete_dialog_title"
+        android:visible="false"
+        app:showAsAction="always">
+    </item>
+
 </menu>

@@ -14,22 +14,19 @@ import com.automattic.simplenote.repositories.NoteReference
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
-import com.automattic.simplenote.repositories.TagsRepository
-import com.automattic.simplenote.models.Tag
-import com.automattic.simplenote.models.TagItem
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.simperium.client.Bucket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.kotlin.mock
 
 /**
  * Reproducible JVM benchmark comparing baseline full JSON deserialization (cursor.getObject())
@@ -44,7 +41,7 @@ class NoteListCursorReadBenchmarkTest {
         val viewModel = NoteListViewModel(
             notesRepository = NoOpNotesRepository,
             preferencesRepository = NoOpPreferencesRepository,
-            tagsRepository = NoOpTagsRepository,
+            tagsRepository = mock(),
             ioDispatcher = Dispatchers.Unconfined,
         )
 
@@ -318,22 +315,6 @@ class NoteListCursorReadBenchmarkTest {
         override suspend fun removeRecentSearch(query: String): Int = -1
         override fun preferencesChanged(): Flow<Unit> = emptyFlow()
         override suspend fun sortOrder(): SortOrder = SortOrder.MODIFIED_DESC
-    }
-
-    private object NoOpTagsRepository : TagsRepository {
-        override suspend fun suggestTags(query: String): List<String> = emptyList()
-        override fun saveTag(tagName: String): Boolean = true
-        override fun isTagValid(tagName: String): Boolean = true
-        override fun isTagMissing(tagName: String): Boolean = false
-        override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
-        override fun getCanonicalTagName(tagName: String): String = tagName
-        override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = true
-        override suspend fun isTagOnNotes(tag: Tag): Boolean = false
-        override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
-        override suspend fun allTags(): List<TagItem> = emptyList()
-        override suspend fun searchTags(query: String): List<TagItem> = emptyList()
-        override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = flowOf(emptyList())
-        override suspend fun deleteTag(tag: Tag) = Unit
     }
 
     private companion object {

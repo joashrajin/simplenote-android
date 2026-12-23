@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.database.Cursor
-import android.database.MatrixCursor
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.net.Uri
@@ -16,7 +15,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.BaseColumns
 import android.text.Editable
 import android.text.Spanned
 import android.text.TextUtils
@@ -68,12 +66,11 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUB
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
 import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
-import com.automattic.simplenote.models.Tag
-import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
@@ -172,8 +169,6 @@ class NoteEditorFragment :
     @VisibleForTesting
     var markdownDispatcher: CoroutineDispatcher = Dispatchers.Default
 
-    @Inject
-    lateinit var collaboratorsRepository: CollaboratorsRepository
     private var mRootView: View? = null
     private var mTagPadding: View? = null
     private var mContentEditText: SimplenoteEditText? = null
@@ -549,7 +544,7 @@ class NoteEditorFragment :
                 if (filter != null) {
                     query.where(Tag.NAME_PROPERTY, Query.ComparisonType.LIKE, String.format("%s%%", filter))
                 }
-                return query.execute().use { withoutCollaborators(it) }
+                return query.execute()
             }
         }
 
@@ -2056,19 +2051,6 @@ class NoteEditorFragment :
         mSyncedStoredContent = storedContent
     }
 
-    // A shared note's collaborators are stored as tags, so their addresses are in the tags bucket too.
-    private fun withoutCollaborators(tags: Cursor): Cursor {
-        val names = MatrixCursor(arrayOf(BaseColumns._ID, Tag.NAME_PROPERTY))
-        val nameColumn = tags.getColumnIndexOrThrow(Tag.NAME_PROPERTY)
-        while (tags.moveToNext()) {
-            val name = tags.getString(nameColumn) ?: continue
-            if (!collaboratorsRepository.isValidCollaborator(name)) {
-                names.addRow(arrayOf<Any>(names.count, name))
-            }
-        }
-        return names
-    }
-
     private fun updateTagList(tags: List<String>) {
         setChips(tags)
         mTagInput!!.setText("")
@@ -2642,7 +2624,6 @@ class NoteEditorFragment :
         val newMarkdownEnabled: Boolean?,
         val matchOffsets: String?,
     )
-
 
     /** Copies the editor for a save, or returns null if it holds nothing to save. Earlier copies are out of date. */
     @MainThread

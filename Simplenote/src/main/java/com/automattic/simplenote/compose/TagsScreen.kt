@@ -1,37 +1,21 @@
 package com.automattic.simplenote.compose
 
-import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,10 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -78,59 +59,20 @@ private const val DISABLED_ALPHA = 0.38f
 @Composable
 fun TagsScreen(viewModel: TagsViewModel) {
     val uiState by viewModel.uiState.observeAsState()
-    var searchExpanded by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
 
-    fun collapseSearch() {
-        searchExpanded = false
-        searchQuery = ""
-        viewModel.closeSearch()
-    }
-
-    // The collapsible SearchView action view consumed back presses while expanded.
-    BackHandler(enabled = searchExpanded) { collapseSearch() }
-
-    // scrollToPosition(0) on search-driven updates, as the adapter submitList callback did.
-    LaunchedEffect(uiState) {
-        if (uiState?.searchUpdate == true) {
-            listState.scrollToItem(0)
-        }
-    }
-
-    Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
-        // Every app style pins colorSurface to the window background this screen used to show.
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            SearchableTopAppBar(
-                title = stringResource(R.string.edit_tags),
-                searchHint = stringResource(R.string.search_tags_hint),
-                searchContentDescription = stringResource(R.string.search_tags),
-                searchExpanded = searchExpanded,
-                searchQuery = searchQuery,
-                onSearchQueryChange = { query ->
-                    searchQuery = query
-                    viewModel.search(query)
-                },
-                onSearchExpand = { searchExpanded = true },
-                onNavigateBack = {
-                    if (searchExpanded) {
-                        collapseSearch()
-                    } else {
-                        viewModel.close()
-                    }
-                },
-            )
-        },
-        floatingActionButton = {
-            LongClickableAddFab(
-                contentDescription = stringResource(R.string.add_tag),
-                onClick = viewModel::clickAddTag,
-                onLongClick = viewModel::longClickAddTag,
-            )
-        },
-    ) { innerPadding ->
+    SimplenoteSearchableListScaffold(
+        title = stringResource(R.string.edit_tags),
+        searchHint = stringResource(R.string.search_tags_hint),
+        searchContentDescription = stringResource(R.string.search_tags),
+        addContentDescription = stringResource(R.string.add_tag),
+        uiState = uiState,
+        isSearchUpdate = uiState?.searchUpdate == true,
+        onSearchQueryChange = viewModel::search,
+        onCloseSearch = viewModel::closeSearch,
+        onClose = viewModel::close,
+        onAddClick = viewModel::clickAddTag,
+        onAddLongClick = viewModel::longClickAddTag,
+    ) { innerPadding, listState ->
         val state = uiState
         when {
             // Initial null state: the first UiState lands when start()'s coroutine completes; the
@@ -330,20 +272,13 @@ fun DeleteTagDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.delete_tag)) },
-        text = { Text(stringResource(R.string.confirm_delete_tag)) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(stringResource(R.string.yes))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.no))
-            }
-        },
+    SimplenoteConfirmDialog(
+        titleRes = R.string.delete_tag,
+        messageRes = R.string.confirm_delete_tag,
+        confirmRes = R.string.yes,
+        dismissRes = R.string.no,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
     )
 }
 
@@ -357,19 +292,9 @@ private fun TagsList(
     onDeleteClick: (TagItem) -> Unit,
     onDeleteLongClick: (TagItem) -> Unit,
 ) {
-    val layoutDirection = LocalLayoutDirection.current
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        // The View list scrolled edge to edge behind the navigation bar (clipToPadding=false)
-        // with a padding_list_bottom floor so the last row clears the FAB; innerPadding carries
-        // the system bar and IME insets the old applyInsets listener applied.
-        contentPadding = PaddingValues(
-            start = innerPadding.calculateStartPadding(layoutDirection),
-            top = innerPadding.calculateTopPadding(),
-            end = innerPadding.calculateEndPadding(layoutDirection),
-            bottom = innerPadding.calculateBottomPadding() + ListBottomPadding,
-        ),
+    SimplenoteLazyColumn(
+        listState = listState,
+        innerPadding = innerPadding,
     ) {
         // Simperium keys are the bucket's primary keys, so they are unique — the old DiffUtil
         // callback used the same identity.
@@ -385,7 +310,6 @@ private fun TagsList(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TagRow(
     tagItem: TagItem,
@@ -419,25 +343,13 @@ private fun TagRow(
                 fontSize = 18.sp, // textAppearanceMedium
             )
         }
-        Box(
-            modifier = Modifier
-                .size(48.dp) // the 24dp ic_trash plus the ImageButton's padding_medium all around
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    // actionBarItemBackground in the View row: an unbounded ripple.
-                    indication = ripple(bounded = false, radius = 24.dp),
-                    enabled = enabled,
-                    role = Role.Button,
-                    onLongClick = { onDeleteLongClick(tagItem) },
-                    onClick = { onDeleteClick(tagItem) },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_trash_24dp),
-                contentDescription = stringResource(R.string.delete_tag),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        }
+        LongClickableIconButton(
+            iconRes = R.drawable.ic_trash_24dp,
+            contentDescription = stringResource(R.string.delete_tag),
+            tint = MaterialTheme.colorScheme.primary,
+            onClick = { onDeleteClick(tagItem) },
+            onLongClick = { onDeleteLongClick(tagItem) },
+            enabled = enabled,
+        )
     }
 }

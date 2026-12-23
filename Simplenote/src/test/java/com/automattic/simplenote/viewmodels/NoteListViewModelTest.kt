@@ -26,12 +26,14 @@ import java.util.Calendar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -441,7 +443,31 @@ class NoteListViewModelTest {
     }
 
     @Test
-    fun searchSubmitRoutesAnAllNotesUnpinnedRequestAndKeepsTheSelectedFilter() {
+    fun aSearchCoversAllNotesWhereverItStartsAndStaysThatWayThroughASync() {
+        preferencesRepository.sort = SortOrder.MODIFIED_ASC
+        for (place in listOf(NoteFilter.InTag("shopping"), NoteFilter.Untagged, NoteFilter.Trash)) {
+            viewModel.stopSearching()
+            viewModel.clearSearchQuery()
+            notesRepository.results.add(NoteQueryResult.InvalidQuery)
+            viewModel.refreshList(place, false)
+            advanceUntilIdle()
+            notesRepository.requests.clear()
+
+            notesRepository.results.add(NoteQueryResult.InvalidQuery)
+            viewModel.searchNotes("hello", isSubmit = true)
+            advanceUntilIdle()
+            // What a sync or a save does.
+            notesRepository.results.add(NoteQueryResult.InvalidQuery)
+            viewModel.refreshList(place, false)
+            advanceUntilIdle()
+
+            val allNotes = NoteSearchRequest(NoteFilter.AllNotes, "hello", SortOrder.MODIFIED_ASC, pinnedFirst = false)
+            assertEquals(listOf(allNotes, allNotes), notesRepository.requests)
+        }
+    }
+
+    @Test
+    fun aNarrowedSearchIsWidenedToAllNotesAgain() {
         preferencesRepository.sort = SortOrder.MODIFIED_ASC
         notesRepository.results.add(NoteQueryResult.InvalidQuery)
         viewModel.refreshList(NoteFilter.InTag("shopping"), false)
@@ -451,21 +477,42 @@ class NoteListViewModelTest {
         viewModel.searchNotes("hello tag:x", isSubmit = true)
         advanceUntilIdle()
 
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.setSearchScope(NoteFilter.InTag("shopping"))
+        advanceUntilIdle()
+
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.clearSearchScope()
+        advanceUntilIdle()
+
         assertEquals(
             listOf(
                 NoteSearchRequest(NoteFilter.InTag("shopping"), null, SortOrder.MODIFIED_ASC, pinnedFirst = true),
+                NoteSearchRequest(NoteFilter.AllNotes, "hello tag:x", SortOrder.MODIFIED_ASC, pinnedFirst = false),
+                NoteSearchRequest(
+                    NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.MODIFIED_ASC, pinnedFirst = false,
+                ),
                 NoteSearchRequest(NoteFilter.AllNotes, "hello tag:x", SortOrder.MODIFIED_ASC, pinnedFirst = false),
             ),
             notesRepository.requests
         )
         assertEquals(NoteFilter.InTag("shopping"), viewModel.filter)
+        assertEquals(NoteFilter.AllNotes, viewModel.searchScope.value)
     }
 
     @Test
-    fun activeSearchRefreshesStayGlobalAndUnpinnedForTagAndTrashFilters() {
+    fun activeSearchRefreshesPreserveSearchScopeUntilCleared() {
         preferencesRepository.sort = SortOrder.CREATED_ASC
         notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.refreshList(NoteFilter.InTag("shopping"), false)
+        advanceUntilIdle()
+
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
         viewModel.searchNotes("hello tag:x", isSubmit = true)
+        advanceUntilIdle()
+
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.setSearchScope(NoteFilter.InTag("shopping"))
         advanceUntilIdle()
 
         val filters = listOf(NoteFilter.InTag("shopping"), NoteFilter.Trash)
@@ -476,9 +523,19 @@ class NoteListViewModelTest {
         }
 
         assertEquals(
-            List(3) {
-                NoteSearchRequest(NoteFilter.AllNotes, "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false)
-            },
+            listOf(
+                NoteSearchRequest(NoteFilter.InTag("shopping"), null, SortOrder.CREATED_ASC, pinnedFirst = true),
+                NoteSearchRequest(NoteFilter.AllNotes, "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false),
+                NoteSearchRequest(
+                    NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false,
+                ),
+                NoteSearchRequest(
+                    NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false,
+                ),
+                NoteSearchRequest(
+                    NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false,
+                ),
+            ),
             notesRepository.requests
         )
         assertEquals(NoteFilter.Trash, viewModel.filter)
@@ -514,14 +571,125 @@ class NoteListViewModelTest {
     }
 
     @Test
-    fun searchWithoutSubmitIssuesNoListRefresh() {
-        viewModel.searchNotes("hello", isSubmit = false)
+    fun typingDebouncesLiveSearchAndCancelsSupersededKeystrokes() {
+        notesRepository.echoSearchSnapshot = true
+
+        viewModel.searchNotes("m", isSubmit = false)
+        coroutinesTestRule.testDispatcher.scheduler.advanceTimeBy(100)
+        runCurrent()
+        assertEquals(emptyList<NoteSearchRequest>(), notesRepository.requests)
+
+        viewModel.searchNotes("me", isSubmit = false)
+        coroutinesTestRule.testDispatcher.scheduler.advanceTimeBy(100)
+        runCurrent()
+        assertEquals(emptyList<NoteSearchRequest>(), notesRepository.requests)
+
+        viewModel.searchNotes("meeting", isSubmit = false)
+        coroutinesTestRule.testDispatcher.scheduler.advanceTimeBy(NoteListViewModel.SEARCH_DEBOUNCE_MS)
         advanceUntilIdle()
 
-        assertEquals(emptyList<NoteSearchRequest>(), notesRepository.requests)
-        assertNull(viewModel.noteList.value)
+        assertEquals(
+            listOf(NoteSearchRequest(NoteFilter.AllNotes, "meeting", SortOrder.MODIFIED_DESC, pinnedFirst = false)),
+            notesRepository.requests,
+        )
+        assertEquals("meeting", requireNotNull(viewModel.noteList.value).searchSnapshot)
         assertTrue(viewModel.isSearching)
-        assertEquals("hello", viewModel.searchString)
+        assertEquals("meeting", viewModel.searchString)
+    }
+
+    @Test
+    fun oneQueryRunsAtATimeAndASupersededOneNeverStarts() {
+        notesRepository.isBlocking = true
+        val gate = CompletableDeferred<NoteQueryResult>()
+        notesRepository.gates.add(gate)
+        repeat(2) { notesRepository.results.add(NoteQueryResult.InvalidQuery) }
+
+        for (query in listOf("a", "ab", "abc")) {
+            viewModel.searchNotes(query, isSubmit = true)
+            runCurrent()
+        }
+        assertEquals(listOf("a"), notesRepository.requests.map { it.rawSearch })
+
+        gate.complete(NoteQueryResult.InvalidQuery)
+        advanceUntilIdle()
+        assertEquals(listOf("a", "abc"), notesRepository.requests.map { it.rawSearch })
+    }
+
+    @Test
+    fun syncsThatKeepOvertakingTheQueryDoNotKeepTheListFromShowing() {
+        notesRepository.isBlocking = true
+        val gates = List(3) { CompletableDeferred<NoteQueryResult>() }
+        notesRepository.gates.addAll(gates)
+        fun found(key: String) = NoteQueryResult.Notes(
+            cursorWithRows(
+                listOf(CursorRow(key = key, note = mockNote(key), title = key, contentPreview = "")),
+                includeSearchColumns = false,
+            ),
+            null,
+        )
+        fun sync() {
+            viewModel.refreshList(NoteFilter.AllNotes, false)
+            runCurrent()
+        }
+
+        sync()
+        sync()
+        gates[0].complete(found("first"))
+        runCurrent()
+        sync()
+        gates[1].complete(found("second"))
+        runCurrent()
+
+        assertEquals(listOf("second"), viewModel.noteList.value?.items?.map { it.simperiumKey })
+
+        gates[2].complete(found("third"))
+        advanceUntilIdle()
+        assertEquals(listOf("third"), viewModel.noteList.value?.items?.map { it.simperiumKey })
+    }
+
+    @Test
+    fun openingSearchDropsADrawerPicksQueryEvenWhenItWasLeftToFinish() {
+        notesRepository.isBlocking = true
+        val gates = List(2) { CompletableDeferred<NoteQueryResult>() }
+        notesRepository.gates.addAll(gates)
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        val shown = mutableListOf<NoteListUpdate>()
+        viewModel.noteList.observeForever { shown += it }
+
+        // A sync's query, which the drawer pick overtakes, so that nothing drops the pick's own.
+        viewModel.refreshList(NoteFilter.AllNotes, false)
+        runCurrent()
+        viewModel.refreshList(NoteFilter.AllNotes, true)
+        runCurrent()
+        gates[0].complete(NoteQueryResult.InvalidQuery)
+        runCurrent()
+        viewModel.searchNotes("", isSubmit = false)
+        gates[1].complete(NoteQueryResult.InvalidQuery)
+        advanceUntilIdle()
+
+        // The pick's would open a note beside the search.
+        assertEquals(listOf(false), shown.map { it.isFromNavSelect })
+    }
+
+    @Test
+    fun aSearchWithNothingTypedReadsTheNormalList() {
+        preferencesRepository.sort = SortOrder.MODIFIED_ASC
+        repeat(2) { notesRepository.results.add(NoteQueryResult.InvalidQuery) }
+
+        viewModel.searchNotes("", isSubmit = false)
+        advanceUntilIdle()
+        viewModel.searchNotes("  ", isSubmit = false)
+        advanceUntilIdle()
+
+        assertEquals(listOf(true, true), notesRepository.requests.map { it.pinnedFirst })
+    }
+
+    @Test
+    fun aRecentSearchIsStoredWithoutTheSpacesAroundIt() {
+        viewModel.addRecentSearch(" tag:work ", 0)
+        advanceUntilIdle()
+
+        assertEquals(listOf("tag:work" to 0), preferencesRepository.addedRecents)
     }
 
     @Test
@@ -608,6 +776,7 @@ class NoteListViewModelTest {
 
     @Test
     fun anEmptyQueryFeedsTheRecentSearches() {
+        notesRepository.echoSearchSnapshot = true
         preferencesRepository.recents = listOf("alpha", "beta")
 
         viewModel.searchNotes("", isSubmit = false)
@@ -621,7 +790,29 @@ class NoteListViewModelTest {
     }
 
     @Test
-    fun aTypedQueryFeedsItselfFirstThenTheSuggestedTags() {
+    fun anEmptyQueryWithNoHistoryFallsBackToTopTagChips() {
+        notesRepository.echoSearchSnapshot = true
+        preferencesRepository.recents = emptyList()
+        tagsRepository.suggestions = listOf("work", "meetings", "team")
+
+        viewModel.searchNotes("", isSubmit = false)
+        advanceUntilIdle()
+
+        assertFalse(requireNotNull(viewModel.suggestions.value).isRecentSearches)
+        assertEquals("tag:", tagsRepository.queries.single())
+        assertEquals(
+            listOf(
+                "work" to Suggestion.Type.TAG,
+                "meetings" to Suggestion.Type.TAG,
+                "team" to Suggestion.Type.TAG,
+            ),
+            suggestionPairs()
+        )
+    }
+
+    @Test
+    fun aTypedQueryFeedsMatchingTagChips() {
+        notesRepository.echoSearchSnapshot = true
         tagsRepository.suggestions = listOf("grocery", "groceries")
 
         viewModel.searchNotes("gro", isSubmit = false)
@@ -631,7 +822,6 @@ class NoteListViewModelTest {
         assertFalse(requireNotNull(viewModel.suggestions.value).isRecentSearches)
         assertEquals(
             listOf(
-                "gro" to Suggestion.Type.QUERY,
                 "grocery" to Suggestion.Type.TAG,
                 "groceries" to Suggestion.Type.TAG,
             ),
@@ -641,6 +831,7 @@ class NoteListViewModelTest {
 
     @Test
     fun aNewerSuggestionLoadSupersedesTheInFlightOne() {
+        notesRepository.echoSearchSnapshot = true
         val gate = CompletableDeferred<List<String>>()
         tagsRepository.gates.add(gate)
         viewModel.searchNotes("a", isSubmit = false)
@@ -651,14 +842,14 @@ class NoteListViewModelTest {
         advanceUntilIdle()
 
         assertEquals(
-            listOf("ab" to Suggestion.Type.QUERY, "about" to Suggestion.Type.TAG),
+            listOf("about" to Suggestion.Type.TAG),
             suggestionPairs()
         )
 
         gate.complete(listOf("aardvark"))
         advanceUntilIdle()
         assertEquals(
-            listOf("ab" to Suggestion.Type.QUERY, "about" to Suggestion.Type.TAG),
+            listOf("about" to Suggestion.Type.TAG),
             suggestionPairs()
         )
     }
@@ -869,6 +1060,8 @@ class NoteListViewModelTest {
         val results = ArrayDeque<NoteQueryResult>()
         val gates = ArrayDeque<CompletableDeferred<NoteQueryResult>>()
         var resultSwallowingCancellation: NoteQueryResult? = null
+        // As a real query is while it counts its rows.
+        var isBlocking = false
         var echoSearchSnapshot = false
         var cancelledSearches = 0
         var onMutation: (String) -> Unit = {}
@@ -883,6 +1076,9 @@ class NoteListViewModelTest {
                     return NoteQueryResult.Notes(cursor, request.rawSearch)
                 }
                 return results.removeFirst()
+            }
+            if (isBlocking) {
+                return withContext(NonCancellable) { gate.await() }
             }
             return try {
                 gate.await()

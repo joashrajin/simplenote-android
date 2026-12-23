@@ -554,19 +554,18 @@ class NotesActivityTabletResumeSelectionTest {
     }
 
     @Test
-    fun turningToPortraitAfterOpeningTheSearchFromAFullScreenPaneShowsTheNotes() {
+    fun turningToPortraitAfterOpeningTheSearchFromAFullScreenPaneShowsTheSearch() {
         openNotes()
         assertEquals(true, controller.get().onKeyUp(KeyEvent.KEYCODE_L, fullScreenShortcut()))
         openSearch()
-        assertEquals(View.VISIBLE, searchSuggestions().visibility)
 
         resizeTo("+port")
 
-        assertNotSearching()
+        assertSearching("")
     }
 
     @Test
-    fun turningToPortraitWithASearchTypedShowsTheNotes() {
+    fun turningToPortraitWithASearchTypedKeepsIt() {
         openNotes()
         openSearch()
         searchView().setQuery("note", true)
@@ -574,7 +573,7 @@ class NotesActivityTabletResumeSelectionTest {
 
         resizeTo("+port")
 
-        assertNotSearching()
+        assertSearching("note")
     }
 
     @Test
@@ -818,12 +817,11 @@ class NotesActivityTabletResumeSelectionTest {
 
     private fun searchView(): SearchView = ReflectionHelpers.getField(controller.get(), "mSearchView")
 
-    private fun searchSuggestions(): View = noteListFragment().requireView().findViewById(R.id.suggestion_layout)
-
-    private fun assertNotSearching() {
-        assertEquals(View.GONE, searchSuggestions().visibility)
-        assertEquals(View.VISIBLE, noteListFragment().requireView().findViewById<View>(R.id.fab_button).visibility)
+    private fun assertSearching(text: String) {
         assertOnlyTheNoteList()
+        assertEquals(true, searchItem().isActionViewExpanded)
+        assertEquals(text, searchView().query.toString())
+        assertEquals(true, noteListFragment().isSearching)
     }
 
     private fun linkActionBar(editor: NoteEditorFragment): Any? = ReflectionHelpers.getField(editor, "mActionMode")

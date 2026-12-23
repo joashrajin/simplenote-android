@@ -5,6 +5,8 @@ buildscript {
     // KSP2 releases are versioned independently of Kotlin since 2.3.0. 2.3.13 is a defective release.
     ext.ksp_version = '2.3.14'
     ext.androidx_benchmark = '1.5.0'
+    ext.spotless_version = '8.12.0'
+    ext.ktlint_version = '1.8.0'
 
     repositories {
         google()
@@ -21,6 +23,25 @@ buildscript {
         classpath "com.google.devtools.ksp:symbol-processing-gradle-plugin:$ksp_version"
         classpath "com.google.dagger:hilt-android-gradle-plugin:$google_dagger"
         classpath "androidx.benchmark:benchmark-baseline-profile-gradle-plugin:$androidx_benchmark"
+        classpath "com.diffplug.spotless:spotless-plugin-gradle:$spotless_version"
+    }
+}
+
+apply plugin: 'com.diffplug.spotless'
+
+spotless {
+    ratchetFrom providers.gradleProperty('spotlessRatchetFrom').getOrElse('origin/trunk')
+
+    kotlin {
+        target 'Simplenote/**/*.kt', 'baselineprofile/**/*.kt'
+        targetExclude '**/build/**/*.kt'
+        ktlint(ktlint_version).setEditorConfigPath("$rootDir/.editorconfig")
+    }
+
+    kotlinGradle {
+        target '*.kts', 'Simplenote/**/*.kts', 'baselineprofile/**/*.kts'
+        targetExclude '**/build/**/*.kts'
+        ktlint(ktlint_version).setEditorConfigPath("$rootDir/.editorconfig")
     }
 }
 

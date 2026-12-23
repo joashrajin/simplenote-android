@@ -70,10 +70,6 @@ class NoteListViewModel @Inject constructor(
     val activeSearchFilter: NoteFilter
         get() = _searchScope.value ?: NoteFilter.AllNotes
 
-    /** The filter the list is read with. */
-    val listFilter: NoteFilter
-        get() = if (isSearching) activeSearchFilter else filter
-
     private var refreshJob: Job? = null
     private var refreshSequence = 0L
     private var suggestionsJob: Job? = null

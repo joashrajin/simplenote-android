@@ -239,6 +239,45 @@ class NotesActivityListTopTest {
     }
 
     @Test
+    fun theFirstTwoNotesInSightMovingAwayTogetherKeepThePlace() {
+        launch()
+        scrollTo(10, offset = -40)
+
+        // As when both are pinned at once.
+        refresh(listOf("note10", "note11") + (notes - "note10" - "note11"))
+
+        assertEquals(10, layoutManager().findFirstVisibleItemPosition())
+        assertEquals(-40, layoutManager().findViewByPosition(10)?.top)
+    }
+
+    @Test
+    fun aSyncThatAlsoAddsBesideTheFirstNoteInSightKeepsItInPlace() {
+        launch()
+        scrollTo(10)
+
+        refresh((1..20).map { "new$it" } + notes.take(11) + "between" + notes.drop(11))
+
+        assertEquals("note10", firstVisible())
+    }
+
+    @Test
+    fun aNoteLinkDuringASearchDoesNotMoveALaterList() {
+        launch()
+        selectWorkTag()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        fragment().searchNotes("note", true)
+        await(rows)
+
+        activity().scrollToSelectedNote("note30")
+        ScreenshotHarness.settle()
+        searchItem().collapseActionView()
+        await(tagRows)
+
+        assertEquals("note10", firstVisible())
+    }
+
+    @Test
     fun theSecondOfTwoCloseChangesShows() {
         launch()
 
@@ -273,12 +312,7 @@ class NotesActivityListTopTest {
     @Test
     fun aRenamedTagKeepsItsPlace() {
         launch()
-        activity().onNavigationTags(listOf(tag("work")), false)
-        ScreenshotHarness.settle()
-        val menu = field<Menu>("mNavigationMenu")
-        val item = (0 until menu.size()).map(menu::getItem).single { it.title.toString() == "work" }
-        menu.performIdentifierAction(item.itemId, 0)
-        await(tagRows)
+        selectWorkTag()
         scrollTo(10)
 
         tagRows = tagRows + "synced"
@@ -286,6 +320,15 @@ class NotesActivityListTopTest {
         await(tagRows)
 
         assertEquals("note20", firstVisible())
+    }
+
+    private fun selectWorkTag() {
+        activity().onNavigationTags(listOf(tag("work")), false)
+        ScreenshotHarness.settle()
+        val menu = field<Menu>("mNavigationMenu")
+        val item = (0 until menu.size()).map(menu::getItem).single { it.title.toString() == "work" }
+        menu.performIdentifierAction(item.itemId, 0)
+        await(tagRows)
     }
 
     // The key of a renamed tag stays; only its name changes here.

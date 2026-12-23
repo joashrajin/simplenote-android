@@ -1,31 +1,50 @@
 package com.automattic.simplenote.compose
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -33,6 +52,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -266,5 +286,168 @@ internal fun LongClickableAddFab(
                 contentDescription = contentDescription,
             )
         }
+    }
+}
+
+@Composable
+internal fun SimplenoteSearchableListScaffold(
+    title: String,
+    searchHint: String,
+    searchContentDescription: String,
+    addContentDescription: String,
+    uiState: Any?,
+    isSearchUpdate: Boolean,
+    onSearchQueryChange: (String) -> Unit,
+    onCloseSearch: () -> Unit,
+    onClose: () -> Unit,
+    onAddClick: () -> Unit,
+    onAddLongClick: () -> Unit,
+    searchVisible: Boolean = true,
+    content: @Composable (innerPadding: PaddingValues, listState: LazyListState) -> Unit,
+) {
+    var searchExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    fun collapseSearch() {
+        searchExpanded = false
+        searchQuery = ""
+        onCloseSearch()
+    }
+
+    // The collapsible SearchView action view consumed back presses while expanded.
+    BackHandler(enabled = searchExpanded) { collapseSearch() }
+
+    // scrollToPosition(0) on search-driven updates, as the adapter submitList callback did.
+    LaunchedEffect(uiState) {
+        if (isSearchUpdate) {
+            listState.scrollToItem(0)
+        }
+        // Removing the last item resets the ViewModel's query and hides the search menu item,
+        // which collapsed the expanded SearchView; fold the field away the same way.
+        if (!searchVisible && searchExpanded) {
+            searchExpanded = false
+            searchQuery = ""
+        }
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        // Every app style pins colorSurface to the window background this screen used to show.
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            SearchableTopAppBar(
+                title = title,
+                searchHint = searchHint,
+                searchContentDescription = searchContentDescription,
+                searchVisible = searchVisible,
+                searchExpanded = searchExpanded,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { query ->
+                    searchQuery = query
+                    onSearchQueryChange(query)
+                },
+                onSearchExpand = { searchExpanded = true },
+                onNavigateBack = {
+                    if (searchExpanded) {
+                        collapseSearch()
+                    } else {
+                        onClose()
+                    }
+                },
+            )
+        },
+        floatingActionButton = {
+            LongClickableAddFab(
+                contentDescription = addContentDescription,
+                onClick = onAddClick,
+                onLongClick = onAddLongClick,
+            )
+        },
+    ) { innerPadding ->
+        content(innerPadding, listState)
+    }
+}
+
+@Composable
+internal fun SimplenoteConfirmDialog(
+    @StringRes titleRes: Int,
+    @StringRes messageRes: Int,
+    @StringRes confirmRes: Int,
+    @StringRes dismissRes: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(titleRes)) },
+        text = { Text(stringResource(messageRes)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(stringResource(confirmRes))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(dismissRes))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun SimplenoteLazyColumn(
+    listState: LazyListState,
+    innerPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+    content: LazyListScope.() -> Unit,
+) {
+    val layoutDirection = LocalLayoutDirection.current
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxSize(),
+        // The View list scrolled edge to edge behind the navigation bar (clipToPadding=false)
+        // with a padding_list_bottom floor so the last row clears the FAB; innerPadding carries
+        // the system bar and IME insets the old applyInsets listener applied.
+        contentPadding = PaddingValues(
+            start = innerPadding.calculateStartPadding(layoutDirection),
+            top = innerPadding.calculateTopPadding(),
+            end = innerPadding.calculateEndPadding(layoutDirection),
+            bottom = innerPadding.calculateBottomPadding() + ListBottomPadding,
+        ),
+        content = content,
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun LongClickableIconButton(
+    @DrawableRes iconRes: Int,
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    Box(
+        modifier = modifier
+            .size(48.dp) // the 24dp icon plus the ImageButton's padding_medium all around
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                // actionBarItemBackground in the View row: an unbounded ripple.
+                indication = ripple(bounded = false, radius = 24.dp),
+                enabled = enabled,
+                role = Role.Button,
+                onLongClick = onLongClick,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            tint = tint,
+        )
     }
 }

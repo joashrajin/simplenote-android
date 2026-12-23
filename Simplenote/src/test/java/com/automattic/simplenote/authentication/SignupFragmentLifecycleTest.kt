@@ -95,6 +95,26 @@ class SignupFragmentLifecycleTest {
         assertTrue(fragmentManager.findFragmentByTag(SIGNUP_FRAGMENT_TAG) is ConfirmationFragment)
     }
 
+    @Test
+    fun nonSuccessfulResponseShowsErrorDialogInsteadOfConfirmation() {
+        val controller = Robolectric.buildActivity(SimplenoteSignupActivity::class.java).setup()
+        val callback = startSignup(controller)
+
+        callback.onResponse(mock<Call>(), response(code = 500))
+        settle(controller)
+
+        val activity = controller.get()
+        val fragmentManager = activity.supportFragmentManager
+        assertNull(fragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+        assertTrue(fragmentManager.findFragmentByTag(SIGNUP_FRAGMENT_TAG) is SignupFragment)
+        val dialog = ShadowDialog.getLatestDialog()
+        assertTrue(dialog.isShowing)
+        assertEquals(
+            activity.getString(R.string.dialog_message_signup_error),
+            dialog.findViewById<TextView>(android.R.id.message).text.toString()
+        )
+    }
+
     /** Does what tapping Sign up does, minus the network call, and returns that call's callback. */
     private fun startSignup(controller: ActivityController<SimplenoteSignupActivity>): Callback {
         val fragmentManager = controller.get().supportFragmentManager
@@ -111,11 +131,11 @@ class SignupFragmentLifecycleTest {
         controller.get().supportFragmentManager.executePendingTransactions()
     }
 
-    private fun response(): Response = Response.Builder()
+    private fun response(code: Int = 200): Response = Response.Builder()
         .request(Request.Builder().url("https://app.simplenote.com/account/request-signup").build())
         .protocol(Protocol.HTTP_1_1)
-        .code(200)
-        .message("OK")
+        .code(code)
+        .message("Response $code")
         .body(mock<ResponseBody>())
         .build()
 

@@ -38,22 +38,23 @@ class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
     private var textSubtitle: TextView? = null
     private var textTitle: TextView? = null
     private var hasSentEmail: Boolean = false
+    private var isSendingEmail: Boolean = false
 
     override fun onConfirmClicked(controller: FullScreenDialogController): Boolean = handleConfirm()
 
     private fun handleConfirm(): Boolean {
+        if (isSendingEmail) {
+            return false
+        }
+
         val context = requireContext()
         if (!NetworkUtils.isNetworkAvailable(context)) {
             Toast.makeText(context, R.string.error_network_required, Toast.LENGTH_LONG).show()
             return false
         }
 
-        if (hasSentEmail) {
-            Toast.makeText(context, R.string.toast_email_sent, Toast.LENGTH_SHORT).show()
-        } else {
-            showVerifyEmail()
-        }
-
+        isSendingEmail = true
+        setActionsEnabled(false)
         sendVerificationEmail()
         return false
     }
@@ -186,19 +187,49 @@ class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
     }
 
     private fun sendVerificationEmail() {
+        val mainHandler = Handler(Looper.getMainLooper())
         AccountNetworkUtils.makeSendVerificationEmailRequest(
             email.orEmpty(),
             object : AccountVerificationEmailHandler {
                 override fun onSuccess(url: String) {
                     AppLog.add(AppLog.Type.AUTH, "Email sent (200 - $url)")
+                    mainHandler.post {
+                        if (!isAdded || view == null) {
+                            return@post
+                        }
+                        isSendingEmail = false
+                        setActionsEnabled(true)
+                        if (hasSentEmail) {
+                            Toast.makeText(requireContext(), R.string.toast_email_sent, Toast.LENGTH_SHORT).show()
+                        } else {
+                            hasSentEmail = true
+                            showVerifyEmail()
+                        }
+                    }
                 }
 
                 override fun onFailure(e: Exception, url: String) {
                     AppLog.add(AppLog.Type.AUTH, "Verification email error (${e.message} - $url)")
+                    mainHandler.post {
+                        if (!isAdded || view == null) {
+                            return@post
+                        }
+                        isSendingEmail = false
+                        setActionsEnabled(true)
+                        Toast.makeText(
+                            requireContext(),
+                            R.string.verification_email_send_error,
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
                 }
             },
         )
-        hasSentEmail = true
+    }
+
+    private fun setActionsEnabled(enabled: Boolean) {
+        buttonPrimary?.isEnabled = enabled
+        buttonSecondary?.isEnabled = enabled
     }
 
     private fun showVerifyEmail() {

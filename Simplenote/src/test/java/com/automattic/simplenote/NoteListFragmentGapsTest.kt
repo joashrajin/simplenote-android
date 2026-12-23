@@ -2,10 +2,10 @@ package com.automattic.simplenote
 
 import android.content.ClipboardManager
 import android.content.Context
-import android.os.Bundle
-import android.os.Looper
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Bundle
+import android.os.Looper
 import android.os.SystemClock
 import android.view.ActionMode
 import android.view.InputDevice
@@ -17,7 +17,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
-import android.widget.ImageButton
 import android.widget.ListView
 import android.widget.PopupMenu
 import android.widget.TextView

@@ -1569,7 +1569,7 @@ class NoteEditorFragment :
                 getNoteContentString(),
                 contentEditText.selectionEnd
             )
-            val displayContent = if (!isNoteUpdate && mIsHistoryPreviewActive) {
+            val displayContent = if (!isNoteUpdate && mIsHistoryPreviewActive && isHistoryOfOpenNote()) {
                 historyViewModel?.currentPreviewContent() ?: mNote!!.content
             } else {
                 mNote!!.content
@@ -1955,11 +1955,14 @@ class NoteEditorFragment :
             this,
         ) { _, bundle ->
             // A preview that arrives late, e.g. sent to a pane that was removed, must not replace a note's text.
-            if (isHistoryPreviewActive()) {
+            if (isHistoryPreviewActive() && isHistoryOfOpenNote()) {
                 bundle.getString(HistoryBottomSheetDialog.RESULT_CONTENT)?.let(::onHistoryUpdateNote)
             }
         }
     }
+
+    // Two loads can overlap: History opens after the first, and the second brings another note under the sheet.
+    private fun isHistoryOfOpenNote(): Boolean = historyViewModel?.noteKey == mNote?.simperiumKey
 
     // A share sheet left over from a note the pane no longer shows must not act on the one it shows now.
     private fun isShareSheetForOpenNote(): Boolean {
@@ -2006,7 +2009,10 @@ class NoteEditorFragment :
 
     fun onShareCollaborateClicked() {
         dismissBottomSheet(findShareBottomSheet())
-        navigateToCollaborators()
+
+        if (isShareSheetForOpenNote()) {
+            navigateToCollaborators()
+        }
     }
 
     fun onShareDismissed() {
@@ -2038,9 +2044,8 @@ class NoteEditorFragment :
     }
 
     fun onHistoryRestoreClicked() {
-        if (mIsHistoryPreviewActive && historyViewModel?.noteKey != mNote?.simperiumKey) {
-            // Two loads overlapped: the sheet opened after the first, and the second brought another note. Close the
-            // sheet as Cancel does, so that the revision is not saved into that note.
+        if (mIsHistoryPreviewActive && !isHistoryOfOpenNote()) {
+            // Close the sheet as Cancel does, so that the revision is not saved into another note.
             onHistoryCancelClicked()
             return
         }

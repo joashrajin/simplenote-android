@@ -223,6 +223,59 @@ class NotesActivityTabletResumeSelectionTest {
     }
 
     @Test
+    fun aLaterLoadUnderTheHistorySheetShowsItsOwnNote() {
+        openNotes()
+        markSynced(SECOND_KEY)
+        val secondLoad = CompletableDeferred<Unit>()
+        val thirdLoad = CompletableDeferred<Unit>()
+        holdPaneLoads(mapOf(SECOND_KEY to secondLoad, THIRD_KEY to thirdLoad))
+        pane().setNote(SECOND_KEY)
+        pane().setNote(THIRD_KEY)
+        idle()
+        secondLoad.complete(Unit)
+        waitUntil("the pane shows the second note") { paneKey() == SECOND_KEY && paneText() == SECOND_CONTENT }
+        pane().showHistory()
+        idle()
+        val sheet = openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG)!!
+        selectOldestRevisionOfTheSecondNote(sheet)
+
+        thirdLoad.complete(Unit)
+        waitUntil("the pane has the third note") { paneKey() == THIRD_KEY }
+        idle()
+        assertEquals(THIRD_CONTENT, paneText())
+
+        // The sheet still has the second note's versions, and none of them goes under the third note.
+        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 1
+        idle()
+        assertEquals(THIRD_CONTENT, paneText())
+    }
+
+    @Test
+    fun collaboratorsStayShutForANoteALaterLoadBroughtUnderTheShareSheet() {
+        openNotes()
+        val secondLoad = CompletableDeferred<Unit>()
+        val thirdLoad = CompletableDeferred<Unit>()
+        holdPaneLoads(mapOf(SECOND_KEY to secondLoad, THIRD_KEY to thirdLoad))
+        pane().setNote(SECOND_KEY)
+        pane().setNote(THIRD_KEY)
+        idle()
+        secondLoad.complete(Unit)
+        waitUntil("the pane shows the second note") { paneKey() == SECOND_KEY && paneText() == SECOND_CONTENT }
+        pane().shareNote()
+        idle()
+        val sheet = openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG)!!
+        thirdLoad.complete(Unit)
+        waitUntil("the pane has the third note") { paneKey() == THIRD_KEY }
+        idle()
+
+        sheet.requireDialog().findViewById<View>(R.id.share_collaborate_button).performClick()
+        idle()
+
+        assertEquals(null, openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG))
+        assertEquals(null, shadowOf(controller.get()).nextStartedActivity?.component?.className)
+    }
+
+    @Test
     fun recreatingNotesKeepsTheShareSheet() {
         openNotes()
         selectInList(SECOND_KEY)

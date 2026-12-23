@@ -20,7 +20,7 @@ This file provides guidance to coding agents when working with code in this repo
 
 ```
 :Simplenote       — Main application (com.automattic.simplenote)
-:PasscodeLock     — Passcode lock library (org.wordpress.passcodelock)
+:baselineprofile  — Baseline profile generator and startup benchmarks (com.automattic.simplenote.baselineprofile)
 ```
 
 ### Code Navigation (package: `com.automattic.simplenote`)
@@ -84,7 +84,7 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 
 # Build individual modules
 ./gradlew :Simplenote:assembleDebug
-./gradlew :PasscodeLock:assembleDebug
+./gradlew :baselineprofile:assemble
 
 # Install on device
 ./gradlew :Simplenote:installDebug
@@ -120,7 +120,8 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 ### Build Configuration
 
 - Versions defined in root `build.gradle` (Kotlin, AGP, Hilt, Sentry versions) and `version.properties` (app version)
-- Java 11 target (`compileOptions` 11; AGP 9 built-in Kotlin derives `jvmTarget` from it)
+- JDK runtime pinned in `.java-version` for local and CI builds (currently JDK 21)
+- Java 11 bytecode target (`compileOptions` 11; AGP 9 built-in Kotlin derives `jvmTarget` from it)
 - ViewBinding enabled
 - Max line length: 120 characters (`.editorconfig`)
 - No ktlint or detekt Gradle plugins — lint checking via Android Lint only

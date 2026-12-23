@@ -3,7 +3,6 @@ package com.automattic.simplenote.utils
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
-import android.content.res.Resources
 import android.graphics.Point
 import android.os.Build
 import android.util.TypedValue
@@ -11,7 +10,6 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
-import android.widget.RelativeLayout
 import com.automattic.simplenote.R
 import org.wordpress.passcodelock.AppLockManager
 
@@ -166,44 +164,5 @@ object DisplayUtils {
         val inputMethodManager = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
 
         inputMethodManager?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
-    }
-
-    /**
-     * Apply window insets for a {@link FloatingActionButton} in a {@link RelativeLayout} to the given {@link View}.
-     *
-     * @param insets     {@link WindowInsets} to apply to {@link View}.
-     * @param resources  {@link Resources} to get dimension value from.
-     * @param view       {@link View} to apply {@link WindowInsets} to.
-     *
-     * @return           {@link WindowInsets} supplied from a listener.
-     */
-    @JvmStatic
-    fun applyWindowInsetsForFloatingActionButton(
-        insets: WindowInsets,
-        resources: Resources,
-        view: View
-    ): WindowInsets {
-        val bottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            insets.getInsets(WindowInsets.Type.systemBars()).bottom
-        } else {
-            @Suppress("DEPRECATION")
-            insets.systemWindowInsetBottom
-        }
-
-        val button = resources.getDimension(R.dimen.button_floating).toInt()
-        val margin = resources.getDimension(R.dimen.margin_default).toInt()
-
-        val buttonLayoutParams = RelativeLayout.LayoutParams(
-            RelativeLayout.LayoutParams.WRAP_CONTENT,
-            RelativeLayout.LayoutParams.WRAP_CONTENT
-        )
-        buttonLayoutParams.setMargins(margin, 0, margin, bottom + margin)
-        buttonLayoutParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
-        buttonLayoutParams.addRule(RelativeLayout.ALIGN_PARENT_END)
-        buttonLayoutParams.height = button
-        buttonLayoutParams.width = button
-        view.layoutParams = buttonLayoutParams
-
-        return insets
     }
 }

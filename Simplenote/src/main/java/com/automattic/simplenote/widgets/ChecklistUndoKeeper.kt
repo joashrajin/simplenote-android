@@ -71,6 +71,7 @@ internal class ChecklistUndoKeeper : TextWatcher, NoCopySpan {
     private val redoable = ArrayList<Jump>()
     private val model = UndoStateModel()
     private val iconsToRemove = ArrayList<CenteredImageSpan>()
+    private val iconsToShrink = ArrayList<CenteredImageSpan>()
     private var firstMoment = 0L
     private var oldestJumpStart = Long.MAX_VALUE
     private var loggedChars = 0L
@@ -126,10 +127,14 @@ internal class ChecklistUndoKeeper : TextWatcher, NoCopySpan {
             if (depth > 0) {
                 depth--
             }
-            // Taken off once every watcher, DynamicLayout's among them, has heard of the change.
+            // Icons change once every watcher, DynamicLayout's among them, has heard of the change.
             if (iconsToRemove.isNotEmpty()) {
                 iconsToRemove.forEach { s.removeSpan(it) }
                 iconsToRemove.clear()
+            }
+            if (iconsToShrink.isNotEmpty()) {
+                iconsToShrink.forEach { shrinkToBox(s, it) }
+                iconsToShrink.clear()
             }
         }
     }
@@ -408,7 +413,9 @@ internal class ChecklistUndoKeeper : TextWatcher, NoCopySpan {
     /**
      * Splits the boxes a change replaced into the ones it removed and the ones whose span stayed on what replaced
      * them. A span left on anything but a no-break space, such as a selected box typed over, is taken off with its
-     * icon, as if the box had been deleted: it would otherwise be saved as a marker in place of what was typed.
+     * icon, as if the box had been deleted: it would otherwise be saved as a marker in place of what was typed. One
+     * that stays, as when a copied checklist line is pasted over a selected box, is stretched by the platform over all
+     * of what replaced the box, and is cut back to the box with its icon for the same reason.
      */
     private fun sortCandidates(text: Spannable, done: Pending, start: Int, count: Int) {
         val removed = ArrayList<Pair<CheckableSpan, Int>>()
@@ -422,10 +429,24 @@ internal class ChecklistUndoKeeper : TextWatcher, NoCopySpan {
                     iconsToRemove.addAll(text.getSpans(now, now + 1, CenteredImageSpan::class.java))
                     removed.add(span to offset)
                 }
-                now in start until start + count -> kept.add(span to offset)
+                now in start until start + count -> {
+                    if (text.getSpanEnd(span) > now + 1) {
+                        shrinkToBox(text, span)
+                        iconsToShrink.addAll(text.getSpans(now, now + 1, CenteredImageSpan::class.java))
+                    }
+                    kept.add(span to offset)
+                }
             }
         }
         setBoxes(done.change, removed, kept)
+    }
+
+    /** Leaves [span] on its first character only, or alone if it is gone. */
+    private fun shrinkToBox(text: Spannable, span: Any) {
+        val start = text.getSpanStart(span)
+        if (start >= 0 && text.getSpanEnd(span) > start + 1) {
+            text.setSpan(span, start, start + 1, text.getSpanFlags(span))
+        }
     }
 
     private fun setBoxes(

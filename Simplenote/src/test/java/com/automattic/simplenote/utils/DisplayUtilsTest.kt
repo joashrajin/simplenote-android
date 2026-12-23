@@ -134,14 +134,4 @@ class DisplayUtilsTest {
         DisplayUtils.hideKeyboard(view)
         DisplayUtils.showKeyboard(view)
     }
-
-    @Test
-    fun applyWindowInsetsForFloatingActionButtonUpdatesLayoutParams() {
-        val view = View(context)
-        val insets = WindowInsets.CONSUMED
-        val resultInsets = DisplayUtils.applyWindowInsetsForFloatingActionButton(insets, context.resources, view)
-
-        assertNotNull(resultInsets)
-        assertNotNull(view.layoutParams)
-    }
 }

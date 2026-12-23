@@ -188,13 +188,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         callbacks.onActionModeCreated()
         mode.menuInflater.inflate(R.menu.bulk_edit, menu)
         actionMode = mode
-        configureBulkEditMenu(menu, isSelectionInTrash())
+        configureBulkEditMenu(menu)
         updateActionModeTitle()
         return true
     }
 
     override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
-        configureBulkEditMenu(menu, isSelectionInTrash())
+        configureBulkEditMenu(menu)
         return true
     }
 
@@ -206,7 +206,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         return activity is NotesActivity && activity.selectedTag.id == TagsAdapter.TRASH_ID.toLong()
     }
 
-    private fun configureBulkEditMenu(menu: Menu, isTrash: Boolean) {
+    private fun configureBulkEditMenu(menu: Menu) {
+        val isTrash = isSelectionInTrash()
         menu.findItem(R.id.menu_link)?.isVisible = !isTrash
         menu.findItem(R.id.menu_pin)?.isVisible = !isTrash
         menu.findItem(R.id.menu_trash)?.apply {
@@ -214,8 +215,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             setTitle(if (isTrash) R.string.restore else R.string.trash)
             setIcon(if (isTrash) R.drawable.ic_restore_24dp else R.drawable.ic_trash_24dp)
         }
-        menu.findItem(R.id.menu_delete)?.isVisible = isTrash
+        menu.findItem(R.id.menu_delete)?.isVisible = isWholeSelectionTrashed()
         DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.colorPrimary)
+    }
+
+    private fun isWholeSelectionTrashed(): Boolean {
+        val selected = currentItems.filter { it.simperiumKey in selectedKeys }
+        return selected.isNotEmpty() && selected.all { it.isDeleted }
     }
 
     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
@@ -307,25 +313,38 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             return
         }
 
-        val message = resources.getQuantityString(
-            R.plurals.delete_notes_dialog_message,
-            noteIds.size,
-            noteIds.size,
-        )
+        val message = if (noteIds.size == 1) {
+            getString(R.string.delete_dialog_message)
+        } else {
+            resources.getQuantityString(R.plurals.delete_notes_dialog_message, noteIds.size, noteIds.size)
+        }
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.delete_dialog_title)
             .setMessage(message)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.delete) { _, _ ->
-                mViewModel.permanentlyDeleteNotes(noteIds) {
-                    if (!isDetached && isAdded) {
-                        updateSelectionAfterTrashAction(noteIds)
-                        actionMode?.finish()
-                        refreshList()
-                    }
-                }
-            }
+            .setPositiveButton(R.string.delete) { _, _ -> deletePermanently(noteIds) }
             .show()
+    }
+
+    private fun deletePermanently(noteIds: List<String>) {
+        // As for a single note, the two-pane editor leaves the open note before the delete's own refreshes.
+        val openNote = activatedNoteId
+        val removesOpenNote = openNote != null && openNote in noteIds
+        val noteToOpen = if (removesOpenNote) beginLocalRemoval(noteIds) else null
+        val wasSelecting = actionMode != null
+        actionMode?.finish()
+        // Ending a selection empties the two-pane editor.
+        if (wasSelecting && !removesOpenNote) {
+            finishLocalRemoval(openNote)
+        }
+        mViewModel.permanentlyDeleteNotes(noteIds) {
+            if (!isDetached && isAdded) {
+                if (removesOpenNote) {
+                    finishLocalRemoval(noteToOpen)
+                }
+                refreshList()
+            }
+        }
     }
 
     private fun selectedNoteLinks(): String {

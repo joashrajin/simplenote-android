@@ -537,6 +537,13 @@ class NotesActivity :
         mDrawerLayout!!.addDrawerListener(mDrawerToggle!!)
     }
 
+    // The New Note button, and the room the list leaves for it. Trash has neither, and nor does a search.
+    private fun updateNewNoteButton(isSearching: Boolean) {
+        val show = !isSearching && mSelectedTag?.id != TRASH_ID.toLong()
+        mNoteListFragment?.setFloatingActionButtonVisible(show)
+        mNoteListFragment?.showListPadding(show)
+    }
+
     private fun filterListBySelectedTag() {
         applySelectedTagFilter(trackSelection = true, revealList = true, fromNavSelect = true)
     }
@@ -576,11 +583,7 @@ class NotesActivity :
             fragmentTransaction.commitNowAllowingStateLoss()
         }
 
-        val isTrashSelected = mSelectedTag!!.id == TRASH_ID.toLong()
-        val isSearchExpanded = mSearchMenuItem != null && mSearchMenuItem!!.isActionViewExpanded
-        val showNewNoteButton = !isTrashSelected && !isSearchExpanded
-        getNoteListFragment().setFloatingActionButtonVisible(showNewNoteButton)
-        getNoteListFragment().showListPadding(showNewNoteButton)
+        updateNewNoteButton(isSearching = mSearchMenuItem?.isActionViewExpanded == true)
 
         if (fromNavSelect) {
             getNoteListFragment().refreshListFromNavSelect()
@@ -960,12 +963,7 @@ class NotesActivity :
                     updateActionsForLargeLandscape(menu)
                 }
 
-                // Show floating action button and list bottom padding unless Trash is selected.
-                if (mNoteListFragment != null) {
-                    val showNewNoteButton = mSelectedTag == null || mSelectedTag!!.id != TRASH_ID.toLong()
-                    mNoteListFragment!!.setFloatingActionButtonVisible(showNewNoteButton)
-                    mNoteListFragment!!.showListPadding(showNewNoteButton)
-                }
+                updateNewNoteButton(isSearching = false)
 
                 mTabletSearchQuery = ""
                 mSearchView!!.setQuery("", false)
@@ -1115,7 +1113,6 @@ class NotesActivity :
         val historyItem = menu.findItem(R.id.menu_history)
         val publishItem = menu.findItem(R.id.menu_publish)
         val copyLinkItem = menu.findItem(R.id.menu_copy)
-        val copyInternalItem = menu.findItem(R.id.menu_copy_internal)
         val markdownItem = menu.findItem(R.id.menu_markdown)
         val markdownPreviewItem = menu.findItem(R.id.menu_markdown_preview)
         val collaboratorsItem = menu.findItem(R.id.menu_collaborators)
@@ -1140,7 +1137,6 @@ class NotesActivity :
                 historyItem.setEnabled(false)
                 publishItem.setEnabled(false)
                 copyLinkItem.setEnabled(false)
-                copyInternalItem?.setEnabled(false)
                 markdownItem.setEnabled(false)
                 collaboratorsItem.setEnabled(false)
             } else {
@@ -1149,7 +1145,6 @@ class NotesActivity :
                 historyItem.setEnabled(true)
                 publishItem.setEnabled(true)
                 copyLinkItem.setEnabled(currentNote.isPublished)
-                copyInternalItem?.setEnabled(true)
                 markdownItem.setEnabled(true)
                 collaboratorsItem.setEnabled(true)
             }
@@ -1376,6 +1371,7 @@ class NotesActivity :
             fragmentTransaction.commitNowAllowingStateLoss()
         }
 
+        updateNewNoteButton(isSearching = mSearchMenuItem?.isActionViewExpanded == true)
         getNoteListFragment().refreshList()
         setSelectedTagActive()
     }

@@ -18,8 +18,8 @@
     </plurals>
 
     <plurals name="delete_notes_dialog_message">
-        <item quantity="one">@string/delete_dialog_message</item>
-        <item quantity="other">@string/delete_dialog_message_multiple</item>
+        <item quantity="one">Do you want to permanently delete the selected notes (%d)? This action cannot be undone.</item>
+        <item quantity="other">Do you want to permanently delete the selected notes (%d)? This action cannot be undone.</item>
     </plurals>
 
 </resources>

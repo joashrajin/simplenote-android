@@ -165,8 +165,6 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         return start > 0 && end - start >= 1
     }
 
-    var isReadOnly: Boolean = false
-
     fun interface OnCheckboxToggledListener {
         fun onCheckboxToggled()
     }
@@ -484,9 +482,6 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
     // Updates the ImageSpan drawable to the new checked state
     open fun toggleCheckbox(checkableSpan: CheckableSpan?) {
-        if (isReadOnly) {
-            return
-        }
         val editable = text
 
         val checkboxStart = editable.getSpanStart(checkableSpan)

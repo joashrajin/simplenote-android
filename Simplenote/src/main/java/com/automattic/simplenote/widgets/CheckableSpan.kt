@@ -6,9 +6,6 @@ class CheckableSpan {
     var isChecked = false
 
     fun onClick(view: View) {
-        if (view is SimplenoteEditText && view.isReadOnly) {
-            return
-        }
         isChecked = !isChecked
         if (view is SimplenoteEditText) {
             try {

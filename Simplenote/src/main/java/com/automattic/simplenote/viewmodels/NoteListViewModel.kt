@@ -301,7 +301,10 @@ class NoteListViewModel @Inject constructor(
         viewModelScope.launch {
             withContext(NonCancellable) {
                 for (noteId in noteIds) {
-                    notesRepository.permanentlyDelete(noteId)
+                    // The confirmation can sit open while another device restores a note, which is then kept.
+                    if (notesRepository.getNote(noteId)?.isDeleted == true) {
+                        notesRepository.permanentlyDelete(noteId)
+                    }
                 }
             }
             if (isActive) {

@@ -210,6 +210,63 @@ class NoteListFragmentSelectionTest {
     }
 
     @Test
+    fun deletePermanentlyIsOfferedOnlyWhenEverySelectedNoteIsInTheTrash() {
+        val (activity, fragment) = launchFragment()
+        val trashed = NoteListItem(simperiumKey = "t1", title = "Deleted", contentPreview = "", isDeleted = true)
+        val kept = NoteListItem(simperiumKey = "k1", title = "Kept", contentPreview = "")
+        deliverNotes(fragment, listOf(trashed, kept))
+        assertTrue(fragment.onNoteLongClick(trashed, 0))
+        idle()
+        val menu = requireNotNull(activity.activeActionMode).menu
+        assertTrue(menu.findItem(R.id.menu_delete).isVisible)
+
+        fragment.onNoteClick(kept, 1)
+        idle()
+
+        assertFalse(menu.findItem(R.id.menu_delete).isVisible)
+    }
+
+    @Test
+    @Config(qualifiers = "ru")
+    fun theDeleteConfirmationCountsOneNoteInRussian() = assertConfirmationFor(1)
+
+    @Test
+    @Config(qualifiers = "ru")
+    fun theDeleteConfirmationCountsTwoNotesInRussian() = assertConfirmationFor(2)
+
+    @Test
+    @Config(qualifiers = "ru")
+    fun theDeleteConfirmationCountsFiveNotesInRussian() = assertConfirmationFor(5)
+
+    // Russian uses the "one" form for 21 too.
+    @Test
+    @Config(qualifiers = "ru")
+    fun theDeleteConfirmationCountsTwentyOneNotesInRussian() = assertConfirmationFor(21)
+
+    private fun assertConfirmationFor(count: Int) {
+        val (activity, fragment) = launchFragment()
+        val notes = (1..count).map {
+            NoteListItem(simperiumKey = "t$it", title = "Deleted $it", contentPreview = "", isDeleted = true)
+        }
+        deliverNotes(fragment, notes)
+        assertTrue(fragment.onNoteLongClick(notes.first(), 0))
+        notes.drop(1).forEachIndexed { index, note -> fragment.onNoteClick(note, index + 1) }
+        idle()
+
+        val actionMode = requireNotNull(activity.activeActionMode)
+        assertTrue(fragment.onActionItemClicked(actionMode, actionMode.menu.findItem(R.id.menu_delete)))
+        idle()
+
+        val expected = if (count == 1) {
+            activity.getString(R.string.delete_dialog_message)
+        } else {
+            "Do you want to permanently delete the selected notes ($count)? This action cannot be undone."
+        }
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(expected, dialog.findViewById<TextView>(android.R.id.message)?.text?.toString())
+    }
+
+    @Test
     fun emptyStateUpdatesEvenOnStickyRedeliveryWhenSideEffectsAreAlreadyConsumed() {
         val (_, fragment) = launchFragment()
         val stickyEmptyUpdate = NoteListUpdate(emptyList(), null, isFromNavSelect = false)

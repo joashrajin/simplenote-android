@@ -173,6 +173,32 @@ class CarryEditsTest {
     }
 
     @Test
+    fun aTickStaysOnItsLineWhenTheOtherSideLengthensItAndAddsOneBeforeIt() {
+        assertEquals(
+            "- [ ] Call dad\n- [x] Call mum about the trip on Saturday\n- [ ] Pay rent",
+            carryEdits(
+                "- [ ] Call mum\n- [ ] Pay rent",
+                "- [x] Call mum\n- [ ] Pay rent",
+                "- [ ] Call dad\n- [ ] Call mum about the trip on Saturday\n- [ ] Pay rent"
+            )
+        )
+    }
+
+    @Test
+    fun aTickDoesNotMoveToAnotherItemOfAListThatTheOtherSideReworked() {
+        val base = "- [ ] Buy milk\n- [ ] Buy eggs"
+        val ticked = "- [ ] Buy milk\n- [x] Buy eggs"
+        assertNull(carryEdits(base, ticked, "- [ ] Buy eggs (12)\n- [ ] Buy jam"))
+        assertNull(carryEdits(base, ticked, "- [ ] Buy eggs x6\n- [ ] Buy jam\n- [ ] Buy tea"))
+    }
+
+    @Test
+    fun aTickAndAShorterLineBothStay() {
+        val merged = carryEdits("- [ ] Buy milk and eggs", "- [x] Buy milk and eggs", "- [ ] Buy milk")
+        assertEquals("- [x] Buy milk", merged)
+    }
+
+    @Test
     fun whatTheOtherSideAddsDoesNotLandInsideASplitLine() {
         assertEquals(
             "Buy milk\nand eggs\nCall mom\nabout the trip",

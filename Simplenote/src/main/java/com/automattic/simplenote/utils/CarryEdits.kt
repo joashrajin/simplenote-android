@@ -6,11 +6,47 @@ import name.fraser.neil.plaintext.diff_match_patch.Operation
 /** [items] in place of the items from [start] to [end]. */
 private data class Edit(val start: Int, val end: Int, val items: List<String>)
 
+/** The text of a line without its list marker and spaces, and the pairs of characters in it. */
+private class LineText(line: String) {
+    val text = textOf(line)
+    val pairs = charPairs(text)
+}
+
+/** Lines that one side replaced by others, its [items], where a line split in pieces is one item. */
+private class Block(val removed: List<String>, val items: List<String>) {
+    val before by lazy { removed.map(::LineText) }
+    val after by lazy { items.map(::LineText) }
+}
+
 /**
- * What one side made of the lines of the base text: what each of them became, null if it was removed, and the lines
- * added before each of them and after the last one.
+ * What one side made of the lines of the base text: what each of them became, null if it was removed, the lines added
+ * before each of them and after the last one, and the block that each replaced line was in.
  */
-private class LineChanges(val lines: Array<String?>, val added: Array<List<String>>)
+private class LineChanges(val lines: Array<String?>, val added: Array<List<String>>, val blocks: Array<Block?>) {
+    /**
+     * Whether it is clear that [line], the one at [index], became what this side has there: it kept at least half of
+     * it, or only lost some, and no other line that was removed or added with them is as close to either.
+     */
+    fun isClear(index: Int, line: String): Boolean {
+        val changed = lines[index] ?: return false
+        val block = blocks[index] ?: return false
+        val old = LineText(line)
+        val new = LineText(changed)
+        // Where the words of a split line belong can't be told.
+        if ('\n' in changed) {
+            return false
+        }
+
+        if (old.text.isEmpty()) {
+            return block.removed.size == 1 && block.items.size == 1
+        }
+
+        val score = score(old, new)
+        val isKept = kept(old, new) >= HALF || (new.text.isNotEmpty() && new.text in old.text)
+        return isKept && block.after.count { score(old, it) >= score } == 1 &&
+            block.before.count { score(it, new) >= score } == 1
+    }
+}
 
 /** Gives each distinct item one char, so that diff_match_patch can compare texts item by item. */
 private class Symbols {
@@ -41,6 +77,9 @@ private const val MAX_SYMBOLS = 60_000
 
 // The most pairs of an old and a new line that are compared to tell which became which.
 private const val MAX_PAIRINGS = 40_000
+
+private const val HALF = 50
+private const val PERCENT = 100
 
 // The marker of a checklist item or list item, which says nothing about which line became which.
 private val LIST_MARKER = Regex("^\\s*+(?:- \\[[ xX]]|[-*+\u2022]|\\d++\\.)(?=\\s|$)")
@@ -84,7 +123,13 @@ fun carryEdits(base: String, edited: String, newest: String): String? {
         when {
             our == their || their == line -> our?.let(merged::add)
             our == line -> their?.let(merged::add)
-            else -> merged.add(mergeLine(line, our ?: return null, their ?: return null) ?: return null)
+            else -> {
+                if (!ours.isClear(index, line) || !theirs.isClear(index, line)) {
+                    return null
+                }
+
+                merged.add(mergeWords(line, our ?: return null, their ?: return null) ?: return null)
+            }
         }
     }
     merged.addAll(mergeAdded(ours.added[baseLines.size], theirs.added[baseLines.size]))
@@ -135,12 +180,15 @@ private fun lineChanges(base: List<String>, changed: List<String>, symbols: Symb
     val edits = edits(base, changed, symbols) ?: return null
     val lines = Array<String?>(base.size) { base[it] }
     val added = Array(base.size + 1) { emptyList<String>() }
+    val blocks = arrayOfNulls<Block>(base.size)
     for (edit in edits) {
         val removed = base.subList(edit.start, edit.end)
         val items = keepSplitLinesWhole(removed, edit.items)
-        val partners = partners(removed, items) ?: return null
+        val block = Block(removed, items)
+        val partners = partners(block) ?: return null
         var next = 0
         partners.forEachIndexed { index, partner ->
+            blocks[edit.start + index] = block
             lines[edit.start + index] = if (partner < 0) null else items[partner]
             if (partner >= 0) {
                 added[edit.start + index] = items.subList(next, partner)
@@ -149,7 +197,7 @@ private fun lineChanges(base: List<String>, changed: List<String>, symbols: Symb
         }
         added[edit.end] = items.subList(next, items.size)
     }
-    return LineChanges(lines, added)
+    return LineChanges(lines, added, blocks)
 }
 
 /** The text of [line] without its list marker and spaces. */
@@ -197,61 +245,73 @@ private fun charPairs(text: String): Set<Int> = if (text.length < 2) {
     (1 until text.length).mapTo(HashSet()) { (text[it - 1].code shl Char.SIZE_BITS) or text[it].code }
 }
 
-// How alike two lines are, from 0 to 1000, by the pairs of characters they share.
+// How alike two lines are, in percent, by the pairs of characters they share.
 private fun likeness(one: Set<Int>, other: Set<Int>): Int {
     if (one.isEmpty() || other.isEmpty()) {
         return 0
     }
 
     val (fewer, more) = if (one.size <= other.size) one to other else other to one
-    return (2000L * fewer.count(more::contains) / (one.size + other.size)).toInt()
+    return 2 * PERCENT * fewer.count(more::contains) / (one.size + other.size)
 }
 
+// How much of the old line's text is left in the new one, in percent.
+private fun kept(old: LineText, new: LineText): Int {
+    if (old.pairs.isEmpty()) {
+        return 0
+    }
+
+    return if (old.text in new.text) PERCENT else PERCENT * old.pairs.count(new.pairs::contains) / old.pairs.size
+}
+
+// How likely it is that the old line became the new one: what is left of it counts before how alike they are.
+private fun score(old: LineText, new: LineText) = kept(old, new) * (PERCENT + 1) + likeness(old.pairs, new.pairs)
+
 /**
- * Which of the [after] lines each of the [before] lines that they replace became, or -1: as many as there can be, in
- * order, choosing those that are most alike. Returns null if there are too many to compare.
+ * Which of the new lines of [block] each of the lines that they replace became, or -1: as many as there can be, in
+ * order, choosing the most likely. Returns null if there are too many to compare.
  */
-private fun partners(before: List<String>, after: List<String>): IntArray? {
-    val isShorter = before.size <= after.size
-    val short = if (isShorter) before else after
-    val long = if (isShorter) after else before
-    val matches = if (short.isEmpty() || short.size == long.size) {
-        IntArray(short.size) { it }
+private fun partners(block: Block): IntArray? {
+    val isShorter = block.removed.size <= block.items.size
+    val short = minOf(block.removed.size, block.items.size)
+    val long = maxOf(block.removed.size, block.items.size)
+    val matches = if (short == 0 || short == long) {
+        IntArray(short) { it }
     } else {
-        mostAlike(short, long) ?: return null
+        mostLikely(short, long) { i, j ->
+            if (isShorter) score(block.before[i], block.after[j]) else score(block.before[j], block.after[i])
+        } ?: return null
     }
     if (isShorter) {
         return matches
     }
 
-    val partners = IntArray(before.size) { -1 }
+    val partners = IntArray(block.removed.size) { -1 }
     matches.forEachIndexed { line, partner -> partners[partner] = line }
     return partners
 }
 
-/** The line of [long] for each line of [short], in order, or null if there are too many to compare. */
-private fun mostAlike(short: List<String>, long: List<String>): IntArray? {
+/** The one of [long] lines for each of [short] lines, in order, or null if there are too many to compare. */
+private fun mostLikely(short: Int, long: Int, score: (Int, Int) -> Int): IntArray? {
     // Each short line has one of the long lines from its own place to this many further on.
-    val slack = long.size - short.size
-    if (short.size.toLong() * (slack + 1) > MAX_PAIRINGS) {
+    val slack = long - short
+    if (short.toLong() * (slack + 1) > MAX_PAIRINGS) {
         return null
     }
 
-    val shortPairs = short.map { charPairs(textOf(it)) }
-    val longPairs = long.map { charPairs(textOf(it)) }
-    val scores = Array(short.size) { i -> IntArray(slack + 1) { likeness(shortPairs[i], longPairs[i + it]) } }
+    val scores = Array(short) { i -> IntArray(slack + 1) { score(i, i + it) } }
 
-    // best[i][d] is the most alike that the short lines from i can be to the long lines from i + d on.
-    val best = Array(short.size + 1) { IntArray(slack + 2) { -1 } }
-    best[short.size].fill(0, 0, slack + 1)
-    for (i in short.indices.reversed()) {
+    // best[i][d] is the most that the short lines from i can score with the long lines from i + d on.
+    val best = Array(short + 1) { IntArray(slack + 2) { -1 } }
+    best[short].fill(0, 0, slack + 1)
+    for (i in short - 1 downTo 0) {
         for (d in slack downTo 0) {
             best[i][d] = maxOf(scores[i][d] + best[i + 1][d], best[i][d + 1])
         }
     }
 
     var d = 0
-    return IntArray(short.size) { i ->
+    return IntArray(short) { i ->
         while (best[i][d] != scores[i][d] + best[i + 1][d]) {
             d++
         }
@@ -332,19 +392,6 @@ private fun Edit.repeats(other: Edit): Boolean {
     }
 
     return items.isAtAnEndOf(other.items) || other.items.isAtAnEndOf(items)
-}
-
-// Whether nothing is left of the line's text in what it was changed to.
-private fun isRewritten(line: String, changed: String): Boolean {
-    val old = textOf(line)
-    val new = textOf(changed)
-    return old.isNotEmpty() && old !in new && new !in old && likeness(charPairs(old), charPairs(new)) == 0
-}
-
-private fun mergeLine(line: String, our: String, their: String): String? {
-    // Where words belong can't be told in a line that one side split, or rewrote until nothing of it was left.
-    val cannotTell = listOf(our, their).any { '\n' in it || isRewritten(line, it) }
-    return if (cannotTell) null else mergeWords(line, our, their)
 }
 
 /** Puts both sides' changes to one line together, or returns null if that would lose words or run them together. */

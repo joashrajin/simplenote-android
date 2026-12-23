@@ -7,6 +7,7 @@ import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObject
 import com.simperium.client.BucketSchema
+import com.simperium.client.Ghost
 import com.simperium.client.Query
 import com.simperium.client.Query.ComparisonType
 import com.simperium.util.JSONDiff
@@ -39,6 +40,13 @@ class Note : BucketObject {
      */
     var isSaveWithNothingToSync = false
         private set
+
+    /** Set when the bucket writes into this instance, which it doesn't if it can't merge a change into it. */
+    internal var isMerged = false
+
+    /** The server's copy that the bucket last gave this instance. */
+    internal val syncedGhost: Ghost?
+        get() = ghost
 
     internal var mTitle: String? = null
     internal var mContentPreview: String? = null
@@ -658,6 +666,7 @@ class Note : BucketObject {
 
         override fun update(note: Note, properties: JSONObject) {
             note.properties = properties
+            note.isMerged = true
             note.mTitle = null
             note.mContentPreview = null
         }

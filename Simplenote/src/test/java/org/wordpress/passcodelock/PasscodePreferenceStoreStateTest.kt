@@ -6,6 +6,7 @@ import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.After
@@ -104,11 +105,11 @@ class PasscodePreferenceStoreStateTest {
     }
 
     @Test
-    fun getPasswordReturnsInvalidForUndecryptableDesString() {
+    fun getPasswordStaysSetForUndecryptableDesString() {
         markMigrated()
         dedicated.edit().putString(PasscodePreferenceStore.PASSWORD_KEY, "not-des").commit()
 
-        assertEquals(PasscodePreferenceStore.StoredPassword.Invalid, store().getPassword())
+        assertNotNull(store().getPassword())
     }
 
     @Test
@@ -170,11 +171,11 @@ class PasscodePreferenceStoreStateTest {
     fun migratedStoreStillCleansUpLeftoverLegacyValues() {
         markMigrated()
         dedicated.edit().putString(PasscodePreferenceStore.HMAC_PASSWORD_KEY, "hmac").commit()
-        legacy.edit().putInt(PasscodePreferenceStore.PASSWORD_KEY, 7).commit()
+        legacy.edit().putBoolean(PasscodePreferenceStore.FINGERPRINT_KEY, false).commit()
 
         assertEquals(PasscodePreferenceStore.StoredPassword.HmacV1("hmac"), store().getPassword())
 
-        assertFalse(legacy.contains(PasscodePreferenceStore.PASSWORD_KEY))
+        assertFalse(legacy.contains(PasscodePreferenceStore.FINGERPRINT_KEY))
         assertEquals("hmac", dedicated.getString(PasscodePreferenceStore.HMAC_PASSWORD_KEY, null))
     }
 

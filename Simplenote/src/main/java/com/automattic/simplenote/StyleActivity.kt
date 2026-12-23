@@ -24,7 +24,7 @@ import com.automattic.simplenote.utils.ThemeUtils.STYLE_SEPIA
  * The style picker, a single ComposeView hosting [StyleScreen] under [SimplenoteTheme].
  *
  * Selecting a row writes [PrefUtils.PREF_STYLE_INDEX]; ThemedAppCompatActivity's preference
- * listener then calls [recreate], which relaunches this screen under the new style with the
+ * listener then calls [restart], which relaunches this screen under the new style with the
  * list's scroll position in [EXTRA_SCROLL].
  */
 class StyleActivity : ThemedAppCompatActivity() {
@@ -66,9 +66,9 @@ class StyleActivity : ThemedAppCompatActivity() {
     }
 
     /**
-     *  Overrides recreate to allow restoring the scroll position
+     *  Overrides restart to allow restoring the scroll position
      */
-    override fun recreate() {
+    override fun restart() {
         val intent = Intent(this, StyleActivity::class.java)
         intent.putExtra(EXTRA_SCROLL, scrollPosition())
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)

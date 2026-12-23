@@ -148,6 +148,9 @@ class NotesActivity :
     private var mTagsAdapter: TagsAdapter? = null
     private var mSelectedTag: TagsAdapter.TagMenuItem? = null
 
+    // Not a lambda in configureNavigationDrawer, which would renumber the classes the baseline profile names there.
+    private val renamedTag: (String) -> String? = { getTagsUseCase.renamedTo(it) }
+
     // Only a fresh start or a new login opens the first note in the two-pane layout, once the list has notes: before
     // the first sync it is empty. A resume or a recreation keeps the note the pane already shows, which an open
     // history sheet would otherwise restore into.
@@ -256,6 +259,9 @@ class NotesActivity :
 
         if (savedInstanceState == null) {
             checkForSharedContent(intent)
+        } else {
+            // Handled when it arrived. A theme restart would copy it into a new intent.
+            intent.removeExtra(Intent.EXTRA_TEXT)
         }
 
         mSimperium.setOnUserCreatedListener(this)
@@ -705,7 +711,7 @@ class NotesActivity :
             .setIcon(R.drawable.ic_trash_24dp).setCheckable(true)
         mNavigationMenu!!.add(GROUP_PRIMARY, SETTINGS_ID, Menu.NONE, getString(R.string.settings))
             .setIcon(R.drawable.ic_settings_24dp).setCheckable(false)
-        mTagsAdapter = TagsAdapter(this)
+        mTagsAdapter = TagsAdapter(this, renamedTag)
 
         if (mSelectedTag == null) {
             mSelectedTag = mTagsAdapter!!.getDefaultItem()
@@ -827,12 +833,14 @@ class NotesActivity :
     private fun checkForSharedContent(intent: Intent) {
         // Opened again from Recents, the activity gets the intent of a share that was handled when it arrived.
         val isFromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        if (!isShareAction(intent.action) || !intent.hasExtra(Intent.EXTRA_TEXT) || isFromRecents) {
-            return
-        }
-        // Check share action
+        val hasShare = isShareAction(intent.action) && intent.hasExtra(Intent.EXTRA_TEXT) && !isFromRecents
         val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
         var text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        // Used once: a theme restart copies the extras into a new intent, which would save the share again.
+        intent.removeExtra(Intent.EXTRA_TEXT)
+        if (!hasShare) {
+            return
+        }
 
         // Don't add the 'Note to self' subject or open the note if this was shared from a voice search
         val intentAction = StrUtils.notNullStr(intent.action)
@@ -893,17 +901,21 @@ class NotesActivity :
 
     private fun createNoteFromShare(text: String) {
         mShareSaves++
-        mNotesActivityStreams!!.createNoteFromShare(text) { note ->
+        mNotesActivityStreams!!.createNoteFromShare(text, ::onShareSaveFailed) { note ->
             onSharedNoteCreated(note)
             onShareSaved()
         }
+    }
+
+    private fun onShareSaveFailed() {
+        showShareNotSaved()
+        onShareSaved()
     }
 
     private data class PendingLockedShare(
         val text: String,
         val forcedLockCount: Int,
     )
-
     // Logged out, so the login screen comes next, whose logout empties the note store.
     private fun keepShareUntilLogin(text: String) {
         val isKept = pendingShareStore.add(text)

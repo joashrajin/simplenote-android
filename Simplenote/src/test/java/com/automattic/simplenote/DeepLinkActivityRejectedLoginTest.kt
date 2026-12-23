@@ -50,6 +50,7 @@ class DeepLinkActivityRejectedLoginTest {
     private val user = mock<User> {
         on { status } doAnswer { storedStatus }
         on { hasAccessToken() } doReturn true
+        on { accessToken } doReturn "stored token"
         on { email } doAnswer { storedEmail }
     }
     private val simperium = mock<Simperium> { on { user } doReturn user }
@@ -118,6 +119,16 @@ class DeepLinkActivityRejectedLoginTest {
         val activity = launch(authCodeLink(OTHER_EMAIL_BASE64))
 
         assertOpenedTheNoteListWithoutLoggingIn(activity, isAlreadyLoggedInShown = true)
+    }
+
+    // After a cold start the stored login counts as logged out until the server accepts it.
+    @Test
+    fun aTokenLinkForTheSameAccountWhileTheStoredLoginIsUncheckedOnlyOpensTheApp() {
+        storedStatus = User.Status.UNKNOWN
+
+        val activity = launch(tokenLink(STORED_EMAIL_UPPER_CASE_BASE64))
+
+        assertOpenedTheNoteListWithoutLoggingIn(activity)
     }
 
     @Test

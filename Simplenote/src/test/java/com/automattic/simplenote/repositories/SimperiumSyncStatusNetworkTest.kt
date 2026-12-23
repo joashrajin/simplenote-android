@@ -8,6 +8,8 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.SyncTimes
 import com.automattic.simplenote.models.Note
+import com.simperium.android.AndroidClient
+import com.simperium.android.AsyncAuthClient
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,6 +30,10 @@ class SimperiumSyncStatusNetworkTest {
         val capabilities = ShadowNetworkCapabilities.newInstance()
         shadowOf(capabilities).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         shadowOf(connectivity).setNetworkCapabilities(network, capabilities)
+        // Without an account there is no status to show, offline or not.
+        AndroidClient.sharedPreferences(context).edit()
+            .putString(AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE, "test-token")
+            .commit()
         val repository = SimperiumSyncStatusRepository(context, SyncTimes<Note>(emptyMap()))
         try {
             assertTrue(repository.syncState.value.isOnline)

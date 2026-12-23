@@ -47,24 +47,33 @@ abstract class DataModule {
         // buckets are constructed, as it was when onCreate initialized it before all bucket work.
         @Provides
         @Singleton
+        fun providesSimperiumClient(
+            @ApplicationContext context: Context,
+            backgroundWrites: BackgroundWrites,
+        ) = GuardedAndroidClient(context, backgroundWrites::guardQueue, backgroundWrites::guardSockets)
+
+        @Provides
+        @Singleton
         fun providesSimperium(
             @ApplicationContext context: Context,
             crashLoggingInitializer: CrashLoggingInitializer,
             backgroundWrites: BackgroundWrites,
+            client: GuardedAndroidClient,
         ): Simperium = Simperium.newClient(
             BuildConfig.SIMPERIUM_APP_ID,
             BuildConfig.SIMPERIUM_APP_KEY,
-            backgroundWrites.guard(
-                GuardedAndroidClient(context, backgroundWrites::guardQueue, backgroundWrites::guardSockets)
-            ),
+            backgroundWrites.guard(client),
         ).apply {
             setAuthProvider(SIMPERIUM_AUTH_PROVIDER)
         }
 
         @Provides
         @Singleton
-        fun providesSimperiumBuckets(@ApplicationContext context: Context, simperium: Simperium): SimperiumBuckets =
-            SimperiumBuckets(context, simperium)
+        fun providesSimperiumBuckets(
+            @ApplicationContext context: Context,
+            simperium: Simperium,
+            client: GuardedAndroidClient,
+        ): SimperiumBuckets = SimperiumBuckets(context, simperium, client::restoredKeys)
 
         @Provides
         @Singleton

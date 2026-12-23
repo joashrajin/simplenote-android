@@ -56,6 +56,17 @@ class SyncTimesTest {
     }
 
     @Test
+    fun emptyingTheBucketForgetsItsUnsyncedKeysAndSyncTimes() {
+        val syncTimes = SyncTimes<Note>(hashMapOf(KEY to calendarAt(1_000L)))
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+
+        syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.RESET, null)
+
+        assertTrue(syncTimes.getUnsyncedKeys().isEmpty())
+        assertNull(syncTimes.getLastSyncTime(KEY))
+    }
+
+    @Test
     fun syncObjectStampsTheCurrentTimeAndNotifiesAnUpdate() {
         val syncTimes = SyncTimes<Note>(emptyMap())
         val listener = RecordingListener()

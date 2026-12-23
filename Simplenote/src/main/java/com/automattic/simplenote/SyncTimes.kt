@@ -88,6 +88,13 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
         }
 
         override fun onNetworkChange(bucket: Bucket<T>?, type: Bucket.ChangeType?, entityId: String?) {
+            // A logout empties the bucket and its queue.
+            if (type == Bucket.ChangeType.RESET) {
+                onLocalQueueChange(bucket, emptySet())
+                lastSyncTimes.clear()
+                return
+            }
+
             if (entityId == null) {
                 return
             }

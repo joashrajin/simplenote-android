@@ -149,7 +149,6 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
             calendarFromMillis(arguments.getLong(ARG_MODIFIED)),
         )
 
-        dateTimeSyncedLayout?.visibility = View.VISIBLE
         renderSyncStatus(
             NoteSyncState(
                 noteKey = key,
@@ -253,14 +252,13 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
 
     private fun renderSyncStatus(state: NoteSyncState) {
         val context = context ?: return
-        dateTimeSyncedLayout?.visibility = View.VISIBLE
-        dateTimeSynced?.text = when {
+        val text = when {
             !state.isSynced && !state.isOnline -> getString(R.string.sync_status_offline_pending)
             !state.isSynced -> getString(R.string.sync_status_pending)
-            state.lastSyncTime != null -> DateTimeUtils.getDateTextString(context, state.lastSyncTime)
-            !state.isOnline -> getString(R.string.sync_status_offline)
-            else -> getString(R.string.sync_status_not_synced)
+            else -> state.lastSyncTime?.let { DateTimeUtils.getDateTextString(context, it) }
         }
+        dateTimeSynced?.text = text
+        dateTimeSyncedLayout?.visibility = if (text == null) View.GONE else View.VISIBLE
     }
 
     private fun calendarFromMillis(millis: Long): Calendar =

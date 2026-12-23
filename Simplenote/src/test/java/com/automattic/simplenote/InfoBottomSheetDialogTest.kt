@@ -57,7 +57,7 @@ class InfoBottomSheetDialogTest {
     }
 
     @Test
-    fun showPopulatesCountsDatesAndKeepsSyncedRowVisibleWhenNeverSynced() {
+    fun showPopulatesCountsDatesAndHidesSyncedWhenNotSynced() {
         ScreenshotHarness.launchSettled(TagsActivity::class.java, AppStyle.DEFAULT, darkMode = false).use { scenario ->
             scenario.onActivity { activity ->
                 val note = sampleNote()
@@ -78,11 +78,7 @@ class InfoBottomSheetDialogTest {
                     DateTimeUtils.getDateTextString(activity, note.modificationDate),
                     view.findViewById<TextView>(R.id.date_time_modified).text.toString(),
                 )
-                assertEquals(View.VISIBLE, view.findViewById<View>(R.id.date_time_synced_layout).visibility)
-                assertEquals(
-                    activity.getString(R.string.sync_status_not_synced),
-                    view.findViewById<TextView>(R.id.date_time_synced).text.toString(),
-                )
+                assertEquals(View.GONE, view.findViewById<View>(R.id.date_time_synced_layout).visibility)
             }
         }
     }

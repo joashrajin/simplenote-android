@@ -52,9 +52,6 @@ class Simplenote : Application(), HeartbeatListener {
     private val heartbeatRunnable: Runnable = object : Runnable {
         override fun run() {
             AppLog.add(AppLog.Type.NETWORK, "Heartbeat stopped")
-            if (!isInBackground && ::syncStatusRepository.isInitialized) {
-                syncStatusRepository.onHeartbeatStopped()
-            }
             heartbeatHandler.removeCallbacks(this)
             heartbeatHandler.postDelayed(this, HEARTBEAT_TIMEOUT)
         }
@@ -114,9 +111,6 @@ class Simplenote : Application(), HeartbeatListener {
     // Android never calls this on a device. Robolectric calls it after each unit test, and the tracker list outlives
     // the application, so removing this application's tracker lets the test's application and activities go.
     override fun onTerminate() {
-        if (::heartbeatHandler.isInitialized) {
-            heartbeatHandler.removeCallbacks(heartbeatRunnable)
-        }
         if (::syncStatusRepository.isInitialized) {
             (syncStatusRepository as? SimperiumSyncStatusRepository)?.close()
         }
@@ -127,9 +121,6 @@ class Simplenote : Application(), HeartbeatListener {
 
     override fun onBeat() {
         AppLog.add(AppLog.Type.NETWORK, "Heartbeat received")
-        if (::syncStatusRepository.isInitialized) {
-            syncStatusRepository.onHeartbeatReceived()
-        }
         heartbeatHandler.removeCallbacks(heartbeatRunnable)
         heartbeatHandler.postDelayed(heartbeatRunnable, HEARTBEAT_TIMEOUT)
     }

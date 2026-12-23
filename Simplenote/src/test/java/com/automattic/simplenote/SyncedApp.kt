@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
+import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.SimperiumAccountRepository
 import com.simperium.Simperium
 import com.simperium.android.GuardedAndroidClient
@@ -43,6 +44,7 @@ class SyncedApp(
     private lateinit var sockets: WebSocketManager
     private val repository: SimperiumAccountRepository
     val buckets: Map<String, Bucket<out BucketObject>>
+    val noteSyncTimes: SyncTimes<Note>
 
     init {
         val factory = object : ClientFactory by client {
@@ -50,7 +52,8 @@ class SyncedApp(
                 client.buildChannelProvider(appId).also { sockets = it }
         }
         val simperium = Simperium.newClient("app", "key", if (isGuarded) backgroundWrites.guard(factory) else factory)
-        val appBuckets = SimperiumBuckets(context, simperium)
+        val appBuckets = SimperiumBuckets(context, simperium, client::restoredKeys)
+        noteSyncTimes = appBuckets.noteSyncTimes
         buckets = listOf(appBuckets.notes, appBuckets.tags, appBuckets.preferences, appBuckets.account)
             .associateBy { it.name }
         repository = SimperiumAccountRepository(

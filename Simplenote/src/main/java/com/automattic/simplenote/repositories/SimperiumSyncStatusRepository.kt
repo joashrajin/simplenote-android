@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import java.util.Calendar
@@ -57,21 +59,13 @@ class SimperiumSyncStatusRepository internal constructor(
     }
 
     private val isNetworkConnected = MutableStateFlow(initialNetworkAvailable)
-    private val isHeartbeatHealthy = MutableStateFlow(true)
     private val unsyncedNoteKeys = MutableStateFlow(noteSyncTimes.getUnsyncedKeys())
     private val syncTimeRevision = MutableStateFlow(0L)
-
-    private val rawOnlineFlow: Flow<Boolean> = combine(
-        isNetworkConnected,
-        isHeartbeatHealthy,
-    ) { networkConnected, heartbeatHealthy ->
-        networkConnected && heartbeatHealthy
-    }.distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val debouncedOnlineState: StateFlow<Boolean> = run {
         val isFirstEmission = AtomicBoolean(true)
-        rawOnlineFlow
+        isNetworkConnected
             .transformLatest { online ->
                 if (isFirstEmission.compareAndSet(true, false)) {
                     emit(online)
@@ -90,13 +84,29 @@ class SimperiumSyncStatusRepository internal constructor(
             )
     }
 
+    /**
+     * True once [isPending] has held for [SYNCING_DELAY_MILLIS]. Most saves reach the server sooner, and showing them
+     * would move the list down and back up.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun isSlowToSync(isPending: (Set<String>) -> Boolean): Flow<Boolean> = unsyncedNoteKeys
+        .map(isPending)
+        .distinctUntilChanged()
+        .transformLatest { pending ->
+            if (pending) delay(SYNCING_DELAY_MILLIS)
+            emit(pending)
+        }
+        .onStart { emit(false) }
+        .distinctUntilChanged()
+
     override val syncState: StateFlow<SyncStatusState> = combine(
         debouncedOnlineState,
         unsyncedNoteKeys,
-    ) { isOnline, unsyncedKeys ->
+        isSlowToSync { it.isNotEmpty() },
+    ) { isOnline, unsyncedKeys, isSlow ->
         val connectionState = when {
             !isOnline -> SyncConnectionState.OFFLINE
-            unsyncedKeys.isNotEmpty() -> SyncConnectionState.SYNCING
+            isSlow && unsyncedKeys.isNotEmpty() -> SyncConnectionState.SYNCING
             else -> SyncConnectionState.ONLINE
         }
         SyncStatusState(
@@ -131,11 +141,6 @@ class SimperiumSyncStatusRepository internal constructor(
 
     private fun onSystemNetworkAvailabilityChanged(available: Boolean) {
         isNetworkConnected.value = available
-        if (available) {
-            // Reset stale heartbeat timeout when system connectivity returns; if the socket
-            // remains unhealthy, the next heartbeat timeout will flip it back to false.
-            isHeartbeatHealthy.value = true
-        }
     }
 
     internal fun close() {
@@ -149,27 +154,23 @@ class SimperiumSyncStatusRepository internal constructor(
         debouncedOnlineState,
         unsyncedNoteKeys,
         syncTimeRevision,
-    ) { isOnline, _, _ ->
+        isSlowToSync { noteKey in it },
+    ) { isOnline, _, _, isSlow ->
+        val isSynced = noteSyncTimes.isSynced(noteKey)
         NoteSyncState(
             noteKey = noteKey,
-            isSynced = noteSyncTimes.isSynced(noteKey),
+            isSynced = isSynced,
             lastSyncTime = noteSyncTimes.getLastSyncTime(noteKey),
             isOnline = isOnline,
+            isSyncing = isSlow && !isSynced,
         )
     }.distinctUntilChanged()
 
     override fun isNoteSynced(noteKey: String?): Boolean = noteSyncTimes.isSynced(noteKey)
 
-    override fun onHeartbeatReceived() {
-        isHeartbeatHealthy.value = true
-    }
-
-    override fun onHeartbeatStopped() {
-        isHeartbeatHealthy.value = false
-    }
-
     companion object {
         const val DEBOUNCE_MILLIS = 2_000L
+        const val SYNCING_DELAY_MILLIS = 1_500L
 
         private fun buildInitialState(
             initialNetworkAvailable: Boolean,
@@ -177,7 +178,6 @@ class SimperiumSyncStatusRepository internal constructor(
         ): SyncStatusState {
             val connectionState = when {
                 !initialNetworkAvailable -> SyncConnectionState.OFFLINE
-                initialUnsyncedKeys.isNotEmpty() -> SyncConnectionState.SYNCING
                 else -> SyncConnectionState.ONLINE
             }
             return SyncStatusState(
@@ -210,8 +210,12 @@ class SimperiumSyncStatusRepository internal constructor(
                     )
                 }
 
+                // The default network callback, from API 24, reports a replacement as available, so a loss leaves
+                // none. The system may still name the lost one as active here.
                 override fun onLost(network: Network) {
-                    onAvailabilityChanged(NetworkUtils.isNetworkAvailable(context))
+                    onAvailabilityChanged(
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.N && NetworkUtils.isNetworkAvailable(context)
+                    )
                 }
             }
 

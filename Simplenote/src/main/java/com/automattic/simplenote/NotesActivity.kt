@@ -307,6 +307,8 @@ class NotesActivity :
         if (!state.shouldShowBanner) {
             mIsSyncBannerExpanded = false
             banner.visibility = View.GONE
+            // So that the same words are new, and announced, the next time the banner shows.
+            mSyncStatusBannerText?.text = ""
             mSyncStatusBannerDetails?.visibility = View.GONE
             mSyncStatusBannerChevron?.rotation = 0f
             return
@@ -334,7 +336,7 @@ class NotesActivity :
         mSyncStatusBannerIcon?.imageTintList = ColorStateList.valueOf(iconColor)
         mSyncStatusBannerChevron?.imageTintList = ColorStateList.valueOf(textColor)
 
-        mSyncStatusBannerText?.text = when {
+        val bannerText = when {
             isOffline && pendingCount > 0 ->
                 resources.getQuantityString(R.plurals.sync_banner_offline_pending, pendingCount, pendingCount)
             isOffline ->
@@ -342,6 +344,7 @@ class NotesActivity :
             else ->
                 resources.getQuantityString(R.plurals.sync_banner_syncing, pendingCount, pendingCount)
         }
+        mSyncStatusBannerText?.let { if (it.text.toString() != bannerText) it.text = bannerText }
         mSyncStatusBannerDetails?.setText(
             if (isOffline) R.string.sync_banner_offline_details else R.string.sync_banner_syncing_details
         )

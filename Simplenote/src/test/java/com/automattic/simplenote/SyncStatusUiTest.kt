@@ -5,11 +5,13 @@ import android.os.Looper
 import android.view.View
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.widget.doAfterTextChanged
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.SimperiumSyncStatusRepository
 import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotNotesRepository
 import com.automattic.simplenote.screenshottest.ScreenshotSyncStatusRepository
@@ -21,6 +23,10 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import java.util.Calendar
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -171,6 +177,53 @@ class SyncStatusUiTest {
             assertEquals(activity.getString(R.string.sync_chip_synced), chipText.text.toString())
         } finally {
             controller.stop().destroy()
+        }
+    }
+
+    @Test
+    fun aQuickSaveShowsNoBannerUntilItHasWaited() {
+        ScreenshotDataOverrides.syncStatusRepository = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = null,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
+        )
+        ActivityScenario.launch(NotesActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val banner = activity.findViewById<View>(R.id.sync_status_banner)
+                shadowOf(Looper.getMainLooper()).idle()
+
+                syncTimes.bucketListener.onLocalQueueChange(bucket, setOf("n1"))
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(View.GONE, banner.visibility)
+
+                shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
+                assertEquals(View.VISIBLE, banner.visibility)
+            }
+        }
+    }
+
+    @Test
+    fun theBannerTextIsAnnouncedOnlyWhenItChanges() {
+        ActivityScenario.launch(NotesActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val text = activity.findViewById<TextView>(R.id.sync_status_banner_text)
+                syncRepository.setOnline(false)
+                syncTimes.bucketListener.onLocalQueueChange(bucket, setOf("n1", "n2"))
+                shadowOf(Looper.getMainLooper()).idle()
+                var changes = 0
+                text.doAfterTextChanged { changes++ }
+
+                // Other notes, so a new state with the same words.
+                syncTimes.bucketListener.onLocalQueueChange(bucket, setOf("n3", "n4"))
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(0, changes)
+
+                syncTimes.bucketListener.onLocalQueueChange(bucket, setOf("n3"))
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(1, changes)
+                assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, text.accessibilityLiveRegion)
+            }
         }
     }
 

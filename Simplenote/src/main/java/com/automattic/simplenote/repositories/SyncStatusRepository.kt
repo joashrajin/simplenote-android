@@ -19,7 +19,7 @@ data class SyncStatusState(
         get() = unsyncedNoteKeys.size
 
     val shouldShowBanner: Boolean
-        get() = !isOnline || unsyncedNoteKeys.isNotEmpty()
+        get() = connectionState != SyncConnectionState.ONLINE
 }
 
 data class NoteSyncState(
@@ -27,6 +27,8 @@ data class NoteSyncState(
     val isSynced: Boolean,
     val lastSyncTime: Calendar?,
     val isOnline: Boolean,
+    /** Unsynced for long enough to be worth saying. */
+    val isSyncing: Boolean = false,
 )
 
 interface SyncStatusRepository {
@@ -35,8 +37,4 @@ interface SyncStatusRepository {
     fun observeNoteSyncState(noteKey: String): Flow<NoteSyncState>
 
     fun isNoteSynced(noteKey: String?): Boolean
-
-    fun onHeartbeatReceived()
-
-    fun onHeartbeatStopped()
 }

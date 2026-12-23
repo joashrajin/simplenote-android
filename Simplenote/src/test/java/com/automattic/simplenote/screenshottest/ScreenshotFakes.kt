@@ -205,18 +205,11 @@ class ScreenshotSyncStatusRepository(
             isSynced = noteSyncTimes.isSynced(noteKey),
             lastSyncTime = noteSyncTimes.getLastSyncTime(noteKey),
             isOnline = online,
+            isSyncing = !noteSyncTimes.isSynced(noteKey),
         )
     }
 
     override fun isNoteSynced(noteKey: String?): Boolean = noteSyncTimes.isSynced(noteKey)
-
-    override fun onHeartbeatReceived() {
-        setOnline(true)
-    }
-
-    override fun onHeartbeatStopped() {
-        setOnline(false)
-    }
 
     private fun computeState(): SyncStatusState {
         val unsynced = noteSyncTimes.getUnsyncedKeys()

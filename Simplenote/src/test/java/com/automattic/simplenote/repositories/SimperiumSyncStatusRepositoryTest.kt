@@ -109,31 +109,48 @@ class SimperiumSyncStatusRepositoryTest {
     }
 
     @Test
-    fun heartbeatStoppedMarksOfflineAfterDebounceAndHeartbeatReceivedRestoresOnline() = runTest {
+    fun aSaveThatReachesTheServerQuicklyShowsNothing() = runTest {
         val syncTimes = SyncTimes<Note>(emptyMap())
         val repoScope = TestScope(StandardTestDispatcher(testScheduler))
-        val repository = SimperiumSyncStatusRepository(
-            noteSyncTimes = syncTimes,
-            initialNetworkAvailable = true,
-            registerNetworkCallback = null,
-            scope = repoScope,
-            debounceMillis = 2_000L,
-        )
+        val repository = SimperiumSyncStatusRepository(syncTimes, true, null, repoScope)
+        val states = mutableListOf<NoteSyncState>()
+        val collectJob = launch { repository.observeNoteSyncState("note-1").collect { states += it } }
         repoScope.runCurrent()
 
-        repository.onHeartbeatStopped()
-        repoScope.advanceTimeBy(2_000L)
+        repeat(3) {
+            syncTimes.bucketListener.onLocalQueueChange(bucket, setOf("note-1"))
+            repoScope.advanceTimeBy(1_000L)
+            repoScope.runCurrent()
+
+            assertEquals(SyncConnectionState.ONLINE, repository.syncState.value.connectionState)
+            assertFalse(repository.syncState.value.shouldShowBanner)
+
+            syncTimes.bucketListener.onLocalQueueChange(bucket, emptySet())
+            repoScope.runCurrent()
+        }
+        runCurrent()
+
+        assertFalse(states.any { it.isSyncing })
+        collectJob.cancel()
+    }
+
+    @Test
+    fun aChangeThatWaitsIsCalledSyncing() = runTest {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        val repoScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = SimperiumSyncStatusRepository(syncTimes, true, null, repoScope)
+        val states = mutableListOf<NoteSyncState>()
+        val collectJob = launch { repository.observeNoteSyncState("note-1").collect { states += it } }
         repoScope.runCurrent()
 
-        assertFalse(repository.syncState.value.isOnline)
-        assertEquals(SyncConnectionState.OFFLINE, repository.syncState.value.connectionState)
-
-        repository.onHeartbeatReceived()
-        repoScope.advanceTimeBy(2_000L)
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf("note-1"))
+        repoScope.advanceTimeBy(SimperiumSyncStatusRepository.SYNCING_DELAY_MILLIS)
         repoScope.runCurrent()
+        runCurrent()
 
-        assertTrue(repository.syncState.value.isOnline)
-        assertEquals(SyncConnectionState.ONLINE, repository.syncState.value.connectionState)
+        assertEquals(SyncConnectionState.SYNCING, repository.syncState.value.connectionState)
+        assertTrue(states.last().isSyncing)
+        collectJob.cancel()
     }
 
     @Test
@@ -150,6 +167,9 @@ class SimperiumSyncStatusRepositoryTest {
         repoScope.runCurrent()
 
         syncTimes.bucketListener.onLocalQueueChange(bucket, setOf("note-1", "note-2"))
+        repoScope.runCurrent()
+        assertEquals(2, repository.syncState.value.pendingCount)
+        repoScope.advanceTimeBy(SimperiumSyncStatusRepository.SYNCING_DELAY_MILLIS)
         repoScope.runCurrent()
 
         val syncingState = repository.syncState.value

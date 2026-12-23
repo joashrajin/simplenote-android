@@ -42,6 +42,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOT
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteSyncState
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.SyncConnectionState
 import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.utils.ActivityTransitions
 import com.automattic.simplenote.utils.AppLog
@@ -342,6 +343,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                     isSynced = state.unsyncedNoteKeys.isEmpty(),
                     lastSyncTime = null,
                     isOnline = state.isOnline,
+                    isSyncing = state.connectionState == SyncConnectionState.SYNCING,
                 )
             }
         }
@@ -371,7 +373,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 )
                 chip.visibility = View.VISIBLE
             }
-            !state.isSynced -> {
+            state.isSyncing -> {
                 mHideSyncedChipJob?.cancel()
                 mWasNotSynced = true
                 applyChipStyle(
@@ -382,6 +384,9 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                     iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSecondaryContainer),
                 )
                 chip.visibility = View.VISIBLE
+            }
+            !state.isSynced -> {
+                // Just edited: leave the chip as it is until the change has waited a while.
             }
             mWasNotSynced -> {
                 mHideSyncedChipJob?.cancel()

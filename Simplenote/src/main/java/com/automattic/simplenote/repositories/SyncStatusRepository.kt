@@ -14,6 +14,8 @@ data class SyncStatusState(
     val connectionState: SyncConnectionState = SyncConnectionState.ONLINE,
     val isOnline: Boolean = true,
     val unsyncedNoteKeys: Set<String> = emptySet(),
+    /** The unsynced notes to mark: all of them offline, otherwise those that have waited as long as the banner does. */
+    val markedNoteKeys: Set<String> = emptySet(),
 ) {
     val pendingCount: Int
         get() = unsyncedNoteKeys.size

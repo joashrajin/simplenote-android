@@ -29,6 +29,7 @@
                 android:id="@+id/sync_status_banner_header"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:minHeight="@dimen/minimum_target"
                 android:background="?attr/syncOfflineSurfaceColor"
                 android:clickable="true"
                 android:focusable="true"

@@ -34,7 +34,7 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center_vertical"
-                android:minHeight="32dp"
+                android:minHeight="@dimen/minimum_target"
                 android:orientation="horizontal"
                 android:paddingStart="10dp"
                 android:paddingTop="4dp"

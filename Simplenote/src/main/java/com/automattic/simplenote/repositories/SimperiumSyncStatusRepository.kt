@@ -13,6 +13,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -20,12 +21,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -99,11 +103,29 @@ class SimperiumSyncStatusRepository internal constructor(
         .onStart { emit(false) }
         .distinctUntilChanged()
 
+    /** The keys that have each been unsynced for [SYNCING_DELAY_MILLIS] without a break. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val slowNoteKeys: Flow<Set<String>> = channelFlow {
+        // In the order they began to wait, so the first unfinished one is the next to finish.
+        val waits = LinkedHashMap<String, Job>()
+        unsyncedNoteKeys.collectLatest { keys ->
+            waits.keys.retainAll(keys)
+            keys.forEach { key -> waits.getOrPut(key) { launch { delay(SYNCING_DELAY_MILLIS) } } }
+            do {
+                // Chosen before the finished ones are read, so that none can finish unseen in between.
+                val next = waits.values.firstOrNull { !it.isCompleted }
+                send(waits.filterValues { it.isCompleted }.keys.toSet())
+                next?.join()
+            } while (next != null)
+        }
+    }
+
     override val syncState: StateFlow<SyncStatusState> = combine(
         debouncedOnlineState,
         unsyncedNoteKeys,
         isSlowToSync { it.isNotEmpty() },
-    ) { isOnline, unsyncedKeys, isSlow ->
+        slowNoteKeys,
+    ) { isOnline, unsyncedKeys, isSlow, slowKeys ->
         val connectionState = when {
             !isOnline -> SyncConnectionState.OFFLINE
             isSlow && unsyncedKeys.isNotEmpty() -> SyncConnectionState.SYNCING
@@ -113,6 +135,7 @@ class SimperiumSyncStatusRepository internal constructor(
             connectionState = connectionState,
             isOnline = isOnline,
             unsyncedNoteKeys = unsyncedKeys,
+            markedNoteKeys = if (isOnline) unsyncedKeys intersect slowKeys else unsyncedKeys,
         )
     }.stateIn(
         scope = scope,
@@ -184,6 +207,7 @@ class SimperiumSyncStatusRepository internal constructor(
                 connectionState = connectionState,
                 isOnline = initialNetworkAvailable,
                 unsyncedNoteKeys = initialUnsyncedKeys,
+                markedNoteKeys = if (initialNetworkAvailable) emptySet() else initialUnsyncedKeys,
             )
         }
 

@@ -226,6 +226,7 @@ class ScreenshotSyncStatusRepository(
             connectionState = connectionState,
             isOnline = online,
             unsyncedNoteKeys = unsynced,
+            markedNoteKeys = unsynced,
         )
     }
 }

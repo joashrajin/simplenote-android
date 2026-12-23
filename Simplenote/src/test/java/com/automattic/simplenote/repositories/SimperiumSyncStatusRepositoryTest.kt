@@ -229,4 +229,61 @@ class SimperiumSyncStatusRepositoryTest {
 
         collectJob.cancel()
     }
+
+    @Test
+    fun aRemovalFromElsewhereStopsCountingTheDroppedChange() = runTest {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        val repoScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = SimperiumSyncStatusRepository(syncTimes, true, null, repoScope)
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf("n1"))
+        repoScope.runCurrent()
+
+        syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.REMOVE, "n1")
+        repoScope.runCurrent()
+
+        assertEquals(0, repository.syncState.value.pendingCount)
+        repository.close()
+    }
+
+    @Test
+    fun aNoteIsMarkedOnceItHasWaitedAndAtOnceWhileOffline() = runTest {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        var onNetworkChanged: ((Boolean) -> Unit)? = null
+        val repoScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = SimperiumSyncStatusRepository(syncTimes, true, { onNetworkChanged = it }, repoScope)
+        fun marked() = repository.syncState.value.markedNoteKeys
+        fun pass(millis: Long) {
+            repoScope.advanceTimeBy(millis)
+            repoScope.runCurrent()
+        }
+        fun queue(vararg keys: String) {
+            syncTimes.bucketListener.onLocalQueueChange(bucket, keys.toSet())
+            repoScope.runCurrent()
+        }
+        repoScope.runCurrent()
+
+        queue("slow")
+        pass(1_000L)
+        queue("slow", "quick")
+        assertEquals(emptySet<String>(), marked())
+        pass(500L)
+        assertEquals(setOf("slow"), marked())
+
+        // "quick" syncs and is edited again, so it waits from the start.
+        queue("slow")
+        pass(1_000L)
+        queue("slow", "quick")
+        pass(1_000L)
+        assertEquals(setOf("slow"), marked())
+        pass(500L)
+        assertEquals(setOf("slow", "quick"), marked())
+
+        onNetworkChanged!!.invoke(false)
+        pass(2_000L)
+        queue("slow", "quick", "new")
+        assertEquals(setOf("slow", "quick", "new"), marked())
+
+        val restarted = SimperiumSyncStatusRepository(syncTimes, false, null, repoScope)
+        assertEquals(setOf("slow", "quick", "new"), restarted.syncState.value.markedNoteKeys)
+    }
 }

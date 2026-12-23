@@ -36,7 +36,6 @@ class SimperiumBuckets(
     init {
         val syncTimePersister = SyncTimePersister(context)
         noteSyncTimes = SyncTimes(syncTimePersister.load())
-        noteSyncTimes.addListener(syncTimePersister)
 
         try {
             val noteSchema = Note.Schema()
@@ -46,6 +45,8 @@ class SimperiumBuckets(
             // Simperium restores its queue while it builds the bucket, before anything listens to it.
             val unsent = restoredKeys(Note.BUCKET_NAME)
             if (unsent.isNotEmpty()) noteSyncTimes.bucketListener.onLocalQueueChange(notes, unsent)
+            // After the restored keys, which change no sync time, so that nothing is written for them.
+            noteSyncTimes.addListener(syncTimePersister)
             val tagSchema = Tag.Schema()
             tagSchema.addIndex(NoteCountIndexer(notes))
             tags = simperium.bucket(tagSchema)

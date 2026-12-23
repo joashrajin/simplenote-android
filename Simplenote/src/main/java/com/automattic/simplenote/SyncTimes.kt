@@ -101,6 +101,8 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
 
             if (type == Bucket.ChangeType.REMOVE) {
                 lastSyncTimes.remove(entityId)
+                // Simperium drops a removed entity's unsent changes without reporting its queue.
+                synchronized(unsyncedKeys) { unsyncedKeys.remove(entityId) }
                 notifyRemove(entityId)
             } else {
                 updateSyncTime(entityId)

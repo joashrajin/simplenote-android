@@ -66,6 +66,7 @@ import com.google.android.material.tabs.TabLayout
 import com.simperium.Simperium
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
+import java.util.Calendar
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
@@ -115,6 +116,11 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mSyncStatusText: TextView? = null
     private var mWasNotSynced = false
     private var mHideSyncedChipJob: Job? = null
+
+    /** Set while the note has had changes that the server has not confirmed. */
+    private var mIsAwaitingServer = false
+    private var mSyncTimeWhenUnsent: Calendar? = null
+    private var mUnconfirmedChipJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val isWidgetClickDropped = WidgetUtils.dropUnreadableWidgetClicks(intent)
@@ -369,6 +375,17 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     private fun renderSyncStatusChip(state: NoteSyncState) {
         val chip = mSyncStatusChip ?: return
+        if (!state.isSynced) {
+            mIsAwaitingServer = true
+            mSyncTimeWhenUnsent = state.lastSyncTime
+        }
+        // A change leaves the queue whether the server takes it or refuses it. Only a new sync time says it was taken.
+        val isConfirmed = state.lastSyncTime != null && state.lastSyncTime != mSyncTimeWhenUnsent
+        if (isConfirmed || !state.isSynced || !state.isOnline) mUnconfirmedChipJob?.cancel()
+        // A removal drops the sync time, and with it the unsent change.
+        val isRemoved = mIsAwaitingServer && state.lastSyncTime == null && mSyncTimeWhenUnsent != null
+        // Nothing is sent without an accepted login, and a logout empties the queue unsent.
+        val isHeld = mSimperium.user.status == User.Status.NOT_AUTHORIZED
 
         when {
             !state.isOnline -> {
@@ -383,6 +400,13 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 )
                 chip.visibility = View.VISIBLE
             }
+            isHeld -> {
+                mHideSyncedChipJob?.cancel()
+                mUnconfirmedChipJob?.cancel()
+                mWasNotSynced = false
+                mIsAwaitingServer = false
+                if (state.isSynced) chip.visibility = View.GONE else showPendingChip()
+            }
             state.isSyncing -> {
                 mHideSyncedChipJob?.cancel()
                 mWasNotSynced = true
@@ -390,7 +414,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                     label = getString(R.string.sync_chip_syncing),
                     iconRes = R.drawable.ic_sync_16dp,
                     bgColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorSecondaryContainer),
-                    textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSecondaryContainer),
+                    textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurface),
                     iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSecondaryContainer),
                 )
                 chip.visibility = View.VISIBLE
@@ -398,9 +422,25 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             !state.isSynced -> {
                 // Just edited: leave the chip as it is until the change has waited a while.
             }
+            isRemoved -> {
+                mHideSyncedChipJob?.cancel()
+                mWasNotSynced = false
+                mIsAwaitingServer = false
+                chip.visibility = View.GONE
+            }
+            mIsAwaitingServer && !isConfirmed -> {
+                // The time follows a moment after a change leaves the queue. For a refused change it never does.
+                if (mUnconfirmedChipJob?.isActive != true) {
+                    mUnconfirmedChipJob = lifecycleScope.launch {
+                        delay(CONFIRMATION_WAIT_MILLIS)
+                        showPendingChip()
+                    }
+                }
+            }
             mWasNotSynced -> {
                 mHideSyncedChipJob?.cancel()
                 mWasNotSynced = false
+                mIsAwaitingServer = false
                 applyChipStyle(
                     label = getString(R.string.sync_chip_synced),
                     iconRes = R.drawable.ic_cloud_done_16dp,
@@ -418,9 +458,21 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 // Keep the transient "Synced" chip visible while the auto-hide timer is running.
             }
             else -> {
+                mIsAwaitingServer = false
                 chip.visibility = View.GONE
             }
         }
+    }
+
+    private fun showPendingChip() {
+        applyChipStyle(
+            label = getString(R.string.sync_status_pending),
+            iconRes = R.drawable.ic_cloud_off_16dp,
+            bgColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorSurfaceContainerHigh),
+            textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurface),
+            iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
+        )
+        mSyncStatusChip?.visibility = View.VISIBLE
     }
 
     private fun applyChipStyle(
@@ -977,5 +1029,6 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         private const val INDEX_TAB_EDIT = 0
         private const val INDEX_TAB_PREVIEW = 1
         private const val SYNCED_CHIP_DISPLAY_MILLIS = 2_000L
+        private const val CONFIRMATION_WAIT_MILLIS = 2_000L
     }
 }

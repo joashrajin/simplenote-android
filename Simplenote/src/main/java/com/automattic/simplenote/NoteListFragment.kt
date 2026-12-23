@@ -56,6 +56,7 @@ import com.google.android.material.snackbar.Snackbar
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Collections
@@ -99,7 +100,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private lateinit var suggestionAdapter: SuggestionAdapter
     private lateinit var mViewModel: NoteListViewModel
     private var currentItems: List<NoteListItem> = emptyList()
-    private var unsyncedNoteKeys: Set<String> = emptySet()
+    private var markedNoteKeys: Set<String> = emptySet()
     private val selectedKeys = linkedSetOf<String>()
 
     /**
@@ -586,13 +587,15 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         mViewModel.noteList.observe(viewLifecycleOwner) { update -> onNoteListUpdated(update) }
         mViewModel.suggestions.observe(viewLifecycleOwner) { update -> onSuggestionsUpdated(update) }
 
-        unsyncedNoteKeys = syncStatusRepository.syncState.value.unsyncedNoteKeys
+        markedNoteKeys = syncStatusRepository.syncState.value.markedNoteKeys
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 syncStatusRepository.syncState.collect { state ->
-                    if (unsyncedNoteKeys != state.unsyncedNoteKeys) {
-                        unsyncedNoteKeys = state.unsyncedNoteKeys
+                    if (markedNoteKeys != state.markedNoteKeys) {
+                        markedNoteKeys = state.markedNoteKeys
                         submitAdapterRows()
+                        // The flow keeps only the latest, so a backlog resubmits the list at most this often.
+                        delay(SYNC_ROWS_INTERVAL_MILLIS)
                     }
                 }
             }
@@ -702,7 +705,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 item = item,
                 displayConfig = config,
                 isActivated = isRowActivated(item.simperiumKey),
-                isPendingSync = unsyncedNoteKeys.contains(item.simperiumKey),
+                isPendingSync = markedNoteKeys.contains(item.simperiumKey),
             )
         }
 
@@ -1167,6 +1170,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     companion object {
+        private const val SYNC_ROWS_INTERVAL_MILLIS = 500L
         private const val STATE_ACTIVATED_NOTE_ID = "activated_note_id"
         const val ACTION_NEW_NOTE = "com.automattic.simplenote.NEW_NOTE"
 

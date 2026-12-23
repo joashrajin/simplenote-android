@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
@@ -106,6 +107,8 @@ import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.wordpress.passcodelock.AppLockManager
 import javax.inject.Inject
@@ -319,8 +322,19 @@ class NotesActivity :
         renderSyncStatusBanner(syncStatusRepository.syncState.value)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                syncStatusRepository.syncState.collect { state ->
+                var shown: SyncStatusState? = null
+                var shownAt = 0L
+                syncStatusRepository.syncState.collectLatest { state ->
+                    // Only the count waits. A newer state starts the wait again, which still ends at the same time.
+                    val last = shown
+                    if (last != null && last.connectionState == state.connectionState &&
+                        (last.pendingCount == 0) == (state.pendingCount == 0)
+                    ) {
+                        delay(shownAt + SYNC_COUNT_INTERVAL_MILLIS - SystemClock.uptimeMillis())
+                    }
                     renderSyncStatusBanner(state)
+                    shown = state
+                    shownAt = SystemClock.uptimeMillis()
                 }
             }
         }
@@ -341,10 +355,12 @@ class NotesActivity :
         banner.visibility = View.VISIBLE
         val isOffline = state.connectionState == SyncConnectionState.OFFLINE
         val pendingCount = state.pendingCount
+        // Nothing is sent without an accepted login, so nothing is syncing and there are no details to give.
+        val isHeld = !isOffline && userIsUnauthorized()
 
         val headerBgAttr = if (isOffline) R.attr.syncOfflineSurfaceColor else R.attr.colorSecondaryContainer
         val detailsBgAttr = if (isOffline) R.attr.syncOfflineDetailsSurfaceColor else R.attr.colorSurfaceContainerLow
-        val textColorAttr = if (isOffline) R.attr.syncOfflineOnSurfaceColor else R.attr.colorOnSecondaryContainer
+        val textColorAttr = if (isOffline) R.attr.syncOfflineOnSurfaceColor else R.attr.colorOnSurface
         val iconColorAttr = if (isOffline) R.attr.syncOfflineIconColor else R.attr.colorOnSecondaryContainer
 
         val headerBg = ThemeUtils.getColorFromAttribute(this, headerBgAttr)
@@ -356,7 +372,8 @@ class NotesActivity :
         mSyncStatusBannerDetails?.setBackgroundColor(detailsBg)
         mSyncStatusBannerText?.setTextColor(textColor)
         mSyncStatusBannerDetails?.setTextColor(textColor)
-        mSyncStatusBannerIcon?.setImageResource(if (isOffline) R.drawable.ic_cloud_off_16dp else R.drawable.ic_sync_16dp)
+        val icon = if (isOffline || isHeld) R.drawable.ic_cloud_off_16dp else R.drawable.ic_sync_16dp
+        mSyncStatusBannerIcon?.setImageResource(icon)
         mSyncStatusBannerIcon?.imageTintList = ColorStateList.valueOf(iconColor)
         mSyncStatusBannerChevron?.imageTintList = ColorStateList.valueOf(textColor)
 
@@ -365,6 +382,8 @@ class NotesActivity :
                 resources.getQuantityString(R.plurals.sync_banner_offline_pending, pendingCount, pendingCount)
             isOffline ->
                 getString(R.string.sync_banner_offline)
+            isHeld ->
+                getString(R.string.sync_status_pending)
             else ->
                 resources.getQuantityString(R.plurals.sync_banner_syncing, pendingCount, pendingCount)
         }
@@ -373,6 +392,9 @@ class NotesActivity :
             if (isOffline) R.string.sync_banner_offline_details else R.string.sync_banner_syncing_details
         )
 
+        if (isHeld) mIsSyncBannerExpanded = false
+        mSyncStatusBannerHeader?.isClickable = !isHeld
+        mSyncStatusBannerChevron?.visibility = if (isHeld) View.GONE else View.VISIBLE
         updateSyncBannerExpansion()
     }
 
@@ -380,10 +402,8 @@ class NotesActivity :
         mSyncStatusBannerDetails?.visibility = if (mIsSyncBannerExpanded) View.VISIBLE else View.GONE
         mSyncStatusBannerChevron?.rotation = if (mIsSyncBannerExpanded) 180f else 0f
         mSyncStatusBannerHeader?.let { header ->
-            ViewCompat.setStateDescription(
-                header,
-                getString(if (mIsSyncBannerExpanded) R.string.sync_banner_collapse else R.string.sync_banner_expand),
-            )
+            val action = if (mIsSyncBannerExpanded) R.string.sync_banner_collapse else R.string.sync_banner_expand
+            ViewCompat.setStateDescription(header, if (header.isClickable) getString(action) else null)
         }
     }
 
@@ -1842,6 +1862,8 @@ class NotesActivity :
     }
 
     override fun onUserStatusChange(status: User.Status) {
+        // The banner depends on whether the login is accepted.
+        runOnUiThread { renderSyncStatusBanner(syncStatusRepository.syncState.value) }
         when (status) {
             // successfully used access token to connect to simperium bucket
             User.Status.AUTHORIZED -> runOnUiThread {
@@ -2426,6 +2448,7 @@ class NotesActivity :
     }
 
     companion object {
+        private const val SYNC_COUNT_INTERVAL_MILLIS = 3_000L
         const val TAG_NOTE_LIST = "noteList"
         const val TAG_NOTE_EDITOR = "noteEditor"
 

@@ -3,6 +3,7 @@ package com.automattic.simplenote.repositories
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
+import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.models.Account
@@ -70,6 +71,7 @@ class SimperiumAccountRepositoryTest {
         notesBucket,
         tagsBucket,
         preferencesBucket,
+        BackgroundWrites(),
         coroutinesTestRule.testDispatcher,
         mainDispatcher,
         context,

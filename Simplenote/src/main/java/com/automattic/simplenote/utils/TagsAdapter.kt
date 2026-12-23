@@ -11,10 +11,11 @@ import com.automattic.simplenote.search.NoteFilter
 
 class TagsAdapter private constructor(
     private val mContext: Context,
-    initialTags: List<Tag>?
+    initialTags: List<Tag>?,
+    private val renamedTo: (String) -> String?
 ) : BaseAdapter() {
 
-    constructor(context: Context) : this(context, null)
+    constructor(context: Context, renamedTo: (String) -> String? = { null }) : this(context, null, renamedTo)
 
     private var tags: List<Tag>? = null
     private val mAllNotesItem: TagMenuItem
@@ -88,13 +89,23 @@ class TagsAdapter private constructor(
         if (selectedTag == null) {
             return SelectionUpdate(getDefaultItem(), true, false)
         }
-        val position = getPosition(selectedTag)
+        var position = getPosition(selectedTag)
+        if (position == -1) {
+            position = getPositionAfterRename(selectedTag.key)
+        }
         if (position == -1) {
             return SelectionUpdate(getDefaultItem(), true, false)
         }
         val reboundTag = getItem(position)
         val isRenamed = selectedTag.key != null && selectedTag.name != reboundTag.name
         return SelectionUpdate(reboundTag, false, isRenamed)
+    }
+
+    // A renamed or merged tag is found by the hash of its new name, which is its key unless the two have drifted apart.
+    private fun getPositionAfterRename(key: String?): Int {
+        val hash = key?.let(renamedTo) ?: return -1
+        val index = tags?.indexOfFirst { it.simperiumKey == hash || TagUtils.hashTag(it.name) == hash } ?: -1
+        return if (index == -1) -1 else index + mMinimumItemsPrimary
     }
 
     fun getTagFromItem(item: MenuItem): TagMenuItem {

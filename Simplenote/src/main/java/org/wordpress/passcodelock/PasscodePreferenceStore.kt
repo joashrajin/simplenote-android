@@ -67,7 +67,7 @@ class PasscodePreferenceStore internal constructor(
         val legacy = readSnapshot(legacyPreferences)
         val state = when {
             !dedicated.migrationComplete -> PasscodeState.merge(dedicated.state, legacy.state)
-            legacy.hasPinSetSinceTheMove(dedicated) -> legacy.state.withoutHmac()
+            legacy.hasPinSetSinceTheMove(dedicated) -> legacy.state.replacing(dedicated.state)
             else -> dedicated.state
         }
 
@@ -96,7 +96,7 @@ class PasscodePreferenceStore internal constructor(
         if (dedicated.migrationComplete) {
             // Only 2.40 writes there, so a PIN it set after the move is the one the user knows.
             if (legacy.hasPinSetSinceTheMove(dedicated)) {
-                val newer = legacy.state.withoutHmac()
+                val newer = legacy.state.replacing(dedicated.state)
                 persistDedicatedStateBeforeRemovingLegacy(newer, hasLegacyState = true)
                 return newer
             }
@@ -259,7 +259,13 @@ class PasscodePreferenceStore internal constructor(
             fingerprintEnabled = enabled,
         )
 
-        fun withoutHmac(): PasscodeState = copy(hmacPasswordPresent = false, hmacPassword = null)
+        /** This PIN from 2.40 in place of [current], keeping the fingerprint choice if 2.40 stored none. */
+        fun replacing(current: PasscodeState): PasscodeState = copy(
+            hmacPasswordPresent = false,
+            hmacPassword = null,
+            fingerprintPresent = fingerprintPresent || current.fingerprintPresent,
+            fingerprintEnabled = if (fingerprintPresent) fingerprintEnabled else current.fingerprintEnabled,
+        )
 
         /** A PIN in one of the forms 2.40 and earlier stored. */
         fun hasPin(): Boolean = passwordPresent || oldPasswordPresent

@@ -299,6 +299,20 @@ class PasscodeHmacAndMigrationTest {
     }
 
     @Test
+    fun aFingerprintTurnedOffStaysOffWhen240SetsAPin() {
+        val keyProvider = InMemoryKeyProvider()
+        val appLock = createAppLock(keyProvider = keyProvider)
+        assertTrue(appLock.setPassword(PIN))
+        assertTrue(appLock.disableFingerprint())
+
+        defaultPrefs.edit().putInt(PasscodePreferenceStore.PASSWORD_KEY, NEW_PIN.hashCode()).commit()
+
+        val updated = createAppLock(keyProvider = keyProvider)
+        assertTrue(updated.verifyPassword(NEW_PIN))
+        assertFalse(updated.isFingerprintEnabled())
+    }
+
+    @Test
     fun anOldCopyThatCouldNotBeDeletedDoesNotBringBackItsPin() {
         val keyProvider = InMemoryKeyProvider()
         defaultPrefs.edit().putInt(PasscodePreferenceStore.PASSWORD_KEY, PIN.hashCode()).commit()

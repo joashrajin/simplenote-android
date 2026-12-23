@@ -75,6 +75,5 @@ abstract class AbstractAppLock : Application.ActivityLifecycleCallbacks {
 
     companion object {
         const val DEFAULT_TIMEOUT_S: Int = 2
-        const val EXTENDED_TIMEOUT_S: Int = 60
     }
 }

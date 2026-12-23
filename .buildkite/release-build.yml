@@ -30,8 +30,20 @@ steps:
     notify:
       - slack: "#build-and-ship"
 
+  # :Simplenote:verifyRoborazziDebug runs :Simplenote:testDebugUnitTest with Roborazzi verification
+  # enabled, covering all unit tests and screenshot goldens in one pass.
+  # A release is gated on a run of the tests here, not on a result restored from the build cache.
+  - label: ":hammer_and_pick: Unit Tests and Screenshots"
+    key: test
+    command: ./gradlew --stacktrace --no-build-cache :Simplenote:verifyRoborazziDebug
+    priority: 1
+    plugins: [$CI_TOOLKIT_PLUGIN]
+    artifact_paths: ["Simplenote/build/outputs/roborazzi/**/*"]
+    notify:
+      - slack: "#build-and-ship"
+
   - label: ":android: Upload to Play Store"
-    depends_on: build
+    depends_on: [build, test]
     key: upload_play_store
     command: .buildkite/commands/release-upload.sh $BETA_RELEASE
     priority: 1

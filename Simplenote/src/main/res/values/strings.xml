@@ -493,6 +493,27 @@
 
     <string name="signin_login_with_email_manually">We\'ll email you a code to log in, or you can %1$s%2$s%3$slog in manually%4$s.</string>
 
+    <string name="note_pending_sync">Pending sync</string>
+    <string name="sync_banner_offline">Offline</string>
+    <plurals name="sync_banner_offline_pending">
+        <item quantity="one">Offline · %1$d note waiting to sync</item>
+        <item quantity="other">Offline · %1$d notes waiting to sync</item>
+    </plurals>
+    <plurals name="sync_banner_syncing">
+        <item quantity="one">Syncing · %1$d note</item>
+        <item quantity="other">Syncing · %1$d notes</item>
+    </plurals>
+    <string name="sync_banner_offline_details">Changes are saved locally on this device and will sync automatically when you reconnect.</string>
+    <string name="sync_banner_syncing_details">Syncing your latest changes to Simplenote.</string>
+    <string name="sync_banner_expand">Show sync details</string>
+    <string name="sync_banner_collapse">Hide sync details</string>
+    <string name="sync_chip_offline">Offline</string>
+    <string name="sync_chip_syncing">Syncing</string>
+    <string name="sync_chip_synced">Synced</string>
+    <string name="sync_chip_content_description">%1$s. Tap to view note sync info</string>
+    <string name="sync_status_pending">Pending sync</string>
+    <string name="sync_status_offline_pending">Offline · Pending sync</string>
+
     <string name="share_sign_in_required">Sign in to save your shared note</string>
     <string name="share_error_create_note_failed">Couldn\'t save shared note</string>
 </resources>

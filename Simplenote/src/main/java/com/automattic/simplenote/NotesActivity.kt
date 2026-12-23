@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
@@ -17,8 +18,10 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.Window
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResult
@@ -35,9 +38,11 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.core.os.BundleCompat
 import androidx.core.view.GravityCompat
 import androidx.core.view.MenuCompat
+import androidx.core.view.ViewCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.analytics.AnalyticsTracker
@@ -66,6 +71,9 @@ import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.hasUnstoredChanges
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.SyncConnectionState
+import com.automattic.simplenote.repositories.SyncStatusRepository
+import com.automattic.simplenote.repositories.SyncStatusState
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SearchQueryBuilder.Companion.TAG_PREFIX
@@ -104,6 +112,9 @@ import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import org.wordpress.passcodelock.AppLockManager
 import javax.inject.Inject
 
@@ -196,7 +207,19 @@ class NotesActivity :
     lateinit var notesRepository: NotesRepository
 
     @Inject
+    lateinit var syncStatusRepository: SyncStatusRepository
+
+    @Inject
     lateinit var pendingShareStore: PendingShareStore
+
+    private var mSyncStatusBanner: View? = null
+    private var mSyncStatusBannerHeader: View? = null
+    private var mSyncStatusBannerIcon: ImageView? = null
+    private var mSyncStatusBannerText: TextView? = null
+    private var mSyncStatusBannerChevron: ImageView? = null
+    private var mSyncStatusBannerDetails: TextView? = null
+    private var mIsSyncBannerExpanded = false
+    private var mSyncBannerMessage = 0
     private var mNavigationTagsStream: NavigationTagsStream? = null
     private var mNotesActivityStreams: NotesActivityStreams? = null
 
@@ -226,6 +249,7 @@ class NotesActivity :
 
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
+        configureSyncStatusBanner()
         configureNavigationDrawer(toolbar)
         mIsFirstNotePending = savedInstanceState?.getBoolean(STATE_FIRST_NOTE_PENDING) ?: true
         mIsLoginScreenOpen = savedInstanceState?.getBoolean(STATE_LOGIN_SCREEN_OPEN) ?: false
@@ -299,6 +323,119 @@ class NotesActivity :
 
         mSimperium.setOnUserCreatedListener(this)
         mSimperium.setUserStatusChangeListener(this)
+    }
+
+    private fun configureSyncStatusBanner() {
+        mSyncStatusBanner = findViewById(R.id.sync_status_banner)
+        mSyncStatusBannerHeader = findViewById(R.id.sync_status_banner_header)
+        mSyncStatusBannerIcon = findViewById(R.id.sync_status_banner_icon)
+        mSyncStatusBannerText = findViewById(R.id.sync_status_banner_text)
+        mSyncStatusBannerChevron = findViewById(R.id.sync_status_banner_chevron)
+        mSyncStatusBannerDetails = findViewById(R.id.sync_status_banner_details)
+
+        mSyncStatusBannerHeader?.setOnClickListener {
+            mIsSyncBannerExpanded = !mIsSyncBannerExpanded
+            updateSyncBannerExpansion()
+        }
+
+        renderSyncStatusBanner(syncStatusRepository.syncState.value)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var shown: SyncStatusState? = null
+                var shownAt = 0L
+                syncStatusRepository.syncState.collectLatest { state ->
+                    // Only the count waits. A newer state starts the wait again, which still ends at the same time.
+                    val last = shown
+                    if (last != null && last.connectionState == state.connectionState &&
+                        (last.pendingCount == 0) == (state.pendingCount == 0)
+                    ) {
+                        delay(shownAt + SYNC_COUNT_INTERVAL_MILLIS - SystemClock.uptimeMillis())
+                    }
+                    renderSyncStatusBanner(state)
+                    shown = state
+                    shownAt = SystemClock.uptimeMillis()
+                }
+            }
+        }
+    }
+
+    private fun renderSyncStatusBanner(state: SyncStatusState) {
+        val banner = mSyncStatusBanner ?: return
+        if (!state.shouldShowBanner) {
+            mIsSyncBannerExpanded = false
+            banner.visibility = View.GONE
+            // So that the same words are new, and announced, the next time the banner shows.
+            mSyncStatusBannerText?.text = ""
+            mSyncStatusBannerDetails?.visibility = View.GONE
+            mSyncStatusBannerChevron?.rotation = 0f
+            return
+        }
+
+        banner.visibility = View.VISIBLE
+        val isOffline = state.connectionState == SyncConnectionState.OFFLINE
+        val pendingCount = state.pendingCount
+        // Nothing is sent without an accepted login, so nothing is syncing and there are no details to give.
+        val isHeld = !isOffline && userIsUnauthorized()
+
+        val headerBgAttr = if (isOffline) R.attr.syncOfflineSurfaceColor else R.attr.colorSecondaryContainer
+        val detailsBgAttr = if (isOffline) R.attr.syncOfflineDetailsSurfaceColor else R.attr.colorSurfaceContainerLow
+        val textColorAttr = if (isOffline) R.attr.syncOfflineOnSurfaceColor else R.attr.colorOnSurface
+        val iconColorAttr = if (isOffline) R.attr.syncOfflineIconColor else R.attr.colorOnSecondaryContainer
+
+        val headerBg = ThemeUtils.getColorFromAttribute(this, headerBgAttr)
+        val detailsBg = ThemeUtils.getColorFromAttribute(this, detailsBgAttr)
+        val textColor = ThemeUtils.getColorFromAttribute(this, textColorAttr)
+        val iconColor = ThemeUtils.getColorFromAttribute(this, iconColorAttr)
+
+        mSyncStatusBannerHeader?.setBackgroundColor(headerBg)
+        mSyncStatusBannerDetails?.setBackgroundColor(detailsBg)
+        mSyncStatusBannerText?.setTextColor(textColor)
+        mSyncStatusBannerDetails?.setTextColor(textColor)
+        val icon = if (isOffline || isHeld) R.drawable.ic_cloud_off_16dp else R.drawable.ic_sync_16dp
+        mSyncStatusBannerIcon?.setImageResource(icon)
+        mSyncStatusBannerIcon?.imageTintList = ColorStateList.valueOf(iconColor)
+        mSyncStatusBannerChevron?.imageTintList = ColorStateList.valueOf(textColor)
+
+        val message = when {
+            isOffline && pendingCount > 0 -> R.plurals.sync_banner_offline_pending
+            isOffline -> R.string.sync_banner_offline
+            isHeld -> R.string.sync_status_pending
+            else -> R.plurals.sync_banner_syncing
+        }
+        val bannerText = when (message) {
+            R.plurals.sync_banner_offline_pending, R.plurals.sync_banner_syncing ->
+                resources.getQuantityString(message, pendingCount, pendingCount)
+            else -> getString(message)
+        }
+        mSyncStatusBannerText?.let {
+            if (it.text.toString() != bannerText) {
+                // A new count alone isn't read out: a large sync would not stop talking.
+                it.accessibilityLiveRegion = if (it.text.isNotEmpty() && message == mSyncBannerMessage) {
+                    View.ACCESSIBILITY_LIVE_REGION_NONE
+                } else {
+                    View.ACCESSIBILITY_LIVE_REGION_POLITE
+                }
+                it.text = bannerText
+            }
+        }
+        mSyncBannerMessage = message
+        mSyncStatusBannerDetails?.setText(
+            if (isOffline) R.string.sync_banner_offline_details else R.string.sync_banner_syncing_details
+        )
+
+        if (isHeld) mIsSyncBannerExpanded = false
+        mSyncStatusBannerHeader?.isClickable = !isHeld
+        mSyncStatusBannerChevron?.visibility = if (isHeld) View.GONE else View.VISIBLE
+        updateSyncBannerExpansion()
+    }
+
+    private fun updateSyncBannerExpansion() {
+        mSyncStatusBannerDetails?.visibility = if (mIsSyncBannerExpanded) View.VISIBLE else View.GONE
+        mSyncStatusBannerChevron?.rotation = if (mIsSyncBannerExpanded) 180f else 0f
+        mSyncStatusBannerHeader?.let { header ->
+            val action = if (mIsSyncBannerExpanded) R.string.sync_banner_collapse else R.string.sync_banner_expand
+            ViewCompat.setStateDescription(header, if (header.isClickable) getString(action) else null)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1799,6 +1936,8 @@ class NotesActivity :
     }
 
     override fun onUserStatusChange(status: User.Status) {
+        // The banner depends on whether the login is accepted.
+        runOnUiThread { renderSyncStatusBanner(syncStatusRepository.syncState.value) }
         when (status) {
             // successfully used access token to connect to simperium bucket
             User.Status.AUTHORIZED -> runOnUiThread {
@@ -2400,6 +2539,7 @@ class NotesActivity :
     }
 
     companion object {
+        private const val SYNC_COUNT_INTERVAL_MILLIS = 3_000L
         const val TAG_NOTE_LIST = "noteList"
         const val TAG_NOTE_EDITOR = "noteEditor"
 

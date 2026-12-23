@@ -25,13 +25,18 @@ import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnPreDraw
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
@@ -58,6 +63,8 @@ import com.google.android.material.snackbar.Snackbar
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Collections
 import javax.inject.Inject
@@ -74,6 +81,9 @@ import javax.inject.Inject
 class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listener {
     @Inject
     lateinit var notesBucket: Bucket<Note>
+
+    @Inject
+    lateinit var syncStatusRepository: SyncStatusRepository
 
     internal lateinit var mNotesAdapter: NoteListAdapter
     private var actionMode: ActionMode? = null
@@ -117,6 +127,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     // The selected tag under its new name, until its list comes.
     private var renamedTag: NoteFilter? = null
+    private var markedNoteKeys: Set<String> = emptySet()
     private val selectedKeys = linkedSetOf<String>()
 
     /**
@@ -692,6 +703,20 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 (getActivity() as? NotesActivity)?.updateSearchHint(scope)
             }
         }
+
+        markedNoteKeys = syncStatusRepository.syncState.value.markedNoteKeys
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                syncStatusRepository.syncState.collect { state ->
+                    if (markedNoteKeys != state.markedNoteKeys) {
+                        markedNoteKeys = state.markedNoteKeys
+                        submitAdapterRows()
+                        // The flow keeps only the latest, so a backlog resubmits the list at most this often.
+                        delay(SYNC_ROWS_INTERVAL_MILLIS)
+                    }
+                }
+            }
+        }
     }
 
     override fun onDestroyView() {
@@ -943,7 +968,14 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             sortOrder,
         )
 
-        val rows = currentItems.map { item -> NoteListRow(item, config, isRowActivated(item.simperiumKey)) }
+        val rows = currentItems.map { item ->
+            NoteListRow(
+                item = item,
+                displayConfig = config,
+                isActivated = isRowActivated(item.simperiumKey),
+                isPendingSync = markedNoteKeys.contains(item.simperiumKey),
+            )
+        }
 
         mNotesAdapter.submitList(rows, this::onRowsCommitted)
     }
@@ -1377,6 +1409,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     companion object {
         private const val MAX_TAG_CHIPS = 20
         private const val AWAITING_ACCESSIBILITY_FOCUS = "awaiting-accessibility-focus"
+        private const val SYNC_ROWS_INTERVAL_MILLIS = 500L
         private const val STATE_ACTIVATED_NOTE_ID = "activated_note_id"
         const val ACTION_NEW_NOTE = "com.automattic.simplenote.NEW_NOTE"
 

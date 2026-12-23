@@ -347,6 +347,17 @@ class Note : BucketObject {
 
     override fun isModified(): Boolean = mIsQueued || super.isModified()
 
+    /**
+     * Whether the server has not taken the note as it is. Reading a stored note fills in the schema's defaults, which
+     * the server's copy may lack, so those alone are not a difference.
+     */
+    fun differsFromServer(): Boolean {
+        if (isNew) return true
+        if (!isModified) return false
+        val schema = bucket?.schema as? Schema ?: return true
+        return !JSONDiff.equals(JSONObject(diffableValue.toString()), schema.withDefaults(unmodifiedValue))
+    }
+
     /** A copy whose save the bucket always reports, which it otherwise does only for a modified note. */
     internal fun copyForQueue(): Note {
         val copy = copy()
@@ -674,6 +685,9 @@ class Note : BucketObject {
 
             return super.buildWithDefaults(key, properties)
         }
+
+        internal fun withDefaults(properties: JSONObject): JSONObject =
+            JSONObject(properties.toString()).also { updateDefaultValues(it) }
 
         override fun update(note: Note, properties: JSONObject) {
             note.properties = properties

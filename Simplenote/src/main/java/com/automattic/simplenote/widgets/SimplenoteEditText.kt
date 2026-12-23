@@ -506,8 +506,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         } else {
             null
         }
-        @Suppress("DEPRECATION")
-        Handler().post {
+        Handler(Looper.getMainLooper()).post {
             if (newImageSpan != null) {
                 // ImageSpans are static, so we need to remove the old one and replace :|
                 editable.setSpan(newImageSpan, checkboxStart, checkboxEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -702,47 +701,65 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
     // Replaces any CheckableSpans with their markdown counterpart (e.g. '- [ ]')
     open val plainTextContent: String
-        get() {
-            if (text == null) {
-                return ""
-            }
-
-            val content = SpannableStringBuilder(text)
-            val spans = content.getSpans(0, content.length, CheckableSpan::class.java)
-            for (span in spans) {
-                val start = content.getSpanStart(span)
-                val end = content.getSpanEnd(span)
-                content.replace(
-                    start,
-                    end,
-                    if (span.isChecked) ChecklistUtils.CHECKED_MARKDOWN else ChecklistUtils.UNCHECKED_MARKDOWN
-                )
-            }
-
-            return content.toString()
-        }
+        get() = serializeChecklists(ChecklistUtils.CHECKED_MARKDOWN, ChecklistUtils.UNCHECKED_MARKDOWN)
 
     // Replaces any CheckableSpans with their markdown preview counterpart (e.g. '- [⨯]')
     open val previewTextContent: String
-        get() {
-            if (text == null) {
-                return ""
-            }
+        get() = serializeChecklists(ChecklistUtils.CHECKED_MARKDOWN_PREVIEW, ChecklistUtils.UNCHECKED_MARKDOWN)
 
-            val content = SpannableStringBuilder(text)
-            val spans = content.getSpans(0, content.length, CheckableSpan::class.java)
-            for (span in spans) {
-                val start = content.getSpanStart(span)
-                val end = content.getSpanEnd(span)
-                content.replace(
-                    start,
-                    end,
-                    if (span.isChecked) ChecklistUtils.CHECKED_MARKDOWN_PREVIEW else ChecklistUtils.UNCHECKED_MARKDOWN
-                )
-            }
-
-            return content.toString()
+    private fun serializeChecklists(checkedMarker: String, uncheckedMarker: String): String {
+        val editable = text ?: return ""
+        val length = editable.length
+        val spans = editable.getSpans(0, length, CheckableSpan::class.java)
+        if (spans.isNullOrEmpty()) {
+            return editable.toString()
         }
+
+        val entries = ArrayList<ChecklistSpanEntry>(spans.size)
+        for (span in spans) {
+            val start = editable.getSpanStart(span)
+            val end = editable.getSpanEnd(span)
+            if (start >= 0 && start <= length && end >= start) {
+                entries.add(ChecklistSpanEntry(start, minOf(end, length), span.isChecked))
+            }
+        }
+        if (entries.isEmpty()) {
+            return editable.toString()
+        }
+
+        entries.sort()
+
+        val builder = StringBuilder(length + entries.size * 4)
+        var cursor = 0
+        for (entry in entries) {
+            if (entry.start < cursor) {
+                if (entry.end > cursor) {
+                    cursor = entry.end
+                }
+                continue
+            }
+            if (entry.start > cursor) {
+                builder.append(editable, cursor, entry.start)
+            }
+            builder.append(if (entry.isChecked) checkedMarker else uncheckedMarker)
+            cursor = entry.end
+        }
+        if (cursor < length) {
+            builder.append(editable, cursor, length)
+        }
+        return builder.toString()
+    }
+
+    private class ChecklistSpanEntry(
+        val start: Int,
+        val end: Int,
+        val isChecked: Boolean
+    ) : Comparable<ChecklistSpanEntry> {
+        override fun compareTo(other: ChecklistSpanEntry): Int {
+            val startCmp = start.compareTo(other.start)
+            return if (startCmp != 0) startCmp else end.compareTo(other.end)
+        }
+    }
 
     open fun processChecklists() {
         if (text == null || text.length == 0 || context == null) {

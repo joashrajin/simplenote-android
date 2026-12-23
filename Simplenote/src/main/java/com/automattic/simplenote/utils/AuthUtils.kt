@@ -5,12 +5,28 @@ import android.net.Uri
 import android.util.Base64
 import com.automattic.simplenote.AccountStreams
 import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.simperium.Simperium
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import org.wordpress.passcodelock.AppLockManager
 import java.nio.charset.StandardCharsets
 
 object AuthUtils {
     @JvmStatic
     fun logOut(context: Context) {
+        // Text shared while logged out waits for the next login, and the note list logs out on its way to the login
+        // screen. That logout ends no login. One that does also drops a share that was not saved in it yet, so that
+        // the share can't end up in the next account.
+        val pendingShares = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            PendingSharesEntryPoint::class.java
+        )
+        if (pendingShares.simperium().user.hasStoredLogin()) {
+            pendingShares.pendingShareStore().clear()
+        }
+
         // The data core — Simperium deauth, bucket reset/stop sequence, WordPress-token and
         // per-account preference clears — lives in AccountRepository.logout; the bridge runs it
         // to completion on the main thread before returning (see AccountStreams).
@@ -57,4 +73,11 @@ object AuthUtils {
 
     const val EMAIL_QUERY = "email"
     const val TOKEN_QUERY = "token"
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface PendingSharesEntryPoint {
+    fun simperium(): Simperium
+    fun pendingShareStore(): PendingShareStore
 }

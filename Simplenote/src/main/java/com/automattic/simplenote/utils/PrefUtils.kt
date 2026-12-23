@@ -123,6 +123,12 @@ object PrefUtils {
         }
     }
 
+    // The value is only stored once Settings has been opened, so this shares the default of the switch there.
+    @JvmStatic
+    fun isDetectLinksEnabled(context: Context): Boolean {
+        return getBoolPref(context, PREF_DETECT_LINKS, context.resources.getBoolean(R.bool.detect_links_default))
+    }
+
     @JvmStatic
     fun versionInfo(): CharSequence {
         return if (BuildConfig.DEBUG) {

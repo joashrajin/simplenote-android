@@ -97,6 +97,7 @@ class NotesActivityTabletPaneStaleSaveTest {
             waitUntil("the newer note is stored") { storedContent(OPEN_KEY) == NEWER_CONTENT }
         }
         runAutosave()
+        waitForLateSaves()
 
         assertEquals(NEWER_CONTENT, settledStoredContent(OPEN_KEY))
         assertEquals(OPEN_KEY, paneKey())
@@ -116,6 +117,7 @@ class NotesActivityTabletPaneStaleSaveTest {
             waitUntil("the widget edit is stored") { storedContent(OPEN_KEY) == WIDGET_CONTENT }
         }
         runAutosave()
+        waitForLateSaves()
 
         assertEquals(WIDGET_CONTENT, settledStoredContent(OPEN_KEY))
         assertEquals(OPEN_KEY, paneKey())
@@ -133,6 +135,7 @@ class NotesActivityTabletPaneStaleSaveTest {
             waitUntil("the newer note is stored") { storedContent(OPEN_KEY) == NEWER_CONTENT }
         }
         selectInList(OTHER_KEY)
+        waitForLateSaves()
 
         assertEquals(NEWER_CONTENT, settledStoredContent(OPEN_KEY))
         assertEquals(OTHER_CONTENT, paneText())
@@ -154,6 +157,7 @@ class NotesActivityTabletPaneStaleSaveTest {
         runAutosave()
         waitUntil("the local edit is stored as a new note") { storedNoteKeyWithContent(LOCAL_CONTENT) != null }
         settle()
+        waitForLateSaves()
 
         assertEquals(NEWER_CONTENT, storedContent(OPEN_KEY))
         assertEquals(3, application.mBuckets.notes.count())
@@ -181,6 +185,7 @@ class NotesActivityTabletPaneStaleSaveTest {
         // The next keystroke saves the text the pane shows.
         editor().append("!")
         runAutosave()
+        waitForLateSaves()
         assertEquals("$TYPED_CONTENT!", settledStoredContent(OPEN_KEY))
     }
 
@@ -198,6 +203,7 @@ class NotesActivityTabletPaneStaleSaveTest {
 
         store.catchUp()
         settle()
+        waitForLateSaves()
         val stored: Note = application.mBuckets.notes.get(OPEN_KEY)
         assertEquals(TYPED_CONTENT, stored.content)
         assertTrue(stored.tags.contains(TAG))
@@ -221,6 +227,7 @@ class NotesActivityTabletPaneStaleSaveTest {
         pane().onTagAdded(TAG)
         runAutosave()
         store.catchUp()
+        waitForLateSaves()
 
         assertEquals(WIDGET_CONTENT, settledStoredContent(OPEN_KEY))
         assertEquals(WIDGET_CONTENT, paneText())
@@ -238,6 +245,7 @@ class NotesActivityTabletPaneStaleSaveTest {
         settle()
         store.catchUp()
         settle()
+        waitForLateSaves()
 
         val stored: Note = application.mBuckets.notes.get(OPEN_KEY)
         assertEquals(TYPED_CONTENT, stored.content)
@@ -304,6 +312,7 @@ class NotesActivityTabletPaneStaleSaveTest {
         readGate.complete(Unit)
         settle()
         runAutosave()
+        waitForLateSaves()
 
         val stored: Note = application.mBuckets.notes.get(OPEN_KEY)
         assertEquals(NEWER_CONTENT, paneText())
@@ -452,6 +461,9 @@ class NotesActivityTabletPaneStaleSaveTest {
     // Lets the list query, a selection it triggers and the pane's note load run on their background threads.
     private fun settle() = RobolectricTestSync.settle(SETTLE_TIME)
 
+    // A stale save can also come late in real time, which the quiet time of settle() is too short to see.
+    private fun waitForLateSaves() = RobolectricTestSync.awaitQuiet(LATE_SAVE_QUIET)
+
     private fun waitUntil(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
         while (System.currentTimeMillis() < deadline) {
@@ -503,6 +515,7 @@ class NotesActivityTabletPaneStaleSaveTest {
 
     companion object {
         private val SETTLE_TIME = Duration.ofMillis(12_500)
+        private val LATE_SAVE_QUIET = Duration.ofMillis(1_500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val OPEN_KEY = "tablet-pane-open-note"
         private const val OTHER_KEY = "tablet-pane-other-note"

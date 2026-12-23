@@ -10,8 +10,14 @@ import java.time.Duration
  * and sees work that nothing keeps a handle to.
  *
  * It sees coroutines on Dispatchers.IO and Default, thread pools and executors, java.util.Timer tasks while they run
- * and Simperium's change threads. It doesn't see work that waits for a timer, so the quiet time has to be longer than
- * any real-time delay that matters. A wait that a test holds on a latch doesn't count as work.
+ * and Simperium's change threads. It doesn't see plain threads, HandlerThreads or ForkJoinPool. Simperium's four
+ * reindexers are plain threads that report INDEX on every bucket about a second after the application starts, so
+ * that can arrive after [settle].
+ *
+ * It doesn't see work that waits for a timer either, and the wait ends after 100 quiet ms. A test about a real-time
+ * delay has to pass [awaitQuiet] a longer quiet time or wait for the result itself.
+ *
+ * A wait that a test holds on a latch doesn't count as work, if it has no time limit and is made in the test class.
  *
  * A thread that was just handed a task still looks idle until the system runs it. So the quiet time also has to hold a
  * number of idle looks in a row, which stretches it when the test's own thread or the whole JVM is held up. That

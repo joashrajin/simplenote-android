@@ -17,6 +17,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
 
 /**
  * Logs out as the app does, over the Simperium client the app builds, with its own pool and database. Robolectric's
@@ -68,8 +69,9 @@ class LogoutWithWaitingSavesTest {
         while (System.currentTimeMillis() < deadline) {
             try {
                 notes.get(NEW_KEY)
-                // The pool's other threads can still be busy with the last of the old ones.
-                RobolectricTestSync.awaitQuiet(runMainLooper = false)
+                // The pool's other threads can still be busy with the last of the old ones, and BackgroundWrites' timer
+                // could store one again 200 ms later.
+                RobolectricTestSync.awaitQuiet(Duration.ofMillis(500), runMainLooper = false)
                 return
             } catch (_: BucketObjectMissingException) {
                 Thread.sleep(20)

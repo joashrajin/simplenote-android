@@ -30,6 +30,7 @@ import org.robolectric.shadows.ShadowToast
 import org.robolectric.shadows.ShadowWebView
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.time.Duration
 import java.util.Calendar
 import java.util.concurrent.CountDownLatch
 
@@ -70,6 +71,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
         changeInNewerEditor(older) { setMarkdown(it, true) }
         older.pause()
         settle()
+        waitForLateSaves()
 
         assertTrue(storedNote().isMarkdownEnabled)
     }
@@ -81,6 +83,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
         changeInNewerEditor(older) { setMarkdown(it, false) }
         older.pause()
         settle()
+        waitForLateSaves()
 
         assertEquals(false, storedNote().isMarkdownEnabled)
     }
@@ -107,6 +110,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
         ReflectionHelpers.callInstanceMethod<Unit>(editor(older), "saveNote")
 
         waitUntil("the typing is stored") { storedNote().content == NEW_CONTENT }
+        waitForLateSaves()
         assertTrue(storedNote().isMarkdownEnabled)
     }
 
@@ -119,6 +123,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
         editor(older).onTagAdded(TAG)
 
         waitUntil("the tag is stored") { storedNote().tags == listOf(TAG) }
+        waitForLateSaves()
         assertTrue(storedNote().isPinned)
     }
 
@@ -130,6 +135,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
         editor(older).onTagAdded(TAG)
 
         waitUntil("the tag is stored") { storedNote().tags == listOf(TAG) }
+        waitForLateSaves()
         assertTrue(storedNote().isDeleted)
     }
 
@@ -238,6 +244,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
 
         assertTrue(older.get().isFinishing)
         settle()
+        waitForLateSaves()
         assertEquals(emptyList<String>(), storedContents())
         assertEquals(
             application.getString(R.string.note_deleted_elsewhere_while_editing),
@@ -268,6 +275,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
         settle()
         editor.restart().resume()
         settle()
+        waitForLateSaves()
 
         assertEquals(emptyList<String>(), storedContents())
     }
@@ -383,6 +391,9 @@ class NoteEditorActivityNoteOpenTwiceTest {
     // Lets the editors' reads and saves, which run in the background, finish.
     private fun settle() = RobolectricTestSync.settle()
 
+    // A save that should not happen can also come late in real time, which settle() is too short to see.
+    private fun waitForLateSaves() = RobolectricTestSync.awaitQuiet(LATE_SAVE_QUIET)
+
     private fun waitUntil(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
         while (System.currentTimeMillis() < deadline) {
@@ -396,6 +407,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
     }
 
     companion object {
+        private val LATE_SAVE_QUIET = Duration.ofMillis(500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val NOTE_KEY = "note-key"
         private const val CONTENT = "Linked from another note"

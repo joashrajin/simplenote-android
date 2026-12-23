@@ -272,7 +272,7 @@ class SearchQueryBuilderTest {
         assertEquals(listOf("deleted NOT_EQUAL_TO true", fullTextMatch("TAG:work")), conditionsOf(query))
     }
 
-    // Sort clauses, as PrefUtils.sortNoteQuery emits them.
+    // Sort clauses for each preference sort order.
 
     private val expectedSorters = mapOf(
         SortOrder.MODIFIED_DESC to "modified DESCENDING",

@@ -16,6 +16,9 @@ interface TagsRepository {
     /** Saves every note that has [oldTag], so it can take seconds. Returns false if [tagName] can't be a tag. */
     suspend fun renameTag(tagName: String, oldTag: Tag): Boolean
 
+    /** The hash of the name that the tag [key] now goes by, if it was renamed or merged away on this device. */
+    fun renamedTo(key: String): String? = null
+
     /**
      * The keys of tags that are being renamed or deleted, and of the tags their notes are given. Meanwhile the old tag
      * is still listed although its notes have moved on, and the new one can be listed without a note count.

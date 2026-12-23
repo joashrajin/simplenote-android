@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 class SimperiumTagsRepository @Inject constructor(
@@ -42,6 +43,9 @@ class SimperiumTagsRepository @Inject constructor(
 
     private val tagChanges = MutableStateFlow(emptyList<TagChange>())
 
+    // The hash of the name each renamed or merged tag now goes by, by its old key. No hash is also a key.
+    private val renames = ConcurrentHashMap<String, String>()
+
     // One change at a time: a tag can be renamed again or deleted while notes are still being given it.
     private val tagChangeMutex = Mutex()
 
@@ -49,10 +53,15 @@ class SimperiumTagsRepository @Inject constructor(
         tagsBucket.addOnDeleteObjectListener { _, tag ->
             tagChanges.update { changes -> changes.filter { it.key != tag.simperiumKey } }
         }
-        tagsBucket.addOnNetworkChangeListener { _, type, _ ->
+        // A tag made again under an old name is a tag of its own.
+        tagsBucket.addOnSaveObjectListener { _, tag -> renames.remove(tag.simperiumKey) }
+        tagsBucket.addOnNetworkChangeListener { _, type, key ->
             // Logging out. A delete that isn't stored yet won't be reported.
             if (type == Bucket.ChangeType.RESET) {
                 tagChanges.value = emptyList()
+                renames.clear()
+            } else if (type == Bucket.ChangeType.INSERT) {
+                key?.let(renames::remove)
             }
         }
     }
@@ -87,11 +96,27 @@ class SimperiumTagsRepository @Inject constructor(
         TagUtils.getCanonicalFromLexical(tagsBucket, tagName) ?: tagName
     }
 
+    override fun renamedTo(key: String): String? = renames[key]
+
+    private fun recordRename(key: String, newHash: String) {
+        // Tags renamed into this one before go on with it.
+        for (entry in renames.entries) {
+            if (entry.value == key) {
+                entry.setValue(newHash)
+            }
+        }
+        renames[key] = newHash
+        // A tag of the new name exists, so its key leads nowhere. This also drops a change of case alone.
+        renames.remove(newHash)
+    }
+
     override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean {
         var isRenamed = false
         changeTagOnNotes(TagChange(oldTag.simperiumKey, TagUtils.hashTag(tagName))) {
             try {
                 val index = (if (oldTag.hasIndex()) oldTag.index else null) ?: tagsBucket.count()
+                // Before the old tag is deleted, which is when the screens start to look for it.
+                recordRename(oldTag.simperiumKey, TagUtils.hashTag(tagName))
                 val isOldTagDeleted = oldTag.renameTo(oldTag.name, tagName, index, notesBucket)
                 isRenamed = true
                 isOldTagDeleted

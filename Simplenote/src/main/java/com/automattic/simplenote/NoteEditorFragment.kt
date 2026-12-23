@@ -425,6 +425,9 @@ class NoteEditorFragment :
     private var mPublishNoteKey: String? = null
     private var mHideActionOnSuccess = false
 
+    // The published tag to put back if no confirmation comes, or null when the request changed nothing.
+    private var mPublishRestoreValue: Boolean? = null
+
     // Resets note publish status if Simperium never returned the new publish status
     private val mPublishTimeoutRunnable = Runnable {
         if (!isAdded) return@Runnable
@@ -435,8 +438,10 @@ class NoteEditorFragment :
                 return@runOnUiThread
             }
 
-            note.isPublished = !note.isPublished
-            note.save()
+            mPublishRestoreValue?.let {
+                note.isPublished = it
+                note.save()
+            }
 
             updatePublishedState(false)
         }
@@ -850,6 +855,7 @@ class NoteEditorFragment :
         }
 
         val note = readSettingsChangedElsewhere(openNote)
+        updateShareSheet()
 
         if (note.isMarkdownEnabled != mIsMarkdownEnabled) {
             mIsMarkdownEnabled = note.isMarkdownEnabled
@@ -2216,6 +2222,14 @@ class NoteEditorFragment :
         return key != null && key == mNote?.simperiumKey
     }
 
+    private fun updateShareSheet() {
+        val note = mNote ?: return
+
+        if (mShareSheetNoteKey == note.simperiumKey) {
+            findShareBottomSheet()?.updatePublishedState(note.isPublished, note.publishedUrl)
+        }
+    }
+
     fun onSharePublishClicked() {
         if (isShareSheetForOpenNote()) {
             publishNote()
@@ -2650,6 +2664,10 @@ class NoteEditorFragment :
             // reset publish status in 20 seconds if we don't hear back from Simperium. Armed
             // before the write launches so the onPause disarm and the remote-confirm cancel
             // always run after the arm, as they did around the legacy synchronous save.
+            val wasPublished = isTaggedPublished(mNote!!)
+            mPublishRestoreValue = wasPublished.takeIf { it != isPublished }
+            // Only the latest request's timeout runs.
+            mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
             mPublishTimeoutHandler?.postDelayed(mPublishTimeoutRunnable, PUBLISH_TIMEOUT)
             mPublishNoteKey = mNote!!.simperiumKey
 
@@ -2657,6 +2675,14 @@ class NoteEditorFragment :
                 // The pane may show another note by the time the publish is stored.
                 if (refreshed != null && refreshed.simperiumKey == mNote?.simperiumKey) {
                     mNote = refreshed
+
+                    // An unchanged note is not sent, so no confirmation comes for a state it already has.
+                    if (wasPublished == isPublished && refreshed.isPublished == isPublished) {
+                        mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
+                        // Undo would take back something this request did not do.
+                        mHideActionOnSuccess = true
+                        updatePublishedState(true)
+                    }
                 }
             }
 
@@ -2666,6 +2692,17 @@ class NoteEditorFragment :
                 "publish_note_button"
             )
         }
+    }
+
+    // The menu and the share sheet may be behind the stored note, e.g. after a change made on another device.
+    private fun isTaggedPublished(note: Note): Boolean {
+        val newest = try {
+            mNotesBucket.getNewest(note.simperiumKey)
+        } catch (exception: BucketObjectMissingException) {
+            note
+        }
+
+        return newest.hasSystemTag(Note.PUBLISHED_TAG)
     }
 
     private fun updatePublishedState(isSuccess: Boolean) {
@@ -2886,6 +2923,7 @@ class NoteEditorFragment :
         mPublishTimeoutHandler?.removeCallbacks(mPublishTimeoutRunnable)
 
         updateNote(refreshed)
+        updateShareSheet()
         updatePublishedState(true)
     }
 
@@ -3044,9 +3082,7 @@ class NoteEditorFragment :
         linkifyEditorContent()
         mIsLoadingNote = false
 
-        if (mNote != null && mShareSheetNoteKey == mNote!!.simperiumKey) {
-            findShareBottomSheet()?.updatePublishedState(mNote!!.isPublished, mNote!!.publishedUrl)
-        }
+        updateShareSheet()
         reloadHistoryOfRebuiltSheet()
     }
 

@@ -424,7 +424,7 @@ class Note : BucketObject {
         mContentPreview = contentPreview
     }
 
-    private fun hasSystemTag(tag: String): Boolean {
+    internal fun hasSystemTag(tag: String): Boolean {
         if (TextUtils.isEmpty(tag)) return false
 
         val tags = getSystemTags()

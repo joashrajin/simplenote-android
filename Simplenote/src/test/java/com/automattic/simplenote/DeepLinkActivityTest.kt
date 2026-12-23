@@ -7,13 +7,19 @@ import android.net.Uri
 import android.os.Looper
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.screenshottest.ScreenshotAccountRepository
+import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.utils.LoginLinkRequests
+import com.automattic.simplenote.utils.PrefUtils
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,11 +30,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowToast
 
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -41,9 +50,11 @@ class DeepLinkActivityTest {
 
     @After
     fun resetSignedInState() {
+        ScreenshotDataOverrides.notesRepository = null
         ScreenshotAccountRepository.loggedIn = false
         ScreenshotAccountRepository.tokenLogins.clear()
         LoginLinkRequests.clear(context)
+        PreferenceManager.getDefaultSharedPreferences(context).edit().remove(PrefUtils.PREF_ACCOUNT_REQUIRED).commit()
     }
 
     @Test
@@ -266,6 +277,108 @@ class DeepLinkActivityTest {
         val activity = launch(AUTH_CODE_LINK)
 
         assertShowsUnrequestedWarning(activity)
+    }
+
+    @Test
+    fun noteLinkOpensNoteEditorOnPhoneWhenSignedIn() {
+        ScreenshotAccountRepository.loggedIn = true
+        val note = Note("abc-123").apply {
+            isMarkdownEnabled = true
+            isPreviewEnabled = true
+        }
+        val repository = mock<NotesRepository>()
+        runBlocking {
+            org.mockito.Mockito.`when`(repository.getNote("abc-123")).thenReturn(note)
+        }
+        ScreenshotDataOverrides.notesRepository = repository
+
+        val activity = launch("simplenote://note/abc-123")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val startedIntent = shadowOf(activity).nextStartedActivity
+        assertNotNull(startedIntent)
+        assertEquals(NoteEditorActivity::class.java.name, startedIntent.component?.className)
+        assertEquals("abc-123", startedIntent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID))
+        assertTrue(startedIntent.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false))
+        assertTrue(startedIntent.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false))
+        assertEquals(
+            Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK,
+            startedIntent.flags and (Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    @Config(qualifiers = "large-land")
+    fun noteLinkOpensNotesActivityWithNoteIdOnLargeScreenLandscapeTablet() {
+        ScreenshotAccountRepository.loggedIn = true
+        val note = Note("tablet-note-1").apply {
+            isDeleted = true
+        }
+        val repository = mock<NotesRepository>()
+        runBlocking {
+            org.mockito.Mockito.`when`(repository.getNote("tablet-note-1")).thenReturn(note)
+        }
+        ScreenshotDataOverrides.notesRepository = repository
+
+        val activity = launch("simplenote://note/tablet-note-1")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val startedIntent = shadowOf(activity).nextStartedActivity
+        assertNotNull(startedIntent)
+        assertEquals("tablet-note-1", startedIntent.getStringExtra(NotesActivity.KEY_OPEN_NOTE_ID))
+        assertNotEquals(NoteEditorActivity::class.java.name, startedIntent.component?.className)
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    fun malformedNoteLinkShowsOpenNoteErrorAndOpensNotesActivity() {
+        ScreenshotAccountRepository.loggedIn = true
+
+        val activity = launch("simplenote://note/invalid!id")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(activity.getString(R.string.open_note_error), ShadowToast.getTextOfLatestToast())
+        val startedIntent = shadowOf(activity).nextStartedActivity
+        assertNotNull(startedIntent)
+        assertNotEquals(NoteEditorActivity::class.java.name, startedIntent.component?.className)
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    fun missingNoteLinkShowsOpenNoteErrorAndOpensNotesActivity() {
+        ScreenshotAccountRepository.loggedIn = true
+        val repository = mock<NotesRepository>()
+        runBlocking {
+            org.mockito.Mockito.`when`(repository.getNote("missing-id")).thenReturn(null)
+        }
+        ScreenshotDataOverrides.notesRepository = repository
+
+        val activity = launch("simplenote://note/missing-id")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(activity.getString(R.string.open_note_error), ShadowToast.getTextOfLatestToast())
+        val startedIntent = shadowOf(activity).nextStartedActivity
+        assertNotNull(startedIntent)
+        assertNotEquals(NoteEditorActivity::class.java.name, startedIntent.component?.className)
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    fun noteLinkWhileSignedOutWithAccountRequiredRoutesToNotesActivity() {
+        ScreenshotAccountRepository.loggedIn = false
+        PreferenceManager.getDefaultSharedPreferences(context).edit()
+            .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, true)
+            .commit()
+
+        val activity = launch("simplenote://note/abc-123")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val startedIntent = shadowOf(activity).nextStartedActivity
+        assertNotNull(startedIntent)
+        assertNotEquals(NoteEditorActivity::class.java.name, startedIntent.component?.className)
+        assertNull(startedIntent.getStringExtra(NotesActivity.KEY_OPEN_NOTE_ID))
+        assertTrue(activity.isFinishing)
     }
 
     private fun dialogMessage(): String =

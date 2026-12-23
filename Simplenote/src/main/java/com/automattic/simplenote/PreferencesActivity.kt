@@ -30,10 +30,7 @@ class PreferencesActivity : ThemedAppCompatActivity() {
         val preferencesTag = "tag_preferences"
         val passcodeTag = "tag_passcode"
         if (savedInstanceState == null) {
-            val passcodeArgs = Bundle()
-            passcodeArgs.putBoolean(PasscodePreferenceFragmentCompat.KEY_SHOULD_INFLATE, false)
             passcodePreferenceFragment = PasscodePreferenceFragmentCompat()
-            passcodePreferenceFragment.arguments = passcodeArgs
 
             preferencesFragment = PreferencesFragment()
             supportFragmentManager.beginTransaction()

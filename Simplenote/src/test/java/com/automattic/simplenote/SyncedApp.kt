@@ -141,15 +141,18 @@ class SyncedApp(
 
     /** The changes in [bucket] that were sent and not answered, by key. */
     fun sentChanges(bucket: String): Map<String, Change> =
-        ReflectionHelpers.getField<Map<String, Change>>(processor(bucket), "mPendingChanges").toMap()
+        copy(ReflectionHelpers.getField<Map<String, Change>>(processor(bucket), "mPendingChanges")) { it.toMap() }
 
     /** The changes in [bucket] that wait to be sent. */
     fun queuedChanges(bucket: String): List<Change> =
-        ReflectionHelpers.getField<List<Change>>(processor(bucket), "mLocalQueue").toList()
+        copy(ReflectionHelpers.getField<List<Change>>(processor(bucket), "mLocalQueue")) { it.toList() }
 
     /** The changes that the server sent to [bucket] and its thread hasn't handled. */
     fun receivedChanges(bucket: String): List<JSONObject> =
-        ReflectionHelpers.getField<List<JSONObject>>(processor(bucket), "mRemoteQueue").toList()
+        copy(ReflectionHelpers.getField<List<JSONObject>>(processor(bucket), "mRemoteQueue")) { it.toList() }
+
+    // Simperium's collections are synchronized ones, which their threads go on changing.
+    private fun <T : Any, R> copy(collection: T, copy: (T) -> R): R = synchronized(collection) { copy(collection) }
 
     private fun waitingChanges(bucket: String): List<Change> = sentChanges(bucket).values + queuedChanges(bucket)
 

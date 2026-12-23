@@ -168,6 +168,9 @@ class FakeSimperiumServer : ConnectionProvider {
         }
     }
 
+    /** What [holdsReplies] kept is gone, as with a connection that was lost. */
+    fun loseReplies() = heldReplies.clear()
+
     private fun apply(account: Account, bucket: String, change: JSONObject, client: String): JSONObject {
         val key = change.getString("id")
         val entities = account.entitiesOf(bucket)

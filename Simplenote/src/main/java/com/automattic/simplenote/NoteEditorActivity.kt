@@ -72,7 +72,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
+import org.wordpress.passcodelock.PasscodeUnlockActivity
 import java.util.Arrays
 import java.util.LinkedHashSet
 import java.util.LinkedList
@@ -90,6 +92,14 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mNumberPosition: RobotoMediumTextView? = null
     private var mNumberTotal: RobotoMediumTextView? = null
     private var mNoteId: String? = null
+
+    // Set on resume, when the lock has had its say. The exemption can end or move while this stays resumed.
+    var isResumedWithoutPasscode = false
+        private set
+
+    // Until the next resume, a second tap on a link would stack another note and passcode screen.
+    var isAskingForPasscode = false
+        private set
     val currentNoteId: String?
         get() = mNoteId ?: intent?.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
     private var mTabLayout: TabLayout? = null
@@ -543,7 +553,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         super.onPause()
 
         if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
-            AppLockManager.getInstance().getAppLock()!!.setExemptActivities(null)
+            AppLockManager.getInstance().getAppLock()!!.clearExemption(taskId)
         }
 
         AppLog.add(Type.SCREEN, "Paused (NoteEditorActivity)")
@@ -581,8 +591,26 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         }
     }
 
+    /**
+     * Asks for the passcode over a screen this shared note's editor has just started. Asked from here: the lock's own
+     * resume check would open it in the app's other task, if there is one.
+     */
+    fun askForPasscodeIfResumedWithoutIt() {
+        val appLock = AppLockManager.getInstance().getAppLock()
+        if (!isResumedWithoutPasscode || appLock?.isPasswordLocked() != true) {
+            return
+        }
+        appLock.forcePasswordLock()
+        // The share left no grace period, and the resume after the unlock needs one.
+        appLock.setOneTimeTimeout(AbstractAppLock.DEFAULT_TIMEOUT_S)
+        isAskingForPasscode = true
+        startActivity(Intent(this, PasscodeUnlockActivity::class.java))
+    }
+
     override fun onResume() {
         super.onResume()
+        isResumedWithoutPasscode = AppLockManager.getInstance().getAppLock()?.isExempt(this) == true
+        isAskingForPasscode = false
 
         // Opened from a widget or a link, the editor can sit in a task of its own and outlive a logout elsewhere.
         // Its note belongs to the account that logged out, so the note list, which asks for a login, takes its place.

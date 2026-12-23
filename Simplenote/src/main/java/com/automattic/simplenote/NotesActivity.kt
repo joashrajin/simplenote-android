@@ -112,10 +112,12 @@ import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
+import org.wordpress.passcodelock.AbstractAppLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.wordpress.passcodelock.AppLockManager
+import org.wordpress.passcodelock.PasscodeUnlockActivity
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -142,6 +144,7 @@ class NotesActivity :
     // True from the share flow's lock exemption until NoteEditorActivity is launched to clear it.
     // Reset in the same main-thread pass as the launch, so the onStop it causes keeps the exemption.
     private var mIsShareLockExemptionPending = false
+    private var mIsNoteListAwaitingUnlock = false
 
     // Shares whose notes are still being created: a rejected login must not log out before them.
     private var mShareSaves = 0
@@ -242,6 +245,11 @@ class NotesActivity :
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NotesActivity))
         AppLog.add(Type.SCREEN, "Created (NotesActivity)")
         setContentView(R.layout.activity_notes)
+        // A rebuilt screen starts out visible. Only here: hiding on a resume would take the focus from a field being
+        // typed in.
+        if (isUnlockPending()) {
+            setNoteListHidden(true)
+        }
 
         mFragmentsContainer = findViewById(R.id.note_fragment_container)
 
@@ -457,9 +465,7 @@ class NotesActivity :
         val intent = this.intent
 
         // The editor can come and go without stopping this screen.
-        if (!mIsShareLockExemptionPending && !isFinishing) {
-            setNoteListHidden(false)
-        }
+        showNoteListIfUnlocked()
 
         // Settings takes over Simperium's one status listener and does not give it back.
         mSimperium.setUserStatusChangeListener(this)
@@ -791,6 +797,11 @@ class NotesActivity :
     override fun onPause() {
         super.onPause() // Always call the superclass method first
         mIsResumed = false
+        // Closed before the share's note is saved: the next screen resumes ahead of onStop. This runs after super,
+        // so the lock still counts this pause as exempt.
+        if (isFinishing) {
+            clearShareLockExemption()
+        }
         AppLog.add(Type.SCREEN, "Paused (NotesActivity)")
     }
 
@@ -1073,10 +1084,15 @@ class NotesActivity :
                             arrayOf(
                                 "com.automattic.simplenote.NotesActivity",
                                 "com.automattic.simplenote.NoteEditorActivity"
-                            )
+                            ),
+                            taskId
                         )
                         AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
                         mIsShareLockExemptionPending = true
+                        // The exemption is for the shared note only: no named note, and none still waiting to open.
+                        mLinkedNoteId = null
+                        intent.removeExtra(KEY_OPEN_NOTE_ID)
+                        mShouldSelectNewNote = false
                         // No unlock screen comes up, so hide the list until the editor covers it.
                         setNoteListHidden(isPasscodeSet())
                     }
@@ -1103,7 +1119,43 @@ class NotesActivity :
 
     private fun isPasscodeSet(): Boolean = AppLockManager.getInstance().getAppLock()?.isPasswordLocked() == true
 
+    // With the passcode turned off, a leftover pending unlock is never answered.
+    private fun isUnlockPending(): Boolean =
+        isPasscodeSet() && AppLockManager.getInstance().getAppLock()?.isUnlockPending() == true
+
+    // Started from here: the lock's own resume check would open it in the app's other task, if there is one.
+    // onResume shows the list once it is answered.
+    private fun showUnlockScreen() {
+        val appLock = AppLockManager.getInstance().getAppLock()!!
+        appLock.forcePasswordLock()
+        // The share left no grace period, and the resume after the unlock needs one.
+        appLock.setOneTimeTimeout(AbstractAppLock.DEFAULT_TIMEOUT_S)
+        mIsNoteListAwaitingUnlock = true
+        startActivity(Intent(this, PasscodeUnlockActivity::class.java))
+    }
+
+    private fun showNoteListIfUnlocked() {
+        if (mIsShareLockExemptionPending || isFinishing) {
+            return
+        }
+        val isAwaitingUnlock = isUnlockPending()
+        if (!isAwaitingUnlock) {
+            setNoteListHidden(false)
+        }
+        mIsNoteListAwaitingUnlock = isAwaitingUnlock
+    }
+
+    // With several windows the unlock screen can open and close in another one, without a resume here.
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (isTopResumedActivity && mIsNoteListAwaitingUnlock) {
+            showNoteListIfUnlocked()
+            selectNewNoteIfNeeded()
+        }
+    }
+
     private fun setNoteListHidden(isHidden: Boolean) {
+        mIsNoteListAwaitingUnlock = false
         findViewById<View>(R.id.drawer_layout).visibility = if (isHidden) View.INVISIBLE else View.VISIBLE
     }
 
@@ -1173,6 +1225,11 @@ class NotesActivity :
     }
 
     private fun selectNewNoteIfNeeded() {
+        // With one pane, a note selected while the passcode is being asked for waits for the unlock. A share's
+        // own editor, which skips the lock, does not.
+        if (!DisplayUtils.isLargeScreenLandscape(this) && isUnlockPending() && !mIsShareLockExemptionPending) {
+            return
+        }
         val currentNote = mCurrentNote
         if (currentNote != null && mShouldSelectNewNote) {
             onNoteSelected(
@@ -1186,8 +1243,13 @@ class NotesActivity :
             if (DisplayUtils.isLargeScreenLandscape(this)) {
                 // Rotated into the tablet's two-pane layout during the save: the note opens in
                 // the pane, so NoteEditorActivity.onPause never runs to clear the exemption.
+                val isUnlockDue = mIsShareLockExemptionPending && isPasscodeSet()
                 clearShareLockExemption()
-                setNoteListHidden(false)
+                if (isUnlockDue) {
+                    showUnlockScreen()
+                } else {
+                    showNoteListIfUnlocked()
+                }
             } else {
                 mIsShareLockExemptionPending = false
             }
@@ -1204,7 +1266,7 @@ class NotesActivity :
         }
         mIsShareLockExemptionPending = false
         if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
-            AppLockManager.getInstance().getAppLock()!!.setExemptActivities(null)
+            AppLockManager.getInstance().getAppLock()!!.clearExemption(taskId)
         }
     }
 

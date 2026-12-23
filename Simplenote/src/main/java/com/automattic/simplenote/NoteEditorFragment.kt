@@ -359,7 +359,7 @@ class NoteEditorFragment :
                             !mLinkUrl!!.startsWith("tel:")
                         ) {
                             try {
-                                BrowserUtils.launchBrowserOrShowError(requireContext(), linkText)
+                                BrowserUtils.launchBrowserOrShowError(requireContext(), mLinkUrl!!)
                             } catch (e: Exception) {
                                 BrowserUtils.showDialogErrorException(requireContext(), linkText)
                                 e.printStackTrace()

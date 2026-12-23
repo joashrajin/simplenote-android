@@ -17,7 +17,9 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.ListPreference
 import androidx.preference.Preference
+import androidx.preference.PreferenceManager
 import androidx.preference.SwitchPreferenceCompat
+import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
@@ -29,6 +31,7 @@ import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.utils.AccountNetworkUtils
+import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DeleteAccountRequestHandler
@@ -41,6 +44,7 @@ import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -73,6 +77,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Characterizes PreferencesFragment as hosted by PreferencesActivity: the preference click and change handlers, the
@@ -616,6 +622,18 @@ class PreferencesFragmentTest {
         )
     }
 
+    // The editor shares this default: see NoteEditorFragmentDetectLinksTest.
+    @Test
+    fun detectLinksStartsOnAndIsStoredWhenSettingsOpens() {
+        val stored = PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+        assertFalse(stored.contains(PrefUtils.PREF_DETECT_LINKS))
+
+        launch()
+
+        assertTrue(preference<SwitchPreferenceCompat>(PrefUtils.PREF_DETECT_LINKS).isChecked)
+        assertTrue(stored.getBoolean(PrefUtils.PREF_DETECT_LINKS, false))
+    }
+
     // The listener reads the switch before the change lands, so it tracks when a checked switch is turned off.
     @Test
     fun condensedListTracksOnlyWhileTheSwitchIsChecked() {
@@ -651,6 +669,7 @@ class PreferencesFragmentTest {
 
         click("pref_key_import")
         deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        awaitToast()
 
         verify(notesRepository).saveImportedNote(note)
         assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
@@ -666,12 +685,112 @@ class PreferencesFragmentTest {
         )
 
         failures.forEach { (uri, message) ->
+            ShadowToast.reset()
             click("pref_key_import")
             deliver(shadowOf(activity).nextStartedActivityForResult.intent, uri)
+            awaitToast()
 
             assertEquals(activity.getString(message), ShadowToast.getTextOfLatestToast())
         }
         verify(notesRepository, never()).saveImportedNote(any())
+    }
+
+    @Test
+    fun importResultLargeJsonExportRunsOffMainThread() {
+        val noteCount = 1_000
+        val tagsPerNote = listOf("tag1", "tag2", "tag3", "tag4", "tag5")
+        val activeNotes = JSONArray()
+        repeat(noteCount) { index ->
+            activeNotes.put(
+                JSONObject()
+                    .put("content", "Note $index")
+                    .put("tags", JSONArray(tagsPerNote))
+            )
+        }
+        val exportJson = JSONObject().put("activeNotes", activeNotes).toString()
+        val uri = fileUri("large-export.json", exportJson)
+
+        val mainThread = Thread.currentThread()
+        val saveThreads = java.util.Collections.synchronizedList(mutableListOf<Thread>())
+        val mockNote = mock<Note> { on { tags } doReturn ArrayList(tagsPerNote) }
+        whenever(notesRepository.noteForImport(any<JSONObject>())).thenReturn(mockNote)
+        whenever(tagsRepository.saveTag(any())).thenReturn(true)
+        notesRepository.stub {
+            on { saveImportedNote(any()) }.thenAnswer {
+                saveThreads.add(Thread.currentThread())
+            }
+        }
+        launch()
+
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, uri)
+        awaitToast()
+
+        assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+        assertEquals(noteCount, saveThreads.size)
+        assertTrue(
+            "Expected all saveImportedNote calls off main thread ($mainThread), saw: ${saveThreads.toSet()}",
+            saveThreads.none { it == mainThread },
+        )
+    }
+
+    @Test
+    fun logOutIsBlockedWhileAnImportStartedBeforeSettingsWasReopenedRuns() {
+        val blocked = blockedImport()
+        notesRepository.stub { onBlocking { hasUnsyncedNotes() } doReturn false }
+        mockStatic(AuthUtils::class.java).use { authUtils ->
+            try {
+                startImportThenReopenSettings(blocked)
+
+                assertTrue(click("pref_key_authenticate"))
+                idle()
+
+                authUtils.verify({ AuthUtils.logOut(any()) }, never())
+                assertFalse(activity.isFinishing)
+                assertEquals(
+                    activity.getString(R.string.import_in_progress_log_out),
+                    ShadowToast.getTextOfLatestToast(),
+                )
+            } finally {
+                finishImport(blocked)
+            }
+
+            // Once the import has ended, logging out works again.
+            assertTrue(click("pref_key_authenticate"))
+            idle()
+            authUtils.verify { AuthUtils.logOut(any()) }
+        }
+    }
+
+    @Test
+    fun theImportResultIsLoggedWhenSettingsClosedBeforeTheImportEnded() {
+        val blocked = blockedImport()
+        launch()
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        assertTrue(blocked.saving.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        controller.pause().stop().destroy()
+        AppLog.clearForTesting()
+
+        finishImport(blocked)
+
+        assertTrue(AppLog.get(), AppLog.get().contains("Notes imported correctly!"))
+    }
+
+    @Test
+    fun aSecondImportIsBlockedWhileTheFirstRunsAfterSettingsWasReopened() {
+        val blocked = blockedImport()
+        try {
+            startImportThenReopenSettings(blocked)
+
+            assertTrue(click("pref_key_import"))
+            idle()
+
+            assertNull(shadowOf(activity).peekNextStartedActivityForResult())
+            assertEquals(activity.getString(R.string.import_in_progress), ShadowToast.getTextOfLatestToast())
+        } finally {
+            finishImport(blocked)
+        }
     }
 
     @Test
@@ -795,6 +914,53 @@ class PreferencesFragmentTest {
 
     private fun <T : Preference> preference(key: String): T = fragment.findPreference(key)!!
 
+    // An import whose first saved note waits until finish(), so it is still running while Settings is reopened.
+    private class BlockedImport {
+        val saving = CountDownLatch(1)
+        private val release = CountDownLatch(1)
+
+        fun awaitRelease() {
+            saving.countDown()
+            release.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        }
+
+        fun finish() {
+            release.countDown()
+        }
+    }
+
+    private fun blockedImport(): BlockedImport {
+        val blocked = BlockedImport()
+        val note = mock<Note> { on { tags } doReturn arrayListOf() }
+        whenever(notesRepository.noteForImport("imported note\n")).thenReturn(note)
+        notesRepository.stub {
+            on { saveImportedNote(any()) }.thenAnswer { blocked.awaitRelease() }
+        }
+        return blocked
+    }
+
+    private fun startImportThenReopenSettings(blocked: BlockedImport) {
+        launch(needsAuthorization = false)
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        assertTrue(blocked.saving.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+
+        controller.pause().stop().destroy()
+        launch(needsAuthorization = false)
+        assertTrue(PreferencesStreams.isImportRunning)
+    }
+
+    // The import's job completes on the main looper, which clears isImportRunning for the tests that follow.
+    private fun finishImport(blocked: BlockedImport) {
+        blocked.finish()
+        repeat(500) {
+            idle()
+            if (!PreferencesStreams.isImportRunning) return
+            Thread.sleep(10)
+        }
+        assertFalse(PreferencesStreams.isImportRunning)
+    }
+
     private fun click(key: String): Boolean {
         val preference = preference<Preference>(key)
         return preference.onPreferenceClickListener!!.onPreferenceClick(preference)
@@ -865,6 +1031,7 @@ class PreferencesFragmentTest {
         const val EMAIL = "user@example.com"
         const val TOKEN = "token"
         const val DOCUMENTS_AUTHORITY = "com.automattic.simplenote.test.documents"
+        const val IMPORT_TIMEOUT_SECONDS = 5L
         val COMPONENT_PACKAGE =
             if (BuildConfig.DEBUG) "com.automattic.simplenote.debug" else "com.automattic.simplenote"
     }

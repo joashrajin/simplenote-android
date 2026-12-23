@@ -47,7 +47,12 @@ class SignupViewModel : ViewModel() {
 
             override fun onResponse(call: Call, response: Response) {
                 response.use {
-                    _signupUiState.postValue(SignupUiState.Success(email))
+                    if (it.isSuccessful) {
+                        _signupUiState.postValue(SignupUiState.Success(email))
+                    } else {
+                        AppLog.add(AppLog.Type.ACCOUNT, "Sign up failure: HTTP ${it.code}")
+                        _signupUiState.postValue(SignupUiState.Error)
+                    }
                 }
             }
         }

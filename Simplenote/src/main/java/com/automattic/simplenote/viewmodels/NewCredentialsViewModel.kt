@@ -3,6 +3,8 @@ package com.automattic.simplenote.viewmodels
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
+import com.automattic.simplenote.utils.AccountVerificationEmailHandler
+import com.automattic.simplenote.utils.AppLog
 import com.simperium.client.AuthException
 import com.simperium.client.AuthProvider
 import com.simperium.client.AuthResponseListener
@@ -13,6 +15,9 @@ import com.simperium.client.User
  * that arrives after a configuration change is handled by the recreated screen instead of the destroyed one.
  */
 class NewCredentialsViewModel : ViewModel() {
+    private val _verificationEmailSent = MutableLiveData<Boolean?>()
+    val verificationEmailSent: LiveData<Boolean?> get() = _verificationEmailSent
+
     private val _authResult = MutableLiveData<AuthResult?>()
     val authResult: LiveData<AuthResult?> get() = _authResult
 
@@ -24,6 +29,22 @@ class NewCredentialsViewModel : ViewModel() {
         override fun onSuccess(user: User, userId: String, token: String, provider: AuthProvider) {
             _authResult.postValue(AuthResult.Success(user, userId, token, provider))
         }
+    }
+
+    val verificationEmailHandler: AccountVerificationEmailHandler = object : AccountVerificationEmailHandler {
+        override fun onSuccess(url: String) {
+            AppLog.add(AppLog.Type.AUTH, "Email sent (200 - $url)")
+            _verificationEmailSent.postValue(true)
+        }
+
+        override fun onFailure(e: Exception, url: String) {
+            AppLog.add(AppLog.Type.AUTH, "Verification email error (${e.message} - $url)")
+            _verificationEmailSent.postValue(false)
+        }
+    }
+
+    fun consumeVerificationEmailResult() {
+        _verificationEmailSent.value = null
     }
 
     fun consumeAuthResult() {

@@ -43,8 +43,8 @@ import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /**
- * A note opened from a widget replaces whatever the task held. Editors that note links had stacked there would
- * otherwise stay under it, and Back would go through them instead of to the note list.
+ * A note opened from a widget goes on top of the running app, so its note list keeps its tag, search and scroll
+ * position for Back. NoteEditorActivityNoteOpenTwiceTest covers leaving that editor past older ones below it.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -55,7 +55,7 @@ class WidgetNoteOpenFlagsTest {
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val note = Note("widget-note").apply { content = "Widget note\nBody" }
-    private val replacesTheTask = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+    private val onTopOfTheApp = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
 
     @Before
     fun setUp() {
@@ -75,31 +75,31 @@ class WidgetNoteOpenFlagsTest {
     }
 
     @Test
-    fun aTapOnTheLightNoteWidgetReplacesTheTask() {
-        assertEquals(replacesTheTask, flagsOfTheTapAfterUpdate(NoteWidgetLight()))
+    fun aTapOnTheLightNoteWidgetKeepsTheRunningApp() {
+        assertEquals(onTopOfTheApp, flagsOfTheTapAfterUpdate(NoteWidgetLight()))
     }
 
     @Test
-    fun aTapOnTheDarkNoteWidgetReplacesTheTask() {
-        assertEquals(replacesTheTask, flagsOfTheTapAfterUpdate(NoteWidgetDark()))
+    fun aTapOnTheDarkNoteWidgetKeepsTheRunningApp() {
+        assertEquals(onTopOfTheApp, flagsOfTheTapAfterUpdate(NoteWidgetDark()))
     }
 
     @Test
-    fun aTapOnANewlyPlacedLightWidgetReplacesTheTask() {
-        assertEquals(replacesTheTask, flagsOfTheTapAfterSetup(NoteWidgetLightConfigureActivity::class.java))
+    fun aTapOnANewlyPlacedLightWidgetKeepsTheRunningApp() {
+        assertEquals(onTopOfTheApp, flagsOfTheTapAfterSetup(NoteWidgetLightConfigureActivity::class.java))
     }
 
     @Test
-    fun aTapOnANewlyPlacedDarkWidgetReplacesTheTask() {
-        assertEquals(replacesTheTask, flagsOfTheTapAfterSetup(NoteWidgetDarkConfigureActivity::class.java))
+    fun aTapOnANewlyPlacedDarkWidgetKeepsTheRunningApp() {
+        assertEquals(onTopOfTheApp, flagsOfTheTapAfterSetup(NoteWidgetDarkConfigureActivity::class.java))
     }
 
     @Test
-    fun aTapOnARowOfTheNoteListWidgetReplacesTheTask() {
+    fun aTapOnARowOfTheNoteListWidgetKeepsTheRunningApp() {
         val factory = NoteListWidgetFactory(context, Intent())
         factory.onDataSetChanged()
 
-        assertEquals(replacesTheTask, fillInIntent(factory.getViewAt(0)).flags)
+        assertEquals(onTopOfTheApp, fillInIntent(factory.getViewAt(0)).flags)
     }
 
     private fun flagsOfTheTapAfterUpdate(provider: AppWidgetProvider): Int {

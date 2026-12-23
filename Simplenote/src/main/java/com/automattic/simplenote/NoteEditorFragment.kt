@@ -68,11 +68,11 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUB
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
 import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
-import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
@@ -1040,7 +1040,7 @@ class NoteEditorFragment :
         }
 
         leaveRemovedNote(isDeletedForGood = true)
-        hostActivity.finish()
+        hostActivity.close()
     }
 
     private fun showStoredNoteChangedWhileAway(storedNote: Note) {
@@ -1408,7 +1408,7 @@ class NoteEditorFragment :
                     return false
                 }
 
-                requireActivity().finish()
+                closeEditor()
                 true
             }
             else -> false
@@ -1550,7 +1550,16 @@ class NoteEditorFragment :
         // onPause save that follows finish() has nothing left to race it with.
         saveNote()
         NoteUtils.deleteNote(mNote, activity)
-        requireActivity().finish()
+        closeEditor()
+    }
+
+    private fun closeEditor() {
+        val hostActivity = requireActivity()
+        if (hostActivity is NoteEditorActivity) {
+            hostActivity.close()
+        } else {
+            hostActivity.finish()
+        }
     }
 
     fun clearMarkdown() {
@@ -2643,7 +2652,6 @@ class NoteEditorFragment :
         val matchOffsets: String?,
     )
 
-
     /** Copies the editor for a save, or returns null if it holds nothing to save. Earlier copies are out of date. */
     @MainThread
     private fun copyForSave(newMarkdownEnabled: Boolean? = null): SaveCopy? {
@@ -3575,7 +3583,7 @@ class NoteEditorFragment :
             mContentEditText!!.addTextChangedListener(this)
             setPlaceholderVisible(true)
         } else {
-            hostActivity.finish()
+            closeEditor()
         }
     }
 

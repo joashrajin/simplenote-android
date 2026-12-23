@@ -12,7 +12,6 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
@@ -898,9 +897,15 @@ class ChangesAfterLoginTest {
         return change(OLD_ACCOUNT, bucket, key, "old")
     }
 
+    /**
+     * Downloads the other account's first entity, [key], in every bucket. A bucket asks for the second one as soon as
+     * it has the first. Waiting for the first to be stored instead could let a slow app download them all.
+     */
     private fun downloadFirst(app: SyncedApp, key: String) {
-        server.releaseReplies(pauseMillis = 20) { app.buckets.values.all { app.content(it, key) != null } }
-        assertTrue("$key is there", app.buckets.values.all { app.content(it, key) != null })
+        server.releaseReplies(pauseMillis = 20) {
+            server.await { server.requests.count { ":e:$OTHER_ACCOUNT-1." in it } == app.buckets.size }
+        }
+        app.waitUntil("$key is there") { app.buckets.values.all { app.content(it, key) != null } }
     }
 
     private fun textsOnServer(key: String): List<String?> = server.await {

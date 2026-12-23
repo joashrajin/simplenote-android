@@ -1,14 +1,19 @@
 package com.automattic.simplenote.repositories
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import androidx.preference.PreferenceManager
 import com.automattic.simplenote.SyncTimes
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.NetworkUtils
+import com.automattic.simplenote.utils.PrefUtils
+import com.simperium.android.AndroidClient
+import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,9 +47,11 @@ class SimperiumSyncStatusRepository internal constructor(
     registerNetworkCallback: ((onAvailabilityChanged: (Boolean) -> Unit) -> Unit)?,
     private val scope: CoroutineScope,
     private val debounceMillis: Long = DEBOUNCE_MILLIS,
+    initialHasAccount: Boolean = true,
 ) : SyncStatusRepository {
 
     private var unregisterNetworkCallback: (() -> Unit)? = null
+    private var unregisterAccountListener: (() -> Unit)? = null
 
     @Inject
     constructor(
@@ -56,15 +63,18 @@ class SimperiumSyncStatusRepository internal constructor(
         registerNetworkCallback = null,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         debounceMillis = DEBOUNCE_MILLIS,
+        initialHasAccount = hasAccount(context),
     ) {
         unregisterNetworkCallback = registerSystemNetworkCallback(context) { available ->
             onSystemNetworkAvailabilityChanged(available)
         }
+        unregisterAccountListener = registerAccountListener(context) { hasAccount.value = it }
     }
 
     private val isNetworkConnected = MutableStateFlow(initialNetworkAvailable)
     private val unsyncedNoteKeys = MutableStateFlow(noteSyncTimes.getUnsyncedKeys())
     private val syncTimeRevision = MutableStateFlow(0L)
+    private val hasAccount = MutableStateFlow(initialHasAccount)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val debouncedOnlineState: StateFlow<Boolean> = run {
@@ -125,7 +135,10 @@ class SimperiumSyncStatusRepository internal constructor(
         unsyncedNoteKeys,
         isSlowToSync { it.isNotEmpty() },
         slowNoteKeys,
-    ) { isOnline, unsyncedKeys, isSlow, slowKeys ->
+        hasAccount,
+    ) { isOnline, unsyncedKeys, isSlow, slowKeys, hasAccount ->
+        if (!hasAccount) return@combine SyncStatusState(isSyncExpected = false)
+
         val connectionState = when {
             !isOnline -> SyncConnectionState.OFFLINE
             isSlow && unsyncedKeys.isNotEmpty() -> SyncConnectionState.SYNCING
@@ -140,7 +153,11 @@ class SimperiumSyncStatusRepository internal constructor(
     }.stateIn(
         scope = scope,
         started = SharingStarted.Eagerly,
-        initialValue = buildInitialState(initialNetworkAvailable, noteSyncTimes.getUnsyncedKeys()),
+        initialValue = if (initialHasAccount) {
+            buildInitialState(initialNetworkAvailable, noteSyncTimes.getUnsyncedKeys())
+        } else {
+            SyncStatusState(isSyncExpected = false)
+        },
     )
 
     private val syncTimeListener = object : SyncTimes.SyncTimeListener {
@@ -171,6 +188,8 @@ class SimperiumSyncStatusRepository internal constructor(
         noteSyncTimes.removeListener(syncTimeListener)
         unregisterNetworkCallback?.invoke()
         unregisterNetworkCallback = null
+        unregisterAccountListener?.invoke()
+        unregisterAccountListener = null
         scope.cancel()
     }
 
@@ -179,22 +198,44 @@ class SimperiumSyncStatusRepository internal constructor(
         unsyncedNoteKeys,
         syncTimeRevision,
         isSlowToSync { noteKey in it },
-    ) { isOnline, _, _, isSlow ->
-        val isSynced = noteSyncTimes.isSynced(noteKey)
+        hasAccount,
+    ) { isOnline, _, _, isSlow, hasAccount ->
+        val isSynced = !hasAccount || noteSyncTimes.isSynced(noteKey)
         NoteSyncState(
             noteKey = noteKey,
             isSynced = isSynced,
             lastSyncTime = noteSyncTimes.getLastSyncTime(noteKey),
-            isOnline = isOnline,
+            isOnline = isOnline || !hasAccount,
             isSyncing = isSlow && !isSynced,
+            isSyncExpected = hasAccount,
         )
     }.distinctUntilChanged()
 
-    override fun isNoteSynced(noteKey: String?): Boolean = noteSyncTimes.isSynced(noteKey)
+    override fun isNoteSynced(noteKey: String?): Boolean = !hasAccount.value || noteSyncTimes.isSynced(noteKey)
 
     companion object {
         const val DEBOUNCE_MILLIS = 2_000L
         const val SYNCING_DELAY_MILLIS = 1_500L
+
+        // A login, even a rejected one, or one that is required: either way the notes are waiting for it.
+        private fun hasAccount(context: Context): Boolean =
+            !AndroidClient.sharedPreferences(context).getString(USER_ACCESS_TOKEN_PREFERENCE, null).isNullOrEmpty() ||
+                PreferenceManager.getDefaultSharedPreferences(context)
+                    .getBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, false)
+
+        // Signing in and out write the stored login, so the status follows without a restart.
+        private fun registerAccountListener(context: Context, onChanged: (Boolean) -> Unit): () -> Unit {
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+                onChanged(hasAccount(context))
+            }
+            val preferences = listOf(
+                AndroidClient.sharedPreferences(context),
+                PreferenceManager.getDefaultSharedPreferences(context),
+            )
+            preferences.forEach { it.registerOnSharedPreferenceChangeListener(listener) }
+            onChanged(hasAccount(context))
+            return { preferences.forEach { it.unregisterOnSharedPreferenceChangeListener(listener) } }
+        }
 
         private fun buildInitialState(
             initialNetworkAvailable: Boolean,

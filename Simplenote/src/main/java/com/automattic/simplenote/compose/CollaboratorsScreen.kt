@@ -1,44 +1,21 @@
 package com.automattic.simplenote.compose
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.automattic.simplenote.R
@@ -61,9 +38,6 @@ import com.automattic.simplenote.viewmodels.CollaboratorsViewModel.UiState
 @Composable
 fun CollaboratorsScreen(viewModel: CollaboratorsViewModel) {
     val uiState by viewModel.uiState.observeAsState()
-    var searchExpanded by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
 
     // Mirrors the View world's updateSearchVisibility: the search action hides only when the
     // note genuinely has no collaborators (not when a search produced no matches).
@@ -71,68 +45,26 @@ fun CollaboratorsScreen(viewModel: CollaboratorsViewModel) {
         is UiState.EmptyCollaborators -> !state.allCollaboratorsRemoved
         else -> true
     }
-
-    fun collapseSearch() {
-        searchExpanded = false
-        searchQuery = ""
-        viewModel.closeSearch()
+    val isSearchUpdate = when (val state = uiState) {
+        is UiState.CollaboratorsList -> state.searchUpdate
+        is UiState.EmptyCollaborators -> state.searchUpdate
+        else -> false
     }
 
-    // The collapsible SearchView action view consumed back presses while expanded.
-    BackHandler(enabled = searchExpanded) { collapseSearch() }
-
-    // scrollToPosition(0) on search-driven updates, as the adapter submitList callback did.
-    LaunchedEffect(uiState) {
-        val searchUpdate = when (val state = uiState) {
-            is UiState.CollaboratorsList -> state.searchUpdate
-            is UiState.EmptyCollaborators -> state.searchUpdate
-            else -> false
-        }
-        if (searchUpdate) {
-            listState.scrollToItem(0)
-        }
-        // Removing the last collaborator resets the ViewModel's query and hid the search menu
-        // item, which collapsed the expanded SearchView; fold the field away the same way.
-        if (!searchVisible && searchExpanded) {
-            searchExpanded = false
-            searchQuery = ""
-        }
-    }
-
-    Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
-        // Every app style pins colorSurface to the window background this screen used to show.
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            SearchableTopAppBar(
-                title = stringResource(R.string.collaborators),
-                searchHint = stringResource(R.string.search_collaborators_hint),
-                searchContentDescription = stringResource(R.string.search_collaborators),
-                searchVisible = searchVisible,
-                searchExpanded = searchExpanded,
-                searchQuery = searchQuery,
-                onSearchQueryChange = { query ->
-                    searchQuery = query
-                    viewModel.search(query)
-                },
-                onSearchExpand = { searchExpanded = true },
-                onNavigateBack = {
-                    if (searchExpanded) {
-                        collapseSearch()
-                    } else {
-                        viewModel.close()
-                    }
-                },
-            )
-        },
-        floatingActionButton = {
-            LongClickableAddFab(
-                contentDescription = stringResource(R.string.add_collaborator),
-                onClick = viewModel::clickAddCollaborator,
-                onLongClick = viewModel::longClickAddCollaborator,
-            )
-        },
-    ) { innerPadding ->
+    SimplenoteSearchableListScaffold(
+        title = stringResource(R.string.collaborators),
+        searchHint = stringResource(R.string.search_collaborators_hint),
+        searchContentDescription = stringResource(R.string.search_collaborators),
+        addContentDescription = stringResource(R.string.add_collaborator),
+        uiState = uiState,
+        isSearchUpdate = isSearchUpdate,
+        searchVisible = searchVisible,
+        onSearchQueryChange = viewModel::search,
+        onCloseSearch = viewModel::closeSearch,
+        onClose = viewModel::close,
+        onAddClick = viewModel::clickAddCollaborator,
+        onAddLongClick = viewModel::longClickAddCollaborator,
+    ) { innerPadding, listState ->
         when (val state = uiState) {
             is UiState.CollaboratorsList -> CollaboratorsList(
                 collaborators = state.collaborators,
@@ -173,20 +105,13 @@ fun RemoveCollaboratorDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.remove_collaborator)) },
-        text = { Text(stringResource(R.string.remove_collaborator_message)) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(stringResource(R.string.remove))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
+    SimplenoteConfirmDialog(
+        titleRes = R.string.remove_collaborator,
+        messageRes = R.string.remove_collaborator_message,
+        confirmRes = R.string.remove,
+        dismissRes = R.string.cancel,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
     )
 }
 
@@ -198,19 +123,9 @@ private fun CollaboratorsList(
     onRemoveClick: (String) -> Unit,
     onRemoveLongClick: () -> Unit,
 ) {
-    val layoutDirection = LocalLayoutDirection.current
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        // The View list scrolled edge to edge behind the navigation bar (clipToPadding=false)
-        // with a padding_list_bottom floor so the last row clears the FAB; innerPadding carries
-        // the system bar and IME insets the old applyInsets listener applied.
-        contentPadding = PaddingValues(
-            start = innerPadding.calculateStartPadding(layoutDirection),
-            top = innerPadding.calculateTopPadding(),
-            end = innerPadding.calculateEndPadding(layoutDirection),
-            bottom = innerPadding.calculateBottomPadding() + ListBottomPadding,
-        ),
+    SimplenoteLazyColumn(
+        listState = listState,
+        innerPadding = innerPadding,
     ) {
         item(key = "collaborators_header") { SharedWithHeader() }
         // Index-qualified keys: a synced note can carry exact duplicate emails (the repository
@@ -238,7 +153,6 @@ private fun SharedWithHeader() {
     )
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CollaboratorRow(
     collaborator: String,
@@ -257,25 +171,13 @@ private fun CollaboratorRow(
             color = MaterialTheme.colorScheme.onSurface,
             fontSize = 16.sp,
         )
-        Box(
-            modifier = Modifier
-                .padding(end = 4.dp)
-                .size(48.dp) // the 24dp ic_cross plus the ImageButton's padding_medium all around
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    // actionBarItemBackground in the View row: an unbounded ripple.
-                    indication = ripple(bounded = false, radius = 24.dp),
-                    role = Role.Button,
-                    onLongClick = onRemoveLongClick,
-                    onClick = { onRemoveClick(collaborator) },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_cross_24dp),
-                contentDescription = stringResource(R.string.remove_collaborator),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        LongClickableIconButton(
+            iconRes = R.drawable.ic_cross_24dp,
+            contentDescription = stringResource(R.string.remove_collaborator),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            onClick = { onRemoveClick(collaborator) },
+            onLongClick = onRemoveLongClick,
+            modifier = Modifier.padding(end = 4.dp),
+        )
     }
 }

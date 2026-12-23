@@ -22,6 +22,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
@@ -30,6 +31,8 @@ import org.junit.runner.RunWith
 private const val SETTLE_MILLIS = 1500L
 private const val POLL_ATTEMPTS = 50
 private const val POLL_INTERVAL_MILLIS = 100L
+private const val TYPE_POLL_MILLIS = 10L
+private const val TYPE_TIMEOUT_MILLIS = 5000L
 private const val REMOTE_CLIENT_ID = "remote-durability-test"
 
 /**
@@ -152,8 +155,26 @@ class NoteEditorDurabilityTest {
             editor.requestFocus()
             editor.setSelection(editor.length())
         }
-        instrumentation.sendStringSync(text)
+        // The keyboard can hold a key back while the next one overtakes it, so each waits for the one before.
+        var expected = ""
+        instrumentation.runOnMainSync { expected = editor().plainTextContent }
+        text.forEach { character ->
+            instrumentation.sendStringSync(character.toString())
+            expected += character
+            waitForTyped(expected)
+        }
         instrumentation.waitForIdleSync()
+    }
+
+    private fun waitForTyped(expected: String) {
+        val deadline = SystemClock.uptimeMillis() + TYPE_TIMEOUT_MILLIS
+        var actual = ""
+        while (SystemClock.uptimeMillis() < deadline) {
+            instrumentation.runOnMainSync { actual = editor().plainTextContent }
+            if (actual == expected) return
+            SystemClock.sleep(TYPE_POLL_MILLIS)
+        }
+        fail("Typed text never arrived: expected [$expected] but the editor holds [$actual]")
     }
 
     private fun waitForEditorText(expected: String) {

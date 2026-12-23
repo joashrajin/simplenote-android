@@ -396,7 +396,6 @@ class NoteEditorFragment :
         }
     }
 
-    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(requireContext()))
@@ -431,9 +430,9 @@ class NoteEditorFragment :
         mCopyIcon = DrawableUtils.tintDrawableWithAttribute(iconContext, R.drawable.ic_copy_24dp, R.attr.colorPrimary)
         mShareIcon = DrawableUtils.tintDrawableWithAttribute(iconContext, R.drawable.ic_share_24dp, R.attr.colorPrimary)
 
-        mAutoSaveHandler = Handler()
-        mPublishTimeoutHandler = Handler()
-        mHistoryTimeoutHandler = Handler()
+        mAutoSaveHandler = Handler(Looper.getMainLooper())
+        mPublishTimeoutHandler = Handler(Looper.getMainLooper())
+        mHistoryTimeoutHandler = Handler(Looper.getMainLooper())
 
         mMatchHighlighter = TextHighlighter(
             requireActivity(),
@@ -515,7 +514,6 @@ class NoteEditorFragment :
         WidgetUtils.updateNoteWidgets(requireActivity().applicationContext)
     }
 
-    @Suppress("DEPRECATION")
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         val rootView = inflater.inflate(R.layout.fragment_note_editor, container, false)
         mRootView = rootView
@@ -574,7 +572,7 @@ class NoteEditorFragment :
                     override fun onPageFinished(view: WebView, url: String) {
                         super.onPageFinished(view, url)
                         if (mMarkdown!!.visibility == View.VISIBLE) {
-                            Handler().postDelayed(
+                            Handler(Looper.getMainLooper()).postDelayed(
                                 {
                                     if (mNote != null && mNote!!.simperiumKey != null) {
                                         (mRootView as NestedScrollView).scrollTo(
@@ -643,6 +641,7 @@ class NoteEditorFragment :
             }
         }
 
+        @Suppress("DEPRECATION")
         setHasOptionsMenu(true)
         return mRootView
     }
@@ -1274,7 +1273,6 @@ class NoteEditorFragment :
         }
     }
 
-    @Suppress("DEPRECATION")
     fun showMarkdown() {
         loadMarkdownData()
 
@@ -1284,7 +1282,7 @@ class NoteEditorFragment :
             mError!!.visibility = View.VISIBLE
         }
 
-        Handler().postDelayed(
+        Handler(Looper.getMainLooper()).postDelayed(
             mInvalidateOptionsMenuRunnable,
             resources.getInteger(R.integer.time_animation).toLong()
         )
@@ -1957,7 +1955,6 @@ class NoteEditorFragment :
         dismissBottomSheet(mShareBottomSheet)
     }
 
-    @Suppress("DEPRECATION")
     override fun onWordPressPostClicked() {
         dismissBottomSheet(mShareBottomSheet)
 
@@ -1965,7 +1962,8 @@ class NoteEditorFragment :
             return
         }
 
-        val manager = fragmentManager ?: return
+        if (!isAdded) return
+        val manager = parentFragmentManager
 
         val ft = manager.beginTransaction()
         val prev = manager.findFragmentByTag(WordPressDialogFragment.DIALOG_TAG)
@@ -2442,24 +2440,21 @@ class NoteEditorFragment :
         )
     }
 
-    @Suppress("DEPRECATION")
     private fun showShareSheet() {
         val shareBottomSheet = mShareBottomSheet
         if (isAdded && shareBottomSheet != null && !shareBottomSheet.isAdded) {
             mShareSheetNoteKey = mNote?.simperiumKey
-            shareBottomSheet.show(requireFragmentManager(), mNote)
+            shareBottomSheet.show(parentFragmentManager, mNote)
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun showInfoSheet() {
         val infoBottomSheet = mInfoBottomSheet
         if (isAdded && infoBottomSheet != null && !infoBottomSheet.isAdded) {
-            infoBottomSheet.show(requireFragmentManager(), mNote!!)
+            infoBottomSheet.show(parentFragmentManager, mNote!!)
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun showHistorySheet() {
         val historyBottomSheet = mHistoryBottomSheet
         if (isAdded && historyBottomSheet != null && !historyBottomSheet.isAdded) {
@@ -2472,7 +2467,7 @@ class NoteEditorFragment :
             // Restore writes to the stored note, so the editor shows that note first.
             showStoredNoteAfterKeptEdits(mContentEditText!!.plainTextContent)
 
-            historyBottomSheet.show(requireFragmentManager(), mNote!!)
+            historyBottomSheet.show(parentFragmentManager, mNote!!)
         }
     }
 
@@ -2563,7 +2558,6 @@ class NoteEditorFragment :
         mNoteEditorStreams!!.loadNote(noteID!!) { note -> onNoteLoaded(note) }
     }
 
-    @Suppress("DEPRECATION")
     private fun onNoteLoaded(note: Note?) {
         val hostActivity = activity
         if (hostActivity == null || hostActivity.isFinishing) {
@@ -2617,7 +2611,7 @@ class NoteEditorFragment :
             // Show soft keyboard
             mContentEditText!!.requestFocus()
 
-            Handler().postDelayed({
+            Handler(Looper.getMainLooper()).postDelayed({
                 val currentActivity = activity
 
                 if (currentActivity != null) {

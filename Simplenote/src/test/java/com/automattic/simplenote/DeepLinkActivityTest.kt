@@ -42,6 +42,7 @@ class DeepLinkActivityTest {
     @After
     fun resetSignedInState() {
         ScreenshotAccountRepository.loggedIn = false
+        ScreenshotAccountRepository.email = null
         ScreenshotAccountRepository.tokenLogins.clear()
         LoginLinkRequests.clear(context)
     }
@@ -60,6 +61,16 @@ class DeepLinkActivityTest {
         val startedIntent = shadowOf(activity).nextStartedActivity
 
         assertTrue(startedIntent.getBooleanExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, false))
+    }
+
+    @Test
+    fun signedInLoginLinkForThatEmailOnlyOpensTheApp() {
+        ScreenshotAccountRepository.loggedIn = true
+        ScreenshotAccountRepository.email = EMAIL
+
+        val activity = launch(LOGIN_LINK)
+
+        assertOpenedAppWithoutSigningIn(activity)
     }
 
     @Test

@@ -680,6 +680,124 @@ class NotesActivityShareIntakeTest {
         assertEquals(View.INVISIBLE, noteList(controller.get()).visibility)
     }
 
+    @Test
+    fun aRebuiltNoteListStaysHiddenWhileAnUnlockIsPending() {
+        logIn(ACCOUNT_A)
+        val lock = LockedAppLock()
+        AppLockManager.getInstance().setCurrentAppLock(lock)
+        val controller = launchController()
+        lock.forcePasswordLock()
+
+        // As on a switch to or from dark mode.
+        controller.recreate()
+        ScreenshotHarness.settle()
+
+        assertEquals(View.INVISIBLE, noteList(controller.get()).visibility)
+        lock.unlockWithBiometric()
+        resume(controller)
+        assertEquals(View.VISIBLE, noteList(controller.get()).visibility)
+    }
+
+    @Test
+    fun aShareDoesNotAlsoOpenANamedNote() {
+        repository.notes["other-note"] = Note("other-note").apply {
+            tags = emptyList()
+            content = "Other"
+        }
+        val (controller, gate) = shareIntoALockedApp(
+            shareIntent("Shared").putExtra(NotesActivity.KEY_OPEN_NOTE_ID, "other-note")
+        )
+
+        assertEquals(emptyList<String?>(), startedForResult(controller.get()))
+        gate.complete(Unit)
+        ScreenshotHarness.settle()
+
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedForResult(controller.get()))
+    }
+
+    @Test
+    fun aShareSavedWhileAwayOpensAfterOneUnlock() {
+        val (controller, gate) = shareIntoALockedApp(shareIntent("Away"))
+        leaveAndReturnAfterTheSave(controller, gate)
+
+        assertEquals(listOf(PasscodeUnlockActivity::class.java.name), startedScreens(controller.get()))
+        appLock().unlockWithBiometric()
+        resume(controller)
+
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedScreens(controller.get()))
+        assertEquals(listOf("Away"), repository.created)
+    }
+
+    @Test
+    fun aShareSavedWhileAwayOpensAfterAnUnlockThatNeverPausedTheList() {
+        val (controller, gate) = shareIntoALockedApp(shareIntent("Away"))
+        leaveAndReturnAfterTheSave(controller, gate)
+        startedScreens(controller.get())
+
+        appLock().unlockWithBiometric()
+        controller.get().onTopResumedActivityChanged(true)
+
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedScreens(controller.get()))
+    }
+
+    @Test
+    fun aLaterShareOpensItsOwnNoteOnly() {
+        val (controller, gate) = shareIntoALockedApp(shareIntent("First"))
+        leaveAndReturnAfterTheSave(controller, gate)
+        // Backing out of the unlock screen leaves the app.
+        controller.pause().stop()
+        startedScreens(controller.get())
+        val second = CompletableDeferred<Unit>()
+        repository.gate = second
+
+        controller.newIntent(shareIntent("Second"))
+        controller.restart().start().resume()
+        ScreenshotHarness.settle()
+
+        assertEquals(emptyList<String?>(), startedScreens(controller.get()))
+        second.complete(Unit)
+        ScreenshotHarness.settle()
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedScreens(controller.get()))
+        assertEquals(listOf("First", "Second"), repository.created)
+    }
+
+    @Test
+    fun aShareWhileAnUnlockIsPendingStillOpensItsEditor() {
+        logIn(ACCOUNT_A)
+        val lock = LockedAppLock()
+        AppLockManager.getInstance().setCurrentAppLock(lock)
+        lock.enable()
+        lock.forcePasswordLock()
+
+        val controller = launchController(shareIntent("Pending"))
+
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedForResult(controller.get()))
+    }
+
+    private fun shareIntoALockedApp(
+        intent: Intent,
+    ): Pair<ActivityController<NotesActivity>, CompletableDeferred<Unit>> {
+        logIn(ACCOUNT_A)
+        val lock = LockedAppLock()
+        AppLockManager.getInstance().setCurrentAppLock(lock)
+        lock.enable()
+        val gate = CompletableDeferred<Unit>()
+        repository.gate = gate
+        return launchController(intent) to gate
+    }
+
+    private fun leaveAndReturnAfterTheSave(
+        controller: ActivityController<NotesActivity>,
+        gate: CompletableDeferred<Unit>,
+    ) {
+        startedScreens(controller.get())
+        controller.pause().stop()
+        gate.complete(Unit)
+        ScreenshotHarness.settle()
+        controller.restart().start().resume()
+        ScreenshotHarness.settle()
+    }
+
     private fun turnTabletWhileSaving(
         text: String,
         beforeTheSaveEnds: (ActivityController<NotesActivity>) -> Unit = {},

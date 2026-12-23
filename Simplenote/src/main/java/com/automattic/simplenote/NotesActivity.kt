@@ -634,6 +634,11 @@ class NotesActivity :
     override fun onPause() {
         super.onPause() // Always call the superclass method first
         mIsResumed = false
+        // Closed before the share's note is saved: the next screen resumes ahead of onStop. This runs after super,
+        // so the lock still counts this pause as exempt.
+        if (isFinishing) {
+            clearShareLockExemption()
+        }
         AppLog.add(Type.SCREEN, "Paused (NotesActivity)")
     }
 
@@ -920,6 +925,10 @@ class NotesActivity :
                         )
                         AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
                         mIsShareLockExemptionPending = true
+                        // The exemption is for the shared note only: no named note, and none still waiting to open.
+                        mLinkedNoteId = null
+                        intent.removeExtra(KEY_OPEN_NOTE_ID)
+                        mShouldSelectNewNote = false
                         // No unlock screen comes up, so hide the list until the editor covers it.
                         setNoteListHidden(isPasscodeSet())
                     }
@@ -964,9 +973,8 @@ class NotesActivity :
             return
         }
         val isAwaitingUnlock = isUnlockPending()
-        if (!isAwaitingUnlock) {
-            setNoteListHidden(false)
-        }
+        // A rebuilt screen starts out visible, so this hides as well as shows.
+        setNoteListHidden(isAwaitingUnlock)
         mIsNoteListAwaitingUnlock = isAwaitingUnlock
     }
 
@@ -975,6 +983,7 @@ class NotesActivity :
         super.onTopResumedActivityChanged(isTopResumedActivity)
         if (isTopResumedActivity && mIsNoteListAwaitingUnlock) {
             showNoteListIfUnlocked()
+            selectNewNoteIfNeeded()
         }
     }
 
@@ -1049,6 +1058,11 @@ class NotesActivity :
     }
 
     private fun selectNewNoteIfNeeded() {
+        // With one pane, a note selected while the passcode is being asked for waits for the unlock. A share's
+        // own editor, which skips the lock, does not.
+        if (!DisplayUtils.isLargeScreenLandscape(this) && isUnlockPending() && !mIsShareLockExemptionPending) {
+            return
+        }
         val currentNote = mCurrentNote
         if (currentNote != null && mShouldSelectNewNote) {
             onNoteSelected(

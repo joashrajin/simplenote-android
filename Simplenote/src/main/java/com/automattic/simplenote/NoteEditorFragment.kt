@@ -1678,7 +1678,11 @@ class NoteEditorFragment :
             }
         } else if (hostActivity is NotesActivity) {
             setMarkdownEnabled(mIsMarkdownEnabled)
-            hostActivity.setMarkdownShowing(false)
+            if (mIsMarkdownEnabled) {
+                hostActivity.invalidateOptionsMenu()
+            } else {
+                hostActivity.setMarkdownShowing(false)
+            }
         }
     }
 

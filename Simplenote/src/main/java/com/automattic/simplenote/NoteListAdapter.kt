@@ -159,7 +159,8 @@ class NoteListAdapter @JvmOverloads constructor(
             pinnedView.visibility = if (!item.isPinned || isSearching) View.GONE else View.VISIBLE
             publishedView.visibility = if (!item.isPublished || isSearching) View.GONE else View.VISIBLE
             pendingSyncView.visibility = if (!row.isPendingSync || isSearching) View.GONE else View.VISIBLE
-            val showIcons = !isSearching && (item.isPinned || item.isPublished || item.hasCollaborators || row.isPendingSync)
+            val hasStatus = item.isPinned || item.isPublished || item.hasCollaborators || row.isPendingSync
+            val showIcons = !isSearching && hasStatus
             statusView.visibility = if (showIcons || showDate) View.VISIBLE else View.GONE
 
             val titleColorResId = ThemeUtils.getThemeTextColorId(context)

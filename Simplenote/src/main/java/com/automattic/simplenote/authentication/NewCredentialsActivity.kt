@@ -12,7 +12,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
-import android.text.Html
 import android.text.TextWatcher
 import android.util.Patterns
 import android.view.ContextThemeWrapper
@@ -23,7 +22,6 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.viewModels
-import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatButton
 import androidx.appcompat.widget.Toolbar
 import androidx.core.content.ContextCompat
@@ -197,7 +195,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         }
         val colorLink = Integer.toHexString(ContextCompat.getColor(this, R.color.text_link) and 16777215)
         val footer = findViewById<View>(R.id.text_footer) as TextView
-        footer.text = Html.fromHtml(
+        footer.text = HtmlCompat.fromHtml(
             String.format(
                 if (this.isLogin) this.resources.getString(R.string.simperium_footer_login) else this.resources.getString(
                     R.string.simperium_footer_signup
@@ -242,7 +240,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             findViewById(R.id.main_parent_view),
             toolbar,
             findViewById(R.id.content_view)
-        );
+        )
 
         // Lifecycle-aware, so the result is handled by the screen that is showing, once it is started.
         viewModel.authResult.observe(this) { result ->
@@ -410,8 +408,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error)
             .setMessage(R.string.simperium_dialog_message_signup_existing)
             .setNegativeButton(R.string.cancel, null as DialogInterface.OnClickListener?)
-            .setPositiveButton(R.string.simperium_button_login
-            ) { _, _ ->
+            .setPositiveButton(R.string.simperium_button_login) { _, _ ->
                 val intent = Intent(this, CredentialsActivity::class.java)
                 intent.putExtra("EXTRA_IS_LOGIN", true)
                 intent.putExtra(
@@ -433,8 +430,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error).setMessage(
             this.getString(R.string.simperium_dialog_message_login_reset, PASSWORD_LENGTH_MINIMUM)
         ).setNegativeButton(R.string.cancel, null as DialogInterface.OnClickListener?)
-            .setPositiveButton(R.string.simperium_button_login_reset
-            ) { _, _ ->
+            .setPositiveButton(R.string.simperium_button_login_reset) { _, _ ->
                 try {
                     val url: String =
                         getString(
@@ -468,8 +464,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
 
     private fun showDialogErrorBrowser(url: String) {
         MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error_browser)
-            .setMessage(R.string.simperium_error_browser).setNeutralButton(R.string.simperium_dialog_button_copy_url
-            ) { _, _ -> copyToClipboard(url) }
+            .setMessage(R.string.simperium_error_browser).setNeutralButton(R.string.simperium_dialog_button_copy_url) { _, _ -> copyToClipboard(url) }
             .setPositiveButton(R.string.simperium_okay, null as DialogInterface.OnClickListener?).show()
     }
 
@@ -478,8 +473,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_compromised_password)
             .setMessage(R.string.simperium_compromised_password_message)
             .setNegativeButton(R.string.simperium_not_now, null as DialogInterface.OnClickListener?)
-            .setPositiveButton(R.string.simperium_change_password
-            ) { _, _ ->
+            .setPositiveButton(R.string.simperium_change_password) { _, _ ->
                 try {
                     val url: String =
                         getString(

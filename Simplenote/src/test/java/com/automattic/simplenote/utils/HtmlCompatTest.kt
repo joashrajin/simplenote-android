@@ -34,6 +34,25 @@ class HtmlCompatTest {
     @Config(sdk = [23])
     fun keepsLegacyBlockSpacingBeforeN() = assertLegacyBlockSpacing()
 
+    @Test
+    fun parsesInlineSpanColorOnN() {
+        val spanned = HtmlCompat.fromHtml("Or <span style=\"color:#3361cc\">log in manually</span>")
+
+        assertEquals("Or log in manually", spanned.toString())
+
+        val color = spanned.getSpans(0, spanned.length, ForegroundColorSpan::class.java).single()
+        assertEquals(Color.parseColor("#3361cc"), color.foregroundColor)
+        assertRange(spanned, color, 3, 18)
+    }
+
+    @Test
+    @Config(sdk = [23])
+    fun parsesInlineSpanTextBeforeN() {
+        val spanned = HtmlCompat.fromHtml("Or <span style=\"color:#3361cc\">log in manually</span>")
+
+        assertEquals("Or log in manually", spanned.toString())
+    }
+
     private fun assertParsesCallerMarkup() {
         val spanned = HtmlCompat.fromHtml(
             "<b>bold</b> <a href=\"https://simplenote.com\">link</a> <font color=\"#ff0000\">red</font>"

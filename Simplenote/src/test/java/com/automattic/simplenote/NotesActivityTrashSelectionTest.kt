@@ -124,6 +124,45 @@ class NotesActivityTrashSelectionTest {
 
     @Test
     @Config(qualifiers = "large-land")
+    fun aNoteOpenedWhileTheDeleteRunsStaysInThePane() {
+        openTrash()
+        openInPane(SECOND_KEY)
+        select(SECOND_KEY)
+        chooseDeletePermanently()
+        val delete = holdDeletes()
+        confirm()
+
+        openInPane(FIRST_KEY)
+        delete.complete(Unit)
+        waitUntil("the note is deleted") { stored(SECOND_KEY) == null }
+        settle()
+
+        assertEquals(FIRST_KEY, paneKey())
+        assertEquals("First note", paneText())
+    }
+
+    @Test
+    fun aNoteFoundBySearchingInTheTrashIsOfferedForTheTrashNotForRestoring() {
+        val note: Note = application.mBuckets.notes.newObject(LIVE_KEY)
+        note.content = "Live note"
+        note.save()
+        openTrash()
+        search()
+        waitUntil("the search shows the live note") { listKeys() == listOf(LIVE_KEY) }
+
+        select(LIVE_KEY)
+
+        val menu = ReflectionHelpers.getField<ActionMode>(list(), "actionMode").menu
+        assertEquals(application.getString(R.string.trash), menu.findItem(R.id.menu_trash).title)
+        assertTrue(menu.findItem(R.id.menu_pin).isVisible)
+        assertTrue(menu.findItem(R.id.menu_link).isVisible)
+        assertFalse(menu.findItem(R.id.menu_delete).isVisible)
+        chooseFromSelectionMenu(R.id.menu_trash)
+        waitUntil("the note is in the trash") { stored(LIVE_KEY)?.isDeleted == true }
+    }
+
+    @Test
+    @Config(qualifiers = "large-land")
     fun deletingOtherNotesKeepsTheOpenOneInThePane() {
         openTrash()
         openInPane(SECOND_KEY)
@@ -368,6 +407,7 @@ class NotesActivityTrashSelectionTest {
         private const val FIRST_KEY = "trash-first-note"
         private const val SECOND_KEY = "trash-second-note"
         private const val THIRD_KEY = "trash-third-note"
+        private const val LIVE_KEY = "live-note"
 
         @JvmStatic
         @BeforeClass

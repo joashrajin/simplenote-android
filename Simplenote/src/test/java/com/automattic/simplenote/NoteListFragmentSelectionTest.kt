@@ -13,7 +13,9 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.MutableLiveData
 import androidx.recyclerview.widget.RecyclerView
+import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import dagger.hilt.android.internal.managers.ActivityComponentManager
@@ -38,6 +40,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
 
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -224,6 +227,31 @@ class NoteListFragmentSelectionTest {
         idle()
 
         assertFalse(menu.findItem(R.id.menu_delete).isVisible)
+        assertEquals(activity.getString(R.string.trash), menu.findItem(R.id.menu_trash).title)
+        assertFalse(menu.findItem(R.id.menu_pin).isVisible)
+        assertFalse(menu.findItem(R.id.menu_link).isVisible)
+
+        // "Trash" moves the note that is not there yet, and restores nothing.
+        val calls = recordTrashCalls(fragment)
+        val actionMode = requireNotNull(activity.activeActionMode)
+        fragment.onActionItemClicked(actionMode, menu.findItem(R.id.menu_trash))
+        idle()
+
+        assertEquals(listOf(listOf("k1") to true, emptyList<String>() to false), calls)
+    }
+
+    private fun recordTrashCalls(fragment: NoteListFragment): List<Pair<List<String>, Boolean>> {
+        val viewModel: NoteListViewModel = ReflectionHelpers.getField(fragment, "mViewModel")
+        val real: NotesRepository = ReflectionHelpers.getField(viewModel, "notesRepository")
+        val calls = mutableListOf<Pair<List<String>, Boolean>>()
+        val recording = object : NotesRepository by real {
+            override suspend fun setTrashed(keys: List<String>, trashed: Boolean): List<Note> {
+                calls.add(keys.toList() to trashed)
+                return emptyList()
+            }
+        }
+        ReflectionHelpers.setField(viewModel, "notesRepository", recording)
+        return calls
     }
 
     @Test

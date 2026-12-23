@@ -198,22 +198,24 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         return true
     }
 
-    private fun isSelectionInTrash(): Boolean {
-        if (selectedKeys.isNotEmpty() && currentItems.any { selectedKeys.contains(it.simperiumKey) && it.isDeleted }) {
-            return true
+    // The selected notes decide, as a search in Trash lists notes that are not in it. The tag, only with none selected.
+    private fun isRestoreOffered(): Boolean {
+        if (selectedKeys.isNotEmpty()) {
+            return isWholeSelectionTrashed()
         }
         val activity = getActivity()
         return activity is NotesActivity && activity.selectedTag.id == TagsAdapter.TRASH_ID.toLong()
     }
 
     private fun configureBulkEditMenu(menu: Menu) {
-        val isTrash = isSelectionInTrash()
-        menu.findItem(R.id.menu_link)?.isVisible = !isTrash
-        menu.findItem(R.id.menu_pin)?.isVisible = !isTrash
+        val restores = isRestoreOffered()
+        val holdsTrashed = restores || currentItems.any { it.simperiumKey in selectedKeys && it.isDeleted }
+        menu.findItem(R.id.menu_link)?.isVisible = !holdsTrashed
+        menu.findItem(R.id.menu_pin)?.isVisible = !holdsTrashed
         menu.findItem(R.id.menu_trash)?.apply {
             isVisible = true
-            setTitle(if (isTrash) R.string.restore else R.string.trash)
-            setIcon(if (isTrash) R.drawable.ic_restore_24dp else R.drawable.ic_trash_24dp)
+            setTitle(if (restores) R.string.restore else R.string.trash)
+            setIcon(if (restores) R.drawable.ic_restore_24dp else R.drawable.ic_trash_24dp)
         }
         menu.findItem(R.id.menu_delete)?.isVisible = isWholeSelectionTrashed()
         DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.colorPrimary)
@@ -282,11 +284,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val notesToTrash = mutableListOf<String>()
         val notesToRestore = mutableListOf<String>()
         val deletedNoteIds = mutableListOf<String>()
+        val restores = isWholeSelectionTrashed()
 
         for (note in currentItems) {
-            if (selectedKeys.contains(note.simperiumKey)) {
+            // A selection with a note outside the Trash says "Trash", which must not restore the others.
+            if (selectedKeys.contains(note.simperiumKey) && note.isDeleted == restores) {
                 deletedNoteIds.add(note.simperiumKey)
-                if (note.isDeleted) {
+                if (restores) {
                     notesToRestore.add(note.simperiumKey)
                 } else {
                     notesToTrash.add(note.simperiumKey)
@@ -339,7 +343,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
         mViewModel.permanentlyDeleteNotes(noteIds) {
             if (!isDetached && isAdded) {
-                if (removesOpenNote) {
+                // The pane emptied before the delete; leave a note the user opened meanwhile.
+                if (removesOpenNote && !hasSelection()) {
                     finishLocalRemoval(noteToOpen)
                 }
                 refreshList()

@@ -54,13 +54,14 @@ class DeepLinkActivityTest {
         ScreenshotDataOverrides.accountRepository = null
         ScreenshotDataOverrides.simperium = null
         ScreenshotAccountRepository.loggedIn = false
+        ScreenshotAccountRepository.email = null
         ScreenshotAccountRepository.tokenLogins.clear()
         AndroidClient.sharedPreferences(context).edit().clear().commit()
         LoginLinkRequests.clear(context)
     }
 
     @Test
-    fun signedInTokenLinkWithMatchingEmailKeepsExistingTokenAndForwardsAlreadyLoggedInState() {
+    fun signedInTokenLinkWithMatchingEmailKeepsExistingTokenAndOnlyOpensApp() {
         val simperiumUser = User().apply {
             email = VICTIM_EMAIL
             accessToken = ORIGINAL_TOKEN
@@ -98,13 +99,14 @@ class DeepLinkActivityTest {
         assertNull(ShadowDialog.getLatestDialog()?.takeIf { it.isShowing })
         val startedIntent = shadowOf(activity).nextStartedActivity
         assertNotNull(startedIntent)
-        assertTrue(startedIntent.getBooleanExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, false))
+        assertFalse(startedIntent.getBooleanExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, false))
         assertTrue(activity.isFinishing)
     }
 
     @Test
     fun signedInTokenLinkWithDifferentEmailForwardsAlreadyLoggedInState() {
         ScreenshotAccountRepository.loggedIn = true
+        ScreenshotAccountRepository.email = VICTIM_EMAIL
 
         val activity = launch(LOGIN_LINK)
         shadowOf(Looper.getMainLooper()).idle()
@@ -131,6 +133,16 @@ class DeepLinkActivityTest {
         val startedIntent = shadowOf(activity).nextStartedActivity
 
         assertTrue(startedIntent.getBooleanExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, false))
+    }
+
+    @Test
+    fun signedInLoginLinkForThatEmailOnlyOpensTheApp() {
+        ScreenshotAccountRepository.loggedIn = true
+        ScreenshotAccountRepository.email = EMAIL
+
+        val activity = launch(LOGIN_LINK)
+
+        assertOpenedAppWithoutSigningIn(activity)
     }
 
     @Test

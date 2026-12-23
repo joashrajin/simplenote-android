@@ -6,7 +6,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Looper
-import android.os.Parcel
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.inputmethod.EditorInfo
@@ -26,9 +25,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Copies checklist lines and pastes them over a selected checkbox, with the editor's own copy and paste and its layout
- * on screen. A copied box is pasted as a bare no-break space, so the box it replaces keeps its [CheckableSpan], which
- * the platform stretches over everything pasted.
+ * Pastes checklist lines over a selected checkbox, with the editor's own paste and its layout on screen. A box that
+ * arrives as a bare no-break space, as the system copies one, leaves the box it replaces its [CheckableSpan], which the
+ * platform stretches over everything pasted. The editor's own copy sends markdown, which
+ * [SimplenoteEditTextChecklistClipboardTest] pastes.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -118,26 +118,12 @@ class SimplenoteEditTextPasteOverCheckboxTest {
         assertEquals(copied, layout.getPrimaryHorizontal(13) - layout.getPrimaryHorizontal(9), 0.5f)
     }
 
-    /** Copies the text from [copyFrom] to [copyTo], selects only the box at [box], and pastes. */
+    /** Puts [copyFrom] to [copyTo] on the clipboard as it reads, selects only the box at [box], and pastes. */
     private fun pasteOverBox(editText: SimplenoteEditText, copyFrom: Int, copyTo: Int, box: Int) {
-        editText.setSelection(copyFrom, copyTo)
-        assertTrue(editText.onTextContextMenuItem(android.R.id.copy))
-        sendClipThroughAParcel()
+        val copied = editText.text!!.substring(copyFrom, copyTo)
+        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, copied))
         editText.setSelection(box, box + 1)
         assertTrue(editText.onTextContextMenuItem(android.R.id.paste))
-    }
-
-    /** The clipboard is in another process, so only spans that can be parcelled survive it. Robolectric's keeps all. */
-    private fun sendClipThroughAParcel() {
-        val clipboard = app.getSystemService(ClipboardManager::class.java)
-        val parcel = Parcel.obtain()
-        try {
-            clipboard.primaryClip!!.writeToParcel(parcel, 0)
-            parcel.setDataPosition(0)
-            clipboard.setPrimaryClip(ClipData.CREATOR.createFromParcel(parcel))
-        } finally {
-            parcel.recycle()
-        }
     }
 
     /** Checks what would be saved, and that every box and its icon take up one character. */

@@ -64,13 +64,19 @@ class DeepLinkActivity : AppCompatActivity() {
                     val token = uri.getQueryParameter(AuthUtils.TOKEN_QUERY)
                     if (email == null) {
                         Log.w(TAG, "Ignoring login link without a valid email")
-                    } else if (accountRepository.isLoggedIn()) {
+                    } else if (accountRepository.isLoggedIn() &&
+                        email.lowercase() != accountRepository.userEmail()?.lowercase()
+                    ) {
                         intent.putExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, true)
                     } else if (isForAnotherStoredAccount(email)) {
                         Log.w(TAG, "Ignoring login link for another account while a login is stored")
                         intent.putExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, !isStoredLoginRejected())
                     } else if (token.isNullOrBlank()) {
                         Log.w(TAG, "Ignoring login link without a token")
+                    } else if (accountRepository.isLoggedIn() ||
+                        (!simperium.user.accessToken.isNullOrEmpty() && !isStoredLoginRejected())
+                    ) {
+                        Log.i(TAG, "Signed in with this email already, so the link only opens the app")
                     } else {
                         // Signed out: ask before signing in, so a link cannot silently sign the
                         // user into someone else's account.

@@ -146,6 +146,43 @@ class PasscodePendingUnlockTest {
     }
 
     @Test
+    fun aShareInOneTaskAsksOnceWhenItIsLeft() {
+        val shared = arrayOf(NotesActivity::class.java.name, NoteEditorActivity::class.java.name)
+        appLock.setExemptActivities(shared, notesActivity.taskId)
+        appLock.setOneTimeTimeout(0)
+        appLock.onActivityResumed(notesActivity)
+        appLock.onActivityPaused(notesActivity)
+        appLock.onActivityResumed(editorActivity)
+        assertNoUnlockStarted()
+
+        appLock.onActivityPaused(editorActivity)
+        appLock.clearExemption(editorActivity.taskId)
+        appLock.onActivityResumed(notesActivity)
+        assertUnlockStarted()
+        appLock.onActivityPaused(notesActivity)
+
+        assertTrue(appLock.verifyPassword(PIN))
+        nowMillis += 100L
+        appLock.onActivityResumed(notesActivity)
+        assertNoUnlockStarted()
+    }
+
+    @Test
+    fun anExemptionEndsForItsOwnTaskOrAScreenWithoutOne() {
+        val shared = arrayOf(NoteEditorActivity::class.java.name)
+
+        appLock.setExemptActivities(shared, 1)
+        appLock.clearExemption(2)
+        assertEquals(1, appLock.getExemptActivities().size)
+        appLock.clearExemption(1)
+        assertEquals(0, appLock.getExemptActivities().size)
+
+        appLock.setExemptActivities(shared, 1)
+        appLock.clearExemption(-1)
+        assertEquals(0, appLock.getExemptActivities().size)
+    }
+
+    @Test
     fun exemptScreensStillSkipUnlockWhileLockIsPending() {
         showUnlockScreenOver(notesActivity)
 

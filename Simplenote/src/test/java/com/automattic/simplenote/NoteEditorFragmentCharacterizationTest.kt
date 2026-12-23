@@ -19,6 +19,8 @@ import android.view.MenuItem
 import androidx.appcompat.view.ActionMode
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentHostCallback
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.BrowserUtils
@@ -163,6 +165,8 @@ class NoteEditorFragmentCharacterizationTest {
     fun remoteUpdateOfTheOpenNoteTakesTheEditorText() {
         ReflectionHelpers.setField(fragment, "mNote", Note("open-key").apply { content = "saved" })
         setEditor("typed but not saved")
+        // Only an editor that is still in view protects text it hasn't saved.
+        (fragment.lifecycle as LifecycleRegistry).currentState = Lifecycle.State.STARTED
         val incoming = Note("open-key").apply { content = "from the network" }
 
         fragment.onBeforeUpdateObject(null, incoming)

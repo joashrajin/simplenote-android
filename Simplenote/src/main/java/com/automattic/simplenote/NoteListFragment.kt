@@ -951,8 +951,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             }
         }
 
-        // Comparing a long list with the first rows of another takes longer than showing those anew.
-        if (update.isPartial && mNotesAdapter.itemCount > LONG_LIST_ROWS) {
+        // Another list starts at its top, so no row has a place to keep in it. Comparing two long lists takes long, and
+        // longest when every row moved, as with a new sort order.
+        val isShownAnew = update.isPartial || update.request?.let(::isAnotherList) == true
+        if (isShownAnew && maxOf(mNotesAdapter.itemCount, currentItems.size) > LONG_LIST_ROWS) {
             mNotesAdapter.submitList(null)
         }
         submitAdapterRows()
@@ -1037,21 +1039,27 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
+    // Whether [request] reads another list than the one shown. A renamed tag's list is still the same one.
+    private fun isAnotherList(request: NoteSearchRequest): Boolean {
+        val shown = shownRequest ?: return false
+        val isRenamed = request.filter == renamedTag && shown.filter is NoteFilter.InTag &&
+            shown.copy(filter = request.filter) == request
+        return !isRenamed && shown != request
+    }
+
     // A RecyclerView follows its first row, so notes that arrive or move above it would be out of sight. Runs once the
     // rows are in, as a newer submit drops an older one's callback, and before they are laid out, so the list still
     // tells where it is.
     private fun keepListAtTop() {
         val recyclerView = list ?: return
         val request = currentRequest ?: return
-        val shown = shownRequest
-        val isRenamed = request.filter == renamedTag && shown?.filter is NoteFilter.InTag &&
-            shown.copy(filter = request.filter) == request
+        val isAnother = isAnotherList(request)
         if (request.filter == renamedTag) {
             renamedTag = null
         }
         shownRequest = request
 
-        if (!isRenamed && shown != null && shown != request) {
+        if (isAnother) {
             // Another list starts at its top, or at the note a link asked for.
             val linked = currentItems.indexOfFirst { it.simperiumKey == noteToShow }
             noteToShow = null

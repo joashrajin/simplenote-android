@@ -288,13 +288,26 @@ class NotesActivityListTopTest {
         launch()
         scrollTo(10)
 
+        // As when a sync changes the date of most notes.
+        refresh(rows.reversed())
+
+        assertFalse(layoutManager().supportsPredictiveItemAnimations())
+    }
+
+    @Test
+    fun aLongListInANewSortOrderIsShownWithoutComparingItWithTheOldOne() {
+        rows = (0 until 2_000).map { "long$it" }
+        launch()
+        scrollTo(10)
+        diffs.hold()
+
         sort = SortOrder.CONTENT_ASC
         NotesActivity::class.java.getDeclaredMethod("onPreferencesResult")
             .apply { isAccessible = true }
             .invoke(activity())
         await(rows.reversed())
 
-        assertFalse(layoutManager().supportsPredictiveItemAnimations())
+        assertEquals(0, diffs.heldCount())
         assertEquals("long1999", firstVisible())
     }
 

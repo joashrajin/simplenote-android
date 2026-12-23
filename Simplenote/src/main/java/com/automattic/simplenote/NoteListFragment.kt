@@ -89,6 +89,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     var rootView: View? = null
         private set
     private var emptyView: LinearLayout? = null
+    private var loadingView: View? = null
+    private val showLoading = Runnable { loadingView?.visibility = View.VISIBLE }
     private var emptyViewButton: RobotoRegularTextView? = null
     private var emptyViewImage: ImageView? = null
     private var emptyViewText: TextView? = null
@@ -701,7 +703,12 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             divider.visibility = View.VISIBLE
         }
 
+        loadingView = view.findViewById(R.id.list_loading)
         mViewModel.noteList.observe(viewLifecycleOwner) { update -> onNoteListUpdated(update) }
+        // A blank list would look like one with no notes. One that is read at once shows no spinner.
+        if (mViewModel.noteList.value == null) {
+            loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
+        }
         mViewModel.suggestions.observe(viewLifecycleOwner) { update -> onSuggestionsUpdated(update) }
         mViewModel.searchScope.observe(viewLifecycleOwner) { scope ->
             renderSearchChips()
@@ -727,6 +734,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     override fun onDestroyView() {
         actionMode?.finish()
+        loadingView?.removeCallbacks(showLoading)
+        loadingView = null
         super.onDestroyView()
     }
 
@@ -915,6 +924,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             completeItems = update.items
             pruneSelectionToCurrentItems()
         }
+        loadingView?.removeCallbacks(showLoading)
+        loadingView?.visibility = View.GONE
         updateEmptyView(currentItems.isEmpty())
 
         if (update.consumeSideEffects()) {
@@ -1277,7 +1288,16 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             return
         }
 
-        mViewModel.refreshList(activity.selectedTag.getFilter(), fromNav)
+        val filter = activity.selectedTag.getFilter()
+        // The empty view of the list or search left behind would say that the new list has no notes.
+        val shown = mViewModel.noteList.value?.request
+        if (emptyView?.visibility == View.VISIBLE && !mViewModel.isSearching &&
+            (shown?.filter != filter || !shown?.rawSearch.isNullOrBlank())
+        ) {
+            emptyView?.visibility = View.GONE
+            loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
+        }
+        mViewModel.refreshList(filter, fromNav)
 
         if (!fromNav) {
             WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)
@@ -1454,6 +1474,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     companion object {
         private const val MAX_TAG_CHIPS = 20
         private const val LONG_LIST_ROWS = 500
+        private const val LOADING_DELAY_MILLIS = 500L
         private const val AWAITING_ACCESSIBILITY_FOCUS = "awaiting-accessibility-focus"
         private const val SYNC_ROWS_INTERVAL_MILLIS = 500L
         private const val STATE_ACTIVATED_NOTE_ID = "activated_note_id"

@@ -13,6 +13,7 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
+import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.StyleOverlayUtils
 import com.automattic.simplenote.utils.SystemBarUtils
@@ -73,7 +74,9 @@ abstract class ThemedAppCompatActivity :
      * calls on stopped screens, where [Intent.FLAG_ACTIVITY_CLEAR_TOP] would close the screens above them.
      */
     protected open fun restart() {
-        val intent = Intent(this, javaClass).apply {
+        // The alternate icon disables the note list's own component, so it starts by the launcher's.
+        val target = if (this is NotesActivity) IntentUtils.maybeAliasedIntent(this) else Intent(this, javaClass)
+        val intent = target.apply {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             this@ThemedAppCompatActivity.intent.extras?.let { putExtras(it) }
         }

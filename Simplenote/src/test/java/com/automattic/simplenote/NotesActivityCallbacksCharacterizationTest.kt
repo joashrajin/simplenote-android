@@ -27,6 +27,7 @@ import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import java.time.Duration
 import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -88,6 +89,7 @@ class NotesActivityCallbacksCharacterizationTest {
         NoteListAdapter.setDiffExecutorForTesting(null)
         activityControllers.asReversed().forEach { it.destroy() }
         activityControllers.clear()
+        ScreenshotHarness.settle()
     }
 
     @Test
@@ -257,7 +259,7 @@ class NotesActivityCallbacksCharacterizationTest {
         tracker.calls.clear()
 
         activity.trashNote("note-1", true)
-        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
 
         assertEquals(listOf(listOf("note-1") to true), repository.trashed)
         assertEquals(appContext().getString(R.string.note_deleted), undoBarText(activity))

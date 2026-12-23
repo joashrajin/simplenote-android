@@ -92,6 +92,21 @@ class AnalyticsTrackerTest {
     }
 
     @Test
+    fun anUnregisteredTrackerGetsNoMoreCalls() {
+        val kept = RecordingTracker()
+        val removed = RecordingTracker()
+        AnalyticsTracker.registerTracker(kept)
+        AnalyticsTracker.registerTracker(removed)
+
+        AnalyticsTracker.unregisterTracker(removed)
+        AnalyticsTracker.track(Stat.LIST_NOTE_CREATED)
+        AnalyticsTracker.flush()
+
+        assertEquals(listOf("track3:LIST_NOTE_CREATED:null:null", "flush"), kept.calls)
+        assertTrue(removed.calls.isEmpty())
+    }
+
+    @Test
     fun enabledRefreshReplacesPendingMetadataWithoutRepeatingIt() {
         val tracker = RecordingTracker()
         AnalyticsTracker.registerTracker(tracker)

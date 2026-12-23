@@ -18,7 +18,7 @@ steps:
   # :Simplenote:verifyRoborazziDebug runs :Simplenote:testDebugUnitTest with Roborazzi verification
   # enabled, covering all unit tests and screenshot goldens in one pass.
   - label: ":hammer_and_pick: Build and Test"
-    command: ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
+    command: ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug :baselineprofile:assemble
     plugins: [$CI_TOOLKIT_PLUGIN]
     artifact_paths:
       - "Simplenote/build/outputs/roborazzi/**/*"

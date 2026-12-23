@@ -11,6 +11,7 @@ import com.automattic.simplenote.repositories.NoteReference
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.SortOrder
+import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.simperium.client.Bucket
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -43,9 +44,11 @@ class NoteEditorStreams @JvmOverloads constructor(
     private val notesRepository: NotesRepository,
     private val scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     @Volatile
     private var changeCollection: Job? = null
+    private var linkifyJob: Job? = null
 
     fun loadNote(key: String, onLoaded: Consumer<Note?>) {
         scope.launch {
@@ -215,6 +218,36 @@ class NoteEditorStreams @JvmOverloads constructor(
                 is NoteChange.Deleted -> Unit
             }
         }
+    }
+
+    fun computeLinks(
+        textSnapshot: String,
+        mask: Int,
+        onComputed: Consumer<List<SimplenoteLinkify.LinkMatch>>,
+    ): Job = computeLinks(textSnapshot, mask, SimplenoteLinkify::computeLinks, onComputed)
+
+    internal fun computeLinks(
+        textSnapshot: String,
+        mask: Int,
+        computer: (CharSequence, Int) -> List<SimplenoteLinkify.LinkMatch>,
+        onComputed: Consumer<List<SimplenoteLinkify.LinkMatch>>,
+    ): Job {
+        linkifyJob?.cancel()
+        val job = scope.launch {
+            val matches = withContext(defaultDispatcher) {
+                computer(textSnapshot, mask)
+            }
+            if (isActive) {
+                onComputed.accept(matches)
+            }
+        }
+        linkifyJob = job
+        return job
+    }
+
+    fun cancelLinkify() {
+        linkifyJob?.cancel()
+        linkifyJob = null
     }
 
     fun setTrashed(key: String, trashed: Boolean) {

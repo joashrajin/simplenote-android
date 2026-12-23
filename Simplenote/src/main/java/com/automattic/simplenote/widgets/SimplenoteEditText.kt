@@ -506,8 +506,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         } else {
             null
         }
-        @Suppress("DEPRECATION")
-        Handler().post {
+        Handler(Looper.getMainLooper()).post {
             if (newImageSpan != null) {
                 // ImageSpans are static, so we need to remove the old one and replace :|
                 editable.setSpan(newImageSpan, checkboxStart, checkboxEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

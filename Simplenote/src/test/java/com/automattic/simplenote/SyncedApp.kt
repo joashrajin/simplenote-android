@@ -157,8 +157,9 @@ class SyncedApp(
         copy(ReflectionHelpers.getField<Map<String, Change>>(processor(bucket), "mPendingChanges")) { it.toMap() }
 
     /** The changes in [bucket] that wait to be sent. */
-    fun queuedChanges(bucket: String): List<Change> =
+    fun queuedChanges(bucket: String): List<Change> = whileNotProcessing(bucket) {
         copy(ReflectionHelpers.getField<List<Change>>(processor(bucket), "mLocalQueue")) { it.toList() }
+    }
 
     /** The changes that the server sent to [bucket] and its thread hasn't handled. */
     fun receivedChanges(bucket: String): List<JSONObject> =
@@ -167,7 +168,14 @@ class SyncedApp(
     // Simperium's collections are synchronized ones, which their threads go on changing.
     private fun <T : Any, R> copy(collection: T, copy: (T) -> R): R = synchronized(collection) { copy(collection) }
 
-    private fun waitingChanges(bucket: String): List<Change> = sentChanges(bucket).values + queuedChanges(bucket)
+    // Simperium changes the queue only while it has this lock, also through iterators, which the list's own lock
+    // doesn't cover.
+    private fun <R> whileNotProcessing(bucket: String, read: () -> R): R =
+        synchronized(ReflectionHelpers.getField<Any>(processor(bucket), "mLock")) { read() }
+
+    // Both at once, so that a change can't move from one to the other in between.
+    private fun waitingChanges(bucket: String): List<Change> =
+        whileNotProcessing(bucket) { sentChanges(bucket).values + queuedChanges(bucket) }
 
     fun allWaitingChanges(): List<Change> = buckets.keys.flatMap(::waitingChanges)
 

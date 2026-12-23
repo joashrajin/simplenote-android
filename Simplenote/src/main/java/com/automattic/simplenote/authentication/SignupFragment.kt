@@ -1,11 +1,8 @@
 package com.automattic.simplenote.authentication
 
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
-import android.text.Html
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -16,6 +13,7 @@ import androidx.fragment.app.viewModels
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DisplayUtils
+import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.viewmodels.SignupUiState
@@ -114,7 +112,7 @@ class SignupFragment : MagicLinkableFragment() {
         val colorLink = Integer.toHexString(
             ContextCompat.getColor(requireActivity(), com.simperium.R.color.text_link) and 0xffffff
         )
-        footer.text = Html.fromHtml(
+        footer.text = HtmlCompat.fromHtml(
             String.format(
                 resources.getString(com.simperium.R.string.simperium_footer_signup),
                 "<span style=\"color:#",
@@ -125,11 +123,7 @@ class SignupFragment : MagicLinkableFragment() {
         )
         footer.setOnClickListener {
             val url = getString(com.simperium.R.string.simperium_footer_signup_url)
-            if (BrowserUtils.isBrowserInstalled(requireContext())) {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            } else {
-                BrowserUtils.showDialogErrorBrowser(requireContext(), url)
-            }
+            BrowserUtils.launchBrowserOrShowError(requireContext(), url)
         }
     }
 

@@ -1,8 +1,6 @@
 package com.automattic.simplenote.authentication
 
 import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
@@ -12,10 +10,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
-import android.text.Html
 import android.text.TextWatcher
 import android.util.Patterns
-import android.view.ContextThemeWrapper
 import android.view.MenuItem
 import android.view.View
 import android.view.View.OnFocusChangeListener
@@ -23,7 +19,6 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.viewModels
-import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatButton
 import androidx.appcompat.widget.Toolbar
 import androidx.core.content.ContextCompat
@@ -31,6 +26,7 @@ import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.R
 import com.automattic.simplenote.ThemedAppCompatActivity
 import com.automattic.simplenote.utils.AccountNetworkUtils
+import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.utils.SystemBarUtils
@@ -197,7 +193,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         }
         val colorLink = Integer.toHexString(ContextCompat.getColor(this, R.color.text_link) and 16777215)
         val footer = findViewById<View>(R.id.text_footer) as TextView
-        footer.text = Html.fromHtml(
+        footer.text = HtmlCompat.fromHtml(
             String.format(
                 if (this.isLogin) this.resources.getString(R.string.simperium_footer_login) else this.resources.getString(
                     R.string.simperium_footer_signup
@@ -211,16 +207,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                         R.string.simperium_footer_login_url,
                         URLEncoder.encode(getEditTextString(it), "UTF-8")
                     ) else getString(R.string.simperium_footer_signup_url)
-                if (isBrowserInstalled()) {
-                    startActivity(
-                        Intent(
-                            "android.intent.action.VIEW",
-                            Uri.parse(url)
-                        )
-                    )
-                } else {
-                    showDialogErrorBrowser(url)
-                }
+                BrowserUtils.launchBrowserOrShowError(this, url)
             }
         }
         this.setButtonState()
@@ -242,7 +229,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             findViewById(R.id.main_parent_view),
             toolbar,
             findViewById(R.id.content_view)
-        );
+        )
 
         // Lifecycle-aware, so the result is handled by the screen that is showing, once it is started.
         viewModel.authResult.observe(this) { result ->
@@ -329,19 +316,6 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         }
     }
 
-    private fun copyToClipboard(url: String) {
-        val context: Context = ContextThemeWrapper(this, this.theme)
-
-        try {
-            val clipboard = this.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = ClipData.newPlainText(this.getString(R.string.app_name), url)
-            clipboard.setPrimaryClip(clip)
-            Toast.makeText(context, R.string.simperium_error_browser_copy_success, Toast.LENGTH_SHORT).show()
-        } catch (var5: Exception) {
-            Toast.makeText(context, R.string.simperium_error_browser_copy_failure, Toast.LENGTH_SHORT).show()
-        }
-    }
-
     private fun getEditTextString(inputLayout: TextInputLayout?): String {
         if (inputLayout == null) return ""
         return if (inputLayout.editText != null) inputLayout.editText!!.text.toString() else ""
@@ -357,11 +331,6 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             dialog.dismiss()
             this.progressDialogFragment = null
         }
-    }
-
-    private fun isBrowserInstalled(): Boolean {
-        val intent = Intent("android.intent.action.VIEW", Uri.parse(this.getString(R.string.simperium_url)))
-        return intent.resolveActivity(this.packageManager) != null
     }
 
     private fun isValidEmail(text: String): Boolean {
@@ -410,8 +379,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error)
             .setMessage(R.string.simperium_dialog_message_signup_existing)
             .setNegativeButton(R.string.cancel, null as DialogInterface.OnClickListener?)
-            .setPositiveButton(R.string.simperium_button_login
-            ) { _, _ ->
+            .setPositiveButton(R.string.simperium_button_login) { _, _ ->
                 val intent = Intent(this, CredentialsActivity::class.java)
                 intent.putExtra("EXTRA_IS_LOGIN", true)
                 intent.putExtra(
@@ -428,28 +396,30 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             }.show()
     }
 
+    private fun launchPasswordResetBrowser() {
+        try {
+            val url: String = getString(
+                R.string.simperium_dialog_button_reset_url,
+                URLEncoder.encode(getEditTextString(inputEmail), "UTF-8")
+            )
+            if (BrowserUtils.isBrowserInstalled(this)) {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                clearPassword()
+            } else {
+                BrowserUtils.showDialogErrorBrowser(this, url)
+            }
+        } catch (e: UnsupportedEncodingException) {
+            throw RuntimeException("Unable to parse URL", e)
+        }
+    }
+
     private fun showDialogErrorLoginReset() {
         this.hideDialogProgress()
         MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error).setMessage(
             this.getString(R.string.simperium_dialog_message_login_reset, PASSWORD_LENGTH_MINIMUM)
         ).setNegativeButton(R.string.cancel, null as DialogInterface.OnClickListener?)
-            .setPositiveButton(R.string.simperium_button_login_reset
-            ) { _, _ ->
-                try {
-                    val url: String =
-                        getString(
-                            R.string.simperium_dialog_button_reset_url,
-                            URLEncoder.encode(getEditTextString(inputEmail), "UTF-8")
-                        )
-                    if (isBrowserInstalled()) {
-                        startActivity(Intent("android.intent.action.VIEW", Uri.parse(url)))
-                        clearPassword()
-                    } else {
-                        showDialogErrorBrowser(url)
-                    }
-                } catch (e: UnsupportedEncodingException) {
-                    throw RuntimeException("Unable to parse URL", e)
-                }
+            .setPositiveButton(R.string.simperium_button_login_reset) { _, _ ->
+                launchPasswordResetBrowser()
             }.show()
     }
 
@@ -466,35 +436,13 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             .show()
     }
 
-    private fun showDialogErrorBrowser(url: String) {
-        MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_dialog_title_error_browser)
-            .setMessage(R.string.simperium_error_browser).setNeutralButton(R.string.simperium_dialog_button_copy_url
-            ) { _, _ -> copyToClipboard(url) }
-            .setPositiveButton(R.string.simperium_okay, null as DialogInterface.OnClickListener?).show()
-    }
-
     protected fun showCompromisedPasswordDialog() {
         this.hideDialogProgress()
         MaterialAlertDialogBuilder(this).setTitle(R.string.simperium_compromised_password)
             .setMessage(R.string.simperium_compromised_password_message)
             .setNegativeButton(R.string.simperium_not_now, null as DialogInterface.OnClickListener?)
-            .setPositiveButton(R.string.simperium_change_password
-            ) { _, _ ->
-                try {
-                    val url: String =
-                        getString(
-                            R.string.simperium_dialog_button_reset_url,
-                            URLEncoder.encode(getEditTextString(inputEmail), "UTF-8")
-                        )
-                    if (isBrowserInstalled()) {
-                        startActivity(Intent("android.intent.action.VIEW", Uri.parse(url)))
-                        clearPassword()
-                    } else {
-                        showDialogErrorBrowser(url)
-                    }
-                } catch (e: UnsupportedEncodingException) {
-                    throw RuntimeException("Unable to parse URL", e)
-                }
+            .setPositiveButton(R.string.simperium_change_password) { _, _ ->
+                launchPasswordResetBrowser()
             }.show()
     }
 

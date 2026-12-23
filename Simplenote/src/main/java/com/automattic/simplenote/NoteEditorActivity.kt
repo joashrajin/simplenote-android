@@ -310,6 +310,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                     lastSyncTime = null,
                     isOnline = state.isOnline,
                     isSyncing = state.connectionState == SyncConnectionState.SYNCING,
+                    isSyncExpected = state.isSyncExpected,
                 )
             }
         }
@@ -330,6 +331,14 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     private fun renderSyncStatusChip(state: NoteSyncState) {
         val chip = mSyncStatusChip ?: return
+        if (!state.isSyncExpected) {
+            mHideSyncedChipJob?.cancel()
+            mUnconfirmedChipJob?.cancel()
+            mWasNotSynced = false
+            mIsAwaitingServer = false
+            chip.visibility = View.GONE
+            return
+        }
         if (!state.isSynced) {
             mIsAwaitingServer = true
             mSyncTimeWhenUnsent = state.lastSyncTime

@@ -79,7 +79,8 @@ object RobolectricTestSync {
             calls(COROUTINE_WORKER, "executeTask") -> true
             // A worker that has just been woken for a task.
             thread.name.startsWith("DefaultDispatcher-worker") -> thread.state == Thread.State.RUNNABLE
-            calls(POOL, "runWorker") -> !calls(POOL, "getTask")
+            // Gradle's own threads in the test's JVM run tasks that last as long as it does.
+            calls(POOL, "runWorker") -> !calls(POOL, "getTask") && stack.none { it.className.startsWith("org.gradle.") }
             calls("java.util.TimerThread", "mainLoop") -> stack.first().className != "java.lang.Object"
             calls("com.simperium.client.Channel\$ChangeProcessor", "run") -> thread.state != Thread.State.WAITING
             else -> false

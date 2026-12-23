@@ -137,6 +137,13 @@ bundle exec rubocop --force-exclusion
 - **Ruby lint**: `bundle exec rubocop --force-exclusion` (uses `.rubocop.yml`, matching `Dangerfile`).
 - **Android CI parity**: `.github/workflows/android-ci.yml` runs `:Simplenote:verifyRoborazziDebug` (unit tests and screenshots), `spotlessCheck`, `lintDebug lintRelease`, `assembleDebug :baselineprofile:assemble`, `:Simplenote:minifyReleaseWithR8`, and `:Simplenote:connectedDebugAndroidTest` on an emulator.
 
+### Waiting in Robolectric Tests
+
+- To let background work end, use `RobolectricTestSync` rather than a fixed `Thread.sleep`. `settle(time)` waits until no thread is working and moves the main looper's clock on by `time`; `awaitQuiet(runMainLooper = false)` waits the same way but leaves what was posted to the main thread there.
+- To show that something happened, wait for that state itself (`waitUntil`).
+- It can't see a delay that runs in real time, such as a `java.util.Timer` or a coroutine `delay` on `Dispatchers.IO`. If a test depends on one, wait for what it does.
+- A wait that a test holds with its own `CountDownLatch` doesn't count as work.
+
 ### Build Configuration
 
 - Versions defined in root `build.gradle` (Kotlin, AGP, Hilt, Sentry versions) and `version.properties` (app version)

@@ -47,6 +47,41 @@ class SimplenoteMarkdownFlavorDescriptorTest {
         )
     }
 
+    @Test
+    fun `raw html blocks are escaped as literal text`() {
+        val source = listOf(
+            """<meta http-equiv="refresh" content="0;url=https://example.invalid/marker">""",
+            """<link rel="stylesheet" href="https://example.invalid/tracker.css">""",
+            """<iframe src="https://example.invalid/frame"></iframe>""",
+            """<form action="https://example.invalid/steal"><input name="a"></form>""",
+            """<script>alert(1)</script>"""
+        ).joinToString("\n\n")
+
+        val html = render(SimplenoteMarkdownFlavorDescriptor(), source)
+
+        assertFalse(html.contains("<meta", ignoreCase = true))
+        assertFalse(html.contains("<link", ignoreCase = true))
+        assertFalse(html.contains("<iframe", ignoreCase = true))
+        assertFalse(html.contains("<form", ignoreCase = true))
+        assertFalse(html.contains("<script", ignoreCase = true))
+        assertTrue(html.contains("&lt;meta"))
+        assertTrue(html.contains("&lt;link"))
+        assertTrue(html.contains("&lt;iframe"))
+        assertTrue(html.contains("&lt;form"))
+        assertTrue(html.contains("&lt;script"))
+    }
+
+    @Test
+    fun `inline raw html tags are escaped while surrounding markdown renders`() {
+        val source = """Hello **bold** <img src="https://example.invalid/pixel.png" onerror="alert(1)"> world"""
+
+        val html = render(SimplenoteMarkdownFlavorDescriptor(), source)
+
+        assertTrue(html.contains("<strong>bold</strong>"))
+        assertFalse(html.contains("<img", ignoreCase = true))
+        assertTrue(html.contains("&lt;img"))
+    }
+
     private fun render(flavour: CommonMarkFlavourDescriptor, source: String): String {
         val tree = MarkdownParser(flavour).buildMarkdownTreeFromString(source)
         return HtmlGenerator(source, tree, flavour).generateHtml()

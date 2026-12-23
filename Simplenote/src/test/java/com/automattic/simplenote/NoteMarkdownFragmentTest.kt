@@ -1,9 +1,11 @@
 package com.automattic.simplenote
 
 import android.content.pm.PackageInfo
+import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.view.View
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import com.automattic.simplenote.models.Note
@@ -91,6 +93,123 @@ class NoteMarkdownFragmentTest {
         assertTrue(html.contains("<meta name=\"viewport\""))
         assertTrue(html.contains(css))
         assertTrue(html.contains("<h1>Local heading</h1>"))
+    }
+
+    @Test
+    fun markdownContentEscapesRawHtmlIncludesCspAndPreservesAutoDir() {
+        val css = "<style>body { color: #123456; }</style>"
+        val source = listOf(
+            "# Heading",
+            "",
+            "- item",
+            "",
+            "1. ordered",
+            "",
+            "> quote",
+            "",
+            "| A | B |",
+            "| --- | --- |",
+            "| 1 | 2 |",
+            "",
+            """<meta http-equiv="refresh" content="0;url=https://example.invalid/marker">""",
+            """<img src="https://example.invalid/pixel.png" data-marker="injected">""",
+            """<link rel="stylesheet" href="https://example.invalid/tracker.css">""",
+            """<iframe src="https://example.invalid/embed"></iframe>""",
+            """<form action="https://example.invalid/post"></form>"""
+        ).joinToString("\n")
+
+        val html = NoteMarkdownFragment.getMarkdownFormattedContent(css, source)
+
+        val expectedCsp = "<meta http-equiv=\"Content-Security-Policy\" " +
+            "content=\"default-src 'none'; style-src 'unsafe-inline';\">"
+        assertTrue(html.contains(expectedCsp))
+        assertTrue(html.contains(css))
+        assertTrue(html.contains("<ul dir=\"auto\">"))
+        assertTrue(html.contains("<ol dir=\"auto\">"))
+        assertTrue(html.contains("<blockquote dir=\"auto\">"))
+        assertTrue(html.contains("<table dir=\"auto\">"))
+        assertFalse(html.contains("""<meta http-equiv="refresh"""", ignoreCase = true))
+        assertFalse(html.contains("""<img src="https://example.invalid/pixel.png"""", ignoreCase = true))
+        assertFalse(html.contains("""<link rel="stylesheet"""", ignoreCase = true))
+        assertFalse(html.contains("<iframe", ignoreCase = true))
+        assertFalse(html.contains("<form", ignoreCase = true))
+        assertTrue(html.contains("&lt;meta"))
+        assertTrue(html.contains("&lt;img"))
+        assertTrue(html.contains("&lt;link"))
+        assertTrue(html.contains("&lt;iframe"))
+        assertTrue(html.contains("&lt;form"))
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun remoteNoteWithRawHtmlRendersEscapedInHardenedWebView() = runTest {
+        val activityController = Robolectric.buildActivity(TestNoteMarkdownHostActivity::class.java).setup()
+        try {
+            val activity = activityController.get()
+            activity.supportFragmentManager.registerFragmentLifecycleCallbacks(
+                object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                    override fun onFragmentAttached(
+                        fm: androidx.fragment.app.FragmentManager,
+                        f: androidx.fragment.app.Fragment,
+                        context: android.content.Context
+                    ) {
+                        if (f is NoteMarkdownFragment) {
+                            f.notesRepository = repository
+                        }
+                    }
+                },
+                false
+            )
+
+            val fragment = NoteMarkdownFragment()
+            activity.supportFragmentManager.beginTransaction()
+                .add(android.R.id.content, fragment, "markdown_fragment")
+                .commitNow()
+            runCurrent()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val inertInput = listOf(
+                "# Shared Note",
+                """<meta http-equiv="refresh" content="0;url=https://example.invalid/marker">""",
+                """<img src="https://example.invalid/pixel.png" data-marker="injected">""",
+                """<link rel="stylesheet" href="https://example.invalid/tracker.css">"""
+            ).joinToString("\n")
+            val note = Note("shared-note").apply {
+                content = inertInput
+                isMarkdownEnabled = true
+            }
+
+            fragment.onNoteModifiedRemotely(note)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val webView = fragment.requireView().findViewById<WebView>(R.id.markdown)
+            val loadedHtml = shadowOf(webView).lastLoadDataWithBaseURL?.data!!
+
+            assertFalse(loadedHtml.contains("""<meta http-equiv="refresh"""", ignoreCase = true))
+            assertFalse(loadedHtml.contains("""<img src="https://example.invalid/pixel.png"""", ignoreCase = true))
+            assertFalse(loadedHtml.contains("""<link rel="stylesheet"""", ignoreCase = true))
+            assertTrue(loadedHtml.contains("Content-Security-Policy", ignoreCase = true))
+            assertFalse(webView.settings.javaScriptEnabled)
+            assertTrue(webView.settings.blockNetworkLoads)
+            assertFalse(webView.settings.loadsImagesAutomatically)
+            assertFalse(webView.settings.allowContentAccess)
+            assertFalse(webView.settings.allowFileAccess)
+            assertFalse(webView.settings.saveFormData)
+
+            val externalSubresourceRequest = object : WebResourceRequest {
+                override fun getUrl(): Uri = Uri.parse("https://example.invalid/pixel.png")
+                override fun isForMainFrame() = false
+                override fun isRedirect() = false
+                override fun hasGesture() = false
+                override fun getMethod() = "GET"
+                override fun getRequestHeaders(): Map<String, String> = emptyMap()
+            }
+            val blocked = shadowOf(webView).webViewClient.shouldInterceptRequest(webView, externalSubresourceRequest)
+            assertNotNull(blocked)
+            assertEquals(403, blocked!!.statusCode)
+        } finally {
+            activityController.pause().stop().destroy()
+        }
     }
 
     @Test

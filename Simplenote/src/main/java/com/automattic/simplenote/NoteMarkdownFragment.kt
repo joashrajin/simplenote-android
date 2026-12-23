@@ -12,9 +12,7 @@ import android.view.MenuInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.MenuCompat
 import androidx.core.view.MenuProvider
@@ -38,8 +36,8 @@ import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
-import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.automattic.simplenote.utils.ThemeUtils
+import com.automattic.simplenote.utils.markdown.MarkdownPreviewWebViewHelper
 import com.automattic.simplenote.utils.markdown.SimplenoteMarkdownFlavorDescriptor
 import com.google.android.material.snackbar.Snackbar
 import dagger.hilt.android.AndroidEntryPoint
@@ -57,6 +55,8 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         fun getMarkdownFormattedContent(cssContent: String, sourceContent: String): String {
             val header = "<html><head>" +
                     "<meta name=\"viewport\" content=\"width=device-width,minimum-scale=1,initial-scale=1\">\n" +
+                    "<meta http-equiv=\"Content-Security-Policy\" " +
+                    "content=\"default-src 'none'; style-src 'unsafe-inline';\">\n" +
                     cssContent + "</head><body>"
 
             val flavour = SimplenoteMarkdownFlavorDescriptor()
@@ -233,10 +233,10 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
             mMarkdown = markdownBinding.markdown
 
             val delay = requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
-            mMarkdown?.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView, url: String) {
-                    super.onPageFinished(view, url)
-
+            MarkdownPreviewWebViewHelper.configure(
+                webView = markdownBinding.markdown,
+                activity = requireActivity(),
+                onPageFinished = {
                     Handler(Looper.getMainLooper()).postDelayed({
                         mNote?.let { note ->
                             note.simperiumKey?.let { key ->
@@ -245,24 +245,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                         }
                     }, delay)
                 }
-
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val url = request.url.toString()
-
-                    if (url.startsWith(SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX)) {
-                        AnalyticsTracker.track(
-                            AnalyticsTracker.Stat.INTERNOTE_LINK_TAPPED,
-                            AnalyticsTracker.CATEGORY_LINK,
-                            "internote_link_tapped_markdown"
-                        )
-                        SimplenoteLinkify.openNote(requireActivity(), url.replace(SIMPLENOTE_LINK_PREFIX, ""))
-                    } else {
-                        BrowserUtils.launchBrowserOrShowError(requireContext(), url)
-                    }
-
-                    return true
-                }
-            }
+            )
             mCss = ContextUtils.readCssFile(requireContext(), ThemeUtils.getCssFromStyle(requireContext()))
         } else {
             val errorBinding = FragmentNoteErrorBinding.inflate(inflater, container, false)

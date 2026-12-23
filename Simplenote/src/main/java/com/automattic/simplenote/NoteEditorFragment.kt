@@ -34,9 +34,7 @@ import android.view.ViewGroup
 import android.view.ViewStub
 import android.view.ViewTreeObserver
 import android.view.inputmethod.InputMethodManager
-import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.CursorAdapter
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -91,6 +89,7 @@ import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView.OnTagAddedL
 import com.automattic.simplenote.utils.TextHighlighter
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
+import com.automattic.simplenote.utils.markdown.MarkdownPreviewWebViewHelper
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel.NoteEditorEvent
 import com.automattic.simplenote.widgets.ChecklistTyping
@@ -564,41 +563,26 @@ class NoteEditorFragment :
             if (BrowserUtils.isWebViewInstalled(requireContext())) {
                 (rootView.findViewById<View>(R.id.stub_webview) as ViewStub).inflate()
                 mMarkdown = mRootView!!.findViewById(R.id.markdown)
-                mMarkdown!!.webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView, url: String) {
-                        super.onPageFinished(view, url)
-                        if (mMarkdown!!.visibility == View.VISIBLE) {
-                            Handler().postDelayed(
+                val delay = requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
+                MarkdownPreviewWebViewHelper.configure(
+                    webView = mMarkdown!!,
+                    activity = requireActivity(),
+                    onPageFinished = {
+                        if (mMarkdown?.visibility == View.VISIBLE) {
+                            Handler(Looper.getMainLooper()).postDelayed(
                                 {
-                                    if (mNote != null && mNote!!.simperiumKey != null) {
+                                    if (isAdded && mNote != null && mNote!!.simperiumKey != null) {
                                         (mRootView as NestedScrollView).scrollTo(
                                             0,
                                             mPreferences!!.getInt(mNote!!.simperiumKey, 0)
                                         )
                                     }
                                 },
-                                requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
+                                delay
                             )
                         }
                     }
-
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                        val url = request.url.toString()
-
-                        if (url.startsWith(SIMPLENOTE_LINK_PREFIX)) {
-                            AnalyticsTracker.track(
-                                AnalyticsTracker.Stat.INTERNOTE_LINK_TAPPED,
-                                AnalyticsTracker.CATEGORY_LINK,
-                                "internote_link_tapped_markdown"
-                            )
-                            SimplenoteLinkify.openNote(requireActivity(), url.replace(SIMPLENOTE_LINK_PREFIX, ""))
-                        } else {
-                            BrowserUtils.launchBrowserOrShowError(requireContext(), url)
-                        }
-
-                        return true
-                    }
-                }
+                )
                 mCss = ContextUtils.readCssFile(requireContext(), ThemeUtils.getCssFromStyle(requireContext()))
             } else {
                 (rootView.findViewById<View>(R.id.stub_error) as ViewStub).inflate()

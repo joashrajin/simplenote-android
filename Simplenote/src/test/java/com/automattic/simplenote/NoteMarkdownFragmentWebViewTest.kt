@@ -137,6 +137,83 @@ class NoteMarkdownFragmentWebViewTest {
         assertNull("Note links must not reach the browser", shadowOf(activity.application).nextStartedActivity)
     }
 
+    @Test
+    fun nonGestureRedirectsAreBlocked() {
+        val (activity, fragment) = launch()
+        installBrowser(activity)
+
+        val handledExternal = client(fragment).shouldOverrideUrlLoading(
+            webView(fragment),
+            request("https://example.com/redirect", hasGesture = false)
+        )
+        val handledInternal = client(fragment).shouldOverrideUrlLoading(
+            webView(fragment),
+            request(SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX + "linked-key", hasGesture = false)
+        )
+
+        assertTrue(handledExternal)
+        assertTrue(handledInternal)
+        assertNull(shadowOf(activity.application).nextStartedActivity)
+    }
+
+    @Test
+    fun disallowedSchemesAreBlockedEvenWithGesture() {
+        val (activity, fragment) = launch()
+        installBrowser(activity)
+
+        val disallowed = listOf(
+            "javascript:alert(1)",
+            "file:///etc/hosts",
+            "content://com.example.provider/secret",
+            "intent://scan/#Intent;scheme=zxing;end",
+            "data:text/html,<script>alert(1)</script>"
+        )
+
+        disallowed.forEach { url ->
+            val handled = client(fragment).shouldOverrideUrlLoading(webView(fragment), request(url))
+            assertTrue("Disallowed scheme $url must be consumed", handled)
+            assertNull(
+                "Disallowed scheme $url must not launch an activity",
+                shadowOf(activity.application).nextStartedActivity
+            )
+        }
+    }
+
+    @Test
+    fun mailtoLinksWithGestureLeaveThePreviewForExternalHandler() {
+        val (activity, fragment) = launch()
+        installBrowser(activity)
+
+        val handled = client(fragment).shouldOverrideUrlLoading(webView(fragment), request("mailto:user@example.com"))
+
+        assertTrue(handled)
+        val started = shadowOf(activity.application).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, started.action)
+        assertEquals(Uri.parse("mailto:user@example.com"), started.data)
+    }
+
+    @Test
+    fun subresourceRequestsAreBlockedWith403() {
+        val (_, fragment) = launch()
+        val view = webView(fragment)
+        val webViewClient = client(fragment)
+
+        listOf(
+            "https://example.invalid/pixel.png",
+            "http://example.invalid/tracker.css",
+            "file:///data/data/com.automattic.simplenote/shared_prefs/secret.xml",
+            "content://com.example.provider/secret"
+        ).forEach { url ->
+            val response = webViewClient.shouldInterceptRequest(
+                view,
+                request(url, isForMainFrame = false, hasGesture = false)
+            )
+            assertNotNull("Subresource $url must be blocked", response)
+            assertEquals(403, response!!.statusCode)
+            assertEquals(0, response.data.readBytes().size)
+        }
+    }
+
     // The restore itself (smoothScrollTo the saved offset) can't be observed under Robolectric: its WebView has no
     // height, so the scroll view has no range, and smooth scrolls never advance. What's pinned is the scheduling.
     @Test
@@ -254,11 +331,15 @@ class NoteMarkdownFragmentWebViewTest {
 
     private fun client(fragment: NoteMarkdownFragment) = shadowOf(webView(fragment)).webViewClient
 
-    private fun request(url: String): WebResourceRequest = object : WebResourceRequest {
+    private fun request(
+        url: String,
+        isForMainFrame: Boolean = true,
+        hasGesture: Boolean = true
+    ): WebResourceRequest = object : WebResourceRequest {
         override fun getUrl(): Uri = Uri.parse(url)
-        override fun isForMainFrame() = true
+        override fun isForMainFrame() = isForMainFrame
         override fun isRedirect() = false
-        override fun hasGesture() = true
+        override fun hasGesture() = hasGesture
         override fun getMethod() = "GET"
         override fun getRequestHeaders(): Map<String, String> = emptyMap()
     }

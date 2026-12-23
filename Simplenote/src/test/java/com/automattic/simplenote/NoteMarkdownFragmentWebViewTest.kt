@@ -86,6 +86,7 @@ class NoteMarkdownFragmentWebViewTest {
     @Before
     fun setUp() {
         hiltRule.inject()
+        AppLog.clearForTesting()
         BrowserUtils.resetIsWebViewInstalledForTesting()
         ShadowWebView.setCurrentWebViewPackage(PackageInfo().apply { packageName = "com.google.android.webview" })
     }

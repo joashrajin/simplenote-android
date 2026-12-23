@@ -252,6 +252,33 @@ class NoteEditorFragmentCharacterizationTest {
     }
 
     @Test
+    fun viewInBrowserOpensTheFullAddressOfALinkTypedWithoutOne() {
+        val themedContext = ContextThemeWrapper(app, ThemeUtils.getStyle(app))
+        val testFragment = NoteEditorFragment()
+        ReflectionHelpers.setField(testFragment, "componentContext", themedContext)
+        ReflectionHelpers.setField(testFragment, "mLinkText", "www.example.com")
+        ReflectionHelpers.setField(testFragment, "mLinkUrl", "http://www.example.com")
+        val callback = ReflectionHelpers.getField<ActionMode.Callback>(testFragment, "mActionModeCallback")
+        val item = mock(MenuItem::class.java)
+        doReturn(R.id.menu_view_link).`when`(item).itemId
+        ReflectionHelpers.setField(
+            testFragment,
+            "mHost",
+            object : FragmentHostCallback<Context>(themedContext, Handler(Looper.getMainLooper()), 0) {
+                override fun onGetHost(): Context = themedContext
+            }
+        )
+
+        mockStatic(BrowserUtils::class.java).use { browserUtils ->
+            callback.onActionItemClicked(mock(ActionMode::class.java), item)
+
+            browserUtils.verify {
+                BrowserUtils.launchBrowserOrShowError(themedContext, "http://www.example.com")
+            }
+        }
+    }
+
+    @Test
     fun nonHttpLinkWithoutHandlerAppShowsErrorDialogInsteadOfCrashing() {
         val themedContext = ContextThemeWrapper(app, ThemeUtils.getStyle(app))
         val host = object : FragmentHostCallback<Context>(themedContext, Handler(Looper.getMainLooper()), 0) {

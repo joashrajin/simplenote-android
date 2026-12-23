@@ -37,9 +37,7 @@ import android.view.ViewGroup
 import android.view.ViewStub
 import android.view.ViewTreeObserver
 import android.view.inputmethod.InputMethodManager
-import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.CursorAdapter
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -101,6 +99,8 @@ import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView.OnTagAddedL
 import com.automattic.simplenote.utils.TextHighlighter
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
+import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
+import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel.NoteEditorEvent
@@ -365,7 +365,7 @@ class NoteEditorFragment :
                             !mLinkUrl!!.startsWith("tel:")
                         ) {
                             try {
-                                BrowserUtils.launchBrowserOrShowError(requireContext(), linkText)
+                                BrowserUtils.launchBrowserOrShowError(requireContext(), mLinkUrl!!)
                             } catch (e: Exception) {
                                 BrowserUtils.showDialogErrorException(requireContext(), linkText)
                                 e.printStackTrace()
@@ -627,7 +627,8 @@ class NoteEditorFragment :
             if (BrowserUtils.isWebViewInstalled(requireContext())) {
                 (rootView.findViewById<View>(R.id.stub_webview) as ViewStub).inflate()
                 mMarkdown = mRootView!!.findViewById(R.id.markdown)
-                mMarkdown!!.webViewClient = object : WebViewClient() {
+                mMarkdown!!.turnOffLocalAccess()
+                mMarkdown!!.webViewClient = object : PreviewWebViewClient(requireActivity()) {
                     override fun onPageFinished(view: WebView, url: String) {
                         super.onPageFinished(view, url)
                         if (mMarkdown!!.visibility == View.VISIBLE) {
@@ -643,23 +644,6 @@ class NoteEditorFragment :
                                 requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
                             )
                         }
-                    }
-
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                        val url = request.url.toString()
-
-                        if (url.startsWith(SIMPLENOTE_LINK_PREFIX)) {
-                            AnalyticsTracker.track(
-                                AnalyticsTracker.Stat.INTERNOTE_LINK_TAPPED,
-                                AnalyticsTracker.CATEGORY_LINK,
-                                "internote_link_tapped_markdown"
-                            )
-                            SimplenoteLinkify.openNote(requireActivity(), url.replace(SIMPLENOTE_LINK_PREFIX, ""))
-                        } else {
-                            BrowserUtils.launchBrowserOrShowError(requireContext(), url)
-                        }
-
-                        return true
                     }
                 }
                 mCss = ContextUtils.readCssFile(requireContext(), ThemeUtils.getCssFromStyle(requireContext()))

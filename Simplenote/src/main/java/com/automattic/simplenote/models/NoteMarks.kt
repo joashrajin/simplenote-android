@@ -1,10 +1,8 @@
 package com.automattic.simplenote.models
 
 import android.database.Cursor
-import android.database.CursorWrapper
-import android.database.sqlite.SQLiteCursor
-import android.database.sqlite.SQLiteDatabase
 import com.automattic.simplenote.utils.StrUtils
+import com.automattic.simplenote.utils.database
 
 /** What the list and the widgets show about a note besides its text. */
 data class NoteMarks(
@@ -53,11 +51,4 @@ fun readOldIndexMarks(cursor: Cursor): Map<String, NoteMarks>? {
             isPreviewEnabled = Note.PREVIEW_TAG in tags,
         )
     }
-}
-
-// Simperium's cursors wrap the database's own.
-private fun Cursor.database(): SQLiteDatabase? = when (this) {
-    is SQLiteCursor -> database
-    is CursorWrapper -> wrappedCursor.database()
-    else -> null
 }

@@ -657,6 +657,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                     chip.chipIcon = ContextCompat.getDrawable(requireContext(), R.drawable.ic_history_24dp)
                     chip.isChipIconVisible = true
                     chip.isCloseIconVisible = true
+                    // Room for the chip itself beside the square that removes it.
+                    chip.minWidth = 2 * resources.getDimensionPixelSize(R.dimen.minimum_target)
                     chip.closeIconContentDescription = getString(R.string.description_delete_item)
                     chip.setOnCloseIconClickListener {
                         if (!isAdded) {

@@ -101,6 +101,12 @@ class NotesActivityLiveSearchTest {
         val scopeChip = chipGroup.getChildAt(0) as Chip
         assertEquals("In: work", scopeChip.text.toString())
         assertTrue(scopeChip.isCloseIconVisible)
+        assertTrue(scopeChip.height >= activity.resources.getDimensionPixelSize(R.dimen.minimum_target))
+        // TalkBack reads the chip by its text and the icon by what it removes.
+        assertEquals(
+            "Remove work filter",
+            scopeChip.accessibilityNodeProvider!!.createAccessibilityNodeInfo(1)!!.contentDescription.toString(),
+        )
 
         scopeChip.performCloseIconClick()
         ScreenshotHarness.settle()

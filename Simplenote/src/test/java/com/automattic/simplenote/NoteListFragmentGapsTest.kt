@@ -4,14 +4,21 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
 import android.os.Looper
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.SystemClock
 import android.view.ActionMode
+import android.view.InputDevice
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ListView
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.widget.ImageButton
+import android.widget.ListView
 import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -50,8 +57,8 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
 import org.robolectric.Robolectric
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
@@ -264,6 +271,71 @@ class NoteListFragmentGapsTest {
     }
 
     @Test
+    fun aRecentSearchChipAndItsRemoveIconBothHaveRoomForAFingerAndAName() {
+        val (activity, fragment) = launch()
+        fragment.searchNotes("", isSubmit = false)
+        postSuggestions(fragment, SuggestionsUpdate(listOf(Suggestion("a", Suggestion.Type.HISTORY)), true))
+        idle()
+        val chip = drawn(searchChips(fragment).single())
+        val target = fragment.resources.getDimensionPixelSize(R.dimen.minimum_target)
+        var searches = 0
+        chip.setOnClickListener { searches++ }
+
+        assertTrue(chip.height >= target)
+        assertTrue(chip.width >= 2 * target)
+        assertEquals("a", chip.text.toString())
+        assertEquals(
+            activity.getString(R.string.description_delete_item),
+            chip.accessibilityNodeProvider!!.createAccessibilityNodeInfo(1)!!.contentDescription.toString(),
+        )
+
+        // Just outside the square the chip is still the search.
+        tap(chip, chip.width - target - 2f, 1f)
+        assertEquals(1, searches)
+        assertNull(activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text))
+
+        // The square's far corner is well off the icon as drawn.
+        tap(chip, chip.width - target + 1f, 1f)
+        assertEquals(1, searches)
+        assertNotNull(activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text))
+    }
+
+    @Test
+    fun exploringByTouchFindsTheRemoveIconAcrossItsSquare() {
+        val (activity, fragment) = launch()
+        fragment.searchNotes("", isSubmit = false)
+        postSuggestions(fragment, SuggestionsUpdate(listOf(Suggestion("groceries", Suggestion.Type.HISTORY)), true))
+        idle()
+        val chip = drawn(searchChips(fragment).single())
+        val target = fragment.resources.getDimensionPixelSize(R.dimen.minimum_target)
+        shadowOf(activity.getSystemService(AccessibilityManager::class.java)).apply {
+            setEnabled(true)
+            setTouchExplorationEnabled(true)
+        }
+        val spoken = mutableListOf<String>()
+        (chip.parent as ViewGroup).accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onRequestSendAccessibilityEvent(
+                host: ViewGroup,
+                child: View,
+                event: AccessibilityEvent,
+            ): Boolean {
+                if (event.eventType == AccessibilityEvent.TYPE_VIEW_HOVER_ENTER) {
+                    spoken += event.contentDescription?.toString() ?: event.text.joinToString()
+                }
+                return false
+            }
+        }
+
+        val now = SystemClock.uptimeMillis()
+        val hover = MotionEvent.obtain(now, now, MotionEvent.ACTION_HOVER_ENTER, chip.width - target + 1f, 1f, 0)
+        hover.source = InputDevice.SOURCE_TOUCHSCREEN
+        chip.dispatchGenericMotionEvent(hover)
+        hover.recycle()
+
+        assertEquals(listOf(activity.getString(R.string.description_delete_item)), spoken)
+    }
+
+    @Test
     fun tappingARecentSearchChipIsTrackedButATagChipIsNot() {
         val (_, fragment) = launch()
         fragment.searchNotes("", isSubmit = false)
@@ -349,6 +421,22 @@ class NoteListFragmentGapsTest {
         val list = fragment.requireView().findViewById<RecyclerView>(android.R.id.list)
         layOut(list)
         return list.findViewHolderForAdapterPosition(position)!!.itemView
+    }
+
+    // A chip knows where its icon is once it has been drawn, as it has been before anyone can touch it.
+    private fun drawn(chip: Chip): Chip {
+        chip.draw(Canvas(Bitmap.createBitmap(chip.width, chip.height, Bitmap.Config.ARGB_8888)))
+        return chip
+    }
+
+    private fun tap(view: View, x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { action ->
+            val event = MotionEvent.obtain(now, now, action, x, y, 0)
+            view.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        idle()
     }
 
     private fun searchChipStrip(fragment: NoteListFragment): View =

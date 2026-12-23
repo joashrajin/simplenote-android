@@ -12,5 +12,4 @@
     app:chipCornerRadius="999dp"
     app:chipStrokeWidth="0dp"
     app:closeIconTint="?attr/colorOnSecondaryContainer"
-    app:closeIconVisible="true"
-    app:ensureMinTouchTargetSize="false" />
+    app:closeIconVisible="true" />

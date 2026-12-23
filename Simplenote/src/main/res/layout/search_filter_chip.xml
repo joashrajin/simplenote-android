@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 
-<com.google.android.material.chip.Chip
+<com.automattic.simplenote.widgets.RemovableChip
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     style="@style/Widget.Material3.Chip.Assist"
@@ -13,5 +13,4 @@
     app:chipIconTint="?attr/colorOnSurfaceVariant"
     app:chipStrokeColor="?attr/colorOutlineVariant"
     app:chipStrokeWidth="@dimen/style_stroke"
-    app:closeIconTint="?attr/colorOnSurfaceVariant"
-    app:ensureMinTouchTargetSize="false" />
+    app:closeIconTint="?attr/colorOnSurfaceVariant" />

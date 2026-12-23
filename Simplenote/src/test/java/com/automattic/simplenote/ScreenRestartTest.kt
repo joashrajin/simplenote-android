@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Bundle
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import androidx.preference.PreferenceManager
@@ -19,6 +20,7 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Before
 import org.junit.Rule
@@ -30,6 +32,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.Executor
 
 /** What the note list starts when the app rebuilds its screens. */
@@ -103,6 +106,49 @@ class ScreenRestartTest {
         assertIsEnabled(shadowOf(activity).nextStartedActivity)
     }
 
+    @Test
+    fun aThemeRestartDoesNotOpenAnOldNoteLinkAgain() {
+        launchNoteList(noteLink())
+
+        assertFalse(themeRestart().hasExtra(NotesActivity.KEY_OPEN_NOTE_ID))
+    }
+
+    // The system hands a recreated screen the intent it was started with.
+    @Test
+    fun aThemeRestartAfterARecreationDoesNotOpenAnOldNoteLinkAgain() {
+        val state = Bundle()
+        launchNoteList(noteLink()).pause().stop().saveInstanceState(state).destroy()
+        val restored = Robolectric.buildActivity(NotesActivity::class.java, noteLink())
+            .create(state).start().restoreInstanceState(state).postCreate(state).resume().visible()
+        noteLists += restored
+        ScreenshotHarness.settle()
+
+        assertFalse(themeRestart().hasExtra(NotesActivity.KEY_OPEN_NOTE_ID))
+    }
+
+    @Test
+    fun aNoteLinkNotYetOpenedSurvivesARecreation() {
+        val state = Bundle()
+        Robolectric.buildActivity(NotesActivity::class.java, noteLink()).create().saveInstanceState(state).destroy()
+
+        val restored = Robolectric.buildActivity(NotesActivity::class.java, noteLink()).create(state)
+        noteLists += restored
+
+        assertEquals("linked-note", ReflectionHelpers.getField<String>(restored.get(), "mLinkedNoteId"))
+    }
+
+    private fun noteLink() =
+        Intent(app, NotesActivity::class.java).putExtra(NotesActivity.KEY_OPEN_NOTE_ID, "linked-note")
+
+    private fun themeRestart(): Intent {
+        startedNoteLists()
+        PreferenceManager.getDefaultSharedPreferences(app).edit()
+            .putInt(PrefUtils.PREF_STYLE_INDEX, ThemeUtils.STYLE_BLACK)
+            .commit()
+
+        return startedNoteLists().single()
+    }
+
     /** What Settings does to switch the icon. */
     private fun useAlternateIcon() {
         mapOf(
@@ -116,8 +162,8 @@ class ScreenRestartTest {
     private fun assertIsEnabled(started: Intent) =
         assertNotNull(started.component?.className, app.packageManager.resolveActivity(started, 0))
 
-    private fun launchNoteList(): ActivityController<NotesActivity> {
-        val notes = Robolectric.buildActivity(NotesActivity::class.java).setup()
+    private fun launchNoteList(intent: Intent? = null): ActivityController<NotesActivity> {
+        val notes = Robolectric.buildActivity(NotesActivity::class.java, intent).setup()
         noteLists += notes
         ScreenshotHarness.settle()
         return notes

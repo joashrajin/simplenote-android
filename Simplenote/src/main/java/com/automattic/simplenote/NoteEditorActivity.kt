@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -12,22 +13,28 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.RelativeLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.RequiresApi
 import androidx.appcompat.widget.Toolbar
 import androidx.core.os.BundleCompat
+import androidx.core.view.MenuCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentPagerAdapter
 import androidx.fragment.app.FragmentStatePagerAdapter.BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.viewpager.widget.PagerAdapter
 import androidx.viewpager.widget.ViewPager
 import com.automattic.simplenote.analytics.AnalyticsTracker
@@ -36,7 +43,10 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_NOTE_TAPPED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_TAPPED
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NoteSyncState
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.SyncConnectionState
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.utils.ActivityTransitions
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
@@ -48,6 +58,7 @@ import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_IN
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SystemBarUtils
+import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
@@ -57,7 +68,15 @@ import com.google.android.material.tabs.TabLayout
 import com.simperium.Simperium
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
+import java.util.Calendar
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
+import org.wordpress.passcodelock.PasscodeUnlockActivity
 import java.util.Arrays
 import java.util.LinkedHashSet
 import java.util.LinkedList
@@ -75,6 +94,14 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mNumberPosition: RobotoMediumTextView? = null
     private var mNumberTotal: RobotoMediumTextView? = null
     private var mNoteId: String? = null
+
+    // Set on resume, when the lock has had its say. The exemption can end or move while this stays resumed.
+    var isResumedWithoutPasscode = false
+        private set
+
+    // Until the next resume, a second tap on a link would stack another note and passcode screen.
+    var isAskingForPasscode = false
+        private set
     val currentNoteId: String?
         get() = mNoteId ?: intent?.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
     private var mTabLayout: TabLayout? = null
@@ -89,6 +116,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mSearchMatchesCleared = false
 
     @Inject lateinit var notesRepository: NotesRepository
+    @Inject lateinit var syncStatusRepository: SyncStatusRepository
 
     @Inject lateinit var mSimperium: Simperium
 
@@ -96,6 +124,16 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mAccountEmail: String? = null
     private var mIsAccountEmailKnown = false
     private var mNoteEditorStreams: NoteEditorStreams? = null
+    private var mSyncStatusChip: View? = null
+    private var mSyncStatusIcon: ImageView? = null
+    private var mSyncStatusText: TextView? = null
+    private var mWasNotSynced = false
+    private var mHideSyncedChipJob: Job? = null
+
+    /** Set while the note has had changes that the server has not confirmed. */
+    private var mIsAwaitingServer = false
+    private var mSyncTimeWhenUnsent: Calendar? = null
+    private var mUnconfirmedChipJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val isWidgetClickDropped = WidgetUtils.dropUnreadableWidgetClicks(intent)
@@ -138,12 +176,15 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         val intent = intent
         mNoteId = intent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
 
+        configureSyncStatusChip()
+
         mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
 
         if (mNoteId != null) {
             mNoteEditorStreams!!.loadNote(mNoteId!!) { note ->
                 if (note != null) {
                     mNote = note
+                    invalidateOptionsMenu()
                     if (isPreviewTabSelected()) {
                         refreshMarkdownPreview()
                     }
@@ -176,6 +217,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                             }
                         }
                     }
+
+                    invalidateOptionsMenu()
                 }
 
                 override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
@@ -251,7 +294,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         if (isMarkdownEnabled) {
             showTabs()
 
-            if (isPreviewEnabled and !isSearchMatch) {
+            // A rebuilt pager returns to its saved page anyway, but only after the editor has started.
+            if (isPreviewEnabled && (savedInstanceState != null || !isSearchMatch)) {
                 mViewPager!!.currentItem = mNoteEditorFragmentPagerAdapter!!.count - 1
             } else if (isSearchMatch) {
                 // The search match bar keeps the pager on Edit, so saved state and the large-landscape
@@ -304,6 +348,195 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, mReturnToNoteListOnBack)
     }
 
+    private fun configureSyncStatusChip() {
+        mSyncStatusChip = findViewById(R.id.editor_sync_status_chip)
+        mSyncStatusIcon = findViewById(R.id.editor_sync_status_icon)
+        mSyncStatusText = findViewById(R.id.editor_sync_status_text)
+
+        mSyncStatusChip?.setOnClickListener {
+            val fragment = mNoteEditorFragment
+            if (fragment != null && fragment.isAdded) {
+                fragment.showInfoFromToolbar()
+            } else {
+                mNote?.let { note ->
+                    if (supportFragmentManager.findFragmentByTag(InfoBottomSheetDialog.TAG) == null) {
+                        InfoBottomSheetDialog().show(supportFragmentManager, note)
+                    }
+                }
+            }
+        }
+
+        val noteId = mNoteId
+        val noteSyncFlow = if (noteId != null) {
+            syncStatusRepository.observeNoteSyncState(noteId)
+        } else {
+            syncStatusRepository.syncState.map { state ->
+                NoteSyncState(
+                    noteKey = "",
+                    isSynced = state.unsyncedNoteKeys.isEmpty(),
+                    lastSyncTime = null,
+                    isOnline = state.isOnline,
+                    isSyncing = state.connectionState == SyncConnectionState.SYNCING,
+                )
+            }
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                noteSyncFlow.collectLatest { state ->
+                    renderSyncStatusChip(state)
+                    // The note list holds Simperium's one status listener, so look again while saying "Syncing".
+                    if (state.isOnline && state.isSyncing) {
+                        while (!isLoginRejected()) delay(LOGIN_CHECK_MILLIS)
+                        renderSyncStatusChip(state)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun renderSyncStatusChip(state: NoteSyncState) {
+        val chip = mSyncStatusChip ?: return
+        if (!state.isSynced) {
+            mIsAwaitingServer = true
+            mSyncTimeWhenUnsent = state.lastSyncTime
+        }
+        // A change leaves the queue whether the server takes it or refuses it. A new sync time can say it was taken.
+        val isConfirmed = state.lastSyncTime != null && state.lastSyncTime != mSyncTimeWhenUnsent
+        if (isConfirmed || !state.isSynced || !state.isOnline) mUnconfirmedChipJob?.cancel()
+        // Nothing is sent without an accepted login, and a logout empties the queue unsent.
+        val isHeld = isLoginRejected()
+
+        when {
+            !state.isOnline -> {
+                mHideSyncedChipJob?.cancel()
+                mWasNotSynced = true
+                applyChipStyle(
+                    label = getString(R.string.sync_chip_offline),
+                    iconRes = R.drawable.ic_cloud_off_16dp,
+                    bgColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineSurfaceColor),
+                    textColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineOnSurfaceColor),
+                    iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineIconColor),
+                )
+                chip.visibility = View.VISIBLE
+            }
+            isHeld -> {
+                mHideSyncedChipJob?.cancel()
+                mUnconfirmedChipJob?.cancel()
+                mWasNotSynced = false
+                mIsAwaitingServer = false
+                when {
+                    !state.isSynced -> showPendingChip()
+                    mNoteId == null -> chip.visibility = View.GONE
+                    // A change refused before the login was is not queued, and only the stored note tells.
+                    else -> mUnconfirmedChipJob = lifecycleScope.launch { settleUnqueued(state.noteKey, 0L) }
+                }
+            }
+            state.isSyncing -> {
+                mHideSyncedChipJob?.cancel()
+                mWasNotSynced = true
+                applyChipStyle(
+                    label = getString(R.string.sync_chip_syncing),
+                    iconRes = R.drawable.ic_sync_16dp,
+                    bgColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorSecondaryContainer),
+                    textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurface),
+                    iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSecondaryContainer),
+                )
+                chip.visibility = View.VISIBLE
+            }
+            !state.isSynced -> {
+                // Just edited: leave the chip as it is until the change has waited a while.
+            }
+            // Nothing is queued, but only the stored note can say whether the server has its last change.
+            mNoteId != null -> {
+                if (mUnconfirmedChipJob?.isActive != true) {
+                    val wait = if (mIsAwaitingServer && !isConfirmed) CONFIRMATION_WAIT_MILLIS else 0L
+                    mUnconfirmedChipJob = lifecycleScope.launch { settleUnqueued(state.noteKey, wait) }
+                }
+            }
+            else -> {
+                mIsAwaitingServer = false
+                showSyncedOrHideChip()
+            }
+        }
+    }
+
+    private fun isLoginRejected() = mSimperium.user.status == User.Status.NOT_AUTHORIZED
+
+    /**
+     * A refused change leaves the queue like a taken one, and only leaves the stored note differing from the server's
+     * copy. The sync time of a taken one can follow its leaving the queue by a moment, so that case waits first.
+     */
+    private suspend fun settleUnqueued(noteKey: String, waitMillis: Long) {
+        delay(waitMillis)
+        val note = notesRepository.getStoredNote(noteKey)
+
+        when {
+            note == null -> {
+                mWasNotSynced = false
+                mIsAwaitingServer = false
+                mSyncStatusChip?.visibility = View.GONE
+            }
+            note.differsFromServer() -> showPendingChip()
+            else -> {
+                mIsAwaitingServer = false
+                showSyncedOrHideChip()
+            }
+        }
+    }
+
+    private fun showSyncedOrHideChip() {
+        when {
+            mWasNotSynced -> showSyncedChip()
+            // Leave the "Synced" chip up while its auto-hide timer runs.
+            mHideSyncedChipJob?.isActive != true -> mSyncStatusChip?.visibility = View.GONE
+        }
+    }
+
+    private fun showSyncedChip() {
+        mHideSyncedChipJob?.cancel()
+        mWasNotSynced = false
+        applyChipStyle(
+            label = getString(R.string.sync_chip_synced),
+            iconRes = R.drawable.ic_cloud_done_16dp,
+            bgColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorSurfaceContainerHigh),
+            textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
+            iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
+        )
+        mSyncStatusChip?.visibility = View.VISIBLE
+        mHideSyncedChipJob = lifecycleScope.launch {
+            delay(SYNCED_CHIP_DISPLAY_MILLIS)
+            mSyncStatusChip?.visibility = View.GONE
+        }
+    }
+
+    private fun showPendingChip() {
+        mHideSyncedChipJob?.cancel()
+        applyChipStyle(
+            label = getString(R.string.sync_status_pending),
+            iconRes = R.drawable.ic_cloud_off_16dp,
+            bgColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorSurfaceContainerHigh),
+            textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurface),
+            iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
+        )
+        mSyncStatusChip?.visibility = View.VISIBLE
+    }
+
+    private fun applyChipStyle(
+        label: String,
+        iconRes: Int,
+        bgColor: Int,
+        textColor: Int,
+        iconColor: Int,
+    ) {
+        mSyncStatusChip?.backgroundTintList = ColorStateList.valueOf(bgColor)
+        mSyncStatusChip?.contentDescription = getString(R.string.sync_chip_content_description, label)
+        mSyncStatusText?.text = label
+        mSyncStatusText?.setTextColor(textColor)
+        mSyncStatusIcon?.setImageResource(iconRes)
+        mSyncStatusIcon?.imageTintList = ColorStateList.valueOf(iconColor)
+    }
+
     // The editor can be the task root when it comes from an action on a widget. In these cases,
     // instead of going to the home screen, the notes activity is started. Only enabled when the
     // editor is the task root; otherwise the default back behaviour applies.
@@ -326,10 +559,18 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         super.onPause()
 
         if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
-            AppLockManager.getInstance().getAppLock()!!.setExemptActivities(null)
+            AppLockManager.getInstance().getAppLock()!!.clearExemption(taskId)
         }
 
         AppLog.add(Type.SCREEN, "Paused (NoteEditorActivity)")
+    }
+
+    override fun onStart() {
+        super.onStart()
+
+        // Not in the editor's own onStart(): Markdown turned off elsewhere switches pages, and the pager can't do
+        // that while a fragment transaction is starting its pages.
+        mNoteEditorFragment?.catchUpBehindPreview()
     }
 
     override fun onRestart() {
@@ -359,13 +600,31 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         if (!note.isMarkdownEnabled) {
             setMarkdownEnabled(false)
             mViewPager!!.currentItem = INDEX_TAB_EDIT
-        } else if (hasNewContent) {
+        } else if (hasNewContent && !isShowingHistoryRevision()) {
             getNoteMarkdownFragment().updateMarkdown(note.content)
         }
     }
 
+    /**
+     * Asks for the passcode over a screen this shared note's editor has just started. Asked from here: the lock's own
+     * resume check would open it in the app's other task, if there is one.
+     */
+    fun askForPasscodeIfResumedWithoutIt() {
+        val appLock = AppLockManager.getInstance().getAppLock()
+        if (!isResumedWithoutPasscode || appLock?.isPasswordLocked() != true) {
+            return
+        }
+        appLock.forcePasswordLock()
+        // The share left no grace period, and the resume after the unlock needs one.
+        appLock.setOneTimeTimeout(AbstractAppLock.DEFAULT_TIMEOUT_S)
+        isAskingForPasscode = true
+        startActivity(Intent(this, PasscodeUnlockActivity::class.java))
+    }
+
     override fun onResume() {
         super.onResume()
+        isResumedWithoutPasscode = AppLockManager.getInstance().getAppLock()?.isExempt(this) == true
+        isAskingForPasscode = false
 
         // Opened from a widget or a link, the editor can sit in a task of its own and outlive a logout elsewhere.
         // Its note belongs to the account that logged out, so the note list, which asks for a login, takes its place.
@@ -471,6 +730,25 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         }
     }
 
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.note_editor, menu)
+        MenuCompat.setGroupDividerEnabled(menu, true)
+        return super.onCreateOptionsMenu(menu)
+    }
+
+    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        val isPreview = isPreviewTabSelected() || (isMarkdownEnabled && mViewPager?.currentItem == INDEX_TAB_PREVIEW)
+        mNoteEditorFragment?.prepareEditorMenu(menu, isPreview, this)
+        return super.onPrepareOptionsMenu(menu)
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (mNoteEditorFragment?.handleEditorMenuItemSelected(item) == true) {
+            return true
+        }
+        return super.onOptionsItemSelected(item)
+    }
+
     // Nobody receives the result of an editor that a link or a widget opened. The editor a link was followed from can
     // still be below this one, and would hand over its own note next, so the note list has to clear it. A note list at
     // the bottom of the task comes back with its tag and search. A task without one is replaced.
@@ -525,18 +803,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             }
             KeyEvent.KEYCODE_H -> {
                 if (event.isCtrlPressed) {
-                    if (!isPreviewTabSelected()) {
-                        if (mNoteEditorFragment != null) {
-                            mNoteEditorFragment!!.showHistory()
-                        }
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditorActivity,
-                            R.string.item_action_show_history_edit_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-
+                    mNoteEditorFragment?.showHistory()
                     return true
                 } else {
                     return super.onKeyUp(keyCode, event)
@@ -544,18 +811,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             }
             KeyEvent.KEYCODE_I -> {
                 if (event.isCtrlPressed) {
-                    if (!isPreviewTabSelected()) {
-                        if (mNoteEditorFragment != null) {
-                            mNoteEditorFragment!!.showInfo()
-                        }
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditorActivity,
-                            R.string.item_action_show_information_edit_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-
+                    mNoteEditorFragment?.showInfo()
                     return true
                 } else {
                     return super.onKeyUp(keyCode, event)
@@ -580,18 +836,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             }
             KeyEvent.KEYCODE_S -> {
                 if (event.isCtrlPressed) {
-                    if (!isPreviewTabSelected()) {
-                        if (mNoteEditorFragment != null) {
-                            mNoteEditorFragment!!.shareNote()
-                        }
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditorActivity,
-                            R.string.item_action_show_share_edit_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-
+                    mNoteEditorFragment?.shareNote()
                     return true
                 } else {
                     return super.onKeyUp(keyCode, event)
@@ -629,6 +874,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             mViewPager!!.currentItem == INDEX_TAB_PREVIEW
     }
 
+    fun isEditorBehindPreview(): Boolean = mViewPager?.currentItem == INDEX_TAB_PREVIEW
+
+    fun isShowingHistoryRevision(): Boolean = mNoteEditorFragment?.isHistoryPreviewActive() == true
+
     fun showTabs() {
         mTabLayout!!.visibility = View.VISIBLE
         mViewPager!!.isPagingEnabled = true
@@ -637,11 +886,26 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     // Keeps the saved flag in step with the tabs, so a restored editor shows the tabs the note has now.
     fun setMarkdownEnabled(enabled: Boolean) {
         isMarkdownEnabled = enabled
+        mNote?.isMarkdownEnabled = enabled
         if (enabled) {
             showTabs()
         } else {
+            val wasPreviewing = isPreviewEnabled || mViewPager?.currentItem == INDEX_TAB_PREVIEW
+            val wasOnPreviewTab = mViewPager?.currentItem == INDEX_TAB_PREVIEW
+            isPreviewEnabled = false
+            mNote?.isPreviewEnabled = false
+            if (wasOnPreviewTab) {
+                mViewPager?.setCurrentItem(INDEX_TAB_EDIT, false)
+            } else if (wasPreviewing && mNoteId != null) {
+                mNoteEditorStreams?.setPreviewEnabled(mNoteId!!, false) { note ->
+                    if (note != null) {
+                        mNote = note
+                    }
+                }
+            }
             hideTabs()
         }
+        invalidateOptionsMenu()
     }
 
     /**
@@ -842,5 +1106,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         private const val STATE_ACCOUNT_EMAIL = "ACCOUNT_EMAIL"
         private const val INDEX_TAB_EDIT = 0
         private const val INDEX_TAB_PREVIEW = 1
+        private const val SYNCED_CHIP_DISPLAY_MILLIS = 2_000L
+        private const val CONFIRMATION_WAIT_MILLIS = 2_000L
+        private const val LOGIN_CHECK_MILLIS = 1_000L
     }
 }

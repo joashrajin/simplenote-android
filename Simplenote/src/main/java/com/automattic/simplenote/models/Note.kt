@@ -7,6 +7,7 @@ import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObject
 import com.simperium.client.BucketSchema
+import com.simperium.client.Ghost
 import com.simperium.client.Query
 import com.simperium.client.Query.ComparisonType
 import com.simperium.util.JSONDiff
@@ -39,6 +40,13 @@ class Note : BucketObject {
      */
     var isSaveWithNothingToSync = false
         private set
+
+    /** Set when the bucket writes into this instance, which it doesn't if it can't merge a change into it. */
+    internal var isMerged = false
+
+    /** The server's copy that the bucket last gave this instance. */
+    internal val syncedGhost: Ghost?
+        get() = ghost
 
     internal var mTitle: String? = null
     internal var mContentPreview: String? = null
@@ -100,7 +108,7 @@ class Note : BucketObject {
     val publishedUrl: String
         get() {
             val urlCode = getProperty(PUBLISH_URL_PROPERTY) as String?
-            if (TextUtils.isEmpty(urlCode)) {
+            if (urlCode.isNullOrEmpty()) {
                 return ""
             }
 
@@ -160,7 +168,7 @@ class Note : BucketObject {
         }
 
     var isPublished: Boolean
-        get() = hasSystemTag(PUBLISHED_TAG) && !TextUtils.isEmpty(publishedUrl)
+        get() = hasSystemTag(PUBLISHED_TAG) && publishedUrl.isNotEmpty()
         set(value) {
             if (value) {
                 addSystemTag(PUBLISHED_TAG)
@@ -305,8 +313,11 @@ class Note : BucketObject {
     }
 
     fun hasCollaborators(): Boolean {
-        for (tag in tags) {
-            if (StrUtils.isEmail(tag)) {
+        val tagsArray = getProperty(TAGS_PROPERTY) as? JSONArray ?: return false
+        val length = tagsArray.length()
+        for (i in 0 until length) {
+            val tag = tagsArray.optString(i)
+            if (tag.isNotEmpty() && StrUtils.isEmail(tag)) {
                 return true
             }
         }
@@ -343,6 +354,17 @@ class Note : BucketObject {
     private fun getWriteQueue(): NoteWriteQueue? = (bucket?.schema as? Schema)?.writeQueue
 
     override fun isModified(): Boolean = mIsQueued || super.isModified()
+
+    /**
+     * Whether the server has not taken the note as it is. Reading a stored note fills in the schema's defaults, which
+     * the server's copy may lack, so those alone are not a difference.
+     */
+    fun differsFromServer(): Boolean {
+        if (isNew) return true
+        if (!isModified) return false
+        val schema = bucket?.schema as? Schema ?: return true
+        return !JSONDiff.equals(JSONObject(diffableValue.toString()), schema.withDefaults(unmodifiedValue))
+    }
 
     /** A copy whose save the bucket always reports, which it otherwise does only for a modified note. */
     internal fun copyForQueue(): Note {
@@ -410,7 +432,7 @@ class Note : BucketObject {
         mContentPreview = contentPreview
     }
 
-    private fun hasSystemTag(tag: String): Boolean {
+    internal fun hasSystemTag(tag: String): Boolean {
         if (TextUtils.isEmpty(tag)) return false
 
         val tags = getSystemTags()
@@ -485,6 +507,15 @@ class Note : BucketObject {
         const val PINNED_INDEX_NAME = "pinned"
         const val MODIFIED_INDEX_NAME = "modified"
         const val CREATED_INDEX_NAME = "created"
+        const val HAS_COLLABORATORS_INDEX_NAME = "hasCollaborators"
+        const val PUBLISHED_INDEX_NAME = "published"
+
+        // The list marks any note with a link. The widget also needs the tag, which unpublishing drops first.
+        const val PUBLISHED_INDEX_NONE = 0
+        const val PUBLISHED_INDEX_PUBLISHED = 1
+        const val PUBLISHED_INDEX_LINK_ONLY = 2
+        const val MARKDOWN_INDEX_NAME = "markdown"
+        const val PREVIEW_INDEX_NAME = "preview"
         const val MATCHED_TITLE_INDEX_NAME = "matchedTitle"
         const val MATCHED_CONTENT_INDEX_NAME = "matchedContent"
         const val PUBLISH_URL = "http://simp.ly/p/"
@@ -560,21 +591,28 @@ class Note : BucketObject {
         }
 
         @JvmStatic
-        fun numberToDate(time: Number?): Calendar {
-            val date = Calendar.getInstance()
-            if (time != null) {
-                // Flick Note uses millisecond resolution timestamps Simplenote expects seconds
-                // since we only deal with create and modify timestamps, they should all have occurred
-                // at the present time or in the past.
-                val now = date.timeInMillis / 1000f
-                val magnitude = time.toFloat() / now
-                var seconds = time.toLong()
-                if (magnitude >= 2f) {
-                    seconds /= 1000
-                }
-                date.timeInMillis = seconds * 1000
+        fun numberToDateMillis(time: Number?): Long {
+            val nowMillis = System.currentTimeMillis()
+            if (time == null) {
+                return nowMillis
             }
-            return date
+            // Flick Note uses millisecond resolution timestamps Simplenote expects seconds
+            // since we only deal with create and modify timestamps, they should all have occurred
+            // at the present time or in the past.
+            val now = nowMillis / 1000f
+            val magnitude = time.toFloat() / now
+            var seconds = time.toLong()
+            if (magnitude >= 2f) {
+                seconds /= 1000
+            }
+            return seconds * 1000L
+        }
+
+        @JvmStatic
+        fun numberToDate(time: Number?): Calendar {
+            return Calendar.getInstance().apply {
+                timeInMillis = numberToDateMillis(time)
+            }
         }
 
         @JvmStatic
@@ -656,8 +694,12 @@ class Note : BucketObject {
             return super.buildWithDefaults(key, properties)
         }
 
+        internal fun withDefaults(properties: JSONObject): JSONObject =
+            JSONObject(properties.toString()).also { updateDefaultValues(it) }
+
         override fun update(note: Note, properties: JSONObject) {
             note.properties = properties
+            note.isMerged = true
             note.mTitle = null
             note.mContentPreview = null
         }

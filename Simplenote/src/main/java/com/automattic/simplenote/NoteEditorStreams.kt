@@ -11,6 +11,8 @@ import com.automattic.simplenote.repositories.NoteReference
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.SortOrder
+import com.automattic.simplenote.utils.AppLog
+import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.simperium.client.Bucket
 import dagger.hilt.EntryPoint
@@ -157,7 +159,10 @@ class NoteEditorStreams @JvmOverloads constructor(
         /** The legacy onNetworkChange MODIFY branch for the open note, with the re-read done. */
         fun onNoteModifiedRemotely(refreshed: Note)
 
-        /** Every save callback in the bucket, any key, re-read for the fragment's sync log. */
+        /** Another device deleted the open note for good. */
+        fun onNoteDeletedRemotely(key: String) = Unit
+
+        /** The open note was saved, re-read from the bucket. Saves of other notes aren't delivered. */
         fun onNoteSaved(note: Note)
     }
 
@@ -199,6 +204,10 @@ class NoteEditorStreams @JvmOverloads constructor(
             when (change) {
                 is NoteChange.NetworkChanged -> {
                     val key = change.key
+                    if (change.type == Bucket.ChangeType.REMOVE && key != null && key == listener.currentNoteKey()) {
+                        listener.onNoteDeletedRemotely(key)
+                    }
+
                     if (change.type == Bucket.ChangeType.MODIFY && key != null && key == listener.currentNoteKey()) {
                         // The stored copy has the change merged in. A save of this editor that isn't stored yet
                         // doesn't, and the editor saves the merged note after it.
@@ -210,9 +219,13 @@ class NoteEditorStreams @JvmOverloads constructor(
                     }
                 }
                 is NoteChange.Saved -> {
-                    val note = notesRepository.getNote(change.key)
-                    if (note != null) {
-                        listener.onNoteSaved(note)
+                    if (change.key == listener.currentNoteKey()) {
+                        val note = notesRepository.getNote(change.key)
+                        if (note != null && change.key == listener.currentNoteKey()) {
+                            listener.onNoteSaved(note)
+                        }
+                    } else {
+                        AppLog.add(Type.SYNC, "Saved note (ID: ${change.key})")
                     }
                 }
                 is NoteChange.Deleted -> Unit

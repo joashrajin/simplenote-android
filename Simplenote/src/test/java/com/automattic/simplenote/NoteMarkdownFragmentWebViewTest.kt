@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.view.Window
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.view.menu.MenuBuilder
 import androidx.fragment.app.Fragment
@@ -42,6 +43,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -138,6 +140,90 @@ class NoteMarkdownFragmentWebViewTest {
         assertNull("Note links must not reach the browser", shadowOf(activity.application).nextStartedActivity)
     }
 
+    @Test
+    fun aTappedLinkThatNoAppOpensShowsTheLinkError() {
+        val (activity, fragment) = launch()
+        installBrowser(activity)
+        shadowOf(activity.application).checkActivities(true)
+
+        val handled = client(fragment).shouldOverrideUrlLoading(webView(fragment), request("example-app://page"))
+        idle()
+
+        assertTrue(handled)
+        assertEquals(activity.getString(R.string.dialog_browser_exception_message), latestDialogMessage())
+    }
+
+    @Test
+    fun aPageThatNavigatesWithoutATapOpensNothing() {
+        val (activity, fragment) = launch()
+        installBrowser(activity)
+        val noteLink = SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX + "linked-key"
+
+        mockStatic(SimplenoteLinkify::class.java).use { linkify ->
+            listOf("https://example.com/page", "mailto:someone@example.com", noteLink).forEach { url ->
+                val handled = client(fragment)
+                    .shouldOverrideUrlLoading(webView(fragment), request(url, tapped = false))
+
+                assertTrue(url, handled)
+            }
+            linkify.verifyNoInteractions()
+        }
+        assertNull(shadowOf(activity.application).nextStartedActivity)
+    }
+
+    @Test
+    fun linksToScriptsFilesAndAppDataShowTheLinkErrorInstead() {
+        val (activity, fragment) = launch()
+        installBrowser(activity)
+        val urls = listOf(
+            "javascript:void(0)",
+            "FILE:///sdcard/notes.txt",
+            "content://com.example.provider/item",
+            "data:text/plain,hello",
+            "Intent://scan/#Intent;scheme=example;end",
+            "blob:https://example.com/id"
+        )
+
+        urls.forEach { url ->
+            val dialogs = ShadowDialog.getShownDialogs().size
+
+            client(fragment).shouldOverrideUrlLoading(webView(fragment), request(url))
+            idle()
+
+            assertNull(url, shadowOf(activity.application).nextStartedActivity)
+            assertEquals(url, dialogs + 1, ShadowDialog.getShownDialogs().size)
+        }
+    }
+
+    @Test
+    fun linksForOtherAppsOpenWithALowercaseScheme() {
+        val (activity, fragment) = launch()
+        installBrowser(activity)
+        val urls = mapOf(
+            "HTTPS://example.com/Page" to "https://example.com/Page",
+            "http://example.com" to "http://example.com",
+            "MailTo:someone@example.com" to "mailto:someone@example.com",
+            "tel:5551234" to "tel:5551234",
+            "sms:5551234" to "sms:5551234",
+            "geo:0,0?q=somewhere" to "geo:0,0?q=somewhere",
+            "example-app://page" to "example-app://page"
+        )
+
+        urls.forEach { (tapped, opened) ->
+            client(fragment).shouldOverrideUrlLoading(webView(fragment), request(tapped))
+
+            assertEquals(Uri.parse(opened), shadowOf(activity.application).nextStartedActivity.data)
+        }
+    }
+
+    @Test
+    fun thePreviewHasNoFileOrContentAccess() {
+        val (_, fragment) = launch()
+
+        assertFalse(webView(fragment).settings.allowFileAccess)
+        assertFalse(webView(fragment).settings.allowContentAccess)
+    }
+
     // The restore itself (smoothScrollTo the saved offset) can't be observed under Robolectric: its WebView has no
     // height, so the scroll view has no range, and smooth scrolls never advance. What's pinned is the scheduling.
     @Test
@@ -169,26 +255,6 @@ class NoteMarkdownFragmentWebViewTest {
 
         assertSame(rendered, shadowOf(webView(fragment)).lastLoadDataWithBaseURL)
         assertEquals("note1", fragment.currentNoteKey())
-    }
-
-    @Test
-    fun collaboratorsItemOpensCollaboratorsForTheOpenNote() {
-        val (activity, _) = launch(Note("note1").apply { content = "# Title" })
-
-        selectMenuItem(activity, R.id.menu_collaborators)
-
-        val started = shadowOf(activity.application).nextStartedActivity
-        assertEquals(ComponentName(activity, CollaboratorsActivity::class.java), started.component)
-        assertEquals("note1", started.getStringExtra(CollaboratorsActivity.NOTE_ID_ARG))
-    }
-
-    @Test
-    fun collaboratorsItemDoesNothingBeforeTheNoteLoads() {
-        val (activity, _) = launch()
-
-        selectMenuItem(activity, R.id.menu_collaborators)
-
-        assertNull(shadowOf(activity.application).nextStartedActivity)
     }
 
     @Test
@@ -256,11 +322,14 @@ class NoteMarkdownFragmentWebViewTest {
 
     private fun client(fragment: NoteMarkdownFragment) = shadowOf(webView(fragment)).webViewClient
 
-    private fun request(url: String): WebResourceRequest = object : WebResourceRequest {
+    private fun latestDialogMessage() =
+        ShadowDialog.getLatestDialog().findViewById<TextView>(android.R.id.message).text.toString()
+
+    private fun request(url: String, tapped: Boolean = true): WebResourceRequest = object : WebResourceRequest {
         override fun getUrl(): Uri = Uri.parse(url)
         override fun isForMainFrame() = true
         override fun isRedirect() = false
-        override fun hasGesture() = true
+        override fun hasGesture() = tapped
         override fun getMethod() = "GET"
         override fun getRequestHeaders(): Map<String, String> = emptyMap()
     }
@@ -276,14 +345,6 @@ class NoteMarkdownFragmentWebViewTest {
                 }
             },
         )
-    }
-
-    private fun selectMenuItem(activity: AppCompatActivity, itemId: Int) {
-        val menu = MenuBuilder(activity)
-        activity.onCreatePanelMenu(Window.FEATURE_OPTIONS_PANEL, menu)
-        activity.onPreparePanel(Window.FEATURE_OPTIONS_PANEL, null, menu)
-        activity.onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, menu.findItem(itemId)!!)
-        idle()
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()

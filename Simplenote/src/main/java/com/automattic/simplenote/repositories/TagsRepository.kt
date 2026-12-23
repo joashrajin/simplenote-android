@@ -7,10 +7,11 @@ import kotlinx.coroutines.flow.flowOf
 
 interface TagsRepository {
     fun saveTag(tagName: String): Boolean
+    suspend fun saveTagAsync(tagName: String): Boolean
     fun isTagValid(tagName: String): Boolean
-    fun isTagMissing(tagName: String): Boolean
-    fun isTagConflict(tagName: String, oldTagName: String): Boolean
-    fun getCanonicalTagName(tagName: String): String
+    suspend fun isTagMissing(tagName: String): Boolean
+    suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean
+    suspend fun getCanonicalTagName(tagName: String): String
 
     /** Saves every note that has [oldTag], so it can take seconds. Returns false if [tagName] can't be a tag. */
     suspend fun renameTag(tagName: String, oldTag: Tag): Boolean

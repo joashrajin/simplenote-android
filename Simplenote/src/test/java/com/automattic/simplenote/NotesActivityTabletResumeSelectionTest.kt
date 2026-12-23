@@ -3,9 +3,15 @@ package com.automattic.simplenote
 import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
+import android.text.style.URLSpan
+import android.view.ActionMode
+import android.view.KeyEvent
+import android.view.MenuItem
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.SeekBar
+import androidx.appcompat.widget.SearchView
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
@@ -26,6 +32,8 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
@@ -366,16 +374,286 @@ class NotesActivityTabletResumeSelectionTest {
         openNotes()
         selectInList(SECOND_KEY)
         previewOlderRevisionOfThePaneNote()
-        val savedState = Bundle()
-        controller.pause().stop().saveInstanceState(savedState).destroy()
 
-        RuntimeEnvironment.setQualifiers("+port")
-        controller = Robolectric.buildActivity(NotesActivity::class.java)
-            .create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
-        settle()
+        reopenInPortraitAfterProcessDeath()
 
         assertEquals(null, openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG))
         assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun returningInPortraitAfterProcessDeathLeavesOnlyTheNoteList() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        typeInPane(TYPED)
+
+        reopenInPortraitAfterProcessDeath()
+
+        assertOnlyTheNoteList()
+        assertEquals(null, activatedKey())
+        assertEquals(SECOND_CONTENT + TYPED, storedContent(SECOND_KEY))
+        assertEquals(FIRST_CONTENT, storedContent(FIRST_KEY))
+        assertEquals(THIRD_CONTENT, storedContent(THIRD_KEY))
+
+        tapInList(THIRD_KEY)
+
+        val editor = shadowOf(controller.get()).nextStartedActivityForResult.intent
+        assertEquals(NoteEditorActivity::class.java.name, editor.component?.className)
+        assertEquals(THIRD_KEY, editor.getStringExtra(NoteEditorFragment.ARG_ITEM_ID))
+    }
+
+    @Test
+    fun aFullScreenPaneDoesNotKeepTheListHiddenInPortraitOrAfterwards() {
+        openNotes()
+        assertEquals(true, controller.get().onKeyUp(KeyEvent.KEYCODE_L, fullScreenShortcut()))
+        idle()
+        assertEquals(true, noteListFragment().isHidden)
+
+        reopenInPortraitAfterProcessDeath()
+
+        assertOnlyTheNoteList()
+
+        turnToLandscape()
+        returnFromHome()
+
+        assertEquals(false, noteListFragment().isHidden)
+    }
+
+    @Test
+    fun turningBackToLandscapeAfterReturningInPortraitOpensAWorkingPane() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        reopenInPortraitAfterProcessDeath()
+
+        turnToLandscape()
+        assertEquals(true, pane().isPlaceholderVisible())
+        assertEquals(false, paneContent().requestFocus())
+        selectInList(THIRD_KEY)
+        assertEquals(true, paneContent().requestFocus())
+        waitUntil("the pane shows the third note's text") { paneText() == THIRD_CONTENT }
+        typeInPane(TYPED)
+
+        assertEquals(THIRD_CONTENT + TYPED, settledStoredContent(THIRD_KEY))
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun returningInPortraitAfterProcessDeathClosesTheShareSheet() {
+        openNotes()
+        pane().shareNote()
+        idle()
+        assertNotNull(openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG))
+
+        reopenInPortraitAfterProcessDeath()
+
+        assertEquals(null, openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG))
+    }
+
+    @Test
+    fun returningInPortraitAfterProcessDeathClosesTheInfoSheet() {
+        openNotes()
+        pane().showInfo()
+        idle()
+        assertNotNull(openSheet<InfoBottomSheetDialog>(InfoBottomSheetDialog.TAG))
+
+        reopenInPortraitAfterProcessDeath()
+
+        assertEquals(null, openSheet<InfoBottomSheetDialog>(InfoBottomSheetDialog.TAG))
+    }
+
+    // E.g. half a split screen, a freeform window or a folded foldable: still landscape, but too small for two panes.
+    @Test
+    fun returningInASmallLandscapeWindowAfterProcessDeathLeavesOnlyTheNoteList() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        typeInPane(TYPED)
+
+        reopenAfterProcessDeath(SMALL_LANDSCAPE)
+
+        assertOnlyTheNoteList()
+        assertEquals(SECOND_CONTENT + TYPED, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun beingRebuiltInASmallLandscapeWindowLeavesOnlyTheNoteList() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        typeInPane(TYPED)
+
+        RuntimeEnvironment.setQualifiers(SMALL_LANDSCAPE)
+        controller.recreate()
+        settle()
+
+        assertOnlyTheNoteList()
+        assertEquals(SECOND_CONTENT + TYPED, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun shrinkingTheWindowBelowLargeSavesAndClosesThePane() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        typeInPane(TYPED)
+        val activity = controller.get()
+
+        resizeTo(SMALL_LANDSCAPE)
+
+        assertSame(activity, controller.get())
+        assertOnlyTheNoteList()
+        assertEquals(SECOND_CONTENT + TYPED, storedContent(SECOND_KEY))
+
+        resizeTo(LARGE_LANDSCAPE)
+        selectInList(THIRD_KEY)
+        waitUntil("the pane shows the third note's text") { paneText() == THIRD_CONTENT }
+        typeInPane(TYPED)
+
+        assertEquals(THIRD_CONTENT + TYPED, settledStoredContent(THIRD_KEY))
+        assertEquals(SECOND_CONTENT + TYPED, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun shrinkingTheWindowUnderTheHistorySheetKeepsTheNoteAsItWas() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        previewOlderRevisionOfThePaneNote()
+
+        resizeTo(SMALL_LANDSCAPE)
+
+        assertOnlyTheNoteList()
+        assertEquals(null, openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG))
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun shrinkingTheWindowFinishesTheActionBarOfTheLinkUnderTheCursor() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        typeInPane(LINK)
+        val editor = pane()
+        val content = paneContent()
+        waitUntil("the pane marks the link") { content.text.getSpans(0, content.length(), URLSpan::class.java).any() }
+        content.setSelection(content.length() - 3)
+        waitUntil("the link's action bar shows") { linkActionBar(editor) != null }
+
+        resizeTo(SMALL_LANDSCAPE)
+
+        assertEquals(null, linkActionBar(editor))
+    }
+
+    @Test
+    fun turningToPortraitShowsAHiddenListWhenThePaneHasNoNote() {
+        openNotes()
+        assertEquals(true, controller.get().onKeyUp(KeyEvent.KEYCODE_L, fullScreenShortcut()))
+        // E.g. trashing the last note.
+        controller.get().showDetailPlaceholder()
+        idle()
+
+        resizeTo("+port")
+
+        assertEquals(false, noteListFragment().isHidden)
+        assertOnlyTheNoteList()
+    }
+
+    @Test
+    fun turningToPortraitAfterOpeningTheSearchFromAFullScreenPaneShowsTheSearch() {
+        openNotes()
+        assertEquals(true, controller.get().onKeyUp(KeyEvent.KEYCODE_L, fullScreenShortcut()))
+        openSearch()
+
+        resizeTo("+port")
+
+        assertSearching("")
+    }
+
+    @Test
+    fun turningToPortraitWithASearchTypedKeepsIt() {
+        openNotes()
+        openSearch()
+        searchView().setQuery("note", true)
+        idle()
+
+        resizeTo("+port")
+
+        assertSearching("note")
+    }
+
+    @Test
+    fun turningBackToLandscapeBringsBackTheSearchANoteWasPickedFrom() {
+        openNotes()
+        openSearch()
+        searchView().setQuery("note", true)
+        settle()
+        selectInList(SECOND_KEY)
+        resizeTo("+port")
+
+        resizeTo(LARGE_LANDSCAPE)
+
+        waitUntil("the search is back") { searchItem().isActionViewExpanded }
+        assertEquals("note", searchView().query.toString())
+    }
+
+    @Test
+    fun turningToPortraitClosesTheInfoSheetWithThePane() {
+        openNotes()
+        pane().showInfo()
+        idle()
+        assertNotNull(openSheet<InfoBottomSheetDialog>(InfoBottomSheetDialog.TAG))
+
+        resizeTo("+port")
+
+        assertEquals(null, openSheet<InfoBottomSheetDialog>(InfoBottomSheetDialog.TAG))
+    }
+
+    // E.g. another theme while the tablet turns: the activity is rebuilt, in the same process.
+    @Test
+    fun beingRebuiltInPortraitLeavesOnlyTheNoteList() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        typeInPane(TYPED)
+
+        RuntimeEnvironment.setQualifiers("+port")
+        controller.recreate()
+        settle()
+
+        assertOnlyTheNoteList()
+        assertEquals(SECOND_CONTENT + TYPED, storedContent(SECOND_KEY))
+    }
+
+    // The placeholder covers the note's fields, so typing that reached them would be stored nowhere.
+    @Test
+    fun leavingAListSelectionSavesThePaneNoteAndTakesTypingAwayFromItsFields() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        val content = paneContent()
+        assertEquals(true, content.requestFocus())
+        typeInPane(TYPED)
+        val keyboard = application.getSystemService(InputMethodManager::class.java)
+        keyboard.showSoftInput(content, 0)
+
+        selectAndLeaveTheSelection(THIRD_KEY)
+
+        assertEquals(true, pane().isPlaceholderVisible())
+        assertEquals(SECOND_CONTENT + TYPED, settledStoredContent(SECOND_KEY))
+        assertEquals(false, content.hasFocus())
+        assertEquals(false, shadowOf(keyboard).isSoftInputVisible)
+        assertEquals(false, content.requestFocus())
+        assertEquals(false, paneView<View>(R.id.tag_input).requestFocus())
+
+        selectInList(FIRST_KEY)
+
+        assertEquals(true, content.requestFocus())
+    }
+
+    @Test
+    fun aPaneRebuiltWithoutANoteKeepsItsFieldsOutOfReach() {
+        openNotes()
+        selectAndLeaveTheSelection(SECOND_KEY)
+
+        controller.recreate()
+        settle()
+
+        assertEquals(true, pane().isPlaceholderVisible())
+        assertEquals(false, paneContent().requestFocus())
+        assertEquals(false, paneView<View>(R.id.tag_input).requestFocus())
     }
 
     @Test
@@ -485,6 +763,93 @@ class NotesActivityTabletResumeSelectionTest {
         assertEquals(true, pane().isPlaceholderVisible())
     }
 
+    // Two panes in landscape, Home, the process is killed, and the app is opened again with the tablet upright.
+    private fun reopenInPortraitAfterProcessDeath() {
+        reopenAfterProcessDeath("+port")
+    }
+
+    private fun reopenAfterProcessDeath(qualifiers: String) {
+        val savedState = Bundle()
+        controller.pause().stop().saveInstanceState(savedState).destroy()
+        settle()
+        RuntimeEnvironment.setQualifiers(qualifiers)
+        controller = Robolectric.buildActivity(NotesActivity::class.java)
+            .create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
+        waitUntil("the reopened list shows the notes") { listKeys().size == 3 }
+        settle()
+    }
+
+    private fun turnToLandscape() {
+        resizeTo("+land")
+    }
+
+    private fun resizeTo(qualifiers: String) {
+        RuntimeEnvironment.setQualifiers(qualifiers)
+        controller.configurationChange()
+        settle()
+    }
+
+    private fun assertOnlyTheNoteList() {
+        assertEquals(emptyList<NoteEditorFragment>(), panes())
+        assertListFillsTheScreen()
+    }
+
+    private fun typeInPane(text: String) {
+        ReflectionHelpers.getField<EditText>(pane(), "mContentEditText").append(text)
+        idle()
+    }
+
+    private fun selectAndLeaveTheSelection(key: String) {
+        val rows = noteListFragment().mNotesAdapter.currentList
+        val position = rows.indexOfFirst { it.item.simperiumKey == key }
+        assertEquals(true, noteListFragment().onNoteLongClick(rows[position].item, position))
+        idle()
+        ReflectionHelpers.getField<ActionMode>(noteListFragment(), "actionMode").finish()
+        idle()
+    }
+
+    private fun openSearch() {
+        controller.get().findViewById<View>(R.id.toolbar).findViewById<View>(R.id.menu_search).performClick()
+        idle()
+    }
+
+    private fun searchItem(): MenuItem = ReflectionHelpers.getField(controller.get(), "mSearchMenuItem")
+
+    private fun searchView(): SearchView = ReflectionHelpers.getField(controller.get(), "mSearchView")
+
+    private fun assertSearching(text: String) {
+        assertOnlyTheNoteList()
+        assertEquals(true, searchItem().isActionViewExpanded)
+        assertEquals(text, searchView().query.toString())
+        assertEquals(true, noteListFragment().isSearching)
+    }
+
+    private fun linkActionBar(editor: NoteEditorFragment): Any? = ReflectionHelpers.getField(editor, "mActionMode")
+
+    private fun paneContent(): EditText = paneView(R.id.note_content)
+
+    private fun <T : View> paneView(id: Int): T = pane().requireView().findViewById(id)
+
+    private fun tapInList(key: String) {
+        val rows = noteListFragment().mNotesAdapter.currentList
+        val position = rows.indexOfFirst { it.item.simperiumKey == key }
+        noteListFragment().onNoteClick(rows[position].item, position)
+        idle()
+    }
+
+    private fun assertListFillsTheScreen() {
+        val list = noteListFragment().requireView()
+        assertEquals(View.VISIBLE, list.visibility)
+        assertEquals((list.parent as View).width, list.width)
+        assertEquals(0f, list.x)
+    }
+
+    private fun fullScreenShortcut(): KeyEvent =
+        KeyEvent(0, 0, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_L, 0, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+
+    private fun panes(): List<NoteEditorFragment> =
+        controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>()
+
     private fun openNotes() {
         controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
         waitUntil("the pane shows the first note") { paneKey() == FIRST_KEY && paneText() == FIRST_CONTENT }
@@ -515,9 +880,7 @@ class NotesActivityTabletResumeSelectionTest {
         ReflectionHelpers.getField<TagsAdapter.TagMenuItem>(controller.get(), "mSelectedTag").name
 
     private fun selectInList(key: String) {
-        val rows = noteListFragment().mNotesAdapter.currentList
-        val position = rows.indexOfFirst { it.item.simperiumKey == key }
-        noteListFragment().onNoteClick(rows[position].item, position)
+        tapInList(key)
         waitUntil("the pane shows $key") { paneKey() == key && activatedKey() == key }
     }
 
@@ -671,6 +1034,10 @@ class NotesActivityTabletResumeSelectionTest {
         private const val SECOND_CONTENT = "Second note"
         private const val THIRD_CONTENT = "Third note"
         private const val TAG_NAME = "work"
+        private const val LARGE_LANDSCAPE = "+w960dp-h600dp-large-land"
+        private const val SMALL_LANDSCAPE = "+w640dp-h360dp-normal-land"
+        private const val TYPED = ", typed in the pane"
+        private const val LINK = " http://simplenote.com"
         private const val OLDER_REVISION = "Second note, oldest revision"
         private const val NEWER_REVISION = "Second note, newer revision"
 

@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.NoteIndexer
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
 import com.automattic.simplenote.models.Tag
@@ -25,12 +26,14 @@ import java.util.Calendar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -41,7 +44,9 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
@@ -204,6 +209,120 @@ class NoteListViewModelTest {
     }
 
     @Test
+    fun projectedCursorRowsPopulateAllMetadataWithoutCallingGetObject() = runTest(coroutinesTestRule.testDispatcher) {
+        val cursor = projectedCursorWithRows(
+            listOf(
+                ProjectedCursorRow(
+                    key = "indexed-1",
+                    title = "Indexed Title",
+                    contentPreview = "Indexed preview body",
+                    createdMillis = 1_700_000_000_000L,
+                    modifiedMillis = 1_700_000_500_000L,
+                    isPinned = true,
+                    isPublished = true,
+                    hasCollaborators = true,
+                    isDeleted = false,
+                    isMarkdownEnabled = true,
+                    isPreviewEnabled = true,
+                )
+            )
+        )
+
+        val items = viewModel.readCursorItems(cursor)
+
+        assertEquals(
+            listOf(
+                NoteListItem(
+                    simperiumKey = "indexed-1",
+                    title = "Indexed Title",
+                    contentPreview = "Indexed preview body",
+                    matchedTitle = null,
+                    matchedContent = null,
+                    matchOffsets = null,
+                    hasMatchColumns = false,
+                    creationDateMillis = 1_700_000_000_000L,
+                    modificationDateMillis = 1_700_000_500_000L,
+                    isPinned = true,
+                    isPublished = true,
+                    hasCollaborators = true,
+                    isDeleted = false,
+                    isMarkdownEnabled = true,
+                    isPreviewEnabled = true,
+                )
+            ),
+            items,
+        )
+        verify(cursor, never()).getObject()
+        verify(cursor).close()
+    }
+
+    @Test
+    fun nullNewIndexColumnFallsBackToGetObjectPerRow() = runTest(coroutinesTestRule.testDispatcher) {
+        val fallbackNote = mockNote(
+            key = "legacy-1",
+            isPinned = true,
+            publishedUrl = "http://simp.ly/p/legacy",
+            hasCollaborators = true,
+            isDeleted = false,
+            isMarkdownEnabled = true,
+            isPreviewEnabled = false,
+        )
+        val cursor = projectedCursorWithRows(
+            listOf(
+                ProjectedCursorRow(
+                    key = "legacy-1",
+                    title = "Legacy Title",
+                    contentPreview = "Legacy preview",
+                    createdMillis = 1_700_000_000_000L,
+                    modifiedMillis = 1_700_000_500_000L,
+                    isPinned = true,
+                    isPublished = null,
+                    hasCollaborators = null,
+                    isDeleted = false,
+                    isMarkdownEnabled = null,
+                    isPreviewEnabled = null,
+                    fallbackNote = fallbackNote,
+                )
+            )
+        )
+
+        val items = viewModel.readCursorItems(cursor)
+
+        assertEquals(1, items.size)
+        val item = items.single()
+        assertEquals("legacy-1", item.simperiumKey)
+        assertEquals("Legacy Title", item.title)
+        assertTrue(item.isPublished)
+        assertTrue(item.hasCollaborators)
+        assertTrue(item.isMarkdownEnabled)
+        assertFalse(item.isPreviewEnabled)
+        verify(cursor).getObject()
+        verify(cursor).close()
+    }
+
+    @Test
+    fun aLinkWithoutTheTagStillMarksTheListRow() = runTest(coroutinesTestRule.testDispatcher) {
+        val unpublishing = Note("unpublishing").apply { setProperty(Note.PUBLISH_URL_PROPERTY, "abc123") }
+        val indexed = NoteIndexer().index(unpublishing).first { it.name == Note.PUBLISHED_INDEX_NAME }.value
+        val cursor = projectedCursorWithRows(listOf(indexedRow("unpublishing")))
+        doReturn(indexed as? Int ?: 0).whenever(cursor).getInt(7)
+
+        assertTrue(viewModel.readCursorItems(cursor).single().isPublished)
+        verify(cursor, never()).getObject()
+    }
+
+    @Test
+    fun aNoteWithNeitherDateShowsTheNotesOwnDatesNotTheIndexedZero() = runTest(coroutinesTestRule.testDispatcher) {
+        val row = indexedRow("undated").copy(createdMillis = 0L, modifiedMillis = 0L, fallbackNote = Note("undated"))
+        val before = System.currentTimeMillis() - 1_000
+
+        val item = viewModel.readCursorItems(projectedCursorWithRows(listOf(row))).single()
+
+        assertTrue("created ${item.creationDateMillis}", item.creationDateMillis!! >= before)
+        assertTrue("modified ${item.modificationDateMillis}", item.modificationDateMillis!! >= before)
+    }
+
+    @Test
     fun invalidQueryIsDeliveredAsEmptyListWithNullSearchSnapshot() {
         notesRepository.results.add(NoteQueryResult.InvalidQuery)
         viewModel.searchNotes("t/", isSubmit = false)
@@ -324,7 +443,31 @@ class NoteListViewModelTest {
     }
 
     @Test
-    fun searchSubmitRoutesAnAllNotesUnpinnedRequestAndKeepsTheSelectedFilter() {
+    fun aSearchCoversAllNotesWhereverItStartsAndStaysThatWayThroughASync() {
+        preferencesRepository.sort = SortOrder.MODIFIED_ASC
+        for (place in listOf(NoteFilter.InTag("shopping"), NoteFilter.Untagged, NoteFilter.Trash)) {
+            viewModel.stopSearching()
+            viewModel.clearSearchQuery()
+            notesRepository.results.add(NoteQueryResult.InvalidQuery)
+            viewModel.refreshList(place, false)
+            advanceUntilIdle()
+            notesRepository.requests.clear()
+
+            notesRepository.results.add(NoteQueryResult.InvalidQuery)
+            viewModel.searchNotes("hello", isSubmit = true)
+            advanceUntilIdle()
+            // What a sync or a save does.
+            notesRepository.results.add(NoteQueryResult.InvalidQuery)
+            viewModel.refreshList(place, false)
+            advanceUntilIdle()
+
+            val allNotes = NoteSearchRequest(NoteFilter.AllNotes, "hello", SortOrder.MODIFIED_ASC, pinnedFirst = false)
+            assertEquals(listOf(allNotes, allNotes), notesRepository.requests)
+        }
+    }
+
+    @Test
+    fun aNarrowedSearchIsWidenedToAllNotesAgain() {
         preferencesRepository.sort = SortOrder.MODIFIED_ASC
         notesRepository.results.add(NoteQueryResult.InvalidQuery)
         viewModel.refreshList(NoteFilter.InTag("shopping"), false)
@@ -334,21 +477,42 @@ class NoteListViewModelTest {
         viewModel.searchNotes("hello tag:x", isSubmit = true)
         advanceUntilIdle()
 
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.setSearchScope(NoteFilter.InTag("shopping"))
+        advanceUntilIdle()
+
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.clearSearchScope()
+        advanceUntilIdle()
+
         assertEquals(
             listOf(
                 NoteSearchRequest(NoteFilter.InTag("shopping"), null, SortOrder.MODIFIED_ASC, pinnedFirst = true),
+                NoteSearchRequest(NoteFilter.AllNotes, "hello tag:x", SortOrder.MODIFIED_ASC, pinnedFirst = false),
+                NoteSearchRequest(
+                    NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.MODIFIED_ASC, pinnedFirst = false,
+                ),
                 NoteSearchRequest(NoteFilter.AllNotes, "hello tag:x", SortOrder.MODIFIED_ASC, pinnedFirst = false),
             ),
             notesRepository.requests
         )
         assertEquals(NoteFilter.InTag("shopping"), viewModel.filter)
+        assertEquals(NoteFilter.AllNotes, viewModel.searchScope.value)
     }
 
     @Test
-    fun activeSearchRefreshesStayGlobalAndUnpinnedForTagAndTrashFilters() {
+    fun activeSearchRefreshesPreserveSearchScopeUntilCleared() {
         preferencesRepository.sort = SortOrder.CREATED_ASC
         notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.refreshList(NoteFilter.InTag("shopping"), false)
+        advanceUntilIdle()
+
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
         viewModel.searchNotes("hello tag:x", isSubmit = true)
+        advanceUntilIdle()
+
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        viewModel.setSearchScope(NoteFilter.InTag("shopping"))
         advanceUntilIdle()
 
         val filters = listOf(NoteFilter.InTag("shopping"), NoteFilter.Trash)
@@ -359,9 +523,19 @@ class NoteListViewModelTest {
         }
 
         assertEquals(
-            List(3) {
-                NoteSearchRequest(NoteFilter.AllNotes, "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false)
-            },
+            listOf(
+                NoteSearchRequest(NoteFilter.InTag("shopping"), null, SortOrder.CREATED_ASC, pinnedFirst = true),
+                NoteSearchRequest(NoteFilter.AllNotes, "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false),
+                NoteSearchRequest(
+                    NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false,
+                ),
+                NoteSearchRequest(
+                    NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false,
+                ),
+                NoteSearchRequest(
+                    NoteFilter.InTag("shopping"), "hello tag:x", SortOrder.CREATED_ASC, pinnedFirst = false,
+                ),
+            ),
             notesRepository.requests
         )
         assertEquals(NoteFilter.Trash, viewModel.filter)
@@ -397,14 +571,125 @@ class NoteListViewModelTest {
     }
 
     @Test
-    fun searchWithoutSubmitIssuesNoListRefresh() {
-        viewModel.searchNotes("hello", isSubmit = false)
+    fun typingDebouncesLiveSearchAndCancelsSupersededKeystrokes() {
+        notesRepository.echoSearchSnapshot = true
+
+        viewModel.searchNotes("m", isSubmit = false)
+        coroutinesTestRule.testDispatcher.scheduler.advanceTimeBy(100)
+        runCurrent()
+        assertEquals(emptyList<NoteSearchRequest>(), notesRepository.requests)
+
+        viewModel.searchNotes("me", isSubmit = false)
+        coroutinesTestRule.testDispatcher.scheduler.advanceTimeBy(100)
+        runCurrent()
+        assertEquals(emptyList<NoteSearchRequest>(), notesRepository.requests)
+
+        viewModel.searchNotes("meeting", isSubmit = false)
+        coroutinesTestRule.testDispatcher.scheduler.advanceTimeBy(NoteListViewModel.SEARCH_DEBOUNCE_MS)
         advanceUntilIdle()
 
-        assertEquals(emptyList<NoteSearchRequest>(), notesRepository.requests)
-        assertNull(viewModel.noteList.value)
+        assertEquals(
+            listOf(NoteSearchRequest(NoteFilter.AllNotes, "meeting", SortOrder.MODIFIED_DESC, pinnedFirst = false)),
+            notesRepository.requests,
+        )
+        assertEquals("meeting", requireNotNull(viewModel.noteList.value).searchSnapshot)
         assertTrue(viewModel.isSearching)
-        assertEquals("hello", viewModel.searchString)
+        assertEquals("meeting", viewModel.searchString)
+    }
+
+    @Test
+    fun oneQueryRunsAtATimeAndASupersededOneNeverStarts() {
+        notesRepository.isBlocking = true
+        val gate = CompletableDeferred<NoteQueryResult>()
+        notesRepository.gates.add(gate)
+        repeat(2) { notesRepository.results.add(NoteQueryResult.InvalidQuery) }
+
+        for (query in listOf("a", "ab", "abc")) {
+            viewModel.searchNotes(query, isSubmit = true)
+            runCurrent()
+        }
+        assertEquals(listOf("a"), notesRepository.requests.map { it.rawSearch })
+
+        gate.complete(NoteQueryResult.InvalidQuery)
+        advanceUntilIdle()
+        assertEquals(listOf("a", "abc"), notesRepository.requests.map { it.rawSearch })
+    }
+
+    @Test
+    fun syncsThatKeepOvertakingTheQueryDoNotKeepTheListFromShowing() {
+        notesRepository.isBlocking = true
+        val gates = List(3) { CompletableDeferred<NoteQueryResult>() }
+        notesRepository.gates.addAll(gates)
+        fun found(key: String) = NoteQueryResult.Notes(
+            cursorWithRows(
+                listOf(CursorRow(key = key, note = mockNote(key), title = key, contentPreview = "")),
+                includeSearchColumns = false,
+            ),
+            null,
+        )
+        fun sync() {
+            viewModel.refreshList(NoteFilter.AllNotes, false)
+            runCurrent()
+        }
+
+        sync()
+        sync()
+        gates[0].complete(found("first"))
+        runCurrent()
+        sync()
+        gates[1].complete(found("second"))
+        runCurrent()
+
+        assertEquals(listOf("second"), viewModel.noteList.value?.items?.map { it.simperiumKey })
+
+        gates[2].complete(found("third"))
+        advanceUntilIdle()
+        assertEquals(listOf("third"), viewModel.noteList.value?.items?.map { it.simperiumKey })
+    }
+
+    @Test
+    fun openingSearchDropsADrawerPicksQueryEvenWhenItWasLeftToFinish() {
+        notesRepository.isBlocking = true
+        val gates = List(2) { CompletableDeferred<NoteQueryResult>() }
+        notesRepository.gates.addAll(gates)
+        notesRepository.results.add(NoteQueryResult.InvalidQuery)
+        val shown = mutableListOf<NoteListUpdate>()
+        viewModel.noteList.observeForever { shown += it }
+
+        // A sync's query, which the drawer pick overtakes, so that nothing drops the pick's own.
+        viewModel.refreshList(NoteFilter.AllNotes, false)
+        runCurrent()
+        viewModel.refreshList(NoteFilter.AllNotes, true)
+        runCurrent()
+        gates[0].complete(NoteQueryResult.InvalidQuery)
+        runCurrent()
+        viewModel.searchNotes("", isSubmit = false)
+        gates[1].complete(NoteQueryResult.InvalidQuery)
+        advanceUntilIdle()
+
+        // The pick's would open a note beside the search.
+        assertEquals(listOf(false), shown.map { it.isFromNavSelect })
+    }
+
+    @Test
+    fun aSearchWithNothingTypedReadsTheNormalList() {
+        preferencesRepository.sort = SortOrder.MODIFIED_ASC
+        repeat(2) { notesRepository.results.add(NoteQueryResult.InvalidQuery) }
+
+        viewModel.searchNotes("", isSubmit = false)
+        advanceUntilIdle()
+        viewModel.searchNotes("  ", isSubmit = false)
+        advanceUntilIdle()
+
+        assertEquals(listOf(true, true), notesRepository.requests.map { it.pinnedFirst })
+    }
+
+    @Test
+    fun aRecentSearchIsStoredWithoutTheSpacesAroundIt() {
+        viewModel.addRecentSearch(" tag:work ", 0)
+        advanceUntilIdle()
+
+        assertEquals(listOf("tag:work" to 0), preferencesRepository.addedRecents)
     }
 
     @Test
@@ -491,6 +776,7 @@ class NoteListViewModelTest {
 
     @Test
     fun anEmptyQueryFeedsTheRecentSearches() {
+        notesRepository.echoSearchSnapshot = true
         preferencesRepository.recents = listOf("alpha", "beta")
 
         viewModel.searchNotes("", isSubmit = false)
@@ -504,7 +790,29 @@ class NoteListViewModelTest {
     }
 
     @Test
-    fun aTypedQueryFeedsItselfFirstThenTheSuggestedTags() {
+    fun anEmptyQueryWithNoHistoryFallsBackToTopTagChips() {
+        notesRepository.echoSearchSnapshot = true
+        preferencesRepository.recents = emptyList()
+        tagsRepository.suggestions = listOf("work", "meetings", "team")
+
+        viewModel.searchNotes("", isSubmit = false)
+        advanceUntilIdle()
+
+        assertFalse(requireNotNull(viewModel.suggestions.value).isRecentSearches)
+        assertEquals("tag:", tagsRepository.queries.single())
+        assertEquals(
+            listOf(
+                "work" to Suggestion.Type.TAG,
+                "meetings" to Suggestion.Type.TAG,
+                "team" to Suggestion.Type.TAG,
+            ),
+            suggestionPairs()
+        )
+    }
+
+    @Test
+    fun aTypedQueryFeedsMatchingTagChips() {
+        notesRepository.echoSearchSnapshot = true
         tagsRepository.suggestions = listOf("grocery", "groceries")
 
         viewModel.searchNotes("gro", isSubmit = false)
@@ -514,7 +822,6 @@ class NoteListViewModelTest {
         assertFalse(requireNotNull(viewModel.suggestions.value).isRecentSearches)
         assertEquals(
             listOf(
-                "gro" to Suggestion.Type.QUERY,
                 "grocery" to Suggestion.Type.TAG,
                 "groceries" to Suggestion.Type.TAG,
             ),
@@ -524,6 +831,7 @@ class NoteListViewModelTest {
 
     @Test
     fun aNewerSuggestionLoadSupersedesTheInFlightOne() {
+        notesRepository.echoSearchSnapshot = true
         val gate = CompletableDeferred<List<String>>()
         tagsRepository.gates.add(gate)
         viewModel.searchNotes("a", isSubmit = false)
@@ -534,14 +842,14 @@ class NoteListViewModelTest {
         advanceUntilIdle()
 
         assertEquals(
-            listOf("ab" to Suggestion.Type.QUERY, "about" to Suggestion.Type.TAG),
+            listOf("about" to Suggestion.Type.TAG),
             suggestionPairs()
         )
 
         gate.complete(listOf("aardvark"))
         advanceUntilIdle()
         assertEquals(
-            listOf("ab" to Suggestion.Type.QUERY, "about" to Suggestion.Type.TAG),
+            listOf("about" to Suggestion.Type.TAG),
             suggestionPairs()
         )
     }
@@ -638,6 +946,84 @@ class NoteListViewModelTest {
         return note
     }
 
+    private data class ProjectedCursorRow(
+        val key: String,
+        val title: String,
+        val contentPreview: String,
+        val createdMillis: Long?,
+        val modifiedMillis: Long?,
+        val isPinned: Boolean?,
+        val isPublished: Boolean?,
+        val hasCollaborators: Boolean?,
+        val isDeleted: Boolean?,
+        val isMarkdownEnabled: Boolean?,
+        val isPreviewEnabled: Boolean?,
+        val fallbackNote: Note? = null,
+    )
+
+    private fun indexedRow(key: String) = ProjectedCursorRow(
+        key = key,
+        title = "Title",
+        contentPreview = "Preview",
+        createdMillis = 1_700_000_000_000L,
+        modifiedMillis = 1_700_000_500_000L,
+        isPinned = false,
+        isPublished = false,
+        hasCollaborators = false,
+        isDeleted = false,
+        isMarkdownEnabled = false,
+        isPreviewEnabled = false,
+    )
+
+    private fun projectedCursorWithRows(rows: List<ProjectedCursorRow>): Bucket.ObjectCursor<Note> {
+        val cursor = mock<Bucket.ObjectCursor<Note>>()
+        var index = -1
+        whenever(cursor.count).thenReturn(rows.size)
+        whenever(cursor.getColumnIndex(any())).thenReturn(-1)
+        whenever(cursor.getColumnIndex(Note.TITLE_INDEX_NAME)).thenReturn(0)
+        whenever(cursor.getColumnIndex(Note.CONTENT_PREVIEW_INDEX_NAME)).thenReturn(1)
+        whenever(cursor.getColumnIndex(Note.PINNED_INDEX_NAME)).thenReturn(2)
+        whenever(cursor.getColumnIndex(Note.MODIFIED_INDEX_NAME)).thenReturn(3)
+        whenever(cursor.getColumnIndex(Note.CREATED_INDEX_NAME)).thenReturn(4)
+        whenever(cursor.getColumnIndex(Note.DELETED_PROPERTY)).thenReturn(5)
+        whenever(cursor.getColumnIndex(Note.HAS_COLLABORATORS_INDEX_NAME)).thenReturn(6)
+        whenever(cursor.getColumnIndex(Note.PUBLISHED_INDEX_NAME)).thenReturn(7)
+        whenever(cursor.getColumnIndex(Note.MARKDOWN_INDEX_NAME)).thenReturn(8)
+        whenever(cursor.getColumnIndex(Note.PREVIEW_INDEX_NAME)).thenReturn(9)
+
+        whenever(cursor.moveToNext()).thenAnswer {
+            index++
+            index < rows.size
+        }
+        whenever(cursor.simperiumKey).thenAnswer { rows[index].key }
+        whenever(cursor.getObject()).thenAnswer { rows[index].fallbackNote }
+        whenever(cursor.isNull(any())).thenAnswer { invocation ->
+            val row = rows[index]
+            when (invocation.getArgument<Int>(0)) {
+                2 -> row.isPinned == null
+                3 -> row.modifiedMillis == null
+                4 -> row.createdMillis == null
+                5 -> row.isDeleted == null
+                6 -> row.hasCollaborators == null
+                7 -> row.isPublished == null
+                8 -> row.isMarkdownEnabled == null
+                9 -> row.isPreviewEnabled == null
+                else -> false
+            }
+        }
+        whenever(cursor.getString(0)).thenAnswer { rows[index].title }
+        whenever(cursor.getString(1)).thenAnswer { rows[index].contentPreview }
+        whenever(cursor.getInt(2)).thenAnswer { if (rows[index].isPinned == true) 1 else 0 }
+        whenever(cursor.getLong(3)).thenAnswer { rows[index].modifiedMillis ?: 0L }
+        whenever(cursor.getLong(4)).thenAnswer { rows[index].createdMillis ?: 0L }
+        whenever(cursor.getInt(5)).thenAnswer { if (rows[index].isDeleted == true) 1 else 0 }
+        whenever(cursor.getInt(6)).thenAnswer { if (rows[index].hasCollaborators == true) 1 else 0 }
+        whenever(cursor.getInt(7)).thenAnswer { if (rows[index].isPublished == true) 1 else 0 }
+        whenever(cursor.getInt(8)).thenAnswer { if (rows[index].isMarkdownEnabled == true) 1 else 0 }
+        whenever(cursor.getInt(9)).thenAnswer { if (rows[index].isPreviewEnabled == true) 1 else 0 }
+        return cursor
+    }
+
     private fun cursorWithRows(
         rows: List<CursorRow>,
         includeSearchColumns: Boolean,
@@ -645,6 +1031,7 @@ class NoteListViewModelTest {
         val cursor = mock<Bucket.ObjectCursor<Note>>()
         var index = -1
         whenever(cursor.count).thenReturn(rows.size)
+        whenever(cursor.getColumnIndex(any())).thenReturn(-1)
         whenever(cursor.getColumnIndex(Note.TITLE_INDEX_NAME)).thenReturn(0)
         whenever(cursor.getColumnIndex(Note.CONTENT_PREVIEW_INDEX_NAME)).thenReturn(1)
         whenever(cursor.getColumnIndex(NoteListViewModel.MATCH_OFFSETS_COLUMN))
@@ -673,6 +1060,8 @@ class NoteListViewModelTest {
         val results = ArrayDeque<NoteQueryResult>()
         val gates = ArrayDeque<CompletableDeferred<NoteQueryResult>>()
         var resultSwallowingCancellation: NoteQueryResult? = null
+        // As a real query is while it counts its rows.
+        var isBlocking = false
         var echoSearchSnapshot = false
         var cancelledSearches = 0
         var onMutation: (String) -> Unit = {}
@@ -687,6 +1076,9 @@ class NoteListViewModelTest {
                     return NoteQueryResult.Notes(cursor, request.rawSearch)
                 }
                 return results.removeFirst()
+            }
+            if (isBlocking) {
+                return withContext(NonCancellable) { gate.await() }
             }
             return try {
                 gate.await()
@@ -767,10 +1159,11 @@ class NoteListViewModelTest {
         }
 
         override fun saveTag(tagName: String): Boolean = true
+        override suspend fun saveTagAsync(tagName: String): Boolean = true
         override fun isTagValid(tagName: String): Boolean = true
-        override fun isTagMissing(tagName: String): Boolean = false
-        override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
-        override fun getCanonicalTagName(tagName: String): String = tagName
+        override suspend fun isTagMissing(tagName: String): Boolean = false
+        override suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
+        override suspend fun getCanonicalTagName(tagName: String): String = tagName
         override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = true
         override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
         override suspend fun allTags(): List<TagItem> = emptyList()

@@ -47,7 +47,11 @@ class FakeSimperiumServer : ConnectionProvider {
 
         override fun send(message: String) = onThread {
             requests.add(message)
-            answer(this, message)
+            if (holdsChanges && message.substringAfter(":").startsWith("c:")) {
+                heldChanges.add { answer(this, message) }
+            } else {
+                answer(this, message)
+            }
         }
 
         /** Sends an answer to this socket, now or in [releaseReplies]. */
@@ -70,6 +74,11 @@ class FakeSimperiumServer : ConnectionProvider {
     private val accounts = HashMap<String, Account>()
     private val heldAnswers = ArrayList<() -> Unit>()
     private val heldReplies = ArrayDeque<() -> Unit>()
+    private val heldChanges = ArrayList<() -> Unit>()
+
+    /** Keeps the client's changes from arriving until [sendHeldChanges], as with a device that is offline. */
+    @Volatile
+    var holdsChanges = false
 
     /** Runs on the server's thread before a change to [bucket] is answered. */
     @Volatile
@@ -149,6 +158,12 @@ class FakeSimperiumServer : ConnectionProvider {
         }
 
         return apply(account, bucket, change, "another-device")
+    }
+
+    fun sendHeldChanges() = onThread {
+        holdsChanges = false
+        heldChanges.forEach { it() }
+        heldChanges.clear()
     }
 
     fun sendHeldAnswers() {
@@ -237,9 +252,13 @@ class FakeSimperiumServer : ConnectionProvider {
             "c" -> {
                 val bucket = socket.buckets.getValue(channel)
                 val change = JSONObject(content)
+                val current = socket.account.entitiesOf(bucket)[change.getString("id")]?.version
                 val result = if (socket.account.hasChange(bucket, change.getString("ccid"))) {
                     // A client sends its change again when the answer takes longer than five seconds.
-                    refuse(change)
+                    refuse(change, DUPLICATE)
+                } else if (current != null && change.has("sv") && change.getInt("sv") != current) {
+                    // Made against an older version, which this server doesn't transform. The client sends it again.
+                    refuse(change, INVALID_VERSION)
                 } else {
                     apply(socket.account, bucket, change, "this-device")
                 }
@@ -254,11 +273,11 @@ class FakeSimperiumServer : ConnectionProvider {
         }
     }
 
-    private fun refuse(change: JSONObject) = JSONObject()
+    private fun refuse(change: JSONObject, error: Int) = JSONObject()
         .put("clientid", "this-device")
         .put("id", change.getString("id"))
         .put("ccids", JSONArray(listOf(change.getString("ccid"))))
-        .put("error", 409)
+        .put("error", error)
 
     private fun index(account: Account, bucket: String): JSONObject {
         val versions = account.entitiesOf(bucket).map { (key, entity) ->
@@ -269,6 +288,8 @@ class FakeSimperiumServer : ConnectionProvider {
 
     companion object {
         const val THREAD_NAME = "simperium server"
+        private const val DUPLICATE = 409
+        private const val INVALID_VERSION = 405
         private const val CONNECT_MILLIS = 20L
         private const val TIMEOUT_SECONDS = 20L
     }

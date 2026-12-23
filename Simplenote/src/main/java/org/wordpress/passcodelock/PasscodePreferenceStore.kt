@@ -256,11 +256,8 @@ class PasscodePreferenceStore internal constructor(
             }
             return when (val value = password) {
                 is Int -> StoredPassword.LegacyHashCode(value)
-                is String -> if (DefaultAppLock.decryptLegacyDes(value) != null) {
-                    StoredPassword.LegacyDes(value)
-                } else {
-                    StoredPassword.Invalid
-                }
+                // 2.40 accepted any string here; DefaultAppLock reads it the same way.
+                is String -> StoredPassword.LegacyDes(value)
                 else -> StoredPassword.Invalid
             }
         }

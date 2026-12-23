@@ -78,6 +78,7 @@ class NoteEditorFragmentMenuTest {
     fun `active note inflates and configures menu item state`() {
         val note = Note("note1").apply {
             content = "hello"
+            tags = emptyList()
             isPinned = true
             isPublished = false
             isMarkdownEnabled = false
@@ -120,6 +121,7 @@ class NoteEditorFragmentMenuTest {
     fun `published active note enables copy link action`() {
         val note = Note("note1").apply {
             content = "hello"
+            tags = emptyList()
             isPublished = true
             setProperty(Note.PUBLISH_URL_PROPERTY, "https://simp.ly/p/test")
         }
@@ -136,6 +138,7 @@ class NoteEditorFragmentMenuTest {
     fun `deleted note disables editing actions and shows restore and delete`() {
         val note = Note("note1").apply {
             content = "hello"
+            tags = emptyList()
             isDeleted = true
             isPublished = true
             setProperty(Note.PUBLISH_URL_PROPERTY, "https://simp.ly/p/test")
@@ -164,7 +167,10 @@ class NoteEditorFragmentMenuTest {
 
     @Test
     fun `selecting collaborators launches the collaborators screen`() {
-        val note = Note("note1").apply { content = "hello" }
+        val note = Note("note1").apply {
+            content = "hello"
+            tags = emptyList()
+        }
         repository.notes["note1"] = note
 
         val (activity, containerId) = setupHost()
@@ -187,7 +193,10 @@ class NoteEditorFragmentMenuTest {
 
     @Test
     fun `selecting an unhandled menu item returns false`() {
-        val note = Note("note1").apply { content = "hello" }
+        val note = Note("note1").apply {
+            content = "hello"
+            tags = emptyList()
+        }
         repository.notes["note1"] = note
 
         val (activity, containerId) = setupHost()
@@ -202,7 +211,10 @@ class NoteEditorFragmentMenuTest {
 
     @Test
     fun `menu stays while the activity is paused`() {
-        repository.notes["note1"] = Note("note1").apply { content = "hello" }
+        repository.notes["note1"] = Note("note1").apply {
+            content = "hello"
+            tags = emptyList()
+        }
         val (activity, containerId) = setupHost()
         addFragment(activity, containerId, "note1")
 
@@ -214,7 +226,10 @@ class NoteEditorFragmentMenuTest {
 
     @Test
     fun `menu leaves when the pager hides the page menu`() {
-        repository.notes["note1"] = Note("note1").apply { content = "hello" }
+        repository.notes["note1"] = Note("note1").apply {
+            content = "hello"
+            tags = emptyList()
+        }
         val (activity, containerId) = setupHost()
         val fragment = addFragment(activity, containerId, "note1")
 

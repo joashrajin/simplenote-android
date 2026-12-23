@@ -17,6 +17,7 @@ import android.text.NoCopySpan
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.text.style.ImageSpan
 import android.util.AttributeSet
 import android.view.ActionMode
@@ -28,6 +29,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewParent
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -83,6 +85,22 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
     private var mTokenizer: LinkTokenizer? = null
     private var mChecklistAccessibilityHelper: ChecklistAccessibilityHelper? = null
+    private var mAccessibilityManager: AccessibilityManager? = null
+    // Whether the change under way takes a checkbox out of the text.
+    private var mIsRemovingCheckbox = false
+    private val mCheckboxRemovalWatcher = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
+            if (count > 0 && mAccessibilityManager?.isEnabled == true && s is Spanned &&
+                s.getSpans(start, start + count, CheckableSpan::class.java).isNotEmpty()
+            ) {
+                mIsRemovingCheckbox = true
+            }
+        }
+
+        override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) = Unit
+
+        override fun afterTextChanged(s: Editable) = Unit
+    }
 
     // Null while the TextView constructor sets the initial text and before Kotlin initializes this property.
     private val mChecklistUndoKeeper: ChecklistUndoKeeper? = ChecklistUndoKeeper()
@@ -232,6 +250,8 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         val helper = ChecklistAccessibilityHelper(this)
         mChecklistAccessibilityHelper = helper
         ViewCompat.setAccessibilityDelegate(this, helper)
+        mAccessibilityManager = context.getSystemService(AccessibilityManager::class.java)
+        addTextChangedListener(mCheckboxRemovalWatcher)
         attachChecklistUndoKeeper()
     }
 
@@ -503,7 +523,23 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         mIsOnlyTypedOver = mIsOnlyTypedOver && isTypingAwayFromIconLimit(start, lengthBefore, lengthAfter)
         mChecklistIconPinnedLimit = -1
         mKeepScrollPosition = false
-        mChecklistAccessibilityHelper?.invalidateRoot()
+        val isRemovingCheckbox = mIsRemovingCheckbox
+        mIsRemovingCheckbox = false
+        // Without an accessibility service invalidateRoot() does nothing, so no checkbox is looked for either.
+        if (mAccessibilityManager?.isEnabled == true && (isRemovingCheckbox || hasCheckboxFromParagraphOf(start))) {
+            mChecklistAccessibilityHelper?.invalidateRoot()
+        }
+    }
+
+    /**
+     * A change can reach the checkboxes of its own paragraph, whose labels and places it changes, and those after it,
+     * which it moves. Those of earlier paragraphs stay as they were.
+     */
+    private fun hasCheckboxFromParagraphOf(offset: Int): Boolean {
+        val editable = text ?: return false
+        // A watcher heard first may have converted a checklist, which leaves the offset past the end.
+        val paragraph = TextUtils.lastIndexOf(editable, '\n', minOf(offset, editable.length) - 1) + 1
+        return editable.getSpans(paragraph, editable.length, CheckableSpan::class.java).isNotEmpty()
     }
 
     override fun setTextSize(unit: Int, size: Float) {

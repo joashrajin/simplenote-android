@@ -1,7 +1,9 @@
 package com.automattic.simplenote
 
+import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.Looper
 import android.view.View
 import android.widget.ImageView
@@ -9,6 +11,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
+import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
@@ -20,17 +23,18 @@ import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.screenshottest.ScreenshotNotesRepository
 import com.automattic.simplenote.screenshottest.ScreenshotSyncStatusRepository
+import com.automattic.simplenote.utils.DateTimeUtils
+import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.simperium.Simperium
+import com.simperium.android.AndroidClient
+import com.simperium.android.AsyncAuthClient
 import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import java.util.Calendar
-import java.util.concurrent.Executor
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,6 +60,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import org.wordpress.passcodelock.AppLockManager
+import java.util.Calendar
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -69,6 +76,8 @@ class SyncStatusUiTest {
     private val bucket = mock<Bucket<Note>>()
     private var userStatus = User.Status.AUTHORIZED
     private var storedNote: Note? = null
+    private var hasToken = true
+    private var realRepository: SimperiumSyncStatusRepository? = null
 
     @Before
     fun setUp() {
@@ -81,7 +90,7 @@ class SyncStatusUiTest {
         ScreenshotDataOverrides.syncStatusRepository = syncRepository
         val authorizedUser = mock<User> {
             on { status } doAnswer { userStatus }
-            on { hasAccessToken() } doReturn true
+            on { hasAccessToken() } doAnswer { hasToken }
             on { email } doReturn "user@example.com"
         }
         ScreenshotDataOverrides.simperium = mock<Simperium> {
@@ -96,6 +105,7 @@ class SyncStatusUiTest {
         ScreenshotDataOverrides.simperium = null
         ScreenshotDataOverrides.notesRepository = null
         NoteListAdapter.setDiffExecutorForTesting(null)
+        realRepository?.close()
     }
 
     @Test
@@ -494,6 +504,169 @@ class SyncStatusUiTest {
         }
     }
 
+    @Test
+    fun withoutAnAccountNothingIsShownAsWaitingToSync() {
+        useRealRepository(isSignedIn = false, "n1")
+        NoteListAdapter.setDiffExecutorForTesting(Executor(Runnable::run))
+        ActivityScenario.launch(NotesActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val fragment = listWith(activity, "n1")
+                pastTheSyncingDelay()
+                assertEquals(emptyList<String>(), fragment.drawnAndMarked())
+                assertEquals(View.GONE, activity.findViewById<View>(R.id.sync_status_banner).visibility)
+            }
+        }
+    }
+
+    @Test
+    fun withoutAnAccountThereIsNoOfflineStateEither() {
+        goOffline()
+        useRealRepository(isSignedIn = false, "n1")
+        NoteListAdapter.setDiffExecutorForTesting(Executor(Runnable::run))
+        ActivityScenario.launch(NotesActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val fragment = listWith(activity, "n1")
+                idle()
+                assertEquals(emptyList<String>(), fragment.drawnAndMarked())
+                assertEquals(View.GONE, activity.findViewById<View>(R.id.sync_status_banner).visibility)
+            }
+        }
+        inEditor("n1", stored = note("n1", isModified = true)) { _, chip, _ ->
+            pastTheSyncingDelay()
+            assertEquals(View.GONE, chip.visibility)
+        }
+    }
+
+    @Test
+    fun withoutAnAccountTheEditorHasNoChipAndInfoNoSyncRow() {
+        useRealRepository(isSignedIn = false, "n1")
+        inEditor("n1", stored = note("n1", isModified = true)) { activity, chip, _ ->
+            pastTheSyncingDelay()
+            assertEquals(View.GONE, chip.visibility)
+            assertNull(activity.infoSyncTime("n1"))
+        }
+    }
+
+    @Test
+    fun withoutAnAccountInfoStillShowsTheLastSyncTime() {
+        syncTimes.bucketListener.onSyncObject(bucket, "n1")
+        useRealRepository(isSignedIn = false, "n1")
+        inEditor("n1", stored = note("n1", isModified = true)) { activity, _, _ ->
+            assertEquals(
+                DateTimeUtils.getDateTextString(activity, syncTimes.getLastSyncTime("n1")!!),
+                activity.infoSyncTime("n1"),
+            )
+        }
+    }
+
+    @Test
+    fun aRejectedLoginStillShowsWhatIsWaiting() {
+        goOffline()
+        userStatus = User.Status.NOT_AUTHORIZED
+        useRealRepository(isSignedIn = true, "n1")
+        NoteListAdapter.setDiffExecutorForTesting(Executor(Runnable::run))
+        inEditor("n1", stored = note("n1", isModified = true)) { activity, chip, label ->
+            assertEquals(View.VISIBLE, chip.visibility)
+            assertEquals(activity.getString(R.string.sync_chip_offline), label.text.toString())
+            assertEquals(activity.getString(R.string.sync_status_offline_pending), activity.infoSyncTime("n1"))
+        }
+    }
+
+    @Test
+    fun aLoginThatIsRequiredAndGoneStillShowsWhatIsWaiting() {
+        goOffline()
+        PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext()).edit()
+            .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, true)
+            .commit()
+        useRealRepository(isSignedIn = false, "n1")
+
+        assertEquals(setOf("n1"), realRepository!!.syncState.value.markedNoteKeys)
+        assertTrue(realRepository!!.syncState.value.shouldShowBanner)
+    }
+
+    @Test
+    fun signingInWhileTheListIsOpenStartsTheStatus() {
+        useRealRepository(isSignedIn = false, "n1")
+        NoteListAdapter.setDiffExecutorForTesting(Executor(Runnable::run))
+        ActivityScenario.launch(NotesActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val fragment = listWith(activity, "n1")
+                val banner = activity.findViewById<View>(R.id.sync_status_banner)
+                pastTheSyncingDelay()
+                assertEquals(emptyList<String>(), fragment.drawnAndMarked())
+                assertEquals(View.GONE, banner.visibility)
+
+                signIn()
+
+                waitFor("the banner") { banner.visibility == View.VISIBLE }
+                waitFor("the row icon") { fragment.marked() == listOf("n1") }
+            }
+        }
+    }
+
+    // The app's own repository, which reads the stored login itself.
+    private fun useRealRepository(isSignedIn: Boolean, vararg unsynced: String) {
+        hasToken = isSignedIn
+        if (isSignedIn) signIn() else if (userStatus == User.Status.AUTHORIZED) userStatus = User.Status.UNKNOWN
+        queue(*unsynced)
+        // A first launch would make the account required. The old mode without one is long past that.
+        PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext()).edit()
+            .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
+            .commit()
+        realRepository = SimperiumSyncStatusRepository(ApplicationProvider.getApplicationContext(), syncTimes)
+        ScreenshotDataOverrides.syncStatusRepository = realRepository
+    }
+
+    private fun signIn() {
+        hasToken = true
+        AndroidClient.sharedPreferences(ApplicationProvider.getApplicationContext()).edit()
+            .putString(AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE, "test-token")
+            .commit()
+    }
+
+    private fun goOffline() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(context.getSystemService(ConnectivityManager::class.java)).setActiveNetworkInfo(null)
+    }
+
+    // The real repository waits on a background thread's clock.
+    private fun pastTheSyncingDelay() {
+        val deadline = System.nanoTime() +
+            TimeUnit.MILLISECONDS.toNanos(SimperiumSyncStatusRepository.SYNCING_DELAY_MILLIS + 500)
+        while (System.nanoTime() < deadline) {
+            Thread.sleep(50)
+            idle()
+        }
+    }
+
+    private fun waitFor(what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (!condition()) {
+            assertTrue("Never saw $what", System.nanoTime() < deadline)
+            Thread.sleep(50)
+            idle()
+        }
+    }
+
+    // Null when the Info sheet has no sync row.
+    private fun NoteEditorActivity.infoSyncTime(key: String): String? {
+        val note = Note(key).apply {
+            content = "Train notes"
+            creationDate = Calendar.getInstance()
+            modificationDate = Calendar.getInstance()
+        }
+        val sheet = InfoBottomSheetDialog()
+        sheet.show(supportFragmentManager, note)
+        idle()
+        val view = sheet.dialog!!
+        val row = view.findViewById<View>(R.id.date_time_synced_layout)
+        val text = view.findViewById<TextView>(R.id.date_time_synced).text.toString()
+        val result = text.takeIf { row.visibility == View.VISIBLE }
+        sheet.dismiss()
+        idle()
+        return result
+    }
+
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
     private fun queue(vararg keys: String) {
@@ -588,6 +761,14 @@ class SyncStatusUiTest {
         }
         ReflectionHelpers.setField(fragment, "currentItems", keys.map { NoteListItem(it, it, "") })
         return fragment
+    }
+
+    // Rows set by listWith are only drawn once something changes, which without an account no mark does.
+    private fun NoteListFragment.drawnAndMarked(): List<String> {
+        ReflectionHelpers.callInstanceMethod<Unit>(this, "submitAdapterRows")
+        idle()
+        assertEquals(listOf("n1"), mNotesAdapter.currentList.map { it.item.simperiumKey })
+        return marked()
     }
 
     private fun NoteListFragment.marked() =

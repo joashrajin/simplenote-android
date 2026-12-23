@@ -146,6 +146,8 @@ class BackgroundWrites @Inject constructor() {
             if (!change.isAcknowledged) noteTakenUp(change)
             forget(change)
             queue.onDequeueChange(change)
+            // Simperium found nothing to send. On a retry it then leaves the change in its list of sent ones for good.
+            if (change.isComplete && !change.isAcknowledged) giveUpOn(change)
         }
 
         override fun onSendChange(change: Change) {

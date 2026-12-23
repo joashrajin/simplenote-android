@@ -480,6 +480,30 @@ class ChangesAfterLoginTest {
         assertNotSent(oldChanges)
     }
 
+    // Simperium leaves a change in its list of sent ones if a retry finds that there is nothing to send.
+    @Test
+    fun aChangeThatSimperiumGaveUpOnDoesNotHoldBackTheNextLoginsWithTheSameKey() {
+        val app = newApp().syncedWith(OLD_ACCOUNT)
+        writeWhileConnected(app, "typed", "first")
+        app.assertSyncedWith(OLD_ACCOUNT)
+        app.disconnect()
+        app.write("typed", "second")
+        app.write("typed", "first")
+        app.takeUpQueuedChanges()
+        val timers = app.buckets.keys.map { app.sentChanges(it).getValue("typed").timer }
+        reconnect(app, OLD_ACCOUNT)
+        timers.forEach { it.run() }
+
+        app.logOut()
+        app.logIn(OTHER_ACCOUNT)
+        app.assertSyncedWith(OTHER_ACCOUNT)
+        writeWhileConnected(app, "typed", "new")
+
+        awaitOnServer(app, "typed", "new")
+        app.assertSyncedWith(OTHER_ACCOUNT)
+        assertNothingIsWaiting(app)
+    }
+
     @Test
     fun aKeyThatLooksLikeAMarkersDoesNotStopTheSync() {
         val app = newApp().syncedWith(OLD_ACCOUNT)
@@ -599,6 +623,20 @@ class ChangesAfterLoginTest {
         server.holdsReplies = true
         app.logIn(OTHER_ACCOUNT)
         awaitStart(app, OTHER_ACCOUNT, socketCount)
+    }
+
+    private fun reconnect(app: SyncedApp, account: String = OTHER_ACCOUNT) {
+        val socketCount = server.socketCount
+        app.reconnect()
+        awaitStart(app, account, socketCount)
+    }
+
+    /** The server answers only once Simperium has the change, which [SyncedApp.write] has to see. */
+    private fun writeWhileConnected(app: SyncedApp, key: String, text: String) {
+        server.holdsAnswers = true
+        app.write(key, text)
+        server.holdsAnswers = false
+        server.await { server.sendHeldAnswers() }
     }
 
     private fun awaitStart(

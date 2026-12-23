@@ -87,6 +87,7 @@ class EditorRemoteChangeBehindPreviewTest {
             ReflectionHelpers.ClassParameter.from(Note::class.java, read),
         )
         app.finishChangeElsewhere()
+        assertEquals("shown once the merge is stored", "$NOTE Typing more.", app.text())
         app.settle()
 
         assertEverywhere("$NOTE Typing more.")

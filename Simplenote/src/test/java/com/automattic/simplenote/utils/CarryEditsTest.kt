@@ -154,6 +154,54 @@ class CarryEditsTest {
         assertEquals("Intro $blob end remote", merged)
     }
 
+    @Test
+    fun aTickGoesToTheLineThatTheTickedOneBecame() {
+        assertEquals("- [ ] jam\n- [x] bread", carryEdits("- [ ] bred", "- [ ] jam\n- [ ] bread", "- [x] bred"))
+        assertNull(
+            carryEdits(
+                "- [ ] milk\n- [ ] eggs\n- [ ] bred",
+                "- [ ] milk\n- [ ] bread",
+                "- [ ] milk\n- [x] eggs\n- [ ] bred"
+            )
+        )
+        assertNull(carryEdits("- [x] bread\n- [ ] milk", "- [x] sourdough bread\n- [ ] milk", "- [x] milk"))
+    }
+
+    @Test
+    fun aTickOrAWordDoesNotMoveToALineThatReplacedItsOwn() {
+        assertNull(carryEdits("- [ ] eggs", "- [ ] jam", "- [x] eggs"))
+    }
+
+    @Test
+    fun whatTheOtherSideAddsDoesNotLandInsideASplitLine() {
+        assertEquals(
+            "Buy milk\nand eggs\nCall mom\nabout the trip",
+            carryEdits(
+                "Buy milk and eggs\nCall mom about the trip",
+                "Buy milk and eggs\nCall mom\nabout the trip",
+                "Buy milk\nand eggs\nCall mom about the trip"
+            )
+        )
+        assertNull(
+            carryEdits(
+                "- [ ] call mom about the big trip",
+                "- [ ] call mom\n- [ ] about the big trip",
+                "- [x] call mom about the big trip"
+            )
+        )
+    }
+
+    @Test
+    fun aWordStaysOnItsItemInALongListThatTheOtherSideRewrote() {
+        val base = (0 until 250).map { "- [ ] item$it" }
+        val ticked = listOf("- [ ] first") + base.map { it.replace("[ ]", "[x]") }
+        val noted = base.map { if (it == "- [ ] item100") "$it oat" else it }
+
+        val merged = carryEdits(base.joinToString("\n"), ticked.joinToString("\n"), noted.joinToString("\n"))
+
+        assertEquals(ticked.map { if (it == "- [x] item100") "$it oat" else it }.joinToString("\n"), merged)
+    }
+
     // Each side changes lines of its own and adds lines, so every line has to come out whole.
     @Test
     fun editsToDifferentLinesBothStayWhicheverLinesTheyAre() {

@@ -39,8 +39,11 @@ private class Symbols {
 
 private const val MAX_SYMBOLS = 60_000
 
-// The most lines of one replaced by lines of the other that are compared to tell which became which.
+// The most pairs of an old and a new line that are compared to tell which became which.
 private const val MAX_PAIRINGS = 40_000
+
+// The marker of a checklist item or list item, which says nothing about which line became which.
+private val LIST_MARKER = Regex("^\\s*+(?:- \\[[ xX]]|[-*+\u2022]|\\d++\\.)(?=\\s|$)")
 
 // Scripts written without spaces between words: Thai, Japanese and Chinese. Each character is taken alone.
 private val UNSPACED = listOf(0x0E00..0x0E7F, 0x3040..0x30FF, 0x3400..0x4DBF, 0x4E00..0x9FFF)
@@ -56,7 +59,8 @@ private val OTHER_WORD_TYPES = setOf(
 /**
  * Makes the edit that turned [base] into [edited] on [newest] too, which another change made of [base]. Lines are put
  * together whole, and word by word only where both changed the same line. Returns null if both changed the same words,
- * or wrote at one place with nothing between, so that neither side's words are lost or run into the other's.
+ * or wrote at one place with nothing between, or if it can't be told which line a change belongs to, so that neither
+ * side's words are lost, run into the other's or moved to another line.
  */
 fun carryEdits(base: String, edited: String, newest: String): String? {
     if (edited == base) {
@@ -80,8 +84,7 @@ fun carryEdits(base: String, edited: String, newest: String): String? {
         when {
             our == their || their == line -> our?.let(merged::add)
             our == line -> their?.let(merged::add)
-            our == null || their == null -> return null
-            else -> merged.add(mergeWords(line, our, their) ?: return null)
+            else -> merged.add(mergeLine(line, our ?: return null, their ?: return null) ?: return null)
         }
     }
     merged.addAll(mergeAdded(ours.added[baseLines.size], theirs.added[baseLines.size]))
@@ -133,47 +136,89 @@ private fun lineChanges(base: List<String>, changed: List<String>, symbols: Symb
     val lines = Array<String?>(base.size) { base[it] }
     val added = Array(base.size + 1) { emptyList<String>() }
     for (edit in edits) {
+        val removed = base.subList(edit.start, edit.end)
+        val items = keepSplitLinesWhole(removed, edit.items)
+        val partners = partners(removed, items) ?: return null
         var next = 0
-        partners(base.subList(edit.start, edit.end), edit.items).forEachIndexed { index, partner ->
-            lines[edit.start + index] = if (partner < 0) null else edit.items[partner]
+        partners.forEachIndexed { index, partner ->
+            lines[edit.start + index] = if (partner < 0) null else items[partner]
             if (partner >= 0) {
-                added[edit.start + index] = edit.items.subList(next, partner)
+                added[edit.start + index] = items.subList(next, partner)
                 next = partner + 1
             }
         }
-        added[edit.end] = edit.items.subList(next, edit.items.size)
+        added[edit.end] = items.subList(next, items.size)
     }
     return LineChanges(lines, added)
 }
 
+/** The text of [line] without its list marker and spaces. */
+private fun textOf(line: String) = line.replaceFirst(LIST_MARKER, "").filterNot(Char::isWhitespace)
+
+// A line that new lines split into pieces stays one, so that nothing the other side adds lands between them.
+private fun keepSplitLinesWhole(before: List<String>, after: List<String>): List<String> {
+    if (after.size < 2 || before.size.toLong() * after.size > MAX_PAIRINGS) {
+        return after
+    }
+
+    val texts = before.map(::textOf).filterTo(HashSet()) { it.isNotEmpty() }
+    val kept = ArrayList<String>(after.size)
+    var start = 0
+    while (start < after.size) {
+        val end = endOfSplit(after, start, texts)
+        kept.add(after.subList(start, end).joinToString("\n"))
+        start = end
+    }
+    return kept
+}
+
+/** Where the pieces of one of [texts] that start at [start] end, or just after [start] if none do. */
+private fun endOfSplit(lines: List<String>, start: Int, texts: Set<String>): Int {
+    var joined = textOf(lines[start])
+    if (joined.isEmpty() || joined in texts) {
+        return start + 1
+    }
+
+    var end = start + 1
+    while (end < lines.size && texts.any { it.startsWith(joined) }) {
+        joined += textOf(lines[end])
+        end++
+        if (joined in texts) {
+            return end
+        }
+    }
+    return start + 1
+}
+
+/** The pairs of characters in [text], or its one character. */
+private fun charPairs(text: String): Set<Int> = if (text.length < 2) {
+    text.mapTo(HashSet()) { it.code }
+} else {
+    (1 until text.length).mapTo(HashSet()) { (text[it - 1].code shl Char.SIZE_BITS) or text[it].code }
+}
+
+// How alike two lines are, from 0 to 1000, by the pairs of characters they share.
+private fun likeness(one: Set<Int>, other: Set<Int>): Int {
+    if (one.isEmpty() || other.isEmpty()) {
+        return 0
+    }
+
+    val (fewer, more) = if (one.size <= other.size) one to other else other to one
+    return (2000L * fewer.count(more::contains) / (one.size + other.size)).toInt()
+}
+
 /**
  * Which of the [after] lines each of the [before] lines that they replace became, or -1: as many as there can be, in
- * order, choosing those that share the most words.
+ * order, choosing those that are most alike. Returns null if there are too many to compare.
  */
-private fun partners(before: List<String>, after: List<String>): IntArray {
-    if (before.isEmpty() || after.isEmpty() || before.size.toLong() * after.size > MAX_PAIRINGS) {
-        return IntArray(before.size) { if (it < after.size) it else -1 }
-    }
-
+private fun partners(before: List<String>, after: List<String>): IntArray? {
     val isShorter = before.size <= after.size
-    val short = (if (isShorter) before else after).map(::textWords)
-    val long = (if (isShorter) after else before).map(::textWords)
-    fun shared(i: Int, j: Int) = short[i].count(long[j]::contains)
-
-    // best[i][j] is the most words that the short lines from i can share with the long lines from j, or -1.
-    val best = Array(short.size + 1) { i -> IntArray(long.size + 1) { if (i == short.size) 0 else -1 } }
-    for (i in short.indices.reversed()) {
-        for (j in long.size - (short.size - i) downTo 0) {
-            best[i][j] = maxOf(shared(i, j) + best[i + 1][j + 1], best[i][j + 1])
-        }
-    }
-
-    var j = 0
-    val matches = IntArray(short.size) { i ->
-        while (best[i][j] != shared(i, j) + best[i + 1][j + 1]) {
-            j++
-        }
-        j++
+    val short = if (isShorter) before else after
+    val long = if (isShorter) after else before
+    val matches = if (short.isEmpty() || short.size == long.size) {
+        IntArray(short.size) { it }
+    } else {
+        mostAlike(short, long) ?: return null
     }
     if (isShorter) {
         return matches
@@ -182,6 +227,36 @@ private fun partners(before: List<String>, after: List<String>): IntArray {
     val partners = IntArray(before.size) { -1 }
     matches.forEachIndexed { line, partner -> partners[partner] = line }
     return partners
+}
+
+/** The line of [long] for each line of [short], in order, or null if there are too many to compare. */
+private fun mostAlike(short: List<String>, long: List<String>): IntArray? {
+    // Each short line has one of the long lines from its own place to this many further on.
+    val slack = long.size - short.size
+    if (short.size.toLong() * (slack + 1) > MAX_PAIRINGS) {
+        return null
+    }
+
+    val shortPairs = short.map { charPairs(textOf(it)) }
+    val longPairs = long.map { charPairs(textOf(it)) }
+    val scores = Array(short.size) { i -> IntArray(slack + 1) { likeness(shortPairs[i], longPairs[i + it]) } }
+
+    // best[i][d] is the most alike that the short lines from i can be to the long lines from i + d on.
+    val best = Array(short.size + 1) { IntArray(slack + 2) { -1 } }
+    best[short.size].fill(0, 0, slack + 1)
+    for (i in short.indices.reversed()) {
+        for (d in slack downTo 0) {
+            best[i][d] = maxOf(scores[i][d] + best[i + 1][d], best[i][d + 1])
+        }
+    }
+
+    var d = 0
+    return IntArray(short.size) { i ->
+        while (best[i][d] != scores[i][d] + best[i + 1][d]) {
+            d++
+        }
+        i + d
+    }
 }
 
 // Where one side's new lines start or end with all of the other's, those are the same lines.
@@ -237,8 +312,6 @@ private fun words(line: String): List<String> {
 
 private fun isText(word: String) = Character.isLetterOrDigit(word.codePointAt(0))
 
-private fun textWords(line: String) = words(line).filterTo(HashSet(), ::isText)
-
 private fun Edit.isInsertion() = start == end
 
 /** Whether both edits change the same words, or one adds something at the edge of words that the other removes. */
@@ -259,6 +332,19 @@ private fun Edit.repeats(other: Edit): Boolean {
     }
 
     return items.isAtAnEndOf(other.items) || other.items.isAtAnEndOf(items)
+}
+
+// Whether nothing is left of the line's text in what it was changed to.
+private fun isRewritten(line: String, changed: String): Boolean {
+    val old = textOf(line)
+    val new = textOf(changed)
+    return old.isNotEmpty() && old !in new && new !in old && likeness(charPairs(old), charPairs(new)) == 0
+}
+
+private fun mergeLine(line: String, our: String, their: String): String? {
+    // Where words belong can't be told in a line that one side split, or rewrote until nothing of it was left.
+    val cannotTell = listOf(our, their).any { '\n' in it || isRewritten(line, it) }
+    return if (cannotTell) null else mergeWords(line, our, their)
 }
 
 /** Puts both sides' changes to one line together, or returns null if that would lose words or run them together. */

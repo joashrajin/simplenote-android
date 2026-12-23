@@ -149,6 +149,9 @@ class NotesActivity :
     private var mTagsAdapter: TagsAdapter? = null
     private var mSelectedTag: TagsAdapter.TagMenuItem? = null
 
+    // Not a lambda in configureNavigationDrawer, which would renumber the classes the baseline profile names there.
+    private val renamedTag: (String) -> String? = { getTagsUseCase.renamedTo(it) }
+
     // Only a fresh start or a new login opens the first note in the two-pane layout, once the list has notes: before
     // the first sync it is empty. A resume or a recreation keeps the note the pane already shows, which an open
     // history sheet would otherwise restore into.
@@ -676,7 +679,7 @@ class NotesActivity :
             .setIcon(R.drawable.ic_trash_24dp).setCheckable(true)
         mNavigationMenu!!.add(GROUP_PRIMARY, SETTINGS_ID, Menu.NONE, getString(R.string.settings))
             .setIcon(R.drawable.ic_settings_24dp).setCheckable(false)
-        mTagsAdapter = TagsAdapter(this)
+        mTagsAdapter = TagsAdapter(this, renamedTag)
 
         if (mSelectedTag == null) {
             mSelectedTag = mTagsAdapter!!.getDefaultItem()

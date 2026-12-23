@@ -41,6 +41,9 @@
     <string name="notes_selected">%d notes selected</string>
     <string name="search">Search Notes or Tags</string>
     <string name="search_hint">Search notes or tags</string>
+    <string name="search_hint_in_scope">Search in %1$s</string>
+    <string name="search_scope_chip">In: %1$s</string>
+    <string name="search_scope_chip_remove_content_description">Remove %1$s filter</string>
     <string name="search_collaborators">Search Collaborators</string>
     <string name="search_collaborators_hint">Search collaborators</string>
     <string name="search_tags">Search Tags</string>

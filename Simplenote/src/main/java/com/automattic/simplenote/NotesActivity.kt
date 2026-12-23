@@ -17,6 +17,7 @@ import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.view.Window
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -68,10 +69,13 @@ import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.hasUnstoredChanges
+import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.SyncConnectionState
 import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.repositories.SyncStatusState
+import com.automattic.simplenote.search.NoteFilter
+import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SearchQueryBuilder.Companion.TAG_PREFIX
 import com.automattic.simplenote.usecases.GetTagsUseCase
 import com.automattic.simplenote.utils.AppLog
@@ -88,6 +92,7 @@ import com.automattic.simplenote.utils.PendingShareStore
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.StrUtils
+import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.utils.TagsAdapter.Companion.ALL_NOTES_ID
 import com.automattic.simplenote.utils.TagsAdapter.Companion.SETTINGS_ID
@@ -133,6 +138,7 @@ class NotesActivity :
     private var mIsSettingsClicked = false
     private var mIsShowingMarkdown = false
     private var mIsTabletFullscreen = false
+    private var mIsRestoringSearch = false
     private var mShouldSelectNewNote = false
 
     // True from the share flow's lock exemption until NoteEditorActivity is launched to clear it.
@@ -144,7 +150,8 @@ class NotesActivity :
     private var mShareSaves = 0
 
     private var mMenu: Menu? = null
-    private var mTabletSearchQuery: String? = null
+    // What a menu rebuild just emptied the search box of. Only held for the main loop message that rebuilds.
+    private var mEmptiedSearchQuery: String? = null
     private var mUndoBarController: UndoBarController? = null
     private var mFragmentsContainer: View? = null
     private var mSearchView: SearchView? = null
@@ -156,6 +163,7 @@ class NotesActivity :
     private var mLastTrashedNoteCount: Int? = null
     private var mInvalidateOptionsMenuHandler: Handler? = Handler(Looper.getMainLooper())
     private val mInvalidateOptionsMenuRunnable = Runnable { invalidateOptionsMenu() }
+    private val mUpdateOptionsMenuRunnable = Runnable { updateOptionsMenu() }
 
     // Menu drawer
     private var mDrawerLayout: DrawerLayout? = null
@@ -192,6 +200,12 @@ class NotesActivity :
 
     @Inject
     lateinit var getTagsUseCase: GetTagsUseCase
+
+    @Inject
+    lateinit var collaboratorsRepository: CollaboratorsRepository
+
+    @Inject
+    lateinit var tagsBucket: Bucket<Tag>
 
     @Inject
     lateinit var notesRepository: NotesRepository
@@ -231,6 +245,11 @@ class NotesActivity :
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NotesActivity))
         AppLog.add(Type.SCREEN, "Created (NotesActivity)")
         setContentView(R.layout.activity_notes)
+        // A rebuilt screen starts out visible. Only here: hiding on a resume would take the focus from a field being
+        // typed in.
+        if (isUnlockPending()) {
+            setNoteListHidden(true)
+        }
 
         mFragmentsContainer = findViewById(R.id.note_fragment_container)
 
@@ -778,6 +797,11 @@ class NotesActivity :
     override fun onPause() {
         super.onPause() // Always call the superclass method first
         mIsResumed = false
+        // Closed before the share's note is saved: the next screen resumes ahead of onStop. This runs after super,
+        // so the lock still counts this pause as exempt.
+        if (isFinishing) {
+            clearShareLockExemption()
+        }
         AppLog.add(Type.SCREEN, "Paused (NotesActivity)")
     }
 
@@ -795,6 +819,7 @@ class NotesActivity :
         // recreated instance does not re-run the share), so the editor will never open.
         clearShareLockExemption()
         mInvalidateOptionsMenuHandler?.removeCallbacks(mInvalidateOptionsMenuRunnable)
+        mInvalidateOptionsMenuHandler?.removeCallbacks(mUpdateOptionsMenuRunnable)
         // A recreated activity shows the warning again when it resumes.
         mUnsyncedNotesDialog?.dismiss()
         mAlreadyLoggedInDialog?.dismiss()
@@ -1064,6 +1089,10 @@ class NotesActivity :
                         )
                         AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
                         mIsShareLockExemptionPending = true
+                        // The exemption is for the shared note only: no named note, and none still waiting to open.
+                        mLinkedNoteId = null
+                        intent.removeExtra(KEY_OPEN_NOTE_ID)
+                        mShouldSelectNewNote = false
                         // No unlock screen comes up, so hide the list until the editor covers it.
                         setNoteListHidden(isPasscodeSet())
                     }
@@ -1090,7 +1119,9 @@ class NotesActivity :
 
     private fun isPasscodeSet(): Boolean = AppLockManager.getInstance().getAppLock()?.isPasswordLocked() == true
 
-    private fun isUnlockPending(): Boolean = AppLockManager.getInstance().getAppLock()?.isUnlockPending() == true
+    // With the passcode turned off, a leftover pending unlock is never answered.
+    private fun isUnlockPending(): Boolean =
+        isPasscodeSet() && AppLockManager.getInstance().getAppLock()?.isUnlockPending() == true
 
     // Started from here: the lock's own resume check would open it in the app's other task, if there is one.
     // onResume shows the list once it is answered.
@@ -1119,6 +1150,7 @@ class NotesActivity :
         super.onTopResumedActivityChanged(isTopResumedActivity)
         if (isTopResumedActivity && mIsNoteListAwaitingUnlock) {
             showNoteListIfUnlocked()
+            selectNewNoteIfNeeded()
         }
     }
 
@@ -1193,6 +1225,11 @@ class NotesActivity :
     }
 
     private fun selectNewNoteIfNeeded() {
+        // With one pane, a note selected while the passcode is being asked for waits for the unlock. A share's
+        // own editor, which skips the lock, does not.
+        if (!DisplayUtils.isLargeScreenLandscape(this) && isUnlockPending() && !mIsShareLockExemptionPending) {
+            return
+        }
         val currentNote = mCurrentNote
         if (currentNote != null && mShouldSelectNewNote) {
             onNoteSelected(
@@ -1278,10 +1315,14 @@ class NotesActivity :
             AnalyticsTracker.CATEGORY_SEARCH,
             "search_empty_tapped_new_note"
         )
-        getNoteListFragment().createNewNote(
-            if (isSearchQueryNotNull()) mSearchView!!.query.toString() else "",
-            "new_note_search"
-        )
+        val rawQuery = if (isSearchQueryNotNull()) mSearchView!!.query.toString() else ""
+        val parsedQuery = SearchQueryBuilder.parse(rawQuery)
+        // Only tags there are: a half-typed operator must not make one, and an email would share the note. Read from
+        // the bucket itself, so nothing is waited for and the note is made before the tap returns.
+        val tags = parsedQuery.tags
+            .filterNot { collaboratorsRepository.isValidCollaborator(it) || TagUtils.isTagMissing(tagsBucket, it) }
+            .map { TagUtils.getCanonicalFromLexical(tagsBucket, it) ?: it }
+        getNoteListFragment().createNewNote(parsedQuery.freeText, "new_note_search", tags)
     }
 
     private fun isSearchQueryNotNull(): Boolean = mSearchView != null && mSearchView!!.query != null
@@ -1304,10 +1345,12 @@ class NotesActivity :
     }
 
     override fun onNavigationTags(tags: List<Tag>, isInitial: Boolean) {
+        val previousName = mSelectedTag?.name
         val selectionUpdate = updateNavigationDrawerItems(tags)
         if (selectionUpdate.isRenamed) {
             mNoteListFragment?.onSelectedTagRenamed(selectionUpdate.item.getFilter())
         }
+        mNoteListFragment?.onTagsChangedInSearch(tags.map { it.name }, previousName, selectionUpdate.item.getFilter())
 
         when (selectionUpdate.getFilterRefresh(isInitial)) {
             TagsAdapter.FilterRefresh.INITIAL -> reconcileSelectedTagAfterResume()
@@ -1420,39 +1463,21 @@ class NotesActivity :
         MenuCompat.setGroupDividerEnabled(menu, true)
         mMenu = menu
 
-        // restore the search query if on a landscape tablet
-        var searchQuery: String? = null
-        if (DisplayUtils.isLargeScreenLandscape(this) && mSearchView != null) {
-            searchQuery = mSearchView!!.query.toString()
-        }
-
         mSearchMenuItem = menu.findItem(R.id.menu_search)
         mSearchView = mSearchMenuItem!!.actionView as SearchView?
         val searchEditFrame = mSearchView!!.findViewById<LinearLayout>(R.id.search_edit_frame)
         (searchEditFrame.layoutParams as LinearLayout.LayoutParams).leftMargin = 0
 
-        if (!TextUtils.isEmpty(searchQuery)) {
-            mSearchView!!.setQuery(searchQuery, false)
-            mSearchMenuItem!!.expandActionView()
-        } else {
-            // Workaround for setting the search placeholder text color
-            @SuppressLint("ResourceType")
-            val hintHexColor = getString(R.color.text_title_disabled).replace("ff", "")
-            mSearchView!!.setQueryHint(
-                HtmlCompat.fromHtml(
-                    String.format(
-                        "<font color=\"%s\">%s</font>",
-                        hintHexColor,
-                        getString(R.string.search_hint)
-                    )
-                )
-            )
-        }
+        updateSearchHint(NoteFilter.AllNotes)
 
         mSearchView!!.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextChange(newText: String): Boolean {
                 if (mSearchMenuItem!!.isActionViewExpanded) {
+                    if (newText.isEmpty()) {
+                        rememberEmptiedSearchQuery()
+                    }
                     getNoteListFragment().searchNotes(newText, false)
+                    checkEmptyListText(true)
                 }
 
                 return true
@@ -1460,7 +1485,9 @@ class NotesActivity :
 
             override fun onQueryTextSubmit(queryText: String): Boolean {
                 getNoteListFragment().searchNotes(queryText, true)
-                getNoteListFragment().addSearchItem(queryText, 0)
+                if (queryText.isNotBlank()) {
+                    getNoteListFragment().addSearchItem(queryText, 0)
+                }
                 checkEmptyListText(true)
                 return true
             }
@@ -1470,8 +1497,13 @@ class NotesActivity :
             override fun onMenuItemActionExpand(menuItem: MenuItem): Boolean {
                 mDrawerLayout!!.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
                 getNoteListFragment().searchNotes("", false)
+                updateSearchHint(getNoteListFragment().searchScope)
 
                 if (DisplayUtils.isLargeScreenLandscape(this@NotesActivity)) {
+                    // A rebuilt menu opening the search again leaves the list as the user has it.
+                    if (!mIsRestoringSearch) {
+                        showHiddenNoteList(menu.findItem(R.id.menu_sidebar))
+                    }
                     updateActionsForLargeLandscape(menu)
                 }
 
@@ -1500,7 +1532,6 @@ class NotesActivity :
 
                 updateNewNoteButton(isSearching = false)
 
-                mTabletSearchQuery = ""
                 mSearchView!!.setQuery("", false)
                 checkEmptyListText(false)
                 getNoteListFragment().clearSearch()
@@ -1530,13 +1561,6 @@ class NotesActivity :
         }
 
         if (DisplayUtils.isLargeScreenLandscape(this@NotesActivity)) {
-            // Restore the search query on landscape tablets
-            if (!TextUtils.isEmpty(mTabletSearchQuery)) {
-                mSearchMenuItem!!.expandActionView()
-                mSearchView!!.setQuery(mTabletSearchQuery, true)
-                mSearchView!!.clearFocus()
-            }
-
             updateActionsForLargeLandscape(menu)
         } else {
             menu.findItem(R.id.menu_search).setVisible(true)
@@ -1568,6 +1592,8 @@ class NotesActivity :
 
         DrawableUtils.tintMenuItemWithAttribute(this, menu.findItem(R.id.menu_search), R.attr.toolbarIconColor)
 
+        restoreOpenSearch()
+
         if (mDrawerLayout != null && mSearchMenuItem != null) {
             mDrawerLayout!!.setDrawerLockMode(
                 if (mSearchMenuItem!!.isActionViewExpanded) {
@@ -1579,6 +1605,31 @@ class NotesActivity :
         }
 
         return true
+    }
+
+    // A menu rebuild empties the old search box just before it calls onCreateOptionsMenu, in the same main loop
+    // message. A box the user empties forgets the text before anything else runs.
+    private fun rememberEmptiedSearchQuery() {
+        val query = getNoteListFragment().searchQuery
+        if (query.isNotEmpty()) {
+            mEmptiedSearchQuery = query
+            Handler(Looper.getMainLooper()).postAtFrontOfQueue { mEmptiedSearchQuery = null }
+        }
+    }
+
+    // A rebuilt menu comes with a closed search view, and the old one goes without saying that it closed. Unless it is
+    // opened again, the list would go on searching with nothing on screen to end it.
+    private fun restoreOpenSearch() {
+        val list = mNoteListFragment ?: return
+        val searchMenuItem = mSearchMenuItem ?: return
+        if (!list.isSearching || searchMenuItem.isActionViewExpanded) return
+
+        val query = mEmptiedSearchQuery ?: list.searchQuery
+        mIsRestoringSearch = true
+        searchMenuItem.expandActionView()
+        mIsRestoringSearch = false
+        mSearchView?.setQuery(query, false)
+        mSearchView?.clearFocus()
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -1701,6 +1752,41 @@ class NotesActivity :
             },
             resources.getInteger(R.integer.time_animation).toLong()
         )
+    }
+
+    fun updateSearchHint(scope: NoteFilter) {
+        val searchView = mSearchView ?: return
+        val hintText = when (scope) {
+            is NoteFilter.InTag -> getString(R.string.search_hint_in_scope, scope.tagName)
+            is NoteFilter.Untagged -> getString(R.string.search_hint_in_scope, getString(R.string.untagged_notes))
+            is NoteFilter.Trash -> getString(R.string.search_hint_in_scope, getString(R.string.trash))
+            is NoteFilter.AllNotes -> getString(R.string.search_hint)
+        }
+        // Workaround for setting the search placeholder text color
+        @SuppressLint("ResourceType")
+        val hintHexColor = getString(R.color.text_title_disabled).replace("ff", "")
+        searchView.setQueryHint(
+            HtmlCompat.fromHtml(
+                String.format(
+                    "<font color=\"%s\">%s</font>",
+                    hintHexColor,
+                    TextUtils.htmlEncode(hintText)
+                )
+            )
+        )
+    }
+
+    fun applySearchChip(selection: String) {
+        val searchView = mSearchView ?: return
+        val query = searchView.query.toString()
+        val updated = when {
+            query.isBlank() -> selection
+            query.endsWith(TAG_PREFIX) -> query.substring(0, query.lastIndexOf(TAG_PREFIX)) + selection
+            query.contains(' ') -> query.substringBeforeLast(' ') + " " + selection
+            else -> selection
+        }
+        // The space ends the tag, so the next word does not join it.
+        searchView.setQuery("$updated ", false)
     }
 
     fun submitSearch(selection: String) {
@@ -1859,10 +1945,6 @@ class NotesActivity :
             getNoteListFragment().setNoteSelected(noteID)
             setMarkdownShowing(isPreviewEnabled && matchOffsets == null)
 
-            if (isSearchQueryNotNull()) {
-                mTabletSearchQuery = mSearchView!!.query.toString()
-            }
-
             mNoteEditorFragment!!.clearMarkdown()
 
             if (!isMarkdownEnabled && mIsShowingMarkdown) {
@@ -1973,6 +2055,9 @@ class NotesActivity :
         if (isFinishing || isDestroyed) {
             return
         }
+
+        // The next account gets neither this one's search, with its tag chip, nor its text as a recent search.
+        mSearchMenuItem?.takeIf { it.isActionViewExpanded }?.collapseActionView()
 
         val intent = Intent(this@NotesActivity, SimplenoteAuthenticationActivity::class.java)
         mLoginLauncher.launch(intent)
@@ -2160,13 +2245,6 @@ class NotesActivity :
             mNoteEditorFragment = null
             ft.commitAllowingStateLoss()
             fm.executePendingTransactions()
-            // The rebuilt menu closes an open search box without collapsing it, leaving the list searching.
-            if (mSearchMenuItem?.isActionViewExpanded == true) {
-                // Collapsing forgets the query that two panes restore.
-                val tabletSearchQuery = mTabletSearchQuery
-                mSearchMenuItem?.collapseActionView()
-                mTabletSearchQuery = tabletSearchQuery
-            }
             invalidateOptionsMenu()
         }
     }
@@ -2285,7 +2363,14 @@ class NotesActivity :
 
             KeyEvent.KEYCODE_S -> return if (event.isShiftPressed && event.isCtrlPressed) {
                 if (mSearchMenuItem != null && mSearchView != null) {
-                    mSearchMenuItem!!.expandActionView()
+                    if (!mSearchMenuItem!!.isActionViewExpanded) {
+                        // Search leaves trashed notes out, and a refresh that takes the pane's note away rebuilds the
+                        // menu, which takes the focus from the search box.
+                        if (isTrashSelected() && emptyDetailPane()) {
+                            mNoteListFragment?.beginLocalRemoval(null)
+                        }
+                        mSearchMenuItem!!.expandActionView()
+                    }
                     mSearchView!!.requestFocus()
                 }
 
@@ -2331,9 +2416,11 @@ class NotesActivity :
 
     fun checkEmptyListText(isSearch: Boolean) {
         if (isSearch) {
+            val rawQuery = if (isSearchQueryNotNull()) mSearchView!!.query.toString() else ""
+            val freeText = SearchQueryBuilder.parse(rawQuery).freeText
             getNoteListFragment().setEmptyListButton(
-                if (isSearchQueryNotNull()) {
-                    getString(R.string.empty_notes_search_button, mSearchView!!.query.toString())
+                if (freeText.isNotEmpty()) {
+                    getString(R.string.empty_notes_search_button, freeText)
                 } else {
                     getString(R.string.empty_notes_search_button_default)
                 }
@@ -2462,6 +2549,14 @@ class NotesActivity :
         mNotesActivityStreams!!.setPreviewEnabled(mCurrentNote!!.simperiumKey, previewEnabled)
     }
 
+    // A search has nowhere to show its results while the list is hidden.
+    private fun showHiddenNoteList(sidebarItem: MenuItem) {
+        val list = mNoteListFragment?.takeIf { it.isHidden } ?: return
+        supportFragmentManager.beginTransaction().show(list).commitNowAllowingStateLoss()
+        mIsTabletFullscreen = false
+        sidebarItem.setIcon(R.drawable.av_list_hide_show_24dp).setTitle(R.string.list_hide)
+    }
+
     private fun toggleSidebar(item: MenuItem) {
         val ft = supportFragmentManager.beginTransaction()
 
@@ -2501,9 +2596,9 @@ class NotesActivity :
             mCurrentNote = note
 
             mInvalidateOptionsMenuHandler?.let { handler ->
-                handler.removeCallbacks(mInvalidateOptionsMenuRunnable)
+                handler.removeCallbacks(mUpdateOptionsMenuRunnable)
                 handler.postDelayed(
-                    mInvalidateOptionsMenuRunnable,
+                    mUpdateOptionsMenuRunnable,
                     resources.getInteger(R.integer.time_animation).toLong()
                 )
             }
@@ -2516,6 +2611,13 @@ class NotesActivity :
                 " / Characters: " + NoteUtils.getCharactersCount(note.content) +
                 " / Words: " + NoteUtils.getWordCount(note.content) + ")"
         )
+    }
+
+    // Not invalidateOptionsMenu(): a rebuild closes an open search box, which hides the keyboard, and opening it again
+    // takes the focus from the note editor.
+    private fun updateOptionsMenu() {
+        val menu = mMenu ?: return
+        onPreparePanel(Window.FEATURE_OPTIONS_PANEL, null, menu)
     }
 
     companion object {

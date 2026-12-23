@@ -173,6 +173,31 @@ class NotesActivityShareLockExemptionTest {
         )
     }
 
+    @Test
+    fun theScreenBelowIsAskedWhenTheShareIsClosedBeforeItsNoteIsSaved() {
+        val lock = object : DefaultAppLock(ApplicationProvider.getApplicationContext()) {
+            override fun isPasswordLocked(): Boolean = true
+        }
+        AppLockManager.getInstance().setCurrentAppLock(lock)
+        val controller = launchController()
+        gateStreams(controller.get())
+        lock.enable()
+        controller.newIntent(shareIntent())
+        val application = shadowOf(RuntimeEnvironment.getApplication())
+        application.clearNextStartedActivities()
+
+        controller.get().finish()
+        controller.pause()
+        // Only that pause could have recorded a time, and an exempt one records none.
+        lock.setOneTimeTimeout(AbstractAppLock.DEFAULT_TIMEOUT_S)
+        lock.onActivityResumed(screenInTask(controller.get().taskId))
+
+        assertEquals(
+            PasscodeUnlockActivity::class.java.name,
+            application.nextStartedActivity?.component?.className
+        )
+    }
+
     private fun screenInTask(task: Int): NotesActivity = mock {
         on { taskId } doReturn task
         on { applicationContext } doReturn appContext()

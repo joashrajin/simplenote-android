@@ -159,6 +159,9 @@ class NoteEditorStreams @JvmOverloads constructor(
         /** The legacy onNetworkChange MODIFY branch for the open note, with the re-read done. */
         fun onNoteModifiedRemotely(refreshed: Note)
 
+        /** Another device deleted the open note for good. */
+        fun onNoteDeletedRemotely(key: String) = Unit
+
         /** The open note was saved, re-read from the bucket. Saves of other notes aren't delivered. */
         fun onNoteSaved(note: Note)
     }
@@ -201,6 +204,10 @@ class NoteEditorStreams @JvmOverloads constructor(
             when (change) {
                 is NoteChange.NetworkChanged -> {
                     val key = change.key
+                    if (change.type == Bucket.ChangeType.REMOVE && key != null && key == listener.currentNoteKey()) {
+                        listener.onNoteDeletedRemotely(key)
+                    }
+
                     if (change.type == Bucket.ChangeType.MODIFY && key != null && key == listener.currentNoteKey()) {
                         // The stored copy has the change merged in. A save of this editor that isn't stored yet
                         // doesn't, and the editor saves the merged note after it.

@@ -7,18 +7,12 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.R
-import com.automattic.simplenote.models.Note
-import com.simperium.client.Query
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.kotlin.inOrder
-import org.mockito.kotlin.mock
-import org.mockito.kotlin.verify
-import org.mockito.kotlin.verifyNoMoreInteractions
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -331,63 +325,6 @@ class PrefUtilsTest {
 
         prefs.edit().putInt(FONT_SIZE_KEY, 24).commit()
         assertEquals(default, PrefUtils.getFontSize(context))
-    }
-
-    @Test
-    fun sortNoteQueryPerSortOrder() {
-        val expected = mapOf(
-            PrefUtils.DATE_MODIFIED_DESCENDING to (Note.MODIFIED_INDEX_NAME to Query.SortType.DESCENDING),
-            PrefUtils.DATE_MODIFIED_ASCENDING to (Note.MODIFIED_INDEX_NAME to Query.SortType.ASCENDING),
-            PrefUtils.DATE_CREATED_DESCENDING to (Note.CREATED_INDEX_NAME to Query.SortType.DESCENDING),
-            PrefUtils.DATE_CREATED_ASCENDING to (Note.CREATED_INDEX_NAME to Query.SortType.ASCENDING),
-            PrefUtils.ALPHABETICAL_ASCENDING to (Note.CONTENT_PROPERTY to Query.SortType.ASCENDING),
-            PrefUtils.ALPHABETICAL_DESCENDING to (Note.CONTENT_PROPERTY to Query.SortType.DESCENDING),
-        )
-
-        expected.forEach { (sort, order) ->
-            prefs.edit().putString(PrefUtils.PREF_SORT_ORDER, sort.toString()).commit()
-            val query = mock<Query<Note>>()
-
-            PrefUtils.sortNoteQuery(query, context, false)
-
-            verify(query).order(order.first, order.second)
-            verifyNoMoreInteractions(query)
-        }
-    }
-
-    @Test
-    fun sortNoteQueryPutsPinnedFirstWhenRequested() {
-        prefs.edit().putString(PrefUtils.PREF_SORT_ORDER, PrefUtils.ALPHABETICAL_ASCENDING.toString()).commit()
-        val query = mock<Query<Note>>()
-
-        PrefUtils.sortNoteQuery(query, context, true)
-
-        inOrder(query) {
-            verify(query).order(Note.PINNED_INDEX_NAME, Query.SortType.DESCENDING)
-            verify(query).order(Note.CONTENT_PROPERTY, Query.SortType.ASCENDING)
-        }
-        verifyNoMoreInteractions(query)
-    }
-
-    @Test
-    fun sortNoteQueryDefaultsToModifiedDescending() {
-        val query = mock<Query<Note>>()
-
-        PrefUtils.sortNoteQuery(query, context, false)
-
-        verify(query).order(Note.MODIFIED_INDEX_NAME, Query.SortType.DESCENDING)
-        verifyNoMoreInteractions(query)
-    }
-
-    @Test
-    fun sortNoteQueryAddsNoSortForUnknownOrder() {
-        prefs.edit().putString(PrefUtils.PREF_SORT_ORDER, "9").commit()
-        val query = mock<Query<Note>>()
-
-        PrefUtils.sortNoteQuery(query, context, true)
-
-        verify(query).order(Note.PINNED_INDEX_NAME, Query.SortType.DESCENDING)
-        verifyNoMoreInteractions(query)
     }
 
     private fun assertLayouts(layout: (Boolean) -> Int, vararg expected: Pair<Int, Pair<Int, Int>>) {

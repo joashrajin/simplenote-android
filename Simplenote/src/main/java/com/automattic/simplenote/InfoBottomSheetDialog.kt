@@ -162,7 +162,7 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 syncStatusRepository.observeNoteSyncState(key).collectLatest { state ->
-                    val isRefused = state.isSynced &&
+                    val isRefused = state.isSyncExpected && state.isSynced &&
                         notesRepository.getStoredNote(key)?.differsFromServer() == true
                     renderSyncStatus(if (isRefused) state.copy(isSynced = false) else state)
                 }

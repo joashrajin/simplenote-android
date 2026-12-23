@@ -12,7 +12,6 @@ import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.R
-import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.ThemeUtils.STYLE_BLACK
 import com.automattic.simplenote.utils.ThemeUtils.STYLE_CLASSIC
 import com.automattic.simplenote.utils.ThemeUtils.STYLE_DEFAULT
@@ -20,7 +19,6 @@ import com.automattic.simplenote.utils.ThemeUtils.STYLE_MATRIX
 import com.automattic.simplenote.utils.ThemeUtils.STYLE_MONO
 import com.automattic.simplenote.utils.ThemeUtils.STYLE_PUBLICATION
 import com.automattic.simplenote.utils.ThemeUtils.STYLE_SEPIA
-import com.simperium.client.Query
 
 object PrefUtils {
     // key names for various preferences - note that these same key names are hard-coded in Preferences.xml
@@ -248,21 +246,5 @@ object PrefUtils {
         val defaultFontSize = context.resources.getInteger(R.integer.default_font_size)
 
         return getIntPref(context, PREF_FONT_SIZE, defaultFontSize)
-    }
-
-    @JvmStatic
-    fun sortNoteQuery(query: Query<Note>, context: Context, includePinnedOrdering: Boolean) {
-        if (includePinnedOrdering) {
-            query.order(Note.PINNED_INDEX_NAME, Query.SortType.DESCENDING)
-        }
-
-        when (getIntPref(context, PREF_SORT_ORDER)) {
-            DATE_MODIFIED_DESCENDING -> query.order(Note.MODIFIED_INDEX_NAME, Query.SortType.DESCENDING)
-            DATE_MODIFIED_ASCENDING -> query.order(Note.MODIFIED_INDEX_NAME, Query.SortType.ASCENDING)
-            DATE_CREATED_DESCENDING -> query.order(Note.CREATED_INDEX_NAME, Query.SortType.DESCENDING)
-            DATE_CREATED_ASCENDING -> query.order(Note.CREATED_INDEX_NAME, Query.SortType.ASCENDING)
-            ALPHABETICAL_ASCENDING -> query.order(Note.CONTENT_PROPERTY, Query.SortType.ASCENDING)
-            ALPHABETICAL_DESCENDING -> query.order(Note.CONTENT_PROPERTY, Query.SortType.DESCENDING)
-        }
     }
 }

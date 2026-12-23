@@ -16,6 +16,8 @@ data class SyncStatusState(
     val unsyncedNoteKeys: Set<String> = emptySet(),
     /** The unsynced notes to mark: all of them offline, otherwise those that have waited as long as the banner does. */
     val markedNoteKeys: Set<String> = emptySet(),
+    /** False without an account: nothing is ever sent, so there is no status to show. */
+    val isSyncExpected: Boolean = true,
 ) {
     val pendingCount: Int
         get() = unsyncedNoteKeys.size
@@ -31,6 +33,8 @@ data class NoteSyncState(
     val isOnline: Boolean,
     /** Unsynced for long enough to be worth saying. */
     val isSyncing: Boolean = false,
+    /** False without an account, as in [SyncStatusState]. */
+    val isSyncExpected: Boolean = true,
 )
 
 interface SyncStatusRepository {

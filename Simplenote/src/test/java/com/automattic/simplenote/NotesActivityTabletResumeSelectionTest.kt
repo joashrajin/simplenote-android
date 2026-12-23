@@ -6,17 +6,23 @@ import android.os.Looper
 import android.view.View
 import android.widget.EditText
 import android.widget.SeekBar
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.search.NoteFilter
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.google.android.material.navigation.NavigationView
+import com.simperium.client.Ghost
+import com.simperium.client.GhostStorageProvider
+import kotlinx.coroutines.CompletableDeferred
+import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -26,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
@@ -170,6 +177,205 @@ class NotesActivityTabletResumeSelectionTest {
 
         assertEquals(THIRD_KEY, paneKey())
         assertEquals(THIRD_KEY, activatedKey())
+    }
+
+    @Test
+    fun recreatingNotesKeepsTheHistorySheetAtTheSelectedRevision() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        previewOlderRevisionOfThePaneNote()
+
+        controller.recreate()
+        waitUntil("the recreated pane shows the revision") { paneKey() == SECOND_KEY && paneText() == OLDER_REVISION }
+        settle()
+
+        val sheet = openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG)
+        assertEquals(true, sheet?.requireDialog()?.isShowing)
+        assertEquals(OLDER_REVISION, paneText())
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+
+        sheet!!.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        settle()
+
+        assertEquals(null, openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG))
+        assertEquals(SECOND_CONTENT, paneText())
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun openingThePaneNoteAgainKeepsTheHistoryPreview() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        val sheet = previewOlderRevisionOfThePaneNote()
+
+        // The list can open the note the pane already shows, e.g. when it selects its first note late.
+        pane().setNote(SECOND_KEY)
+        settle()
+
+        assertEquals(true, sheet.requireDialog().isShowing)
+        assertEquals(0, sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress)
+        assertEquals(OLDER_REVISION, paneText())
+        assertEquals(SECOND_CONTENT, settledStoredContent(SECOND_KEY))
+
+        // Restore saves the version the slider is at.
+        sheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
+        assertEquals(OLDER_REVISION, settledStoredContent(SECOND_KEY))
+        assertEquals(OLDER_REVISION, paneText())
+    }
+
+    @Test
+    fun historyDoesNotOpenWhileThePaneLoadsAnotherNote() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        markSynced(SECOND_KEY)
+        markSynced(THIRD_KEY)
+        val thirdLoad = CompletableDeferred<Unit>()
+        holdPaneLoads(mapOf(THIRD_KEY to thirdLoad))
+
+        pane().setNote(THIRD_KEY)
+        idle()
+        pane().showHistory()
+        idle()
+
+        assertEquals(SECOND_KEY, paneKey())
+        assertEquals(null, openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG))
+
+        thirdLoad.complete(Unit)
+        waitUntil("the pane shows the third note") { paneKey() == THIRD_KEY && paneText() == THIRD_CONTENT }
+        assertEquals(null, openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG))
+
+        pane().showHistory()
+        idle()
+        assertEquals(true, openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG)?.dialog?.isShowing)
+    }
+
+    @Test
+    fun restoreLeavesANoteAloneThatALaterLoadBroughtUnderTheSheet() {
+        openNotes()
+        markSynced(SECOND_KEY)
+        val secondLoad = CompletableDeferred<Unit>()
+        val thirdLoad = CompletableDeferred<Unit>()
+        holdPaneLoads(mapOf(SECOND_KEY to secondLoad, THIRD_KEY to thirdLoad))
+
+        // The first of two overlapping loads ends, and History opens for its note.
+        pane().setNote(SECOND_KEY)
+        pane().setNote(THIRD_KEY)
+        idle()
+        secondLoad.complete(Unit)
+        waitUntil("the pane shows the second note") { paneKey() == SECOND_KEY && paneText() == SECOND_CONTENT }
+        pane().showHistory()
+        idle()
+        val sheet = openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG)!!
+        selectOldestRevisionOfTheSecondNote(sheet)
+        assertEquals(OLDER_REVISION, paneText())
+        thirdLoad.complete(Unit)
+        waitUntil("the pane has the third note") { paneKey() == THIRD_KEY }
+
+        sheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
+        idle()
+
+        assertEquals(null, openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG))
+        assertEquals(THIRD_CONTENT, settledStoredContent(THIRD_KEY))
+        assertEquals(SECOND_CONTENT, settledStoredContent(SECOND_KEY))
+        assertEquals(THIRD_CONTENT, paneText())
+    }
+
+    @Test
+    fun aLaterLoadUnderTheHistorySheetShowsItsOwnNote() {
+        openNotes()
+        markSynced(SECOND_KEY)
+        val secondLoad = CompletableDeferred<Unit>()
+        val thirdLoad = CompletableDeferred<Unit>()
+        holdPaneLoads(mapOf(SECOND_KEY to secondLoad, THIRD_KEY to thirdLoad))
+        pane().setNote(SECOND_KEY)
+        pane().setNote(THIRD_KEY)
+        idle()
+        secondLoad.complete(Unit)
+        waitUntil("the pane shows the second note") { paneKey() == SECOND_KEY && paneText() == SECOND_CONTENT }
+        pane().showHistory()
+        idle()
+        val sheet = openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG)!!
+        selectOldestRevisionOfTheSecondNote(sheet)
+
+        thirdLoad.complete(Unit)
+        waitUntil("the pane has the third note") { paneKey() == THIRD_KEY }
+        idle()
+        assertEquals(THIRD_CONTENT, paneText())
+
+        // The sheet still has the second note's versions, and none of them goes under the third note.
+        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 1
+        idle()
+        assertEquals(THIRD_CONTENT, paneText())
+    }
+
+    @Test
+    fun collaboratorsStayShutForANoteALaterLoadBroughtUnderTheShareSheet() {
+        openNotes()
+        val secondLoad = CompletableDeferred<Unit>()
+        val thirdLoad = CompletableDeferred<Unit>()
+        holdPaneLoads(mapOf(SECOND_KEY to secondLoad, THIRD_KEY to thirdLoad))
+        pane().setNote(SECOND_KEY)
+        pane().setNote(THIRD_KEY)
+        idle()
+        secondLoad.complete(Unit)
+        waitUntil("the pane shows the second note") { paneKey() == SECOND_KEY && paneText() == SECOND_CONTENT }
+        pane().shareNote()
+        idle()
+        val sheet = openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG)!!
+        thirdLoad.complete(Unit)
+        waitUntil("the pane has the third note") { paneKey() == THIRD_KEY }
+        idle()
+
+        sheet.requireDialog().findViewById<View>(R.id.share_collaborate_button).performClick()
+        idle()
+
+        assertEquals(null, openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG))
+        assertEquals(null, shadowOf(controller.get()).nextStartedActivity?.component?.className)
+    }
+
+    @Test
+    fun recreatingNotesKeepsTheShareSheet() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        pane().shareNote()
+        idle()
+
+        controller.recreate()
+        waitUntil("the recreated pane shows its note") { paneKey() == SECOND_KEY && paneText() == SECOND_CONTENT }
+        settle()
+
+        assertEquals(true, openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG)?.requireDialog()?.isShowing)
+    }
+
+    @Test
+    fun rotatingToPortraitClosesTheShareSheetWithThePane() {
+        openNotes()
+        pane().shareNote()
+        idle()
+        assertEquals(true, openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG)?.requireDialog()?.isShowing)
+
+        RuntimeEnvironment.setQualifiers("+port")
+        controller.configurationChange()
+        idle()
+
+        assertEquals(null, openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG))
+    }
+
+    @Test
+    fun returningInPortraitAfterProcessDeathClosesTheHistorySheet() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        previewOlderRevisionOfThePaneNote()
+        val savedState = Bundle()
+        controller.pause().stop().saveInstanceState(savedState).destroy()
+
+        RuntimeEnvironment.setQualifiers("+port")
+        controller = Robolectric.buildActivity(NotesActivity::class.java)
+            .create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
+        settle()
+
+        assertEquals(null, openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG))
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
     }
 
     @Test
@@ -318,8 +524,13 @@ class NotesActivityTabletResumeSelectionTest {
     // Two older revisions of the pane's note, with the slider on the oldest, as the history sheet shows them.
     private fun previewOlderRevisionOfThePaneNote(): HistoryBottomSheetDialog {
         val pane = pane()
-        val sheet: HistoryBottomSheetDialog = ReflectionHelpers.getField(pane, "mHistoryBottomSheet")
+        val sheet = HistoryBottomSheetDialog()
         sheet.show(pane.parentFragmentManager, ReflectionHelpers.getField<Note>(pane, "mNote"))
+        selectOldestRevisionOfTheSecondNote(sheet)
+        return sheet
+    }
+
+    private fun selectOldestRevisionOfTheSecondNote(sheet: HistoryBottomSheetDialog) {
         val revisions = listOf(OLDER_REVISION, NEWER_REVISION).map { content ->
             Note(SECOND_KEY).apply {
                 this.content = content
@@ -329,7 +540,27 @@ class NotesActivityTabletResumeSelectionTest {
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(revisions))
         sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
         idle()
-        return sheet
+    }
+
+    // The pane reads these notes, but only gets each one once its gate opens.
+    private fun holdPaneLoads(gates: Map<String, CompletableDeferred<Unit>>) {
+        val pane = pane()
+        val repository = pane.notesRepository
+        val heldRepository = object : NotesRepository by repository {
+            override suspend fun getNote(key: String): Note? = repository.getNote(key).also { gates[key]?.await() }
+        }
+        ReflectionHelpers.setField(
+            pane,
+            "mNoteEditorStreams",
+            NoteEditorStreams(heldRepository, pane.lifecycleScope),
+        )
+    }
+
+    // What syncing leaves behind: the server has the stored note as its second version, so History opens for it.
+    private fun markSynced(key: String) {
+        val bucket = application.mBuckets.notes
+        val synced = JSONObject(bucket.get(key).properties.toString())
+        ReflectionHelpers.getField<GhostStorageProvider>(bucket, "mGhostStore").saveGhost(bucket, Ghost(key, 2, synced))
     }
 
     // The user presses Home and comes back; the tags stream emits again once the activity resumes.
@@ -359,6 +590,9 @@ class NotesActivityTabletResumeSelectionTest {
 
     private fun pane(): NoteEditorFragment =
         controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
+
+    private inline fun <reified T : BottomSheetDialogBase> openSheet(tag: String): T? =
+        controller.get().supportFragmentManager.findFragmentByTag(tag) as? T
 
     private fun paneKey(): String? = ReflectionHelpers.getField<Note?>(pane(), "mNote")?.simperiumKey
 

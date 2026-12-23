@@ -1,7 +1,6 @@
 package com.automattic.simplenote
 
 import android.annotation.SuppressLint
-import android.app.Dialog
 import android.content.DialogInterface
 import android.graphics.Canvas
 import android.graphics.drawable.ColorDrawable
@@ -53,13 +52,6 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
     private var viewModel: InfoBottomSheetViewModel? = null
     private var noteKey: String? = null
     private var referenceRequest: Long = NO_REQUEST
-
-    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val dialog = super.onCreateDialog(savedInstanceState)
-        @Suppress("DEPRECATION")
-        retainInstance = false
-        return dialog
-    }
 
     override fun onCreateView(
         inflater: LayoutInflater,

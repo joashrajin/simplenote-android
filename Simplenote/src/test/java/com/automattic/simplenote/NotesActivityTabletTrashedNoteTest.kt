@@ -221,7 +221,7 @@ class NotesActivityTabletTrashedNoteTest {
         goOnline()
         pane().shareNote()
         idle()
-        val sheet: ShareBottomSheetDialog = ReflectionHelpers.getField(pane(), "mShareBottomSheet")
+        val sheet = pane().parentFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
         assertTrue(sheet.isAdded)
 
         trashWhileOnScreen(SECOND_KEY)
@@ -244,8 +244,10 @@ class NotesActivityTabletTrashedNoteTest {
         // A share sheet opened for the new note still publishes it.
         pane().shareNote()
         idle()
-        assertTrue(sheet.isAdded)
-        sheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
+        val nextSheet =
+            pane().parentFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
+        assertTrue(nextSheet.isAdded)
+        nextSheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
         waitUntil("the new note is stored as published") { isMarkedForPublishing(THIRD_KEY) }
         assertFalse(isMarkedForPublishing(SECOND_KEY))
     }
@@ -257,7 +259,7 @@ class NotesActivityTabletTrashedNoteTest {
         goOnline()
         pane().shareNote()
         idle()
-        val sheet: ShareBottomSheetDialog = ReflectionHelpers.getField(pane(), "mShareBottomSheet")
+        val sheet = pane().parentFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
         sheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
         waitUntil("the open note is stored as published") { isMarkedForPublishing(SECOND_KEY) }
         settle()
@@ -671,7 +673,7 @@ class NotesActivityTabletTrashedNoteTest {
     // Two older revisions of the pane's note, with the slider on the oldest, as the history sheet shows them.
     private fun previewOlderRevisionOfThePaneNote(key: String): HistoryBottomSheetDialog {
         val pane = pane()
-        val sheet: HistoryBottomSheetDialog = ReflectionHelpers.getField(pane, "mHistoryBottomSheet")
+        val sheet = HistoryBottomSheetDialog()
         sheet.show(pane.parentFragmentManager, ReflectionHelpers.getField<Note>(pane, "mNote"))
         val revisions = listOf(OLDER_REVISION, NEWER_REVISION).map { content ->
             Note(key).apply {

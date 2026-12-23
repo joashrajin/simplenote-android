@@ -8,8 +8,8 @@ import androidx.appcompat.app.AppCompatActivity
 import com.automattic.simplenote.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,7 +83,7 @@ class SimplenoteProgressDialogFragmentTest {
     }
 
     @Test
-    fun configChangeKeepsRetainedDialog() {
+    fun configChangeKeepsDialogVisibleAfterRecreation() {
         val controller = launchHost()
         val dialog = SimplenoteProgressDialogFragment.newInstance("Loading")
         dialog.showNow(controller.get().supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
@@ -92,10 +92,27 @@ class SimplenoteProgressDialogFragmentTest {
 
         val fragmentManager = controller.get().supportFragmentManager
         fragmentManager.executePendingTransactions()
-        val retained = fragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
-        assertSame(dialog, retained)
-        assertNotNull(dialog.dialog)
-        assertTrue(dialog.dialog!!.isShowing)
+        val recreated = fragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
+            as? SimplenoteProgressDialogFragment
+        assertNotNull(recreated)
+        assertNotSame(dialog, recreated)
+        assertNotNull(recreated!!.dialog)
+        assertTrue(recreated.dialog!!.isShowing)
+        assertEquals("Loading", recreated.dialog!!.findViewById<TextView>(R.id.message).text.toString())
+    }
+
+    @Test
+    fun processDeathRestorationDismissesProgressDialog() {
+        val controller = launchHost()
+        val dialog = SimplenoteProgressDialogFragment.newInstance("Loading")
+        dialog.showNow(controller.get().supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
+
+        val savedState = Bundle()
+        controller.pause().stop().saveInstanceState(savedState).destroy()
+
+        val restored = launchHost(savedState)
+        restored.get().supportFragmentManager.executePendingTransactions()
+        assertNull(restored.get().supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
     }
 
     @Test

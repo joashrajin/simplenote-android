@@ -121,9 +121,8 @@ class NotesActivity :
     private var mIsTabletFullscreen = false
     private var mShouldSelectNewNote = false
 
-    // True from the share flow's lock exemption until NoteEditorActivity is launched to clear it.
-    // Reset in the same main-thread pass as the launch, so the onStop it causes keeps the exemption.
-    private var mIsShareLockExemptionPending = false
+    // Shared text received while Passcode Lock is active; handled on resume once unlocked.
+    private var mPendingLockedShare: PendingLockedShare? = null
 
     // Shares whose notes are still being created: a rejected login must not log out before them.
     private var mShareSaves = 0
@@ -266,6 +265,7 @@ class NotesActivity :
     override fun onNewIntent(intent: Intent) {
         WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onNewIntent(intent)
+        mPendingLockedShare = null
         checkForSharedContent(intent)
     }
 
@@ -283,6 +283,7 @@ class NotesActivity :
         }
 
         savePendingShares()
+        consumePendingLockedShareIfUnlocked()
 
         // Ensure user has valid authorization
         if (userAuthenticationIsInvalid()) {
@@ -600,19 +601,7 @@ class NotesActivity :
         AppLog.add(Type.SCREEN, "Paused (NotesActivity)")
     }
 
-    override fun onStop() {
-        // Leaving (Home, app switch, screen off) before the share's note save lands: the save
-        // will not open the editor while stopped, so the exemption would outlive the share.
-        if (!isChangingConfigurations) {
-            clearShareLockExemption()
-        }
-        super.onStop()
-    }
-
     override fun onDestroy() {
-        // A share whose note save had not landed loses its callback with this instance (and a
-        // recreated instance does not re-run the share), so the editor will never open.
-        clearShareLockExemption()
         // A recreated activity shows the warning again when it resumes.
         mUnsyncedNotesDialog?.dismiss()
         mAlreadyLoggedInDialog?.dismiss()
@@ -838,49 +827,82 @@ class NotesActivity :
     private fun checkForSharedContent(intent: Intent) {
         // Opened again from Recents, the activity gets the intent of a share that was handled when it arrived.
         val isFromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        if (intent.hasExtra(Intent.EXTRA_TEXT) && !isFromRecents) {
-            // Check share action
-            val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
-            var text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        if (!isShareAction(intent.action) || !intent.hasExtra(Intent.EXTRA_TEXT) || isFromRecents) {
+            return
+        }
+        // Check share action
+        val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
+        var text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
 
-            // Don't add the 'Note to self' subject or open the note if this was shared from a voice search
-            val intentAction = StrUtils.notNullStr(intent.action)
-            val isVoiceShare = intentAction == "com.google.android.gm.action.AUTO_SEND"
-            if (!TextUtils.isEmpty(text)) {
-                if (!TextUtils.isEmpty(subject) && !isVoiceShare) {
-                    text = "$subject\n\n$text"
-                }
-
-                if (isLoggedOut()) {
-                    keepShareUntilLogin(text!!)
-                    return
-                }
-
-                // The exemption depends only on the intent, and the lock check runs at the
-                // resume dispatch this same main-thread pass; it cannot wait for the note.
-                if (!DisplayUtils.isLargeScreenLandscape(this)) {
-                    // Disable the lock screen when sharing content and opening NoteEditorActivity
-                    // Lock screen activities are enabled again in NoteEditorActivity.onPause()
-                    if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
-                        AppLockManager.getInstance().getAppLock()!!.setExemptActivities(
-                            arrayOf(
-                                "com.automattic.simplenote.NotesActivity",
-                                "com.automattic.simplenote.NoteEditorActivity"
-                            )
-                        )
-                        AppLockManager.getInstance().getAppLock()!!.setOneTimeTimeout(0)
-                        mIsShareLockExemptionPending = true
-                    }
-                }
-
-                mShareSaves++
-                mNotesActivityStreams!!.createNoteFromShare(text!!) { note ->
-                    onSharedNoteCreated(note)
-                    onShareSaved()
-                }
+        // Don't add the 'Note to self' subject or open the note if this was shared from a voice search
+        val intentAction = StrUtils.notNullStr(intent.action)
+        val isVoiceShare = intentAction == ACTION_GMAIL_AUTO_SEND
+        if (!TextUtils.isEmpty(text)) {
+            if (!TextUtils.isEmpty(subject) && !isVoiceShare) {
+                text = "$subject\n\n$text"
             }
+
+            if (isLoggedOut()) {
+                keepShareUntilLogin(text!!)
+                return
+            }
+
+            val appLock = activeAppLock()
+            val isLocked = appLock != null && appLock.isPasswordLocked() &&
+                if (mIsResumed) appLock.isUnlockPending() else appLock.isUnlockRequired()
+            if (isLocked) {
+                mPendingLockedShare = PendingLockedShare(text!!, appLock.getForcedLockCount())
+                return
+            }
+
+            createNoteFromShare(text!!)
         }
     }
+
+    private fun isShareAction(action: String?): Boolean = action in SHARE_ACTIONS
+
+    private fun activeAppLock() =
+        if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
+            AppLockManager.getInstance().getAppLock()
+        } else {
+            null
+        }
+
+    private fun isPasscodeUnlockPending(): Boolean {
+        val appLock = activeAppLock() ?: return false
+        return appLock.isPasswordLocked() && appLock.isUnlockPending()
+    }
+
+    private fun consumePendingLockedShareIfUnlocked() {
+        val pendingShare = mPendingLockedShare ?: return
+        val appLock = activeAppLock()
+        if (appLock != null && appLock.getForcedLockCount() != pendingShare.forcedLockCount) {
+            mPendingLockedShare = null
+            return
+        }
+        if (appLock != null && appLock.isPasswordLocked() && appLock.isUnlockPending()) {
+            return
+        }
+        mPendingLockedShare = null
+        if (isLoggedOut()) {
+            keepShareUntilLogin(pendingShare.text)
+            return
+        }
+        createNoteFromShare(pendingShare.text)
+    }
+
+    private fun createNoteFromShare(text: String) {
+        mShareSaves++
+        mNotesActivityStreams!!.createNoteFromShare(text) { note ->
+            onSharedNoteCreated(note)
+            onShareSaved()
+        }
+    }
+
+    private data class PendingLockedShare(
+        val text: String,
+        val forcedLockCount: Int,
+    )
 
     // Logged out, so the login screen comes next, whose logout empties the note store.
     private fun keepShareUntilLogin(text: String) {
@@ -949,7 +971,7 @@ class NotesActivity :
 
     private fun selectNewNoteIfNeeded() {
         val currentNote = mCurrentNote
-        if (currentNote != null && mShouldSelectNewNote) {
+        if (currentNote != null && mShouldSelectNewNote && !isPasscodeUnlockPending()) {
             onNoteSelected(
                 currentNote.simperiumKey,
                 null,
@@ -957,28 +979,6 @@ class NotesActivity :
                 currentNote.isPreviewEnabled
             )
             mShouldSelectNewNote = false
-
-            if (DisplayUtils.isLargeScreenLandscape(this)) {
-                // Rotated into the tablet's two-pane layout during the save: the note opens in
-                // the pane, so NoteEditorActivity.onPause never runs to clear the exemption.
-                clearShareLockExemption()
-            } else {
-                mIsShareLockExemptionPending = false
-            }
-        }
-    }
-
-    /**
-     * Fails the share flow's lock exemption closed when NoteEditorActivity will not open to
-     * clear it. Mirrors NoteEditorActivity.onPause.
-     */
-    private fun clearShareLockExemption() {
-        if (!mIsShareLockExemptionPending) {
-            return
-        }
-        mIsShareLockExemptionPending = false
-        if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
-            AppLockManager.getInstance().getAppLock()!!.setExemptActivities(null)
         }
     }
 
@@ -2259,6 +2259,15 @@ class NotesActivity :
         private const val STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED = "STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED"
         private const val STATE_FIRST_NOTE_PENDING = "STATE_FIRST_NOTE_PENDING"
         private const val STATE_LOGIN_SCREEN_OPEN = "STATE_LOGIN_SCREEN_OPEN"
+
+        private const val ACTION_GMAIL_AUTO_SEND = "com.google.android.gm.action.AUTO_SEND"
+        private const val ACTION_VOICE_SEARCH_AUTO_SEND = "com.google.android.voicesearch.action.AUTO_SEND"
+        private val SHARE_ACTIONS = setOf(
+            Intent.ACTION_SEND,
+            ACTION_GMAIL_AUTO_SEND,
+            ACTION_VOICE_SEARCH_AUTO_SEND,
+            NoteListFragment.ACTION_NEW_NOTE,
+        )
 
         // Menu drawer
         private const val GROUP_PRIMARY = 100

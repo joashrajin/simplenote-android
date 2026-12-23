@@ -38,6 +38,7 @@ open class DefaultAppLock internal constructor(
      * does not start a new grace period, and every non-exempt resume shows the unlock screen.
      */
     private var unlockPending = false
+    private var forcedLockCount = 0
 
     /** [PasscodeUnlockActivity] is always exempt. */
     override fun isExemptActivity(name: String?): Boolean =
@@ -105,9 +106,21 @@ open class DefaultAppLock internal constructor(
 
     override fun disableFingerprint(): Boolean = preferenceStore.setFingerprintEnabled(false)
 
+    override fun isUnlockPending(): Boolean = isPasswordLocked() && unlockPending
+
+    override fun isUnlockRequired(): Boolean {
+        if (!isPasswordLocked()) return false
+        if (unlockPending) return true
+        val lostFocus = lostFocusTimeMillis ?: return true
+        return timeSinceLockedSeconds(lostFocus) >= getTimeout()
+    }
+
+    override fun getForcedLockCount(): Int = forcedLockCount
+
     override fun forcePasswordLock() {
         lostFocusTimeMillis = null
         unlockPending = true
+        forcedLockCount++
     }
 
     override fun unlockWithBiometric() {

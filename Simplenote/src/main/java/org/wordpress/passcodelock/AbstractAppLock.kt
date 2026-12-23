@@ -66,6 +66,23 @@ abstract class AbstractAppLock : Application.ActivityLifecycleCallbacks {
      */
     open fun signOutToResetPasscode(activity: Activity) {}
 
+    /**
+     * True when an unlock prompt is currently pending (or lock was forced) and has not yet been
+     * satisfied by a PIN or biometric unlock.
+     */
+    open fun isUnlockPending(): Boolean = false
+
+    /**
+     * True when the app is currently locked and the next non-exempt resume will require unlock.
+     */
+    open fun isUnlockRequired(): Boolean = isPasswordLocked()
+
+    /**
+     * Monotonically increasing count of [forcePasswordLock] calls, allowing callers to detect when
+     * an unlock screen was canceled (e.g. via Back) instead of completed.
+     */
+    open fun getForcedLockCount(): Int = 0
+
     abstract fun enable()
     abstract fun disable()
     abstract fun forcePasswordLock()

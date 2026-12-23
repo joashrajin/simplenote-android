@@ -56,7 +56,6 @@ import com.google.android.material.tabs.TabLayout
 import com.simperium.Simperium
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
-import org.wordpress.passcodelock.AppLockManager
 import java.util.Arrays
 import java.util.LinkedHashSet
 import java.util.LinkedList
@@ -314,10 +313,6 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-
-        if (AppLockManager.getInstance().isAppLockFeatureEnabled()) {
-            AppLockManager.getInstance().getAppLock()!!.setExemptActivities(null)
-        }
 
         AppLog.add(Type.SCREEN, "Paused (NoteEditorActivity)")
     }

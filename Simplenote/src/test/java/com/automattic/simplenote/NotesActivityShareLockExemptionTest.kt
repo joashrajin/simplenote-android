@@ -1,25 +1,25 @@
 package com.automattic.simplenote
 
-import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
-import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.screenshottest.AppStyle
+import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.screenshottest.ScreenshotNotesRepository
 import com.automattic.simplenote.utils.PrefUtils
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import java.util.concurrent.Executor
-import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -31,13 +31,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
-import org.wordpress.passcodelock.AbstractAppLock
+import org.wordpress.passcodelock.AndroidKeyStorePasscodeKeyProvider
 import org.wordpress.passcodelock.AppLockManager
+import org.wordpress.passcodelock.PasscodePreferenceStore
+import org.wordpress.passcodelock.PasscodeUnlockActivity
+import java.util.concurrent.Executor
 
 /**
- * Shared text exempts NotesActivity and NoteEditorActivity from the PIN lock before the note is
- * saved, and NoteEditorActivity.onPause clears it. These pin that the exemption fails closed
- * when the activity is stopped or gone before the save lands, so the editor never opens.
+ * Verifies that incoming share intents never exempt NotesActivity or NoteEditorActivity from
+ * Passcode Lock, defer note creation until after unlock, discard pending shares if unlock is
+ * canceled, and ignore non-share intents carrying EXTRA_TEXT.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -46,18 +49,24 @@ class NotesActivityShareLockExemptionTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
 
+    private val repository = RecordingNotesRepository()
     private val activityControllers = mutableListOf<ActivityController<NotesActivity>>()
 
     @Before
     fun setUp() {
         NoteListAdapter.setDiffExecutorForTesting(Executor(Runnable::run))
+        ScreenshotDataOverrides.notesRepository = repository
         hiltRule.inject()
-        // Also installs a fresh DefaultAppLock, so no exemption carries over from other tests.
         ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
         PreferenceManager.getDefaultSharedPreferences(appContext()).edit()
+            .clear()
             .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
             .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, false)
             .commit()
+        appContext().getSharedPreferences(PasscodePreferenceStore.PREFERENCES_NAME, Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        PasscodePreferenceStore.resetPendingCleanupForTesting()
+        AndroidKeyStorePasscodeKeyProvider.resetRobolectricKeyForTesting()
     }
 
     @After
@@ -65,127 +74,234 @@ class NotesActivityShareLockExemptionTest {
         NoteListAdapter.setDiffExecutorForTesting(null)
         activityControllers.asReversed().filterNot { it.get().isDestroyed }.forEach { it.destroy() }
         activityControllers.clear()
+        AppLockManager.getInstance().setCurrentAppLock(null)
+        PasscodePreferenceStore.resetPendingCleanupForTesting()
+        AndroidKeyStorePasscodeKeyProvider.resetRobolectricKeyForTesting()
+        ScreenshotDataOverrides.notesRepository = null
     }
 
     @Test
-    fun destroyingTheActivityBeforeTheSharedNoteIsSavedClearsTheExemption() {
-        val controller = launchController()
-        val repository = gateStreams(controller.get())
+    fun shareIntentWhileLockedRequiresPasscodeUnlockBeforeCreatingOrOpeningNote() {
+        val application = appContext() as Application
+        val appLock = installLockedAppLock(application)
 
-        controller.newIntent(shareIntent())
-        assertTrue(appLock().isExemptActivity(NotesActivity::class.java.name))
+        val shareIntent = Intent(application, NotesActivity::class.java).apply {
+            action = Intent.ACTION_SEND
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "inert-share-marker")
+        }
+        val controller = launchController(shareIntent)
 
-        controller.pause().stop().destroy()
-        repository.gate.complete(Unit)
-        idle()
+        assertFalse(appLock.isExemptActivity(NotesActivity::class.java.name))
+        assertFalse(appLock.isExemptActivity(NoteEditorActivity::class.java.name))
+        assertTrue(appLock.getExemptActivities().isEmpty())
 
+        val launched = shadowOf(application).nextStartedActivity
+        assertNotNull("Expected PasscodeUnlockActivity to launch", launched)
+        assertEquals(PasscodeUnlockActivity::class.java.name, launched.component?.className)
+        assertTrue(repository.created.isEmpty())
+        assertEquals(
+            listOf(PasscodeUnlockActivity::class.java.name),
+            startedActivityNames(controller.get()),
+        )
+
+        // Unlocking and returning to NotesActivity creates and opens the deferred shared note once.
+        assertTrue(appLock.verifyPassword(PIN))
+        controller.pause().resume()
+        ScreenshotHarness.settle()
+
+        assertEquals(listOf("inert-share-marker"), repository.created)
+        assertEquals(
+            listOf(NoteEditorActivity::class.java.name),
+            startedActivityNames(controller.get()),
+        )
+
+        // A subsequent resume must not create a duplicate note.
+        controller.pause().resume()
+        ScreenshotHarness.settle()
+        assertEquals(listOf("inert-share-marker"), repository.created)
+    }
+
+    @Test
+    fun cancelingPasscodeUnlockDiscardsPendingShare() {
+        val application = appContext() as Application
+        val appLock = installLockedAppLock(application)
+
+        val controller = launchController(shareIntent("canceled-share"))
+        assertEquals(
+            PasscodeUnlockActivity::class.java.name,
+            shadowOf(application).nextStartedActivity?.component?.className,
+        )
+        assertEquals(
+            listOf(PasscodeUnlockActivity::class.java.name),
+            startedActivityNames(controller.get()),
+        )
+        assertTrue(repository.created.isEmpty())
+
+        // Simulate pressing Back on PasscodeUnlockActivity (lockAndGoHome -> forcePasswordLock).
+        appLock.forcePasswordLock()
+        controller.pause().stop()
+
+        // Later launch + unlock must not replay the canceled share.
+        assertTrue(appLock.verifyPassword(PIN))
+        controller.start().resume()
+        ScreenshotHarness.settle()
+
+        assertTrue(repository.created.isEmpty())
+        assertTrue(startedActivityNames(controller.get()).isEmpty())
+    }
+
+    @Test
+    fun newNonShareIntentClearsPendingLockedShare() {
+        val application = appContext() as Application
+        val appLock = installLockedAppLock(application)
+
+        val controller = launchController(shareIntent("stale-share"))
+        assertEquals(
+            PasscodeUnlockActivity::class.java.name,
+            shadowOf(application).nextStartedActivity?.component?.className,
+        )
+        assertEquals(
+            listOf(PasscodeUnlockActivity::class.java.name),
+            startedActivityNames(controller.get()),
+        )
+        assertTrue(repository.created.isEmpty())
+
+        controller.pause().stop()
+        controller.newIntent(Intent(application, NotesActivity::class.java).setAction(Intent.ACTION_MAIN))
+        assertTrue(appLock.verifyPassword(PIN))
+        controller.start().resume()
+        ScreenshotHarness.settle()
+
+        assertTrue(repository.created.isEmpty())
+        assertTrue(startedActivityNames(controller.get()).isEmpty())
+    }
+
+    @Test
+    fun nonShareIntentWithExtraTextIsIgnored() {
+        val application = appContext() as Application
+        val appLock = installLockedAppLock(application)
+
+        val nonShareIntent = Intent(application, NotesActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            putExtra(Intent.EXTRA_TEXT, "not-a-share")
+        }
+        val controller = launchController(nonShareIntent)
+
+        assertFalse(appLock.isExemptActivity(NotesActivity::class.java.name))
+        assertFalse(appLock.isExemptActivity(NoteEditorActivity::class.java.name))
+        assertEquals(
+            PasscodeUnlockActivity::class.java.name,
+            shadowOf(application).nextStartedActivity?.component?.className,
+        )
+        assertEquals(
+            listOf(PasscodeUnlockActivity::class.java.name),
+            startedActivityNames(controller.get()),
+        )
+
+        assertTrue(appLock.verifyPassword(PIN))
+        controller.pause().resume()
+        ScreenshotHarness.settle()
+
+        assertTrue(repository.created.isEmpty())
+        assertTrue(startedActivityNames(controller.get()).isEmpty())
+    }
+
+    @Test
+    fun shareIntentWithinUnlockGracePeriodCreatesNoteImmediatelyWithoutUnlockPrompt() {
+        val application = appContext() as Application
+        val appLock = SimplenoteAppLock(application)
+        check(appLock.setPassword(PIN))
+        AppLockManager.getInstance().setCurrentAppLock(appLock)
+        // Unlock with a generous grace window so cold Robolectric activity setup stays inside it.
+        check(appLock.verifyPassword(PIN))
+        appLock.setOneTimeTimeout(60)
+
+        val controller = launchController(shareIntent("within-grace-period"))
+
+        assertFalse(appLock.isExemptActivity(NotesActivity::class.java.name))
+        assertFalse(appLock.isExemptActivity(NoteEditorActivity::class.java.name))
+        assertEquals(listOf("within-grace-period"), repository.created)
+        assertEquals(
+            listOf(NoteEditorActivity::class.java.name),
+            startedActivityNames(controller.get()),
+        )
+        assertEquals(
+            NoteEditorActivity::class.java.name,
+            shadowOf(application).nextStartedActivity?.component?.className,
+        )
+        assertNull(shadowOf(application).nextStartedActivity)
+    }
+
+    @Test
+    fun shareIntentWithPasscodeDisabledCreatesNoteWithoutSettingExemptions() {
+        val controller = launchController(shareIntent("Body"))
+
+        val appLock = checkNotNull(AppLockManager.getInstance().getAppLock())
+        assertTrue(appLock.getExemptActivities().isEmpty())
         assertEquals(listOf("Body"), repository.created)
-        assertTrue(appLock().getExemptActivities().isEmpty())
-        assertNull(shadowOf(controller.get()).nextStartedActivityForResult)
+        val editorLaunch = checkNotNull(shadowOf(controller.get()).nextStartedActivityForResult)
+        assertEquals(NoteEditorActivity::class.java.name, editorLaunch.intent.component?.className)
     }
 
     @Test
-    fun stoppingTheActivityBeforeTheSharedNoteIsSavedClearsTheExemption() {
-        val controller = launchController()
-        val repository = gateStreams(controller.get())
+    fun voiceSearchAutoSendActionIsRecognizedAsShare() {
+        val intent = Intent(appContext(), NotesActivity::class.java)
+            .setAction("com.google.android.voicesearch.action.AUTO_SEND")
+            .putExtra(Intent.EXTRA_TEXT, "Voice note")
 
-        controller.newIntent(shareIntent())
-        assertTrue(appLock().isExemptActivity(NotesActivity::class.java.name))
-
-        // Home, app switch or screen off: stopped but kept alive while the save is in flight.
-        controller.pause().stop()
-
-        assertTrue(appLock().getExemptActivities().isEmpty())
-
-        repository.gate.complete(Unit)
+        val controller = launchController(intent)
         idle()
 
-        assertEquals(listOf("Body"), repository.created)
-        assertTrue(appLock().getExemptActivities().isEmpty())
-        assertNull(shadowOf(controller.get()).nextStartedActivityForResult)
+        assertEquals(listOf("Voice note"), repository.created)
+        val editorLaunch = checkNotNull(shadowOf(controller.get()).nextStartedActivityForResult)
+        assertEquals(NoteEditorActivity::class.java.name, editorLaunch.intent.component?.className)
     }
 
-    @Test
-    fun configurationChangeStopKeepsTheExemption() {
-        val controller = launchController()
-        gateStreams(controller.get())
-
-        controller.newIntent(shareIntent())
-        Activity::class.java.getDeclaredField("mChangingConfigurations")
-            .apply { isAccessible = true }
-            .setBoolean(controller.get(), true)
-        controller.pause().stop()
-
-        assertTrue(appLock().isExemptActivity(NotesActivity::class.java.name))
-        assertTrue(appLock().isExemptActivity(NoteEditorActivity::class.java.name))
+    private fun installLockedAppLock(application: Application): SimplenoteAppLock {
+        val appLock = SimplenoteAppLock(application)
+        check(appLock.setPassword(PIN))
+        AppLockManager.getInstance().setCurrentAppLock(appLock)
+        appLock.forcePasswordLock()
+        return appLock
     }
 
-    @Test
-    fun sharedNoteOpensTheEditorAndLeavesTheExemptionForTheEditorToClear() {
-        val controller = launchController()
-        val repository = gateStreams(controller.get())
-
-        controller.newIntent(shareIntent())
-        repository.gate.complete(Unit)
-        idle()
-
-        val request = checkNotNull(shadowOf(controller.get()).nextStartedActivityForResult)
-        assertEquals(NoteEditorActivity::class.java.name, request.intent.component?.className)
-        assertTrue(appLock().isExemptActivity(NoteEditorActivity::class.java.name))
-
-        // The editor covering NotesActivity stops it; the exemption stays for the editor.
-        controller.pause().stop()
-
-        assertTrue(appLock().isExemptActivity(NotesActivity::class.java.name))
-        assertTrue(appLock().isExemptActivity(NoteEditorActivity::class.java.name))
-
-        // The editor is already on its way; NotesActivity going away (e.g. "Don't keep
-        // activities") leaves the exemption to NoteEditorActivity.onPause as before.
-        controller.destroy()
-
-        assertTrue(appLock().isExemptActivity(NoteEditorActivity::class.java.name))
-    }
-
-    private fun launchController(): ActivityController<NotesActivity> {
-        val controller = Robolectric.buildActivity(
-            NotesActivity::class.java,
-            Intent(appContext(), NotesActivity::class.java)
-        ).setup()
+    private fun launchController(
+        intent: Intent = Intent(appContext(), NotesActivity::class.java),
+    ): ActivityController<NotesActivity> {
+        val controller = Robolectric.buildActivity(NotesActivity::class.java, intent).setup()
         activityControllers += controller
         ScreenshotHarness.settle()
         return controller
     }
 
-    private fun gateStreams(activity: NotesActivity): GatedNotesRepository {
-        val repository = GatedNotesRepository()
-        NotesActivity::class.java.getDeclaredField("mNotesActivityStreams")
-            .apply { isAccessible = true }
-            .set(activity, NotesActivityStreams(repository, activity.lifecycleScope))
-        return repository
-    }
-
-    private fun shareIntent(): Intent =
+    private fun shareIntent(text: String): Intent =
         Intent(appContext(), NotesActivity::class.java)
             .setAction(Intent.ACTION_SEND)
-            .putExtra(Intent.EXTRA_TEXT, "Body")
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, text)
 
-    private fun appLock(): AbstractAppLock = checkNotNull(AppLockManager.getInstance().getAppLock())
+    private fun startedActivityNames(activity: NotesActivity): List<String?> =
+        generateSequence { shadowOf(activity).nextStartedActivityForResult }
+            .map { it.intent.component?.className }
+            .toList()
 
     private fun appContext(): Context = ApplicationProvider.getApplicationContext()
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
-    /** Holds every note save until [gate] completes, like a slow database insert. */
-    private class GatedNotesRepository(
-        private val delegate: NotesRepository = ScreenshotNotesRepository()
+    private class RecordingNotesRepository(
+        private val delegate: NotesRepository = ScreenshotNotesRepository(),
     ) : NotesRepository by delegate {
-        val gate = CompletableDeferred<Unit>()
         val created = mutableListOf<String>()
 
         override suspend fun createNote(content: String, key: String?): Note {
-            gate.await()
             created += content
             return delegate.createNote(content, key)
         }
+    }
+
+    private companion object {
+        const val PIN = "1234"
     }
 }

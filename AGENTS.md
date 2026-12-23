@@ -70,8 +70,11 @@ Based on recent merged PRs:
 
 ```bash
 bundle install
+git config core.hooksPath .githooks
 a8c-secrets decrypt
 ```
+
+Enabling `.githooks` activates `.githooks/pre-commit`, which checks the lines a commit adds against `.editorconfig` and runs RuboCop on staged Ruby files (see Formatting & Lint Checks).
 
 Secrets decrypt to `~/.a8c-secrets/<repo-id>/`, where `<repo-id>` is the content of `.a8c-secrets/repo-id`.
 Without them, debug builds fall back to `Simplenote/secrets.properties-example` and logging in fails; release builds refuse to run.
@@ -113,9 +116,18 @@ Without them, debug builds fall back to `Simplenote/secrets.properties-example` 
 # Verify release R8 minification (no release signing secrets required)
 ./gradlew --stacktrace :Simplenote:minifyReleaseWithR8
 
+# Ruby lint (matches Dangerfile)
+bundle exec rubocop --force-exclusion
+
 # Verify all GitHub Actions workflows pin external references to 40-character commit SHAs
 ./tools/check-workflow-pinning.sh
 ```
+
+### Formatting & Lint Checks
+
+- **Git pre-commit hook** (`.githooks/pre-commit`, enabled via `git config core.hooksPath .githooks`): checks the lines a commit adds (LF line endings, no trailing whitespace, 120 characters for `.kt`/`.kts`) and final newlines, so older problems in a file don't block a change. It runs `bundle exec rubocop --force-exclusion` on staged Ruby files (`*.rb`, `Fastfile`, `Gemfile`, `Dangerfile`), and only warns if RuboCop can't run.
+- **Ruby lint**: `bundle exec rubocop --force-exclusion` (uses `.rubocop.yml`, matching `Dangerfile`).
+- **Android CI parity**: `.github/workflows/android-ci.yml` runs `:Simplenote:verifyRoborazziDebug` (unit tests and screenshots), `:Simplenote:minifyReleaseWithR8`, `lintDebug`, `assembleDebug`, and `:Simplenote:connectedDebugAndroidTest` on an emulator.
 
 ### Build Configuration
 

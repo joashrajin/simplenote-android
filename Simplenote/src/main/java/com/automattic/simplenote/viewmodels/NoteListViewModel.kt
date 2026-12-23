@@ -70,6 +70,10 @@ class NoteListViewModel @Inject constructor(
     val activeSearchFilter: NoteFilter
         get() = _searchScope.value ?: NoteFilter.AllNotes
 
+    /** The filter the list is read with. */
+    val listFilter: NoteFilter
+        get() = if (isSearching) activeSearchFilter else filter
+
     private var refreshJob: Job? = null
     private var refreshSequence = 0L
     private var suggestionsJob: Job? = null
@@ -153,17 +157,18 @@ class NoteListViewModel @Inject constructor(
 
     /** Returns null if a newer refresh started meanwhile. */
     private suspend fun loadList(request: NoteSearchRequest, sequence: Long, fromNavSelect: Boolean): NoteListUpdate? {
-        val key = NoteListKey(request.filter, request.rawSearch.orEmpty(), isSearch = !request.pinnedFirst)
+        // Which list this is. No query and an empty one read the same notes.
+        val list = request.copy(rawSearch = request.rawSearch.orEmpty())
         val update = when (val result = notesRepository.search(request)) {
             is NoteQueryResult.Notes -> {
                 if (sequence != refreshSequence) {
                     result.cursor.close()
                     return null
                 }
-                NoteListUpdate(readCursorItems(result.cursor), result.searchSnapshot, fromNavSelect, key)
+                NoteListUpdate(readCursorItems(result.cursor), result.searchSnapshot, fromNavSelect, list)
             }
 
-            NoteQueryResult.InvalidQuery -> NoteListUpdate(emptyList(), null, fromNavSelect, key)
+            NoteQueryResult.InvalidQuery -> NoteListUpdate(emptyList(), null, fromNavSelect, list)
         }
 
         return update.takeIf { sequence == refreshSequence }
@@ -406,9 +411,6 @@ class NoteListViewModel @Inject constructor(
     }
 }
 
-/** Which list this is. A different search starts at the top; a reload of the same list keeps its place. */
-data class NoteListKey(val filter: NoteFilter, val query: String, val isSearch: Boolean)
-
 /**
  * One refresh delivery containing immutable [NoteListItem] rows. Re-submitting the list on sticky
  * LiveData redelivery is idempotent, while one-shot post-refresh side effects (nav selection,
@@ -418,7 +420,7 @@ class NoteListUpdate(
     val items: List<NoteListItem>,
     val searchSnapshot: String?,
     val isFromNavSelect: Boolean,
-    val key: NoteListKey? = null,
+    val request: NoteSearchRequest? = null,
 ) {
     private val sideEffectsConsumed = AtomicBoolean(false)
 

@@ -1139,6 +1139,9 @@ class NotesActivity :
 
     override fun onNavigationTags(tags: List<Tag>, isInitial: Boolean) {
         val selectionUpdate = updateNavigationDrawerItems(tags)
+        if (selectionUpdate.isRenamed) {
+            mNoteListFragment?.onSelectedTagRenamed(selectionUpdate.item.getFilter())
+        }
 
         when (selectionUpdate.getFilterRefresh(isInitial)) {
             TagsAdapter.FilterRefresh.INITIAL -> reconcileSelectedTagAfterResume()

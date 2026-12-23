@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.Html
 import android.text.TextWatcher
@@ -235,7 +236,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 false
             )
         ) {
-            Handler().postDelayed({ startLogin() }, 600L)
+            Handler(Looper.getMainLooper()).postDelayed({ startLogin() }, 600L)
         }
 
         // Edge-to-edge comes from ThemedAppCompatActivity; wire this screen's insets.

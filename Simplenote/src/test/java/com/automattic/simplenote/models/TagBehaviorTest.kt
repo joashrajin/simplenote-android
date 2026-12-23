@@ -67,6 +67,7 @@ class TagBehaviorTest {
         whenever(cursor.moveToNext()).thenReturn(true, false)
         whenever(cursor.getObject()).thenReturn(note)
         whenever(note.tags).thenReturn(listOf("oldtag", "keep"))
+        stubGet(notesBucket, "key", note)
 
         val oldTag = Tag(TagUtils.hashTag("oldtag")).apply {
             setBucket(tagsBucket)
@@ -243,6 +244,8 @@ class TagBehaviorTest {
         whenever(allNotes.getObject()).thenReturn(lowerCase, decomposed, unrelated)
         whenever(lowerCase.tags).thenReturn(listOf("\u00e4rger", "keep"))
         whenever(decomposed.tags).thenReturn(listOf("A\u0308rger"))
+        stubGet(notesBucket, "key1", lowerCase)
+        stubGet(notesBucket, "key2", decomposed)
         whenever(unrelated.tags).thenReturn(listOf("arger"))
 
         val oldTag = spy(Tag(TagUtils.hashTag("\u00c4rger")))
@@ -289,6 +292,12 @@ class TagBehaviorTest {
         } else {
             whenever(cursor.moveToNext()).thenReturn(true, false)
             whenever(cursor.getObject()).thenReturn(note)
+            stubGet(notesBucket, "key", note)
         }
+    }
+
+    private fun stubGet(notesBucket: Bucket<Note>, key: String, note: Note) {
+        whenever(note.simperiumKey).thenReturn(key)
+        whenever(notesBucket.get(key)).thenReturn(note)
     }
 }

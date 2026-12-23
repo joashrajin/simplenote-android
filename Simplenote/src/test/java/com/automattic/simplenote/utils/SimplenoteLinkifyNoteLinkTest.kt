@@ -29,6 +29,7 @@ import org.junit.runner.RunWith
 import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockStatic
+import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.mockito.kotlin.eq
@@ -67,13 +68,16 @@ class SimplenoteLinkifyNoteLinkTest {
     }
 
     @Test
-    fun addLinksOnCharSequenceTextWithOnlySimplenoteLinkReturnsFalse() {
+    fun addLinksOnCharSequenceTextWithOnlySimplenoteLinkReturnsTrueAndAddsSpan() {
         val textView = TextView(context)
         textView.text = "see simplenote://note/abc-123"
 
-        assertFalse(SimplenoteLinkify.addLinks(textView, Linkify.WEB_URLS))
+        assertTrue(SimplenoteLinkify.addLinks(textView, Linkify.WEB_URLS))
 
-        assertEquals("see simplenote://note/abc-123", textView.text.toString())
+        val text = textView.text as Spanned
+        val spans = text.getSpans(0, text.length, URLSpan::class.java)
+        assertEquals(1, spans.size)
+        assertEquals("simplenote://note/abc-123", spans[0].url)
     }
 
     @Test
@@ -109,10 +113,11 @@ class SimplenoteLinkifyNoteLinkTest {
     }
 
     @Test
-    fun openNoteStartsNoteEditorActivityWithNoteExtrasAndFinishes() {
+    fun openNoteStartsNoteEditorActivityWithoutFinishingForDifferentNote() {
         val activity = mock(NoteEditorActivity::class.java)
         `when`(activity.applicationContext).thenReturn(context)
         `when`(activity.lifecycle).thenReturn(LifecycleRegistry(activity))
+        `when`(activity.currentNoteId).thenReturn("source-note")
 
         mockStatic(EntryPointAccessors::class.java).use { accessors ->
             accessors.stubRepositoryEntryPoint(noteWithFlags("note-key", markdown = true, preview = true))
@@ -129,10 +134,31 @@ class SimplenoteLinkifyNoteLinkTest {
         assertEquals("note-key", intent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID))
         assertTrue(intent.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false))
         assertTrue(intent.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false))
-        assertEquals(
-            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP,
-            intent.flags
-        )
+        assertEquals(0, intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+        assertEquals(0, intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        verify(activity, never()).finish()
+    }
+
+    @Test
+    fun openNoteReplacesNoteEditorActivityInPlaceForSameNoteReload() {
+        val activity = mock(NoteEditorActivity::class.java)
+        `when`(activity.applicationContext).thenReturn(context)
+        `when`(activity.lifecycle).thenReturn(LifecycleRegistry(activity))
+        `when`(activity.currentNoteId).thenReturn("note-key")
+
+        mockStatic(EntryPointAccessors::class.java).use { accessors ->
+            accessors.stubRepositoryEntryPoint(noteWithFlags("note-key", markdown = true, preview = true))
+
+            SimplenoteLinkify.openNote(activity, "note-key")
+            ShadowLooper.idleMainLooper()
+        }
+
+        val captor = ArgumentCaptor.forClass(Intent::class.java)
+        verify(activity).startActivity(captor.capture())
+        val intent = captor.value
+        assertEquals("note-key", intent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID))
+        assertEquals(0, intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+        assertEquals(0, intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP)
         verify(activity).finish()
     }
 
@@ -150,7 +176,30 @@ class SimplenoteLinkifyNoteLinkTest {
         }
 
         verify(activity).selectDefaultTag()
+        verify(activity, never()).selectTrashTag()
         verify(activity).onNoteSelected("note-key", null, true, false)
+        verify(activity).scrollToSelectedNote("note-key")
+    }
+
+    @Test
+    fun openNoteSelectsTrashAndScrollsTrashedNoteInNotesActivity() {
+        val activity = mock(NotesActivity::class.java)
+        `when`(activity.applicationContext).thenReturn(context)
+        `when`(activity.lifecycle).thenReturn(LifecycleRegistry(activity))
+        val trashedNote = noteWithFlags("note-key", markdown = false, preview = false).apply {
+            isDeleted = true
+        }
+
+        mockStatic(EntryPointAccessors::class.java).use { accessors ->
+            accessors.stubRepositoryEntryPoint(trashedNote)
+
+            SimplenoteLinkify.openNote(activity, "note-key")
+            ShadowLooper.idleMainLooper()
+        }
+
+        verify(activity).selectTrashTag()
+        verify(activity, never()).selectDefaultTag()
+        verify(activity).onNoteSelected("note-key", null, false, false)
         verify(activity).scrollToSelectedNote("note-key")
     }
 

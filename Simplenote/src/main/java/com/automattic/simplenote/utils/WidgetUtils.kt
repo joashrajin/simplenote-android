@@ -30,6 +30,9 @@ object WidgetUtils {
     // updateAppWidget, which crashes the app on every widget refresh. The widget shows a few dozen lines at most.
     const val MAX_WIDGET_CONTENT_CHARS = 4000
 
+    // A note opens in a cleared task, so editors that note links left there can't come back on Back.
+    const val OPEN_NOTE_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+
     /**
      * Drops a widget's click from [intent] if this build can't read it. A widget keeps the extras of the build that
      * drew it, and 2.40 wrote the click with a class name that only that build has. Call it before anything reads the
@@ -160,6 +163,9 @@ object WidgetUtils {
     ) {
         val component = ComponentName(context, provider)
         val widgetIds = appWidgetManager.getAppWidgetIds(component)
+        if (widgetIds.isEmpty()) {
+            return
+        }
         val updateIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
             .setComponent(component)
             .putExtra(widgetIdsKey, widgetIds)

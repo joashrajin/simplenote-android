@@ -23,8 +23,6 @@ import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SearchSnippetFormatter
 import com.automattic.simplenote.widgets.CenteredImageSpan
 import com.automattic.simplenote.widgets.CheckableSpan
-import java.util.Calendar
-import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,6 +34,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.Calendar
+import java.util.concurrent.Executor
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
@@ -330,6 +330,65 @@ class NoteListAdapterTest {
     }
 
     @Test
+    fun attachedItemInteractionsDispatchClickLongClickAndSecondaryClickCallbacks() {
+        val recyclerView = RecyclerView(themedContext).apply {
+            layoutManager = LinearLayoutManager(themedContext)
+        }
+        val adapter = NoteListAdapter(themedContext, listener)
+        recyclerView.adapter = adapter
+
+        val firstItem = NoteListItem(simperiumKey = "n0", title = "First", contentPreview = "Body 0")
+        val secondItem = NoteListItem(simperiumKey = "n1", title = "Second", contentPreview = "Body 1")
+        adapter.submitList(
+            listOf(
+                NoteListRow(firstItem, defaultConfig(), isActivated = false),
+                NoteListRow(secondItem, defaultConfig(), isActivated = false),
+            ),
+        )
+        shadowOf(themedContext.mainLooper).idle()
+        recyclerView.measure(
+            View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+        )
+        recyclerView.layout(0, 0, 400, 400)
+
+        val secondRowView = recyclerView.getChildAt(1)
+        assertTrue(secondRowView.performClick())
+        assertTrue(secondRowView.performLongClick())
+        val rightClick = obtainSecondaryDownEvent()
+        val handledSecondary = secondRowView.dispatchTouchEvent(rightClick)
+        rightClick.recycle()
+
+        assertTrue(handledSecondary)
+        assertEquals(listOf("n1"), listener.clicks.map { it.simperiumKey })
+        assertEquals(listOf(1), listener.clickPositions)
+        assertEquals(listOf("n1"), listener.longClicks.map { it.simperiumKey })
+        assertEquals(listOf(1), listener.longClickPositions)
+        assertEquals(listOf("n1"), listener.secondaryClicks.map { it.simperiumKey })
+        assertEquals(listOf(1), listener.secondaryClickPositions)
+    }
+
+    @Test
+    fun unboundViewHolderWithNoPositionIgnoresAllInputCallbacks() {
+        val adapter = NoteListAdapter(themedContext, listener)
+        val item = NoteListItem(simperiumKey = "u1", title = "Unbound", contentPreview = "Body")
+        val holder = bindSingleRow(adapter, NoteListRow(item, defaultConfig(), isActivated = false))
+        parent.addView(holder.itemView)
+
+        assertEquals(RecyclerView.NO_POSITION, holder.bindingAdapterPosition)
+
+        holder.itemView.performClick()
+        assertFalse(holder.itemView.performLongClick())
+        val rightClick = obtainSecondaryDownEvent()
+        holder.itemView.dispatchTouchEvent(rightClick)
+        rightClick.recycle()
+
+        assertTrue(listener.clicks.isEmpty())
+        assertTrue(listener.longClicks.isEmpty())
+        assertTrue(listener.secondaryClicks.isEmpty())
+    }
+
+    @Test
     fun diffCallbackChecksKeyEqualityContentEqualityAndActivatedPayload() {
         val baseItem = NoteListItem(simperiumKey = "k1", title = "Title", contentPreview = "Body")
         val baseRow = NoteListRow(baseItem, defaultConfig(), isActivated = false)
@@ -362,6 +421,33 @@ class NoteListAdapterTest {
         assertTrue(holder.itemView.isActivated)
     }
 
+    private fun obtainSecondaryDownEvent(): MotionEvent {
+        val downTime = SystemClock.uptimeMillis()
+        val properties = arrayOf(MotionEvent.PointerProperties().apply { id = 0 })
+        val coords = arrayOf(
+            MotionEvent.PointerCoords().apply {
+                x = 10f
+                y = 10f
+            },
+        )
+        return MotionEvent.obtain(
+            downTime,
+            downTime,
+            MotionEvent.ACTION_DOWN,
+            1,
+            properties,
+            coords,
+            0,
+            MotionEvent.BUTTON_SECONDARY,
+            1f,
+            1f,
+            0,
+            0,
+            0,
+            0,
+        )
+    }
+
     private fun bindSingleRow(
         adapter: NoteListAdapter,
         row: NoteListRow,
@@ -391,20 +477,26 @@ class NoteListAdapterTest {
 
     private class RecordingListener : NoteListAdapter.Listener {
         val clicks = mutableListOf<NoteListItem>()
+        val clickPositions = mutableListOf<Int>()
         val longClicks = mutableListOf<NoteListItem>()
+        val longClickPositions = mutableListOf<Int>()
         val secondaryClicks = mutableListOf<NoteListItem>()
+        val secondaryClickPositions = mutableListOf<Int>()
 
         override fun onNoteClick(item: NoteListItem, position: Int) {
             clicks.add(item)
+            clickPositions.add(position)
         }
 
         override fun onNoteLongClick(item: NoteListItem, position: Int): Boolean {
             longClicks.add(item)
+            longClickPositions.add(position)
             return true
         }
 
         override fun onNoteSecondaryClick(view: View, item: NoteListItem, position: Int) {
             secondaryClicks.add(item)
+            secondaryClickPositions.add(position)
         }
     }
 }

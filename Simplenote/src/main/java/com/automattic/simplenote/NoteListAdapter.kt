@@ -18,7 +18,6 @@ import androidx.recyclerview.widget.AsyncDifferConfig
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import java.util.concurrent.Executor
 import com.automattic.simplenote.databinding.NoteListRowBinding
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.utils.ChecklistUtils
@@ -29,6 +28,7 @@ import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TextHighlighter
 import com.automattic.simplenote.utils.ThemeUtils
 import java.util.Calendar
+import java.util.concurrent.Executor
 
 data class NoteListDisplayConfig(
     val isSearching: Boolean,
@@ -94,13 +94,13 @@ class NoteListAdapter @JvmOverloads constructor(
 
         init {
             itemView.setOnClickListener {
-                val position = adapterPosition
+                val position = bindingAdapterPosition
                 if (position != RecyclerView.NO_POSITION) {
                     listener.onNoteClick(getItem(position).item, position)
                 }
             }
             itemView.setOnLongClickListener {
-                val position = adapterPosition
+                val position = bindingAdapterPosition
                 if (position != RecyclerView.NO_POSITION) {
                     listener.onNoteLongClick(getItem(position).item, position)
                 } else {
@@ -112,7 +112,7 @@ class NoteListAdapter @JvmOverloads constructor(
                 if (event.buttonState == MotionEvent.BUTTON_SECONDARY &&
                     event.action == MotionEvent.ACTION_DOWN
                 ) {
-                    val position = adapterPosition
+                    val position = bindingAdapterPosition
                     if (position != RecyclerView.NO_POSITION) {
                         listener.onNoteSecondaryClick(view, getItem(position).item, position)
                         return@setOnTouchListener true

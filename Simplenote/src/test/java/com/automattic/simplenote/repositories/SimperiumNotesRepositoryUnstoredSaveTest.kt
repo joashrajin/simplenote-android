@@ -102,7 +102,7 @@ class SimperiumNotesRepositoryUnstoredSaveTest {
 
     @Test
     fun switchingToPreviewKeepsTheUnstoredText() = runTest {
-        fixture.addSyncedNote(KEY, "synced")
+        fixture.addSyncedNote(KEY, "synced") { isMarkdownEnabled = true }
         save("typed")
 
         assertEquals("typed", repository.setPreviewEnabled(KEY, true)?.content)

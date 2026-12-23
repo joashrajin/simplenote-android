@@ -7,7 +7,6 @@ import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.models.getAllUnstored
-import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.hasUnstoredChanges

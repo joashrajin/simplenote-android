@@ -68,11 +68,11 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUB
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
 import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
-import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
@@ -81,7 +81,6 @@ import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
-import com.automattic.simplenote.utils.ContextUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.HapticFeedbackUtils
@@ -97,11 +96,12 @@ import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView.OnTagAddedListener
 import com.automattic.simplenote.utils.TextHighlighter
-import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.carryEdits
-import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
-import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
+import com.automattic.simplenote.utils.markdown.MarkdownPreviewRenderer
+import com.automattic.simplenote.utils.markdown.bindMissingWebViewButton
+import com.automattic.simplenote.utils.markdown.configureMarkdownPreview
+import com.automattic.simplenote.utils.markdown.loadMarkdownPreviewCss
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel.NoteEditorEvent
@@ -118,10 +118,6 @@ import com.simperium.client.Query
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.wordpress.passcodelock.AppLockManager
@@ -270,9 +266,7 @@ class NoteEditorFragment :
     private var mPreferences: SharedPreferences? = null
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
-    private var mMarkdownRenderJob: Job? = null
-    private var mLastRenderedMarkdownInput: Pair<String, String>? = null
-    private var mInFlightMarkdownInput: Pair<String, String>? = null
+    private val mMarkdownPreviewRenderer = MarkdownPreviewRenderer()
     private var mIsMarkdownDirty = true
     private var mIsPaused = false
 
@@ -660,32 +654,18 @@ class NoteEditorFragment :
             if (BrowserUtils.isWebViewInstalled(requireContext())) {
                 (rootView.findViewById<View>(R.id.stub_webview) as ViewStub).inflate()
                 mMarkdown = mRootView!!.findViewById(R.id.markdown)
-                mMarkdown!!.turnOffLocalAccess()
-                mMarkdown!!.webViewClient = object : PreviewWebViewClient(requireActivity()) {
-                    override fun onPageFinished(view: WebView, url: String) {
-                        super.onPageFinished(view, url)
-                        if (mMarkdown!!.visibility == View.VISIBLE) {
-                            Handler(Looper.getMainLooper()).postDelayed(
-                                {
-                                    if (mNote != null && mNote!!.simperiumKey != null) {
-                                        (mRootView as NestedScrollView).scrollTo(
-                                            0,
-                                            mPreferences!!.getInt(mNote!!.simperiumKey, 0)
-                                        )
-                                    }
-                                },
-                                requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
-                            )
-                        }
-                    }
-                }
-                mCss = ContextUtils.readCssFile(requireContext(), ThemeUtils.getCssFromStyle(requireContext()))
+                mMarkdown!!.configureMarkdownPreview(
+                    activity = requireActivity(),
+                    preferences = mPreferences,
+                    noteKeyProvider = { mNote?.simperiumKey },
+                    shouldRestoreScroll = { mMarkdown?.visibility == View.VISIBLE },
+                    onRestoreScroll = { scrollY -> (mRootView as? NestedScrollView)?.scrollTo(0, scrollY) },
+                )
+                mCss = loadMarkdownPreviewCss(requireContext())
             } else {
                 (rootView.findViewById<View>(R.id.stub_error) as ViewStub).inflate()
                 mError = mRootView!!.findViewById(R.id.error)
-                mRootView!!.findViewById<View>(R.id.button).setOnClickListener {
-                    BrowserUtils.launchBrowserOrShowError(requireContext(), BrowserUtils.URL_WEB_VIEW)
-                }
+                bindMissingWebViewButton(mRootView!!.findViewById(R.id.button))
             }
         }
 
@@ -1219,10 +1199,7 @@ class NoteEditorFragment :
 
     override fun onDestroyView() {
         super.onDestroyView()
-        mMarkdownRenderJob?.cancel()
-        mMarkdownRenderJob = null
-        mInFlightMarkdownInput = null
-        mLastRenderedMarkdownInput = null
+        mMarkdownPreviewRenderer.reset()
         mIsMarkdownDirty = true
         mHasActiveView = false
         cancelLinkifyJob()
@@ -1554,18 +1531,13 @@ class NoteEditorFragment :
     }
 
     fun clearMarkdown() {
-        mMarkdownRenderJob?.cancel()
-        mMarkdownRenderJob = null
-        mInFlightMarkdownInput = null
-        mLastRenderedMarkdownInput = null
+        mMarkdownPreviewRenderer.reset()
         mIsMarkdownDirty = true
         mMarkdown?.loadDataWithBaseURL("file:///android_asset/", mCss + "", "text/html", "utf-8", null)
     }
 
     fun hideMarkdown() {
-        mMarkdownRenderJob?.cancel()
-        mMarkdownRenderJob = null
-        mInFlightMarkdownInput = null
+        mMarkdownPreviewRenderer.cancelInFlight()
         if (BrowserUtils.isWebViewInstalled(requireContext()) && mMarkdown != null) {
             mMarkdown!!.visibility = View.INVISIBLE
         } else {
@@ -1695,32 +1667,16 @@ class NoteEditorFragment :
         val markdown = mMarkdown ?: return
         val css = mCss ?: return
         val contentEditText = mContentEditText ?: return
-        val sourceText = contentEditText.previewTextContent
-        val input = css to sourceText
 
-        if (input == mLastRenderedMarkdownInput && mMarkdownRenderJob?.isActive != true) {
-            return
-        }
-        if (input == mInFlightMarkdownInput && mMarkdownRenderJob?.isActive == true) {
-            return
-        }
-
-        mMarkdownRenderJob?.cancel()
-        mInFlightMarkdownInput = input
-        mMarkdownRenderJob = viewLifecycleOwner.lifecycleScope.launch {
-            val formattedContent = withContext(markdownDispatcher) {
-                NoteMarkdownFragment.getMarkdownFormattedContent(css, sourceText)
-            }
-            if (!isActive || mInFlightMarkdownInput != input) {
-                return@launch
-            }
-            mInFlightMarkdownInput = null
-            if (view == null || mMarkdown !== markdown || !isTabletMarkdownVisible()) {
-                return@launch
-            }
-            mLastRenderedMarkdownInput = input
-            markdown.loadDataWithBaseURL(null, formattedContent, "text/html", "utf-8", null)
-        }
+        mMarkdownPreviewRenderer.render(
+            scope = viewLifecycleOwner.lifecycleScope,
+            dispatcher = markdownDispatcher,
+            webView = markdown,
+            css = css,
+            text = contentEditText.previewTextContent,
+            isVisible = { view != null && isTabletMarkdownVisible() },
+            isCurrentWebView = { it === mMarkdown },
+        )
     }
 
     fun setNote(noteID: String?, matchOffsets: String?) {
@@ -2642,7 +2598,6 @@ class NoteEditorFragment :
         val newMarkdownEnabled: Boolean?,
         val matchOffsets: String?,
     )
-
 
     /** Copies the editor for a save, or returns null if it holds nothing to save. Earlier copies are out of date. */
     @MainThread

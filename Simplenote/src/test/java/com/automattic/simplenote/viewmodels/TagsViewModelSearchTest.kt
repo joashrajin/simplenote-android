@@ -13,6 +13,7 @@ import com.automattic.simplenote.usecases.GetTagsUseCase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -142,6 +143,7 @@ class TagsViewModelSearchTest {
             override suspend fun allTags(): List<TagItem> = allTags
             override suspend fun searchTags(query: String): List<TagItem> = searchResults
             override suspend fun tagsChanged() = tagsFlow
+            override fun tagsBeingChanged() = emptyFlow<Set<String>>()
         }
         val localStore = ViewModelStore()
         try {

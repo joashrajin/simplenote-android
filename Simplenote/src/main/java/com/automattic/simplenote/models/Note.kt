@@ -9,6 +9,7 @@ import com.simperium.client.BucketObject
 import com.simperium.client.BucketSchema
 import com.simperium.client.Query
 import com.simperium.client.Query.ComparisonType
+import com.simperium.util.JSONDiff
 import com.simperium.util.Uuid
 import org.json.JSONArray
 import org.json.JSONException
@@ -28,6 +29,16 @@ class Note : BucketObject {
     constructor(key: String?) : this(key, JSONObject())
 
     constructor(key: String?, properties: JSONObject) : super(key, properties)
+
+    // Set on the copy NoteWriteQueue hands to the bucket.
+    private var mIsQueued = false
+
+    /**
+     * True when the bucket reports a save of this note that equals its synced copy. Simperium reports no such save
+     * itself: it does so for [NoteWriteQueue], and other listeners have nothing to do.
+     */
+    var isSaveWithNothingToSync = false
+        private set
 
     internal var mTitle: String? = null
     internal var mContentPreview: String? = null
@@ -268,7 +279,10 @@ class Note : BucketObject {
         tags.removeAll(tagsMatched)
 
         this.tags = tags
-        modificationDate = Calendar.getInstance()
+        if (!isDeleted) {
+            // Emptying the trash takes a later date for a note trashed since.
+            modificationDate = Calendar.getInstance()
+        }
 
         save()
     }
@@ -308,6 +322,54 @@ class Note : BucketObject {
             this.isPinned != isPinned ||
             this.isMarkdownEnabled != isMarkdownEnabled ||
             this.isPreviewEnabled != isPreviewEnabled
+    }
+
+    /** Stored in order with the note's other saves and deletes: see [NoteWriteQueue]. */
+    override fun save() {
+        val writeQueue = getWriteQueue()
+
+        if (writeQueue == null) super.save() else writeQueue.save(this)
+    }
+
+    /** Runs after the note's earlier saves: see [NoteWriteQueue]. */
+    override fun delete() {
+        val writeQueue = getWriteQueue()
+
+        if (writeQueue == null) super.delete() else writeQueue.delete(this)
+    }
+
+    /** The bucket won't report this copy's save or delete, as the user logged out before it was stored. */
+    internal fun onWriteDiscarded() {
+        getWriteQueue()?.onDiscarded(this)
+    }
+
+    private fun getWriteQueue(): NoteWriteQueue? = (bucket?.schema as? Schema)?.writeQueue
+
+    override fun isModified(): Boolean = mIsQueued || super.isModified()
+
+    /** A copy whose save the bucket always reports, which it otherwise does only for a modified note. */
+    internal fun copyForQueue(): Note {
+        val copy = copy()
+        copy.isSaveWithNothingToSync = !copy.isModified
+        copy.mIsQueued = true
+        return copy
+    }
+
+    // Numbers that were stored and read back can have another type, so both sides are read back.
+    internal fun hasSameProperties(other: Note): Boolean =
+        JSONDiff.equals(JSONObject(properties.toString()), JSONObject(other.properties.toString()))
+
+    internal fun copy(): Note {
+        // The constructor copies by writing and parsing JSON, which is slow for a long note. Only the lists can change
+        // in place.
+        val copy = Note(simperiumKey)
+        for (name in properties.keys()) {
+            val value = properties.get(name)
+            copy.setProperty(name, if (value is JSONArray) JSONArray(value.toString()) else value)
+        }
+        copy.setBucket(bucket)
+        copy.setGhost(ghost)
+        return copy
     }
 
     private fun updateTitleAndPreview() {
@@ -579,6 +641,9 @@ class Note : BucketObject {
     }
 
     class Schema : BucketSchema<Note>() {
+        /** Null for a bucket that stores its notes directly: see [NoteWriteQueue.attachTo]. */
+        @Volatile
+        internal var writeQueue: NoteWriteQueue? = null
 
         init {
             autoIndex()
@@ -595,6 +660,15 @@ class Note : BucketObject {
         override fun getRemoteName(): String = Note.BUCKET_NAME
 
         override fun build(key: String?, properties: JSONObject): Note = Note(key, properties)
+
+        override fun buildWithDefaults(key: String, properties: JSONObject): Note {
+            // Bucket.newObject builds from nothing, while a stored note has properties.
+            if (properties.length() == 0) {
+                writeQueue?.onCreated(key)
+            }
+
+            return super.buildWithDefaults(key, properties)
+        }
 
         override fun update(note: Note, properties: JSONObject) {
             note.properties = properties

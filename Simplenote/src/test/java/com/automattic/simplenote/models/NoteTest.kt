@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito
+import java.util.Calendar
 
 class NoteTest {
 
@@ -315,6 +316,22 @@ class NoteTest {
         val expectedTags = listOf("tag1")
 
         assertEquals(expectedTags, testNote.tags)
+    }
+
+    @Test
+    fun removingATagDatesTheNoteUnlessItIsInTheTrash() {
+        for (isTrashed in listOf(false, true)) {
+            val testNote = Note("note-test")
+            testNote.tags = listOf("tag1", "tag2")
+            testNote.isDeleted = isTrashed
+            testNote.modificationDate = Calendar.getInstance().apply { timeInMillis = 1_000 }
+            testNote.bucket = mockBucket
+
+            testNote.removeTag("tag2")
+
+            assertEquals(listOf("tag1"), testNote.tags)
+            assertEquals(isTrashed, testNote.modificationDate.timeInMillis == 1_000L)
+        }
     }
 
     @Test

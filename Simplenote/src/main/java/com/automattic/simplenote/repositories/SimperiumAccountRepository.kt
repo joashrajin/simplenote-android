@@ -3,6 +3,7 @@ package com.automattic.simplenote.repositories
 import android.content.Context
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
+import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.Simplenote.Companion.SCROLL_POSITION_PREFERENCES
 import com.automattic.simplenote.Simplenote.Companion.SYNC_TIME_PREFERENCES
 import com.automattic.simplenote.di.IoDispatcher
@@ -41,6 +42,7 @@ class SimperiumAccountRepository @Inject constructor(
     private val notesBucket: Bucket<Note>,
     private val tagsBucket: Bucket<Tag>,
     private val preferencesBucket: Bucket<Preferences>,
+    private val backgroundWrites: BackgroundWrites,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     @MainDispatcher private val mainDispatcher: CoroutineDispatcher,
     @ApplicationContext private val context: Context,
@@ -83,10 +85,12 @@ class SimperiumAccountRepository @Inject constructor(
     override suspend fun logout() = withContext(NonCancellable + mainDispatcher) {
         simperium.deauthorizeUser()
 
-        accountBucket.reset()
-        notesBucket.reset()
-        tagsBucket.reset()
-        preferencesBucket.reset()
+        backgroundWrites.discardDuring {
+            accountBucket.reset()
+            notesBucket.reset()
+            tagsBucket.reset()
+            preferencesBucket.reset()
+        }
 
         accountBucket.stop()
         AppLog.add(Type.SYNC, "Stopped account bucket (AuthUtils)")

@@ -326,7 +326,8 @@ class NoteListCursorReadBenchmarkTest {
         override fun isTagMissing(tagName: String): Boolean = false
         override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
         override fun getCanonicalTagName(tagName: String): String = tagName
-        override fun renameTag(tagName: String, oldTag: Tag): Boolean = true
+        override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = true
+        override suspend fun isTagOnNotes(tag: Tag): Boolean = false
         override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
         override suspend fun allTags(): List<TagItem> = emptyList()
         override suspend fun searchTags(query: String): List<TagItem> = emptyList()

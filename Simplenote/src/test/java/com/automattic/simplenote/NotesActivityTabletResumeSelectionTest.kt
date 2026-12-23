@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
+import android.text.style.URLSpan
 import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.View
@@ -520,6 +521,48 @@ class NotesActivityTabletResumeSelectionTest {
         assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
     }
 
+    @Test
+    fun shrinkingTheWindowFinishesTheActionBarOfTheLinkUnderTheCursor() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        typeInPane(LINK)
+        val editor = pane()
+        val content = paneContent()
+        waitUntil("the pane marks the link") { content.text.getSpans(0, content.length(), URLSpan::class.java).any() }
+        content.setSelection(content.length() - 3)
+        waitUntil("the link's action bar shows") { linkActionBar(editor) != null }
+
+        resizeTo(SMALL_LANDSCAPE)
+
+        assertEquals(null, linkActionBar(editor))
+    }
+
+    @Test
+    fun turningToPortraitShowsAHiddenListWhenThePaneHasNoNote() {
+        openNotes()
+        assertEquals(true, controller.get().onKeyUp(KeyEvent.KEYCODE_L, fullScreenShortcut()))
+        // E.g. opening the search.
+        controller.get().showDetailPlaceholder()
+        idle()
+
+        resizeTo("+port")
+
+        assertEquals(false, noteListFragment().isHidden)
+        assertOnlyTheNoteList()
+    }
+
+    @Test
+    fun turningToPortraitClosesTheInfoSheetWithThePane() {
+        openNotes()
+        pane().showInfo()
+        idle()
+        assertNotNull(openSheet<InfoBottomSheetDialog>(InfoBottomSheetDialog.TAG))
+
+        resizeTo("+port")
+
+        assertEquals(null, openSheet<InfoBottomSheetDialog>(InfoBottomSheetDialog.TAG))
+    }
+
     // E.g. another theme while the tablet turns: the activity is rebuilt, in the same process.
     @Test
     fun beingRebuiltInPortraitLeavesOnlyTheNoteList() {
@@ -724,6 +767,8 @@ class NotesActivityTabletResumeSelectionTest {
         ReflectionHelpers.getField<ActionMode>(noteListFragment(), "actionMode").finish()
         idle()
     }
+
+    private fun linkActionBar(editor: NoteEditorFragment): Any? = ReflectionHelpers.getField(editor, "mActionMode")
 
     private fun paneContent(): EditText = paneView(R.id.note_content)
 
@@ -936,6 +981,7 @@ class NotesActivityTabletResumeSelectionTest {
         private const val LARGE_LANDSCAPE = "+w960dp-h600dp-large-land"
         private const val SMALL_LANDSCAPE = "+w640dp-h360dp-normal-land"
         private const val TYPED = ", typed in the pane"
+        private const val LINK = " http://simplenote.com"
         private const val OLDER_REVISION = "Second note, oldest revision"
         private const val NEWER_REVISION = "Second note, newer revision"
 

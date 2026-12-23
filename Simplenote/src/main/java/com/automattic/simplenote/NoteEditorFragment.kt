@@ -1114,6 +1114,8 @@ class NoteEditorFragment :
         mIsMarkdownDirty = true
         mHasActiveView = false
         cancelLinkifyJob()
+        // The link's action bar belongs to the activity, which can stay when this editor goes.
+        mActionMode?.finish()
         mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
         removeWindowFocusListener()
         removeKeyboardStateFocusListener()

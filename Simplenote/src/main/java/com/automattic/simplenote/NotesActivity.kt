@@ -1947,7 +1947,9 @@ class NotesActivity :
                     ActivityOptionsCompat.makeCustomAnimation(this, 0, 0)
                 )
             }
-        } else {
+        }
+
+        if (!DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment != null) {
             // Show list/sidebar when it was hidden while in landscape orientation.
             if (mNoteListFragment!!.isHidden) {
                 val fragmentTransaction = supportFragmentManager.beginTransaction()
@@ -1958,9 +1960,7 @@ class NotesActivity :
 
             // Dismiss all bottom sheet dialogs when going from editor to list view.
             dismissPaneSheets()
-        }
 
-        if (!DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment != null) {
             // Remove the editor fragment, which saves its note, when leaving two panes
             mCurrentNote = null
             if (mNoteListFragment != null) {

@@ -29,6 +29,8 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
@@ -42,6 +44,7 @@ class SimperiumNotesRepository @Inject constructor(
     private val searchQueryBuilder: SearchQueryBuilder,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : NotesRepository {
+    private val previewWrites = Mutex()
 
     override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
         var cursor: Bucket.ObjectCursor<Note>? = null
@@ -243,10 +246,16 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = withContext(ioDispatcher) {
-        getOrSkip(key)?.also { note ->
-            note.isPreviewEnabled = enabled
-            note.save()
+    // One at a time and in order, so that each call compares with what the one before it saved.
+    override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = previewWrites.withLock {
+        withContext(ioDispatcher) {
+            getOrSkip(key)?.also { note ->
+                // Only a Markdown note has a Preview page to remember.
+                if (note.isPreviewEnabled != enabled && (!enabled || note.isMarkdownEnabled)) {
+                    note.isPreviewEnabled = enabled
+                    note.save()
+                }
+            }
         }
     }
 

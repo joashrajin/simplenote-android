@@ -161,7 +161,10 @@ platform :android do
 
     gradle(
       task: 'assemble',
-      build_type: prototype_build_type
+      build_type: prototype_build_type,
+      # Testers report the commit shown in the app, and the build has the secrets compiled in.
+      properties: { includeGitHash: true },
+      flags: '--no-build-cache'
     )
 
     filename = "simplenote-android-prototype-build-#{generate_prototype_build_number}.apk"

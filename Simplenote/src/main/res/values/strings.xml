@@ -477,4 +477,7 @@
     <string name="login_link_unrequested_warning_message">This login link wasn\'t requested from this app. Only continue if you asked for it yourself. Links from other people can sign you into their account.</string>
 
     <string name="signin_login_with_email_manually">We\'ll email you a code to log in, or you can %1$s%2$s%3$slog in manually%4$s.</string>
+
+    <string name="share_sign_in_required">Sign in to save your shared note</string>
+    <string name="share_error_create_note_failed">Couldn\'t save shared note</string>
 </resources>

@@ -245,6 +245,36 @@ class NotesActivityListTopTest {
         assertTrue(isLoadingShown())
     }
 
+    @Test
+    fun theRowsOfAListLeftBehindGiveWayWhenTheNextOneTakesAWhile() {
+        launch()
+        activity().selectTrashTag()
+        await(trashRows)
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+        val rowList = fragment().requireView().findViewById<View>(android.R.id.list)
+
+        activity().selectDefaultTag()
+        // They stay for now, as a list read at once replaces them without a spinner in between.
+        assertTrue(rowList.isShown)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertFalse(rowList.isShown)
+        assertTrue(isLoadingShown())
+        reading.complete(Unit)
+        await(notes)
+        assertTrue(rowList.isShown)
+        assertFalse(isLoadingShown())
+
+        // A list read again keeps its rows.
+        gate = CompletableDeferred()
+        activity().onNotesChanged()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(rowList.isShown)
+        assertFalse(isLoadingShown())
+    }
+
     private fun isLoadingShown(): Boolean {
         fun shown(view: View): Boolean = view is ProgressBar && view.isShown ||
             view is ViewGroup && (0 until view.childCount).any { shown(view.getChildAt(it)) }

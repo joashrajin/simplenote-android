@@ -90,7 +90,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         private set
     private var emptyView: LinearLayout? = null
     private var loadingView: View? = null
-    private val showLoading = Runnable { loadingView?.visibility = View.VISIBLE }
+    private val showLoading = Runnable {
+        list?.visibility = View.INVISIBLE
+        loadingView?.visibility = View.VISIBLE
+    }
     private var emptyViewButton: RobotoRegularTextView? = null
     private var emptyViewImage: ImageView? = null
     private var emptyViewText: TextView? = null
@@ -1298,11 +1301,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         val filter = activity.selectedTag.getFilter()
-        // The empty view of the list or search left behind would say that the new list has no notes.
+        // The title already names the new list, so what the list or search left behind shows would read as its own.
         val shown = mViewModel.noteList.value?.request
-        if (emptyView?.visibility == View.VISIBLE && !mViewModel.isSearching &&
-            (shown?.filter != filter || !shown?.rawSearch.isNullOrBlank())
-        ) {
+        if (shown != null && !mViewModel.isSearching && isLeftBehind(shown, filter)) {
+            // At once, as "no notes" is wrong until the new list says so. Rows stay for a list that is read at once.
             emptyView?.visibility = View.GONE
             loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
         }
@@ -1311,6 +1313,15 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         if (!fromNav) {
             WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)
         }
+    }
+
+    // Whether [shown] is a search or another list than [filter]'s. A renamed tag's list is still the same one.
+    private fun isLeftBehind(shown: NoteSearchRequest, filter: NoteFilter): Boolean {
+        if (!shown.rawSearch.isNullOrBlank()) {
+            return true
+        }
+        val isRenamed = filter == renamedTag && shown.filter is NoteFilter.InTag
+        return !isRenamed && shown.filter != filter
     }
 
     fun refreshListFromNavSelect() {

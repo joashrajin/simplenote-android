@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.content.Intent
+import android.database.Cursor
 import android.database.CursorWrapper
 import android.os.Looper
 import androidx.preference.PreferenceManager
@@ -101,6 +102,28 @@ class OldIndexListTest {
         assertEquals(0, notesRead)
     }
 
+    // As during the reindex: some notes have the new columns and some don't yet.
+    @Test
+    fun aPartlyReindexedListAndWidgetReadNoNote() = runBlocking {
+        val request = request(NoteFilter.AllNotes)
+        val list = read(request).first
+        val widget = widgetRows().first
+        assertEquals(12, removeRows("name IN $NEW_COLUMNS AND key IN ('preview', 'published', 'shared')"))
+
+        assertEquals(list to 0, read(request))
+        assertEquals(widget to 0, widgetRows())
+    }
+
+    @Test
+    fun theOldRowsAreReadOnceForAList() = runBlocking {
+        removeNewColumns()
+        val cursor = cursor(request(NoteFilter.AllNotes))
+
+        NoteListViewModel(repository, mock(), mock(), Dispatchers.Unconfined).readCursorItems(cursor)
+
+        assertEquals(1, cursor.databaseLookups)
+    }
+
     @Test
     fun aMarkdownNoteOpenedFromAnOldIndexOpensAsMarkdown() {
         // The application cancels its sync worker when an activity resumes.
@@ -161,6 +184,14 @@ class OldIndexListTest {
         CursorWrapper(rows), Bucket.ObjectCursor<Note> {
         var notesRead = 0
 
+        // The old rows are read from the database of the cursor underneath.
+        var databaseLookups = 0
+
+        override fun getWrappedCursor(): Cursor {
+            databaseLookups++
+            return super.getWrappedCursor()
+        }
+
         override fun getSimperiumKey(): String = rows.simperiumKey
 
         override fun getObject(): Note {
@@ -198,10 +229,12 @@ class OldIndexListTest {
     }
 
     private fun removeNewColumns() {
+        assertEquals(NEW_COLUMN_ROWS, removeRows("name IN $NEW_COLUMNS"))
+    }
+
+    private fun removeRows(where: String): Int {
         val database = application.openOrCreateDatabase("simperium-store", 0, null)
-        val removed = database.delete("indexes", "name IN $NEW_COLUMNS", null)
-        database.close()
-        assertEquals(NEW_COLUMN_ROWS, removed)
+        return database.delete("indexes", where, null).also { database.close() }
     }
 
     private fun save(

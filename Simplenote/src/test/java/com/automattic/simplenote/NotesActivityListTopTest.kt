@@ -7,6 +7,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.appcompat.widget.SearchView
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -26,6 +27,7 @@ import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.PrefUtils
+import com.google.android.material.chip.Chip
 import com.simperium.client.Bucket
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -217,6 +219,81 @@ class NotesActivityListTopTest {
 
         assertFalse(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
         assertTrue(isLoadingShown())
+    }
+
+    @Test
+    fun aSearchOpenedFromAnEmptyTagDoesNotSayThatNothingWasFound() {
+        tagRows = emptyList()
+        launch()
+        selectWorkTag()
+        gate = CompletableDeferred()
+
+        searchItem().expandActionView()
+
+        assertReading()
+    }
+
+    @Test
+    fun aClearedSearchThatFoundNothingDoesNotSayThatNothingWasFound() {
+        launch()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        val search = field<SearchView>("mSearchView")
+        search.setQuery("nothing", true)
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        search.setQuery("", false)
+
+        assertReading()
+    }
+
+    @Test
+    fun aSearchWidenedFromAnEmptyTagDoesNotSayThatNothingWasFound() {
+        tagRows = emptyList()
+        launch()
+        selectWorkTag()
+        searchItem().expandActionView()
+        await(notes)
+        tagChip().performClick()
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        tagChip().performClick()
+
+        assertReading()
+    }
+
+    @Test
+    fun aSearchThatFoundNothingKeepsSayingSoDuringASync() {
+        launch()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        fragment().searchNotes("nothing", true)
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        activity().onNotesChanged()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertFalse(isLoadingShown())
+    }
+
+    private fun assertReading() {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertFalse(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertTrue(isLoadingShown())
+    }
+
+    private fun tagChip(): Chip {
+        ScreenshotHarness.settle()
+        fun chips(view: View): List<Chip> = when (view) {
+            is Chip -> listOf(view)
+            is ViewGroup -> (0 until view.childCount).flatMap { chips(view.getChildAt(it)) }
+            else -> emptyList()
+        }
+        return chips(activity().window.decorView).single { "work" in it.text }
     }
 
     private fun isLoadingShown(): Boolean {

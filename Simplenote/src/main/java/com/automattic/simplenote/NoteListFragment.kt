@@ -892,6 +892,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         chip.isChecked = isSelected
         val toggle = View.OnClickListener {
             if (isSelected) mViewModel.clearSearchScope() else mViewModel.setSearchScope(place)
+            hideEmptyViewOfAnotherList(mViewModel.activeSearchFilter, mViewModel.searchString)
         }
         chip.setOnClickListener(toggle)
         if (isSelected) {
@@ -1291,18 +1292,26 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         val filter = activity.selectedTag.getFilter()
-        // The empty view of the list or search left behind would say that the new list has no notes.
-        val shown = mViewModel.noteList.value?.request
-        if (emptyView?.visibility == View.VISIBLE && !mViewModel.isSearching &&
-            (shown?.filter != filter || !shown?.rawSearch.isNullOrBlank())
-        ) {
-            emptyView?.visibility = View.GONE
-            loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
+        if (mViewModel.isSearching) {
+            hideEmptyViewOfAnotherList(mViewModel.activeSearchFilter, mViewModel.searchString)
+        } else {
+            hideEmptyViewOfAnotherList(filter, null)
         }
         mViewModel.refreshList(filter, fromNav)
 
         if (!fromNav) {
             WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)
+        }
+    }
+
+    // The empty view of the list or search left behind would say that the one about to be read has no notes.
+    private fun hideEmptyViewOfAnotherList(filter: NoteFilter, search: String?) {
+        val shown = mViewModel.noteList.value?.request
+        if (emptyView?.visibility == View.VISIBLE &&
+            (shown?.filter != filter || search.isNullOrBlank() && !shown?.rawSearch.isNullOrBlank())
+        ) {
+            emptyView?.visibility = View.GONE
+            loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
         }
     }
 
@@ -1380,6 +1389,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     fun searchNotes(searchString: String, isSubmit: Boolean) {
         mViewModel.searchNotes(searchString, isSubmit)
+        hideEmptyViewOfAnotherList(mViewModel.activeSearchFilter, searchString)
         renderSearchChips()
     }
 

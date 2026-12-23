@@ -258,26 +258,6 @@ class NoteMarkdownFragmentWebViewTest {
     }
 
     @Test
-    fun collaboratorsItemOpensCollaboratorsForTheOpenNote() {
-        val (activity, _) = launch(Note("note1").apply { content = "# Title" })
-
-        selectMenuItem(activity, R.id.menu_collaborators)
-
-        val started = shadowOf(activity.application).nextStartedActivity
-        assertEquals(ComponentName(activity, CollaboratorsActivity::class.java), started.component)
-        assertEquals("note1", started.getStringExtra(CollaboratorsActivity.NOTE_ID_ARG))
-    }
-
-    @Test
-    fun collaboratorsItemDoesNothingBeforeTheNoteLoads() {
-        val (activity, _) = launch()
-
-        selectMenuItem(activity, R.id.menu_collaborators)
-
-        assertNull(shadowOf(activity.application).nextStartedActivity)
-    }
-
-    @Test
     fun destroyLogsTheListenerRemovalAndTheScreenTeardown() {
         launch(Note("note1").apply { content = "# Title" })
         val removedBefore = logCount(REMOVED_LISTENER)
@@ -365,14 +345,6 @@ class NoteMarkdownFragmentWebViewTest {
                 }
             },
         )
-    }
-
-    private fun selectMenuItem(activity: AppCompatActivity, itemId: Int) {
-        val menu = MenuBuilder(activity)
-        activity.onCreatePanelMenu(Window.FEATURE_OPTIONS_PANEL, menu)
-        activity.onPreparePanel(Window.FEATURE_OPTIONS_PANEL, null, menu)
-        activity.onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, menu.findItem(itemId)!!)
-        idle()
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()

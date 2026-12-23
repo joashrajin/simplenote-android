@@ -112,10 +112,10 @@ import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
-import org.wordpress.passcodelock.AbstractAppLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
 import org.wordpress.passcodelock.PasscodeUnlockActivity
 import javax.inject.Inject
@@ -938,10 +938,9 @@ class NotesActivity :
             R.string.open_drawer,
             R.string.close_drawer
         ) {
-            @Suppress("DEPRECATION")
             override fun onDrawerClosed(view: View) {
                 mCloseDrawerOnBack.isEnabled = false
-                supportInvalidateOptionsMenu()
+                invalidateOptionsMenu()
 
                 if (mIsSettingsClicked) {
                     val intent = Intent(this@NotesActivity, PreferencesActivity::class.java)

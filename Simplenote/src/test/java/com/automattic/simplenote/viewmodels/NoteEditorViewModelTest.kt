@@ -21,6 +21,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.kotlin.any
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
 @ExperimentalCoroutinesApi
@@ -49,7 +51,6 @@ class NoteEditorViewModelTest {
     @Before
     fun setup() {
         whenever(tagsRepository.isTagValid(any())).thenReturn(true)
-        whenever(tagsRepository.isTagMissing(any())).thenReturn(true)
     }
 
     @Test
@@ -61,11 +62,12 @@ class NoteEditorViewModelTest {
     }
 
     @Test
-    fun addTagShouldUpdateUiState() {
+    fun addTagShouldUpdateUiState() = runTest {
         viewModel.addTag("tag3", note)
 
         assertEquals(listOf("tag1", "tag2", "tag3"), viewModel.uiState.value?.tags)
         assertEquals(listOf("tag1", "tag2", "name@test.com", "tag3"), note.tags)
+        verify(tagsRepository, never()).isTagMissing(any())
     }
 
     @Test

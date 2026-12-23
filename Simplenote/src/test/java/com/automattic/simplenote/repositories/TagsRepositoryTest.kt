@@ -10,6 +10,7 @@ import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.Query
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -130,7 +131,7 @@ class TagsRepositoryTest {
     }
 
     @Test
-    fun isTagMissingLooksUpTheNameByItsCanonicalHash() {
+    fun isTagMissingLooksUpTheNameByItsCanonicalHash() = runTest {
         doReturn(mock<Tag>()).whenever(tagsBucket).getObject(TagUtils.hashTag("WORK"))
 
         assertFalse(repository.isTagMissing("work"))
@@ -138,7 +139,7 @@ class TagsRepositoryTest {
     }
 
     @Test
-    fun isTagConflictIgnoresACaseOnlyRenameButReportsAnExistingTarget() {
+    fun isTagConflictIgnoresACaseOnlyRenameButReportsAnExistingTarget() = runTest {
         doReturn(mock<Tag>()).whenever(tagsBucket).getObject(TagUtils.hashTag("work"))
         doReturn(mock<Tag>()).whenever(tagsBucket).getObject(TagUtils.hashTag("taken"))
 
@@ -147,7 +148,7 @@ class TagsRepositoryTest {
     }
 
     @Test
-    fun getCanonicalTagNameFallsBackToTheLexicalNameWhenTheHashIsMissing() {
+    fun getCanonicalTagNameFallsBackToTheLexicalNameWhenTheHashIsMissing() = runTest {
         val canonical = mock<Tag>()
         whenever(canonical.name).thenReturn("work")
         doReturn(canonical).whenever(tagsBucket).getObject(TagUtils.hashTag("WORK"))
@@ -189,6 +190,60 @@ class TagsRepositoryTest {
             .thenThrow(BucketObjectNameInvalid("new"))
 
         assertFalse(repository.renameTag("new", oldTag))
+    }
+
+    @Test
+    fun saveTagAsyncCreatesMissingTagOnIoDispatcher() = runTest {
+        val tag = mock<Tag>()
+        whenever(tagsBucket.count()).thenReturn(2)
+        whenever(tagsBucket.searchObjects(any())).thenReturn(emptyTagCursor())
+        whenever(tagsBucket.newObject(TagUtils.hashTag("work"))).thenReturn(tag)
+
+        assertTrue(repository.saveTagAsync("work"))
+
+        inOrder(tag) {
+            verify(tag).name = "work"
+            verify(tag).setIndex(2)
+            verify(tag).save()
+        }
+    }
+
+    @Test
+    fun tagBucketReadsAndWritesDispatchOnIoDispatcher() = runTest {
+        val callerThreadId = Thread.currentThread().id
+        val executedThreadIds = mutableListOf<Long>()
+        val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+            val ioRepo = SimperiumTagsRepository(tagsBucket, notesBucket, ioDispatcher)
+
+            whenever(tagsBucket.getObject(any())).thenAnswer {
+                executedThreadIds.add(Thread.currentThread().id)
+                throw BucketObjectMissingException()
+            }
+            whenever(tagsBucket.count()).thenAnswer {
+                executedThreadIds.add(Thread.currentThread().id)
+                0
+            }
+            whenever(tagsBucket.searchObjects(any())).thenReturn(emptyTagCursor())
+            whenever(tagsBucket.newObject(any())).thenReturn(mock())
+
+            ioRepo.isTagMissing("missing")
+            ioRepo.isTagConflict("other", "old")
+            ioRepo.getCanonicalTagName("missing")
+            ioRepo.saveTagAsync("created")
+
+            val oldTag = mock<Tag>()
+            whenever(oldTag.simperiumKey).thenReturn("old")
+            whenever(oldTag.name).thenReturn("old")
+            whenever(oldTag.hasIndex()).thenReturn(false)
+            ioRepo.renameTag("renamed", oldTag)
+
+            assertTrue(executedThreadIds.isNotEmpty())
+            assertTrue(executedThreadIds.all { it != callerThreadId })
+        } finally {
+            ioExecutor.shutdownNow()
+        }
     }
 
     @Test

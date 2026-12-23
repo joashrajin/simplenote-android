@@ -963,10 +963,11 @@ class NoteListViewModelTest {
         }
 
         override fun saveTag(tagName: String): Boolean = true
+        override suspend fun saveTagAsync(tagName: String): Boolean = true
         override fun isTagValid(tagName: String): Boolean = true
-        override fun isTagMissing(tagName: String): Boolean = false
-        override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
-        override fun getCanonicalTagName(tagName: String): String = tagName
+        override suspend fun isTagMissing(tagName: String): Boolean = false
+        override suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
+        override suspend fun getCanonicalTagName(tagName: String): String = tagName
         override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = true
         override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
         override suspend fun allTags(): List<TagItem> = emptyList()

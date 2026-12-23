@@ -44,11 +44,17 @@ bundle exec rubocop --force-exclusion
 # Unit tests and screenshot verification
 ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
 
+# Kotlin formatting
+./gradlew --stacktrace spotlessCheck
+
 # Android Lint
-./gradlew --stacktrace lintDebug
+./gradlew --stacktrace lintDebug lintRelease
 
 # Debug build
-./gradlew --stacktrace assembleDebug
+./gradlew --stacktrace assembleDebug :baselineprofile:assemble
+
+# Release R8 minification (no release signing secrets required)
+./gradlew --stacktrace :Simplenote:minifyReleaseWithR8
 ```
 
 ## Branching

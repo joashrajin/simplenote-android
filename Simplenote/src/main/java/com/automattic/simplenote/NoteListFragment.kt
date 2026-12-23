@@ -29,7 +29,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.analytics.AnalyticsTracker
@@ -686,7 +685,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val recyclerView = view.findViewById<RecyclerView>(android.R.id.list)
         list = recyclerView
         shownRequest = null
-        recyclerView.layoutManager = LinearLayoutManager(requireContext())
+        // For predictive animations RecyclerView reorders all moves and changes on the main thread, which for a long
+        // list in a new sort order takes minutes. The animator stays: without it a removed row drops keyboard focus.
+        recyclerView.layoutManager = object : LinearLayoutManager(requireContext()) {
+            override fun supportsPredictiveItemAnimations() = false
+        }
         mNotesAdapter = NoteListAdapter(activity, this)
         recyclerView.adapter = mNotesAdapter
 

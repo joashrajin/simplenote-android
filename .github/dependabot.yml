@@ -31,10 +31,9 @@ updates:
       default-days: 7
 
   - package-ecosystem: "gradle"
-    directories:
-      - "/"
-      - "/Simplenote"
-      - "/baselineprofile"
+    # The root reaches Simplenote and baselineprofile through settings.gradle. Listed on their own, they can't
+    # resolve the version variables declared in the root build.gradle.
+    directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"

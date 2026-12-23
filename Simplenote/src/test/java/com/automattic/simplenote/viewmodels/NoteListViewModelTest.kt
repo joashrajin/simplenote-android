@@ -22,7 +22,6 @@ import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.simperium.client.Bucket
-import java.util.Calendar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -49,6 +48,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import java.util.Calendar
 
 @ExperimentalCoroutinesApi
 class NoteListViewModelTest {

@@ -30,7 +30,6 @@ import org.mockito.kotlin.stub
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
-
 @ExperimentalCoroutinesApi
 class TagsViewModelTest {
     @get:Rule

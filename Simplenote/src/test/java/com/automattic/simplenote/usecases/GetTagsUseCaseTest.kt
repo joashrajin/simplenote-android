@@ -58,7 +58,6 @@ class GetTagsUseCaseTest {
     fun allTagsShouldFilterCollaborators() = runTest {
         tagsRepository.stub { onBlocking { allTags() }.doReturn(tagItems) }
 
-
         val tagItemsResult = getTagsUseCase.allTags()
 
         val tagItemsExpected = tagItems.toMutableList()

@@ -88,7 +88,7 @@ class NoteEditorTagInputTest {
         val fragment = NoteEditorFragment()
         val chipGroup = ChipGroup(themed)
         val paddingView = View(themed)
-        val note = Note("note-1").apply {
+        val note = application.mBuckets.notes.newObject("note-1").apply {
             tags = listOf("books", "work")
         }
         val viewModel = mock<NoteEditorViewModel>()

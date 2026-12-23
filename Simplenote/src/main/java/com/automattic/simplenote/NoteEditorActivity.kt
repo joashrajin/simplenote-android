@@ -57,7 +57,9 @@ import com.google.android.material.tabs.TabLayout
 import com.simperium.Simperium
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
+import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
+import org.wordpress.passcodelock.PasscodeUnlockActivity
 import java.util.Arrays
 import java.util.LinkedHashSet
 import java.util.LinkedList
@@ -366,6 +368,21 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         } else if (hasNewContent) {
             getNoteMarkdownFragment().updateMarkdown(note.content)
         }
+    }
+
+    /**
+     * Asks for the passcode over a screen this shared note's editor has just started. Asked from here: the lock's own
+     * resume check would open it in the app's other task, if there is one.
+     */
+    fun askForPasscodeIfResumedWithoutIt() {
+        val appLock = AppLockManager.getInstance().getAppLock()
+        if (!isResumedWithoutPasscode || appLock?.isPasswordLocked() != true) {
+            return
+        }
+        appLock.forcePasswordLock()
+        // The share left no grace period, and the resume after the unlock needs one.
+        appLock.setOneTimeTimeout(AbstractAppLock.DEFAULT_TIMEOUT_S)
+        startActivity(Intent(this, PasscodeUnlockActivity::class.java))
     }
 
     override fun onResume() {

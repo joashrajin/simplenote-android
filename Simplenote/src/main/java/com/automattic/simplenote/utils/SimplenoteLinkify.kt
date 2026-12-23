@@ -215,6 +215,7 @@ object SimplenoteLinkify {
                 }
                 val isSameNote = note.simperiumKey != null && note.simperiumKey == activity.currentNoteId
                 activity.startActivity(intent)
+                activity.askForPasscodeIfResumedWithoutIt()
                 if (isSameNote) {
                     activity.finish()
                 }

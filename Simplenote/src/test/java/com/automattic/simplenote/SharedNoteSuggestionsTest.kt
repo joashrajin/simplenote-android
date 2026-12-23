@@ -8,9 +8,11 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.utils.SimplenoteLinkify
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.BeforeClass
@@ -26,9 +28,10 @@ import org.robolectric.util.ReflectionHelpers
 import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
 import org.wordpress.passcodelock.DefaultAppLock
+import org.wordpress.passcodelock.PasscodeUnlockActivity
 import java.time.Duration
 
-/** The editor a share opens without the passcode suggests no other notes and no tags until an unlock. */
+/** The editor a share opens without the passcode shows no other notes or tags until an unlock. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -126,6 +129,53 @@ class SharedNoteSuggestionsTest {
 
         assertEquals(1, suggestions(NOTE_ADAPTER))
         assertEquals(1, suggestions(TAG_ADAPTER))
+    }
+
+    @Test
+    fun aLinkInASharedNoteAsksForThePasscodeFromItsEditor() {
+        openFromShare(hasPasscode = true)
+        // As the share leaves it.
+        lock().setOneTimeTimeout(0)
+
+        SimplenoteLinkify.openNote(controller.get(), "other-note")
+
+        assertEquals(
+            listOf(NoteEditorActivity::class.java.name, PasscodeUnlockActivity::class.java.name),
+            startedScreens()
+        )
+        // Answered, the linked note's editor asks no second time.
+        (lock() as DefaultAppLock).unlockWithBiometric()
+        controller.pause()
+        (lock() as DefaultAppLock).onActivityResumed(controller.get())
+        assertFalse(lock().isUnlockPending())
+    }
+
+    @Test
+    fun aLinkedNoteOpensAsUsualFromAnEditorOpenedWithThePasscode() {
+        openFromShare(hasPasscode = true, isExempt = false)
+
+        SimplenoteLinkify.openNote(controller.get(), "other-note")
+
+        assertEquals(listOf(NoteEditorActivity::class.java.name), startedScreens())
+        assertFalse(lock().isUnlockPending())
+    }
+
+    // The note loads in the background. Waits for a screen, then takes any that follow it.
+    private fun startedScreens(): List<String?> {
+        val screens = mutableListOf<String?>()
+        fun takeStarted() {
+            while (true) {
+                screens += shadowOf(controller.get()).nextStartedActivity?.component?.className ?: break
+            }
+        }
+        waitUntil("the linked note opens") {
+            takeStarted()
+            screens.isNotEmpty()
+        }
+        idle()
+        takeStarted()
+        // Robolectric hands them out newest first.
+        return screens.asReversed()
     }
 
     private fun saveNote(key: String, content: String) {

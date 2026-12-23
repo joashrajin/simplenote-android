@@ -2647,7 +2647,7 @@ class NoteEditorFragment :
             return
         }
 
-        if (PrefUtils.getBoolPref(hostActivity, PrefUtils.PREF_DETECT_LINKS)) {
+        if (PrefUtils.isDetectLinksEnabled(hostActivity)) {
             SimplenoteLinkify.addLinks(mContentEditText!!, Linkify.ALL)
         }
     }

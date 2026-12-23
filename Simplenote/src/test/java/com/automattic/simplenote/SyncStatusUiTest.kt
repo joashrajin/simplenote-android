@@ -327,7 +327,7 @@ class SyncStatusUiTest {
         syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.REMOVE, "removed-note")
         storedNote = null
         syncRepository.setOnline(true)
-        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
         assertEquals(View.GONE, chip.visibility)
     }
 

@@ -453,11 +453,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
      * gets none, and neither does an empty one or one dropped with a removed note.
      */
     private suspend fun settleUnconfirmed(noteKey: String) {
-        var note = notesRepository.getStoredNote(noteKey)
-        if (note != null) {
-            delay(CONFIRMATION_WAIT_MILLIS)
-            note = notesRepository.getStoredNote(noteKey)
-        }
+        delay(CONFIRMATION_WAIT_MILLIS)
+        val note = notesRepository.getStoredNote(noteKey)
 
         when {
             note == null -> {

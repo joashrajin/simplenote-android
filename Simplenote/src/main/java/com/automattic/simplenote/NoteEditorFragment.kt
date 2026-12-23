@@ -1949,7 +1949,6 @@ class NoteEditorFragment :
         dismissBottomSheet(mShareBottomSheet)
     }
 
-    @Suppress("DEPRECATION")
     override fun onWordPressPostClicked() {
         dismissBottomSheet(mShareBottomSheet)
 
@@ -1957,7 +1956,8 @@ class NoteEditorFragment :
             return
         }
 
-        val manager = fragmentManager ?: return
+        if (!isAdded) return
+        val manager = parentFragmentManager
 
         val ft = manager.beginTransaction()
         val prev = manager.findFragmentByTag(WordPressDialogFragment.DIALOG_TAG)
@@ -2434,24 +2434,21 @@ class NoteEditorFragment :
         )
     }
 
-    @Suppress("DEPRECATION")
     private fun showShareSheet() {
         val shareBottomSheet = mShareBottomSheet
         if (isAdded && shareBottomSheet != null && !shareBottomSheet.isAdded) {
             mShareSheetNoteKey = mNote?.simperiumKey
-            shareBottomSheet.show(requireFragmentManager(), mNote)
+            shareBottomSheet.show(parentFragmentManager, mNote)
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun showInfoSheet() {
         val infoBottomSheet = mInfoBottomSheet
         if (isAdded && infoBottomSheet != null && !infoBottomSheet.isAdded) {
-            infoBottomSheet.show(requireFragmentManager(), mNote!!)
+            infoBottomSheet.show(parentFragmentManager, mNote!!)
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun showHistorySheet() {
         val historyBottomSheet = mHistoryBottomSheet
         if (isAdded && historyBottomSheet != null && !historyBottomSheet.isAdded) {
@@ -2464,7 +2461,7 @@ class NoteEditorFragment :
             // Restore writes to the stored note, so the editor shows that note first.
             showStoredNoteAfterKeptEdits(mContentEditText!!.plainTextContent)
 
-            historyBottomSheet.show(requireFragmentManager(), mNote!!)
+            historyBottomSheet.show(parentFragmentManager, mNote!!)
         }
     }
 

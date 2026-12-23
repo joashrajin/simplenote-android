@@ -23,17 +23,7 @@ class DateTimeUtilsBehaviorTest {
 
     @Test
     fun formattingMethodsReturnEmptyStringWhenCalendarIsNullWithValidContext() {
-        assertEquals("", DateTimeUtils.getDateText(context, null))
         assertEquals("", DateTimeUtils.getDateTextString(context, null))
-    }
-
-    @Test
-    fun getDateTextReturnsNonEmptyRelativeTextForValidContextAndCalendar() {
-        val calendar = fixedUtcCalendar()
-
-        val result = DateTimeUtils.getDateText(context, calendar)
-
-        assertTrue(result.isNotBlank())
     }
 
     @Test

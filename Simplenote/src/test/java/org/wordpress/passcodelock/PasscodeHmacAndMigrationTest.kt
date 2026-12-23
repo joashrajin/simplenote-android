@@ -289,10 +289,11 @@ class PasscodeHmacAndMigrationTest {
         assertNotNull(launched)
         assertEquals(PasscodeUnlockActivity::class.java.name, launched.component?.className)
 
-        // Unlock via biometric, pause, set extended timeout (60s): 59s stays unlocked, 60s locks.
+        // Unlock via biometric, pause, set one-time timeout (60s): 59s stays unlocked, 60s locks.
+        val oneTimeTimeoutSeconds = 60
         appLock.unlockWithBiometric()
         appLock.onActivityPaused(activity)
-        appLock.setOneTimeTimeout(AbstractAppLock.EXTENDED_TIMEOUT_S)
+        appLock.setOneTimeTimeout(oneTimeTimeoutSeconds)
         nowMillis += 59_000L
         appLock.onActivityResumed(activity)
         assertNull(shadowOf(application).nextStartedActivity)

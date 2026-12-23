@@ -33,6 +33,8 @@ class GetTagsUseCase @Inject constructor(
         }
     }
 
+    fun renamedTo(key: String): String? = tagsRepository.renamedTo(key)
+
     fun getTags(note: Note): List<String> {
         return note.tags.filter { tag -> !collaboratorsRepository.isValidCollaborator(tag) }
     }

@@ -14,6 +14,7 @@ import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.utils.PrefUtils
@@ -41,6 +42,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Characterization tests pinning NotesActivity behavior no existing unit test covers: search
@@ -163,6 +165,27 @@ class NotesActivityCharacterizationTest {
     }
 
     @Test
+    fun drawerKeepsTheTagsHeaderAndItsEditButtonWithNoTags() {
+        val activity = launchActivity()
+
+        ReflectionHelpers.callInstanceMethod<Any>(
+            activity,
+            "updateNavigationDrawerItems",
+            ReflectionHelpers.ClassParameter.from(List::class.java, emptyList<Tag>()),
+        )
+        val menu = navigationView(activity).menu
+        val header = (0 until menu.size()).map { menu.getItem(it) }
+            .single { it.title == appContext().getString(R.string.tags) }
+        header.actionView!!.findViewById<View>(R.id.edit).performClick()
+
+        assertEquals(
+            TagsActivity::class.java.name,
+            shadowOf(activity).nextStartedActivity.component?.className
+        )
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.empty_tags_hint_text).visibility)
+    }
+
+    @Test
     fun drawerSelectsTrash() {
         val activity = launchActivity()
         val navMenu = navigationView(activity).menu
@@ -171,8 +194,39 @@ class NotesActivityCharacterizationTest {
         ScreenshotHarness.settle()
 
         assertEquals(appContext().getString(R.string.trash), activity.supportActionBar?.title?.toString())
-        assertFalse(activity.getNoteListFragment().isLongClickable())
+        assertTrue(activity.getNoteListFragment().isLongClickable())
         assertEquals(appContext().getString(R.string.empty_notes_trash), emptyText(activity))
+        val fab = activity.findViewById<View>(R.id.fab_button)
+        val list = activity.findViewById<View>(android.R.id.list)
+        assertNotNull(fab)
+        assertFalse(fab.isShown)
+        assertEquals(0, list?.paddingBottom)
+    }
+
+    @Test
+    fun trashKeepsNewNoteFabHiddenWhenSearchCollapses() {
+        val activity = launchActivity()
+        navigationView(activity).menu.performIdentifierAction(TagsAdapter.TRASH_ID, 0)
+        ScreenshotHarness.settle()
+
+        val menu = buildOptionsMenu(activity)
+        val searchItem = menu.findItem(R.id.menu_search)
+        searchItem.expandActionView()
+        ScreenshotHarness.settle()
+        searchItem.collapseActionView()
+        ScreenshotHarness.settle()
+
+        val fab = activity.findViewById<View>(R.id.fab_button)
+        val list = activity.findViewById<View>(android.R.id.list)
+        assertNotNull(fab)
+        assertFalse(fab.isShown)
+        assertEquals(0, list?.paddingBottom)
+
+        // Switching back to All Notes restores the FAB and bottom padding.
+        navigationView(activity).menu.performIdentifierAction(TagsAdapter.ALL_NOTES_ID, 0)
+        ScreenshotHarness.settle()
+        assertTrue(fab.isShown)
+        assertTrue((list?.paddingBottom ?: 0) > 0)
     }
 
     @Test

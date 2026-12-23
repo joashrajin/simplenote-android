@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Looper
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
@@ -43,6 +44,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,6 +72,15 @@ class StyleActivityTest {
     val composeRule = createEmptyComposeRule()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
+
+    // A night mode change recreates every activity AppCompat still tracks, and earlier tests leave theirs alive.
+    @Before
+    fun forgetActivitiesFromOtherTests() {
+        val delegates = AppCompatDelegate::class.java.getDeclaredField("sActivityDelegates")
+            .apply { isAccessible = true }
+            .get(null) as MutableCollection<*>
+        delegates.clear()
+    }
 
     @Test
     fun listsEveryStyleInOrder() {

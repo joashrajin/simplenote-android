@@ -8,6 +8,7 @@ import android.os.Looper
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.widget.EditText
 import android.widget.SeekBar
 import android.widget.TextView
@@ -222,7 +223,7 @@ class NotesActivityTabletTrashedNoteTest {
         goOnline()
         pane().shareNote()
         idle()
-        val sheet: ShareBottomSheetDialog = ReflectionHelpers.getField(pane(), "mShareBottomSheet")
+        val sheet = pane().parentFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
         assertTrue(sheet.isAdded)
 
         trashWhileOnScreen(SECOND_KEY)
@@ -245,8 +246,10 @@ class NotesActivityTabletTrashedNoteTest {
         // A share sheet opened for the new note still publishes it.
         pane().shareNote()
         idle()
-        assertTrue(sheet.isAdded)
-        sheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
+        val nextSheet =
+            pane().parentFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
+        assertTrue(nextSheet.isAdded)
+        nextSheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
         waitUntil("the new note is stored as published") { isMarkedForPublishing(THIRD_KEY) }
         assertFalse(isMarkedForPublishing(SECOND_KEY))
     }
@@ -258,7 +261,7 @@ class NotesActivityTabletTrashedNoteTest {
         goOnline()
         pane().shareNote()
         idle()
-        val sheet: ShareBottomSheetDialog = ReflectionHelpers.getField(pane(), "mShareBottomSheet")
+        val sheet = pane().parentFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
         sheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
         waitUntil("the open note is stored as published") { isMarkedForPublishing(SECOND_KEY) }
         settle()
@@ -384,8 +387,8 @@ class NotesActivityTabletTrashedNoteTest {
         waitUntil("the pane shows the placeholder") { pane().isPlaceholderVisible() }
         settle()
         // The overflow menu was already open, so it still offers the old note's items.
-        pane().onOptionsItemSelected(menuItem(R.id.menu_copy_internal))
-        pane().onOptionsItemSelected(menuItem(R.id.menu_copy))
+        controller.get().onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, menuItem(R.id.menu_copy_internal))
+        controller.get().onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, menuItem(R.id.menu_copy))
         idle()
 
         assertTrue(pane().isPlaceholderVisible())
@@ -405,7 +408,7 @@ class NotesActivityTabletTrashedNoteTest {
         waitUntil("the pane shows the placeholder") { pane().isPlaceholderVisible() }
         settle()
         // The overflow menu was already open, so it still offers Publish.
-        pane().onOptionsItemSelected(menuItem(R.id.menu_publish))
+        controller.get().onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, menuItem(R.id.menu_publish))
         idle()
 
         assertEquals(null, ReflectionHelpers.getField<Any?>(pane(), "mPublishingSnackbar"))
@@ -419,7 +422,7 @@ class NotesActivityTabletTrashedNoteTest {
         selectInList(SECOND_KEY)
         goOnline()
         val repository = holdPaneRepository()
-        pane().onOptionsItemSelected(menuItem(R.id.menu_publish))
+        controller.get().onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, menuItem(R.id.menu_publish))
         idle()
 
         trashWhileOnScreen(SECOND_KEY)
@@ -675,7 +678,7 @@ class NotesActivityTabletTrashedNoteTest {
     // Two older revisions of the pane's note, with the slider on the oldest, as the history sheet shows them.
     private fun previewOlderRevisionOfThePaneNote(key: String): HistoryBottomSheetDialog {
         val pane = pane()
-        val sheet: HistoryBottomSheetDialog = ReflectionHelpers.getField(pane, "mHistoryBottomSheet")
+        val sheet = HistoryBottomSheetDialog()
         sheet.show(pane.parentFragmentManager, ReflectionHelpers.getField<Note>(pane, "mNote"))
         val revisions = listOf(OLDER_REVISION, NEWER_REVISION).map { content ->
             Note(key).apply {

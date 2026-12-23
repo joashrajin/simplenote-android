@@ -38,9 +38,11 @@ import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
+import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
@@ -48,6 +50,7 @@ import com.automattic.simplenote.viewmodels.SuggestionsUpdate
 import com.automattic.simplenote.widgets.RobotoRegularTextView
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.snackbar.Snackbar
 import com.simperium.client.Bucket
@@ -206,13 +209,44 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
         callbacks.onActionModeCreated()
         mode.menuInflater.inflate(R.menu.bulk_edit, menu)
-        DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.colorPrimary)
         actionMode = mode
+        configureBulkEditMenu(menu)
         updateActionModeTitle()
         return true
     }
 
-    override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+    override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+        configureBulkEditMenu(menu)
+        return true
+    }
+
+    // The selected notes decide, as a search in Trash lists notes that are not in it. The tag, only with none selected.
+    private fun isRestoreOffered(): Boolean {
+        if (selectedKeys.isNotEmpty()) {
+            return isWholeSelectionTrashed()
+        }
+        val activity = getActivity()
+        return activity is NotesActivity && activity.selectedTag.id == TagsAdapter.TRASH_ID.toLong()
+    }
+
+    private fun configureBulkEditMenu(menu: Menu) {
+        val restores = isRestoreOffered()
+        val holdsTrashed = restores || currentItems.any { it.simperiumKey in selectedKeys && it.isDeleted }
+        menu.findItem(R.id.menu_link)?.isVisible = !holdsTrashed
+        menu.findItem(R.id.menu_pin)?.isVisible = !holdsTrashed
+        menu.findItem(R.id.menu_trash)?.apply {
+            isVisible = true
+            setTitle(if (restores) R.string.restore else R.string.trash)
+            setIcon(if (restores) R.drawable.ic_restore_24dp else R.drawable.ic_trash_24dp)
+        }
+        menu.findItem(R.id.menu_delete)?.isVisible = isWholeSelectionTrashed()
+        DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.colorPrimary)
+    }
+
+    private fun isWholeSelectionTrashed(): Boolean {
+        val selected = currentItems.filter { it.simperiumKey in selectedKeys }
+        return selected.isNotEmpty() && selected.all { it.isDeleted }
+    }
 
     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
         if (selectedKeys.isNotEmpty()) {
@@ -223,13 +257,18 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                         AnalyticsTracker.CATEGORY_LINK,
                         "internote_link_copied_list",
                     )
-                    BrowserUtils.copyToClipboard(requireContext(), selectedNoteLinks())
+                    copyInternalLinkWithFeedback(requireContext(), selectedNoteLinks())
                     mode.finish()
                     return true
                 }
 
                 R.id.menu_trash -> {
                     trashSelectedNotes()
+                    return true
+                }
+
+                R.id.menu_delete -> {
+                    showDialogDeleteSelectedPermanently(selectedKeys.toList())
                     return true
                 }
 
@@ -267,11 +306,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val notesToTrash = mutableListOf<String>()
         val notesToRestore = mutableListOf<String>()
         val deletedNoteIds = mutableListOf<String>()
+        val restores = isWholeSelectionTrashed()
 
         for (note in currentItems) {
-            if (selectedKeys.contains(note.simperiumKey)) {
+            // A selection with a note outside the Trash says "Trash", which must not restore the others.
+            if (selectedKeys.contains(note.simperiumKey) && note.isDeleted == restores) {
                 deletedNoteIds.add(note.simperiumKey)
-                if (note.isDeleted) {
+                if (restores) {
                     notesToRestore.add(note.simperiumKey)
                 } else {
                     notesToTrash.add(note.simperiumKey)
@@ -281,8 +322,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
         mViewModel.trashNotes(notesToTrash, notesToRestore) {
             val activity = getActivity()
-            if (activity is NotesActivity) {
-                activity.showUndoBarWithNoteIds(deletedNoteIds)
+            if (activity is NotesActivity && notesToTrash.isNotEmpty()) {
+                activity.showUndoBarWithNoteIds(notesToTrash)
             }
 
             if (!isDetached && isAdded) {
@@ -290,6 +331,57 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 actionMode?.finish()
                 refreshList()
             }
+        }
+    }
+
+    private fun showDialogDeleteSelectedPermanently(noteIds: List<String>) {
+        if (noteIds.isEmpty() || !isAdded) {
+            return
+        }
+
+        val message = if (noteIds.size == 1) {
+            getString(R.string.delete_dialog_message)
+        } else {
+            resources.getQuantityString(R.plurals.delete_notes_dialog_message, noteIds.size, noteIds.size)
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.delete_dialog_title)
+            .setMessage(message)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.delete) { _, _ -> deletePermanently(noteIds) }
+            .show()
+    }
+
+    private fun deletePermanently(noteIds: List<String>) {
+        // As for a single note, the two-pane editor leaves the open note before the delete's own refreshes.
+        val openNote = activatedNoteId
+        val removesOpenNote = openNote != null && openNote in noteIds
+        val noteToOpen = if (removesOpenNote) beginLocalRemoval(noteIds) else null
+        val wasSelecting = actionMode != null
+        actionMode?.finish()
+        // Ending a selection empties the two-pane editor.
+        if (wasSelecting && !removesOpenNote) {
+            finishLocalRemoval(openNote)
+        }
+        mViewModel.permanentlyDeleteNotes(noteIds) {
+            if (!isDetached && isAdded) {
+                // The pane emptied before the delete; leave a note the user opened meanwhile.
+                if (removesOpenNote && !hasSelection()) {
+                    finishLocalRemoval(noteToOpen)
+                }
+                refreshList()
+            }
+        }
+    }
+
+    private fun copyInternalLinkWithFeedback(context: Context, link: String) {
+        val rootView = view
+        if (BrowserUtils.copyToClipboard(context, link)) {
+            HapticFeedbackUtils.performConfirm(rootView)
+            rootView?.let { Snackbar.make(it, R.string.link_copied, Snackbar.LENGTH_SHORT).show() }
+        } else {
+            HapticFeedbackUtils.performReject(rootView)
+            rootView?.let { Snackbar.make(it, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show() }
         }
     }
 
@@ -521,8 +613,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         super.onViewCreated(view, savedInstanceState)
 
         val activity = requireActivity()
-        if (activity is NotesActivity &&
+        // A rebuilt screen, or one opened again from Recents, keeps the intent of a shortcut that was handled.
+        if (savedInstanceState == null &&
+            activity is NotesActivity &&
             ACTION_NEW_NOTE == activity.intent.action &&
+            activity.intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 &&
             !activity.userIsUnauthorized()
         ) {
             createNewNote("", "new_note_shortcut")
@@ -1123,10 +1218,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val popup = PopupMenu(context, view, Gravity.END)
         popup.menuInflater.inflate(R.menu.bulk_edit, popup.menu)
 
-        if (!longClickable) {
+        if (noteItem.isDeleted || !longClickable) {
             popup.menu.removeItem(R.id.menu_pin)
+            popup.menu.removeItem(R.id.menu_link)
             popup.menu.findItem(R.id.menu_trash)?.setTitle(R.string.restore)
+            popup.menu.findItem(R.id.menu_delete)?.isVisible = true
         } else {
+            popup.menu.findItem(R.id.menu_delete)?.isVisible = false
             popup.menu.findItem(R.id.menu_pin)?.setTitle(
                 if (noteItem.isPinned) R.string.unpin_from_top else R.string.pin_to_top,
             )
@@ -1140,7 +1238,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                         AnalyticsTracker.CATEGORY_LINK,
                         "internote_link_copied_list",
                     )
-                    BrowserUtils.copyToClipboard(
+                    copyInternalLinkWithFeedback(
                         context,
                         SimplenoteLinkify.getNoteLinkWithTitle(noteItem.title, noteItem.simperiumKey),
                     )
@@ -1159,6 +1257,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                     if (activity is NotesActivity) {
                         activity.trashNote(noteItem.simperiumKey, !noteItem.isDeleted)
                     }
+                    true
+                }
+
+                R.id.menu_delete -> {
+                    showDialogDeleteSelectedPermanently(listOf(noteItem.simperiumKey))
                     true
                 }
 

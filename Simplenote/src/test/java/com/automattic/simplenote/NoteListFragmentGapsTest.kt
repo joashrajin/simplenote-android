@@ -28,6 +28,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
 import com.automattic.simplenote.search.SearchQueryBuilder
+import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
@@ -64,6 +65,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 
 /**
  * Covers NoteListFragment paths the characterization and selection tests leave open: the action-mode copy, pin and
@@ -93,6 +95,7 @@ class NoteListFragmentGapsTest {
 
     @After
     fun tearDown() {
+        shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
         analytics.close()
         NoteListAdapter.setDiffExecutorForTesting(null)
         controllers.asReversed().forEach { it.pause().stop().destroy() }
@@ -122,10 +125,15 @@ class NoteListFragmentGapsTest {
 
         val mode = activity.activeActionMode!!
         assertTrue(fragment.onActionItemClicked(mode, mode.menu.findItem(R.id.menu_link)))
+        shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
 
         val expected = SimplenoteLinkify.getNoteLinkWithTitle("First Note", "k1") + "\n" +
             SimplenoteLinkify.getNoteLinkWithTitle("Second Note", "k2") + "\n"
         assertEquals(expected, clipboardText(activity))
+        assertEquals(
+            activity.getString(R.string.link_copied),
+            activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString(),
+        )
         analytics.verify {
             AnalyticsTracker.track(
                 AnalyticsTracker.Stat.INTERNOTE_LINK_COPIED,
@@ -133,6 +141,27 @@ class NoteListFragmentGapsTest {
                 "internote_link_copied_list",
             )
         }
+    }
+
+    @Test
+    fun copyLinkShowsFailureSnackbarWhenClipboardCopyFailsInActionMode() {
+        val (activity, fragment) = launch()
+        deliver(fragment, listOf(first))
+        assertTrue(fragment.onNoteLongClick(first, 0))
+        idle()
+
+        val mode = activity.activeActionMode!!
+        mockStatic(BrowserUtils::class.java).use { browserUtils ->
+            browserUtils.`when`<Boolean> { BrowserUtils.copyToClipboard(any(), any()) }.thenReturn(false)
+
+            assertTrue(fragment.onActionItemClicked(mode, mode.menu.findItem(R.id.menu_link)))
+            shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        }
+
+        assertEquals(
+            activity.getString(R.string.link_copied_failure),
+            activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString(),
+        )
     }
 
     @Test
@@ -200,8 +229,32 @@ class NoteListFragmentGapsTest {
         fragment.onNoteSecondaryClick(rowView(fragment, 1), second, 1)
 
         assertTrue(clickPopupItem(R.id.menu_link))
+        shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
 
         assertEquals(SimplenoteLinkify.getNoteLinkWithTitle("Second Note", "k2"), clipboardText(activity))
+        assertEquals(
+            activity.getString(R.string.link_copied),
+            activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString(),
+        )
+    }
+
+    @Test
+    fun popupCopyLinkShowsFailureSnackbarWhenClipboardCopyFails() {
+        val (activity, fragment) = launch()
+        deliver(fragment, listOf(first, second))
+        fragment.onNoteSecondaryClick(rowView(fragment, 1), second, 1)
+
+        mockStatic(BrowserUtils::class.java).use { browserUtils ->
+            browserUtils.`when`<Boolean> { BrowserUtils.copyToClipboard(any(), any()) }.thenReturn(false)
+
+            assertTrue(clickPopupItem(R.id.menu_link))
+            shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        }
+
+        assertEquals(
+            activity.getString(R.string.link_copied_failure),
+            activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString(),
+        )
     }
 
     @Test

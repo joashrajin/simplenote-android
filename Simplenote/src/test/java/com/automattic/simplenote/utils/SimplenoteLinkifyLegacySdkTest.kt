@@ -18,7 +18,7 @@ import kotlin.concurrent.thread
  * Robolectric has no WebView provider, so only a device shows whether an address is linked there.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [23, 27])
+@Config(application = Application::class, sdk = [23, 26, 27])
 class SimplenoteLinkifyLegacySdkTest {
     @Test
     fun offTheMainThreadFindsWhatTheMainThreadFound() {

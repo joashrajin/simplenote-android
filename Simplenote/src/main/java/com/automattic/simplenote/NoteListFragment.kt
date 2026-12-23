@@ -592,8 +592,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         super.onViewCreated(view, savedInstanceState)
 
         val activity = requireActivity()
-        if (activity is NotesActivity &&
+        // A rebuilt screen, or one opened again from Recents, keeps the intent of a shortcut that was handled.
+        if (savedInstanceState == null &&
+            activity is NotesActivity &&
             ACTION_NEW_NOTE == activity.intent.action &&
+            activity.intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 &&
             !activity.userIsUnauthorized()
         ) {
             createNewNote("", "new_note_shortcut")

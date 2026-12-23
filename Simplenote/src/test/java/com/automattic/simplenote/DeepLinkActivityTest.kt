@@ -52,6 +52,7 @@ class DeepLinkActivityTest {
     fun resetSignedInState() {
         ScreenshotDataOverrides.notesRepository = null
         ScreenshotAccountRepository.loggedIn = false
+        ScreenshotAccountRepository.email = null
         ScreenshotAccountRepository.tokenLogins.clear()
         LoginLinkRequests.clear(context)
         PreferenceManager.getDefaultSharedPreferences(context).edit().remove(PrefUtils.PREF_ACCOUNT_REQUIRED).commit()
@@ -71,6 +72,16 @@ class DeepLinkActivityTest {
         val startedIntent = shadowOf(activity).nextStartedActivity
 
         assertTrue(startedIntent.getBooleanExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, false))
+    }
+
+    @Test
+    fun signedInLoginLinkForThatEmailOnlyOpensTheApp() {
+        ScreenshotAccountRepository.loggedIn = true
+        ScreenshotAccountRepository.email = EMAIL
+
+        val activity = launch(LOGIN_LINK)
+
+        assertOpenedAppWithoutSigningIn(activity)
     }
 
     @Test

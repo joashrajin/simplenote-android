@@ -53,7 +53,6 @@ import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
@@ -210,6 +209,9 @@ class NoteEditorFragment :
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
     private var mIsPaused = false
+
+    // Set from onStop() until the editor starts again.
+    private var mIsStopped = false
     private var mIsKeyboardVisible = false
     private var mKeyboardState = NoteEditorKeyboardState(false)
     private var mIsFromWidget = false
@@ -1001,8 +1003,14 @@ class NoteEditorFragment :
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)")
     }
 
+    override fun onStart() {
+        super.onStart()
+        mIsStopped = false
+    }
+
     override fun onStop() {
         super.onStop()
+        mIsStopped = true
 
         // A paused editor can still be typed in, in multi-window. Once stopped, it writes only saved text into changes.
         if (mContentEditText?.plainTextContent != mSyncedEditorContent) {
@@ -2440,9 +2448,7 @@ class NoteEditorFragment :
         val editorContent = mContentEditText!!.plainTextContent
         // A stopped editor can be an older one of this note, under one that a link opened, and must not replace what
         // is typed there. Its text only goes in while it is a save of the note that isn't stored, so not in [note].
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
-            mNotesBucket.getUnstored(note.simperiumKey)?.content != editorContent
-        ) {
+        if (mIsStopped && mNotesBucket.getUnstored(note.simperiumKey)?.content != editorContent) {
             return
         }
 

@@ -63,6 +63,7 @@ import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.hasUnstoredChanges
+import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.SearchQueryBuilder
@@ -81,6 +82,7 @@ import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.PendingShareStore
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.StrUtils
+import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.utils.TagsAdapter.Companion.ALL_NOTES_ID
 import com.automattic.simplenote.utils.TagsAdapter.Companion.SETTINGS_ID
@@ -167,6 +169,12 @@ class NotesActivity :
 
     @Inject
     lateinit var getTagsUseCase: GetTagsUseCase
+
+    @Inject
+    lateinit var collaboratorsRepository: CollaboratorsRepository
+
+    @Inject
+    lateinit var tagsBucket: Bucket<Tag>
 
     @Inject
     lateinit var notesRepository: NotesRepository
@@ -991,11 +999,12 @@ class NotesActivity :
         )
         val rawQuery = if (isSearchQueryNotNull()) mSearchView!!.query.toString() else ""
         val parsedQuery = SearchQueryBuilder.parse(rawQuery)
-        getNoteListFragment().createNewNote(
-            parsedQuery.freeText,
-            "new_note_search",
-            parsedQuery.tags
-        )
+        // Only tags there are: a half-typed operator must not make one, and an email would share the note. Read from
+        // the bucket itself, so nothing is waited for and the note is made before the tap returns.
+        val tags = parsedQuery.tags
+            .filterNot { collaboratorsRepository.isValidCollaborator(it) || TagUtils.isTagMissing(tagsBucket, it) }
+            .map { TagUtils.getCanonicalFromLexical(tagsBucket, it) ?: it }
+        getNoteListFragment().createNewNote(parsedQuery.freeText, "new_note_search", tags)
     }
 
     private fun isSearchQueryNotNull(): Boolean = mSearchView != null && mSearchView!!.query != null
@@ -1172,8 +1181,8 @@ class NotesActivity :
         mSearchMenuItem!!.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
             override fun onMenuItemActionExpand(menuItem: MenuItem): Boolean {
                 mDrawerLayout!!.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
-                updateSearchHint(selectedTag.getFilter())
                 getNoteListFragment().searchNotes("", false)
+                updateSearchHint(getNoteListFragment().searchScope)
 
                 if (DisplayUtils.isLargeScreenLandscape(this@NotesActivity)) {
                     updateActionsForLargeLandscape(menu)
@@ -1276,6 +1285,8 @@ class NotesActivity :
 
         DrawableUtils.tintMenuItemWithAttribute(this, menu.findItem(R.id.menu_search), R.attr.toolbarIconColor)
 
+        restoreOpenSearch()
+
         if (mDrawerLayout != null && mSearchMenuItem != null) {
             mDrawerLayout!!.setDrawerLockMode(
                 if (mSearchMenuItem!!.isActionViewExpanded) {
@@ -1287,6 +1298,19 @@ class NotesActivity :
         }
 
         return true
+    }
+
+    // A rebuilt menu comes with a closed search view, and the old one goes without saying that it closed. With nothing
+    // above to open it again, the list would go on searching with nothing on screen to end it.
+    private fun restoreOpenSearch() {
+        val list = mNoteListFragment ?: return
+        val searchMenuItem = mSearchMenuItem ?: return
+        if (!list.isSearching || searchMenuItem.isActionViewExpanded) return
+
+        val query = list.searchQuery
+        searchMenuItem.expandActionView()
+        mSearchView?.setQuery(query, false)
+        mSearchView?.clearFocus()
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -1427,7 +1451,7 @@ class NotesActivity :
                 String.format(
                     "<font color=\"%s\">%s</font>",
                     hintHexColor,
-                    hintText
+                    TextUtils.htmlEncode(hintText)
                 )
             )
         )

@@ -89,6 +89,18 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private var pendingSelectedNoteId: String? = null
     private lateinit var mViewModel: NoteListViewModel
     private var currentSuggestions: List<Suggestion> = emptyList()
+
+    /** What the chips on screen were built from. */
+    private var renderedChips: Pair<NoteFilter, List<Pair<Int, String>>>? = null
+
+    val isSearching: Boolean
+        get() = ::mViewModel.isInitialized && mViewModel.isSearching
+
+    val searchQuery: String
+        get() = mViewModel.searchString.orEmpty()
+
+    val searchScope: NoteFilter
+        get() = mViewModel.activeSearchFilter
     private var currentItems: List<NoteListItem> = emptyList()
     private val selectedKeys = linkedSetOf<String>()
 
@@ -551,6 +563,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
         searchChipStrip = view.findViewById(R.id.search_chip_strip)
         searchChipGroup = view.findViewById(R.id.search_chip_group)
+        renderedChips = null
 
         val recyclerView = view.findViewById<RecyclerView>(android.R.id.list)
         list = recyclerView
@@ -589,16 +602,30 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         if (!mViewModel.isSearching) {
+            renderedChips = null
             searchChipGroup.removeAllViews()
             searchChipStrip.visibility = View.GONE
             return
         }
 
-        val inflater = LayoutInflater.from(requireContext())
-        searchChipGroup.removeAllViews()
-
         val activeScope = mViewModel.activeSearchFilter
         val activeTagName = (activeScope as? NoteFilter.InTag)?.tagName
+        var tagChips = 0
+        val suggestions = currentSuggestions.mapNotNull { suggestion ->
+            val name = suggestion.name?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val isShown = suggestion.type != Suggestion.Type.TAG ||
+                (!name.equals(activeTagName, ignoreCase = true) && tagChips++ < MAX_TAG_CHIPS)
+            if (isShown) suggestion.type to name else null
+        }
+
+        // This runs for every keystroke, which mostly leaves the chips as they are.
+        if (renderedChips == activeScope to suggestions) {
+            return
+        }
+        renderedChips = activeScope to suggestions
+
+        val inflater = LayoutInflater.from(requireContext())
+        searchChipGroup.removeAllViews()
 
         if (activeScope !is NoteFilter.AllNotes) {
             val scopeLabel = when (activeScope) {
@@ -622,17 +649,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             searchChipGroup.addView(scopeChip)
         }
 
-        for (suggestion in currentSuggestions) {
-            val rawName = suggestion.name?.takeIf { it.isNotBlank() } ?: continue
-            if (suggestion.type == Suggestion.Type.TAG &&
-                activeTagName != null &&
-                rawName.equals(activeTagName, ignoreCase = true)
-            ) {
-                continue
-            }
-
+        for ((type, rawName) in suggestions) {
             val chip = inflater.inflate(R.layout.search_filter_chip, searchChipGroup, false) as Chip
-            when (suggestion.type) {
+            when (type) {
                 Suggestion.Type.HISTORY -> {
                     chip.text = rawName
                     chip.chipIcon = ContextCompat.getDrawable(requireContext(), R.drawable.ic_history_24dp)
@@ -1133,6 +1152,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     companion object {
+        private const val MAX_TAG_CHIPS = 20
         private const val STATE_ACTIVATED_NOTE_ID = "activated_note_id"
         const val ACTION_NEW_NOTE = "com.automattic.simplenote.NEW_NOTE"
 

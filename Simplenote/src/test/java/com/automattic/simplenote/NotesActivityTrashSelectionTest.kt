@@ -3,8 +3,8 @@ package com.automattic.simplenote
 import android.content.DialogInterface
 import android.content.res.Configuration
 import android.os.Looper
-import android.view.MenuItem
 import android.view.ActionMode
+import android.view.MenuItem
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog

@@ -9,9 +9,9 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.repositories.RevisionsResult
+import com.simperium.client.Bucket
 import org.junit.After
 import org.junit.AfterClass
-import com.simperium.client.Bucket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Before

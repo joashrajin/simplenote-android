@@ -500,4 +500,7 @@
     <string name="sync_status_offline">Offline</string>
     <string name="sync_status_offline_pending">Offline · Pending sync</string>
     <string name="sync_status_not_synced">Not yet synced</string>
+
+    <string name="share_sign_in_required">Sign in to save your shared note</string>
+    <string name="share_error_create_note_failed">Couldn\'t save shared note</string>
 </resources>

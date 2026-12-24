@@ -23,7 +23,7 @@ class SearchStatements<T : Syncable>(
     private val store = PersistentStore(database).createStore(bucketName, schema) as PersistentStore.DataStore<T>
     private val fullText = "`${bucketName}_ft`"
 
-    /** The rows of [query], which has no full-text match, in its order. */
+    /** The rows of [query] in its order. */
     fun allRows(query: Query<T>, signal: CancellationSignal): Cursor {
         val builder = PersistentStore.QueryBuilder(store, query)
         return database.rawQuery(columns(builder) + builder.mStatement, builder.mArgs, signal)
@@ -61,7 +61,10 @@ class SearchStatements<T : Syncable>(
         return database.rawQuery("${columns(builder)}$matches AND $condition", builder.mArgs + args, signal)
     }
 
-    private fun columns(builder: PersistentStore.QueryBuilder) = builder.mSelection.toString().replace(DATA_COLUMN, "")
+    // Where a very long note matches, and the words around it, can be longer than a cursor window, which fails the read.
+    private fun columns(builder: PersistentStore.QueryBuilder) = builder.mSelection.toString()
+        .replace(DATA_COLUMN, "")
+        .replace(MATCH_COLUMN) { "substr(${it.value}, 1, $MAX_MATCH_CHARS)" }
 
     // SQLite runs the full-text match once when it reads the text table first. Asked for some docids or keys, it
     // would otherwise start from the objects, and run the whole match again for every one of them.
@@ -72,7 +75,10 @@ class SearchStatements<T : Syncable>(
         return statement.replace(join, "$fullText CROSS JOIN `objects` ON")
     }
 
-    private companion object {
-        const val DATA_COLUMN = ", objects.data as `object_data`"
+    companion object {
+        // Thousands of matches. A note is also opened with them, and an intent holds less than a window.
+        const val MAX_MATCH_CHARS = 100_000
+        private const val DATA_COLUMN = ", objects.data as `object_data`"
+        private val MATCH_COLUMN = Regex("""(offsets|snippet)\([^)]*\)""")
     }
 }

@@ -81,8 +81,7 @@ class SimperiumNotesRepository @Inject constructor(
 
     private fun execute(request: NoteSearchRequest, signal: CancellationSignal): Bucket.ObjectCursor<Note> {
         val query = searchQueryBuilder.build(notesBucket, request)
-        // A search for words is read in parts by openTextSearch, and whole only when that fails.
-        val statements = searchDatabase.statements().takeUnless { query.hasWords() }
+        val statements = searchDatabase.statements()
         return if (statements == null) {
             query.execute()
         } else {

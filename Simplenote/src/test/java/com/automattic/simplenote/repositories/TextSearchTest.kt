@@ -220,6 +220,22 @@ class TextSearchTest {
     }
 
     @Test
+    fun aNoteWithMoreMatchesThanAWindowHoldsIsFoundInPartsAndWhole() = runBlocking {
+        val note = bucket.newObject("long")
+        note.content = "A needle\n" + "needle after ".repeat(250_000)
+        note.save()
+        waitUntil("the long note is indexed") {
+            runBlocking { "long" in repository.openTextSearch(request("needle"))!!.keys }
+        }
+
+        val part = repository.openTextSearch(request("needle"))!!.rows(listOf("long"))
+        val whole = (repository.search(request("needle")) as NoteQueryResult.Notes).cursor
+
+        assertEquals(listOf("long"), rows(part).map { it.first() })
+        assertTrue("long" in rows(whole).map { it.first() })
+    }
+
+    @Test
     fun aCancelledSearchStopsItsStatement() = runBlocking {
         val prepared = SearchStatements(database, Note.BUCKET_NAME, Note.Schema())
         val started = CountDownLatch(1)

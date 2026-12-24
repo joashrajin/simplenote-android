@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.app.Application
 import android.appwidget.AppWidgetManager
+import android.database.sqlite.SQLiteBlobTooBigException
 import android.os.Bundle
 import android.view.View
 import android.widget.ArrayAdapter
@@ -123,6 +124,16 @@ class NoteListWidgetLightTest {
         assertEquals(View.GONE, message(root).visibility)
     }
 
+    @Test
+    fun aNoteTooBigToReadCountsAsANote() {
+        app.isNoteTooBig = true
+
+        val root = signedInViews().apply(app, FrameLayout(app))
+
+        assertEquals(View.VISIBLE, list(root).visibility)
+        assertEquals(View.GONE, message(root).visibility)
+    }
+
     // The rows can reach the list with the update itself, and nothing then looks again at whether it is empty.
     @Test
     fun anEmptyListUpdatedAgainKeepsItsMessage() {
@@ -193,8 +204,11 @@ class NoteListWidgetLightTest {
 
         // The notes the bucket has, for the provider's check that there are any.
         var noteCount = 0
+        var isNoteTooBig = false
         private val notesBucketMock = mock<Bucket<Note>>().also { bucket ->
-            val cursor = mock<Bucket.ObjectCursor<Note>> { on { count } doAnswer { noteCount } }
+            val cursor = mock<Bucket.ObjectCursor<Note>> { on { count } doAnswer {
+                if (isNoteTooBig) throw SQLiteBlobTooBigException("Row too big") else noteCount
+            } }
             doAnswer { Query<Note>(bucket) }.whenever(bucket).query()
             doReturn(cursor).whenever(bucket).searchObjects(any())
         }
@@ -206,6 +220,7 @@ class NoteListWidgetLightTest {
             userStatus = User.Status.AUTHORIZED
             notesRepository = mock()
             noteCount = 0
+            isNoteTooBig = false
         }
 
         private val component = object : GeneratedComponent, AppEntryPoint, NotesRepositoryEntryPoint {

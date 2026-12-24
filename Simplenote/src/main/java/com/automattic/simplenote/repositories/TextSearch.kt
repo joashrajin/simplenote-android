@@ -13,7 +13,7 @@ interface TextSearch {
     suspend fun rows(keys: List<String>): Bucket.ObjectCursor<Note>
 }
 
-/** The database behind the notes bucket, which a [TextSearch] needs. Without one a search is read whole. */
+/** The database behind the notes bucket, to read it without the notes' data. Without one the bucket is queried. */
 fun interface NoteSearchDatabase {
     fun statements(): SearchStatements<Note>?
 }

@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteException
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -217,5 +218,10 @@ abstract class BaseNoteListWidget : AppWidgetProvider() {
         appWidgetManager.updateAppWidget(appWidgetId, views)
     }
 
-    private fun hasNotes(bucket: Bucket<Note>): Boolean = Note.all(bucket).limit(1).execute().use { it.count > 0 }
+    private fun hasNotes(bucket: Bucket<Note>): Boolean = try {
+        Note.all(bucket).limit(1).execute().use { it.count > 0 }
+    } catch (_: SQLiteException) {
+        // A note too big to read throws, which also says that there is one. Its own class is newer than API 23.
+        true
+    }
 }

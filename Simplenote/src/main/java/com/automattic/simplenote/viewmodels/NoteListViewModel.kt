@@ -83,6 +83,8 @@ class NoteListViewModel @Inject constructor(
     private var queriedList: List<Any>? = null
     private var queriedSort: SortOrder? = null
     private var isQueryDropped = false
+    // The list picked in the drawer, until it comes. Its first note opens with it, whichever refresh brings it.
+    private var pickedList: List<Any>? = null
     private val loadMutex = Mutex()
     private var suggestionsJob: Job? = null
     private val recentSearchMutex = Mutex()
@@ -142,6 +144,7 @@ class NoteListViewModel @Inject constructor(
         val list = listKey(filter, pinnedFirst)
         val sequence = ++refreshSequence
         dropSuperseded(list)
+        pickedList = list.takeIf { fromNavSelect || it == pickedList }
         refreshJob = viewModelScope.launch {
             if (debounceMs > 0L) {
                 delay(debounceMs)
@@ -157,7 +160,9 @@ class NoteListViewModel @Inject constructor(
                     queryJob = coroutineContext.job
                     queriedList = list
                     queriedSort = sort
-                    val update = loadListRetrying(request, fromNavSelect)
+                    val isPicked = list == pickedList
+                    val update = loadListRetrying(request, isPicked)
+                    if (isPicked) pickedList = null
                     queryJob = null
                     isQueryDropped = false
                     _noteList.value = update

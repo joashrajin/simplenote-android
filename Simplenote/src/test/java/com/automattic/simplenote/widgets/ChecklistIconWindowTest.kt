@@ -8,11 +8,13 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.text.Editable
 import android.text.Layout
+import android.text.ParcelableSpan
 import android.text.SpanWatcher
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.CharacterStyle
 import android.text.style.ScaleXSpan
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.utils.ChecklistUtils
@@ -149,7 +151,7 @@ class ChecklistIconWindowTest {
         val editable = SpannableStringBuilder("item\nsecond line\nthird line")
         val failing = object : SpanWatcher {
             override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
-                if (what is ScaleXSpan) error("reflow failed")
+                if (isStretch(what)) error("reflow failed")
             }
 
             override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) = Unit
@@ -163,7 +165,7 @@ class ChecklistIconWindowTest {
             window.changeLineCountForAMoment(editable, layoutOf(editable.toString()))
         }
 
-        assertEquals(0, editable.getSpans(0, editable.length, ScaleXSpan::class.java).size)
+        assertEquals(0, editable.getSpans(0, editable.length, CharacterStyle::class.java).count(::isStretch))
     }
 
     @Test
@@ -299,7 +301,10 @@ class ChecklistIconWindowTest {
         val stretched = mutableListOf<Int>()
         val watcher = object : SpanWatcher {
             override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
-                if (what is ScaleXSpan) stretched += start
+                if (isStretch(what)) {
+                    assertFalse("TextView tells a keyboard that follows the text of this one", what is ParcelableSpan)
+                    stretched += start
+                }
             }
 
             override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) = Unit
@@ -311,6 +316,8 @@ class ChecklistIconWindowTest {
         window.changeLineCountForAMoment(editable, layoutOf(editable.toString()))
         return stretched
     }
+
+    private fun isStretch(what: Any) = (what as? CharacterStyle)?.underlying is ScaleXSpan
 
     private fun checklists(vararg states: Boolean): SpannableStringBuilder {
         val builder = SpannableStringBuilder()

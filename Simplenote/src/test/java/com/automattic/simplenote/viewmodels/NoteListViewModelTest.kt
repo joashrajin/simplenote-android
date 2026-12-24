@@ -753,6 +753,57 @@ class NoteListViewModelTest {
         assertTrue(another.reads.isEmpty())
     }
 
+    @Test
+    fun theSearchKeyLeavesTheReadOfTheSameResultsRunning() {
+        val rest = CompletableDeferred<Unit>()
+        val search = FakeTextSearch(numberedKeys(120), restGate = rest)
+        notesRepository.textSearches.add(search)
+        notesRepository.textSearches.add(FakeTextSearch(numberedKeys(10)))
+        val shown = shownLists()
+
+        viewModel.searchNotes("needle", isSubmit = false)
+        advanceUntilIdle()
+        viewModel.searchNotes("needle", isSubmit = true)
+        runCurrent()
+        rest.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(50, 120), shown.map { it.items.size })
+        assertEquals(0, search.cancelledReads)
+        assertEquals(1, notesRepository.textSearches.size)
+    }
+
+    @Test
+    fun theSearchKeyStartsAReadThatIsStillWaitingAtOnce() {
+        notesRepository.textSearches.add(FakeTextSearch(numberedKeys(10)))
+        notesRepository.textSearches.add(FakeTextSearch(numberedKeys(20)))
+
+        viewModel.searchNotes("needle", isSubmit = false)
+        runCurrent()
+        viewModel.searchNotes("needle", isSubmit = true)
+        runCurrent()
+        assertEquals(10, viewModel.noteList.value?.items?.size)
+        advanceUntilIdle()
+
+        assertEquals(1, notesRepository.textSearches.size)
+    }
+
+    @Test
+    fun theSearchKeyReadsAgainAfterTheSortOrderChanged() {
+        val first = FakeTextSearch(numberedKeys(120), restGate = CompletableDeferred())
+        notesRepository.textSearches.add(first)
+        notesRepository.textSearches.add(FakeTextSearch(numberedKeys(10)))
+
+        viewModel.searchNotes("needle", isSubmit = true)
+        advanceUntilIdle()
+        preferencesRepository.sort = SortOrder.MODIFIED_ASC
+        viewModel.searchNotes("needle", isSubmit = true)
+        advanceUntilIdle()
+
+        assertEquals(10, viewModel.noteList.value?.items?.size)
+        assertEquals(1, first.cancelledReads)
+    }
+
     private fun numberedKeys(count: Int) = List(count) { "n%04d".format(it) }
 
     private fun shownLists(): List<NoteListUpdate> {

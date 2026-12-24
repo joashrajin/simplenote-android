@@ -21,6 +21,7 @@ import com.automattic.simplenote.repositories.TextSearch
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
+import com.automattic.simplenote.search.SortOrder
 import com.simperium.client.Bucket
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
@@ -80,6 +81,7 @@ class NoteListViewModel @Inject constructor(
     // The refresh whose query is running, and which list it reads.
     private var queryJob: Job? = null
     private var queriedList: List<Any>? = null
+    private var queriedSort: SortOrder? = null
     private var isQueryDropped = false
     private val loadMutex = Mutex()
     private var suggestionsJob: Job? = null
@@ -137,8 +139,7 @@ class NoteListViewModel @Inject constructor(
     ) {
         val search = searchString
         val openTag = if (isSearching) SearchQueryBuilder.openTag(search) else null
-        // A search is another list even over the same notes, or a drawer pick could finish into it and open a note.
-        val list = listOf(filter, search.orEmpty(), pinnedFirst, isSearching)
+        val list = listKey(filter, pinnedFirst)
         val sequence = ++refreshSequence
         dropSuperseded(list)
         refreshJob = viewModelScope.launch {
@@ -155,11 +156,31 @@ class NoteListViewModel @Inject constructor(
                 if (sequence == refreshSequence) {
                     queryJob = coroutineContext.job
                     queriedList = list
+                    queriedSort = sort
                     val update = loadListRetrying(request, fromNavSelect)
                     queryJob = null
                     isQueryDropped = false
                     _noteList.value = update
                 }
+            }
+        }
+    }
+
+    // A search is another list even over the same notes, or a drawer pick could finish into it and open a note.
+    private fun listKey(filter: NoteFilter, pinnedFirst: Boolean) =
+        listOf(filter, searchString.orEmpty(), pinnedFirst, isSearching)
+
+    // The keyboard's search key must not start over a read of these very results, which can take seconds.
+    private fun refreshForSubmit() {
+        val list = listKey(activeSearchFilter, pinnedFirst = searchString.isNullOrBlank())
+        if (queryJob?.isActive != true || queriedList != list) {
+            refreshListForSearch()
+            return
+        }
+        val sort = queriedSort
+        viewModelScope.launch {
+            if (preferencesRepository.sortOrder() != sort) {
+                refreshListForSearch()
             }
         }
     }
@@ -376,7 +397,7 @@ class NoteListViewModel @Inject constructor(
             loadTagSuggestions(searchString)
         }
 
-        refreshListForSearch(debounce = !isSubmit)
+        if (isSubmit) refreshForSubmit() else refreshListForSearch(debounce = true)
     }
 
     fun stopSearching() {

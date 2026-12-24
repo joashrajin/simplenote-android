@@ -108,6 +108,18 @@ class NoteListRowsTest {
         assertEquals("the data of so many notes takes several windows", true, rowsWithData.first < rows.second)
     }
 
+    // Reading such a note's data fails, which would end the whole list.
+    @Test
+    fun aNoteTooBigForAWindowOfRowsDoesNotStopTheList() = runBlocking {
+        val big = JSONObject().put("content", "Big\n" + "x".repeat(3_000_000)).put("modificationDate", 1_600_000_002)
+        save("big", big, ghost = true)
+        save("small", JSONObject().put("content", "Small").put("modificationDate", 1_600_000_001), ghost = true)
+
+        val rows = read(repository, NoteSearchRequest(NoteFilter.AllNotes, null, SortOrder.MODIFIED_DESC, true))
+
+        assertEquals(listOf("big", "small"), rows.map { it.simperiumKey })
+    }
+
     @Test
     fun aNoteWithoutASyncedCopyStillOpensFromItsRow() = runBlocking {
         save("unsynced", JSONObject().put("content", "Title\nBody"), ghost = false)

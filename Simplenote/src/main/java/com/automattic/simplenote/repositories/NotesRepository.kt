@@ -35,7 +35,16 @@ import java.util.Calendar
  */
 interface NotesRepository {
     suspend fun search(request: NoteSearchRequest): NoteQueryResult
+
+    /** The note as last saved, even if the bucket hasn't stored that save yet. */
     suspend fun getNote(key: String): Note?
+
+    /** The note as the bucket has it, without saves it hasn't stored yet. */
+    suspend fun getStoredNote(key: String): Note? = getNote(key)
+
+    /** As [getNote], but a note the bucket cannot look up is null right away, without reading every note for it. */
+    suspend fun lookUpNote(key: String): Note? = getNote(key)
+
     suspend fun trashedNoteCount(): Int
     suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult
     suspend fun referencesTo(key: String): List<NoteReference>
@@ -54,12 +63,23 @@ interface NotesRepository {
     fun noteForImport(exportedJson: JSONObject): Note
 
     fun saveImportedNote(note: Note)
-    suspend fun setTrashed(keys: List<String>, trashed: Boolean)
+
+    // The four flag writes return the objects they saved. A read straight after one can still return the stored
+    // copy from before it, because Bucket.sync writes in the background.
+
+    /** The notes under [keys], at the requested state; a missing key is left out. */
+    suspend fun setTrashed(keys: List<String>, trashed: Boolean): List<Note>
     suspend fun emptyTrash()
-    suspend fun setPinned(keys: List<String>, pinned: Boolean)
+
+    /** The notes under [keys], at the requested state; a missing key is left out. */
+    suspend fun setPinned(keys: List<String>, pinned: Boolean): List<Note>
     suspend fun permanentlyDelete(key: String)
-    suspend fun setPreviewEnabled(key: String, enabled: Boolean)
-    suspend fun setPublished(key: String, published: Boolean)
+
+    /** The saved note, or null for a missing key. */
+    suspend fun setPreviewEnabled(key: String, enabled: Boolean): Note?
+
+    /** The saved note, or null for a missing key. */
+    suspend fun setPublished(key: String, published: Boolean): Note?
     suspend fun getRevisions(key: String, max: Int): RevisionsResult
     fun noteChanges(): Flow<NoteChange>
 }

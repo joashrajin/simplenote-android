@@ -25,6 +25,7 @@ import org.junit.runner.RunWith
 import org.mockito.MockedStatic
 import org.mockito.Mockito
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verifyBlocking
@@ -88,13 +89,17 @@ class NoteUtilsCharacterizationTest {
     @Test
     fun setNotePinStreamsAndTracksPinnedWhenPinning() {
         val note = pinStateNote(pinned = false)
-        val repository = mock<NotesRepository>()
+        val repository = mock<NotesRepository> {
+            onBlocking { setPinned(any(), any()) } doReturn emptyList<Note>()
+        }
+        var completions = 0
         mockEntryPointAccessors(repository).use {
             Mockito.mockStatic(AnalyticsTracker::class.java).use { analyticsStatic ->
-                NoteUtils.setNotePin(note, true, activity) { }
+                NoteUtils.setNotePin(note, true, activity) { completions++ }
                 shadowOf(Looper.getMainLooper()).idle()
 
                 verifyBlocking(repository) { setPinned(listOf("note-key"), true) }
+                assertEquals(1, completions)
                 analyticsStatic.verify {
                     AnalyticsTracker.track(
                         AnalyticsTracker.Stat.EDITOR_NOTE_PINNED,
@@ -109,13 +114,17 @@ class NoteUtilsCharacterizationTest {
     @Test
     fun setNotePinStreamsAndTracksUnpinnedWhenUnpinning() {
         val note = pinStateNote(pinned = true)
-        val repository = mock<NotesRepository>()
+        val repository = mock<NotesRepository> {
+            onBlocking { setPinned(any(), any()) } doReturn emptyList<Note>()
+        }
+        var completions = 0
         mockEntryPointAccessors(repository).use {
             Mockito.mockStatic(AnalyticsTracker::class.java).use { analyticsStatic ->
-                NoteUtils.setNotePin(note, false, activity) { }
+                NoteUtils.setNotePin(note, false, activity) { completions++ }
                 shadowOf(Looper.getMainLooper()).idle()
 
                 verifyBlocking(repository) { setPinned(listOf("note-key"), false) }
+                assertEquals(1, completions)
                 analyticsStatic.verify {
                     AnalyticsTracker.track(
                         AnalyticsTracker.Stat.EDITOR_NOTE_UNPINNED,

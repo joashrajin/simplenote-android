@@ -91,7 +91,7 @@
                         android:inputType="textNoSuggestions"
                         android:layout_height="wrap_content"
                         android:layout_width="match_parent"
-                        android:longClickable="false"
+                        android:longClickable="true"
                         android:minHeight="@dimen/tag_input_height"
                         android:nextFocusForward="@+id/note_content"
                         android:nextFocusLeft="@id/tag_input"

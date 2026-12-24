@@ -88,7 +88,7 @@
 
         <SwitchPreferenceCompat
             android:key="pref_key_detect_links"
-            android:defaultValue="true"
+            android:defaultValue="@bool/detect_links_default"
             android:title="@string/detect_links">
         </SwitchPreferenceCompat>
 

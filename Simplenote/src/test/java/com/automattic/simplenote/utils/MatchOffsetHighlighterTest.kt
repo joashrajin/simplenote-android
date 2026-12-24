@@ -63,6 +63,36 @@ class MatchOffsetHighlighterTest {
     }
 
     @Test
+    fun aPartialMatchHighlightsNothingAndDoesNotThrow() {
+        val text = SpannableString("hello world")
+
+        MatchOffsetHighlighter.highlightMatches(text, "0 0 5", text.toString(), 0, spanFactory)
+
+        assertEquals(0, text.getSpans(0, text.length, Any::class.java).size)
+    }
+
+    @Test
+    fun aPartialGroupAfterAWholeMatchHighlightsTheWholeOne() {
+        val text = SpannableString("hello world")
+
+        MatchOffsetHighlighter.highlightMatches(text, "0 0 6 5 0 0", text.toString(), 0, spanFactory)
+        val spans = text.getSpans(0, text.length, Any::class.java)
+
+        assertEquals(1, spans.size)
+        assertEquals(6, text.getSpanStart(spans[0]))
+        assertEquals(11, text.getSpanEnd(spans[0]))
+    }
+
+    @Test
+    fun aMatchThatIsNotNumbersHighlightsNothingAndDoesNotThrow() {
+        val text = SpannableString("hello world")
+
+        MatchOffsetHighlighter.highlightMatches(text, "0 0 x 5", text.toString(), 0, spanFactory)
+
+        assertEquals(0, text.getSpans(0, text.length, Any::class.java).size)
+    }
+
+    @Test
     fun outOfBoundsOffsetReturnsZero() {
         val text = SpannableString("hello")
 

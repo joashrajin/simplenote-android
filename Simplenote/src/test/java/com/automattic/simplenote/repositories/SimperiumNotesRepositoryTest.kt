@@ -150,6 +150,13 @@ class SimperiumNotesRepositoryTest {
                 "title",
                 "contentPreview",
                 "pinned",
+                "modified",
+                "created",
+                "deleted",
+                "hasCollaborators",
+                "published",
+                "markdown",
+                "preview",
             ),
             includesOf(query)
         )

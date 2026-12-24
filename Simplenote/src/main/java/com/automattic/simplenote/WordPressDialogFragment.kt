@@ -33,6 +33,9 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import net.openid.appauth.AuthorizationException
 import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationService
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -41,9 +44,6 @@ import java.net.URI
 import java.net.URISyntaxException
 import java.util.Locale
 import java.util.UUID
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.Response
 
 class WordPressDialogFragment : AppCompatDialogFragment() {
     companion object {
@@ -496,7 +496,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                                     URI(site.getString(API_FIELD_URL))
                                 } catch (e: URISyntaxException) {
                                     // Reset to connect state if we reach an error
-                                    setDialogStatus(DialogStatus.CONNECT)
+                                    currentActivity.runOnUiThread { setDialogStatus(DialogStatus.CONNECT) }
                                     return
                                 }
 

@@ -66,8 +66,7 @@ class NotesRepositoryTest {
             }
         }
 
-        // Tests run with coroutines' stack trace recovery, which rethrows a copy with the failure as its cause.
-        assertSame(failure, generateSequence<Throwable>(thrown) { it.cause }.last())
+        assertSame(failure, thrown)
         verify(cursor).close()
     }
 

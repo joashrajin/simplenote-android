@@ -3,6 +3,7 @@ package com.automattic.simplenote.repositories
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
+import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.models.Account
@@ -29,8 +30,8 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -61,6 +62,8 @@ class SimperiumAccountRepositoryTest {
 
     @Before
     fun setUp() {
+        val restoredNotes = preferencesWith(editor())
+        whenever(context.getSharedPreferences("restored_notes", Context.MODE_PRIVATE)).thenReturn(restoredNotes)
         repository = repository(coroutinesTestRule.testDispatcher)
     }
 
@@ -70,6 +73,7 @@ class SimperiumAccountRepositoryTest {
         notesBucket,
         tagsBucket,
         preferencesBucket,
+        BackgroundWrites(),
         coroutinesTestRule.testDispatcher,
         mainDispatcher,
         context,
@@ -184,7 +188,8 @@ class SimperiumAccountRepositoryTest {
         val scrollEditor = editor()
         val syncEditor = editor()
         val defaultPreferences = preferencesWith(defaultEditor)
-        stubNamedPreferences(scrollEditor, syncEditor)
+        val loginCopyEditor = editor()
+        stubNamedPreferences(scrollEditor, syncEditor, loginCopyEditor)
 
         mockLogoutStatics(tokenStore, defaultPreferences).use {
             repository.logout()
@@ -202,6 +207,10 @@ class SimperiumAccountRepositoryTest {
             verify(preferencesBucket).stop()
         }
         verify(tokenStore).clearTokenWithRetry()
+        inOrder(loginCopyEditor) {
+            verify(loginCopyEditor).clear()
+            verify(loginCopyEditor).commit()
+        }
         inOrder(defaultEditor) {
             verify(defaultEditor).remove(PrefUtils.PREF_WORDPRESS_SITES)
             verify(defaultEditor).apply()
@@ -439,7 +448,13 @@ class SimperiumAccountRepositoryTest {
         return tokenStore
     }
 
-    private fun stubNamedPreferences(scrollEditor: SharedPreferences.Editor, syncEditor: SharedPreferences.Editor) {
+    private fun stubNamedPreferences(
+        scrollEditor: SharedPreferences.Editor,
+        syncEditor: SharedPreferences.Editor,
+        loginCopyEditor: SharedPreferences.Editor = editor(),
+    ) {
+        val loginCopyPreferences = preferencesWith(loginCopyEditor)
+        whenever(context.getSharedPreferences("backup_login", Context.MODE_PRIVATE)).thenReturn(loginCopyPreferences)
         val scrollPreferences = preferencesWith(scrollEditor)
         val syncPreferences = preferencesWith(syncEditor)
         whenever(context.getSharedPreferences(Simplenote.SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE))

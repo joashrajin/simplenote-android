@@ -3,6 +3,7 @@ package com.automattic.simplenote.repositories
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
+import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.models.Account
@@ -24,6 +25,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.MockedStatic
@@ -47,6 +49,12 @@ class AccountRepositoryTest {
     private val preferencesBucket: Bucket<Preferences> = mock()
     private val context: Context = mock()
 
+    @Before
+    fun stubRestoredNotes() {
+        val restoredNotes = preferencesWith(editor())
+        whenever(context.getSharedPreferences("restored_notes", Context.MODE_PRIVATE)).thenReturn(restoredNotes)
+    }
+
     private fun repository(mainDispatcher: CoroutineDispatcher = coroutinesTestRule.testDispatcher) =
         SimperiumAccountRepository(
             simperium,
@@ -54,6 +62,7 @@ class AccountRepositoryTest {
             notesBucket,
             tagsBucket,
             preferencesBucket,
+            BackgroundWrites(),
             coroutinesTestRule.testDispatcher,
             mainDispatcher,
             context,
@@ -154,6 +163,8 @@ class AccountRepositoryTest {
             .thenReturn(scrollPreferences)
         whenever(context.getSharedPreferences(Simplenote.SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE))
             .thenReturn(syncPreferences)
+        val loginCopy = preferencesWith(editor())
+        whenever(context.getSharedPreferences("backup_login", Context.MODE_PRIVATE)).thenReturn(loginCopy)
         val repository = repository(StandardTestDispatcher(coroutinesTestRule.testDispatcher.scheduler))
 
         mockLogoutStatics(tokenStore, preferencesWith(editor())).use {

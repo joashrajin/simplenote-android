@@ -32,17 +32,27 @@ object SystemBarUtils {
      * Goes edge to edge with transparent system bars whose icon appearance follows the theme:
      * dark icons on light themes, light icons on dark themes. Pass [lightSystemBars] explicitly
      * for windows whose bar area does not match the theme's lightness (e.g. the blue About
-     * screen).
+     * screen). [enforceNavigationBarContrast] keeps the platform scrim behind three-button
+     * navigation; turn it off for windows whose own background already belongs under the bar.
      */
     @JvmStatic
     @JvmOverloads
-    fun applyEdgeToEdge(activity: ComponentActivity, lightSystemBars: Boolean = isLightTheme(activity)) {
+    fun applyEdgeToEdge(
+        activity: ComponentActivity,
+        lightSystemBars: Boolean = isLightTheme(activity),
+        enforceNavigationBarContrast: Boolean = true
+    ) {
         val style = if (lightSystemBars) {
             SystemBarStyle.light(Color.TRANSPARENT, NAVIGATION_BAR_DARK_SCRIM)
         } else {
             SystemBarStyle.dark(Color.TRANSPARENT)
         }
         activity.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+        // enableEdgeToEdge turns contrast enforcement off for explicit styles. The platform only draws its scrim
+        // behind three-button navigation, so gesture navigation keeps a transparent bar.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            activity.window.isNavigationBarContrastEnforced = enforceNavigationBarContrast
+        }
     }
 
     /**
@@ -61,10 +71,13 @@ object SystemBarUtils {
     ) {
         rootView?.let {
             ViewCompat.setOnApplyWindowInsetsListener(it) { view, windowInsets ->
-                val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-                // Horizontal insets only: the toolbar and content handle top and bottom.
-                view.setPadding(systemBars.left, 0, systemBars.right, 0)
-                windowInsets
+                val sides = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                )
+                // Horizontal insets only: the toolbar and content handle top and bottom. What the padding takes is
+                // taken from the insets too, or a child that reads them, such as a snackbar, keeps clear of it twice.
+                view.setPadding(sides.left, 0, sides.right, 0)
+                windowInsets.inset(sides.left, 0, sides.right, 0)
             }
         }
         toolbar?.let {

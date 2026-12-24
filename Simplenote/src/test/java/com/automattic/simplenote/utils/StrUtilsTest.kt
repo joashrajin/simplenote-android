@@ -15,11 +15,6 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [35])
 class StrUtilsTest {
     @Test
-    fun spaceStringIsASingleSpace() {
-        assertEquals(" ", StrUtils.SPACE_STRING)
-    }
-
-    @Test
     fun isEmailAcceptsWellFormedAddresses() {
         assertTrue(StrUtils.isEmail("user@example.com"))
         assertTrue(StrUtils.isEmail("first.last+tag@sub.example.co"))

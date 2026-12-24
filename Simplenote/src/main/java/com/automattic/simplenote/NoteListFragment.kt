@@ -1331,12 +1331,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
-    // Whether [shown] is a search or another list than [filter]'s. A renamed tag's list is still the same one.
+    // Whether [shown] is a search or another list than [filter]'s. A renamed tag's list is still the same one, but
+    // only while it has rows: that an empty one has none says nothing about the tag it may have been merged into.
     private fun isLeftBehind(shown: NoteSearchRequest, filter: NoteFilter): Boolean {
         if (!shown.rawSearch.isNullOrBlank()) {
             return true
         }
-        val isRenamed = filter == renamedTag && shown.filter is NoteFilter.InTag
+        val isRenamed = filter == renamedTag && shown.filter is NoteFilter.InTag && currentItems.isNotEmpty()
         return !isRenamed && shown.filter != filter
     }
 

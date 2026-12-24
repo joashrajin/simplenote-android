@@ -1,8 +1,10 @@
 package com.automattic.simplenote
 
 import android.os.Looper
+import android.widget.TextView
 import androidx.lifecycle.Observer
 import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
@@ -205,6 +207,35 @@ class NotesActivitySearchPagesTest {
         // Not left to a comparison of the two lists, which takes long with thousands of notes.
         assertEquals(listOf(FIRST_ROWS), rowsAfterTheFirst)
     }
+
+    @Test
+    fun theRestOfASearchDoesNotMoveAScrolledList() {
+        // A long list before the search, and a rest that needs its own comparison or none.
+        makeTheSearchLong()
+        searchFirstRows("needle")
+        val list = fragment().requireView().findViewById<RecyclerView>(android.R.id.list)
+        list.scrollBy(0, list.height / 2)
+        shadowOf(Looper.getMainLooper()).idle()
+        val before = rowsInSight(list)
+        assertTrue("Scrolled", list.getChildAdapterPosition(list.getChildAt(0)) > 0)
+        var removed = 0
+        fragment().mNotesAdapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+            override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) {
+                removed += itemCount
+            }
+        })
+
+        waitUntil("the rest") { updates.any { it.searchSnapshot == "needle" && !it.isPartial } }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(NOTES + LONG_LIST, fragment().mNotesAdapter.itemCount)
+        assertEquals(before, rowsInSight(list))
+        assertEquals("Rows that gave way", 0, removed)
+    }
+
+    // Each row on screen, by the note's title and where it is.
+    private fun rowsInSight(list: RecyclerView) = (0 until list.childCount).map { list.getChildAt(it) }
+        .map { it.findViewById<TextView>(R.id.note_title).text.toString() to it.top }
 
     private fun fragment(): NoteListFragment = controller.get().getNoteListFragment()
 

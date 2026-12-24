@@ -1,7 +1,6 @@
 package com.simperium.android
 
 import android.database.Cursor
-import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import android.os.CancellationSignal
 import com.simperium.client.BucketObjectMissingException
@@ -35,13 +34,10 @@ class SearchStatements<T : Syncable>(
         database.rawQuery("SELECT 1 FROM objects WHERE bucket = ? AND key = ?", arrayOf(bucketName, key))
             .use { it.moveToFirst() }
 
-    /** The note as Simperium's own cursor would give it, or null if it isn't stored or is too long to read. */
+    /** The note as Simperium's own cursor would give it, or null if it isn't stored. */
     fun storedNote(key: String): T? = try {
         store.get(key)
     } catch (_: BucketObjectMissingException) {
-        null
-    } catch (_: SQLException) {
-        // Longer than a cursor window, which the bucket's own get() takes for a missing note.
         null
     }
 

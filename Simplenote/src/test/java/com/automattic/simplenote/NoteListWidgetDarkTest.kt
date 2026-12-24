@@ -18,6 +18,7 @@ import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.NotesRepository
 import com.simperium.Simperium
 import com.simperium.client.Bucket
+import com.simperium.client.Query
 import com.simperium.client.User
 import dagger.hilt.internal.GeneratedComponent
 import dagger.hilt.internal.GeneratedComponentManager
@@ -35,6 +36,7 @@ import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -132,6 +134,28 @@ class NoteListWidgetDarkTest {
         assertShowsTheEmptyMessage(root)
     }
 
+    // Reading the rows can take a while, and "no notes" meanwhile would look like the notes were gone.
+    @Test
+    fun signedInWithNotesShowsNoMessageBeforeTheRowsAreRead() {
+        app.noteCount = 1
+
+        val root = signedInViews().apply(app, FrameLayout(app))
+
+        assertEquals(View.VISIBLE, list(root).visibility)
+        assertEquals(View.GONE, message(root).visibility)
+    }
+
+    // The rows can reach the list with the update itself, and nothing then looks again at whether it is empty.
+    @Test
+    fun anEmptyListUpdatedAgainKeepsItsMessage() {
+        val root = signedInViews().apply(app, FrameLayout(app))
+        list(root).adapter = adapterWith()
+
+        signedInViews().reapply(app, root)
+
+        assertShowsTheEmptyMessage(root)
+    }
+
     @Test
     fun signedInWithNotesShowsTheList() {
         val root = signedInViews().apply(app, FrameLayout(app))
@@ -189,17 +213,26 @@ class NoteListWidgetDarkTest {
         var userStatus: User.Status = User.Status.AUTHORIZED
         lateinit var notesRepository: NotesRepository
 
+        // The notes the bucket has, for the provider's check that there are any.
+        var noteCount = 0
+        private val notesBucketMock = mock<Bucket<Note>>().also { bucket ->
+            val cursor = mock<Bucket.ObjectCursor<Note>> { on { count } doAnswer { noteCount } }
+            doAnswer { Query<Note>(bucket) }.whenever(bucket).query()
+            doReturn(cursor).whenever(bucket).searchObjects(any())
+        }
+
         private val userMock = mock<User> { on { status } doAnswer { userStatus } }
         private val simperiumMock = mock<Simperium> { on { user } doReturn userMock }
 
         fun reset() {
             userStatus = User.Status.AUTHORIZED
             notesRepository = mock()
+            noteCount = 0
         }
 
         private val component = object : GeneratedComponent, AppEntryPoint, NotesRepositoryEntryPoint {
             override fun simperium(): Simperium = simperiumMock
-            override fun notesBucket(): Bucket<Note> = mock()
+            override fun notesBucket(): Bucket<Note> = notesBucketMock
             override fun tagsBucket(): Bucket<Tag> = mock()
             override fun preferencesBucket(): Bucket<Preferences> = mock()
             override fun accountBucket(): Bucket<Account> = mock()

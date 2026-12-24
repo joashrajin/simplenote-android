@@ -2,7 +2,6 @@ package com.automattic.simplenote.repositories
 
 import android.database.Cursor
 import android.database.CursorWrapper
-import android.database.MergeCursor
 import android.database.sqlite.SQLiteException
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
@@ -20,6 +19,7 @@ import com.automattic.simplenote.models.readAgainWhileRowsChange
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SortOrder
+import com.automattic.simplenote.utils.JoinedRows
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.simperium.android.SearchStatements
 import com.simperium.client.Bucket
@@ -139,7 +139,7 @@ class SimperiumNotesRepository @Inject constructor(
                 }
                 cursor.moveToPosition(-1)
                 if (missing.isNotEmpty()) {
-                    cursor = MergeCursor(arrayOf(cursor, statements.rowsOfKeys(query, missing.toList(), signal)))
+                    cursor = JoinedRows(cursor, statements.rowsOfKeys(query, missing.toList(), signal))
                 }
                 // Read while cancelling can still stop it.
                 cursor.count

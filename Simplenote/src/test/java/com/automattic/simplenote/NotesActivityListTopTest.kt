@@ -7,6 +7,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.appcompat.widget.SearchView
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -26,10 +27,14 @@ import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.PrefUtils
+import com.google.android.material.chip.Chip
 import com.simperium.client.Bucket
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import java.time.Duration
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -51,9 +56,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowChoreographer
-import java.time.Duration
-import java.util.concurrent.Executor
-import java.util.concurrent.atomic.AtomicInteger
 
 /** The note list stays at its top, with more notes than fit on the screen, and keeps its place once scrolled. */
 @HiltAndroidTest
@@ -257,6 +259,65 @@ class NotesActivityListTopTest {
     }
 
     @Test
+    fun aSearchOpenedFromAnEmptyTagDoesNotSayThatNothingWasFound() {
+        tagRows = emptyList()
+        launch()
+        selectWorkTag()
+        gate = CompletableDeferred()
+
+        searchItem().expandActionView()
+
+        assertReading()
+    }
+
+    @Test
+    fun aClearedSearchThatFoundNothingDoesNotSayThatNothingWasFound() {
+        launch()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        val search = field<SearchView>("mSearchView")
+        search.setQuery("nothing", true)
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        search.setQuery("", false)
+
+        assertReading()
+    }
+
+    @Test
+    fun aSearchWidenedFromAnEmptyTagDoesNotSayThatNothingWasFound() {
+        tagRows = emptyList()
+        launch()
+        selectWorkTag()
+        searchItem().expandActionView()
+        await(notes)
+        tagChip().performClick()
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        tagChip().performClick()
+
+        assertReading()
+    }
+
+    @Test
+    fun aSearchThatFoundNothingKeepsSayingSoDuringASync() {
+        launch()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        fragment().searchNotes("nothing", true)
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        activity().onNotesChanged()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
     fun theRowsOfAListLeftBehindGiveWayWhenTheNextOneTakesAWhile() {
         launch()
         activity().selectTrashTag()
@@ -284,6 +345,38 @@ class NotesActivityListTopTest {
 
         assertTrue(rowList.isShown)
         assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun aMenuRebuiltDuringASearchThatFoundNothingDoesNotHideThatItDid() {
+        launch()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        field<SearchView>("mSearchView").setQuery("nothing", true)
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        activity().invalidateOptionsMenu()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertFalse(isLoadingShown())
+    }
+
+    private fun assertReading() {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertFalse(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertTrue(isLoadingShown())
+    }
+
+    private fun tagChip(): Chip {
+        ScreenshotHarness.settle()
+        fun chips(view: View): List<Chip> = when (view) {
+            is Chip -> listOf(view)
+            is ViewGroup -> (0 until view.childCount).flatMap { chips(view.getChildAt(it)) }
+            else -> emptyList()
+        }
+        return chips(activity().window.decorView).single { "work" in it.text }
     }
 
     @Test
@@ -593,6 +686,42 @@ class NotesActivityListTopTest {
 
         val second = fragment().mNotesAdapter.currentList.indexOfFirst { it.item.simperiumKey == "note11" }
         assertEquals(secondTop, layoutManager().findViewByPosition(second)?.top)
+    }
+
+    @Test
+    fun aNoteInSightThatMovesToTheTopDoesNotTakeTheListWithIt() {
+        launch()
+        scrollTo(10, offset = -40)
+
+        // As when it is pinned, or edited under the last modified order.
+        refresh(listOf("note11") + (notes - "note11"))
+
+        assertEquals(11, layoutManager().findFirstVisibleItemPosition())
+        assertEquals(-40, layoutManager().findViewByPosition(11)?.top)
+    }
+
+    @Test
+    fun twoNotesInSightThatMoveToTheTopDoNotTakeTheListWithThem() {
+        launch()
+        // One row down, where the first one moves as far as the two that pass it.
+        scrollTo(1, offset = -40)
+
+        refresh(listOf("note2", "note3") + (notes - "note2" - "note3"))
+
+        assertEquals(3, layoutManager().findFirstVisibleItemPosition())
+        assertEquals(-40, layoutManager().findViewByPosition(3)?.top)
+    }
+
+    @Test
+    fun theNextNoteKeepsThePlaceWhenTheFirstAndTheThirdMoveDown() {
+        launch()
+        scrollTo(10, offset = -40)
+        val secondTop = layoutManager().findViewByPosition(11)!!.top
+
+        refresh(notes - "note10" - "note12" + "note10" + "note12")
+
+        assertEquals(secondTop, layoutManager().findViewByPosition(10)?.top)
+        assertEquals("note11", fragment().mNotesAdapter.currentList[10].item.simperiumKey)
     }
 
     @Test

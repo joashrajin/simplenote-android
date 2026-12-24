@@ -620,6 +620,32 @@ class NoteListViewModelTest {
     }
 
     @Test
+    fun theRestOfAShortSearchIsReadWithoutAPause() {
+        notesRepository.textSearches.add(FakeTextSearch(numberedKeys(500)))
+        val shown = shownLists()
+
+        viewModel.searchNotes("needle", isSubmit = true)
+        runCurrent()
+
+        assertEquals(listOf(50, 500), shown.map { it.items.size })
+        assertTrue(shown.first().isPartial)
+        assertFalse(shown.last().isPartial)
+    }
+
+    @Test
+    fun theRestOfALongerSearchIsReadAfterThePause() {
+        notesRepository.textSearches.add(FakeTextSearch(numberedKeys(501)))
+        val shown = shownLists()
+
+        viewModel.searchNotes("needle", isSubmit = true)
+        advanceTimeBy(299)
+        assertEquals(listOf(50), shown.map { it.items.size })
+
+        advanceUntilIdle()
+        assertEquals(listOf(50, 501), shown.map { it.items.size })
+    }
+
+    @Test
     fun aSearchThatFitsTheFirstRowsIsShownOnce() {
         notesRepository.textSearches.add(FakeTextSearch(numberedKeys(50)))
         val shown = shownLists()
@@ -632,8 +658,8 @@ class NoteListViewModelTest {
     }
 
     @Test
-    fun theRestOfASearchIsNotReadWhileKeysKeepComing() {
-        val first = FakeTextSearch(numberedKeys(120))
+    fun theRestOfALongSearchIsNotReadWhileKeysKeepComing() {
+        val first = FakeTextSearch(numberedKeys(600))
         notesRepository.textSearches.add(first)
         notesRepository.textSearches.add(FakeTextSearch(numberedKeys(10)))
 
@@ -701,6 +727,81 @@ class NoteListViewModelTest {
         advanceUntilIdle()
 
         assertEquals(search.keys - "n0070", viewModel.noteList.value?.items?.map { it.simperiumKey })
+    }
+
+    @Test
+    fun aSearchWithAPartThatCannotBeReadIsThenReadWhole() {
+        val keys = numberedKeys(120)
+        notesRepository.textSearches.add(
+            FakeTextSearch(keys) { asked ->
+                check(asked.first() == keys.first()) { "Couldn't read row 0, col 0 from CursorWindow" }
+                asked
+            }
+        )
+        val another = FakeTextSearch(keys)
+        notesRepository.textSearches.add(another)
+        val rows = keys.map { CursorRow(key = it, note = mockNote(it), title = it, contentPreview = "") }
+        notesRepository.results.add(NoteQueryResult.Notes(cursorWithRows(rows, includeSearchColumns = false), "needle"))
+        val shown = shownLists()
+
+        viewModel.searchNotes("needle", isSubmit = true)
+        advanceUntilIdle()
+
+        assertEquals(listOf(50, 120), shown.map { it.items.size })
+        assertFalse(shown.last().isPartial)
+        assertEquals(1, notesRepository.requests.size)
+        assertTrue(another.reads.isEmpty())
+    }
+
+    @Test
+    fun theSearchKeyLeavesTheReadOfTheSameResultsRunning() {
+        val rest = CompletableDeferred<Unit>()
+        val search = FakeTextSearch(numberedKeys(120), restGate = rest)
+        notesRepository.textSearches.add(search)
+        notesRepository.textSearches.add(FakeTextSearch(numberedKeys(10)))
+        val shown = shownLists()
+
+        viewModel.searchNotes("needle", isSubmit = false)
+        advanceUntilIdle()
+        viewModel.searchNotes("needle", isSubmit = true)
+        runCurrent()
+        rest.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(50, 120), shown.map { it.items.size })
+        assertEquals(0, search.cancelledReads)
+        assertEquals(1, notesRepository.textSearches.size)
+    }
+
+    @Test
+    fun theSearchKeyStartsAReadThatIsStillWaitingAtOnce() {
+        notesRepository.textSearches.add(FakeTextSearch(numberedKeys(10)))
+        notesRepository.textSearches.add(FakeTextSearch(numberedKeys(20)))
+
+        viewModel.searchNotes("needle", isSubmit = false)
+        runCurrent()
+        viewModel.searchNotes("needle", isSubmit = true)
+        runCurrent()
+        assertEquals(10, viewModel.noteList.value?.items?.size)
+        advanceUntilIdle()
+
+        assertEquals(1, notesRepository.textSearches.size)
+    }
+
+    @Test
+    fun theSearchKeyReadsAgainAfterTheSortOrderChanged() {
+        val first = FakeTextSearch(numberedKeys(120), restGate = CompletableDeferred())
+        notesRepository.textSearches.add(first)
+        notesRepository.textSearches.add(FakeTextSearch(numberedKeys(10)))
+
+        viewModel.searchNotes("needle", isSubmit = true)
+        advanceUntilIdle()
+        preferencesRepository.sort = SortOrder.MODIFIED_ASC
+        viewModel.searchNotes("needle", isSubmit = true)
+        advanceUntilIdle()
+
+        assertEquals(10, viewModel.noteList.value?.items?.size)
+        assertEquals(1, first.cancelledReads)
     }
 
     private fun numberedKeys(count: Int) = List(count) { "n%04d".format(it) }

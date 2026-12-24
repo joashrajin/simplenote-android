@@ -135,6 +135,54 @@ class NotesActivitySearchPagesTest {
     }
 
     @Test
+    @Config(sdk = [35], qualifiers = "+sw800dp-w1280dp-h800dp-land")
+    fun trashingTheOpenNoteBelowTheFirstRowsOpensTheNextOne() {
+        makeTheSearchLong()
+        fragment().setNoteSelected(keys[100])
+        searchFirstRows("needle")
+
+        fragment().updateSelectionAfterTrashAction(listOf(keys[100]))
+
+        assertEquals(keys[101], openNote())
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "+sw800dp-w1280dp-h800dp-land")
+    fun removingTheOpenNoteBelowTheFirstRowsOpensTheNextOne() {
+        makeTheSearchLong()
+        fragment().setNoteSelected(keys[100])
+        searchFirstRows("needle")
+
+        val noteToOpen = fragment().beginLocalRemoval(listOf(keys[100]))
+        fragment().finishLocalRemoval(noteToOpen)
+
+        assertEquals(keys[101], noteToOpen)
+        assertEquals(keys[101], openNote())
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "+sw800dp-w1280dp-h800dp-land")
+    fun trashingARowOnScreenOpensTheOneAfterIt() {
+        // In the list from before the search, a note that doesn't match comes after this one.
+        val between: Note = application.mBuckets.notes.newObject("between")
+        between.content = "Nothing to find"
+        between.creationDate = Calendar.getInstance().apply {
+            add(Calendar.MINUTE, -4)
+            add(Calendar.SECOND, -30)
+        }
+        between.modificationDate = between.creationDate
+        between.save()
+        makeTheSearchLong(others = 1)
+        assertEquals(listOf(keys[3], "between"), updates.last().items.subList(3, 5).map { it.simperiumKey })
+        fragment().setNoteSelected(keys[100])
+        searchFirstRows("needle")
+
+        fragment().updateSelectionAfterTrashAction(listOf(keys[3]))
+
+        assertEquals(keys[4], openNote())
+    }
+
+    @Test
     fun theFirstRowsReplaceALongListAtOnce() {
         repeat(LONG_LIST) { index ->
             val note: Note = application.mBuckets.notes.newObject("other$index")
@@ -162,6 +210,36 @@ class NotesActivitySearchPagesTest {
 
     private fun viewModel(): NoteListViewModel =
         ReflectionHelpers.getField(fragment(), "mViewModel")
+
+    private fun searchFirstRows(text: String) {
+        updates.clear()
+        fragment().searchNotes(text, true)
+        // The rest of a long search is read after a pause, which this doesn't wait out.
+        waitUntil("the first rows") { updates.any { it.isPartial } }
+        Thread.sleep(100)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("The rest came too", updates.none { it.searchSnapshot == text && !it.isPartial })
+    }
+
+    // Over 500 matches, with the older notes after all the others.
+    private fun makeTheSearchLong(others: Int = 0) {
+        repeat(LONG_LIST) { index ->
+            val note: Note = application.mBuckets.notes.newObject("older$index")
+            note.content = "A needle in older note $index"
+            note.creationDate = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+            note.modificationDate = note.creationDate
+            note.save()
+        }
+        val total = NOTES + others + LONG_LIST
+        waitUntil("the older notes are stored") { application.mBuckets.notes.count() == total }
+        updates.clear()
+        viewModel().refreshList(NoteFilter.AllNotes, false)
+        waitUntil("the list with them") { updates.any { it.items.size == total } }
+    }
+
+    // The note the list has selected for the pane, or is about to.
+    private fun openNote(): String? = ReflectionHelpers.getField<String?>(fragment(), "pendingSelectedNoteId")
+        ?: ReflectionHelpers.getField<String?>(fragment(), "activatedNoteId")
 
     private fun search(text: String, then: () -> Unit = {}) {
         updates.clear()

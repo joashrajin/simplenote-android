@@ -16,6 +16,7 @@ import com.automattic.simplenote.search.SortOrder
 import com.simperium.android.SearchStatements
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.Ghost
 import com.simperium.client.GhostStorageProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -195,6 +197,19 @@ class TextSearchTest {
         val search = repository.openTextSearch(request("needle"))!!
 
         search.rows(listOf("long")).use { rows ->
+            assertTrue(rows.moveToNext())
+            assertNull(rows.getObject())
+        }
+    }
+
+    @Test
+    fun aSyncedCopyTooLongToReadDoesNotEndTheSearch() = runBlocking {
+        val copy = JSONObject().put(Note.CONTENT_PROPERTY, "a very long tail ".repeat(200_000))
+        ReflectionHelpers.getField<GhostStorageProvider>(bucket, "mGhostStore")
+            .saveGhost(bucket, Ghost(key(1), 1, copy))
+        val search = repository.openTextSearch(request("needle"))!!
+
+        search.rows(listOf(key(1))).use { rows ->
             assertTrue(rows.moveToNext())
             assertNull(rows.getObject())
         }

@@ -12,7 +12,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -156,10 +155,6 @@ class UpstreamPasscodeUpgradeTest {
         assertUnlockScreenShownOnFirstActivity()
     }
 
-    @Ignore(
-        "FINDING: upstream 2.40 reads a 2014 DES PIN with any symmetric salt; the fork only accepts " +
-            "one hard-coded salt, so other DES PINs are locked out with no way to reset. Decision for Joey.",
-    )
     @Test
     fun desPinFromThe2014LibraryStillUnlocks() {
         // PasscodeLock-Android's published example salt; the app's real salt was a private build value.

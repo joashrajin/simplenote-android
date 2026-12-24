@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.viewpager.widget.PagerAdapter
+import androidx.viewpager.widget.ViewPager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -56,6 +57,29 @@ class NoteEditorViewPagerTest {
 
         assertEquals(0, pager.currentItem)
         assertTrue(interceptsHorizontalSwipe(pager))
+    }
+
+    @Test
+    fun aDragUnderWayEndsWhenPagingIsSwitchedOff() {
+        val pager = createPager().apply { isPagingEnabled = true }
+        layoutPager(pager)
+        var scrollState = ViewPager.SCROLL_STATE_IDLE
+        pager.addOnPageChangeListener(object : ViewPager.SimpleOnPageChangeListener() {
+            override fun onPageScrollStateChanged(state: Int) {
+                scrollState = state
+            }
+        })
+        val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 750f, 300f, 0)
+        val move = MotionEvent.obtain(0L, 16L, MotionEvent.ACTION_MOVE, 250f, 300f, 0)
+        pager.onTouchEvent(down)
+        pager.onTouchEvent(move)
+        assertEquals(ViewPager.SCROLL_STATE_DRAGGING, scrollState)
+
+        pager.isPagingEnabled = false
+        down.recycle()
+        move.recycle()
+
+        assertEquals(ViewPager.SCROLL_STATE_SETTLING, scrollState)
     }
 
     private fun createPager(): TestNoteEditorViewPager {

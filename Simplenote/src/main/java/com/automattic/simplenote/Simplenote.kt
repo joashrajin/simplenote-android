@@ -30,6 +30,7 @@ import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SyncWorker
+import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.crashlogging.CrashLoggingInitializer
 import com.simperium.Simperium
 import com.simperium.android.WebSocketManager
@@ -84,6 +85,9 @@ class Simplenote : Application(), HeartbeatListener {
     override fun onCreate() {
         super.onCreate()
         sInstance = this
+        // Before any screen is attached: a night mode set later, in a screen's onCreate, is only patched into that
+        // screen's resources, and loading the process's first WebView undoes the patch.
+        ThemeUtils.applyNightMode(this)
 
         val appLock = SimplenoteAppLock(this)
         AppLockManager.getInstance().setCurrentAppLock(appLock)

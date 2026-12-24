@@ -1044,9 +1044,13 @@ class NoteEditorFragment :
     private fun showStoredNoteChangedWhileAway(storedNote: Note) {
         val contentEditText = mContentEditText ?: return
 
-        if ((!isResumed && !isBehindPreviewTab()) || mIsLoadingNote ||
-            mNote?.simperiumKey != storedNote.simperiumKey
-        ) {
+        if (!isResumed && !isBehindPreviewTab()) {
+            // This read goes unshown, so a save must go on counting the editor as not having what changed elsewhere.
+            mIsCheckingStoredNote = true
+            return
+        }
+
+        if (mIsLoadingNote || mNote?.simperiumKey != storedNote.simperiumKey) {
             return
         }
 

@@ -673,6 +673,28 @@ class EditorRemoteChangeTest {
     }
 
     @Test
+    fun aChangeMergedIntoAPausedEditorThatDroppedItsReadGetsNoSecondNote() {
+        app.open(NOTE)
+        app.controller.pause().stop()
+        app.changesToEditor.isHolding = true
+        app.controller.restart().resume()
+        app.idle()
+        app.controller.pause()
+        app.settle()
+        assertTrue("the read is dropped", ReflectionHelpers.getField<Boolean>(app.pane(), "mIsCheckingStoredNote"))
+
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.settle()
+        app.type(" Mine.")
+        app.controller.stop()
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph. Mine.")
+        assertEquals(emptyList<String>(), app.otherNotes())
+    }
+
+    @Test
     fun aHalfTypedTagAfterASpaceIsNotAddedByAChange() {
         app.open(NOTE)
         tagInput().requestFocus()

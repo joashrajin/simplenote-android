@@ -5,6 +5,7 @@ import com.google.android.material.tabs.TabLayout
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
@@ -91,6 +92,33 @@ class EditorRemoteChangeBehindPreviewTest {
         app.settle()
 
         assertEverywhere("$NOTE Typing more.")
+    }
+
+    @Test
+    fun aReadThatAnswersWhilePausedBehindPreviewIsStillShown() {
+        openWithMarkdown()
+        selectPreview()
+        app.settle()
+        app.controller.pause().stop()
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.settle()
+        app.changesToEditor.isHolding = true
+        app.controller.restart().resume().visible()
+        app.idle()
+        app.controller.pause()
+        app.settle()
+
+        assertFalse(ReflectionHelpers.getField<Boolean>(app.pane(), "mIsCheckingStoredNote"))
+        app.controller.resume()
+        app.activity.findViewById<TabLayout>(R.id.tabs).getTabAt(0)!!.select()
+        app.settle()
+        app.type(" Mine.")
+        app.pane().saveNoteNow()
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph. Mine.")
+        assertEquals(emptyList<String>(), app.otherNotes())
     }
 
     private fun openWithMarkdown() {

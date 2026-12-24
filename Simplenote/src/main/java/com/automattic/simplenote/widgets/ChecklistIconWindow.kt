@@ -6,11 +6,12 @@ import android.text.Editable
 import android.text.Layout
 import android.text.Spannable
 import android.text.style.ScaleXSpan
+import com.automattic.simplenote.utils.ChecklistUtils
 
 /**
- * Decides which checklists of the editor keep a [CenteredImageSpan] checkbox. Only the ones around the visible area
- * do: every [CenteredImageSpan] after the cursor is an UpdateLayout span, so DynamicLayout reflows its paragraph
- * twice per keystroke for each of them.
+ * Gives the checklists of the editor their [CenteredImageSpan] checkboxes. All of them keep one, unless the layout
+ * hears of every icon that moves: every [CenteredImageSpan] after the cursor is an UpdateLayout span, so DynamicLayout
+ * then reflows its paragraph twice per keystroke for each of them, and only the ones around the visible area keep one.
  */
 class ChecklistIconWindow(private val context: Context) {
 
@@ -145,6 +146,36 @@ class ChecklistIconWindow(private val context: Context) {
         val at = (firstChange until paragraphEnd).firstOrNull { editable[it].isLetterOrDigit() }
             ?: (firstChange - 1 downTo 0).firstOrNull { editable[it].isLetterOrDigit() }
             ?: return false
+        return stretchForAMoment(editable, layout, at)
+    }
+
+    /**
+     * As [changeLineCountForAMoment], for the first paragraph that can wrap, so that every line that can have moved
+     * counts as moved. Returns false too when a line above that paragraph, other than the first one, draws something.
+     */
+    fun changeLineCountAtTheTop(editable: Editable, layout: Layout): Boolean {
+        var start = 0
+        while (start < editable.length) {
+            val end = editable.indexOf('\n', start).let { if (it < 0) editable.length else it }
+            // A character alone in its paragraph stays on one line however wide it is.
+            val at = if (end - start > 1) (start until end).firstOrNull { editable[it].canBeStretched() } else null
+            if (at != null) {
+                return stretchForAMoment(editable, layout, at)
+            }
+            // The first line is always at the top. Any other can have moved, and would not count as moved.
+            if (start > 0 && end > start) {
+                break
+            }
+            start = end + 1
+        }
+        return false
+    }
+
+    /** A checkbox is a no-break space under its icon, which sets the width itself. */
+    private fun Char.canBeStretched() =
+        !isWhitespace() && !isSurrogate() && this != ChecklistUtils.CHAR_NO_BREAK_SPACE
+
+    private fun stretchForAMoment(editable: Editable, layout: Layout, at: Int): Boolean {
         val paragraphStart = editable.lastIndexOf('\n', at) + 1
         val nextBreak = editable.indexOf('\n', at).let { if (it < 0) editable.length else it }
         if (nextBreak - paragraphStart > editable.length / LARGEST_REFLOWED_PART) {

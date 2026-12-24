@@ -106,13 +106,17 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     private val mChecklistIconWindowHandler = Handler(Looper.getMainLooper())
     private var mChecklistIconWindowUpdate: Runnable? = null
     private val mChecklistScrollListener =
-        ViewTreeObserver.OnScrollChangedListener { scheduleChecklistIconWindowUpdate() }
+        ViewTreeObserver.OnScrollChangedListener {
+            if (keepsEveryIcon()) noteCursorReached() else scheduleChecklistIconWindowUpdate()
+        }
     private val mChecklistViewportListener =
         View.OnLayoutChangeListener { view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (bottom - top != oldBottom - oldTop || right - left != oldRight - oldLeft) {
-                // A keyboard opening over a cursor that was in view has to bring it back. The editor is not measured
-                // again for that, so the update below does it.
-                if (isCursorInView(view as NestedScrollView, oldBottom - oldTop)) {
+                // A keyboard opening over a cursor that was in view has to bring it back, as does one opening during a
+                // scroll to the cursor. The editor is not measured again for that, so the update below does it. With
+                // a window of icons, the ones arriving aim that scroll again.
+                val wasInView = isCursorInView(view as NestedScrollView, oldBottom - oldTop)
+                if (wasInView || (keepsEveryIcon() && mFollowingCursor)) {
                     mFollowCursorAtIconUpdate = true
                     mKeepScrollPosition = false
                 }
@@ -133,6 +137,16 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     }
     private var mChecklistViewport: View? = null
     private var mChecklistIconPinnedLimit = -1
+    private var mLayoutHearsIconMoves = false
+    private var mDrawnLayout: Layout? = null
+    private var mDrawnLineCount = 0
+    private var mDrawnHeight = 0
+    private var mDrawnChangeCount = 0
+    private var mIsMovingBlocks = false
+    private val mBlockPositionListener = ViewTreeObserver.OnPreDrawListener {
+        moveBlocksThatTextViewLeavesBehind()
+        true
+    }
     private val mReleaseChecklistIconHold = Runnable {
         mChecklistIconPinnedLimit = -1
         scheduleChecklistIconWindowUpdate()
@@ -218,6 +232,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
     private fun setLinkTokenizer() {
         setEmojiCompatEnabled(false)
+        setEditableFactory(IconQuietText.Factory())
         val tokenizer = LinkTokenizer()
         mTokenizer = tokenizer
         setOnItemClickListener(this)
@@ -353,7 +368,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         editable.filters = arrayOf<InputFilter>()
         mChecklistUndoKeeper?.setRecording(false)
         try {
-            convertChecklists(start, count)
+            convertChecklists(start, count, isWholeNote = start == 0 && count == editable.length)
         } finally {
             mChecklistUndoKeeper?.setRecording(true)
             editable.filters = filters
@@ -476,6 +491,13 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         return scrolled
     }
 
+    /** The stretch that moves TextView's blocks is off again before anything measures, so it needs no layout. */
+    override fun requestLayout() {
+        if (!mIsMovingBlocks) {
+            super.requestLayout()
+        }
+    }
+
     override fun onPreDraw(): Boolean {
         val draw = super.onPreDraw()
         mKeepScrollPosition = false
@@ -509,6 +531,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         val observer = viewTreeObserver
         mChecklistViewTreeObserver = observer
         observer.addOnScrollChangedListener(mChecklistScrollListener)
+        observer.addOnPreDrawListener(mBlockPositionListener)
         // A taller viewport exposes checklists without any scroll event: rotation, the keyboard going away.
         mChecklistViewport = findChecklistScrollView()
         val viewport = mChecklistViewport
@@ -526,6 +549,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         val observer = mChecklistViewTreeObserver
         if (observer != null) {
             observer.removeOnScrollChangedListener(mChecklistScrollListener)
+            observer.removeOnPreDrawListener(mBlockPositionListener)
             mChecklistViewTreeObserver = null
         }
         val viewport = mChecklistViewport
@@ -842,7 +866,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         }
     }
 
-    private fun convertChecklists(start: Int, count: Int) {
+    private fun convertChecklists(start: Int, count: Int, isWholeNote: Boolean = false) {
         // Each replacement is reported to the text watchers, and one of them converts after a change. A conversion
         // started from there would move the text under the offsets the running one is working through.
         if (mIsConvertingChecklists) {
@@ -881,9 +905,19 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
                 ThemeUtils.getColorResourceFromAttribute(context, R.attr.colorOnSurfaceVariant),
                 paraStart,
                 paraEnd
-            ) {
+            ) { boxCount ->
                 hasMatches = true
                 sortSpans(editable)
+                // For many checklists, or where a partial reflow drops line spacing, one new layout afterwards costs
+                // less than a reflow per checklist, and is in fewer blocks to draw.
+                val isBulk = boxCount >= CHECKLIST_ICON_BULK_CHANGE || Build.VERSION.SDK_INT < Build.VERSION_CODES.P
+                if (isWholeNote && isBulk && layout != null && keepsEveryIcon()) {
+                    fixLineSpacing()
+                    // Without line spacing that keeps the layout, which then has to go on following the text.
+                    if (layout == null) {
+                        (editable as IconQuietText).forgetLayouts()
+                    }
+                }
             }
         } catch (e: Exception) {
             if (!mHasReportedChecklistException) {
@@ -902,8 +936,8 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     }
 
     /**
-     * Keeps a [CenteredImageSpan] checkbox only for the checklists around the visible area. Every other
-     * [CenteredImageSpan] is an UpdateLayout span, so DynamicLayout reflows its paragraph twice per keystroke.
+     * Gives every checklist a [CenteredImageSpan] checkbox. Where the text cannot keep the moves of those icons from
+     * the layout, only the checklists around the visible area keep theirs.
      *
      * <p>The update is posted rather than run inline because [processChecklists] is called from inside a text change,
      * where adding or removing a span re-enters DynamicLayout's span watchers. Posting also coalesces the several
@@ -940,11 +974,12 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         // Without a scrolling ancestor there is no viewport to window against, so every checklist keeps its icon.
         val scrollView = findChecklistScrollView()
         var limit = editable.length
-        if (scrollView != null) {
+        val keepsEveryIcon = keepsEveryIcon()
+        if (scrollView != null && !keepsEveryIcon) {
             limit = checklistIconLimitAt(scrollView, scrollView.scrollY, editable.length)
         }
 
-        if (mChecklistIconPinnedLimit >= 0) {
+        if (mChecklistIconPinnedLimit >= 0 && !keepsEveryIcon) {
             if (layout == null) {
                 // There is no window to compute, so icons are only added, up to the hold, until the layout is back.
                 // Adding all of them would have the scroll that follows take them away again.
@@ -1005,6 +1040,64 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             // Records every block again, which costs far more on a long note.
             setShadowLayer(shadowRadius, shadowDx, shadowDy, shadowColor)
         }
+    }
+
+    /**
+     * TextView records its text in blocks and, when the layout changes, moves the ones it takes to have shifted. It
+     * misses some where a line's height changes and the number of lines does not, as when a checkbox comes or goes,
+     * and where the text changes several times between two frames, as with a paste or Enter in a list. Reflowing a
+     * paragraph at the top then makes it move every block, which records hardly any again. A window of icons sees to
+     * its own.
+     */
+    private fun moveBlocksThatTextViewLeavesBehind() {
+        val quietText = text as? IconQuietText
+        if (quietText == null || !keepsEveryIcon()) return
+        val current = layout
+        val lineCount = current?.lineCount ?: 0
+        val height = current?.height ?: 0
+        val changes = quietText.changeCount - mDrawnChangeCount
+        val isMoved = lineCount != mDrawnLineCount || height != mDrawnHeight
+        val isMissed = isMoved && (lineCount == mDrawnLineCount || changes > 1)
+        val isSameLayout = current === mDrawnLayout
+        mDrawnLayout = current
+        mDrawnLineCount = lineCount
+        mDrawnHeight = height
+        mDrawnChangeCount = quietText.changeCount
+        // Up to Android 8.1 a partial reflow drops line spacing, so there every block is recorded again instead.
+        if (current != null && isSameLayout && isMissed && !moveEveryBlock(quietText, current)) {
+            setShadowLayer(shadowRadius, shadowDx, shadowDy, shadowColor)
+        }
+    }
+
+    private fun moveEveryBlock(editable: Editable, layout: Layout): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return false
+        }
+        mIsMovingBlocks = true
+        return try {
+            ensureChecklistIconWindow().changeLineCountAtTheTop(editable, layout)
+        } finally {
+            mIsMovingBlocks = false
+        }
+    }
+
+    /** A scroll to the cursor that has arrived is over, so a later resize leaves the note where it was scrolled. */
+    private fun noteCursorReached() {
+        if (!mFollowingCursor) return
+        val viewport = findChecklistScrollView()
+        if (viewport != null && isCursorInView(viewport, viewport.height)) {
+            mFollowingCursor = false
+        }
+    }
+
+    /**
+     * Icons past the visible area cost nothing while the text keeps their moves from the layout. Without a layout there
+     * is no telling, so the answer is what the last one gave.
+     */
+    private fun keepsEveryIcon(): Boolean {
+        val quietText = text as? IconQuietText ?: return false
+        if (layout != null) mLayoutHearsIconMoves = !quietText.isQuiet
+        return !mLayoutHearsIconMoves
     }
 
     private fun ensureChecklistIconWindow(): ChecklistIconWindow =

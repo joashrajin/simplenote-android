@@ -87,7 +87,7 @@ object ChecklistUtils {
         uncheckedColor: Int,
         rangeStart: Int = 0,
         rangeEnd: Int = editable.length,
-        beforeReplace: (() -> Unit)? = null
+        beforeReplace: ((boxCount: Int) -> Unit)? = null
     ): Int {
         val safeStart = rangeStart.coerceIn(0, editable.length)
         val safeEnd = rangeEnd.coerceIn(safeStart, editable.length)
@@ -104,7 +104,7 @@ object ChecklistUtils {
         val boxes = (checked.map { it to checkedColor } + unchecked.map { it to uncheckedColor })
             .sortedBy { it.first.start }
 
-        beforeReplace?.invoke()
+        beforeReplace?.invoke(boxes.size)
 
         var removed = 0
         for ((match, _) in boxes) {

@@ -3,8 +3,6 @@ package com.automattic.simplenote.widgets
 import android.app.Activity
 import android.app.Application
 import android.content.Context
-import android.graphics.RecordingCanvas
-import android.graphics.RenderNode
 import android.os.Looper
 import android.text.DynamicLayout
 import android.text.style.ScaleXSpan
@@ -14,7 +12,6 @@ import android.widget.TextView
 import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.utils.ThemeUtils
-import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -25,6 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 
 /**
  * On screen the editor draws its text from blocks it has recorded before. DynamicLayout moves those blocks only when a
@@ -145,7 +143,7 @@ class SimplenoteEditTextCachedTextTest {
         activity.setTheme(ThemeUtils.getStyle(app))
         controller.setup()
         val scroll = NestedScrollView(activity)
-        val editor = SimplenoteEditText(activity)
+        val editor = SimplenoteEditText(activity).withIconWindow()
         editor.setText((1..LINES).joinToString("\n") { if (it % 2 == 0) "- [ ] $item" else plain })
         scroll.addView(editor)
         activity.setContentView(scroll, FrameLayout.LayoutParams(WIDTH, HEIGHT))
@@ -188,30 +186,6 @@ class SimplenoteEditTextCachedTextTest {
         return text.getSpans(0, text.length, CenteredImageSpan::class.java).size
     }
 
-    /** Draws a frame and returns the first line of every recorded block that is not where the layout puts it. */
-    private fun linesDrawnElsewhere(editor: SimplenoteEditText): List<Int> {
-        val textEditor = requireNotNull(field(TextView::class.java, editor, "mEditor"))
-        val layout = editor.layout as DynamicLayout
-        val frame = RenderNode("frame")
-        // Taller than the text, so that every block is drawn however the editor was last measured.
-        frame.setPosition(0, 0, editor.width, layout.height * 2)
-        val canvas: RecordingCanvas = frame.beginRecording()
-        val draw = textEditor.javaClass.declaredMethods.single { it.name == "drawHardwareAccelerated" }
-        draw.isAccessible = true
-        draw.invoke(textEditor, canvas, layout, null, null, null, editor.paint, 0, false)
-        frame.endRecording()
-
-        val lastLines = blocks(layout, "getBlockEndLines") as IntArray
-        val slots = blocks(layout, "getBlockIndices") as IntArray
-        val recorded = field(textEditor.javaClass, textEditor, "mTextRenderNodes") as Array<*>
-        return (0 until blocks(layout, "getNumberOfBlocks") as Int).mapNotNull { block ->
-            val firstLine = if (block == 0) 0 else lastLines[block - 1] + 1
-            val node = requireNotNull(recorded.getOrNull(slots[block])) { "Line $firstLine was never drawn" }
-            val drawn = field(node.javaClass, node, "renderNode") as RenderNode
-            firstLine.takeIf { drawn.top != layout.getLineTop(firstLine) }
-        }
-    }
-
     private fun isToBeRecordedAgain(editor: SimplenoteEditText, line: Int): Boolean {
         val textEditor = requireNotNull(field(TextView::class.java, editor, "mEditor"))
         val layout = editor.layout as DynamicLayout
@@ -223,12 +197,6 @@ class SimplenoteEditTextCachedTextTest {
         }
         return field(node.javaClass, node, "isDirty") as Boolean
     }
-
-    private fun field(owner: Class<*>, target: Any, name: String): Any? =
-        owner.getDeclaredField(name).apply { isAccessible = true }.get(target)
-
-    private fun blocks(layout: DynamicLayout, getter: String): Any =
-        requireNotNull(DynamicLayout::class.java.getDeclaredMethod(getter).apply { isAccessible = true }.invoke(layout))
 
     private companion object {
         const val LINES = 60

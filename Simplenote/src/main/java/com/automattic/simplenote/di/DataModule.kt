@@ -1,6 +1,7 @@
 package com.automattic.simplenote.di
 
 import android.content.Context
+import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.SimperiumBuckets
 import com.automattic.simplenote.SyncTimes
@@ -18,10 +19,13 @@ import com.automattic.simplenote.repositories.SimperiumAccountRepository
 import com.automattic.simplenote.repositories.SimperiumCollaboratorsRepository
 import com.automattic.simplenote.repositories.SimperiumNotesRepository
 import com.automattic.simplenote.repositories.SimperiumPreferencesRepository
+import com.automattic.simplenote.repositories.SimperiumSyncStatusRepository
 import com.automattic.simplenote.repositories.SimperiumTagsRepository
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.utils.crashlogging.CrashLoggingInitializer
 import com.simperium.Simperium
+import com.simperium.android.GuardedAndroidClient
 import com.simperium.client.Bucket
 import dagger.Binds
 import dagger.Module
@@ -43,21 +47,33 @@ abstract class DataModule {
         // buckets are constructed, as it was when onCreate initialized it before all bucket work.
         @Provides
         @Singleton
+        fun providesSimperiumClient(
+            @ApplicationContext context: Context,
+            backgroundWrites: BackgroundWrites,
+        ) = GuardedAndroidClient(context, backgroundWrites::guardQueue, backgroundWrites::guardSockets)
+
+        @Provides
+        @Singleton
         fun providesSimperium(
             @ApplicationContext context: Context,
             crashLoggingInitializer: CrashLoggingInitializer,
+            backgroundWrites: BackgroundWrites,
+            client: GuardedAndroidClient,
         ): Simperium = Simperium.newClient(
             BuildConfig.SIMPERIUM_APP_ID,
             BuildConfig.SIMPERIUM_APP_KEY,
-            context,
+            backgroundWrites.guard(client),
         ).apply {
             setAuthProvider(SIMPERIUM_AUTH_PROVIDER)
         }
 
         @Provides
         @Singleton
-        fun providesSimperiumBuckets(@ApplicationContext context: Context, simperium: Simperium): SimperiumBuckets =
-            SimperiumBuckets(context, simperium)
+        fun providesSimperiumBuckets(
+            @ApplicationContext context: Context,
+            simperium: Simperium,
+            client: GuardedAndroidClient,
+        ): SimperiumBuckets = SimperiumBuckets(context, simperium, client::restoredKeys)
 
         @Provides
         @Singleton
@@ -99,14 +115,17 @@ abstract class DataModule {
     @Singleton
     abstract fun bindsNotesRepository(repository: SimperiumNotesRepository): NotesRepository
 
-    // Deliberately unscoped: the repository reads its analytics snapshot from the bucket at
-    // construction, so per-injection construction is what keeps the synchronous analytics gate
-    // (Simplenote.analyticsIsEnabled, SimplenoteCrashLoggingDataProvider) fresh. See the
-    // analyticsSnapshot comment in SimperiumPreferencesRepository before scoping this.
+    // Singleton with a process-lifetime bucket listener that keeps analyticsSnapshot fresh across
+    // local saves, remote syncs, deletions, and logout resets.
     @Binds
+    @Singleton
     abstract fun bindsPreferencesRepository(repository: SimperiumPreferencesRepository): PreferencesRepository
 
     @Binds
     @Singleton
     abstract fun bindsAccountRepository(repository: SimperiumAccountRepository): AccountRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindsSyncStatusRepository(repository: SimperiumSyncStatusRepository): SyncStatusRepository
 }

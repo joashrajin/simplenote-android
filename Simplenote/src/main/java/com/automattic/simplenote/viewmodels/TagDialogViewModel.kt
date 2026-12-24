@@ -3,12 +3,15 @@ package com.automattic.simplenote.viewmodels
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.automattic.simplenote.R
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.usecases.ValidateTagUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
@@ -21,6 +24,8 @@ class TagDialogViewModel @Inject constructor(
 
     private val _event = SingleLiveEvent<TagDialogEvent>()
     val event: LiveData<TagDialogEvent> = _event
+
+    private var renameJob: Job? = null
 
     fun start(tag: Tag) {
         _uiState.value = UiState(tag.name, tag)
@@ -38,7 +43,7 @@ class TagDialogViewModel @Inject constructor(
             return
         }
 
-        when (validateTagUseCase.isTagValid(tagName)) {
+        when (validateTagUseCase.validateTagFormat(tagName)) {
             ValidateTagUseCase.TagValidationResult.TagEmpty ->
                 _uiState.value = currentUiState.copy(tagName = tagName, errorMsg = R.string.tag_error_empty)
             ValidateTagUseCase.TagValidationResult.TagWithSpaces ->
@@ -54,10 +59,18 @@ class TagDialogViewModel @Inject constructor(
     }
 
     fun renameTagIfValid() {
+        if (renameJob?.isActive == true) {
+            return
+        }
+
         val currentState = uiState.value
 
         if (currentState == null) {
             _event.postValue(TagDialogEvent.ShowErrorEvent)
+            return
+        }
+
+        if (currentState.isRenaming) {
             return
         }
 
@@ -67,18 +80,24 @@ class TagDialogViewModel @Inject constructor(
             return
         }
 
-        // If there is another tag with the same name
-        if (tagsRepository.isTagConflict(currentState.tagName, currentState.oldTag.name)) {
-            // get canonical name
-            val canonicalTagName = tagsRepository.getCanonicalTagName(currentState.tagName)
-            _event.postValue(TagDialogEvent.ConflictEvent(canonicalTagName, currentState.oldTag.name))
-            return
-        }
+        renameJob = viewModelScope.launch {
+            // If there is another tag with the same name
+            if (tagsRepository.isTagConflict(currentState.tagName, currentState.oldTag.name)) {
+                // get canonical name
+                val canonicalTagName = tagsRepository.getCanonicalTagName(currentState.tagName)
+                _event.postValue(TagDialogEvent.ConflictEvent(canonicalTagName, currentState.oldTag.name))
+                return@launch
+            }
 
-        renameTag()
+            performRename(currentState)
+        }
     }
 
     fun renameTag() {
+        if (renameJob?.isActive == true) {
+            return
+        }
+
         val currentState = _uiState.value
 
         if (currentState == null) {
@@ -86,7 +105,23 @@ class TagDialogViewModel @Inject constructor(
             return
         }
 
-        val result = tagsRepository.renameTag(currentState.tagName, currentState.oldTag)
+        if (currentState.isRenaming) {
+            return
+        }
+
+        renameJob = viewModelScope.launch {
+            performRename(currentState)
+        }
+    }
+
+    private suspend fun performRename(currentState: UiState) {
+        _uiState.value = (_uiState.value ?: currentState).copy(isRenaming = true)
+        val result = try {
+            tagsRepository.renameTag(currentState.tagName, currentState.oldTag)
+        } finally {
+            _uiState.value = _uiState.value?.copy(isRenaming = false)
+        }
+
         if (result) {
             _event.postValue(TagDialogEvent.FinishEvent)
             AnalyticsTracker.track(
@@ -99,7 +134,12 @@ class TagDialogViewModel @Inject constructor(
         }
     }
 
-    data class UiState(val tagName: String, val oldTag: Tag, val errorMsg: Int? = null)
+    data class UiState(
+        val tagName: String,
+        val oldTag: Tag,
+        val errorMsg: Int? = null,
+        val isRenaming: Boolean = false,
+    )
 }
 
 sealed class TagDialogEvent {

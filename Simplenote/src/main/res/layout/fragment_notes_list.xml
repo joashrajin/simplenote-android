@@ -10,42 +10,89 @@
     android:layout_width="match_parent"
     android:orientation="vertical">
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@android:id/list"
-        android:background="@android:color/transparent"
-        android:clipToPadding="false"
+    <LinearLayout
         android:layout_height="match_parent"
         android:layout_width="match_parent"
-        android:paddingBottom="@dimen/note_list_item_padding_bottom_button"
-        android:scrollbarStyle="outsideOverlay"
-        android:scrollbars="vertical"
-        tools:listitem="@layout/note_list_row">
-    </androidx.recyclerview.widget.RecyclerView>
+        android:orientation="vertical">
 
-    <include
-        android:id="@android:id/empty"
-        android:visibility="gone"
-        layout="@layout/empty_view">
-    </include>
-
-    <RelativeLayout
-        android:id="@+id/suggestion_layout"
-        android:background="?attr/colorSurface"
-        android:clickable="true"
-        android:focusable="true"
-        android:importantForAccessibility="no"
-        android:layout_height="match_parent"
-        android:layout_width="match_parent"
-        android:visibility="gone">
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/suggestion_list"
-            android:layout_height="match_parent"
+        <LinearLayout
+            android:id="@+id/search_chip_strip"
+            android:background="?attr/colorSurface"
+            android:layout_height="wrap_content"
             android:layout_width="match_parent"
-            tools:listitem="@layout/search_suggestion">
-        </androidx.recyclerview.widget.RecyclerView>
+            android:orientation="vertical"
+            android:visibility="gone"
+            tools:visibility="visible">
 
-    </RelativeLayout>
+            <HorizontalScrollView
+                android:id="@+id/search_chip_scroll"
+                android:clipToPadding="false"
+                android:layout_height="wrap_content"
+                android:layout_width="match_parent"
+                android:overScrollMode="never"
+                android:scrollbars="none">
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/search_chip_group"
+                    android:layout_height="wrap_content"
+                    android:layout_width="wrap_content"
+                    android:paddingEnd="@dimen/padding_large"
+                    android:paddingStart="@dimen/padding_large"
+                    app:chipSpacingHorizontal="@dimen/padding_small"
+                    app:singleLine="true">
+                </com.google.android.material.chip.ChipGroup>
+
+            </HorizontalScrollView>
+
+            <View
+                android:background="?attr/colorOutlineVariant"
+                android:layout_height="@dimen/divider_height"
+                android:layout_width="match_parent">
+            </View>
+
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_width="match_parent">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@android:id/list"
+                android:background="@android:color/transparent"
+                android:clipToPadding="false"
+                android:layout_height="match_parent"
+                android:layout_width="match_parent"
+                android:paddingBottom="@dimen/note_list_item_padding_bottom_button"
+                android:scrollbarStyle="outsideOverlay"
+                android:scrollbars="vertical"
+                tools:listitem="@layout/note_list_row">
+            </androidx.recyclerview.widget.RecyclerView>
+
+            <!-- Still, as an animation takes time from reading the notes. -->
+            <com.automattic.simplenote.widgets.RobotoRegularTextView
+                android:id="@+id/list_loading"
+                android:gravity="center_horizontal"
+                android:layout_gravity="center"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="@dimen/padding_extra_extra_large"
+                android:layout_marginStart="@dimen/padding_extra_extra_large"
+                android:layout_width="wrap_content"
+                android:text="@string/loading_notes"
+                android:textColor="?attr/colorOnSurfaceVariant"
+                android:textSize="@dimen/text_empty"
+                android:visibility="gone">
+            </com.automattic.simplenote.widgets.RobotoRegularTextView>
+
+            <include
+                android:id="@android:id/empty"
+                android:visibility="gone"
+                layout="@layout/empty_view">
+            </include>
+
+        </FrameLayout>
+
+    </LinearLayout>
 
     <View
         android:id="@+id/divider_line"

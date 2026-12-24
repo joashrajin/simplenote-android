@@ -105,6 +105,9 @@ class ShortcutDialogFragment : AppCompatDialogFragment() {
 
         private val SHORTCUTS_EDITOR_PREVIEW = listOf(
             SHORTCUT_TOGGLE_PREVIEW,
+            SHORTCUT_SHOW_INFORMATION,
+            SHORTCUT_SHOW_HISTORY,
+            SHORTCUT_SHOW_SHARE,
         )
 
         @JvmStatic

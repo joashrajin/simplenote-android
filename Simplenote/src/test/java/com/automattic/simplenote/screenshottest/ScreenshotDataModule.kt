@@ -12,6 +12,7 @@ import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.MagicLinkRepository
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.simperium.Simperium
 import com.simperium.client.Bucket
@@ -38,10 +39,12 @@ object ScreenshotDataModule {
     fun providesCollaboratorsRepository(): CollaboratorsRepository = ScreenshotCollaboratorsRepository()
 
     @Provides
-    fun providesNotesRepository(): NotesRepository = ScreenshotNotesRepository()
+    fun providesNotesRepository(): NotesRepository =
+        ScreenshotDataOverrides.notesRepository ?: ScreenshotNotesRepository()
 
     @Provides
-    fun providesPreferencesRepository(): PreferencesRepository = ScreenshotPreferencesRepository()
+    fun providesPreferencesRepository(): PreferencesRepository =
+        ScreenshotDataOverrides.preferencesRepository ?: ScreenshotPreferencesRepository()
 
     @Provides
     fun providesMagicLinkRepository(): MagicLinkRepository = ScreenshotMagicLinkRepository()
@@ -68,6 +71,7 @@ object ScreenshotDataModule {
     // matching ScreenshotAccountRepository.
     @Provides
     fun providesSimperium(): Simperium {
+        ScreenshotDataOverrides.simperium?.let { return it }
         val signedOutUser = mock<User> { on { status } doReturn User.Status.NOT_AUTHORIZED }
         return mock { on { user } doReturn signedOutUser }
     }
@@ -78,5 +82,32 @@ object ScreenshotDataModule {
     // InfoBottomSheetDialog injects the sync-time lookup; with no Simperium session every
     // screenshot note reads as never synced.
     @Provides
-    fun providesNoteSyncTimes(): SyncTimes<Note> = SyncTimes(emptyMap())
+    fun providesNoteSyncTimes(): SyncTimes<Note> =
+        ScreenshotDataOverrides.noteSyncTimes ?: SyncTimes(emptyMap())
+
+    @Provides
+    fun providesSyncStatusRepository(): SyncStatusRepository =
+        ScreenshotDataOverrides.syncStatusRepository
+            ?: ScreenshotSyncStatusRepository(ScreenshotDataOverrides.noteSyncTimes ?: SyncTimes(emptyMap()))
+}
+
+/**
+ * Lets a test swap the signed-out session or the empty note list [ScreenshotDataModule] provides. Set before the
+ * activity is created and reset to null after the test.
+ */
+object ScreenshotDataOverrides {
+    @Volatile
+    var simperium: Simperium? = null
+
+    @Volatile
+    var notesRepository: NotesRepository? = null
+
+    @Volatile
+    var preferencesRepository: PreferencesRepository? = null
+
+    @Volatile
+    var noteSyncTimes: SyncTimes<Note>? = null
+
+    @Volatile
+    var syncStatusRepository: SyncStatusRepository? = null
 }

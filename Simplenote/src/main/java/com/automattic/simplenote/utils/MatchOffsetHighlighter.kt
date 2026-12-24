@@ -1,12 +1,14 @@
 package com.automattic.simplenote.utils
 
+import android.os.Handler
+import android.os.Looper
 import android.text.Spannable
+import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
 import com.automattic.simplenote.widgets.SimplenoteEditText
 import java.nio.charset.StandardCharsets
 import java.util.Collections
-import java.util.Scanner
 import java.util.regex.Pattern
 
 class MatchOffsetHighlighter(
@@ -17,6 +19,7 @@ class MatchOffsetHighlighter(
     companion object {
         const val MATCH_INDEX_COUNT = 4
         const val MATCH_INDEX_START = 2
+        internal const val SPAN_BATCH_SIZE = 128
 
         private val CHECKLIST_PATTERN = Pattern.compile(
             ChecklistUtils.CHECKLIST_REGEX_LINES,
@@ -52,33 +55,41 @@ class MatchOffsetHighlighter(
         ) {
             if (TextUtils.isEmpty(matches)) return
 
-            val scanner = Scanner(matches!!)
-            val plainTextBytes = plainTextContent.toByteArray(StandardCharsets.UTF_8)
+            val reader = IntTokenReader(matches!!)
+            var checklistIndex: ChecklistIndex? = null
+            var utf8Index: Utf8OffsetIndex? = null
 
-            // TODO: keep track of offsets and last index so we don't have to recalculate the entire byte length for every match which is pretty memory intensive
-            while (scanner.hasNext()) {
+            while (reader.hasMoreTokens()) {
                 if (Thread.interrupted()) return
 
-                val column = scanner.nextInt()
-                scanner.nextInt() // token
-                var start = scanner.nextInt()
-                val length = scanner.nextInt()
-                var end = start + length
+                // Offsets come in groups of four numbers. A partial or malformed group ends them: reading on would
+                // throw on the background thread the highlighter runs on.
+                val column = reader.nextIntOrNull() ?: return
+                reader.nextIntOrNull() ?: return
+                val start = reader.nextIntOrNull() ?: return
+                val length = reader.nextIntOrNull() ?: return
 
                 if (column != columnIndex) {
                     continue
                 }
 
-                if (start < 0 || plainTextBytes.size < start) {
+                val checklists = checklistIndex ?: ChecklistIndex.build(plainTextContent).also {
+                    checklistIndex = it
+                }
+                if (start < 0 || checklists.totalBytes < start) {
                     continue
                 }
 
-                val checklistOffset = getChecklistByteOffset(plainTextContent, plainTextBytes, start)
-                start -= checklistOffset
-                end -= checklistOffset
+                val utf8 = utf8Index ?: Utf8OffsetIndex.build(content).also {
+                    utf8Index = it
+                }
 
-                val spanStart = start + getByteOffset(content, 0, start)
-                val spanEnd = spanStart + length + getByteOffset(content, start, end)
+                val checklistOffset = checklists.byteOffsetAt(start)
+                val displayStart = start - checklistOffset
+                val displayEnd = displayStart + length
+
+                val spanStart = displayStart + utf8.byteOffset(0, displayStart)
+                val spanEnd = spanStart + length + utf8.byteOffset(displayStart, displayEnd)
 
                 if (Thread.interrupted()) return
 
@@ -191,36 +202,107 @@ class MatchOffsetHighlighter(
             val substring = String(sourceBytes, startPos, endPos - startPos, StandardCharsets.UTF_8)
             return substring.length - (endPos - startPos)
         }
+
+        private fun utf8ByteLength(source: CharSequence, from: Int, to: Int): Int {
+            var bytes = 0
+            var i = from
+            while (i < to) {
+                val c = source[i]
+                when {
+                    c.code < 0x80 -> {
+                        bytes += 1
+                        i += 1
+                    }
+                    c.code < 0x800 -> {
+                        bytes += 2
+                        i += 1
+                    }
+                    Character.isHighSurrogate(c) -> {
+                        if (i + 1 < to && Character.isLowSurrogate(source[i + 1])) {
+                            bytes += 4
+                            i += 2
+                        } else {
+                            bytes += 1
+                            i += 1
+                        }
+                    }
+                    Character.isLowSurrogate(c) -> {
+                        bytes += 1
+                        i += 1
+                    }
+                    else -> {
+                        bytes += 3
+                        i += 1
+                    }
+                }
+            }
+            return bytes
+        }
     }
 
     private var mThread: Thread? = null
     private var mMatches: String? = null
     private var mIndex: Int = 0
     private var mSpannable: Spannable? = null
+
+    // The text the matches are looked up in. The live text can change while the thread reads it.
+    private var mSpannableCopy: Spannable? = null
     private var mPlainText: String? = null
+    @Volatile
     private var mStopped = false
-
-    private val mListener = OnMatchListener { factory, text, start, end ->
-        val textView = mTextView ?: return@OnMatchListener
-
-        val handler = textView.handler ?: return@OnMatchListener
-
-        handler.post {
-            if (mStopped) return@post
-            sListener.onMatch(factory, text, start, end)
-        }
-    }
+    @Volatile
+    private var mGeneration = 0
+    @Volatile
+    private var mHandler: Handler? = mTextView?.handler
 
     override fun run() {
         val spannable = mSpannable ?: return
+        val copy = mSpannableCopy ?: return
         val plainText = mPlainText ?: return
-        highlightMatches(spannable, mMatches, plainText, mIndex, mFactory, mListener)
+        val handler = mHandler ?: return
+        val generation = mGeneration
+
+        var batch: IntArray? = null
+        var batchCount = 0
+
+        fun flushBatch() {
+            val ranges = batch ?: return
+            if (batchCount == 0) return
+            val count = batchCount
+            batch = null
+            batchCount = 0
+            handler.post {
+                if (mStopped || mGeneration != generation) return@post
+                var i = 0
+                while (i < count) {
+                    if (mStopped || mGeneration != generation) return@post
+                    sListener.onMatch(mFactory, spannable, ranges[i], ranges[i + 1])
+                    i += 2
+                }
+            }
+        }
+
+        highlightMatches(copy, mMatches, plainText, mIndex, mFactory) { _, _, start, end ->
+            if (mStopped || mGeneration != generation) return@highlightMatches
+            val target = batch ?: IntArray(SPAN_BATCH_SIZE * 2).also { batch = it }
+            target[batchCount++] = start
+            target[batchCount++] = end
+            if (batchCount == target.size) {
+                flushBatch()
+            }
+        }
+
+        if (!mStopped && mGeneration == generation) {
+            flushBatch()
+        }
     }
 
     fun start() {
         // if there are no matches, we don't have to do anything
         if (TextUtils.isEmpty(mMatches)) return
 
+        // A view that is not attached yet has no handler, and run() would drop every match.
+        mHandler = mTextView?.let { it.handler ?: Handler(Looper.getMainLooper()) }
         mThread = Thread(this)
         mStopped = false
         mThread?.start()
@@ -228,6 +310,7 @@ class MatchOffsetHighlighter(
 
     fun stop() {
         mStopped = true
+        mGeneration++
         mThread?.interrupt()
     }
 
@@ -238,7 +321,9 @@ class MatchOffsetHighlighter(
     fun highlightMatches(matches: String?, columnIndex: Int, indexedTextContent: String?) {
         synchronized(this) {
             stop()
-            mSpannable = mTextView?.editableText
+            val spannable = mTextView?.editableText
+            mSpannable = spannable
+            mSpannableCopy = spannable?.let { SpannableString(it.toString()) }
             mMatches = matches
             mIndex = columnIndex
             mPlainText = indexedTextContent
@@ -275,6 +360,185 @@ class MatchOffsetHighlighter(
                     text.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     mMatchedSpans.add(span)
                 }
+            }
+        }
+    }
+
+    private class ChecklistIndex(
+        val totalBytes: Int,
+        private val endBytes: IntArray,
+        private val cumulativeDeltas: IntArray
+    ) {
+        fun byteOffsetAt(byteLocation: Int): Int {
+            if (endBytes.isEmpty() || byteLocation < endBytes[0]) return 0
+            var low = 0
+            var high = endBytes.size - 1
+            while (low < high) {
+                val mid = (low + high + 1) ushr 1
+                if (endBytes[mid] <= byteLocation) {
+                    low = mid
+                } else {
+                    high = mid - 1
+                }
+            }
+            return cumulativeDeltas[low]
+        }
+
+        companion object {
+            fun build(plainTextContent: String): ChecklistIndex {
+                val matcher = CHECKLIST_PATTERN.matcher(plainTextContent)
+                var charCursor = 0
+                var byteCursor = 0
+                var cumulativeDelta = 0
+                var count = 0
+                var endBytes = IntArray(0)
+                var deltas = IntArray(0)
+
+                while (matcher.find()) {
+                    val groupStart = matcher.start(2)
+                    if (groupStart < 0) continue
+                    val groupEnd = matcher.end(2)
+                    val matchEnd = matcher.end()
+
+                    byteCursor += utf8ByteLength(plainTextContent, charCursor, groupStart)
+                    val checklistBytes = utf8ByteLength(plainTextContent, groupStart, groupEnd)
+                    byteCursor += checklistBytes
+                    if (matchEnd > groupEnd) {
+                        byteCursor += utf8ByteLength(plainTextContent, groupEnd, matchEnd)
+                    }
+                    charCursor = matchEnd
+
+                    cumulativeDelta += checklistBytes - CHECKLIST_REPLACEMENT_BYTE_LENGTH
+
+                    if (count == endBytes.size) {
+                        val newSize = if (count == 0) 16 else count * 2
+                        endBytes = endBytes.copyOf(newSize)
+                        deltas = deltas.copyOf(newSize)
+                    }
+                    endBytes[count] = byteCursor
+                    deltas[count] = cumulativeDelta
+                    count++
+                }
+
+                byteCursor += utf8ByteLength(plainTextContent, charCursor, plainTextContent.length)
+                return ChecklistIndex(
+                    totalBytes = byteCursor,
+                    endBytes = if (count == endBytes.size) endBytes else endBytes.copyOf(count),
+                    cumulativeDeltas = if (count == deltas.size) deltas else deltas.copyOf(count)
+                )
+            }
+        }
+    }
+
+    private class Utf8OffsetIndex(
+        private val byteToChar: IntArray,
+        val totalBytes: Int
+    ) {
+        fun byteOffset(start: Int, end: Int): Int {
+            val startPos = if (start < 0) 0 else start
+            if (startPos >= totalBytes) return 0
+            val endPos = minOf(end, totalBytes)
+            if (endPos < startPos) return 0
+            return (byteToChar[endPos] - byteToChar[startPos]) - (endPos - startPos)
+        }
+
+        companion object {
+            fun build(content: Spannable): Utf8OffsetIndex {
+                val source = content.toString()
+                val len = source.length
+                val totalBytes = utf8ByteLength(source, 0, len)
+                val byteToChar = IntArray(totalBytes + 1)
+                var bytePos = 0
+                var i = 0
+                while (i < len) {
+                    val c = source[i]
+                    when {
+                        c.code < 0x80 -> {
+                            bytePos += 1
+                            i += 1
+                            byteToChar[bytePos] = i
+                        }
+                        c.code < 0x800 -> {
+                            i += 1
+                            byteToChar[bytePos + 1] = i
+                            byteToChar[bytePos + 2] = i
+                            bytePos += 2
+                        }
+                        Character.isHighSurrogate(c) -> {
+                            if (i + 1 < len && Character.isLowSurrogate(source[i + 1])) {
+                                byteToChar[bytePos + 1] = i + 1
+                                byteToChar[bytePos + 2] = i + 1
+                                byteToChar[bytePos + 3] = i + 1
+                                i += 2
+                                byteToChar[bytePos + 4] = i
+                                bytePos += 4
+                            } else {
+                                bytePos += 1
+                                i += 1
+                                byteToChar[bytePos] = i
+                            }
+                        }
+                        Character.isLowSurrogate(c) -> {
+                            bytePos += 1
+                            i += 1
+                            byteToChar[bytePos] = i
+                        }
+                        else -> {
+                            i += 1
+                            byteToChar[bytePos + 1] = i
+                            byteToChar[bytePos + 2] = i
+                            byteToChar[bytePos + 3] = i
+                            bytePos += 3
+                        }
+                    }
+                }
+                return Utf8OffsetIndex(byteToChar, totalBytes)
+            }
+        }
+    }
+
+    private class IntTokenReader(private val input: String) {
+        private var pos = 0
+        private val len = input.length
+
+        fun hasMoreTokens(): Boolean {
+            skipWhitespace()
+            return pos < len
+        }
+
+        fun nextIntOrNull(): Int? {
+            skipWhitespace()
+            if (pos >= len) return null
+
+            var negative = false
+            val first = input[pos]
+            if (first == '-' || first == '+') {
+                negative = first == '-'
+                pos++
+                if (pos >= len) return null
+            }
+
+            var value = 0L
+            var digits = 0
+            while (pos < len) {
+                val c = input[pos]
+                if (Character.isWhitespace(c)) break
+                if (c < '0' || c > '9') return null
+                value = value * 10L + (c - '0')
+                digits++
+                if (value > Int.MAX_VALUE.toLong() + 1L) return null
+                pos++
+            }
+
+            if (digits == 0) return null
+            val signed = if (negative) -value else value
+            if (signed < Int.MIN_VALUE || signed > Int.MAX_VALUE) return null
+            return signed.toInt()
+        }
+
+        private fun skipWhitespace() {
+            while (pos < len && Character.isWhitespace(input[pos])) {
+                pos++
             }
         }
     }

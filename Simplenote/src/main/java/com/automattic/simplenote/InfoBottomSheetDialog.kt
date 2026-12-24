@@ -1,7 +1,9 @@
 package com.automattic.simplenote
 
-import android.app.Dialog
+import android.annotation.SuppressLint
 import android.content.DialogInterface
+import android.graphics.Canvas
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -9,23 +11,34 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteReference
+import com.automattic.simplenote.repositories.NoteSyncState
+import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.utils.DateTimeUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
+import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.viewmodels.InfoBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.ReferenceState
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import javax.inject.Inject
 
@@ -33,6 +46,12 @@ import javax.inject.Inject
 class InfoBottomSheetDialog : BottomSheetDialogBase() {
     @Inject
     lateinit var noteSyncTimes: SyncTimes<Note>
+
+    @Inject
+    lateinit var syncStatusRepository: SyncStatusRepository
+
+    @Inject
+    lateinit var notesRepository: NotesRepository
 
     private val referenceObserver = Observer<ReferenceState> { state -> onReferenceStateChanged(state) }
 
@@ -48,18 +67,12 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
     private var noteKey: String? = null
     private var referenceRequest: Long = NO_REQUEST
 
-    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val dialog = super.onCreateDialog(savedInstanceState)
-        @Suppress("DEPRECATION")
-        retainInstance = false
-        return dialog
-    }
-
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ): View {
+        @SuppressLint("InflateParams")
         val infoView = inflater.inflate(R.layout.bottom_sheet_info, null, false)
         countCharacters = infoView.findViewById(R.id.count_characters)
         countWords = infoView.findViewById(R.id.count_words)
@@ -82,6 +95,41 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
         return infoView
     }
 
+    override fun onStart() {
+        super.onStart()
+
+        // From API 35 the sheet window is edge to edge, so the half-height peek would run under the navigation
+        // bar. Ending the sheet area above the bar, and consuming that inset, keeps every visible row clear.
+        val sheetDialog = dialog ?: return
+        sheetDialog.findViewById<View>(com.google.android.material.R.id.container)?.let { container ->
+            ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
+                // Before API 35 applyToSheet paints the bar and Material fits the sheet window to the bars.
+                if (view.fitsSystemWindows) {
+                    return@setOnApplyWindowInsetsListener ViewCompat.onApplyWindowInsets(view, windowInsets)
+                }
+                val navigationBar = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, navigationBar)
+                windowInsets.inset(0, 0, 0, navigationBar)
+            }
+            // Paint the strip under the bar in the sheet colour, as applyToSheet paints the bar before API 35.
+            val surface = ThemeUtils.getColorFromAttribute(sheetDialog.context, R.attr.colorSurfaceContainerLow)
+            container.background = object : ColorDrawable(surface) {
+                override fun draw(canvas: Canvas) {
+                    val save = canvas.save()
+                    canvas.clipRect(
+                        bounds.left,
+                        bounds.bottom - container.paddingBottom,
+                        bounds.right,
+                        bounds.bottom
+                    )
+                    super.draw(canvas)
+                    canvas.restoreToCount(save)
+                }
+            }
+            ViewCompat.requestApplyInsets(container)
+        }
+    }
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         val arguments = requireArguments()
@@ -98,12 +146,27 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
             calendarFromMillis(arguments.getLong(ARG_MODIFIED)),
         )
 
-        val sync = noteSyncTimes.getLastSyncTime(key)
-        if (sync != null) {
-            dateTimeSynced?.text = DateTimeUtils.getDateTextString(requireContext(), sync)
-            dateTimeSyncedLayout?.visibility = View.VISIBLE
-        } else {
+        // The last sync time is only the truth once the stored note is known to match the server's copy.
+        if (syncStatusRepository.isNoteSynced(key)) {
             dateTimeSyncedLayout?.visibility = View.GONE
+        } else {
+            renderSyncStatus(
+                NoteSyncState(
+                    noteKey = key,
+                    isSynced = false,
+                    lastSyncTime = noteSyncTimes.getLastSyncTime(key),
+                    isOnline = syncStatusRepository.syncState.value.isOnline,
+                ),
+            )
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                syncStatusRepository.observeNoteSyncState(key).collectLatest { state ->
+                    val isRefused = state.isSyncExpected && state.isSynced &&
+                        notesRepository.getStoredNote(key)?.differsFromServer() == true
+                    renderSyncStatus(if (isRefused) state.copy(isSynced = false) else state)
+                }
+            }
         }
 
         val vm = ViewModelProvider(requireActivity())[InfoBottomSheetViewModel::class.java]
@@ -191,6 +254,17 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
     private fun isCurrentRequest(requestId: Long, noteKey: String): Boolean =
         requestId == referenceRequest && noteKey == this.noteKey
 
+    private fun renderSyncStatus(state: NoteSyncState) {
+        val context = context ?: return
+        val text = when {
+            !state.isSynced && !state.isOnline -> getString(R.string.sync_status_offline_pending)
+            !state.isSynced -> getString(R.string.sync_status_pending)
+            else -> state.lastSyncTime?.let { DateTimeUtils.getDateTextString(context, it) }
+        }
+        dateTimeSynced?.text = text
+        dateTimeSyncedLayout?.visibility = if (text == null) View.GONE else View.VISIBLE
+    }
+
     private fun calendarFromMillis(millis: Long): Calendar =
         Calendar.getInstance().apply {
             timeInMillis = millis
@@ -218,7 +292,9 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
                     AnalyticsTracker.CATEGORY_LINK,
                     "internote_link_tapped_info",
                 )
-                SimplenoteLinkify.openNote(requireActivity(), reference.key)
+                val hostActivity = requireActivity()
+                dismiss()
+                SimplenoteLinkify.openNote(hostActivity, reference.key)
             }
         }
 

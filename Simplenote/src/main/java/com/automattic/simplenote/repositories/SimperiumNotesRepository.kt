@@ -3,7 +3,6 @@ package com.automattic.simplenote.repositories
 import android.database.Cursor
 import android.database.CursorWrapper
 import android.database.MergeCursor
-import android.database.SQLException
 import android.database.sqlite.SQLiteException
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
@@ -16,6 +15,7 @@ import com.automattic.simplenote.models.getAllUnstored
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.hasUnstoredChanges
+import com.automattic.simplenote.models.nullIfTooLong
 import com.automattic.simplenote.models.readAgainWhileRowsChange
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
@@ -177,7 +177,7 @@ class SimperiumNotesRepository @Inject constructor(
 
     override suspend fun lookUpNote(key: String): Note? = withContext(ioDispatcher) {
         notesBucket.getUnstored(key) ?: try {
-            notesBucket.get(key)
+            nullIfTooLong { notesBucket.get(key) }
         } catch (exception: BucketObjectMissingException) {
             null
         }
@@ -423,10 +423,12 @@ class SimperiumNotesRepository @Inject constructor(
     // Writes get the same missing-ghost fallback as reads: the legacy callers mutated held
     // instances, which worked without a ghost entry, so a note the editor can open must also
     // accept its pin/trash/preview/delete writes.
-    private fun getStoredOrSkip(key: String): Note? = try {
-        notesBucket.get(key)
-    } catch (exception: BucketObjectMissingException) {
-        if (notesBucket.hasDeleted(key)) null else scanObjectStore(key)
+    private fun getStoredOrSkip(key: String): Note? = nullIfTooLong {
+        try {
+            notesBucket.get(key)
+        } catch (exception: BucketObjectMissingException) {
+            if (notesBucket.hasDeleted(key)) null else scanObjectStore(key)
+        }
     }
 
     private fun applySortOrder(query: Query<Note>, sort: SortOrder) {
@@ -466,13 +468,12 @@ private class NoteRows(
 
     override fun getSimperiumKey(): String = getString(keyColumn)
 
-    override fun getObject(): Note? = try {
-        bucket.get(simperiumKey)
-    } catch (_: BucketObjectMissingException) {
-        // A query also finds a note that has no synced copy, which the bucket doesn't give.
-        statements.storedNote(simperiumKey)
-    } catch (_: SQLException) {
-        // The synced copy of a note longer than a cursor window can't be read either.
-        null
+    override fun getObject(): Note? = nullIfTooLong {
+        try {
+            bucket.get(simperiumKey)
+        } catch (_: BucketObjectMissingException) {
+            // A query also finds a note that has no synced copy, which the bucket doesn't give.
+            statements.storedNote(simperiumKey)
+        }
     }
 }

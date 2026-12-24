@@ -1,6 +1,8 @@
 package com.automattic.simplenote.models
 
+import android.database.sqlite.SQLiteBlobTooBigException
 import android.database.sqlite.SQLiteException
+import android.os.Build
 import android.util.Log
 import com.simperium.client.Bucket
 import com.simperium.client.Bucket.ChangeType
@@ -362,7 +364,27 @@ internal fun <T> readAgainWhileRowsChange(retryDelayMillis: Long = READ_RETRY_DE
  * by running the query again, and fails on the rows that no longer exist. A new query works once the writes are done.
  */
 fun RuntimeException.isCausedByChangedRows(): Boolean =
-    this is SQLiteException || this is IllegalStateException && this !is CancellationException
+    !isBlobTooBig() && (this is SQLiteException || this is IllegalStateException && this !is CancellationException)
+
+// A row longer than a cursor window, which no later try reads. Before API 28 it has no class of its own.
+private fun RuntimeException.isBlobTooBig() =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && this is SQLiteBlobTooBigException
+
+/** What [read], of one note by its key, gives, or null for a note too long to read. */
+internal inline fun <T> nullIfTooLong(read: () -> T): T? = try {
+    read()
+} catch (exception: RuntimeException) {
+    if (!exception.isCausedByTooLongRow()) {
+        throw exception
+    }
+    null
+}
+
+/** Whether reading a single row failed because it is longer than a cursor window. */
+@PublishedApi
+internal fun RuntimeException.isCausedByTooLongRow(): Boolean = isBlobTooBig() ||
+    // Before API 28 the window is left empty instead, and reading from it fails.
+    this is IllegalStateException && message?.startsWith("Couldn't read row 0, col 0") == true
 
 const val READ_RETRY_DELAY_MILLIS = 250L
 

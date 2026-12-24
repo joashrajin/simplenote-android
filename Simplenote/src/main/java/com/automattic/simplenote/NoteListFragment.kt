@@ -33,6 +33,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.nullIfTooLong
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
 import com.automattic.simplenote.repositories.SyncStatusRepository
@@ -592,7 +593,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     private fun isTrashedOrDeleted(key: String): Boolean = try {
-        notesBucket.get(key).isDeleted
+        nullIfTooLong { notesBucket.get(key).isDeleted } == true
     } catch (exception: BucketObjectMissingException) {
         true
     }

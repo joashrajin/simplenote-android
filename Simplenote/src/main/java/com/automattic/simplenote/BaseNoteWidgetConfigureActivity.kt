@@ -204,8 +204,14 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
 
             view.setOnClickListener { v ->
                 // Get the selected note
-                val note = mNotesAdapter?.getItem(v.tag as Int) ?: return@setOnClickListener
-                showNoteOnWidget(note)
+                val note = mNotesAdapter?.getItem(v.tag as Int)
+                // Too long to read, or gone since the list was read.
+                if (note == null) {
+                    Toast.makeText(this@BaseNoteWidgetConfigureActivity, R.string.open_note_error, Toast.LENGTH_SHORT)
+                        .show()
+                } else {
+                    showNoteOnWidget(note)
+                }
             }
         }
     }

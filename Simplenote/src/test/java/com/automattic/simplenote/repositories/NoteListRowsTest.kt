@@ -3,11 +3,14 @@ package com.automattic.simplenote.repositories
 import android.database.AbstractWindowedCursor
 import android.database.Cursor
 import android.database.CursorWrapper
+import android.database.sqlite.SQLiteBlobTooBigException
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
+import com.automattic.simplenote.models.isCausedByChangedRows
+import com.automattic.simplenote.models.nullIfTooLong
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
@@ -25,7 +28,10 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
@@ -120,6 +126,32 @@ class NoteListRowsTest {
 
         assertEquals(listOf("big", "small", "undated"), rows.map { it.simperiumKey })
         assertEquals("Undated", rows.last().title)
+    }
+
+    @Test
+    fun aNoteTooBigForAWindowOfRowsReadsAsMissing() = runBlocking {
+        val huge = JSONObject().put("content", "x".repeat(3_000_000))
+        save("synced", huge, ghost = true)
+        save("unsynced", huge, ghost = false)
+
+        for (key in listOf("synced", "unsynced")) {
+            assertNull(key, repository.getNote(key))
+            assertNull(key, repository.getStoredNote(key))
+            assertNull(key, repository.lookUpNote(key))
+        }
+        assertEquals(emptyList<Note>(), repository.setPinned(listOf("synced"), true))
+        assertEquals(emptyList<Note>(), repository.setTrashed(listOf("synced"), true))
+    }
+
+    // There a window that a row does not fit is left empty, and reading from it fails.
+    @Test
+    fun beforeApi28ARowTooLongShowsAsAnEmptyWindow() {
+        fun failure(row: Int) =
+            IllegalStateException("Couldn't read row $row, col 0 from CursorWindow. Make sure the Cursor is")
+
+        assertNull(nullIfTooLong<String> { throw failure(0) })
+        assertThrows(IllegalStateException::class.java) { nullIfTooLong<String> { throw failure(12) } }
+        assertFalse(SQLiteBlobTooBigException().isCausedByChangedRows())
     }
 
     @Test

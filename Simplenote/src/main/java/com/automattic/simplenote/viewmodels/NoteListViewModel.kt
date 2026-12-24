@@ -85,6 +85,8 @@ class NoteListViewModel @Inject constructor(
     private var isQueryDropped = false
     // The list picked in the drawer, until it comes. Its first note opens with it, whichever refresh brings it.
     private var pickedList: List<Any>? = null
+    // Set once that list has opened its first note, or a note was opened or typed into instead.
+    private var isPickEnded = false
     private val loadMutex = Mutex()
     private var suggestionsJob: Job? = null
     private val recentSearchMutex = Mutex()
@@ -145,6 +147,7 @@ class NoteListViewModel @Inject constructor(
         val sequence = ++refreshSequence
         dropSuperseded(list)
         pickedList = list.takeIf { fromNavSelect || it == pickedList }
+        if (fromNavSelect) isPickEnded = false
         refreshJob = viewModelScope.launch {
             if (debounceMs > 0L) {
                 delay(debounceMs)
@@ -170,6 +173,13 @@ class NoteListViewModel @Inject constructor(
             }
         }
     }
+
+    fun endPick() {
+        isPickEnded = true
+    }
+
+    // Whether the picked list, which has now come, may still open its first note. Asked once.
+    fun takePick(): Boolean = (!isPickEnded).also { isPickEnded = true }
 
     // A search is another list even over the same notes, or a drawer pick could finish into it and open a note.
     private fun listKey(filter: NoteFilter, pinnedFirst: Boolean) =

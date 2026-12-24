@@ -6,6 +6,7 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -16,6 +17,7 @@ import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.Window
 import android.widget.ImageView
@@ -985,6 +987,31 @@ class NotesActivity :
         return isPending
     }
 
+    // A note was opened or typed into. Neither the list being read nor the start's opens its first note over it.
+    fun endListPick() {
+        mIsFirstNotePending = false
+        mNoteListFragment?.endPick()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && isOnPaneNote(event)) {
+            endListPick()
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun isOnPaneNote(event: MotionEvent): Boolean {
+        val editor = mNoteEditorFragment?.takeIf { it.isShowingNote() } ?: return false
+        if (!DisplayUtils.isLargeScreenLandscape(this) ||
+            mDrawerLayout?.isDrawerVisible(GravityCompat.START) == true
+        ) {
+            return false
+        }
+
+        val bounds = Rect()
+        return editor.view?.getGlobalVisibleRect(bounds) == true && bounds.contains(event.x.toInt(), event.y.toInt())
+    }
+
     private fun refreshSelectedTagAfterChange() {
         applySelectedTagFilter(trackSelection = false, revealList = false, fromNavSelect = false)
     }
@@ -1647,12 +1674,15 @@ class NotesActivity :
             toggleSidebar(item)
             return true
         } else if (itemId == R.id.menu_markdown_preview) {
+            endListPick()
             togglePreview(item)
             return true
         } else if (itemId == R.id.menu_delete) {
+            endListPick()
             NoteUtils.showDialogDeletePermanently(this@NotesActivity, mCurrentNote)
             return true
         } else if (itemId == R.id.menu_trash) {
+            endListPick()
             if (mNoteEditorFragment != null && mCurrentNote != null) {
                 trashNote(mCurrentNote)
             }
@@ -1926,7 +1956,7 @@ class NotesActivity :
         isPreviewEnabled: Boolean,
         activityOptions: ActivityOptionsCompat?
     ) {
-        mIsFirstNotePending = false
+        endListPick()
 
         if (!DisplayUtils.isLargeScreenLandscape(this)) {
             // Launch the editor activity

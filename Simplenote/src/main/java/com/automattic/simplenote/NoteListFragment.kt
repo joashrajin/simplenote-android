@@ -532,6 +532,14 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         return noteToOpen?.simperiumKey
     }
 
+    // Something was opened or typed in the pane, so a list on its way no longer opens its first note over it.
+    fun endPick() {
+        pendingSelectFirstNote = false
+        if (::mViewModel.isInitialized) {
+            mViewModel.endPick()
+        }
+    }
+
     // True while the list has a note selected for the pane, or is about to select one.
     fun hasSelection(): Boolean = activatedNoteId != null || pendingSelectedNoteId != null || pendingSelectFirstNote
 
@@ -945,8 +953,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             // Search results never open by themselves; the first note waits until the search closes.
             val isFirstNotePending = activity is NotesActivity && !mViewModel.isSearching &&
                 activity.takePendingFirstNote(currentItems.isNotEmpty())
+            val isPick = update.isFromNavSelect && mViewModel.takePick()
+            val isPickEnded = update.isFromNavSelect && !isPick
 
-            if ((update.isFromNavSelect || isFirstNotePending) && DisplayUtils.isLargeScreenLandscape(activity)) {
+            if ((isPick || isFirstNotePending) && DisplayUtils.isLargeScreenLandscape(activity)) {
                 if (currentItems.isEmpty()) {
                     pendingSelectFirstNote = false
                     if (activity is NotesActivity) {
@@ -955,7 +965,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 } else {
                     pendingSelectFirstNote = true
                 }
-            } else if (!update.isPartial && DisplayUtils.isLargeScreenLandscape(activity)) {
+            } else if (!update.isPartial && !isPickEnded && DisplayUtils.isLargeScreenLandscape(activity)) {
                 moveSelectionOffRemovedNote(previousItems)
             }
 
@@ -1401,6 +1411,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     @JvmOverloads
     fun addNote(title: String, extraTags: List<String> = emptyList()) {
         val notesActivity = requireActivity() as NotesActivity
+        // The new note opens a moment later, and the list must not open another one before that.
+        notesActivity.endListPick()
 
         if (!DisplayUtils.isLargeScreenLandscape(notesActivity)) {
             notesActivity.muteNoteChanges()

@@ -1,9 +1,13 @@
 package com.automattic.simplenote
 
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Menu
+import android.view.MotionEvent
+import android.view.View
 import android.widget.EditText
 import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
@@ -11,6 +15,7 @@ import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import kotlinx.coroutines.CompletableDeferred
@@ -30,6 +35,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.fakes.RoboMenuItem
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Calendar
@@ -46,6 +52,9 @@ class NotesActivityTabletPickedListTest {
     @Volatile private var gate: CompletableDeferred<Unit>? = null
     private val reads = CopyOnWriteArrayList<NoteSearchRequest>()
 
+    // Whether reads find nothing, as one made before a new note is stored does in an empty list.
+    @Volatile private var readsNothing = false
+
     @Before
     fun storeNotes() {
         application = ApplicationProvider.getApplicationContext()
@@ -54,10 +63,12 @@ class NotesActivityTabletPickedListTest {
             .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
             .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, false)
             .commit()
-        save("which-first", 1)
+        // Pinned, so that a new note is not the first of the list.
+        save("which-first", 1, isPinned = true)
         save("which-second", 2)
         save("which-trash-one", 3, isDeleted = true)
         save("which-trash-two", 4, isDeleted = true)
+        application.mBuckets.tags.newObject(TagUtils.hashTag(EMPTY_TAG)).apply { name = EMPTY_TAG }.save()
         controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
         waitUntil("the list and pane show") { listKeys() == LIVE && paneKey() == "which-first" && activatedKey() == "which-first" }
         settle()
@@ -68,7 +79,7 @@ class NotesActivityTabletPickedListTest {
                 reads += request
                 // As a slow query, which can't be interrupted.
                 withContext(NonCancellable) { gate?.await() }
-                return repository.search(request)
+                return if (readsNothing) NoteQueryResult.InvalidQuery else repository.search(request)
             }
         })
     }
@@ -93,6 +104,186 @@ class NotesActivityTabletPickedListTest {
         assertTrashIsOpen()
     }
 
+    @Test
+    fun aNoteStartedWhileTheListIsReadKeepsWhatIsTypedAfterTheListComes() {
+        openTrash()
+        val reading = holdReads()
+        pick(TagsAdapter.ALL_NOTES_ID)
+        waitUntil("the read starts") { reads.size == 1 }
+        val added = tapNewNote()
+        type("zzz")
+        release(reading)
+        waitUntil("the live notes show") { "which-first" in listKeys() }
+        settle()
+        type(" more")
+
+        assertStored(added to "zzz more", "which-first" to "Text of which-first")
+        assertEquals(added, paneKey())
+    }
+
+    @Test
+    fun aNoteStartedWhileAnEmptyListIsReadIsNotCoveredWhenItComes() {
+        readsNothing = true
+        val reading = holdReads()
+        pickEmptyTag()
+        waitUntil("the read starts") { reads.size == 1 }
+        val added = tapNewNote()
+        type("zzz")
+        release(reading)
+        waitUntil("the empty list shows") { listKeys().isEmpty() }
+        settle()
+        type(" more")
+
+        assertStored(added to "zzz more")
+        assertEquals(added, paneKey())
+    }
+
+    @Test
+    fun anEmptyListThatComesAfterTheNoteWasTouchedLeavesItInThePane() {
+        val reading = holdReads()
+        pickEmptyTag()
+        waitUntil("the read starts") { reads.size == 1 }
+        touch(content())
+        release(reading)
+        waitUntil("the empty list shows") { listKeys().isEmpty() }
+        settle()
+
+        assertEquals("which-first", paneKey())
+    }
+
+    @Test
+    fun typingOnInTheOpenNoteWhileTheListIsReadKeepsItInThePane() {
+        val reading = holdReads()
+        type(" before")
+        pickTrash()
+        waitUntil("the read starts") { reads.size == 1 }
+        type(" during")
+        release(reading)
+        waitUntil("the trash shows") { listKeys() == TRASHED }
+        settle()
+        type(" after")
+
+        assertStored(
+            "which-first" to "Text of which-first before during after",
+            "which-trash-one" to "Text of which-trash-one",
+        )
+        assertEquals("which-first", paneKey())
+    }
+
+    @Test
+    fun aTouchOnTheOpenNoteWhileTheListIsReadKeepsItInThePane() {
+        val reading = holdReads()
+        pickTrash()
+        waitUntil("the read starts") { reads.size == 1 }
+        touch(content())
+        release(reading)
+        waitUntil("the trash shows") { listKeys() == TRASHED }
+        settle()
+
+        assertEquals("which-first", paneKey())
+    }
+
+    @Test
+    fun aRowTappedWhileTheListIsReadStaysInThePane() {
+        val reading = holdReads()
+        pickTrash()
+        waitUntil("the read starts") { reads.size == 1 }
+        rows().findViewHolderForAdapterPosition(1)!!.itemView.performClick()
+        waitUntil("the tapped note opens") { paneKey() == "which-second" }
+        release(reading)
+        waitUntil("the trash shows") { listKeys() == TRASHED }
+        settle()
+
+        assertEquals("which-second", paneKey())
+    }
+
+    @Test
+    fun theNotesInformationOpenedWhileTheListIsReadStaysWithItsNote() {
+        val reading = holdReads()
+        pickTrash()
+        waitUntil("the read starts") { reads.size == 1 }
+        pane().handleEditorMenuItemSelected(RoboMenuItem(R.id.menu_info))
+        release(reading)
+        waitUntil("the trash shows") { listKeys() == TRASHED }
+        settle()
+
+        assertEquals("which-first", paneKey())
+    }
+
+    @Test
+    fun aPickStillOpensItsFirstNoteAfterTypingBeforeItAndATouchOnTheList() {
+        val reading = holdReads()
+        type(" before")
+        pickTrash()
+        waitUntil("the read starts") { reads.size == 1 }
+        touch(rows())
+        release(reading)
+
+        assertTrashIsOpen()
+    }
+
+    private fun openTrash() {
+        pickTrash()
+        assertTrashIsOpen()
+        reads.clear()
+    }
+
+    private fun holdReads() = CompletableDeferred<Unit>().also { gate = it }
+
+    private fun release(reading: CompletableDeferred<Unit>) {
+        gate = null
+        reading.complete(Unit)
+    }
+
+    private fun pick(id: Int) {
+        ReflectionHelpers.getField<Menu>(controller.get(), "mNavigationMenu").performIdentifierAction(id, 0)
+    }
+
+    private fun pickEmptyTag() {
+        val menu = ReflectionHelpers.getField<Menu>(controller.get(), "mNavigationMenu")
+        fun item() = (0 until menu.size()).map(menu::getItem).firstOrNull { it.title.toString() == EMPTY_TAG }
+        waitUntil("the drawer shows the tag") { item() != null }
+        menu.performIdentifierAction(item()!!.itemId, 0)
+    }
+
+    // Returns the key of the note it starts, once the pane shows it.
+    private fun tapNewNote(): String {
+        val before = paneKey()
+        list().requireView().findViewById<View>(R.id.fab_button).performClick()
+        waitUntil("the pane shows a new note") { paneKey() != before && paneKey() != null && content().hasFocus() }
+        return paneKey()!!
+    }
+
+    private fun content(): EditText = pane().requireView().findViewById(R.id.note_content)
+
+    private fun rows(): RecyclerView = ReflectionHelpers.getField(list(), "list")
+
+    // As the keyboard does: into whatever note the field shows by now.
+    private fun type(text: String) {
+        content().requestFocus()
+        content().text.append(text)
+    }
+
+    private fun touch(view: View) {
+        val at = IntArray(2).also(view::getLocationInWindow)
+        val time = SystemClock.uptimeMillis()
+        listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL).forEach { action ->
+            val event = MotionEvent.obtain(time, time, action, at[0] + view.width / 2f, at[1] + view.height / 2f, 0)
+            controller.get().dispatchTouchEvent(event)
+            event.recycle()
+        }
+    }
+
+    private fun assertStored(vararg expected: Pair<String, String>) {
+        fun stored() = expected.map { (key, _) -> key to application.mBuckets.notes.get(key).content }
+        val deadline = System.currentTimeMillis() + 5_000
+        while (stored() != expected.toList() && System.currentTimeMillis() < deadline) {
+            idle()
+            Thread.sleep(20)
+        }
+        assertEquals(expected.toList(), stored())
+    }
+
     private fun assertTrashIsOpen() {
         waitUntil("the trash shows") { listKeys() == TRASHED }
         settle()
@@ -104,12 +295,13 @@ class NotesActivityTabletPickedListTest {
             .performIdentifierAction(TagsAdapter.TRASH_ID, 0)
     }
 
-    private fun save(key: String, minutesAgo: Int, isDeleted: Boolean = false) {
+    private fun save(key: String, minutesAgo: Int, isDeleted: Boolean = false, isPinned: Boolean = false) {
         val note: Note = application.mBuckets.notes.newObject(key)
         note.content = "Text of $key"
         note.creationDate = Calendar.getInstance().apply { add(Calendar.MINUTE, -minutesAgo) }
         note.modificationDate = note.creationDate
         note.isDeleted = isDeleted
+        note.isPinned = isPinned
         note.save()
     }
 
@@ -145,6 +337,7 @@ class NotesActivityTabletPickedListTest {
     companion object {
         private val LIVE = listOf("which-first", "which-second")
         private val TRASHED = listOf("which-trash-one", "which-trash-two")
+        private const val EMPTY_TAG = "nothing"
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
 
         @JvmStatic

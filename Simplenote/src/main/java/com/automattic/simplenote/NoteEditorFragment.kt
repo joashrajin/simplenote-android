@@ -1035,7 +1035,7 @@ class NoteEditorFragment :
         }
 
         leaveRemovedNote(isDeletedForGood = true)
-        hostActivity.finish()
+        hostActivity.close()
     }
 
     private fun showStoredNoteChangedWhileAway(storedNote: Note) {
@@ -1403,7 +1403,7 @@ class NoteEditorFragment :
                     return false
                 }
 
-                requireActivity().finish()
+                closeEditor()
                 true
             }
             else -> false
@@ -1545,7 +1545,16 @@ class NoteEditorFragment :
         // onPause save that follows finish() has nothing left to race it with.
         saveNote()
         NoteUtils.deleteNote(mNote, activity)
-        requireActivity().finish()
+        closeEditor()
+    }
+
+    private fun closeEditor() {
+        val hostActivity = requireActivity()
+        if (hostActivity is NoteEditorActivity) {
+            hostActivity.close()
+        } else {
+            hostActivity.finish()
+        }
     }
 
     fun clearMarkdown() {
@@ -3556,7 +3565,7 @@ class NoteEditorFragment :
             mContentEditText!!.addTextChangedListener(this)
             setPlaceholderVisible(true)
         } else {
-            hostActivity.finish()
+            closeEditor()
         }
     }
 

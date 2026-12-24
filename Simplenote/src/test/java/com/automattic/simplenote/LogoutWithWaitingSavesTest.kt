@@ -19,6 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -79,8 +80,9 @@ class LogoutWithWaitingSavesTest {
         while (System.currentTimeMillis() < deadline) {
             try {
                 notes.get(NEW_KEY)
-                // The pool's other threads can still be busy with the last of the old ones.
-                Thread.sleep(500)
+                // The pool's other threads can still be busy with the last of the old ones, and BackgroundWrites' timer
+                // could store one again 200 ms later.
+                RobolectricTestSync.awaitQuiet(Duration.ofMillis(500), runMainLooper = false)
                 return
             } catch (_: BucketObjectMissingException) {
                 Thread.sleep(20)

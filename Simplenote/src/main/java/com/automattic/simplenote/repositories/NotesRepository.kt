@@ -41,6 +41,10 @@ interface NotesRepository {
 
     /** The note as the bucket has it, without saves it hasn't stored yet. */
     suspend fun getStoredNote(key: String): Note? = getNote(key)
+
+    /** As [getNote], but a note the bucket cannot look up is null right away, without reading every note for it. */
+    suspend fun lookUpNote(key: String): Note? = getNote(key)
+
     suspend fun trashedNoteCount(): Int
     suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult
     suspend fun referencesTo(key: String): List<NoteReference>

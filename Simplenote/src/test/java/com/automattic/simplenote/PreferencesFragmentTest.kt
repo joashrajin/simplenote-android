@@ -877,6 +877,40 @@ class PreferencesFragmentTest {
     }
 
     @Test
+    fun theImportMessageShowsWhenSettingsClosedBeforeTheImportEnded() {
+        val blocked = blockedImport()
+        launch()
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        assertTrue(blocked.saving.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        controller.pause().stop().destroy()
+
+        finishImport(blocked)
+
+        assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun theExportMessageShowsWhenSettingsClosedBeforeTheExportEnded() {
+        val read = CompletableDeferred<Unit>()
+        notesRepository.stub {
+            onBlocking { allNotesForExport() } doSuspendableAnswer {
+                read.await()
+                emptyList()
+            }
+        }
+        launch()
+        click("pref_key_export")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, Uri.fromFile(tempFolder.newFile()))
+        controller.pause().stop().destroy()
+
+        read.complete(Unit)
+        awaitToast()
+
+        assertEquals(activity.getString(R.string.export_message_success), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
     fun aSecondImportIsBlockedWhileTheFirstRunsAfterSettingsWasReopened() {
         val blocked = blockedImport()
         try {

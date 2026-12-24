@@ -126,7 +126,7 @@ class NotesActivityTabletRejectedLoginTest {
         // The check reads the store off the main thread and its answer waits for the main thread, so the tag comes
         // after the check has read every note.
         rejectLogin()
-        Thread.sleep(CHECK_MILLIS)
+        RobolectricTestSync.awaitQuiet(runMainLooper = false)
         pane().onTagAdded(ADDED_TAG)
         waitUntil("the warning shows") { isWarningShowing() }
 
@@ -189,14 +189,7 @@ class NotesActivityTabletRejectedLoginTest {
         runCatching { application.mBuckets.notes.get(key).content }.getOrNull()
 
     // Lets the list query, a selection it triggers and the pane's note load run on their background threads.
-    private fun settle() {
-        val deadline = System.currentTimeMillis() + SETTLE_MILLIS
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            Thread.sleep(20)
-        }
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
-    }
+    private fun settle() = RobolectricTestSync.settle(SETTLE_TIME)
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
@@ -217,9 +210,8 @@ class NotesActivityTabletRejectedLoginTest {
     }
 
     companion object {
+        private val SETTLE_TIME = Duration.ofMillis(12_500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
-        private const val SETTLE_MILLIS = 1_500L
-        private const val CHECK_MILLIS = 1_000L
         private const val ADDED_TAG = "added-during-check"
         private const val OPEN_KEY = "tablet-rejected-login-open-note"
         private const val OTHER_KEY = "tablet-rejected-login-other-note"

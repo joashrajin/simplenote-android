@@ -394,6 +394,68 @@ class NotesActivityListTopTest {
     }
 
     @Test
+    fun aScrolledListKeepsItsPlaceWhenItsFirstNoteMovesDown() {
+        launch()
+        scrollTo(10, offset = -40)
+        val secondTop = layoutManager().findViewByPosition(11)!!.top
+
+        // As when the oldest first order holds the note being edited in the pane.
+        refresh(notes - "note10" + "note10")
+
+        // The notes below it stay where they are.
+        assertEquals(secondTop, layoutManager().findViewByPosition(10)?.top)
+        assertEquals("note11", fragment().mNotesAdapter.currentList[10].item.simperiumKey)
+    }
+
+    @Test
+    fun aScrolledListKeepsItsPlaceWhenItsFirstNoteSwapsWithTheNext() {
+        launch()
+        scrollTo(10, offset = -40)
+        val secondTop = layoutManager().findViewByPosition(11)!!.top
+
+        refresh(notes.take(10) + "note11" + "note10" + notes.drop(12))
+
+        val second = fragment().mNotesAdapter.currentList.indexOfFirst { it.item.simperiumKey == "note11" }
+        assertEquals(secondTop, layoutManager().findViewByPosition(second)?.top)
+    }
+
+    @Test
+    fun aNoteInSightThatMovesToTheTopDoesNotTakeTheListWithIt() {
+        launch()
+        scrollTo(10, offset = -40)
+
+        // As when it is pinned, or edited under the last modified order.
+        refresh(listOf("note11") + (notes - "note11"))
+
+        assertEquals(11, layoutManager().findFirstVisibleItemPosition())
+        assertEquals(-40, layoutManager().findViewByPosition(11)?.top)
+    }
+
+    @Test
+    fun twoNotesInSightThatMoveToTheTopDoNotTakeTheListWithThem() {
+        launch()
+        // One row down, where the first one moves as far as the two that pass it.
+        scrollTo(1, offset = -40)
+
+        refresh(listOf("note2", "note3") + (notes - "note2" - "note3"))
+
+        assertEquals(3, layoutManager().findFirstVisibleItemPosition())
+        assertEquals(-40, layoutManager().findViewByPosition(3)?.top)
+    }
+
+    @Test
+    fun theNextNoteKeepsThePlaceWhenTheFirstAndTheThirdMoveDown() {
+        launch()
+        scrollTo(10, offset = -40)
+        val secondTop = layoutManager().findViewByPosition(11)!!.top
+
+        refresh(notes - "note10" - "note12" + "note10" + "note12")
+
+        assertEquals(secondTop, layoutManager().findViewByPosition(10)?.top)
+        assertEquals("note11", fragment().mNotesAdapter.currentList[10].item.simperiumKey)
+    }
+
+    @Test
     fun theFirstTwoNotesInSightMovingAwayTogetherKeepThePlace() {
         launch()
         scrollTo(10, offset = -40)

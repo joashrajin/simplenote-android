@@ -25,6 +25,16 @@ class PasscodePreferenceStore internal constructor(
         getEffectiveStateLocked().getPassword()
     }
 
+    /** App starts in which the key couldn't check a PIN, since it last could or the passcode changed. */
+    internal fun getKeyErrorStarts(): Int = synchronized(PASSCODE_LOCK) {
+        preferences.all[KEY_ERROR_STARTS_KEY] as? Int ?: 0
+    }
+
+    @SuppressLint("UseKtx")
+    internal fun setKeyErrorStarts(starts: Int): Unit = synchronized(PASSCODE_LOCK) {
+        preferences.edit().putInt(KEY_ERROR_STARTS_KEY, starts).commit()
+    }
+
     /**
      * A passcode in either store. Unlike [getPassword] it also counts one that a restore put back into the old
      * store of an install that had already moved to the new one, and it changes nothing.
@@ -341,6 +351,7 @@ class PasscodePreferenceStore internal constructor(
 
     companion object {
         const val PREFERENCES_NAME = "passcode_lock"
+        const val KEY_ERROR_STARTS_KEY = "passcode_key_error_starts"
         const val HMAC_PASSWORD_KEY = "passcode_lock_prefs_password_hmac_v1"
         const val PASSWORD_KEY = "passcode_lock_prefs_password_key"
         const val OLD_PASSWORD_KEY = "wp_app_lock_password_key"

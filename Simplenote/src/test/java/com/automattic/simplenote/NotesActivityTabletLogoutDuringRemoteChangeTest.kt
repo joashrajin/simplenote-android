@@ -255,16 +255,7 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
         runCatching { application.mBuckets.notes.get(key).content }.getOrNull()
 
     // Lets the list query, a selection it triggers, the pane's note load and a pending autosave run.
-    private fun settle() {
-        val deadline = System.currentTimeMillis() + SETTLE_MILLIS
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            Thread.sleep(20)
-        }
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
-        Thread.sleep(200)
-        idle()
-    }
+    private fun settle() = RobolectricTestSync.settle(SETTLE_TIME)
 
     private fun waitUntil(what: String, condition: () -> Boolean) = waitFor(what, ::idle, condition)
 
@@ -289,9 +280,9 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
     }
 
     companion object {
+        private val SETTLE_TIME = Duration.ofMillis(12_500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val PROCESSOR_CLASS = "com.simperium.client.Channel\$ChangeProcessor"
-        private const val SETTLE_MILLIS = 1_500L
         private const val OPEN_KEY = "logout-open-note"
         private const val OTHER_KEY = "logout-other-note"
         private const val ADDED_KEY = "logout-added-note"

@@ -67,9 +67,12 @@ abstract class AbstractAppLock : Application.ActivityLifecycleCallbacks {
 
     /**
      * True when a passcode is set but can no longer be checked on this device, for example because
-     * its Android Keystore key was lost. Every PIN is then rejected; the lock stays on.
+     * its Android Keystore key was lost or has kept failing. Every PIN is then rejected; the lock stays on.
      */
     open fun isPasscodeKeyUnavailable(): Boolean = false
+
+    /** True when the last PIN couldn't be checked at all, which says nothing about whether it was right. */
+    open fun didPasscodeCheckFail(): Boolean = false
 
     /** Whether the app can sign the user out to reset a passcode that can no longer be checked. */
     open fun canSignOutToResetPasscode(): Boolean = false

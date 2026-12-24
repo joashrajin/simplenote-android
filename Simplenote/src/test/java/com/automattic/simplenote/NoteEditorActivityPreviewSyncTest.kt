@@ -1013,12 +1013,7 @@ class NoteEditorActivityPreviewSyncTest {
         throw AssertionError("Timed out waiting until $what")
     }
 
-    private fun settle() {
-        repeat(20) {
-            idle()
-            Thread.sleep(20)
-        }
-    }
+    private fun settle() = RobolectricTestSync.settle(Duration.ofSeconds(1))
 
     private fun idle() {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))

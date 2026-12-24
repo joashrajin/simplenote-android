@@ -147,6 +147,13 @@ class NoteListRowsTest {
         assertEquals(emptyList<Note>(), repository.setTrashed(listOf("synced"), true))
     }
 
+    @Test
+    fun aNoteThatCannotBeAskedAboutIsTakenToBeStored() = runBlocking {
+        database.close()
+
+        assertTrue(repository.isStored("any"))
+    }
+
     // There a window that a row does not fit is left empty, and reading from it fails.
     @Test
     fun onAndroid81AndOlderARowTooLongShowsAsAnEmptyWindow() {

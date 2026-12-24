@@ -270,7 +270,9 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 
 /** The note's newest saved copy, stored or not. */
 @Throws(BucketObjectMissingException::class)
-fun Bucket<Note>.getNewest(key: String): Note = getUnstored(key) ?: get(key)
+fun Bucket<Note>.getNewest(key: String): Note =
+    // The synced copy of a note can be too long to read too, which the bucket doesn't report as a missing note.
+    getUnstored(key) ?: nullIfTooLong { get(key) } ?: throw BucketObjectMissingException()
 
 /** Whether [isWanted] is true for a note the query finds, or for one since a save that isn't stored yet. */
 fun Bucket<Note>.anyNote(query: Query<Note>, isWanted: (Note) -> Boolean): Boolean {

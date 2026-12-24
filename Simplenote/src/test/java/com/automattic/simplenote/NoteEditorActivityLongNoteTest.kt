@@ -8,6 +8,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.PrefUtils
+import com.simperium.android.GhostStore
+import com.simperium.client.Ghost
+import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -62,14 +65,55 @@ class NoteEditorActivityLongNoteTest {
 
     @Test
     fun aLongPasteStaysOneNoteInAnOpenEditor() {
-        text().append("\n" + "word ".repeat(600_000))
-        idle(200)
-        editor.pause().stop()
-        waitUntil("the paste is stored") { storedLength() > 2_500_000 }
+        pasteAndLeave()
 
         comeBack()
 
         assertStillOpen()
+    }
+
+    // Its synced copy stays as it was, as so long a note can't be sent.
+    @Test
+    fun aLongPasteIntoASyncedNoteStaysOneNoteInAnOpenEditor() {
+        saveSyncedCopy(JSONObject().put("content", "Title\nshort"))
+        pasteAndLeave()
+
+        comeBack()
+
+        assertStillOpen()
+    }
+
+    // As when another device made it that long. Its synced copy is then as long as the note.
+    @Test
+    fun aNoteSyncedTooLongWhileAwayStaysOpen() {
+        editor.pause().stop()
+        val data = JSONObject().put("content", "Title\n" + "x".repeat(3_000_000))
+        saveSyncedCopy(data)
+        application.openOrCreateDatabase("simperium-store", 0, null).use {
+            it.execSQL("UPDATE objects SET data = ? WHERE key = ?", arrayOf(data.toString(), KEY))
+        }
+
+        comeBack()
+
+        assertStillOpen()
+        // Leaving again must not write the editor's older text over it.
+        editor.pause().stop()
+        idle(500)
+        assertTrue(storedLength() > 2_500_000)
+    }
+
+    private fun pasteAndLeave() {
+        text().append("\n" + "word ".repeat(600_000))
+        idle(200)
+        editor.pause().stop()
+        waitUntil("the paste is stored") { storedLength() > 2_500_000 }
+        idle(500)
+    }
+
+    private fun saveSyncedCopy(data: JSONObject) {
+        application.openOrCreateDatabase("simperium-store", 0, null).use {
+            GhostStore(it).saveGhost(application.mBuckets.notes, Ghost(KEY, 1, data))
+        }
     }
 
     private fun comeBack() {

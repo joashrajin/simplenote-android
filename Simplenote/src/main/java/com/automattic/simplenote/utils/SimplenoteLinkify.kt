@@ -122,8 +122,8 @@ object SimplenoteLinkify {
     }
 
     /**
-     * Android copies all the text it is given for every number that could start a phone number or an address. That takes
-     * minutes for a long note with many numbers and can use up the memory of an older device, which ends the app. In
+     * Android copies all the text it is given for every number that could start a phone number or an address. For a long
+     * note with many numbers that takes minutes, and can use up the memory of an older device, which ends the app. In
      * parts, it copies only the part.
      */
     private fun phoneLinks(text: String): List<LinkMatch> {

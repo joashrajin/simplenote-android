@@ -95,7 +95,8 @@ class SimplenoteLinkifyLongTextTest {
             "www.example.com/###-###-####", "https://example.com/?q=##########", "##########@example.com",
             "simplenote://note/###-###-####", "1.##", "tel ###.###.####",
             "1600 Amphitheatre Parkway, Mountain View, CA 94043", "## Main Street\nSpringfield, IL 62701",
-            "### Old Mill Road\nApt ##\nSan Francisco\nCA 94107", "# One Way Street", "Ave", "CA 94110", "é", "\uD83D\uDE00",
+            "### Old Mill Road\nApt ##\nSan Francisco\nCA 94107", "# One Way Street", "Ave", "CA 94110",
+            "é", "\uD83D\uDE00",
         )
     }
 }

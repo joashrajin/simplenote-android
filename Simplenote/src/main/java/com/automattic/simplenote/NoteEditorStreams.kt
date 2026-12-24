@@ -10,6 +10,7 @@ import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NoteReference
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
+import com.automattic.simplenote.repositories.permanentlyDeleteUnlessRestored
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
@@ -271,13 +272,14 @@ class NoteEditorStreams @JvmOverloads constructor(
         }
     }
 
-    fun permanentlyDelete(key: String, onDeleted: Runnable) {
+    /** A note no longer in the trash is kept: [onKept] gets it, and [onDeleted] doesn't run. */
+    fun permanentlyDelete(key: String, onKept: (Note) -> Unit = {}, onDeleted: Runnable) {
         scope.launch {
-            withContext(NonCancellable) {
-                notesRepository.permanentlyDelete(key)
+            val kept = withContext(NonCancellable) {
+                notesRepository.permanentlyDeleteUnlessRestored(key)
             }
             if (isActive) {
-                onDeleted.run()
+                if (kept == null) onDeleted.run() else onKept(kept)
             }
         }
     }

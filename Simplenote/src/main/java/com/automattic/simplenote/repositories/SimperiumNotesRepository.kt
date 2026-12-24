@@ -338,8 +338,9 @@ class SimperiumNotesRepository @Inject constructor(
 
     override suspend fun permanentlyDelete(key: String) {
         withContext(ioDispatcher) {
-            // A key absent from the bucket and the object store is already the sought outcome.
-            getOrSkip(key)?.delete()
+            // Only from the trash: another device can have restored the note since "Delete" was offered. A key absent
+            // from the bucket and the object store is already the sought outcome.
+            getOrSkip(key)?.takeIf { it.isDeleted }?.delete()
         }
     }
 

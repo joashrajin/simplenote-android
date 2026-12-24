@@ -18,6 +18,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.Calendar
@@ -66,7 +69,7 @@ class SimperiumNotesRepositoryUnstoredSaveTest {
 
     @Test
     fun anUnstoredSaveOfADeletedNoteIsNotRead() = runTest {
-        fixture.addSyncedNote(KEY, "synced")
+        fixture.addSyncedNote(KEY, "synced") { isDeleted = true }
         save("typed")
         repository.permanentlyDelete(KEY)
 
@@ -136,11 +139,36 @@ class SimperiumNotesRepositoryUnstoredSaveTest {
     @Test
     fun aNewNoteCanBeDeletedBeforeItsRowExists() = runTest {
         repository.createNote("new", KEY)
+        repository.setTrashed(listOf(KEY), true)
 
         repository.permanentlyDelete(KEY)
         fixture.pool.runAll()
 
         assertNull(fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aNoteWhoseTrashingIsNotStoredYetIsDeleted() = runTest {
+        fixture.addSyncedNote(KEY, "synced")
+        repository.setTrashed(listOf(KEY), true)
+
+        repository.permanentlyDelete(KEY)
+        fixture.pool.runAll()
+
+        assertNull(fixture.storedContent(KEY))
+        verify(fixture.channel).queueLocalDeletion(any())
+    }
+
+    @Test
+    fun aNoteWhoseRestoreIsNotStoredYetIsKept() = runTest {
+        fixture.addSyncedNote(KEY, "synced") { isDeleted = true }
+        repository.setTrashed(listOf(KEY), false)
+
+        repository.permanentlyDelete(KEY)
+        fixture.pool.runAll()
+
+        assertStored("synced") { !it.isDeleted }
+        verify(fixture.channel, never()).queueLocalDeletion(any())
     }
 
     @Test
@@ -234,7 +262,7 @@ class SimperiumNotesRepositoryUnstoredSaveTest {
 
     @Test
     fun aDeletedNoteThatAnIndexDownloadStoredAgainCanBeRead() = runTest {
-        fixture.addSyncedNote(KEY, "synced")
+        fixture.addSyncedNote(KEY, "synced") { isDeleted = true }
         val row = fixture.store.rows.getValue(KEY)
         repository.permanentlyDelete(KEY)
         fixture.pool.runAll()
@@ -275,7 +303,7 @@ class SimperiumNotesRepositoryUnstoredSaveTest {
     fun anExportHasTheUnstoredSaves() = runTest {
         fixture.addSyncedNote("other", "other")
         fixture.addSyncedNote(KEY, "synced")
-        fixture.addSyncedNote("deleted", "deleted")
+        fixture.addSyncedNote("deleted", "deleted") { isDeleted = true }
         save("typed")
         repository.createNote("new", "new")
         repository.permanentlyDelete("deleted")

@@ -18,6 +18,7 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.repositories.TextSearch
+import com.automattic.simplenote.repositories.permanentlyDeleteUnlessRestored
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
@@ -501,18 +502,14 @@ class NoteListViewModel @Inject constructor(
         }
     }
 
-    fun permanentlyDeleteNotes(noteIds: List<String>, onComplete: Runnable) {
+    // The confirmation can sit open while another device restores a note, which is kept and handed to [onComplete].
+    fun permanentlyDeleteNotes(noteIds: List<String>, onComplete: (List<Note>) -> Unit) {
         viewModelScope.launch {
-            withContext(NonCancellable) {
-                for (noteId in noteIds) {
-                    // The confirmation can sit open while another device restores a note, which is then kept.
-                    if (notesRepository.getNote(noteId)?.isDeleted == true) {
-                        notesRepository.permanentlyDelete(noteId)
-                    }
-                }
+            val kept = withContext(NonCancellable) {
+                noteIds.mapNotNull { notesRepository.permanentlyDeleteUnlessRestored(it) }
             }
             if (isActive) {
-                onComplete.run()
+                onComplete(kept)
             }
         }
     }

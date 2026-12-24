@@ -128,6 +128,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private var completeItems: List<NoteListItem> = emptyList()
     private var currentRequest: NoteSearchRequest? = null
     private var shownRequest: NoteSearchRequest? = null
+    // Where a list swapped in stays, as its rows don't tell where they went. Null for one that is compared.
+    private var heldPlace: HeldPlace? = null
 
     // The note a link asked for while the list to show it in was still being read.
     private var noteToShow: String? = null
@@ -954,13 +956,79 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             }
         }
 
-        // Another list starts at its top, so no row has a place to keep in it. Comparing two long lists takes long, and
-        // longest when every row moved, as with a new sort order.
+        // Another list starts at its top, so no row has a place to keep in it.
         val isShownAnew = update.isPartial || update.request?.let(::isAnotherList) == true
+        heldPlace = null
         if (isShownAnew && maxOf(mNotesAdapter.itemCount, currentItems.size) > LONG_LIST_ROWS) {
-            mNotesAdapter.submitList(null)
+            swapOutRows()
+        } else {
+            keptIfMuchChanged()?.let { kept ->
+                heldPlace = list?.placeAmong(kept)
+                swapOutRows()
+            }
         }
         submitAdapterRows()
+    }
+
+    // Comparing takes longer the more rows came, went or moved: many seconds for a long list turned around, with the
+    // old rows shown meanwhile. Past a limit the list is swapped in instead, and this returns what kept its order.
+    private fun keptIfMuchChanged(): Set<String>? {
+        val shown = mNotesAdapter.currentList
+        val rows = shown.size + currentItems.size
+        if (shown.isEmpty() || rows <= MAX_COMPARED_CHANGES) {
+            return null
+        }
+        val kept = keptInOrder(shown.map { it.item.simperiumKey }, currentItems.map { it.simperiumKey })
+        return kept.takeIf { rows - 2 * it.size > MAX_COMPARED_CHANGES }
+    }
+
+    // The next rows then go in without a comparison, within the same frame. The item animator would fade the old ones
+    // out first and leave the list blank, so it sits this layout out.
+    private fun swapOutRows() {
+        list?.let { recyclerView ->
+            val animator = recyclerView.itemAnimator ?: return@let
+            recyclerView.itemAnimator = null
+            recyclerView.doOnPreDraw { recyclerView.itemAnimator = animator }
+        }
+        mNotesAdapter.submitList(null)
+    }
+
+    // At the top it stays at the top. Elsewhere it is held by the first row in sight that kept its order, or else by
+    // position. Asked before the rows are swapped out, while the list still tells what is where.
+    private fun RecyclerView.placeAmong(kept: Set<String>): HeldPlace {
+        val manager = layoutManager as LinearLayoutManager
+        val rows = (0 until manager.childCount).map { manager.getChildAt(it)!! }
+            .filter { getChildAdapterPosition(it) != RecyclerView.NO_POSITION }
+        fun key(row: View) = mNotesAdapter.currentList[getChildAdapterPosition(row)].item.simperiumKey
+        val focused = rows.firstOrNull { it.hasFocus() || it.isAccessibilityFocused }
+        val anchor = if (isRestingAtTop()) null else rows.firstOrNull { key(it) in kept } ?: rows.firstOrNull()
+        val margin = (anchor?.layoutParams as ViewGroup.MarginLayoutParams?)?.topMargin ?: 0
+        return HeldPlace(
+            anchorKey = anchor?.let(::key)?.takeIf { it in kept },
+            position = anchor?.let(::getChildAdapterPosition) ?: 0,
+            offset = anchor?.let { manager.getDecoratedTop(it) - margin - paddingTop } ?: 0,
+            focusedKey = focused?.let(::key),
+            hasKeyboardFocus = focused?.hasFocus() == true,
+        )
+    }
+
+    private fun RecyclerView.holdAt(place: HeldPlace) {
+        stopScroll()
+        val anchor = currentItems.indexOfFirst { it.simperiumKey == place.anchorKey }
+        val position = if (anchor >= 0) anchor else place.position.coerceAtMost(currentItems.lastIndex)
+        (layoutManager as LinearLayoutManager).scrollToPositionWithOffset(position.coerceAtLeast(0), place.offset)
+
+        val focused = currentItems.indexOfFirst { it.simperiumKey == place.focusedKey }
+        if (focused >= 0) {
+            doOnPreDraw {
+                val row = findViewHolderForAdapterPosition(focused)?.itemView ?: return@doOnPreDraw
+                if (place.hasKeyboardFocus) {
+                    row.requestFocus()
+                } else {
+                    row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+                }
+            }
+        }
     }
 
     private fun pruneSelectionToCurrentItems() {
@@ -1061,6 +1129,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             renamedTag = null
         }
         shownRequest = request
+        val place = heldPlace
+        heldPlace = null
 
         if (isAnother) {
             // Another list starts at its top, or at the note a link asked for.
@@ -1069,6 +1139,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             // With an offset, as a row left part way by a scroll in the old list would otherwise stay there.
             recyclerView.stopScroll()
             (recyclerView.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(linked.coerceAtLeast(0), 0)
+        } else if (place != null) {
+            recyclerView.holdAt(place)
         } else if (recyclerView.isRestingAtTop()) {
             // Not the view's own scrollToPosition, which also flashes the scrollbar.
             recyclerView.layoutManager?.scrollToPosition(0)
@@ -1496,9 +1568,19 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         popup.show()
     }
 
+    private class HeldPlace(
+        val anchorKey: String?,
+        val position: Int,
+        val offset: Int,
+        val focusedKey: String?,
+        val hasKeyboardFocus: Boolean,
+    )
+
     companion object {
         private const val MAX_TAG_CHIPS = 20
         private const val LONG_LIST_ROWS = 500
+        // Rows come, gone or moved, a move counting twice, up to which the two lists are compared.
+        private const val MAX_COMPARED_CHANGES = 500
         private const val LOADING_DELAY_MILLIS = 500L
         private const val AWAITING_ACCESSIBILITY_FOCUS = "awaiting-accessibility-focus"
         private const val SYNC_ROWS_INTERVAL_MILLIS = 500L

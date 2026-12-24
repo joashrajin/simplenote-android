@@ -3573,6 +3573,12 @@ class NoteEditorFragment :
 
         updateShareSheet()
         reloadHistoryOfRebuiltSheet()
+
+        // A change stored after this note was read and before the editor heard of changes is reported by nothing.
+        // Until it hears of them, onResume() or onStart() is still to come, and reads the note again.
+        if (mNoteEditorStreams!!.isCollectingChanges) {
+            showNoteChangedWhileAway()
+        }
     }
 
     private fun onNoteMissing(hostActivity: Activity) {

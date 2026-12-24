@@ -17,9 +17,9 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
-import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
+import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.utils.TagsAdapter
@@ -982,14 +982,7 @@ class NotesActivityTabletResumeSelectionTest {
     }
 
     // Lets the list query, a selection it triggers and the pane's note load run on their background threads.
-    private fun settle() {
-        val deadline = System.currentTimeMillis() + SETTLE_MILLIS
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            Thread.sleep(20)
-        }
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
-    }
+    private fun settle() = RobolectricTestSync.settle(SETTLE_TIME)
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
@@ -1024,8 +1017,8 @@ class NotesActivityTabletResumeSelectionTest {
     }
 
     companion object {
+        private val SETTLE_TIME = Duration.ofMillis(12_500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
-        private const val SETTLE_MILLIS = 1_500L
         private const val FIRST_KEY = "tablet-resume-first-note"
         private const val SECOND_KEY = "tablet-resume-second-note"
         private const val THIRD_KEY = "tablet-resume-third-note"

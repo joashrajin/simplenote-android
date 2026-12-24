@@ -342,7 +342,7 @@ private fun Query<Note>.readAll(isWanted: (Note) -> Boolean): List<Note> {
 }
 
 /** Calls [read], which must run its query itself, until no other write fails it: see [isCausedByChangedRows]. */
-internal fun <T> readAgainWhileRowsChange(read: () -> T): T {
+internal fun <T> readAgainWhileRowsChange(retryDelayMillis: Long = READ_RETRY_DELAY_MILLIS, read: () -> T): T {
     var attempt = 1
 
     while (true) {
@@ -352,7 +352,7 @@ internal fun <T> readAgainWhileRowsChange(read: () -> T): T {
             if (!exception.isCausedByChangedRows() || attempt++ == MAX_READ_ATTEMPTS) {
                 throw exception
             }
-            Thread.sleep(READ_RETRY_DELAY_MILLIS)
+            Thread.sleep(retryDelayMillis)
         }
     }
 }

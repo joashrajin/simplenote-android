@@ -283,7 +283,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             WindowInsetsCompat.CONSUMED
         }
 
-        mReturnToNoteListOnBack.isEnabled = isTaskRoot
+        mReturnToNoteListOnBack.isEnabled = isTaskRoot || isOpenedFromWidget()
         onBackPressedDispatcher.addCallback(this, mReturnToNoteListOnBack)
     }
 
@@ -485,14 +485,40 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         mSyncStatusIcon?.imageTintList = ColorStateList.valueOf(iconColor)
     }
 
-    // The editor can be the task root when it comes from an action on a widget. In these cases,
-    // instead of going to the home screen, the notes activity is started. Only enabled when the
-    // editor is the task root; otherwise the default back behaviour applies.
+    // For an editor that goes back to the note list and not to whatever is below it, see close(). Otherwise the default
+    // back behaviour applies.
     private val mReturnToNoteListOnBack: OnBackPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             AppLog.add(Type.ACTION, "Returned to note list instead of home (NoteEditorActivity)")
-            openNoteList()
+            close()
         }
+    }
+
+    private fun isOpenedFromWidget() =
+        intent.hasExtra(KEY_WIDGET_CLICK) || intent.hasExtra(KEY_LIST_WIDGET_CLICK)
+
+    /**
+     * Leaves the editor, on Back or once its note is trashed or gone. An editor opened from a widget can sit on editors
+     * that note links left in the task, so it goes to the note list, which closes them. So does one with nothing below.
+     */
+    fun close() {
+        if (isFinishing) {
+            return
+        }
+
+        // Stopped, it has another screen over it, which going to the note list would close too.
+        if ((isTaskRoot || isOpenedFromWidget()) && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            val intent = IntentUtils.maybeAliasedIntent(applicationContext)
+            intent.flags = when {
+                // The running note list, with its tag, search and scroll position.
+                isNoteListAtTaskRoot() -> Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                isTaskRoot -> Intent.FLAG_ACTIVITY_CLEAR_TOP
+                else -> Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            }
+            startActivity(intent)
+        }
+
+        finish()
     }
 
     private fun openNoteList() {

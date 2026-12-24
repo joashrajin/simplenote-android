@@ -18,7 +18,6 @@ import androidx.recyclerview.widget.AsyncDifferConfig
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import java.util.concurrent.Executor
 import com.automattic.simplenote.databinding.NoteListRowBinding
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.utils.ChecklistUtils
@@ -29,6 +28,7 @@ import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TextHighlighter
 import com.automattic.simplenote.utils.ThemeUtils
 import java.util.Calendar
+import java.util.concurrent.Executor
 
 data class NoteListDisplayConfig(
     val isSearching: Boolean,
@@ -145,8 +145,8 @@ class NoteListAdapter @JvmOverloads constructor(
             contentView.visibility = if (config.isCondensed) View.GONE else View.VISIBLE
 
             val isSearching = config.isSearching
-            val dateMillis = dateMillisForSortOrder(item, config.sortOrder)
-            val showDate = isSearching && dateMillis != null
+            val dateMillis = if (isSearching) dateMillisForSortOrder(item, config.sortOrder) else null
+            val showDate = dateMillis != null
             dateView.text = if (dateMillis != null) {
                 val calendar = Calendar.getInstance().apply { timeInMillis = dateMillis }
                 DateTimeUtils.getDateTextNumeric(calendar)
@@ -164,32 +164,6 @@ class NoteListAdapter @JvmOverloads constructor(
             statusView.visibility = if (showIcons || showDate) View.VISIBLE else View.GONE
 
             val titleColorResId = ThemeUtils.getThemeTextColorId(context)
-            val newNoteText = context.getString(R.string.new_note_list)
-            if (item.title.isEmpty()) {
-                val untitled = SpannableString(newNoteText)
-                untitled.setSpan(
-                    TextAppearanceSpan(context, R.style.UntitledNoteAppearance),
-                    0,
-                    untitled.length,
-                    SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-                untitled.setSpan(
-                    AbsoluteSizeSpan(config.titleFontSize, true),
-                    0,
-                    untitled.length,
-                    SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-                titleView.text = untitled
-            } else {
-                titleView.text = ChecklistUtils.addChecklistSpansForRegexAndColor(
-                    context,
-                    SpannableStringBuilder(item.title),
-                    ChecklistUtils.CHECKLIST_REGEX,
-                    titleColorResId,
-                    true,
-                )
-            }
-
             if (!config.searchSnapshot.isNullOrEmpty() && item.hasMatchColumns) {
                 try {
                     contentView.text = SearchSnippetFormatter.formatString(
@@ -208,19 +182,51 @@ class NoteListAdapter @JvmOverloads constructor(
                     titleView.text = StrUtils.notNullStr(item.title)
                     contentView.text = StrUtils.notNullStr(item.contentPreview)
                 }
-            } else if (!config.isCondensed) {
-                val contentPreview = item.contentPreview
-                if (item.title.isEmpty() || item.title == contentPreview || item.title == newNoteText) {
-                    contentView.visibility = View.GONE
-                } else {
-                    contentView.text = ChecklistUtils.addChecklistSpansForRegexAndColor(
-                        context,
-                        SpannableStringBuilder(contentPreview),
-                        ChecklistUtils.CHECKLIST_REGEX,
-                        R.color.text_title_disabled,
-                        true,
-                    )
+            } else {
+                val newNoteText = context.getString(R.string.new_note_list)
+                bindTitle(item.title, newNoteText, config.titleFontSize, titleColorResId)
+                if (!config.isCondensed) {
+                    val contentPreview = item.contentPreview
+                    if (item.title.isEmpty() || item.title == contentPreview || item.title == newNoteText) {
+                        contentView.visibility = View.GONE
+                    } else {
+                        contentView.text = ChecklistUtils.addChecklistSpansForRegexAndColor(
+                            context,
+                            SpannableStringBuilder(contentPreview),
+                            ChecklistUtils.CHECKLIST_REGEX,
+                            R.color.text_title_disabled,
+                            true,
+                        )
+                    }
                 }
+            }
+        }
+
+        private fun bindTitle(title: String, newNoteText: String, fontSize: Int, colorResId: Int) {
+            val context = itemView.context
+            if (title.isEmpty()) {
+                val untitled = SpannableString(newNoteText)
+                untitled.setSpan(
+                    TextAppearanceSpan(context, R.style.UntitledNoteAppearance),
+                    0,
+                    untitled.length,
+                    SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+                untitled.setSpan(
+                    AbsoluteSizeSpan(fontSize, true),
+                    0,
+                    untitled.length,
+                    SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+                titleView.text = untitled
+            } else {
+                titleView.text = ChecklistUtils.addChecklistSpansForRegexAndColor(
+                    context,
+                    SpannableStringBuilder(title),
+                    ChecklistUtils.CHECKLIST_REGEX,
+                    colorResId,
+                    true,
+                )
             }
         }
     }

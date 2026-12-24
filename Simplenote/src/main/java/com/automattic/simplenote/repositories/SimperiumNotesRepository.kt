@@ -59,12 +59,11 @@ class SimperiumNotesRepository @Inject constructor(
     override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
         var cursor: Bucket.ObjectCursor<Note>? = null
         return try {
-            val result = withContext(ioDispatcher) {
-                val queryCursor = execute(request)
+            val result = cancellingQuery { signal ->
+                val queryCursor = execute(request, signal)
                 cursor = queryCursor
                 // The cursor fills lazily, so an invalid Query.FullTextMatch term surfaces on the first count.
                 queryCursor.count
-                ensureActive()
                 NoteQueryResult.Notes(queryCursor, request.rawSearch)
             }
             cursor = null
@@ -80,11 +79,15 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    private fun execute(request: NoteSearchRequest): Bucket.ObjectCursor<Note> {
+    private fun execute(request: NoteSearchRequest, signal: CancellationSignal): Bucket.ObjectCursor<Note> {
         val query = searchQueryBuilder.build(notesBucket, request)
         // A search for words is read in parts by openTextSearch, and whole only when that fails.
         val statements = searchDatabase.statements().takeUnless { query.hasWords() }
-        return if (statements == null) query.execute() else NoteRows(statements.allRows(query), notesBucket, statements)
+        return if (statements == null) {
+            query.execute()
+        } else {
+            NoteRows(statements.allRows(query, signal), notesBucket, statements)
+        }
     }
 
     private fun Query<Note>.hasWords() = conditions.any { it.comparisonType == Query.ComparisonType.MATCH }

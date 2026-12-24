@@ -32,9 +32,12 @@ object SimplenoteLinkify {
     const val SIMPLENOTE_LINK_PREFIX = "${SIMPLENOTE_SCHEME}note/"
     const val SIMPLENOTE_LINK_ID = "([a-zA-Z0-9_\\.\\-%@]{1,256})"
 
-    private const val PHONE_PART_LENGTH = 500
-    private const val PHONE_PART_LONG = 4_000
-    private const val PHONE_PART_MAX = 8_000
+    private const val PART_LENGTH = 500
+    private const val PART_LONG = 4_000
+    private const val PART_MAX = 8_000
+
+    // More than an address can have: Android stops after 14 words of at most 25 characters.
+    private const val ADDRESS_MAX = 500
 
     @JvmField
     val SIMPLENOTE_LINK_PATTERN: Pattern = Pattern.compile(SIMPLENOTE_LINK_PREFIX + SIMPLENOTE_LINK_ID)
@@ -82,7 +85,7 @@ object SimplenoteLinkify {
         }
         if (mask and Linkify.MAP_ADDRESSES != 0) {
             try {
-                matches.addAll(linksOfKind(text, Linkify.MAP_ADDRESSES))
+                matches.addAll(addressLinks(text))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RuntimeException) {
@@ -119,14 +122,15 @@ object SimplenoteLinkify {
     }
 
     /**
-     * Android copies all the text it is given for every candidate number, which takes minutes for a long note with many
-     * numbers and can use up the memory of an older device. In parts, it copies only the part.
+     * Android copies all the text it is given for every number that could start a phone number or an address. That takes
+     * minutes for a long note with many numbers and can use up the memory of an older device, which ends the app. In
+     * parts, it copies only the part.
      */
     private fun phoneLinks(text: String): List<LinkMatch> {
         val matches = ArrayList<LinkMatch>()
         var start = 0
         while (start < text.length) {
-            val end = phonePartEnd(text, start)
+            val end = partEnd(text, start)
             val part = text.substring(start, end)
             if (part.any(Char::isDigit)) {
                 matches.addAll(linksOfKind(part, Linkify.PHONE_NUMBERS, start))
@@ -136,15 +140,36 @@ object SimplenoteLinkify {
         return matches
     }
 
+    /**
+     * An address can go on after the end of a part, so each part is read with what follows it. It is also read with the
+     * part before, back to the last address: which of several numbers Android takes for the start of an address depends
+     * on what it has read since then.
+     */
+    private fun addressLinks(text: String): List<LinkMatch> {
+        val matches = ArrayList<LinkMatch>()
+        var readFrom = 0
+        var start = 0
+        while (start < text.length) {
+            val end = partEnd(text, start)
+            val read = text.substring(readFrom, minOf(end + ADDRESS_MAX, text.length))
+            val found = linksOfKind(read, Linkify.MAP_ADDRESSES, readFrom).filter { it.start < end }
+            matches.addAll(found)
+            val lastAddressEnd = found.maxOfOrNull { it.end } ?: 0
+            readFrom = maxOf(start, lastAddressEnd)
+            start = maxOf(end, lastAddressEnd)
+        }
+        return matches
+    }
+
     /** Ends a part where no phone number can go on: after a line, or between two words that both are letters there. */
-    internal fun phonePartEnd(text: String, start: Int): Int {
-        for (end in start + PHONE_PART_LENGTH until text.length) {
+    internal fun partEnd(text: String, start: Int): Int {
+        for (end in start + PART_LENGTH until text.length) {
             val last = text[end - 1]
             val length = end - start
             if (last == '\n' ||
                 last == ' ' && text[end - 2].isLetter() && text[end].isLetter() ||
-                length >= PHONE_PART_LONG && last.isWhitespace() ||
-                length >= PHONE_PART_MAX && !last.isHighSurrogate()
+                length >= PART_LONG && last.isWhitespace() ||
+                length >= PART_MAX && !last.isHighSurrogate()
             ) {
                 return end
             }

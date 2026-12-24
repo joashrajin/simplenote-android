@@ -2474,6 +2474,18 @@ class NotesActivity :
         }
     }
 
+    // "Delete" kept the note, which was no longer in the trash: the two-pane editor goes on showing it.
+    fun keepRestoredNote(note: Note) {
+        // Not if the user opened another note meanwhile.
+        if (!DisplayUtils.isLargeScreenLandscape(this) || mNoteListFragment?.hasSelection() == true) {
+            return
+        }
+
+        mCurrentNote = note
+        mNoteListFragment?.keepSelection(note.simperiumKey)
+        invalidateOptionsMenu()
+    }
+
     // True while the user types in the two-pane editor.
     fun isEditingInPane(): Boolean =
         DisplayUtils.isLargeScreenLandscape(this) && mNoteEditorFragment?.isEditing() == true

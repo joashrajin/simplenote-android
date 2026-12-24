@@ -388,15 +388,33 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         if (wasSelecting && !removesOpenNote) {
             finishLocalRemoval(openNote)
         }
-        mViewModel.permanentlyDeleteNotes(noteIds) {
+        mViewModel.permanentlyDeleteNotes(noteIds) { kept ->
             if (!isDetached && isAdded) {
                 // The pane emptied before the delete; leave a note the user opened meanwhile.
                 if (removesOpenNote && !hasSelection()) {
-                    finishLocalRemoval(noteToOpen)
+                    val keptOpenNote = kept.firstOrNull { it.simperiumKey == openNote }
+                    if (keptOpenNote == null) finishLocalRemoval(noteToOpen) else openKeptNote(keptOpenNote)
                 }
                 refreshList()
             }
         }
+    }
+
+    // Into the two-pane editor again, which ending the selection emptied.
+    private fun openKeptNote(note: Note) {
+        val activity = getActivity()
+        if (activity != null && DisplayUtils.isLargeScreenLandscape(activity)) {
+            callbacks.onNoteSelected(note.simperiumKey, null, note.isMarkdownEnabled, note.isPreviewEnabled)
+            keepSelection(note.simperiumKey)
+        }
+    }
+
+    // After [beginLocalRemoval], for a note that stays after all: it is the pane's note again, listed or not.
+    fun keepSelection(key: String) {
+        activatedNoteId = key
+        pendingSelectedNoteId = null
+        pendingSelectFirstNote = false
+        submitAdapterRows()
     }
 
     private fun copyInternalLinkWithFeedback(context: Context, link: String) {

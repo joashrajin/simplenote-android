@@ -69,7 +69,11 @@ object NoteUtils {
                     // Clear the list's selection before the delete's own refreshes, which would otherwise take it
                     // for a delete on another device.
                     val noteToOpen = (activity as? NotesActivity)?.beginLocalPermanentDelete(note.simperiumKey)
-                    NoteEditorStreams.from(activity).permanentlyDelete(note.simperiumKey) {
+                    NoteEditorStreams.from(activity).permanentlyDelete(
+                        note.simperiumKey,
+                        // Restored elsewhere: the note stays on screen.
+                        onKept = { (activity as? NotesActivity)?.keepRestoredNote(it) },
+                    ) {
                         // Open the next note, or the placeholder, for large devices in landscape.
                         if (activity is NotesActivity) {
                             activity.finishLocalPermanentDelete(noteToOpen)

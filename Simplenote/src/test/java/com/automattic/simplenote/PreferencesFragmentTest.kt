@@ -363,6 +363,69 @@ class PreferencesFragmentTest {
         assertTrue(activity.isFinishing)
     }
 
+    // Building Settings for the first time saves the Theme default. That is no theme change, so the screen must still
+    // be there for what it asked for.
+    @Test
+    fun theFirstVisitKeepsTheFileToExportTo() {
+        forgetTheTheme()
+        val alpha = note("a", "Alpha")
+        notesRepository.stub { onBlocking { allNotesForExport() } doReturn listOf(alpha) }
+        val file = tempFolder.newFile("export.json")
+        launch()
+        click("pref_key_export")
+
+        deliverAfterStop(Uri.fromFile(file))
+        awaitToast()
+
+        assertEquals("a", JSONObject(file.readText()).getJSONArray("activeNotes").getJSONObject(0).getString("id"))
+    }
+
+    @Test
+    fun theFirstVisitKeepsTheFileToImport() {
+        forgetTheTheme()
+        val note = mock<Note> { on { tags } doReturn arrayListOf() }
+        whenever(notesRepository.noteForImport("imported note\n")).thenReturn(note)
+        launch()
+        click("pref_key_import")
+
+        deliverAfterStop(fileUri("notes.txt", "imported note"))
+        awaitToast()
+
+        assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun theFirstVisitKeepsTheFileForUnsyncedNotes() {
+        forgetTheTheme()
+        val alpha = note("a", "Alpha", isNew = true)
+        notesRepository.stub {
+            onBlocking { hasUnsyncedNotes() } doReturn true
+            onBlocking { allNotesForExport() } doReturn listOf(alpha)
+        }
+        val file = tempFolder.newFile("unsynced.json")
+        mockStatic(AuthUtils::class.java).use {
+            launch(needsAuthorization = false)
+            click("pref_key_authenticate")
+            idle()
+            latestAlertDialog().button(AlertDialog.BUTTON_NEUTRAL).performClick()
+            idle()
+
+            deliverAfterStop(Uri.fromFile(file))
+            awaitToast()
+        }
+
+        assertEquals("a", JSONObject(file.readText()).getJSONArray("activeNotes").getJSONObject(0).getString("id"))
+    }
+
+    @Test
+    fun theFirstVisitStaysForTheLoginItStarted() {
+        forgetTheTheme()
+        launch(needsAuthorization = true)
+        click("pref_key_authenticate")
+
+        deliverAfterStop(Uri.EMPTY)
+    }
+
     @Test
     fun logOutClickAfterDetachIsIgnored() {
         launch()
@@ -1208,6 +1271,23 @@ class PreferencesFragmentTest {
 
     private fun deliver(request: Intent, uri: Uri) {
         shadowOf(activity).receiveResult(request, Activity.RESULT_OK, Intent().setData(uri))
+        idle()
+    }
+
+    private fun forgetTheTheme() {
+        PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext()).edit()
+            .remove(PrefUtils.PREF_THEME)
+            .commit()
+    }
+
+    /** Answers the last request the way a picker does: while the screen is stopped, then it comes back. */
+    private fun deliverAfterStop(uri: Uri) {
+        val request = shadowOf(activity).nextStartedActivityForResult.intent
+        controller.pause().stop()
+        shadowOf(activity).receiveResult(request, Activity.RESULT_OK, Intent().setData(uri))
+        controller.restart()
+        assertFalse("Settings was rebuilt and lost the result", activity.isFinishing)
+        controller.start().resume()
         idle()
     }
 

@@ -6,7 +6,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
-import android.database.sqlite.SQLiteException
+import android.database.sqlite.SQLiteBlobTooBigException
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -212,8 +212,8 @@ abstract class BaseNoteListWidget : AppWidgetProvider() {
 
     private fun hasNotes(bucket: Bucket<Note>): Boolean = try {
         Note.all(bucket).limit(1).execute().use { it.count > 0 }
-    } catch (_: SQLiteException) {
-        // A note too big to read throws, which also says that there is one. Its own class is newer than API 23.
+    } catch (_: SQLiteBlobTooBigException) {
+        // Which also says that there is a note.
         true
     }
 }

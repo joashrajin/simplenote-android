@@ -33,9 +33,9 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
-import com.automattic.simplenote.models.nullIfTooLong
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
+import com.automattic.simplenote.models.nullIfTooLong
 import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
@@ -91,9 +91,15 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         private set
     private var emptyView: LinearLayout? = null
     private var loadingView: View? = null
+    // What took the keyboard's focus when the rows gave way to the loading text.
+    private var focusOnceHidden: View? = null
     private val showLoading = Runnable {
+        val hadFocus = list?.hasFocus() == true
         list?.visibility = View.INVISIBLE
         loadingView?.visibility = View.VISIBLE
+        if (hadFocus) {
+            focusOnceHidden = list?.rootView?.findFocus()
+        }
     }
     private var emptyViewButton: RobotoRegularTextView? = null
     private var emptyViewImage: ImageView? = null
@@ -135,6 +141,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     // The selected tag under its new name, until its list comes.
     private var renamedTag: NoteFilter? = null
+    private var renamedFrom: NoteFilter? = null
     private var markedNoteKeys: Set<String> = emptySet()
     private val selectedKeys = linkedSetOf<String>()
 
@@ -928,9 +935,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             completeItems = update.items
             pruneSelectionToCurrentItems()
         }
-        loadingView?.removeCallbacks(showLoading)
-        loadingView?.visibility = View.GONE
-        updateEmptyView(currentItems.isEmpty())
+        // Rows that gave way, to the loading text or the empty view, would come back and fade out with another list.
+        val hasGivenWay = list?.visibility != View.VISIBLE
+        showListAgain()
 
         if (update.consumeSideEffects()) {
             // Search results never open by themselves; the first note waits until the search closes.
@@ -958,10 +965,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         // Another list starts at its top, so no row has a place to keep in it. Comparing two long lists takes long, and
         // longest when every row moved, as with a new sort order.
         val isShownAnew = update.isPartial || update.request?.let(::isAnotherList) == true
-        if (isShownAnew && maxOf(mNotesAdapter.itemCount, currentItems.size) > LONG_LIST_ROWS) {
+        if (isShownAnew && (hasGivenWay || maxOf(mNotesAdapter.itemCount, currentItems.size) > LONG_LIST_ROWS)) {
             swapOutRows()
         }
         submitAdapterRows()
+        returnFocus()
     }
 
     // The next rows then go in without a comparison, within the same frame. The item animator would fade the old ones
@@ -993,6 +1001,21 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 updateActionModeTitle()
             }
         }
+    }
+
+    private fun showListAgain() {
+        loadingView?.removeCallbacks(showLoading)
+        loadingView?.visibility = View.GONE
+        updateEmptyView(currentItems.isEmpty())
+    }
+
+    // Only once the rows are the ones to stay, as a focused row that is swapped out takes the focus with it.
+    private fun returnFocus() {
+        // Unless the focus was moved again meanwhile.
+        if (focusOnceHidden?.isFocused == true) {
+            list?.requestFocus()
+        }
+        focusOnceHidden = null
     }
 
     private fun updateEmptyView(isEmpty: Boolean) {
@@ -1057,7 +1080,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     // Whether [request] reads another list than the one shown. A renamed tag's list is still the same one.
     private fun isAnotherList(request: NoteSearchRequest): Boolean {
         val shown = shownRequest ?: return false
-        val isRenamed = request.filter == renamedTag && shown.filter is NoteFilter.InTag &&
+        val isRenamed = request.filter == renamedTag && shown.filter == renamedFrom &&
             shown.copy(filter = request.filter) == request
         return !isRenamed && shown != request
     }
@@ -1247,7 +1270,12 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     // The list of a renamed tag is the one already shown, not one the user picked.
-    fun onSelectedTagRenamed(filter: NoteFilter) {
+    fun onSelectedTagRenamed(filter: NoteFilter, previousName: String?) {
+        val previous = previousName?.let(NoteFilter::InTag)
+        // Renamed again before its list came, it is still the first name's rows that show.
+        if (previous != renamedTag || currentRequest?.filter != renamedFrom) {
+            renamedFrom = previous
+        }
         renamedTag = filter
     }
 
@@ -1320,10 +1348,16 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
         // The title already names the new list, so what the list or search left behind shows would read as its own.
         val shown = mViewModel.noteList.value?.request
-        if (shown != null && !mViewModel.isSearching && isLeftBehind(shown, filter)) {
-            // At once, as "no notes" is wrong until the new list says so. Rows stay for a list that is read at once.
-            emptyView?.visibility = View.GONE
-            loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
+        if (shown != null && !mViewModel.isSearching) {
+            if (isLeftBehind(shown, filter)) {
+                // At once, as "no notes" is wrong until the new list says so. Rows stay for a list read at once.
+                emptyView?.visibility = View.GONE
+                loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
+            } else if (shown == currentRequest && shown.filter == filter) {
+                // Back at the list whose rows these are, before another one was read.
+                showListAgain()
+                returnFocus()
+            }
         }
         mViewModel.refreshList(filter, fromNav)
 
@@ -1338,7 +1372,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         if (!shown.rawSearch.isNullOrBlank()) {
             return true
         }
-        val isRenamed = filter == renamedTag && shown.filter is NoteFilter.InTag && currentItems.isNotEmpty()
+        val isRenamed = filter == renamedTag && shown.filter == renamedFrom && currentItems.isNotEmpty()
         return !isRenamed && shown.filter != filter
     }
 

@@ -1352,7 +1352,7 @@ class NotesActivity :
         val previousName = mSelectedTag?.name
         val selectionUpdate = updateNavigationDrawerItems(tags)
         if (selectionUpdate.isRenamed) {
-            mNoteListFragment?.onSelectedTagRenamed(selectionUpdate.item.getFilter())
+            mNoteListFragment?.onSelectedTagRenamed(selectionUpdate.item.getFilter(), previousName)
         }
         mNoteListFragment?.onTagsChangedInSearch(tags.map { it.name }, previousName, selectionUpdate.item.getFilter())
 

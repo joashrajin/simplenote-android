@@ -5,6 +5,7 @@ import android.view.Menu
 import android.view.View
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NotesBucketFixture
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -38,7 +39,9 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
@@ -73,11 +76,8 @@ class NotesActivityRenamedTagSelectionTest {
         ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
             override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
                 gate?.await()
-                return if (request.filter == NoteFilter.InTag("work")) {
-                    NoteQueryResult.InvalidQuery
-                } else {
-                    ScreenshotNotesRepository().search(request)
-                }
+                // Every list but that of "work" has a note.
+                return NoteQueryResult.Notes(cursorOf(request.filter != NoteFilter.InTag("work")), null)
             }
         }
         hiltRule.inject()
@@ -121,6 +121,41 @@ class NotesActivityRenamedTagSelectionTest {
         assertSelected("zoo")
         assertFalse(empty.isShown)
         assertTrue(fragment.findViewById<View>(R.id.list_loading).isShown)
+    }
+
+    @Test
+    fun aRenameNotSeenToItsEndDoesNotLeaveAnotherTagsRowsUnderTheNewName() {
+        show("home", "work", "zoo")
+        select("zoo")
+        gate = CompletableDeferred()
+        rename("zoo", "job")
+        show("home", "job", "work", isInitial = false)
+        gate!!.complete(Unit)
+        gate = null
+        select("home")
+        ScreenshotHarness.settle()
+        gate = CompletableDeferred()
+
+        select("job")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(activity.getNoteListFragment().requireView().findViewById<View>(R.id.list_loading).isShown)
+    }
+
+    @Test
+    fun aTagRenamedAgainBeforeItsListIsReadKeepsItsRows() {
+        show("home", "zoo")
+        select("zoo")
+        gate = CompletableDeferred()
+
+        rename("zoo", "job")
+        show("home", "job", isInitial = false)
+        rename("job", "task")
+        show("home", "task", isInitial = false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertSelected("task")
+        assertFalse(activity.getNoteListFragment().requireView().findViewById<View>(R.id.list_loading).isShown)
     }
 
     @Test
@@ -246,6 +281,21 @@ class NotesActivityRenamedTagSelectionTest {
         show("zoo")
 
         assertSelected(activity.getString(R.string.all_notes))
+    }
+
+    private fun cursorOf(hasNote: Boolean): Bucket.ObjectCursor<Note> {
+        val note = mock<Note> {
+            on { simperiumKey } doReturn "note"
+            on { title } doReturn "note"
+        }
+        var position = -1
+        return mock {
+            on { count } doReturn if (hasNote) 1 else 0
+            on { getColumnIndex(any()) } doReturn -1
+            on { moveToNext() } doAnswer { ++position == 0 && hasNote }
+            on { simperiumKey } doReturn "note"
+            on { getObject() } doReturn note
+        }
     }
 
     private fun tag(name: String) = Tag(TagUtils.hashTag(name)).apply {

@@ -50,6 +50,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
 import java.time.Duration
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
@@ -89,7 +90,7 @@ class NotesActivityListTopTest {
                 reads.incrementAndGet()
                 gate?.await()
                 val keys = when {
-                    request.rawSearch == "nothing" -> emptyList()
+                    !request.rawSearch.isNullOrBlank() -> rows.filter { request.rawSearch.orEmpty() in it }
                     request.filter == NoteFilter.Trash -> trashRows
                     request.filter is NoteFilter.InTag -> tagRows
                     request.sort == SortOrder.CONTENT_ASC -> rows.reversed()
@@ -112,6 +113,7 @@ class NotesActivityListTopTest {
 
     @After
     fun tearDown() {
+        ShadowChoreographer.reset()
         if (::controller.isInitialized) controller.destroy()
         ScreenshotDataOverrides.notesRepository = null
         ScreenshotDataOverrides.preferencesRepository = null
@@ -282,6 +284,96 @@ class NotesActivityListTopTest {
 
         assertTrue(rowList.isShown)
         assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun goingBackBeforeTheNextListIsReadKeepsTheRowsOfTheFirst() {
+        launch()
+        scrollTo(10)
+        val rowList = fragment().requireView().findViewById<View>(android.R.id.list)
+        gate = CompletableDeferred()
+
+        activity().selectTrashTag()
+        activity().selectDefaultTag()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(rowList.isShown)
+        assertFalse(isLoadingShown())
+
+        // And once the loading text has taken their place.
+        activity().selectTrashTag()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(isLoadingShown())
+        activity().selectDefaultTag()
+
+        assertTrue(rowList.isShown)
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun theRowsThatGaveWayToTheLoadingTextDoNotComeBackWithTheNextList() {
+        launch()
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+        activity().selectTrashTag()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertRowsComeAlone(trashRows) { reading.complete(Unit) }
+    }
+
+    @Test
+    fun theRowsFromBeforeAnEmptyListDoNotComeBackWithTheNextOne() {
+        trashRows = emptyList()
+        launch()
+        activity().selectTrashTag()
+        await(trashRows)
+        rows = notes.drop(30)
+
+        assertRowsComeAlone(rows) { activity().selectDefaultTag() }
+    }
+
+    @Test
+    fun keyboardFocusComesBackToTheRowsAfterTheLoadingText() {
+        launch(inTouchMode = false)
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        fragment().searchNotes("note1", true)
+        await(notes.filter { "note1" in it })
+        assertTrue(layoutManager().findViewByPosition(2)!!.requestFocus())
+        ScreenshotHarness.settle()
+        val rowList = fragment().requireView().findViewById<View>(android.R.id.list)
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+
+        searchItem().collapseActionView()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(isLoadingShown())
+        assertFalse(rowList.hasFocus())
+        reading.complete(Unit)
+        settleFor(1_000)
+
+        assertTrue(rowList.hasFocus())
+    }
+
+    // Looked at frame by frame, as a row on its way out is still drawn.
+    private fun assertRowsComeAlone(keys: List<String>, read: () -> Unit) {
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        read()
+        val deadline = System.currentTimeMillis() + 5_000
+        fun shown() = fragment().mNotesAdapter.currentList.map { it.item.simperiumKey }
+        while (shown() != keys && System.currentTimeMillis() < deadline) {
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals(keys, shown())
+        val rowList = fragment().requireView().findViewById<RecyclerView>(android.R.id.list)
+        repeat(20) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+            val drawn = (0 until rowList.childCount)
+                .map { rowList.getChildAt(it).findViewById<TextView>(R.id.note_title).text.toString() }
+            assertEquals(emptyList<String>(), drawn - keys.toSet())
+        }
     }
 
     private fun isLoadingShown(): Boolean {

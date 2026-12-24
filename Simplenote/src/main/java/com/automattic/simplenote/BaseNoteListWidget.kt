@@ -203,14 +203,9 @@ abstract class BaseNoteListWidget : AppWidgetProvider() {
                 R.id.widget_text,
                 context.resources.getColor(titleColorRes, context.theme)
             )
-            views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.empty_notes_widget))
-
-            // Until the rows are read, show the blank list rather than "no notes". Only when there are notes: the
-            // rows can reach the list with this update, and an empty list then has to keep its message.
-            if (hasNotes) {
-                views.setViewVisibility(R.id.widget_text, View.GONE)
-                views.setViewVisibility(R.id.widget_list, View.VISIBLE)
-            }
+            // The empty view shows this while the list has no rows, so also while they are being read.
+            val message = if (hasNotes) R.string.loading_notes else R.string.empty_notes_widget
+            views.setTextViewText(R.id.widget_text, context.resources.getString(message))
         }
 
         // Also when signed out, so the previous account's rows are dropped before another account signs in.

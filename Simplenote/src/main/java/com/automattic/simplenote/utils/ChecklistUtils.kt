@@ -17,7 +17,6 @@ object ChecklistUtils {
     const val CHAR_BULLET = '\u2022'
     const val CHAR_NO_BREAK_SPACE = '\u00a0'
     const val CHAR_VECTOR_CROSS_PRODUCT = '\u2a2f'
-    const val CHECKLIST_OFFSET = 3
 
     const val CHECKLIST_REGEX = "(\\s+)?(-[ \\t]+\\[[xX\\s]?\\])"
     const val CHECKLIST_REGEX_LINES = "^(\\s+)?(-[ \\t]+\\[[xX\\s]?\\])"

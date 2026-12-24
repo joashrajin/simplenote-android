@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.view.ContextThemeWrapper
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.annotation.VisibleForTesting
 import androidx.webkit.WebViewCompat
 import com.automattic.simplenote.R
@@ -75,41 +76,50 @@ object BrowserUtils {
 
     @JvmStatic
     fun showDialogErrorBrowser(base: Context, url: String) {
-        val context = ContextThemeWrapper(base, base.theme)
-        MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.simperium_dialog_title_error_browser)
-            .setMessage(R.string.simperium_error_browser)
-            .setNeutralButton(R.string.simperium_dialog_button_copy_url) { _, _ ->
-                if (copyToClipboard(context, url)) {
-                    Toast.makeText(context, R.string.simperium_error_browser_copy_success, Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, R.string.simperium_error_browser_copy_failure, Toast.LENGTH_SHORT).show()
-                }
-            }
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
+        showCopyUrlErrorDialog(
+            base = base,
+            url = url,
+            titleResId = R.string.simperium_dialog_title_error_browser,
+            messageResId = R.string.simperium_error_browser,
+            copyButtonResId = R.string.simperium_dialog_button_copy_url,
+            copySuccessToastResId = R.string.simperium_error_browser_copy_success,
+            copyFailureToastResId = R.string.simperium_error_browser_copy_failure,
+        )
     }
 
     @JvmStatic
     fun showDialogErrorException(base: Context, url: String) {
+        showCopyUrlErrorDialog(
+            base = base,
+            url = url,
+            titleResId = R.string.dialog_browser_exception_title,
+            messageResId = R.string.dialog_browser_exception_message,
+            copyButtonResId = R.string.dialog_browser_exception_button_copy_url,
+            copySuccessToastResId = R.string.dialog_browser_exception_toast_copy_success,
+            copyFailureToastResId = R.string.dialog_browser_exception_toast_copy_failure,
+        )
+    }
+
+    private fun showCopyUrlErrorDialog(
+        base: Context,
+        url: String,
+        @StringRes titleResId: Int,
+        @StringRes messageResId: Int,
+        @StringRes copyButtonResId: Int,
+        @StringRes copySuccessToastResId: Int,
+        @StringRes copyFailureToastResId: Int,
+    ) {
         val context = ContextThemeWrapper(base, base.theme)
         MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.dialog_browser_exception_title)
-            .setMessage(R.string.dialog_browser_exception_message)
-            .setNeutralButton(R.string.dialog_browser_exception_button_copy_url) { _, _ ->
-                if (copyToClipboard(context, url)) {
-                    Toast.makeText(
-                        context,
-                        R.string.dialog_browser_exception_toast_copy_success,
-                        Toast.LENGTH_SHORT
-                    ).show()
+            .setTitle(titleResId)
+            .setMessage(messageResId)
+            .setNeutralButton(copyButtonResId) { _, _ ->
+                val toastMessageResId = if (copyToClipboard(context, url)) {
+                    copySuccessToastResId
                 } else {
-                    Toast.makeText(
-                        context,
-                        R.string.dialog_browser_exception_toast_copy_failure,
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    copyFailureToastResId
                 }
+                Toast.makeText(context, toastMessageResId, Toast.LENGTH_SHORT).show()
             }
             .setPositiveButton(android.R.string.ok, null)
             .show()

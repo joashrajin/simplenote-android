@@ -2,11 +2,8 @@ package com.automattic.simplenote.authentication
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
-import android.text.Html
-import android.text.method.LinkMovementMethod
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
@@ -22,6 +19,7 @@ import com.automattic.simplenote.R
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
+import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.StrUtils
@@ -37,7 +35,7 @@ import java.util.UUID
 const val TAG = "SignInFragment"
 
 @AndroidEntryPoint
-class SignInFragment: MagicLinkableFragment() {
+class SignInFragment : MagicLinkableFragment() {
 
     val viewModel: RequestMagicLinkViewModel by viewModels()
 
@@ -121,7 +119,7 @@ class SignInFragment: MagicLinkableFragment() {
         val manualLoginTextView = view.findViewById<TextView>(R.id.sign_in_login_manually)
         context?.let {
             val colorLink = Integer.toHexString(ContextCompat.getColor(it, R.color.text_link) and 16777215)
-            manualLoginTextView.text = Html.fromHtml(
+            manualLoginTextView.text = HtmlCompat.fromHtml(
                 String.format(
                     getString(R.string.signin_login_with_email_manually),
                     "<span style=\"color:#", colorLink, "\">", "</span>"

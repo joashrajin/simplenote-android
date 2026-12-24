@@ -51,7 +51,6 @@ class ChecklistUtilsTest {
         assertEquals('\u2022', ChecklistUtils.CHAR_BULLET)
         assertEquals('\u00a0', ChecklistUtils.CHAR_NO_BREAK_SPACE)
         assertEquals('\u2a2f', ChecklistUtils.CHAR_VECTOR_CROSS_PRODUCT)
-        assertEquals(3, ChecklistUtils.CHECKLIST_OFFSET)
         assertEquals("""(\s+)?(-[ \t]+\[[xX\s]?\])""", ChecklistUtils.CHECKLIST_REGEX)
         assertEquals("""^(\s+)?(-[ \t]+\[[xX\s]?\])""", ChecklistUtils.CHECKLIST_REGEX_LINES)
         assertEquals("""^(\s+)?(-[ \t]+\[[xX]?\])""", ChecklistUtils.CHECKLIST_REGEX_LINES_CHECKED)

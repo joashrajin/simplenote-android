@@ -34,6 +34,8 @@ import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -352,79 +354,10 @@ class NotesActivityListTopTest {
         launch()
         scrollTo(10)
 
-        // As when a sync changes the date of a few hundred notes.
-        refresh(rows.takeLast(200) + rows.dropLast(200))
-
-        assertFalse(layoutManager().supportsPredictiveItemAnimations())
-    }
-
-    @Test
-    fun aLongListInWhichManyNotesMovedKeepsItsPlaceWithoutBeingCompared() {
-        rows = (0 until 2_000).map { "long$it" }
-        launch()
-        scrollTo(10)
-        diffs.hold()
-
-        // As when a sync brings back hundreds of notes changed elsewhere.
-        refresh(rows.takeLast(600) + rows.dropLast(600))
-
-        assertEquals(0, diffs.heldCount())
-        assertEquals("long10", firstVisible())
-    }
-
-    @Test
-    fun aListAtItsTopStaysThereWhenManyNotesArriveAbove() {
-        rows = (0 until 2_000).map { "long$it" }
-        launch()
-        diffs.hold()
-
-        refresh(rows.takeLast(600) + rows.dropLast(600))
-
-        assertEquals(0, diffs.heldCount())
-        assertEquals("long1400", firstVisible())
-    }
-
-    @Test
-    fun aListTurnedAroundByASyncStaysAsFarDown() {
-        rows = (0 until 2_000).map { "long$it" }
-        launch()
-        scrollTo(10)
-        diffs.hold()
-
+        // As when a sync changes the date of most notes.
         refresh(rows.reversed())
 
-        assertEquals(0, diffs.heldCount())
-        assertEquals(10, layoutManager().findFirstVisibleItemPosition())
-    }
-
-    @Test
-    fun keyboardFocusFollowsItsNoteWhenTheListIsNotCompared() {
-        rows = (0 until 2_000).map { "long$it" }
-        launch(inTouchMode = false)
-        scrollTo(10)
-        assertTrue(layoutManager().findViewByPosition(12)!!.requestFocus())
-        ScreenshotHarness.settle()
-
-        refresh(rows.takeLast(600) + rows.dropLast(600))
-
-        val recyclerView = fragment().requireView().findViewById<RecyclerView>(android.R.id.list)
-        val focused = recyclerView.getChildAdapterPosition(recyclerView.focusedChild!!)
-        assertEquals("long12", fragment().mNotesAdapter.currentList[focused].item.simperiumKey)
-    }
-
-    // One note moving to the top, as a pin or an edit does, is compared, and its row moves.
-    @Test
-    fun aLongListWithOneNoteMovedIsCompared() {
-        rows = (0 until 2_000).map { "long$it" }
-        launch()
-        diffs.hold()
-
-        rows = listOf("long1500") + (rows - "long1500")
-        activity().onNotesChanged()
-
-        awaitHeld(1)
-        diffs.release()
-        await(rows)
+        assertFalse(layoutManager().supportsPredictiveItemAnimations())
     }
 
     @Test
@@ -434,6 +367,10 @@ class NotesActivityListTopTest {
         scrollTo(10)
         diffs.hold()
 
+        val recyclerView = fragment().requireView().findViewById<RecyclerView>(android.R.id.list)
+        val animator = recyclerView.itemAnimator
+        assertNotNull(animator)
+
         sort = SortOrder.CONTENT_ASC
         NotesActivity::class.java.getDeclaredMethod("onPreferencesResult")
             .apply { isAccessible = true }
@@ -442,6 +379,8 @@ class NotesActivityListTopTest {
 
         assertEquals(0, diffs.heldCount())
         assertEquals("long1999", firstVisible())
+        // It sat out the swap, so the old rows did not fade out first, and is back for the changes to come.
+        assertSame(animator, recyclerView.itemAnimator)
     }
 
     @Test

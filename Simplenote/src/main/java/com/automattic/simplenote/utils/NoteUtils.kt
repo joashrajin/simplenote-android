@@ -28,9 +28,8 @@ object NoteUtils {
     }
 
     @JvmStatic
-    fun deleteNote(note: Note?, activity: Activity?) {
+    fun deleteNote(note: Note?, activity: Activity?, isDeleted: Boolean = note?.isDeleted != true) {
         if (note != null) {
-            val isDeleted = !note.isDeleted
             NoteEditorStreams.from(activity!!).setTrashed(note.simperiumKey, isDeleted)
             val resultIntent = Intent()
             if (isDeleted) {

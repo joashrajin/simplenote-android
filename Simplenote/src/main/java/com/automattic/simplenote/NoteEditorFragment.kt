@@ -958,7 +958,8 @@ class NoteEditorFragment :
 
         val typedTag = mTagInput!!.text.toString()
         viewModel!!.update(note)
-        mTagInput!!.setText(typedTag)
+        // Setting text that has a space in it adds what stands before the space as a tag.
+        mTagInput!!.setText(typedTag.trimStart())
         mTagInput!!.setSelection(mTagInput!!.length())
     }
 
@@ -1007,17 +1008,19 @@ class NoteEditorFragment :
             mIsCheckingStoredNote = true
             mSaveCount
         }
-        mNoteEditorStreams!!.loadNote(openNote.simperiumKey) { storedNote ->
-            synchronized(mSaveLock) { mIsCheckingStoredNote = false }
-            val isSavedSinceRead = synchronized(mSaveLock) { mSaveCount != saveCountBeforeRead }
-
-            if (isSavedSinceRead) {
-                // The editor saved during the read, which may predate that save.
-                showNoteChangedWhileAway()
-            } else if (storedNote == null || mNotesBucket.hasDeleted(openNote.simperiumKey)) {
-                closeDeletedNote(openNote.simperiumKey)
-            } else {
-                showStoredNoteChangedWhileAway(storedNote)
+        val key = openNote.simperiumKey
+        mNoteEditorStreams!!.loadNote(key) { storedNote ->
+            // Held until the note is shown, so that no save makes the read an old one in between.
+            synchronized(mSaveLock) {
+                mIsCheckingStoredNote = false
+                when {
+                    // A logout empties the bucket, and what was read belongs to the account that left.
+                    mNotesBucket.resetCount != mResetCountAtLoad -> Unit
+                    // A save, a change heard of or another note in the pane meanwhile: the read may predate it.
+                    mSaveCount != saveCountBeforeRead || mNote !== openNote -> showNoteChangedWhileAway()
+                    storedNote == null || mNotesBucket.hasDeleted(key) -> closeDeletedNote(key)
+                    else -> showStoredNoteChangedWhileAway(storedNote)
+                }
             }
         }
     }
@@ -1385,7 +1388,13 @@ class NoteEditorFragment :
                 true
             }
             R.id.menu_delete -> {
-                NoteUtils.showDialogDeletePermanently(requireActivity(), mNote)
+                // The menu can predate a restore made elsewhere.
+                val note = mNote?.let { readSettingsChangedElsewhere(it) }
+                if (note?.isDeleted == false) {
+                    requireActivity().invalidateOptionsMenu()
+                } else {
+                    NoteUtils.showDialogDeletePermanently(requireActivity(), note)
+                }
                 true
             }
             R.id.menu_trash -> {
@@ -1394,7 +1403,7 @@ class NoteEditorFragment :
                 }
 
                 HapticFeedbackUtils.performConfirm(anchorView)
-                deleteNote()
+                deleteNote(isTrashing = item.title?.toString() != getString(R.string.restore))
                 true
             }
             android.R.id.home -> {
@@ -1540,11 +1549,12 @@ class NoteEditorFragment :
         }
     }
 
-    private fun deleteNote() {
+    // [isTrashing] is what the menu said: the note can have been trashed or restored elsewhere since.
+    private fun deleteNote(isTrashing: Boolean) {
         // Flush pending edits before the trash write moves to the IO dispatcher, so the
         // onPause save that follows finish() has nothing left to race it with.
         saveNote()
-        NoteUtils.deleteNote(mNote, activity)
+        NoteUtils.deleteNote(mNote, activity, isTrashing)
         closeEditor()
     }
 
@@ -1792,7 +1802,8 @@ class NoteEditorFragment :
             note.content = content
         }
 
-        refreshContent(true)
+        // A stopped editor with nothing typed has nothing to save, and a later change can be stored by now.
+        refreshContent(true, saveUpdate = hasUnsavedTyping || !mIsStopped)
     }
 
     /**

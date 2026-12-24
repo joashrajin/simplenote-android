@@ -19,11 +19,15 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentFactory
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentTransaction
 import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.SystemBarUtils
 import java.util.UUID
 
 /**
@@ -62,25 +66,6 @@ class FullScreenDialogFragment : DialogFragment() {
     private var hideActivityBar: Boolean = false
     private var elevation: Float = 0f
     @IdRes private var containerId: Int = 0
-
-    @Suppress("DEPRECATION")
-    override fun onActivityCreated(savedInstanceState: Bundle?) {
-        super.onActivityCreated(savedInstanceState)
-
-        // The view can be created again while the child fragment manager still holds the content.
-        if (childFragmentManager.findFragmentById(R.id.full_screen_dialog_fragment_content) == null) {
-            childFragmentManager
-                .beginTransaction()
-                .setCustomAnimations(
-                    R.anim.full_screen_dialog_fragment_none,
-                    0,
-                    0,
-                    R.anim.full_screen_dialog_fragment_none
-                )
-                .add(R.id.full_screen_dialog_fragment_content, requireNotNull(fragment))
-                .commitNow()
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -124,6 +109,16 @@ class FullScreenDialogFragment : DialogFragment() {
         val view = inflater.inflate(R.layout.fragment_full_screen_dialog, container, false) as ViewGroup
         initToolbar(view)
         setThemeBackground(view)
+        // Added to android.R.id.content over the editor, so nothing else keeps it clear of the system bars.
+        // Under the notes drawer the DrawerLayout consumes the insets first, so they are not applied twice.
+        SystemBarUtils.applyInsets(view, null, view.findViewById(R.id.full_screen_dialog_fragment_content))
+        // Padding rather than a margin, so the status bar strip takes the toolbar colour.
+        val toolbarTopPadding = toolbar.paddingTop
+        ViewCompat.setOnApplyWindowInsetsListener(toolbar) { toolbarView, windowInsets ->
+            val statusBar = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars()).top
+            toolbarView.updatePadding(top = toolbarTopPadding + statusBar)
+            windowInsets
+        }
         view.isFocusableInTouchMode = true
         view.requestFocus()
 
@@ -131,6 +126,20 @@ class FullScreenDialogFragment : DialogFragment() {
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        // The view can be created again while the child fragment manager still holds the content.
+        if (childFragmentManager.findFragmentById(R.id.full_screen_dialog_fragment_content) == null) {
+            childFragmentManager
+                .beginTransaction()
+                .setCustomAnimations(
+                    R.anim.full_screen_dialog_fragment_none,
+                    0,
+                    0,
+                    R.anim.full_screen_dialog_fragment_none
+                )
+                .add(R.id.full_screen_dialog_fragment_content, requireNotNull(fragment))
+                .commitNow()
+        }
+
         (content as FullScreenDialogContent).onViewCreated(controller)
     }
 
@@ -327,8 +336,7 @@ class FullScreenDialogFragment : DialogFragment() {
             view.setBackgroundColor(value.data)
         } else {
             try {
-                ViewCompat.setBackground(
-                    view,
+                view.setBackground(
                     ResourcesCompat.getDrawable(requireActivity().resources, value.resourceId, requireActivity().theme)
                 )
             } catch (ignore: Resources.NotFoundException) {
@@ -496,7 +504,12 @@ class FullScreenDialogFragment : DialogFragment() {
         internal fun newInstance(builder: Builder): FullScreenDialogFragment {
             val dialog = FullScreenDialogFragment()
             dialog.setArguments(setArguments(builder))
-            dialog.setContent(Fragment.instantiate(builder.context, builder.contentClass.name, builder.arguments))
+            val contentFragment = FragmentFactory().instantiate(builder.context.classLoader, builder.contentClass.name)
+            builder.arguments?.let { args ->
+                args.setClassLoader(contentFragment.javaClass.classLoader)
+                contentFragment.arguments = args
+            }
+            dialog.setContent(contentFragment)
             dialog.setOnConfirmListener(builder.onConfirmListener)
             dialog.setOnDismissListener(builder.onDismissListener)
             dialog.setHideActivityBar(builder.hideActivityBar)

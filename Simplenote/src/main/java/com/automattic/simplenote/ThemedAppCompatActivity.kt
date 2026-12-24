@@ -9,9 +9,11 @@ import android.os.Bundle
 import android.util.TypedValue
 import androidx.annotation.StyleRes
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
+import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.StyleOverlayUtils
 import com.automattic.simplenote.utils.SystemBarUtils
@@ -52,7 +54,7 @@ abstract class ThemedAppCompatActivity :
     override fun onRestart() {
         super.onRestart()
         if (themeChanged) {
-            recreate()
+            restart()
             themeChanged = false
         }
     }
@@ -60,21 +62,30 @@ abstract class ThemedAppCompatActivity :
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
         if (key == PrefUtils.PREF_THEME || key == PrefUtils.PREF_STYLE_INDEX) {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                recreate()
+                restart()
             } else {
                 themeChanged = true
             }
         }
     }
 
-    override fun recreate() {
-        val intent = Intent(this, javaClass).apply {
+    /**
+     * Rebuilds the screen from a new intent after a theme or style change. This is not [recreate], which AppCompat also
+     * calls on stopped screens, where [Intent.FLAG_ACTIVITY_CLEAR_TOP] would close the screens above them.
+     */
+    protected open fun restart() {
+        // The alternate icon disables the note list's own component, so it starts by the launcher's.
+        val target = if (this is NotesActivity) IntentUtils.maybeAliasedIntent(this) else Intent(this, javaClass)
+        val intent = target.apply {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             this@ThemedAppCompatActivity.intent.extras?.let { putExtras(it) }
         }
-        startActivity(intent)
-        @Suppress("DEPRECATION")
-        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        val options = ActivityOptionsCompat.makeCustomAnimation(
+            this,
+            android.R.anim.fade_in,
+            android.R.anim.fade_out,
+        ).toBundle()
+        startActivity(intent, options)
         finish()
     }
 

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import android.view.ActionMode
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -13,41 +14,56 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageButton
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.RelativeLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.appcompat.widget.PopupMenu
+import androidx.core.content.ContextCompat
+import androidx.core.view.doOnPreDraw
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
-import androidx.recyclerview.widget.DiffUtil
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
+import com.automattic.simplenote.repositories.SyncStatusRepository
+import com.automattic.simplenote.search.NoteFilter
+import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
+import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.automattic.simplenote.viewmodels.SuggestionsUpdate
 import com.automattic.simplenote.widgets.RobotoRegularTextView
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.snackbar.Snackbar
 import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Collections
 import javax.inject.Inject
@@ -65,11 +81,16 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     @Inject
     lateinit var notesBucket: Bucket<Note>
 
+    @Inject
+    lateinit var syncStatusRepository: SyncStatusRepository
+
     internal lateinit var mNotesAdapter: NoteListAdapter
     private var actionMode: ActionMode? = null
     var rootView: View? = null
         private set
     private var emptyView: LinearLayout? = null
+    private var loadingView: View? = null
+    private val showLoading = Runnable { loadingView?.visibility = View.VISIBLE }
     private var emptyViewButton: RobotoRegularTextView? = null
     private var emptyViewImage: ImageView? = null
     private var emptyViewText: TextView? = null
@@ -80,13 +101,34 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private var longClickable = true
     private var pendingSelectFirstNote = false
     private var list: RecyclerView? = null
-    private lateinit var suggestionList: RecyclerView
-    private lateinit var suggestionLayout: RelativeLayout
+    private lateinit var searchChipStrip: View
+    private lateinit var searchChipGroup: ChipGroup
     private var activatedNoteId: String? = null
     private var pendingSelectedNoteId: String? = null
-    private lateinit var suggestionAdapter: SuggestionAdapter
     private lateinit var mViewModel: NoteListViewModel
+    private var currentSuggestions: List<Suggestion> = emptyList()
+
+    /** What the chips on screen were built from. */
+    private var renderedChips: Triple<NoteFilter?, NoteFilter, List<Pair<Int, String>>>? = null
+
+    val isSearching: Boolean
+        get() = ::mViewModel.isInitialized && mViewModel.isSearching
+
+    val searchQuery: String
+        get() = mViewModel.searchString.orEmpty()
+
+    val searchScope: NoteFilter
+        get() = mViewModel.activeSearchFilter
     private var currentItems: List<NoteListItem> = emptyList()
+    private var currentRequest: NoteSearchRequest? = null
+    private var shownRequest: NoteSearchRequest? = null
+
+    // The note a link asked for while the list to show it in was still being read.
+    private var noteToShow: String? = null
+
+    // The selected tag under its new name, until its list comes.
+    private var renamedTag: NoteFilter? = null
+    private var markedNoteKeys: Set<String> = emptySet()
     private val selectedKeys = linkedSetOf<String>()
 
     /**
@@ -111,6 +153,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         if (activateOnItemClickEnabled) {
             activatedNoteId = item.simperiumKey
             submitAdapterRows()
+        }
+
+        if (mViewModel.isSearching) {
+            val activeQuery = mViewModel.searchString
+            if (!activeQuery.isNullOrBlank()) {
+                mViewModel.addRecentSearch(activeQuery, 0)
+            }
         }
 
         callbacks.onNoteSelected(
@@ -182,13 +231,44 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
         callbacks.onActionModeCreated()
         mode.menuInflater.inflate(R.menu.bulk_edit, menu)
-        DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.colorPrimary)
         actionMode = mode
+        configureBulkEditMenu(menu)
         updateActionModeTitle()
         return true
     }
 
-    override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+    override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+        configureBulkEditMenu(menu)
+        return true
+    }
+
+    // The selected notes decide, as a search in Trash lists notes that are not in it. The tag, only with none selected.
+    private fun isRestoreOffered(): Boolean {
+        if (selectedKeys.isNotEmpty()) {
+            return isWholeSelectionTrashed()
+        }
+        val activity = getActivity()
+        return activity is NotesActivity && activity.selectedTag.id == TagsAdapter.TRASH_ID.toLong()
+    }
+
+    private fun configureBulkEditMenu(menu: Menu) {
+        val restores = isRestoreOffered()
+        val holdsTrashed = restores || currentItems.any { it.simperiumKey in selectedKeys && it.isDeleted }
+        menu.findItem(R.id.menu_link)?.isVisible = !holdsTrashed
+        menu.findItem(R.id.menu_pin)?.isVisible = !holdsTrashed
+        menu.findItem(R.id.menu_trash)?.apply {
+            isVisible = true
+            setTitle(if (restores) R.string.restore else R.string.trash)
+            setIcon(if (restores) R.drawable.ic_restore_24dp else R.drawable.ic_trash_24dp)
+        }
+        menu.findItem(R.id.menu_delete)?.isVisible = isWholeSelectionTrashed()
+        DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.colorPrimary)
+    }
+
+    private fun isWholeSelectionTrashed(): Boolean {
+        val selected = currentItems.filter { it.simperiumKey in selectedKeys }
+        return selected.isNotEmpty() && selected.all { it.isDeleted }
+    }
 
     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
         if (selectedKeys.isNotEmpty()) {
@@ -199,13 +279,18 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                         AnalyticsTracker.CATEGORY_LINK,
                         "internote_link_copied_list",
                     )
-                    BrowserUtils.copyToClipboard(requireContext(), selectedNoteLinks())
+                    copyInternalLinkWithFeedback(requireContext(), selectedNoteLinks())
                     mode.finish()
                     return true
                 }
 
                 R.id.menu_trash -> {
                     trashSelectedNotes()
+                    return true
+                }
+
+                R.id.menu_delete -> {
+                    showDialogDeleteSelectedPermanently(selectedKeys.toList())
                     return true
                 }
 
@@ -243,11 +328,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val notesToTrash = mutableListOf<String>()
         val notesToRestore = mutableListOf<String>()
         val deletedNoteIds = mutableListOf<String>()
+        val restores = isWholeSelectionTrashed()
 
         for (note in currentItems) {
-            if (selectedKeys.contains(note.simperiumKey)) {
+            // A selection with a note outside the Trash says "Trash", which must not restore the others.
+            if (selectedKeys.contains(note.simperiumKey) && note.isDeleted == restores) {
                 deletedNoteIds.add(note.simperiumKey)
-                if (note.isDeleted) {
+                if (restores) {
                     notesToRestore.add(note.simperiumKey)
                 } else {
                     notesToTrash.add(note.simperiumKey)
@@ -257,8 +344,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
         mViewModel.trashNotes(notesToTrash, notesToRestore) {
             val activity = getActivity()
-            if (activity is NotesActivity) {
-                activity.showUndoBarWithNoteIds(deletedNoteIds)
+            if (activity is NotesActivity && notesToTrash.isNotEmpty()) {
+                activity.showUndoBarWithNoteIds(notesToTrash)
             }
 
             if (!isDetached && isAdded) {
@@ -266,6 +353,57 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 actionMode?.finish()
                 refreshList()
             }
+        }
+    }
+
+    private fun showDialogDeleteSelectedPermanently(noteIds: List<String>) {
+        if (noteIds.isEmpty() || !isAdded) {
+            return
+        }
+
+        val message = if (noteIds.size == 1) {
+            getString(R.string.delete_dialog_message)
+        } else {
+            resources.getQuantityString(R.plurals.delete_notes_dialog_message, noteIds.size, noteIds.size)
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.delete_dialog_title)
+            .setMessage(message)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.delete) { _, _ -> deletePermanently(noteIds) }
+            .show()
+    }
+
+    private fun deletePermanently(noteIds: List<String>) {
+        // As for a single note, the two-pane editor leaves the open note before the delete's own refreshes.
+        val openNote = activatedNoteId
+        val removesOpenNote = openNote != null && openNote in noteIds
+        val noteToOpen = if (removesOpenNote) beginLocalRemoval(noteIds) else null
+        val wasSelecting = actionMode != null
+        actionMode?.finish()
+        // Ending a selection empties the two-pane editor.
+        if (wasSelecting && !removesOpenNote) {
+            finishLocalRemoval(openNote)
+        }
+        mViewModel.permanentlyDeleteNotes(noteIds) {
+            if (!isDetached && isAdded) {
+                // The pane emptied before the delete; leave a note the user opened meanwhile.
+                if (removesOpenNote && !hasSelection()) {
+                    finishLocalRemoval(noteToOpen)
+                }
+                refreshList()
+            }
+        }
+    }
+
+    private fun copyInternalLinkWithFeedback(context: Context, link: String) {
+        val rootView = view
+        if (BrowserUtils.copyToClipboard(context, link)) {
+            HapticFeedbackUtils.performConfirm(rootView)
+            rootView?.let { Snackbar.make(it, R.string.link_copied, Snackbar.LENGTH_SHORT).show() }
+        } else {
+            HapticFeedbackUtils.performReject(rootView)
+            rootView?.let { Snackbar.make(it, R.string.link_copied_failure, Snackbar.LENGTH_SHORT).show() }
         }
     }
 
@@ -352,8 +490,49 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             }
         }
 
-        if (positionToSelect != -1) {
-            val noteToSelect = currentItems[positionToSelect]
+        selectInPlaceOfRemovedNote(if (positionToSelect != -1) currentItems[positionToSelect] else null)
+    }
+
+    /**
+     * The user removes notes for good from here: Delete forever removes [removedKeys], Empty Trash every trashed
+     * note. Simperium removes them one at a time, and the list refreshes in between. Clear the selection first,
+     * so none of those refreshes takes the move for a note deleted elsewhere. Returns the note to open once the
+     * removal is done: the next note after the open one that the list keeps, else the one before it, or null.
+     */
+    fun beginLocalRemoval(removedKeys: Collection<String>?): String? {
+        val activated = activatedNoteId
+        val removedPosition = currentItems.indexOfFirst { it.simperiumKey == activated }
+        val noteToOpen = if (removedKeys == null || removedPosition < 0) {
+            null
+        } else {
+            val keeps = { item: NoteListItem -> item.simperiumKey !in removedKeys }
+            currentItems.subList(removedPosition + 1, currentItems.size).firstOrNull(keeps)
+                ?: currentItems.subList(0, removedPosition).lastOrNull(keeps)
+        }
+
+        activatedNoteId = null
+        pendingSelectedNoteId = null
+        pendingSelectFirstNote = false
+        submitAdapterRows()
+        return noteToOpen?.simperiumKey
+    }
+
+    // True while the list has a note selected for the pane, or is about to select one.
+    fun hasSelection(): Boolean = activatedNoteId != null || pendingSelectedNoteId != null || pendingSelectFirstNote
+
+    // After [beginLocalRemoval]: opens the note it returned if the list still has it, else the placeholder.
+    fun finishLocalRemoval(noteToOpen: String?) {
+        val activity = getActivity()
+        if (activity == null || !DisplayUtils.isLargeScreenLandscape(activity)) {
+            return
+        }
+
+        selectInPlaceOfRemovedNote(currentItems.firstOrNull { it.simperiumKey == noteToOpen })
+    }
+
+    // Opens [noteToSelect] in the two-pane editor, or shows its placeholder when no note is left to open.
+    private fun selectInPlaceOfRemovedNote(noteToSelect: NoteListItem?) {
+        if (noteToSelect != null) {
             callbacks.onNoteSelected(
                 noteToSelect.simperiumKey,
                 null,
@@ -364,10 +543,52 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         } else {
             activatedNoteId = null
             pendingSelectedNoteId = null
-            if (activity is NotesActivity) {
-                activity.showDetailPlaceholder()
-            }
+            (getActivity() as? NotesActivity)?.showDetailPlaceholder()
         }
+    }
+
+    /**
+     * A refresh that is not a navigation selection keeps the pane's note, but the note may have left the list
+     * because another device trashed or deleted it. Move the pane as a local trash does: to the next note the
+     * list still has after it, else the one before it, else the placeholder. A note that left the list for any
+     * other reason, e.g. a search that does not match it, stays in the pane. While the user types in the pane,
+     * it shows the placeholder instead, so the next keystrokes cannot land in another note.
+     */
+    private fun moveSelectionOffRemovedNote(previousItems: List<NoteListItem>) {
+        val activated = activatedNoteId ?: return
+
+        if (pendingSelectFirstNote || pendingSelectedNoteId != null ||
+            currentItems.any { it.simperiumKey == activated } || !isTrashedOrDeleted(activated)
+        ) {
+            return
+        }
+
+        val notesActivity = getActivity() as? NotesActivity
+        if (notesActivity != null && notesActivity.isEditingInPane()) {
+            activatedNoteId = null
+            pendingSelectedNoteId = null
+            notesActivity.leaveRemovedNoteInPane()
+            return
+        }
+
+        val remainingItems = currentItems.associateBy { it.simperiumKey }
+        val removedPosition = previousItems.indexOfFirst { it.simperiumKey == activated }
+        val noteToSelect = if (removedPosition < 0) {
+            currentItems.firstOrNull()
+        } else {
+            previousItems.subList(removedPosition + 1, previousItems.size)
+                .firstNotNullOfOrNull { remainingItems[it.simperiumKey] }
+                ?: previousItems.subList(0, removedPosition).asReversed()
+                    .firstNotNullOfOrNull { remainingItems[it.simperiumKey] }
+        }
+
+        selectInPlaceOfRemovedNote(noteToSelect)
+    }
+
+    private fun isTrashedOrDeleted(key: String): Boolean = try {
+        notesBucket.get(key).isDeleted
+    } catch (exception: BucketObjectMissingException) {
+        true
     }
 
     override fun onDestroyActionMode(mode: ActionMode) {
@@ -397,7 +618,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
-    protected fun getPrefs() {
+    fun getPrefs() {
         isCondensedNoteList = PrefUtils.getBoolPref(getActivity(), PrefUtils.PREF_CONDENSED_LIST, false)
         titleFontSize = PrefUtils.getFontSize(getActivity())
         previewFontSize = titleFontSize - 2
@@ -414,8 +635,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         super.onViewCreated(view, savedInstanceState)
 
         val activity = requireActivity()
-        if (activity is NotesActivity &&
+        // A rebuilt screen, or one opened again from Recents, keeps the intent of a shortcut that was handled.
+        if (savedInstanceState == null &&
+            activity is NotesActivity &&
             ACTION_NEW_NOTE == activity.intent.action &&
+            activity.intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 &&
             !activity.userIsUnauthorized()
         ) {
             createNewNote("", "new_note_shortcut")
@@ -456,15 +680,18 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             true
         }
 
-        suggestionLayout = view.findViewById(R.id.suggestion_layout)
-        suggestionList = view.findViewById(R.id.suggestion_list)
-        suggestionAdapter = SuggestionAdapter(arrayListOf())
-        suggestionList.adapter = suggestionAdapter
-        suggestionList.layoutManager = LinearLayoutManager(requireContext())
+        searchChipStrip = view.findViewById(R.id.search_chip_strip)
+        searchChipGroup = view.findViewById(R.id.search_chip_group)
+        renderedChips = null
 
         val recyclerView = view.findViewById<RecyclerView>(android.R.id.list)
         list = recyclerView
-        recyclerView.layoutManager = LinearLayoutManager(requireContext())
+        shownRequest = null
+        // For predictive animations RecyclerView reorders all moves and changes on the main thread, which for a long
+        // list in a new sort order takes minutes. The animator stays: without it a removed row drops keyboard focus.
+        recyclerView.layoutManager = object : LinearLayoutManager(requireContext()) {
+            override fun supportsPredictiveItemAnimations() = false
+        }
         mNotesAdapter = NoteListAdapter(activity, this)
         recyclerView.adapter = mNotesAdapter
 
@@ -473,22 +700,199 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             divider.visibility = View.VISIBLE
         }
 
+        loadingView = view.findViewById(R.id.list_loading)
         mViewModel.noteList.observe(viewLifecycleOwner) { update -> onNoteListUpdated(update) }
+        // A blank list would look like one with no notes. One that is read at once shows no spinner.
+        if (mViewModel.noteList.value == null) {
+            loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
+        }
         mViewModel.suggestions.observe(viewLifecycleOwner) { update -> onSuggestionsUpdated(update) }
+        mViewModel.searchScope.observe(viewLifecycleOwner) { scope ->
+            renderSearchChips()
+            if (mViewModel.isSearching) {
+                (getActivity() as? NotesActivity)?.updateSearchHint(scope)
+            }
+        }
+
+        markedNoteKeys = syncStatusRepository.syncState.value.markedNoteKeys
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                syncStatusRepository.syncState.collect { state ->
+                    if (markedNoteKeys != state.markedNoteKeys) {
+                        markedNoteKeys = state.markedNoteKeys
+                        submitAdapterRows()
+                        // The flow keeps only the latest, so a backlog resubmits the list at most this often.
+                        delay(SYNC_ROWS_INTERVAL_MILLIS)
+                    }
+                }
+            }
+        }
     }
 
     override fun onDestroyView() {
         actionMode?.finish()
+        loadingView?.removeCallbacks(showLoading)
+        loadingView = null
         super.onDestroyView()
     }
 
     private fun onSuggestionsUpdated(update: SuggestionsUpdate) {
-        if (update.isRecentSearches) {
-            suggestionAdapter.updateItems(update.suggestions)
-        } else {
-            suggestionAdapter = SuggestionAdapter(update.suggestions)
-            suggestionList.adapter = suggestionAdapter
+        currentSuggestions = update.suggestions
+        renderSearchChips()
+    }
+
+    private fun renderSearchChips() {
+        if (!::searchChipGroup.isInitialized || !::searchChipStrip.isInitialized || !isAdded) {
+            return
         }
+
+        if (!mViewModel.isSearching) {
+            renderedChips = null
+            searchChipGroup.removeAllViews()
+            searchChipStrip.visibility = View.GONE
+            return
+        }
+
+        val activeScope = mViewModel.activeSearchFilter
+        val activeTagName = (activeScope as? NoteFilter.InTag)?.tagName
+        var tagChips = 0
+        val suggestions = currentSuggestions.mapNotNull { suggestion ->
+            val name = suggestion.name?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val isShown = suggestion.type != Suggestion.Type.TAG ||
+                (!name.equals(activeTagName, ignoreCase = true) && tagChips++ < MAX_TAG_CHIPS)
+            if (isShown) suggestion.type to name else null
+        }
+
+        // Where the search was opened from.
+        val place = activeScope.takeIf { it != NoteFilter.AllNotes }
+            ?: (getActivity() as? NotesActivity)?.selectedTag?.getFilter()?.takeIf { it != NoteFilter.AllNotes }
+        // This runs for every keystroke, which mostly leaves the chips as they are.
+        val chips = Triple(place, activeScope, suggestions)
+        if (renderedChips == chips) {
+            return
+        }
+        renderedChips = chips
+
+        val inflater = LayoutInflater.from(requireContext())
+        val scroll = searchChipStrip.findViewById<HorizontalScrollView>(R.id.search_chip_scroll)
+        // Whether the user can have scrolled the chips anywhere.
+        val couldScroll = searchChipStrip.visibility == View.VISIBLE && searchChipGroup.width > scroll.width
+        // Only the place chip is checkable.
+        val oldPlace = (searchChipGroup.getChildAt(0) as? Chip)?.takeIf { it.isCheckable }
+        val hadFocus = oldPlace?.isFocused == true
+        // The suggestions of a new scope can replace a chip again before its first frame.
+        val hadAccessibilityFocus = oldPlace != null &&
+            (oldPlace.tag == AWAITING_ACCESSIBILITY_FOCUS || oldPlace.hasAccessibilityFocus())
+
+        val newPlace = place?.let { placeChip(inflater, it, activeScope != NoteFilter.AllNotes) }
+        if (newPlace == null) {
+            searchChipGroup.removeAllViews()
+        } else {
+            // Takes the focus while the old chip is still there, so the window does not move it elsewhere.
+            searchChipGroup.addView(newPlace, 0)
+            if (hadFocus) newPlace.requestFocus()
+            searchChipGroup.removeViews(1, searchChipGroup.childCount - 1)
+            // A screen reader needs the new chip's bounds, which it has only after layout.
+            if (hadAccessibilityFocus) {
+                newPlace.tag = AWAITING_ACCESSIBILITY_FOCUS
+                newPlace.doOnPreDraw {
+                    it.tag = null
+                    it.takeAccessibilityFocus()
+                }
+            }
+        }
+
+        for ((type, rawName) in suggestions) {
+            val chip = inflater.inflate(R.layout.search_filter_chip, searchChipGroup, false) as Chip
+            when (type) {
+                Suggestion.Type.HISTORY -> {
+                    chip.text = rawName
+                    chip.chipIcon = ContextCompat.getDrawable(requireContext(), R.drawable.ic_history_24dp)
+                    chip.isChipIconVisible = true
+                    chip.isCloseIconVisible = true
+                    // Room for the chip itself beside the square that removes it.
+                    chip.minWidth = 2 * resources.getDimensionPixelSize(R.dimen.minimum_target)
+                    chip.closeIconContentDescription = getString(R.string.description_delete_item)
+                    chip.setOnCloseIconClickListener {
+                        if (!isAdded) {
+                            return@setOnCloseIconClickListener
+                        }
+                        mViewModel.removeRecentSearch(rawName)
+                        Snackbar
+                            .make(requireView(), R.string.snackbar_deleted_recent_search, Snackbar.LENGTH_LONG)
+                            .setAction(getString(R.string.undo)) { mViewModel.restoreRemovedRecentSearch(rawName) }
+                            .show()
+                    }
+                    chip.setOnClickListener {
+                        (getActivity() as? NotesActivity)?.submitSearch(rawName)
+                        AnalyticsTracker.track(
+                            AnalyticsTracker.Stat.RECENT_SEARCH_TAPPED,
+                            AnalyticsTracker.CATEGORY_SEARCH,
+                            "recent_search_tapped",
+                        )
+                    }
+                    searchChipGroup.addView(chip)
+                }
+
+                Suggestion.Type.TAG -> {
+                    val tagToken = SearchQueryBuilder.TAG_PREFIX + rawName
+                    chip.text = tagToken
+                    chip.isChipIconVisible = false
+                    chip.isCloseIconVisible = false
+                    chip.setOnClickListener {
+                        (getActivity() as? NotesActivity)?.applySearchChip(tagToken)
+                    }
+                    searchChipGroup.addView(chip)
+                }
+
+                Suggestion.Type.QUERY -> Unit
+            }
+        }
+
+        searchChipStrip.visibility = if (searchChipGroup.childCount > 0) View.VISIBLE else View.GONE
+
+        // Right to left, the first chip is at the far right, and the scroll view only starts there on its first layout.
+        if (!couldScroll && searchChipGroup.layoutDirection == View.LAYOUT_DIRECTION_RTL) {
+            scroll.doOnPreDraw { scroll.scrollTo(searchChipGroup.width, 0) }
+        }
+    }
+
+    /** On the chip or on its remove icon, which TalkBack focuses by itself. */
+    private fun Chip.hasAccessibilityFocus() = isAccessibilityFocused ||
+        accessibilityNodeProvider?.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) != null
+
+    // Gives back the focus that went away with the chip this one replaces.
+    @SuppressLint("AccessibilityFocus")
+    private fun View.takeAccessibilityFocus() {
+        performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+    }
+
+    /** Narrows the search to the place it was opened from, or widens it again. */
+    private fun placeChip(inflater: LayoutInflater, place: NoteFilter, isSelected: Boolean): Chip {
+        val label = when (place) {
+            is NoteFilter.InTag -> place.tagName
+            NoteFilter.Untagged -> getString(R.string.untagged_notes)
+            NoteFilter.Trash -> getString(R.string.trash)
+            NoteFilter.AllNotes -> ""
+        }
+        val layout = if (isSelected) R.layout.search_scope_chip else R.layout.search_filter_chip
+        val chip = inflater.inflate(layout, searchChipGroup, false) as Chip
+        chip.text = getString(R.string.search_scope_chip, label)
+        // Checkable, so that TalkBack says whether it is selected.
+        chip.isCheckable = true
+        chip.isCheckedIconVisible = false
+        chip.isChecked = isSelected
+        val toggle = View.OnClickListener {
+            if (isSelected) mViewModel.clearSearchScope() else mViewModel.setSearchScope(place)
+        }
+        chip.setOnClickListener(toggle)
+        if (isSelected) {
+            chip.closeIconContentDescription = getString(R.string.search_scope_chip_remove_content_description, label)
+            chip.setOnCloseIconClickListener(toggle)
+        } else {
+            chip.isCloseIconVisible = false
+        }
+        return chip
     }
 
     private fun onNoteListUpdated(update: NoteListUpdate) {
@@ -498,12 +902,20 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         renderedSearchSnapshot = update.searchSnapshot
+        val previousItems = currentItems
         currentItems = update.items
+        currentRequest = update.request
         pruneSelectionToCurrentItems()
+        loadingView?.removeCallbacks(showLoading)
+        loadingView?.visibility = View.GONE
         updateEmptyView(currentItems.isEmpty())
 
         if (update.consumeSideEffects()) {
-            if (update.isFromNavSelect && DisplayUtils.isLargeScreenLandscape(activity)) {
+            // Search results never open by themselves; the first note waits until the search closes.
+            val isFirstNotePending = activity is NotesActivity && !mViewModel.isSearching &&
+                activity.takePendingFirstNote(currentItems.isNotEmpty())
+
+            if ((update.isFromNavSelect || isFirstNotePending) && DisplayUtils.isLargeScreenLandscape(activity)) {
                 if (currentItems.isEmpty()) {
                     pendingSelectFirstNote = false
                     if (activity is NotesActivity) {
@@ -512,6 +924,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 } else {
                     pendingSelectFirstNote = true
                 }
+            } else if (DisplayUtils.isLargeScreenLandscape(activity)) {
+                moveSelectionOffRemovedNote(previousItems)
             }
 
             if (activity is NotesActivity) {
@@ -560,7 +974,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         val config = NoteListDisplayConfig(
-            ::mViewModel.isInitialized && mViewModel.isSearching,
+            // A search with nothing typed is the normal list, and looks like it.
+            ::mViewModel.isInitialized && mViewModel.isSearching && !currentRequest?.rawSearch.isNullOrBlank(),
             renderedSearchSnapshot,
             isCondensedNoteList,
             titleFontSize,
@@ -568,7 +983,14 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             sortOrder,
         )
 
-        val rows = currentItems.map { item -> NoteListRow(item, config, isRowActivated(item.simperiumKey)) }
+        val rows = currentItems.map { item ->
+            NoteListRow(
+                item = item,
+                displayConfig = config,
+                isActivated = isRowActivated(item.simperiumKey),
+                isPendingSync = markedNoteKeys.contains(item.simperiumKey),
+            )
+        }
 
         mNotesAdapter.submitList(rows, this::onRowsCommitted)
     }
@@ -578,6 +1000,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         if (!isAdded || activity == null || activity.isFinishing) {
             return
         }
+
+        keepListAtTop()
 
         if (pendingSelectFirstNote) {
             pendingSelectFirstNote = false
@@ -591,6 +1015,56 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
+    // A RecyclerView follows its first row, so notes that arrive or move above it would be out of sight. Runs once the
+    // rows are in, as a newer submit drops an older one's callback, and before they are laid out, so the list still
+    // tells where it is.
+    private fun keepListAtTop() {
+        val recyclerView = list ?: return
+        val request = currentRequest ?: return
+        val shown = shownRequest
+        val isRenamed = request.filter == renamedTag && shown?.filter is NoteFilter.InTag &&
+            shown.copy(filter = request.filter) == request
+        if (request.filter == renamedTag) {
+            renamedTag = null
+        }
+        shownRequest = request
+
+        if (!isRenamed && shown != null && shown != request) {
+            // Another list starts at its top, or at the note a link asked for.
+            val linked = currentItems.indexOfFirst { it.simperiumKey == noteToShow }
+            noteToShow = null
+            // With an offset, as a row left part way by a scroll in the old list would otherwise stay there.
+            recyclerView.stopScroll()
+            (recyclerView.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(linked.coerceAtLeast(0), 0)
+        } else if (recyclerView.isRestingAtTop()) {
+            // Not the view's own scrollToPosition, which also flashes the scrollbar.
+            recyclerView.layoutManager?.scrollToPosition(0)
+        } else {
+            recyclerView.holdPlaceWhenFirstRowMovesUp()
+        }
+    }
+
+    // The layout follows its first row wherever that goes. When that row moved up and away, hold the first one that
+    // did not, so the rows in sight keep their numbers, as in the ListView.
+    private fun RecyclerView.holdPlaceWhenFirstRowMovesUp() {
+        val manager = layoutManager as LinearLayoutManager
+        if (manager.isSmoothScrolling) return
+        val rows = (0 until manager.childCount).map { manager.getChildAt(it)!! }
+            .filter { getChildAdapterPosition(it) != RecyclerView.NO_POSITION }
+        // How far a row is going, with the changes not yet laid out.
+        fun move(row: View) = getChildAdapterPosition(row) - getChildLayoutPosition(row)
+        if (rows.isEmpty() || move(rows.first()) >= 0) return
+        val anchor = rows.firstOrNull { move(it) >= 0 } ?: return
+
+        val margin = (anchor.layoutParams as ViewGroup.MarginLayoutParams).topMargin
+        val offset = manager.getDecoratedTop(anchor) - margin - paddingTop
+        manager.scrollToPositionWithOffset(getChildAdapterPosition(anchor), offset)
+    }
+
+    // Not while it is being dragged or is on its way to a note, which scrolling would stop.
+    private fun RecyclerView.isRestingAtTop() = childCount > 0 && !canScrollVertically(-1) &&
+        scrollState == RecyclerView.SCROLL_STATE_IDLE && layoutManager?.isSmoothScrolling != true
+
     fun showListPadding(show: Boolean) {
         val recyclerView = list ?: return
         recyclerView.setPadding(
@@ -601,12 +1075,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         )
     }
 
-    fun createNewNote(title: String, label: String) {
+    @JvmOverloads
+    fun createNewNote(title: String, label: String, extraTags: List<String> = emptyList()) {
         if (!isAdded) {
             return
         }
 
-        addNote(title)
+        addNote(title, extraTags)
         AnalyticsTracker.track(
             AnalyticsTracker.Stat.LIST_NOTE_CREATED,
             AnalyticsTracker.CATEGORY_NOTE,
@@ -721,11 +1196,36 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         submitAdapterRows()
     }
 
+    // The list of a renamed tag is the one already shown, not one the user picked.
+    fun onSelectedTagRenamed(filter: NoteFilter) {
+        renamedTag = filter
+    }
+
+    // A search narrowed to a tag follows it to its new name, or widens when it is gone.
+    fun onTagsChangedInSearch(names: List<String>, previousName: String?, selected: NoteFilter) {
+        if (!::mViewModel.isInitialized || !mViewModel.isSearching) {
+            return
+        }
+        val scope = mViewModel.activeSearchFilter
+        if (scope is NoteFilter.InTag && scope.tagName !in names) {
+            // A link can have moved the selection elsewhere while the search stayed on its tag.
+            val isRenamed = scope.tagName == previousName && selected is NoteFilter.InTag
+            mViewModel.setSearchScope(if (isRenamed) selected else NoteFilter.AllNotes)
+        }
+        renderSearchChips()
+    }
+
     fun scrollToNote(noteId: String?) {
         if (noteId == null) {
             return
         }
         val recyclerView = list ?: return
+
+        // Set as soon as the list is asked for, before its rows come. A search reads all notes whatever is selected.
+        val shown = shownRequest
+        if (!mViewModel.isSearching && shown != null && shown.filter != mViewModel.filter) {
+            noteToShow = noteId
+        }
 
         for (i in currentItems.indices) {
             if (noteId == currentItems[i].simperiumKey) {
@@ -761,16 +1261,28 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             return
         }
 
-        mViewModel.refreshList(activity.selectedTag.getFilter(), fromNav)
+        val filter = activity.selectedTag.getFilter()
+        // The empty view of the list or search left behind would say that the new list has no notes.
+        val shown = mViewModel.noteList.value?.request
+        if (emptyView?.visibility == View.VISIBLE && !mViewModel.isSearching &&
+            (shown?.filter != filter || !shown?.rawSearch.isNullOrBlank())
+        ) {
+            emptyView?.visibility = View.GONE
+            loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
+        }
+        mViewModel.refreshList(filter, fromNav)
 
-        WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)
+        if (!fromNav) {
+            WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)
+        }
     }
 
     fun refreshListFromNavSelect() {
         refreshList(true)
     }
 
-    fun addNote(title: String) {
+    @JvmOverloads
+    fun addNote(title: String, extraTags: List<String> = emptyList()) {
         val notesActivity = requireActivity() as NotesActivity
 
         if (!DisplayUtils.isLargeScreenLandscape(notesActivity)) {
@@ -783,22 +1295,24 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         note.modificationDate = note.creationDate
         note.isMarkdownEnabled = PrefUtils.getBoolPref(getActivity(), PrefUtils.PREF_MARKDOWN_ENABLED, false)
 
-        val selectedTag = notesActivity.selectedTag
-        if (selectedTag != null && selectedTag.name != null) {
-            val tagName = selectedTag.name
-
-            if (tagName != getString(R.string.all_notes) &&
-                tagName != getString(R.string.trash) &&
-                tagName != getString(R.string.untagged_notes)
-            ) {
-                note.setTagString(tagName)
+        // Tag the note only when a custom tag is selected, or the search is narrowed to one. Go by
+        // the filter, not the display name, so a custom tag named like "Trash" or "All Notes" is
+        // still applied.
+        val searchScope = if (::mViewModel.isInitialized) mViewModel.activeSearchFilter else NoteFilter.AllNotes
+        val activeFilter = searchScope as? NoteFilter.InTag ?: notesActivity.selectedTag.getFilter()
+        if (activeFilter is NoteFilter.InTag) {
+            note.setTagString(activeFilter.tagName)
+        }
+        for (tag in extraTags) {
+            if (tag.isNotBlank()) {
+                note.addTag(tag)
             }
         }
 
         note.save()
 
         if (DisplayUtils.isLargeScreenLandscape(notesActivity)) {
-            Handler().postDelayed({
+            Handler(Looper.getMainLooper()).postDelayed({
                 callbacks.onNoteSelected(
                     note.simperiumKey,
                     null,
@@ -815,7 +1329,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             val editNoteIntent = Intent(notesActivity, NoteEditorActivity::class.java)
             editNoteIntent.putExtras(arguments)
 
-            requireActivity().startActivityForResult(editNoteIntent, Simplenote.INTENT_EDIT_NOTE)
+            notesActivity.launchNoteEditor(editNoteIntent)
         }
     }
 
@@ -836,19 +1350,18 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     fun searchNotes(searchString: String, isSubmit: Boolean) {
-        suggestionLayout.visibility = if (isSubmit) View.GONE else View.VISIBLE
         mViewModel.searchNotes(searchString, isSubmit)
+        renderSearchChips()
     }
 
     fun clearSearch() {
         mViewModel.stopSearching()
-        suggestionLayout.visibility = View.GONE
-        refreshList()
-
+        currentSuggestions = emptyList()
+        renderSearchChips()
         if (mViewModel.hasSearchQuery()) {
             mViewModel.clearSearchQuery()
-            refreshList()
         }
+        refreshList()
     }
 
     fun addSearchItem(item: String, index: Int) {
@@ -868,116 +1381,6 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         )
     }
 
-    private inner class SuggestionAdapter(suggestions: List<Suggestion>) :
-        RecyclerView.Adapter<SuggestionAdapter.ViewHolder>() {
-        private val items = ArrayList(suggestions)
-
-        override fun getItemCount(): Int = items.size
-
-        override fun getItemViewType(position: Int): Int = items[position].type
-
-        @SuppressLint("SetTextI18n")
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            when (holder.viewType) {
-                Suggestion.Type.HISTORY -> {
-                    holder.suggestionText.text = items[position].name
-                    holder.suggestionIcon.setImageResource(R.drawable.ic_history_24dp)
-                    holder.buttonDelete.visibility = View.VISIBLE
-                }
-
-                Suggestion.Type.QUERY -> {
-                    holder.suggestionText.text = items[position].name
-                    holder.suggestionIcon.setImageResource(R.drawable.ic_search_24dp)
-                    holder.buttonDelete.visibility = View.GONE
-                }
-
-                Suggestion.Type.TAG -> {
-                    holder.suggestionText.text = SearchQueryBuilder.TAG_PREFIX + items[position].name
-                    holder.suggestionIcon.setImageResource(R.drawable.ic_tag_24dp)
-                    holder.buttonDelete.visibility = View.GONE
-                }
-            }
-
-            holder.buttonDelete.setOnClickListener {
-                if (!isAdded) {
-                    return@setOnClickListener
-                }
-
-                val item = holder.suggestionText.text.toString()
-                mViewModel.removeRecentSearch(item)
-                Snackbar
-                    .make(requireView(), R.string.snackbar_deleted_recent_search, Snackbar.LENGTH_LONG)
-                    .setAction(getString(R.string.undo)) { mViewModel.restoreRemovedRecentSearch(item) }
-                    .show()
-            }
-            holder.buttonDelete.setOnLongClickListener { v ->
-                if (v.isHapticFeedbackEnabled) {
-                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                }
-
-                Toast.makeText(
-                    context,
-                    requireContext().getString(R.string.description_delete_item),
-                    Toast.LENGTH_SHORT,
-                ).show()
-                true
-            }
-
-            holder.itemView.setOnClickListener {
-                val activity = getActivity()
-                if (activity is NotesActivity) {
-                    activity.submitSearch(holder.suggestionText.text.toString())
-                }
-
-                if (holder.viewType == Suggestion.Type.HISTORY) {
-                    AnalyticsTracker.track(
-                        AnalyticsTracker.Stat.RECENT_SEARCH_TAPPED,
-                        AnalyticsTracker.CATEGORY_SEARCH,
-                        "recent_search_tapped",
-                    )
-                }
-            }
-        }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val itemView = LayoutInflater.from(requireContext())
-                .inflate(R.layout.search_suggestion, parent, false)
-            return ViewHolder(itemView, viewType)
-        }
-
-        private inner class ViewHolder(itemView: View, val viewType: Int) : RecyclerView.ViewHolder(itemView) {
-            val buttonDelete: ImageButton = itemView.findViewById(R.id.suggestion_delete)
-            val suggestionIcon: ImageView = itemView.findViewById(R.id.suggestion_icon)
-            val suggestionText: TextView = itemView.findViewById(R.id.suggestion_text)
-        }
-
-        internal fun updateItems(suggestions: List<Suggestion>) {
-            val diffResult = DiffUtil.calculateDiff(SuggestionDiffCallback(items, suggestions))
-            items.clear()
-            items.addAll(suggestions)
-            diffResult.dispatchUpdatesTo(this)
-        }
-    }
-
-    private class SuggestionDiffCallback(
-        private val oldList: List<Suggestion>,
-        private val newList: List<Suggestion>,
-    ) : DiffUtil.Callback() {
-        override fun areContentsTheSame(itemPositionOld: Int, itemPositionNew: Int): Boolean {
-            val oldName = oldList[itemPositionOld].name
-            return oldName?.equals(newList[itemPositionNew].name, ignoreCase = true) == true
-        }
-
-        override fun areItemsTheSame(itemPositionOld: Int, itemPositionNew: Int): Boolean {
-            val oldName = oldList[itemPositionOld].name
-            return oldName?.equals(newList[itemPositionNew].name, ignoreCase = true) == true
-        }
-
-        override fun getNewListSize(): Int = newList.size
-
-        override fun getOldListSize(): Int = oldList.size
-    }
-
     private fun showPopupMenuAtPosition(view: View, noteItem: NoteListItem) {
         val context = view.context
         if (context == null) {
@@ -987,10 +1390,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val popup = PopupMenu(context, view, Gravity.END)
         popup.menuInflater.inflate(R.menu.bulk_edit, popup.menu)
 
-        if (!longClickable) {
+        if (noteItem.isDeleted || !longClickable) {
             popup.menu.removeItem(R.id.menu_pin)
+            popup.menu.removeItem(R.id.menu_link)
             popup.menu.findItem(R.id.menu_trash)?.setTitle(R.string.restore)
+            popup.menu.findItem(R.id.menu_delete)?.isVisible = true
         } else {
+            popup.menu.findItem(R.id.menu_delete)?.isVisible = false
             popup.menu.findItem(R.id.menu_pin)?.setTitle(
                 if (noteItem.isPinned) R.string.unpin_from_top else R.string.pin_to_top,
             )
@@ -1004,7 +1410,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                         AnalyticsTracker.CATEGORY_LINK,
                         "internote_link_copied_list",
                     )
-                    BrowserUtils.copyToClipboard(
+                    copyInternalLinkWithFeedback(
                         context,
                         SimplenoteLinkify.getNoteLinkWithTitle(noteItem.title, noteItem.simperiumKey),
                     )
@@ -1026,6 +1432,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                     true
                 }
 
+                R.id.menu_delete -> {
+                    showDialogDeleteSelectedPermanently(listOf(noteItem.simperiumKey))
+                    true
+                }
+
                 else -> false
             }
         }
@@ -1034,6 +1445,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     companion object {
+        private const val MAX_TAG_CHIPS = 20
+        private const val LOADING_DELAY_MILLIS = 500L
+        private const val AWAITING_ACCESSIBILITY_FOCUS = "awaiting-accessibility-focus"
+        private const val SYNC_ROWS_INTERVAL_MILLIS = 500L
         private const val STATE_ACTIVATED_NOTE_ID = "activated_note_id"
         const val ACTION_NEW_NOTE = "com.automattic.simplenote.NEW_NOTE"
 

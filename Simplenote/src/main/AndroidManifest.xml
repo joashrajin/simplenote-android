@@ -32,6 +32,11 @@
         android:theme="@style/Theme.Simplestyle.Splash"
         tools:targetApi="tiramisu">
 
+        <!-- Keeps the app's own startup, which opens the preferences and database, out of backup and restore. -->
+        <property
+            android:name="android.app.backup.PROPERTY_USE_RESTRICTED_BACKUP_MODE"
+            android:value="true" />
+
         <activity
             android:name="com.automattic.simplenote.AboutActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"
@@ -191,7 +196,8 @@
 
         <activity
             android:name="com.automattic.simplenote.TagsActivity"
-            android:configChanges="orientation|keyboardHidden|screenSize" />
+            android:configChanges="orientation|keyboardHidden|screenSize"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name="com.automattic.simplenote.DeepLinkActivity"
@@ -241,7 +247,8 @@
         <activity
             android:name=".CollaboratorsActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name="org.wordpress.passcodelock.PasscodeUnlockActivity"
@@ -254,11 +261,6 @@
             android:exported="false"
             android:theme="@style/Theme.Simplestyle.Passcode"
             android:windowSoftInputMode="stateHidden" />
-
-        <meta-data
-            android:name="com.sec.android.support.multiwindow"
-            android:value="true">
-        </meta-data>
 
         <receiver
             android:name="com.automattic.simplenote.NoteListWidgetDark"
@@ -353,12 +355,6 @@
                 android:value="true" />
 
         </service>
-
-        <!-- Samsung Multi-Window Support -->
-        <uses-library
-            android:name="com.sec.android.app.multiwindow"
-            android:required="false">
-        </uses-library>
 
         <uses-library
             android:name="org.apache.http.legacy"

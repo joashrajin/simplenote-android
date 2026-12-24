@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -43,7 +44,10 @@ class NotesActivityStreamsTest {
 
     private val repository = FakeNotesRepository()
     private val recorded = mutableListOf<String>()
+    private var currentKey: String? = null
     private val listener = object : NotesActivityStreams.Listener {
+        override fun currentNoteKey(): String? = currentKey
+
         override fun onIndexingComplete() {
             recorded.add("indexing-complete")
         }
@@ -54,6 +58,10 @@ class NotesActivityStreamsTest {
 
         override fun onNoteSaved(note: Note) {
             recorded.add("saved:" + note.simperiumKey)
+        }
+
+        override fun onRefreshDropped() {
+            recorded.add("dropped")
         }
     }
 
@@ -71,6 +79,11 @@ class NotesActivityStreamsTest {
         repository.changes.emit(NoteChange.NetworkChanged(Bucket.ChangeType.INDEX, null))
         runCurrent()
 
+        assertEquals(listOf("indexing-complete"), recorded)
+
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
+        runCurrent()
+
         assertEquals(listOf("indexing-complete", "changed"), recorded)
     }
 
@@ -79,31 +92,55 @@ class NotesActivityStreamsTest {
         collectingStreams()
 
         repository.changes.emit(NoteChange.NetworkChanged(Bucket.ChangeType.MODIFY, "a"))
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
         runCurrent()
 
         assertEquals(listOf("changed"), recorded)
     }
 
     @Test
-    fun savedChangeRefreshesThenDeliversTheReReadNote() = runTest {
+    fun savedChangeForOpenNoteDeliversTheReReadNoteAndRefreshes() = runTest {
         repository.notes["a"] = Note("a")
+        currentKey = "a"
         collectingStreams()
 
         repository.changes.emit(NoteChange.Saved("a"))
         runCurrent()
 
-        assertEquals(listOf("changed", "saved:a"), recorded)
+        assertEquals(listOf("saved:a"), recorded)
         assertEquals(listOf("a"), repository.lookups)
+
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
+        runCurrent()
+
+        assertEquals(listOf("saved:a", "changed"), recorded)
+    }
+
+    @Test
+    fun savedChangeForNonOpenKeySkipsGetNoteLookupAndCallback() = runTest {
+        repository.notes["b"] = Note("b")
+        currentKey = "a"
+        collectingStreams()
+
+        repository.changes.emit(NoteChange.Saved("b"))
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
+        runCurrent()
+
+        assertEquals(listOf("changed"), recorded)
+        assertTrue(repository.lookups.isEmpty())
     }
 
     @Test
     fun savedChangeForAVanishedNoteRefreshesWithoutTheSaveCallback() = runTest {
+        currentKey = "gone"
         collectingStreams()
 
         repository.changes.emit(NoteChange.Saved("gone"))
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
         runCurrent()
 
         assertEquals(listOf("changed"), recorded)
+        assertEquals(listOf("gone"), repository.lookups)
     }
 
     @Test
@@ -111,6 +148,85 @@ class NotesActivityStreamsTest {
         collectingStreams()
 
         repository.changes.emit(NoteChange.Deleted("a"))
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
+        runCurrent()
+
+        assertEquals(listOf("changed"), recorded)
+    }
+
+    @Test
+    fun burstOf50NoteChangesTriggersSingleRefreshWhileIndexCompletesImmediately() = runTest {
+        collectingStreams()
+
+        repository.changes.emit(NoteChange.NetworkChanged(Bucket.ChangeType.INDEX, null))
+        runCurrent()
+        assertEquals(listOf("indexing-complete"), recorded)
+
+        repeat(49) { index ->
+            repository.changes.emit(NoteChange.Saved("note-$index"))
+            advanceTimeBy(2)
+        }
+        runCurrent()
+        assertEquals(listOf("indexing-complete"), recorded)
+
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
+        runCurrent()
+
+        assertEquals(listOf("indexing-complete", "changed"), recorded)
+        assertTrue(repository.lookups.isEmpty())
+    }
+
+    @Test
+    fun changesThatKeepComingStillRefreshTheList() = runTest {
+        collectingStreams()
+
+        repeat(10) { index ->
+            repository.changes.emit(NoteChange.Saved("note-$index"))
+            advanceTimeBy(100)
+        }
+        runCurrent()
+
+        assertTrue("Refreshed ${recorded.size} times in one second", recorded.size >= 4)
+    }
+
+    @Test
+    fun aChangeAfterARefreshSchedulesAnother() = runTest {
+        collectingStreams()
+
+        repeat(2) {
+            repository.changes.emit(NoteChange.Deleted("a"))
+            advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
+            runCurrent()
+        }
+
+        assertEquals(listOf("changed", "changed"), recorded)
+    }
+
+    @Test
+    fun aScreenThatStopsBeforeARefreshRanSaysSoOnce() = runTest {
+        val streams = NotesActivityStreams(repository, backgroundScope)
+        val collection = backgroundScope.launch { streams.collectChanges(listener) }
+        runCurrent()
+
+        repository.changes.emit(NoteChange.Deleted("a"))
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS - 1)
+        collection.cancel()
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
+        runCurrent()
+
+        assertEquals(listOf("dropped"), recorded)
+    }
+
+    @Test
+    fun aScreenThatStopsAfterItsRefreshHasNothingToSay() = runTest {
+        val streams = NotesActivityStreams(repository, backgroundScope)
+        val collection = backgroundScope.launch { streams.collectChanges(listener) }
+        runCurrent()
+
+        repository.changes.emit(NoteChange.Deleted("a"))
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
+        runCurrent()
+        collection.cancel()
         runCurrent()
 
         assertEquals(listOf("changed"), recorded)
@@ -119,12 +235,14 @@ class NotesActivityStreamsTest {
     @Test
     fun mutedChangesAreDroppedForGoodAndUnmuteResumesDelivery() = runTest {
         repository.notes["a"] = Note("a")
+        currentKey = "a"
         val streams = collectingStreams()
 
         streams.mute()
         repository.changes.emit(NoteChange.NetworkChanged(Bucket.ChangeType.INDEX, null))
         repository.changes.emit(NoteChange.Saved("a"))
         repository.changes.emit(NoteChange.Deleted("a"))
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
         runCurrent()
 
         // The legacy hack removed the listeners outright: nothing is processed, nothing is
@@ -134,6 +252,7 @@ class NotesActivityStreamsTest {
 
         streams.unmute()
         repository.changes.emit(NoteChange.Deleted("a"))
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
         runCurrent()
 
         assertEquals(listOf("changed"), recorded)
@@ -142,6 +261,7 @@ class NotesActivityStreamsTest {
     @Test
     fun aSaveReReadAlreadyInFlightWhenTheMuteLandsStillDelivers() = runTest {
         repository.notes["a"] = Note("a")
+        currentKey = "a"
         repository.getNoteGate = CompletableDeferred()
         val streams = collectingStreams()
 
@@ -149,11 +269,12 @@ class NotesActivityStreamsTest {
         runCurrent()
         streams.mute()
         repository.getNoteGate?.complete(Unit)
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
         runCurrent()
 
         // The legacy listener body always ran to completion once invoked; the mute gates
         // arrival, not resolution.
-        assertEquals(listOf("changed", "saved:a"), recorded)
+        assertEquals(listOf("saved:a", "changed"), recorded)
     }
 
     @Test
@@ -297,12 +418,14 @@ class NotesActivityStreamsTest {
         owner.currentState = Lifecycle.State.STARTED
         runCurrent()
         backgroundScope.launch { repository.changes.emit(NoteChange.Deleted("during")) }
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
         runCurrent()
         assertEquals(listOf("changed"), recorded)
 
         owner.currentState = Lifecycle.State.CREATED
         runCurrent()
         backgroundScope.launch { repository.changes.emit(NoteChange.Deleted("stopped")) }
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
         runCurrent()
         assertEquals(listOf("changed"), recorded)
     }
@@ -321,11 +444,13 @@ class NotesActivityStreamsTest {
         runCurrent()
 
         backgroundScope.launch { repository.changes.emit(NoteChange.Deleted("muted")) }
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
         runCurrent()
         assertEquals(emptyList<String>(), recorded)
 
         streams.unmute()
         backgroundScope.launch { repository.changes.emit(NoteChange.Deleted("open")) }
+        advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
         runCurrent()
         assertEquals(listOf("changed"), recorded)
     }
@@ -364,8 +489,9 @@ class NotesActivityStreamsTest {
             return Note(key ?: "generated")
         }
 
-        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) {
+        override suspend fun setTrashed(keys: List<String>, trashed: Boolean): List<Note> {
             record("setTrashed($keys, $trashed)")
+            return emptyList()
         }
 
         override suspend fun emptyTrash() {
@@ -395,7 +521,7 @@ class NotesActivityStreamsTest {
         override suspend fun permanentlyDelete(key: String) =
             error("unused in these tests")
 
-        override suspend fun setPreviewEnabled(key: String, enabled: Boolean) {
+        override suspend fun setPreviewEnabled(key: String, enabled: Boolean): Note? {
             val operation = "setPreviewEnabled($key, $enabled)"
             previewOperationStarts.add(operation)
             concurrentPreviewOperations++
@@ -410,6 +536,7 @@ class NotesActivityStreamsTest {
             } finally {
                 concurrentPreviewOperations--
             }
+            return null
         }
 
         override suspend fun setPublished(key: String, published: Boolean) =

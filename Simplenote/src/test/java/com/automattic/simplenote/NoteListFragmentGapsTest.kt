@@ -213,10 +213,10 @@ class NoteListFragmentGapsTest {
     @Test
     fun popupInTheTrashOffersRestoreAndNoPin() {
         val (activity, fragment) = launch()
-        fragment.setLongClickable(false)
-        deliver(fragment, listOf(first))
+        val trashed = first.copy(isDeleted = true)
+        deliver(fragment, listOf(trashed))
 
-        fragment.onNoteSecondaryClick(rowView(fragment, 0), first, 0)
+        fragment.onNoteSecondaryClick(rowView(fragment, 0), trashed, 0)
 
         assertNull(popupItem(R.id.menu_pin))
         assertEquals(activity.getString(R.string.restore), popupItem(R.id.menu_trash)!!.title)

@@ -137,6 +137,78 @@ class ScreenRestartTest {
         assertEquals("linked-note", ReflectionHelpers.getField<String>(restored.get(), "mLinkedNoteId"))
     }
 
+    // The first visit to Settings saves the Theme default while the note list is behind it.
+    @Test
+    fun aWriteThatShowsNothingNewRebuildsNothing() {
+        writeTheme(null)
+        val notes = launchNoteList()
+        startedNoteLists()
+
+        writeTheme("2")
+        assertEquals(emptyList<Intent>(), startedNoteLists())
+        notes.pause().stop()
+        writeTheme("3")
+        notes.restart().start().resume()
+
+        assertEquals(emptyList<Intent>(), startedNoteLists())
+    }
+
+    // On a light phone this changes no picture, but the screen has to stay light when the phone turns dark.
+    @Test
+    fun aThemeThatStopsFollowingThePhoneRebuildsAtOnce() {
+        writeTheme("2")
+        launchNoteList()
+        startedNoteLists()
+
+        writeTheme("0")
+
+        assertEquals(1, startedNoteLists().size)
+    }
+
+    @Test
+    fun aThemeChangedBehindAScreenRebuildsItOnceOnReturn() {
+        val notes = launchNoteList()
+        startedNoteLists()
+        notes.pause().stop()
+
+        writeTheme("1")
+        assertEquals(emptyList<Intent>(), startedNoteLists())
+        notes.restart()
+
+        assertEquals(1, startedNoteLists().size)
+    }
+
+    @Test
+    fun aStyleChangedBehindAScreenRebuildsItOnceOnReturn() {
+        val notes = launchNoteList()
+        startedNoteLists()
+        notes.pause().stop()
+
+        PreferenceManager.getDefaultSharedPreferences(app).edit()
+            .putInt(PrefUtils.PREF_STYLE_INDEX, ThemeUtils.STYLE_BLACK)
+            .commit()
+        notes.restart()
+
+        assertEquals(1, startedNoteLists().size)
+    }
+
+    @Test
+    fun aThemeChangedAndChangedBackRebuildsNothing() {
+        val notes = launchNoteList()
+        startedNoteLists()
+        notes.pause().stop()
+
+        writeTheme("1")
+        writeTheme("0")
+        notes.restart().start().resume()
+
+        assertEquals(emptyList<Intent>(), startedNoteLists())
+    }
+
+    private fun writeTheme(value: String?) {
+        PreferenceManager.getDefaultSharedPreferences(app).edit().putString(PrefUtils.PREF_THEME, value).commit()
+    }
+
     private fun noteLink() =
         Intent(app, NotesActivity::class.java).putExtra(NotesActivity.KEY_OPEN_NOTE_ID, "linked-note")
 

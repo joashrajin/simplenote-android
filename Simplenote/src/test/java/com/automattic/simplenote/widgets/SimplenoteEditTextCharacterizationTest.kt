@@ -231,7 +231,7 @@ class SimplenoteEditTextCharacterizationTest {
 
     @Test
     fun scrollingWhileAttachedUpdatesTheIconWindow() {
-        val editText = attachedEditText("- [ ] Task")
+        val editText = attachedEditText("- [ ] Task").withIconWindow()
         editText.processChecklists()
         idle()
         val observer = editText.viewTreeObserver
@@ -245,7 +245,7 @@ class SimplenoteEditTextCharacterizationTest {
 
     @Test
     fun scrollingAfterDetachDoesNotUpdateTheIconWindow() {
-        val editText = attachedEditText("- [ ] Task")
+        val editText = attachedEditText("- [ ] Task").withIconWindow()
         editText.processChecklists()
         idle()
         val observer = editText.viewTreeObserver

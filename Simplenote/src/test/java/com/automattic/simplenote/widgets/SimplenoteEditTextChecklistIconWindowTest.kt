@@ -145,7 +145,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
     @Test
     fun scrollingToASavedPositionBeforeTheWindowEverRanDoesNotFail() {
         val scroll = NestedScrollView(context)
-        val editor = SimplenoteEditText(context)
+        val editor = SimplenoteEditText(context).withIconWindow()
         editor.setText(noteContent())
         scroll.addView(editor)
         scroll.measure(
@@ -261,7 +261,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
         val activity = controller.get()
         activity.setTheme(ThemeUtils.getStyle(app))
         controller.setup()
-        val editor = SimplenoteEditText(activity)
+        val editor = SimplenoteEditText(activity).withIconWindow()
         val scroll = NestedScrollView(activity)
         editor.setText(noteContent())
         scroll.addView(editor)
@@ -349,7 +349,7 @@ class SimplenoteEditTextChecklistIconWindowTest {
 
     private fun <T : SimplenoteEditText> editorInScrollView(editor: T): Pair<NestedScrollView, T> {
         val scroll = NestedScrollView(context)
-        editor.setText(noteContent())
+        editor.withIconWindow().setText(noteContent())
         scroll.addView(editor)
         scroll.measure(
             View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),

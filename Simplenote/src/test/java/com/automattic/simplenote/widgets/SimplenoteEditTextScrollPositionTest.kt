@@ -16,27 +16,29 @@ import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.ThemeUtils
-import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.Robolectric
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /**
  * A checkbox icon changes the height of its line, and TextView answers a new layout by scrolling to the cursor. Icons
  * come and go as the note is scrolled, so a focused editor must not take that for a reason to scroll back, while every
  * scroll that does follow the cursor still has to reach it.
+ *
+ * Each test runs twice: with every checklist keeping its icon, and with the window of icons the editor falls back to.
  */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = Application::class, sdk = [35])
-class SimplenoteEditTextScrollPositionTest {
+class SimplenoteEditTextScrollPositionTest(private val isWindowed: Boolean) {
     private val app: Context = ApplicationProvider.getApplicationContext()
     private var drawnScrollY = 0
 
@@ -49,7 +51,7 @@ class SimplenoteEditTextScrollPositionTest {
         val scrolled = scroll.scrollY
         settle(scroll)
 
-        assertTrue("Expected the window to give icons", icons(editor) > before)
+        assertIconsArrivedAsScrolled(editor, before)
         assertEquals(scrolled, scroll.scrollY)
     }
 
@@ -110,6 +112,7 @@ class SimplenoteEditTextScrollPositionTest {
     @Test
     fun aCursorThatMovesBeforeTheNewLayoutIsStillFollowed() {
         val (scroll, editor) = focusedEditor()
+        leaveAnIconToAdd(scroll, editor)
         swipeTo(scroll, editor, requireNotNull(editor.layout).height / 2)
 
         editor.updateChecklistIconWindow()
@@ -203,7 +206,7 @@ class SimplenoteEditTextScrollPositionTest {
         assertCursorInView(scroll, editor)
         settle(scroll)
 
-        assertTrue("Expected icons to arrive above the cursor", icons(editor) > before)
+        assertIconsArrivedAsScrolled(editor, before)
         assertEquals(scrolled, scroll.scrollY)
     }
 
@@ -211,6 +214,7 @@ class SimplenoteEditTextScrollPositionTest {
     @Test
     fun aScrollPastTheCursorBeforeTheNewLayoutStays() {
         val (scroll, editor) = focusedEditor()
+        leaveAnIconToAdd(scroll, editor)
         editor.setSelection(requireNotNull(editor.layout).getLineStart(MIDDLE_LINE))
         settle(scroll)
         touch(editor)
@@ -218,7 +222,7 @@ class SimplenoteEditTextScrollPositionTest {
         assertCursorInView(scroll, editor)
 
         editor.updateChecklistIconWindow()
-        assertTrue("Expected the update to ask for a layout", editor.isLayoutRequested)
+        assertIconUpdateAskedForALayout(editor)
         scroll.scrollTo(0, HEIGHT * 2)
         settle(scroll)
 
@@ -252,6 +256,7 @@ class SimplenoteEditTextScrollPositionTest {
     @Test
     fun aCursorMovedJustBeforeAQueuedIconUpdateIsStillFollowed() {
         val (scroll, editor) = focusedEditor()
+        leaveAnIconToAdd(scroll, editor)
         swipeTo(scroll, editor, requireNotNull(editor.layout).height / 2)
 
         editor.setSelection(2)
@@ -327,24 +332,27 @@ class SimplenoteEditTextScrollPositionTest {
         settle(scroll)
 
         assertEquals(HEIGHT, scroll.scrollY)
+        assertStaysAsTheViewportShrinks(scroll)
     }
 
     /** The touch can land after an icon update has asked for the layout that would aim the scroll again. */
     @Test
     fun aTouchCancelsAScrollToTheCursorThatWaitsForItsLayout() {
         val (scroll, editor) = focusedEditor()
+        leaveAnIconToAdd(scroll, editor)
         followUnderWay(scroll, editor)
         // Part of the way there, where the icon window has more to do.
         ShadowSystemClock.advanceBy(Duration.ofMillis(100))
         scroll.computeScroll()
         editor.updateChecklistIconWindow()
-        assertTrue("Expected the update to ask for a layout", editor.isLayoutRequested)
+        assertIconUpdateAskedForALayout(editor)
 
         press(scroll, WIDTH / 2f)
         val stopped = scroll.scrollY
         settle(scroll)
 
         assertEquals(stopped, scroll.scrollY)
+        assertStaysAsTheViewportShrinks(scroll)
     }
 
     @Test
@@ -357,6 +365,7 @@ class SimplenoteEditTextScrollPositionTest {
         settle(scroll)
 
         assertEquals(HEIGHT, scroll.scrollY)
+        assertStaysAsTheViewportShrinks(scroll)
     }
 
     /** A wheel beside the text reaches the outer scroll view. */
@@ -370,6 +379,7 @@ class SimplenoteEditTextScrollPositionTest {
         settle(scroll)
 
         assertEquals(HEIGHT, scroll.scrollY)
+        assertStaysAsTheViewportShrinks(scroll)
     }
 
     /** A wheel over the text reaches the editor, and then the inner scroll view, which scrolls the outer one. */
@@ -383,12 +393,14 @@ class SimplenoteEditTextScrollPositionTest {
         settle(scroll)
 
         assertEquals(HEIGHT, scroll.scrollY)
+        assertStaysAsTheViewportShrinks(scroll)
     }
 
     /** As the keyboard changing height while the note is scrolled away from the cursor. */
     @Test
     fun aResizeAlongsideAnIconLayoutDoesNotPullTheEditorBack() {
         val (scroll, editor) = focusedEditor()
+        leaveAnIconToAdd(scroll, editor)
         swipeTo(scroll, editor, requireNotNull(editor.layout).height / 2)
         val scrolled = scroll.scrollY
 
@@ -412,6 +424,22 @@ class SimplenoteEditTextScrollPositionTest {
         assertCursorInView(scroll, editor)
     }
 
+    /** A scroll without a touch, as an accessibility service makes, once the scroll to the cursor is over. */
+    @Test
+    fun aViewportThatShrinksAfterTheCursorWasReachedAndLeftStaysWhereItIs() {
+        val (scroll, editor) = focusedEditor()
+        editor.setSelection(editor.length())
+        settle(scroll)
+        assertCursorInView(scroll, editor)
+        scroll.scrollTo(0, 0)
+        settle(scroll)
+
+        scroll.layoutParams = FrameLayout.LayoutParams(WIDTH, HEIGHT / 2)
+        settle(scroll)
+
+        assertEquals(0, scroll.scrollY)
+    }
+
     private fun focusedEditor(content: String = checklistNote()): Pair<NestedScrollView, SimplenoteEditText> {
         val controller = Robolectric.buildActivity(Activity::class.java)
         val activity = controller.get()
@@ -420,6 +448,7 @@ class SimplenoteEditTextScrollPositionTest {
         // The note editor's own layout: two nested scroll views, side padding and the tag row.
         val scroll = activity.layoutInflater.inflate(R.layout.fragment_note_editor, null) as NestedScrollView
         val editor = scroll.findViewById<SimplenoteEditText>(R.id.note_content)
+        if (isWindowed) editor.withIconWindow()
         editor.setText(content)
         activity.setContentView(scroll, FrameLayout.LayoutParams(WIDTH, HEIGHT))
         idle()
@@ -429,8 +458,42 @@ class SimplenoteEditTextScrollPositionTest {
         editor.setSelection(0)
         settle(scroll)
         assertEquals(0, scroll.scrollY)
-        assertTrue("Expected the window to hold icons back", !content.contains('[') || icons(editor) < LINES / 2)
+        if (isWindowed) {
+            assertTrue("Expected the window to hold icons back", !content.contains('[') || icons(editor) < LINES / 2)
+        } else {
+            assertEquals("Expected every checklist to have its icon", checkboxes(editor), icons(editor))
+        }
         return scroll to editor
+    }
+
+    /** With the window, a scroll brings icons with it. Otherwise they are all there to begin with. */
+    private fun assertIconsArrivedAsScrolled(editor: SimplenoteEditText, before: Int) {
+        if (isWindowed) {
+            assertTrue("Expected the window to give icons", icons(editor) > before)
+        } else {
+            assertEquals(checkboxes(editor), icons(editor))
+        }
+    }
+
+    private fun assertIconUpdateAskedForALayout(editor: SimplenoteEditText) {
+        assertTrue("Expected the icon update to ask for a layout", editor.isLayoutRequested)
+    }
+
+    /** With every icon kept, an update has none to add unless a checkbox has lost its own. */
+    private fun leaveAnIconToAdd(scroll: NestedScrollView, editor: SimplenoteEditText) {
+        if (isWindowed) return
+        val text = requireNotNull(editor.text)
+        val last = text.getSpans(0, text.length, CenteredImageSpan::class.java).maxByOrNull { text.getSpanStart(it) }
+        text.removeSpan(requireNotNull(last))
+        settle(scroll)
+    }
+
+    /** The editor brings the cursor back into a smaller viewport only while it still follows it. */
+    private fun assertStaysAsTheViewportShrinks(scroll: NestedScrollView) {
+        val scrolled = scroll.scrollY
+        scroll.layoutParams = FrameLayout.LayoutParams(WIDTH, HEIGHT / 2)
+        settle(scroll)
+        assertEquals(scrolled, scroll.scrollY)
     }
 
     private fun checklistNote() = (1..LINES).joinToString("\n") { if (it % 2 == 0) "- [ ] item $it" else "plain $it" }
@@ -606,7 +669,11 @@ class SimplenoteEditTextScrollPositionTest {
         }
     }
 
-    private companion object {
+    companion object {
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "windowed={0}")
+        fun modes() = listOf(false, true)
+
         const val LINES = 90
         const val LONG_LINES = 1000
         const val WIDTH = 400

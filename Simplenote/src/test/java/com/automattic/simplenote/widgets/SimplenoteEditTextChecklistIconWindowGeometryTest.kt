@@ -15,7 +15,6 @@ import android.widget.FrameLayout
 import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.utils.ThemeUtils
-import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -29,6 +28,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /**
  * A checkbox icon is taller than the text line it replaces. The icon window takes the icons of the checklists below the
@@ -329,7 +329,7 @@ class SimplenoteEditTextChecklistIconWindowGeometryTest {
         activity.setTheme(ThemeUtils.getStyle(app))
         controller.setup()
         val scroll = NestedScrollView(activity)
-        val editor = SimplenoteEditText(activity)
+        val editor = SimplenoteEditText(activity).withIconWindow()
         editor.setText(content)
         scroll.addView(editor)
         activity.setContentView(scroll, FrameLayout.LayoutParams(width, HEIGHT))

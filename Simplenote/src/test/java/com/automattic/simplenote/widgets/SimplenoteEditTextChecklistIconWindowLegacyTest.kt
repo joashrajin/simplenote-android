@@ -28,7 +28,7 @@ class SimplenoteEditTextChecklistIconWindowLegacyTest {
     @Test
     fun movingTheIconWindowRebuildsTheLayoutToRestoreTheLineSpacing() {
         val scroll = NestedScrollView(context)
-        val editor = CountingEditText(context)
+        val editor = CountingEditText(context).withIconWindow()
         editor.setText((0 until 100).joinToString("\n") { "- [ ] item $it" })
         scroll.addView(editor)
         scroll.measure(

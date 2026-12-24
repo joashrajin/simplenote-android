@@ -3,6 +3,7 @@ package com.automattic.simplenote.repositories
 import android.database.Cursor
 import android.database.CursorWrapper
 import android.database.MergeCursor
+import android.database.SQLException
 import android.database.sqlite.SQLiteException
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
@@ -470,5 +471,8 @@ private class NoteRows(
     } catch (_: BucketObjectMissingException) {
         // A query also finds a note that has no synced copy, which the bucket doesn't give.
         statements.storedNote(simperiumKey)
+    } catch (_: SQLException) {
+        // The synced copy of a note longer than a cursor window can't be read either.
+        null
     }
 }

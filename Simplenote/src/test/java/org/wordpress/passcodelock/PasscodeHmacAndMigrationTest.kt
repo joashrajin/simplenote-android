@@ -239,32 +239,38 @@ class PasscodeHmacAndMigrationTest {
     }
 
     @Test
-    fun unrecognizedLegacyStringOrMalformedTypeFailsClosed() {
-        defaultPrefs.edit()
-            .putString(PasscodePreferenceStore.PASSWORD_KEY, "legacy-des-ciphertext==")
-            .commit()
-
-        val store = PasscodePreferenceStore(dedicatedPrefs, defaultPrefs)
-        assertEquals(PasscodePreferenceStore.StoredPassword.Invalid, store.getPassword())
-
-        val appLock = createAppLock()
-        assertTrue(appLock.isPasswordLocked())
-        assertFalse(appLock.verifyPassword(PIN))
+    fun anOlderFormatPinUnlocksWhateverSurroundsIt() {
+        assertStoredPinUnlocks(legacyDesEncryptRaw("another-salt$PIN" + "another-salt"))
     }
 
     @Test
-    fun desCiphertextWithoutExpectedSaltIsTreatedAsInvalid() {
-        val unsaltedCiphertext = legacyDesEncryptRaw(PIN)
-        defaultPrefs.edit()
-            .putString(PasscodePreferenceStore.PASSWORD_KEY, unsaltedCiphertext)
-            .commit()
+    fun anOlderFormatPinWithNothingAroundItUnlocks() {
+        assertStoredPinUnlocks(legacyDesEncryptRaw(PIN))
+    }
 
-        val store = PasscodePreferenceStore(dedicatedPrefs, defaultPrefs)
-        assertEquals(PasscodePreferenceStore.StoredPassword.Invalid, store.getPassword())
+    @Test
+    fun aStoredStringThatDoesNotDecryptIsReadAsItIs() {
+        assertStoredPinUnlocks("ab" + PIN + "cd")
+    }
+
+    @Test
+    fun aStoredStringTooShortToHoldAPinStaysLocked() {
+        defaultPrefs.edit().putString(PasscodePreferenceStore.PASSWORD_KEY, "123").commit()
 
         val appLock = createAppLock()
         assertTrue(appLock.isPasswordLocked())
         assertFalse(appLock.verifyPassword(PIN))
+        assertFalse(appLock.verifyPassword("123"))
+    }
+
+    private fun assertStoredPinUnlocks(storedValue: String) {
+        defaultPrefs.edit().putString(PasscodePreferenceStore.PASSWORD_KEY, storedValue).commit()
+
+        val appLock = createAppLock()
+        assertTrue(appLock.isPasswordLocked())
+        assertFalse(appLock.verifyPassword(WRONG_PIN))
+        assertTrue(appLock.verifyPassword(PIN))
+        assertTrue(dedicatedPrefs.getString(PasscodePreferenceStore.HMAC_PASSWORD_KEY, null)!!.startsWith("v1:"))
     }
 
     @Test

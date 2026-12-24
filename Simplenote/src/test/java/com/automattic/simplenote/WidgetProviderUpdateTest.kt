@@ -16,12 +16,17 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.SimperiumNotesRepository
+import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
+import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.User
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,10 +35,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doNothing
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.spy
 import org.mockito.kotlin.timeout
 import org.mockito.kotlin.verify
@@ -87,6 +94,23 @@ class WidgetProviderUpdateTest {
         NoteWidgetLightConfigureActivity::class.java,
         R.color.text_title_light,
     )
+
+    // Every update of a widget whose note was deleted would otherwise read every note.
+    @Test
+    fun aWidgetWhoseNoteIsGoneDoesNotReadEveryNote() {
+        chooseNote("gone")
+        val noNotes: Bucket.ObjectCursor<Note> = mock()
+        val bucket: Bucket<Note> = mock {
+            on { get("gone") } doAnswer { throw BucketObjectMissingException() }
+            on { allObjects() } doReturn noNotes
+        }
+        app.notesRepository = SimperiumNotesRepository(bucket, SearchQueryBuilder(), Dispatchers.Unconfined)
+
+        val root = update(NoteWidgetDark())
+
+        assertTitle(root, app.getString(R.string.note_not_found), R.color.text_title_dark)
+        verify(bucket, never()).allObjects()
+    }
 
     @Test
     fun darkWidgetWithNoChosenNote() = assertNoChosenNote(NoteWidgetDark(), R.color.text_title_dark)
@@ -145,7 +169,7 @@ class WidgetProviderUpdateTest {
             on { isMarkdownEnabled } doReturn true
             on { isPreviewEnabled } doReturn false
         }
-        wheneverBlocking { app.notesRepository.getNote("note-key") }.thenReturn(note)
+        wheneverBlocking { app.notesRepository.lookUpNote("note-key") }.thenReturn(note)
 
         val root = update(provider)
 
@@ -161,7 +185,7 @@ class WidgetProviderUpdateTest {
 
     private fun assertMissingNote(provider: AppWidgetProvider, picker: Class<*>, titleColor: Int) {
         chooseNote("gone")
-        wheneverBlocking { app.notesRepository.getNote("gone") }.thenReturn(null)
+        wheneverBlocking { app.notesRepository.lookUpNote("gone") }.thenReturn(null)
 
         val root = update(provider)
 

@@ -63,7 +63,7 @@ class NoteListWidgetFactoryCursorTest {
             NoteQueryResult.Notes(alwaysFailingCursor().also(failingCursors::add), null)
         }
 
-        // Reads again until it gives up, which takes about half a minute.
+        // Reads again until it gives up.
         factory.onDataSetChanged()
 
         assertEquals(2, factory.count)
@@ -122,7 +122,8 @@ class NoteListWidgetFactoryCursorTest {
         streams.`when`<NoteQueryResult> { WidgetStreams.searchBlocking(anyOrNull(), anyOrNull()) }
             .thenReturn(first)
             .thenAnswer { later(++queries) }
-        return NoteListWidgetFactory(context, mock(Intent::class.java)).apply { onDataSetChanged() }
+        return NoteListWidgetFactory(context, mock(Intent::class.java), retryDelayMillis = 0)
+            .apply { onDataSetChanged() }
     }
 
     @After

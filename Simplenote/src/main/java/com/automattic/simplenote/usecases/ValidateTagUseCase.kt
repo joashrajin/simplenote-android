@@ -8,13 +8,24 @@ class ValidateTagUseCase @Inject constructor(
     private val tagsRepository: TagsRepository,
     private val collaboratorsRepository: CollaboratorsRepository) {
 
-    fun isTagValid(tagName: String) = when {
+    fun validateTagFormat(tagName: String): TagValidationResult = when {
         tagName.isEmpty() -> TagValidationResult.TagEmpty
         tagName.any { it.isWhitespace() } -> TagValidationResult.TagWithSpaces
         collaboratorsRepository.isValidCollaborator(tagName) -> TagValidationResult.TagIsCollaborator
         !tagsRepository.isTagValid(tagName) -> TagValidationResult.TagTooLong
-        !tagsRepository.isTagMissing(tagName) -> TagValidationResult.TagExists
         else -> TagValidationResult.TagValid
+    }
+
+    suspend fun isTagValid(tagName: String): TagValidationResult {
+        val formatResult = validateTagFormat(tagName)
+        if (formatResult != TagValidationResult.TagValid) {
+            return formatResult
+        }
+        return if (!tagsRepository.isTagMissing(tagName)) {
+            TagValidationResult.TagExists
+        } else {
+            TagValidationResult.TagValid
+        }
     }
 
     sealed class TagValidationResult {

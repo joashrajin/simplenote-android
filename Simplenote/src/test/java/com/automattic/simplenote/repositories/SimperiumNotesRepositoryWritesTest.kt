@@ -6,9 +6,13 @@ import com.automattic.simplenote.search.SearchQueryBuilder
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -16,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -24,6 +29,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
@@ -32,6 +38,9 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import java.text.ParseException
 import java.util.Calendar
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @ExperimentalCoroutinesApi
 class SimperiumNotesRepositoryWritesTest {
@@ -171,7 +180,9 @@ class SimperiumNotesRepositoryWritesTest {
         whenever(notesBucket.get("key1")).thenReturn(note1)
         whenever(notesBucket.get("key2")).thenReturn(note2)
 
-        repository.setTrashed(listOf("key1", "key2"), true)
+        val saved = repository.setTrashed(listOf("key1", "key2"), true)
+
+        assertEquals(listOf(note1, note2), saved)
 
         inOrder(notesBucket, note1, note2) {
             verify(notesBucket).get("key1")
@@ -207,7 +218,9 @@ class SimperiumNotesRepositoryWritesTest {
         whenever(note.isDeleted).thenReturn(true)
         whenever(notesBucket.get("key1")).thenReturn(note)
 
-        repository.setTrashed(listOf("key1"), true)
+        val saved = repository.setTrashed(listOf("key1"), true)
+
+        assertSame(note, saved.single())
 
         verify(note, never()).isDeleted = any()
         verify(note, never()).save()
@@ -220,7 +233,9 @@ class SimperiumNotesRepositoryWritesTest {
         whenever(notesBucket.get("key2")).thenReturn(note)
         objectStoreWith()
 
-        repository.setTrashed(listOf("missing", "key2"), true)
+        val saved = repository.setTrashed(listOf("missing", "key2"), true)
+
+        assertSame(note, saved.single())
 
         verify(note).isDeleted = true
         verify(note).save()
@@ -265,10 +280,12 @@ class SimperiumNotesRepositoryWritesTest {
         whenever(note.isPinned).thenReturn(true)
         whenever(notesBucket.get("key1")).thenReturn(note)
 
-        repository.setPinned(listOf("key1"), true)
+        val saved = repository.setPinned(listOf("key1"), true)
 
         verify(note, never()).isPinned = any()
         verify(note, never()).save()
+        // Nothing to write, and the caller still gets the note as it is.
+        assertSame(note, saved.single())
     }
 
     @Test
@@ -316,6 +333,7 @@ class SimperiumNotesRepositoryWritesTest {
     @Test
     fun setPreviewEnabledSetsThePropertyAndSavesWithoutTouchingTheModificationDate() = runTest {
         val note = mock<Note>()
+        whenever(note.isMarkdownEnabled).thenReturn(true)
         whenever(notesBucket.get("key1")).thenReturn(note)
 
         repository.setPreviewEnabled("key1", true)
@@ -326,6 +344,75 @@ class SimperiumNotesRepositoryWritesTest {
             verify(note).save()
         }
         verify(note, never()).modificationDate = any()
+    }
+
+    @Test
+    fun setPreviewEnabledSavesOnlyAChange() = runTest {
+        val note = mock<Note>()
+        whenever(note.isMarkdownEnabled).thenReturn(true)
+        whenever(note.isPreviewEnabled).thenReturn(true)
+        whenever(notesBucket.get("key1")).thenReturn(note)
+
+        repository.setPreviewEnabled("key1", true)
+
+        verify(note, never()).save()
+    }
+
+    @Test
+    fun setPreviewEnabledNeverAddsPreviewToANoteWithoutMarkdown() = runTest {
+        val note = mock<Note>()
+        whenever(notesBucket.get("key1")).thenReturn(note)
+
+        repository.setPreviewEnabled("key1", true)
+
+        verify(note, never()).isPreviewEnabled = true
+        verify(note, never()).save()
+    }
+
+    @Test
+    fun setPreviewEnabledRemovesPreviewFromANoteWithoutMarkdown() = runTest {
+        val note = mock<Note>()
+        whenever(note.isPreviewEnabled).thenReturn(true)
+        whenever(notesBucket.get("key1")).thenReturn(note)
+
+        repository.setPreviewEnabled("key1", false)
+
+        verify(note).isPreviewEnabled = false
+        verify(note).save()
+    }
+
+    @Test
+    fun aLaterPreviewChoiceIsNotDroppedWhileAnEarlierOneIsStillReading() = runBlocking {
+        val threads = SimperiumNotesRepository(notesBucket, SearchQueryBuilder(), Dispatchers.IO)
+        var stored = false
+        val firstRead = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val reads = AtomicInteger()
+        whenever(notesBucket.get("key1")).thenAnswer {
+            val note = mock<Note>()
+            val previewing = stored
+            whenever(note.isMarkdownEnabled).thenReturn(true)
+            whenever(note.isPreviewEnabled).thenReturn(previewing)
+            var chosen = previewing
+            doAnswer { chosen = it.getArgument(0) }.whenever(note).isPreviewEnabled = any()
+            doAnswer { stored = chosen }.whenever(note).save()
+            if (reads.incrementAndGet() == 1) {
+                firstRead.countDown()
+                release.await(10, TimeUnit.SECONDS)
+            }
+            note
+        }
+
+        val preview = launch(start = CoroutineStart.UNDISPATCHED) { threads.setPreviewEnabled("key1", true) }
+        assertTrue(firstRead.await(10, TimeUnit.SECONDS))
+        val edit = launch(start = CoroutineStart.UNDISPATCHED) { threads.setPreviewEnabled("key1", false) }
+        // Time for the later call to finish, if nothing makes it wait for the earlier one.
+        delay(200)
+        release.countDown()
+        preview.join()
+        edit.join()
+
+        assertFalse(stored)
     }
 
     @Test
@@ -361,8 +448,8 @@ class SimperiumNotesRepositoryWritesTest {
 
     @Test
     fun emptyTrashDeletesEachTrashedNoteAndClosesTheCursor() = runTest {
-        val note1 = mock<Note>()
-        val note2 = mock<Note>()
+        val note1 = trashedNote("key1")
+        val note2 = trashedNote("key2")
         whenever(cursor.moveToNext()).thenReturn(true, true, false)
         whenever(cursor.getObject()).thenReturn(note1, note2)
 
@@ -512,4 +599,12 @@ class SimperiumNotesRepositoryWritesTest {
             verify(notesBucket).addOnDeleteObjectListener(capture())
             firstValue
         }
+
+    private fun trashedNote(key: String): Note {
+        val note = mock<Note>()
+        whenever(note.simperiumKey).thenReturn(key)
+        whenever(note.isDeleted).thenReturn(true)
+        whenever(notesBucket.get(key)).thenReturn(note)
+        return note
+    }
 }

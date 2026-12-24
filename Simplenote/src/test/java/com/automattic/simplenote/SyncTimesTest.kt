@@ -56,6 +56,17 @@ class SyncTimesTest {
     }
 
     @Test
+    fun emptyingTheBucketForgetsItsUnsyncedKeysAndSyncTimes() {
+        val syncTimes = SyncTimes<Note>(hashMapOf(KEY to calendarAt(1_000L)))
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+
+        syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.RESET, null)
+
+        assertTrue(syncTimes.getUnsyncedKeys().isEmpty())
+        assertNull(syncTimes.getLastSyncTime(KEY))
+    }
+
+    @Test
     fun syncObjectStampsTheCurrentTimeAndNotifiesAnUpdate() {
         val syncTimes = SyncTimes<Note>(emptyMap())
         val listener = RecordingListener()
@@ -221,6 +232,57 @@ class SyncTimesTest {
     }
 
     @Test
+    fun simperiumBucketsWritesNothingForTheRestoredKeys() {
+        val persistence = Persistence(mapOf(KEY to 1_000L))
+        val syncTimes = persistence.buckets { setOf(KEY) }.noteSyncTimes
+
+        assertFalse(syncTimes.isSynced(KEY))
+        verify(persistence.preferences, never()).edit()
+
+        syncTimes.bucketListener.onSyncObject(bucket, KEY)
+        verify(persistence.editor).putLong(KEY, syncTimes.getLastSyncTime(KEY)!!.timeInMillis)
+    }
+
+    @Test
+    fun aKeyRemovedElsewhereStaysGoneWhenTheQueueReportsItAgain() {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+        syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.REMOVE, KEY)
+
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY, OTHER_KEY))
+        assertEquals(setOf(OTHER_KEY), syncTimes.getUnsyncedKeys())
+
+        // Saved here again. The queue is reported before the save is, so the save alone counts it.
+        val listener = RecordingListener()
+        syncTimes.addListener(listener)
+        syncTimes.bucketListener.onSaveObject(bucket, Note(KEY))
+        assertEquals(setOf(KEY, OTHER_KEY), syncTimes.getUnsyncedKeys())
+        assertEquals(listOf("update $KEY null false"), listener.events)
+    }
+
+    @Test
+    fun savingARemovedKeyDoesNotCountAChangeTheQueueHasSinceDropped() {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.REMOVE, KEY)
+
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+        syncTimes.bucketListener.onLocalQueueChange(bucket, emptySet())
+        syncTimes.bucketListener.onSaveObject(bucket, Note(KEY))
+
+        assertTrue(syncTimes.isSynced(KEY))
+    }
+
+    @Test
+    fun deletingAnObjectHereKeepsItsUnsentDeleteCounted() {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+
+        syncTimes.bucketListener.onDeleteObject(bucket, Note(KEY))
+
+        assertFalse(syncTimes.isSynced(KEY))
+    }
+
+    @Test
     fun simperiumBucketsPersistsEachStampAsEpochMillisUnderTheNoteKey() {
         val persistence = Persistence(emptyMap())
         val syncTimes = persistence.buckets().noteSyncTimes
@@ -290,14 +352,14 @@ class SyncTimesTest {
             whenever(editor.remove(anyOrNull())).thenReturn(editor)
         }
 
-        fun buckets(): SimperiumBuckets {
+        fun buckets(restoredKeys: (String) -> Set<String> = { emptySet() }): SimperiumBuckets {
             val simperium = mock<Simperium> {
                 on { bucket(any<Note.Schema>()) } doReturn mock()
                 on { bucket(any<Tag.Schema>()) } doReturn mock()
                 on { bucket(any<Preferences.Schema>()) } doReturn mock()
                 on { bucket(any<Account.Schema>()) } doReturn mock()
             }
-            return SimperiumBuckets(context, simperium)
+            return SimperiumBuckets(context, simperium, restoredKeys)
         }
     }
 

@@ -5,6 +5,7 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONException
 import org.json.JSONObject
@@ -45,6 +46,6 @@ open class SimpleHttp @Inject constructor(val client: OkHttpClient) {
         } catch (e: JSONException) {
             throw IllegalArgumentException("Cannot construct json with supplied map: $bodyAsMap")
         }
-        return RequestBody.create(jsonMediaType, json.toString())
+        return json.toString().toRequestBody(jsonMediaType)
     }
 }

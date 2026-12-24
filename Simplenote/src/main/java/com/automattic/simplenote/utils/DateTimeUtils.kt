@@ -2,7 +2,7 @@ package com.automattic.simplenote.utils
 
 import android.content.Context
 import android.text.format.DateFormat
-import android.text.format.DateUtils
+import androidx.annotation.VisibleForTesting
 import java.text.ParseException
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -10,20 +10,10 @@ import java.util.Locale
 import java.util.TimeZone
 
 object DateTimeUtils {
-    @JvmStatic
-    fun getDateText(context: Context?, calendar: Calendar?): String {
-        if (context == null || calendar == null) {
-            return ""
-        }
+    private class NumericDateFormat(val locale: Locale, val zoneId: String, val format: SimpleDateFormat)
 
-        return DateUtils.getRelativeDateTimeString(
-            context,
-            calendar.timeInMillis,
-            Calendar.getInstance().timeInMillis,
-            0L,
-            DateUtils.FORMAT_ABBREV_ALL
-        ).toString()
-    }
+    // One for each thread, because a SimpleDateFormat can't be shared between them
+    private val numericDateFormats = ThreadLocal<NumericDateFormat>()
 
     @JvmStatic
     fun getDateTextNumeric(date: Calendar?): String {
@@ -31,8 +21,22 @@ object DateTimeUtils {
             return ""
         }
 
-        val pattern = DateFormat.getBestDateTimePattern(Locale.getDefault(), "MM/dd/yyyy")
-        return SimpleDateFormat(pattern, Locale.getDefault()).format(date.time)
+        return getNumericDateFormat().format(date.time)
+    }
+
+    @VisibleForTesting
+    internal fun getNumericDateFormat(): SimpleDateFormat {
+        val locale = Locale.getDefault()
+        val zone = TimeZone.getDefault()
+        val kept = numericDateFormats.get()
+        if (kept != null && kept.locale == locale && kept.zoneId == zone.id) {
+            return kept.format
+        }
+
+        val format = SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "MM/dd/yyyy"), locale)
+        format.timeZone = zone
+        numericDateFormats.set(NumericDateFormat(locale, zone.id, format))
+        return format
     }
 
     @JvmStatic

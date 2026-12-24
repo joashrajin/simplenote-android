@@ -1,5 +1,6 @@
 package com.automattic.simplenote.screenshottest
 
+import com.automattic.simplenote.SyncTimes
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.TagItem
@@ -12,18 +13,27 @@ import com.automattic.simplenote.repositories.MagicLinkResponseResult
 import com.automattic.simplenote.repositories.NoteChange
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NoteReference
+import com.automattic.simplenote.repositories.NoteSyncState
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
+import com.automattic.simplenote.repositories.SyncConnectionState
+import com.automattic.simplenote.repositories.SyncStatusRepository
+import com.automattic.simplenote.repositories.SyncStatusState
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.repositories.UserSession
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import org.json.JSONObject
 import org.mockito.kotlin.mock
+import java.util.Calendar
 
 /**
  * Deterministic in-memory repositories backing the screenshot surfaces. They replace the
@@ -32,11 +42,12 @@ import org.mockito.kotlin.mock
  */
 class ScreenshotTagsRepository : TagsRepository {
     override fun saveTag(tagName: String): Boolean = true
+    override suspend fun saveTagAsync(tagName: String): Boolean = true
     override fun isTagValid(tagName: String): Boolean = true
-    override fun isTagMissing(tagName: String): Boolean = false
-    override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
-    override fun getCanonicalTagName(tagName: String): String = tagName
-    override fun renameTag(tagName: String, oldTag: Tag): Boolean = true
+    override suspend fun isTagMissing(tagName: String): Boolean = false
+    override suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
+    override suspend fun getCanonicalTagName(tagName: String): String = tagName
+    override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = true
     override suspend fun allTags(): List<TagItem> = ScreenshotHarness.SAMPLE_TAG_ITEMS
     override suspend fun searchTags(query: String): List<TagItem> =
         ScreenshotHarness.SAMPLE_TAG_ITEMS.filter { it.tag.name.contains(query, ignoreCase = true) }
@@ -49,6 +60,7 @@ class ScreenshotTagsRepository : TagsRepository {
         ScreenshotHarness.SAMPLE_TAG_ITEMS.map { it.tag.name }
 
     override suspend fun deleteTag(tag: Tag) = Unit
+    override suspend fun isTagOnNotes(tag: Tag): Boolean = false
     override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
 }
 
@@ -102,12 +114,12 @@ class ScreenshotNotesRepository : NotesRepository {
     override fun noteForImport(content: String): Note = Note("screenshot-import")
     override fun noteForImport(exportedJson: JSONObject): Note = Note("screenshot-import")
     override fun saveImportedNote(note: Note) = Unit
-    override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = Unit
+    override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = emptyList<Note>()
     override suspend fun emptyTrash() = Unit
-    override suspend fun setPinned(keys: List<String>, pinned: Boolean) = Unit
+    override suspend fun setPinned(keys: List<String>, pinned: Boolean) = emptyList<Note>()
     override suspend fun permanentlyDelete(key: String) = Unit
-    override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = Unit
-    override suspend fun setPublished(key: String, published: Boolean) = Unit
+    override suspend fun setPreviewEnabled(key: String, enabled: Boolean): Note? = null
+    override suspend fun setPublished(key: String, published: Boolean): Note? = null
     override suspend fun getRevisions(key: String, max: Int): RevisionsResult = RevisionsResult.Failure
     override fun noteChanges(): Flow<NoteChange> = emptyFlow()
 }
@@ -134,8 +146,13 @@ class ScreenshotMagicLinkRepository : MagicLinkRepository {
 class ScreenshotAccountRepository : AccountRepository {
     override fun session(): UserSession = UserSession.UnauthorizedUser
     override fun isLoggedIn(): Boolean = loggedIn
-    override fun userEmail(): String? = null
-    override suspend fun loginWithToken(email: String?, token: String?) = Unit
+    override fun userEmail(): String? = email
+    override suspend fun loginWithToken(email: String?, token: String?) {
+        tokenLogins += email to token
+    }
+    override suspend fun prepareSignIn(email: String?) {
+        preparedSignIns += email
+    }
     override suspend fun logout() = Unit
     override fun accountChanges(): Flow<AccountStatus> = emptyFlow()
     override suspend fun verificationStatus(): AccountStatus = AccountStatus.Unknown
@@ -143,5 +160,79 @@ class ScreenshotAccountRepository : AccountRepository {
     companion object {
         @JvmStatic
         var loggedIn: Boolean = false
+
+        @JvmStatic
+        var email: String? = null
+
+        /** Every [loginWithToken] call as (email, token), for tests that check sign-in. */
+        val tokenLogins = mutableListOf<Pair<String?, String?>>()
+
+        val preparedSignIns = mutableListOf<String?>()
+    }
+}
+
+class ScreenshotSyncStatusRepository(
+    private val noteSyncTimes: SyncTimes<Note> = SyncTimes(emptyMap()),
+    initialOnline: Boolean = true,
+) : SyncStatusRepository {
+    private val isOnline = MutableStateFlow(initialOnline)
+    private val revision = MutableStateFlow(0L)
+    private val _syncState = MutableStateFlow(computeState())
+
+    override val syncState: StateFlow<SyncStatusState> = _syncState.asStateFlow()
+
+    init {
+        noteSyncTimes.addListener(
+            object : SyncTimes.SyncTimeListener {
+                override fun onRemove(entityId: String?) {
+                    notifyChanged()
+                }
+
+                override fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean) {
+                    notifyChanged()
+                }
+            },
+        )
+    }
+
+    fun setOnline(online: Boolean) {
+        isOnline.value = online
+        notifyChanged()
+    }
+
+    fun notifyChanged() {
+        revision.value = revision.value + 1L
+        _syncState.value = computeState()
+    }
+
+    override fun observeNoteSyncState(noteKey: String): Flow<NoteSyncState> = combine(
+        isOnline,
+        revision,
+    ) { online, _ ->
+        NoteSyncState(
+            noteKey = noteKey,
+            isSynced = noteSyncTimes.isSynced(noteKey),
+            lastSyncTime = noteSyncTimes.getLastSyncTime(noteKey),
+            isOnline = online,
+            isSyncing = !noteSyncTimes.isSynced(noteKey),
+        )
+    }
+
+    override fun isNoteSynced(noteKey: String?): Boolean = noteSyncTimes.isSynced(noteKey)
+
+    private fun computeState(): SyncStatusState {
+        val unsynced = noteSyncTimes.getUnsyncedKeys()
+        val online = isOnline.value
+        val connectionState = when {
+            !online -> SyncConnectionState.OFFLINE
+            unsynced.isNotEmpty() -> SyncConnectionState.SYNCING
+            else -> SyncConnectionState.ONLINE
+        }
+        return SyncStatusState(
+            connectionState = connectionState,
+            isOnline = online,
+            unsyncedNoteKeys = unsynced,
+            markedNoteKeys = unsynced,
+        )
     }
 }

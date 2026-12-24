@@ -36,6 +36,12 @@ interface AccountRepository {
     suspend fun loginWithToken(email: String?, token: String?)
 
     /**
+     * Call before a password sign-in stores its token: notes a restore kept for another account are removed first.
+     * [loginWithToken] does this itself.
+     */
+    suspend fun prepareSignIn(email: String?)
+
+    /**
      * The data core of logout: Simperium deauth, reset and stop of all four buckets in the
      * legacy order, and the WordPress-token and per-account preference clears. Runs on the main
      * dispatcher under NonCancellable, so a logout that has begun can never be abandoned

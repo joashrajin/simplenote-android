@@ -106,7 +106,7 @@ abstract class MagicLinkableFragment : Fragment() {
             progressDialogFragment =
                 SimplenoteProgressDialogFragment.newInstance(label)
             progressDialogFragment?.setStyle(DialogFragment.STYLE_NO_TITLE, R.style.Simperium)
-            progressDialogFragment?.show(requireFragmentManager(), SimplenoteProgressDialogFragment.TAG)
+            progressDialogFragment?.show(parentFragmentManager, SimplenoteProgressDialogFragment.TAG)
         }
     }
 

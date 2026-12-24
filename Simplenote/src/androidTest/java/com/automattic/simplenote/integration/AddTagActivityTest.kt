@@ -1,7 +1,11 @@
 package com.automattic.simplenote.integration
 
 import android.app.Activity
+import android.os.SystemClock
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.replaceText
@@ -29,11 +33,12 @@ class AddTagActivityTest : BaseUITest() {
     fun addNewValidTag() {
         assertEquals(tagsBucket.count(), 0)
 
-        ActivityScenario.launch(AddTagActivity::class.java)
+        val activityScenario = ActivityScenario.launch(AddTagActivity::class.java)
 
         onView(withId(R.id.button_positive)).check(matches(not(isEnabled())))
         onView(withId(R.id.tag_input)).perform(replaceText("tag1"))
         onView(withId(R.id.button_positive)).check(matches(isEnabled()))
+        dismissKeyboard(activityScenario)
         onView(withId(R.id.button_positive)).perform(click())
 
         assertEquals(tagsBucket.count(), 1)
@@ -85,6 +90,7 @@ class AddTagActivityTest : BaseUITest() {
 
             val spaceMessage = getResourceString(R.string.tag_error_spaces)
             onView(withId(R.id.tag_layout)).check(matches(hasTextInputLayoutErrorText(spaceMessage)))
+            dismissKeyboard(activityScenario)
             onView(withId(R.id.button_negative)).perform(click())
             assertThat(activityScenario.result, hasResultCode(Activity.RESULT_CANCELED))
         }
@@ -107,6 +113,7 @@ class AddTagActivityTest : BaseUITest() {
 
             val spaceMessage = getResourceString(R.string.tag_error_empty)
             onView(withId(R.id.tag_layout)).check(matches(hasTextInputLayoutErrorText(spaceMessage)))
+            dismissKeyboard(activityScenario)
             onView(withId(R.id.button_negative)).perform(click())
             assertThat(activityScenario.result, hasResultCode(Activity.RESULT_CANCELED))
         }
@@ -123,6 +130,7 @@ class AddTagActivityTest : BaseUITest() {
 
             onView(withId(R.id.tag_input)).perform(replaceText("tag"))
             onView(withId(R.id.button_positive)).check(matches(isEnabled()))
+            dismissKeyboard(activityScenario)
             onView(withId(R.id.button_negative)).perform(click())
 
             assertThat(activityScenario.result, hasResultCode(Activity.RESULT_CANCELED))
@@ -141,10 +149,38 @@ class AddTagActivityTest : BaseUITest() {
 
             onView(withId(R.id.tag_input)).perform(replaceText("tag6"))
             onView(withId(R.id.button_positive)).check(matches(isEnabled()))
+            dismissKeyboard(activityScenario)
             onView(withId(R.id.button_positive)).perform(click())
             assertThat(activityScenario.result, hasResultCode(Activity.RESULT_OK))
         }
 
         assertEquals(tagsBucket.count(), 2)
+    }
+
+    // The activity shows the keyboard shortly after it starts, which moves the dialog. A tap on a button while it
+    // moves can land on the keyboard or outside the dialog, so wait for the keyboard and put it away first.
+    private fun dismissKeyboard(activityScenario: ActivityScenario<*>) {
+        // A device with a hardware keyboard shows none, so neither wait fails the test.
+        waitForKeyboard(activityScenario, isVisible = true)
+        closeSoftKeyboard()
+        waitForKeyboard(activityScenario, isVisible = false)
+    }
+
+    private fun waitForKeyboard(activityScenario: ActivityScenario<*>, isVisible: Boolean) {
+        val deadline = SystemClock.uptimeMillis() + KEYBOARD_TIMEOUT_MILLIS
+        var isShown = !isVisible
+
+        while (isShown != isVisible && SystemClock.uptimeMillis() < deadline) {
+            activityScenario.onActivity { activity ->
+                isShown = ViewCompat.getRootWindowInsets(activity.window.decorView)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            }
+            SystemClock.sleep(POLL_INTERVAL_MILLIS)
+        }
+    }
+
+    private companion object {
+        const val KEYBOARD_TIMEOUT_MILLIS = 5_000L
+        const val POLL_INTERVAL_MILLIS = 50L
     }
 }

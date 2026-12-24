@@ -20,8 +20,10 @@ class NoteListRowAccessibilityTest {
         val row = LayoutInflater.from(context).inflate(R.layout.note_list_row, null)
         val pinned = row.findViewById<ImageView>(R.id.note_pinned)
         val published = row.findViewById<ImageView>(R.id.note_published)
+        val pendingSync = row.findViewById<ImageView>(R.id.note_pending_sync)
 
         assertEquals(context.getString(R.string.pinned), pinned.contentDescription)
         assertEquals(context.getString(R.string.published), published.contentDescription)
+        assertEquals(context.getString(R.string.note_pending_sync), pendingSync.contentDescription)
     }
 }

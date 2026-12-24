@@ -19,6 +19,10 @@ class NoteTagger(private val tagsBucket: Bucket<Tag>) : Bucket.Listener<Note> {
      * object and create one if necessary. Re-save all tags so their indexes are updated.
      */
     override fun onSaveObject(bucket: Bucket<Note>?, note: Note) {
+        if (note.isSaveWithNothingToSync) {
+            return
+        }
+
         for (name in note.tags) {
             try {
                 TagUtils.createTagIfMissing(tagsBucket, name)

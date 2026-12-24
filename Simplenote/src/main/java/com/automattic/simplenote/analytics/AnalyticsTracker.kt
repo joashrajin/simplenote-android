@@ -1,8 +1,14 @@
 package com.automattic.simplenote.analytics
 
+import androidx.annotation.VisibleForTesting
 import com.automattic.simplenote.Simplenote
 
 object AnalyticsTracker {
+    // Kotlin reaches Simplenote.analyticsIsEnabled through its companion, which a static mock cannot intercept.
+    @VisibleForTesting
+    @Volatile
+    internal var isAnalyticsEnabled: () -> Boolean = { Simplenote.analyticsIsEnabled() }
+
     private val LOCK = Any()
     private val TRACKERS = ArrayList<Tracker>()
     private var pendingUsername: String? = null
@@ -26,6 +32,13 @@ object AnalyticsTracker {
     }
 
     @JvmStatic
+    fun unregisterTracker(tracker: Tracker) {
+        synchronized(LOCK) {
+            TRACKERS.remove(tracker)
+        }
+    }
+
+    @JvmStatic
     fun track(stat: Stat, category: String?, label: String?) {
         trackIfEnabled { tracker -> tracker.track(stat, category, label, null) }
     }
@@ -37,11 +50,12 @@ object AnalyticsTracker {
 
     @JvmStatic
     fun refreshMetadata(username: String?) {
+        val enabled = isAnalyticsEnabled()
         synchronized(LOCK) {
             pendingUsername = username
             hasPendingMetadata = true
 
-            if (Simplenote.analyticsIsEnabled()) {
+            if (enabled) {
                 applyPendingMetadataLocked()
             }
         }
@@ -49,11 +63,11 @@ object AnalyticsTracker {
 
     @JvmStatic
     fun flush() {
-        synchronized(LOCK) {
-            if (!Simplenote.analyticsIsEnabled()) {
-                return
-            }
+        if (!isAnalyticsEnabled()) {
+            return
+        }
 
+        synchronized(LOCK) {
             for (tracker in TRACKERS) {
                 tracker.flush()
             }
@@ -71,11 +85,11 @@ object AnalyticsTracker {
     }
 
     private fun trackIfEnabled(action: (Tracker) -> Unit) {
-        synchronized(LOCK) {
-            if (!Simplenote.analyticsIsEnabled()) {
-                return
-            }
+        if (!isAnalyticsEnabled()) {
+            return
+        }
 
+        synchronized(LOCK) {
             applyPendingMetadataLocked()
             for (tracker in TRACKERS) {
                 action(tracker)
@@ -97,20 +111,14 @@ object AnalyticsTracker {
     }
 
     enum class Stat {
-        EDITOR_NOTE_CREATED,
         EDITOR_NOTE_DELETED,
         EDITOR_NOTE_RESTORED,
-        EDITOR_ACTIVITIES_ACCESSED,
         EDITOR_CHECKLIST_INSERTED,
         EDITOR_COLLABORATORS_ACCESSED,
-        EDITOR_VERSIONS_ACCESSED,
         EDITOR_NOTE_PUBLISHED,
         EDITOR_NOTE_UNPUBLISHED,
-        EDITOR_NOTE_PUBLISHED_URL_PRESSED,
         EDITOR_NOTE_CONTENT_SHARED,
         EDITOR_NOTE_EDITED,
-        EDITOR_EMAIL_TAG_ADDED,
-        EDITOR_EMAIL_TAG_REMOVED,
         EDITOR_TAG_ADDED,
         COLLABORATOR_ADDED,
         COLLABORATOR_REMOVED,
@@ -124,31 +132,11 @@ object AnalyticsTracker {
         LIST_TAG_VIEWED,
         LIST_NOTE_OPENED,
         LIST_TRASH_VIEWED,
-        SETTINGS_PINLOCK_ENABLED,
         SETTINGS_LIST_CONDENSED_ENABLED,
-        SETTINGS_ALPHABETICAL_SORT_ENABLED,
-        SETTINGS_MARKDOWN_ENABLED,
         SETTINGS_THEME_UPDATED,
         SETTINGS_IMPORT_NOTES,
-        SIDEBAR_SIDEBAR_PANNED,
-        SIDEBAR_BUTTON_PRESSED,
-        TAG_ROW_RENAMED,
-        TAG_ROW_DELETED,
-        TAG_CELL_PRESSED,
-        TAG_MENU_RENAMED,
         TAG_MENU_DELETED,
         TAG_EDITOR_ACCESSED,
-        RATINGS_SAW_PROMPT,
-        RATINGS_RATED_APP,
-        RATINGS_FEEDBACK_SCREEN_OPENED,
-        RATINGS_DECLINED_TO_RATE_APP,
-        RATINGS_LIKED_APP,
-        RATINGS_DISLIKED_APP,
-        RATINGS_FEEDBACK_SENT,
-        RATINGS_FEEDBACK_CANCELED,
-        ONE_PASSWORD_FAILED,
-        ONE_PASSWORD_LOGIN,
-        ONE_PASSWORD_SIGNUP,
         USER_ACCOUNT_CREATED,
         USER_ACCOUNT_DELETE_REQUESTED,
         USER_SIGNED_IN,

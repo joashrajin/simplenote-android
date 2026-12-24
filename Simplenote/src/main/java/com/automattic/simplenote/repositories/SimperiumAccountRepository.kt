@@ -1,9 +1,12 @@
 package com.automattic.simplenote.repositories
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
-import com.automattic.simplenote.Simplenote.SCROLL_POSITION_PREFERENCES
-import com.automattic.simplenote.Simplenote.SYNC_TIME_PREFERENCES
+import com.automattic.simplenote.BackgroundWrites
+import com.automattic.simplenote.Simplenote.Companion.SCROLL_POSITION_PREFERENCES
+import com.automattic.simplenote.Simplenote.Companion.SYNC_TIME_PREFERENCES
+import com.automattic.simplenote.SimplenoteBackupAgent
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.di.MainDispatcher
 import com.automattic.simplenote.models.Account
@@ -13,6 +16,7 @@ import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WordPressTokenStore
 import com.simperium.Simperium
 import com.simperium.android.AndroidClient
@@ -40,6 +44,7 @@ class SimperiumAccountRepository @Inject constructor(
     private val notesBucket: Bucket<Note>,
     private val tagsBucket: Bucket<Tag>,
     private val preferencesBucket: Bucket<Preferences>,
+    private val backgroundWrites: BackgroundWrites,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     @MainDispatcher private val mainDispatcher: CoroutineDispatcher,
     @ApplicationContext private val context: Context,
@@ -66,6 +71,9 @@ class SimperiumAccountRepository @Inject constructor(
     // leave the Simperium user authorized without a persisted session (or vice versa).
     override suspend fun loginWithToken(email: String?, token: String?) =
         withContext(NonCancellable + mainDispatcher) {
+            // Before the token is there, so that nothing of the other account is sent with it.
+            removeRestoredNotesOfAnotherAccount(email)
+
             // Manually authorize the user with Simperium
             val user = simperium.user
             user.accessToken = token
@@ -73,19 +81,42 @@ class SimperiumAccountRepository @Inject constructor(
             user.status = User.Status.AUTHORIZED
 
             // Store the user data in Simperium shared preferences
-            AndroidClient.sharedPreferences(context).edit()
-                .putString(USER_ACCESS_TOKEN_PREFERENCE, user.accessToken)
-                .putString(USER_EMAIL_PREFERENCE, user.email)
-                .apply()
+            AndroidClient.sharedPreferences(context).edit {
+                putString(USER_ACCESS_TOKEN_PREFERENCE, user.accessToken)
+                putString(USER_EMAIL_PREFERENCE, user.email)
+            }
+            if (!token.isNullOrEmpty()) {
+                RestoredNotes.forget(context)
+            }
         }
+
+    override suspend fun prepareSignIn(email: String?) = withContext(NonCancellable + mainDispatcher) {
+        removeRestoredNotesOfAnotherAccount(email)
+    }
+
+    private fun removeRestoredNotesOfAnotherAccount(email: String?) {
+        if (RestoredNotes.isForAnotherAccount(context, email)) {
+            AppLog.add(Type.SYNC, "Removed restored notes of another account")
+            clearAccountData()
+        }
+    }
 
     override suspend fun logout() = withContext(NonCancellable + mainDispatcher) {
         simperium.deauthorizeUser()
+        clearAccountData()
+        if (!WordPressTokenStore.from(context).clearTokenWithRetry()) {
+            AppLog.add(Type.AUTH, "Unable to clear WordPress token during logout")
+        }
+        RestoredNotes.forget(context)
+    }
 
-        accountBucket.reset()
-        notesBucket.reset()
-        tagsBucket.reset()
-        preferencesBucket.reset()
+    private fun clearAccountData() {
+        backgroundWrites.discardDuring {
+            accountBucket.reset()
+            notesBucket.reset()
+            tagsBucket.reset()
+            preferencesBucket.reset()
+        }
 
         accountBucket.stop()
         AppLog.add(Type.SYNC, "Stopped account bucket (AuthUtils)")
@@ -96,20 +127,23 @@ class SimperiumAccountRepository @Inject constructor(
         preferencesBucket.stop()
         AppLog.add(Type.SYNC, "Stopped preference bucket (AuthUtils)")
 
-        if (!WordPressTokenStore.from(context).clearTokenWithRetry()) {
-            AppLog.add(Type.AUTH, "Unable to clear WordPress token during logout")
-        }
+        // Left behind only if the app was killed in the middle of a backup.
+        SimplenoteBackupAgent.clearLoginCopy(context)
 
         // Remove WordPress sites
-        PreferenceManager.getDefaultSharedPreferences(context).edit()
-            .remove(PrefUtils.PREF_WORDPRESS_SITES)
-            .apply()
+        PreferenceManager.getDefaultSharedPreferences(context).edit {
+            remove(PrefUtils.PREF_WORDPRESS_SITES)
+        }
 
         // Remove note scroll positions
-        context.getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE).edit {
+            clear()
+        }
 
         // Remove note last sync times
-        context.getSharedPreferences(SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences(SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE).edit {
+            clear()
+        }
     }
 
     override fun accountChanges(): Flow<AccountStatus> = callbackFlow {

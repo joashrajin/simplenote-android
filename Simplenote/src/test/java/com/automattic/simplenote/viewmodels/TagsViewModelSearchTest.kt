@@ -12,7 +12,9 @@ import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.usecases.GetTagsUseCase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -46,6 +48,7 @@ class TagsViewModelSearchTest {
     @Before
     fun setUp() = runTest {
         tagsRepository = mock()
+        whenever(tagsRepository.tagsBeingChanged()).thenReturn(emptyFlow())
         collaboratorsRepository = mock()
         whenever(collaboratorsRepository.isValidCollaborator(any())).thenReturn(false)
 
@@ -142,6 +145,7 @@ class TagsViewModelSearchTest {
             override suspend fun allTags(): List<TagItem> = allTags
             override suspend fun searchTags(query: String): List<TagItem> = searchResults
             override suspend fun tagsChanged() = tagsFlow
+            override fun tagsBeingChanged() = emptyFlow<Set<String>>()
         }
         val localStore = ViewModelStore()
         try {
@@ -166,6 +170,149 @@ class TagsViewModelSearchTest {
             assertEquals(listOf(alpha, beta), vm.uiState.value?.tagItems)
             assertEquals("a", vm.uiState.value?.searchQuery)
             assertEquals(false, vm.uiState.value?.searchUpdate)
+        } finally {
+            localStore.clear()
+        }
+    }
+
+    @Test
+    fun rapidSearchAfterStartFiltersCachedSnapshotWithoutRepositoryQueries() = runTest {
+        var allTagsCalls = 0
+        var searchTagsCalls = 0
+        val fakeRepo = object : TagsRepository by tagsRepository {
+            override suspend fun allTags(): List<TagItem> {
+                allTagsCalls++
+                return allTags
+            }
+
+            override suspend fun searchTags(query: String): List<TagItem> {
+                searchTagsCalls++
+                return emptyList()
+            }
+        }
+        val localStore = ViewModelStore()
+        try {
+            val vm = ViewModelProvider(
+                localStore,
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                        return TagsViewModel(fakeRepo, GetTagsUseCase(fakeRepo, collaboratorsRepository)) as T
+                    }
+                }
+            )[TagsViewModel::class.java]
+
+            vm.start()
+            assertEquals(1, allTagsCalls)
+            assertEquals(0, searchTagsCalls)
+
+            vm.search("a")
+            assertEquals(allTags, vm.uiState.value?.tagItems)
+            assertEquals("a", vm.uiState.value?.searchQuery)
+            assertEquals(true, vm.uiState.value?.searchUpdate)
+
+            vm.search("AL")
+            assertEquals(listOf(alpha), vm.uiState.value?.tagItems)
+            assertEquals("AL", vm.uiState.value?.searchQuery)
+            assertEquals(true, vm.uiState.value?.searchUpdate)
+
+            vm.search("be")
+            assertEquals(listOf(beta), vm.uiState.value?.tagItems)
+            assertEquals("be", vm.uiState.value?.searchQuery)
+            assertEquals(true, vm.uiState.value?.searchUpdate)
+
+            vm.closeSearch()
+            assertEquals(allTags, vm.uiState.value?.tagItems)
+            assertNull(vm.uiState.value?.searchQuery)
+            assertEquals(true, vm.uiState.value?.searchUpdate)
+
+            assertEquals(1, allTagsCalls)
+            assertEquals(0, searchTagsCalls)
+        } finally {
+            localStore.clear()
+        }
+    }
+
+    @Test
+    fun burstTagsChangedWhileRefreshInFlightTriggersAtMostOneFollowUpReload() = runTest {
+        val tagsFlow = MutableSharedFlow<Boolean>(extraBufferCapacity = 16)
+        val firstReload = CompletableDeferred<List<TagItem>>()
+        val secondReload = CompletableDeferred<List<TagItem>>()
+        var allTagsCalls = 0
+        val fakeRepo = object : TagsRepository by tagsRepository {
+            override suspend fun allTags(): List<TagItem> {
+                return when (++allTagsCalls) {
+                    1 -> allTags
+                    2 -> firstReload.await()
+                    3 -> secondReload.await()
+                    else -> allTags
+                }
+            }
+
+            override suspend fun tagsChanged() = tagsFlow
+        }
+        val localStore = ViewModelStore()
+        try {
+            val vm = ViewModelProvider(
+                localStore,
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                        return TagsViewModel(fakeRepo, GetTagsUseCase(fakeRepo, collaboratorsRepository)) as T
+                    }
+                }
+            )[TagsViewModel::class.java]
+
+            vm.start()
+            vm.startListeningTagChanges()
+
+            // Trigger first reload and burst 5 additional events while it is in flight
+            tagsFlow.emit(true)
+            repeat(5) {
+                tagsFlow.emit(true)
+            }
+            assertEquals(2, allTagsCalls)
+
+            val updated = listOf(alpha)
+            firstReload.complete(updated)
+            assertEquals(3, allTagsCalls)
+
+            secondReload.complete(allTags)
+            assertEquals(3, allTagsCalls)
+            assertEquals(allTags, vm.uiState.value?.tagItems)
+        } finally {
+            localStore.clear()
+        }
+    }
+
+    @Test
+    fun comingBackToTheScreenReadsTheCountsAgain() = runTest {
+        var counted = listOf(alpha)
+        val fakeRepo = object : TagsRepository by tagsRepository {
+            override suspend fun allTags(): List<TagItem> = counted
+
+            override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
+        }
+        val localStore = ViewModelStore()
+        try {
+            val vm = ViewModelProvider(
+                localStore,
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                        return TagsViewModel(fakeRepo, GetTagsUseCase(fakeRepo, collaboratorsRepository)) as T
+                    }
+                }
+            )[TagsViewModel::class.java]
+            vm.start()
+            vm.startListeningTagChanges()
+            vm.stopListeningTagChanges()
+
+            // A sync adds a note with the tag while the screen is away. No tag changes.
+            counted = listOf(alpha.copy(noteCount = alpha.noteCount + 1))
+            vm.startListeningTagChanges()
+
+            assertEquals(counted, vm.uiState.value?.tagItems)
         } finally {
             localStore.clear()
         }

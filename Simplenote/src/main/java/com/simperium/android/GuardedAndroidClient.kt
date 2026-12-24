@@ -1,6 +1,7 @@
 package com.simperium.android
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import com.simperium.android.WebSocketManager.ConnectionProvider
 import com.simperium.client.Bucket
 import com.simperium.client.Channel
@@ -16,6 +17,9 @@ class GuardedAndroidClient(
     private val guardSockets: (ConnectionProvider) -> ConnectionProvider,
 ) : AndroidClient(context) {
     private val restoredKeys = ConcurrentHashMap<String, Set<String>>()
+
+    /** Where the buckets are stored. */
+    val database: SQLiteDatabase get() = mDatabase
 
     /** The keys with changes that hadn't reached the server when the bucket [bucketName] was built. */
     fun restoredKeys(bucketName: String): Set<String> = restoredKeys[bucketName].orEmpty()

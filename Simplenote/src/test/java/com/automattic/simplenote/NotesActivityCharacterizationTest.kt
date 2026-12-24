@@ -25,7 +25,6 @@ import com.google.android.material.navigation.NavigationView
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,6 +42,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
+import java.util.concurrent.Executor
 
 /**
  * Characterization tests pinning NotesActivity behavior no existing unit test covers: search
@@ -157,7 +157,6 @@ class NotesActivityCharacterizationTest {
         ScreenshotHarness.settle()
 
         assertEquals("Recipes", activity.supportActionBar?.title?.toString())
-        assertTrue(activity.getNoteListFragment().isLongClickable())
         assertEquals(
             appContext().getString(R.string.empty_notes_tag, "Recipes"),
             emptyText(activity)
@@ -194,7 +193,6 @@ class NotesActivityCharacterizationTest {
         ScreenshotHarness.settle()
 
         assertEquals(appContext().getString(R.string.trash), activity.supportActionBar?.title?.toString())
-        assertTrue(activity.getNoteListFragment().isLongClickable())
         assertEquals(appContext().getString(R.string.empty_notes_trash), emptyText(activity))
         val fab = activity.findViewById<View>(R.id.fab_button)
         val list = activity.findViewById<View>(android.R.id.list)

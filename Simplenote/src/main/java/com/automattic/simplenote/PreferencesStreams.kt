@@ -76,7 +76,10 @@ object PreferencesStreams {
         }
     }
 
-    /** [write] runs off Main and must not touch fragment lifecycle; it returns write success. */
+    /**
+     * [write] runs off Main and must not touch fragment lifecycle; it returns write success. [onFinished] gets the
+     * result on the scope's thread also when the scope was cancelled meanwhile, [onToast] only on a live scope.
+     */
     @JvmStatic
     @JvmOverloads
     fun exportNotes(
@@ -85,22 +88,26 @@ object PreferencesStreams {
         write: Function<List<Note>, Boolean>,
         onToast: Consumer<Boolean>,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        onFinished: Consumer<Boolean> = Consumer {},
     ) {
         scope.launch {
             runningExports.incrementAndGet()
-            val success = withContext(NonCancellable + ioDispatcher) {
-                try {
-                    write.apply(repository.allNotesForExport())
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    false
-                } finally {
-                    runningExports.decrementAndGet()
+            withContext(NonCancellable) {
+                val success = withContext(ioDispatcher) {
+                    try {
+                        write.apply(repository.allNotesForExport())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        false
+                    } finally {
+                        runningExports.decrementAndGet()
+                    }
                 }
-            }
-            if (isActive) {
-                onToast.accept(success)
+                onFinished.accept(success)
+                if (this@launch.isActive) {
+                    onToast.accept(success)
+                }
             }
         }
     }
@@ -109,8 +116,8 @@ object PreferencesStreams {
      * Returns [inFlight] untouched while it is still active, and null while an import started anywhere else is
      * running, so overlapping imports do not run. [isImportRunning] stays set until the returned job completes.
      * [import] runs off Main under [NonCancellable] and must not touch fragment lifecycle. [onFinished] gets the
-     * result on that same thread, also when the scope was cancelled first, while [onResult] only gets it on a live
-     * scope.
+     * result on that same thread and [onResult] on the scope's thread, both also when the scope was cancelled
+     * meanwhile.
      */
     @JvmOverloads
     fun importNotes(
@@ -128,21 +135,21 @@ object PreferencesStreams {
             return null
         }
         val job = scope.launch {
-            val result = withContext(NonCancellable + ioDispatcher) {
-                val finished: ImportResult = try {
-                    import()
-                    ImportResult.Success
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Importer.ImportException) {
-                    ImportResult.Failure(e.reason, e.message)
-                } catch (e: Exception) {
-                    ImportResult.Failure(Importer.FailureReason.FileError, e.message)
+            withContext(NonCancellable) {
+                val result = withContext(ioDispatcher) {
+                    val finished: ImportResult = try {
+                        import()
+                        ImportResult.Success
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Importer.ImportException) {
+                        ImportResult.Failure(e.reason, e.message)
+                    } catch (e: Exception) {
+                        ImportResult.Failure(Importer.FailureReason.FileError, e.message)
+                    }
+                    onFinished.accept(finished)
+                    finished
                 }
-                onFinished.accept(finished)
-                finished
-            }
-            if (isActive) {
                 onResult.accept(result)
             }
         }

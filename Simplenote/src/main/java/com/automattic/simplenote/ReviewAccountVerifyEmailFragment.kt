@@ -166,7 +166,8 @@ class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
     }
 
     private fun dismissIfVerified() {
-        if (isDetached || isRemoving) {
+        // Posted from onResume, so the fragment may be gone, with no context left to read.
+        if (!isAdded || isRemoving) {
             return
         }
 

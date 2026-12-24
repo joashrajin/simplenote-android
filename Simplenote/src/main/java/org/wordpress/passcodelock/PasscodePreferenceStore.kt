@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.annotation.VisibleForTesting
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 
 /**
@@ -46,7 +47,16 @@ class PasscodePreferenceStore internal constructor(
 
     internal fun setFingerprintEnabled(enabled: Boolean): Boolean = synchronized(PASSCODE_LOCK) {
         val state = getEffectiveStateLocked().withFingerprintEnabled(enabled)
+        // Switching it off or on starts again with the prompt opening by itself.
+        setPinChosen(false)
         commitMutationLocked(state)
+    }
+
+    /** Only decides whether the fingerprint prompt opens by itself, never what unlocks. */
+    internal fun isPinChosen(): Boolean = preferences.getBoolean(PIN_CHOSEN_KEY, false)
+
+    internal fun setPinChosen(chosen: Boolean) {
+        preferences.edit { putBoolean(PIN_CHOSEN_KEY, chosen) }
     }
 
     fun prepareForBackup(): Boolean = synchronized(PASSCODE_LOCK) {
@@ -142,6 +152,10 @@ class PasscodePreferenceStore internal constructor(
         }
         if (state.fingerprintPresent) {
             editor.putBoolean(FINGERPRINT_KEY, state.fingerprintEnabled as Boolean)
+        }
+        // A new passcode starts with the prompt opening by itself.
+        if (state.getPassword() == null) {
+            editor.remove(PIN_CHOSEN_KEY)
         }
         editor.putBoolean(MIGRATION_COMPLETE_KEY, true)
         return editor.commit()
@@ -292,6 +306,7 @@ class PasscodePreferenceStore internal constructor(
         const val OLD_PASSWORD_KEY = "wp_app_lock_password_key"
         const val FINGERPRINT_KEY = "passcode_lock_prefs_fingerprint_enabled_key"
         const val MIGRATION_COMPLETE_KEY = "legacy_migration_complete"
+        const val PIN_CHOSEN_KEY = "passcode_lock_prefs_pin_chosen_key"
 
         private val PASSCODE_LOCK = Any()
         private var legacyCleanupPending = false

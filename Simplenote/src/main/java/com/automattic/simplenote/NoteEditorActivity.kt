@@ -106,6 +106,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var isMarkdownEnabled = false
     private var isPreviewEnabled = false
     private var isSearchMatch = false
+
+    // Set once the page is the loaded note's, or one the user chose.
+    private var mIsPageSettled = false
+    private var mIsSelectingPage = false
     private var mSearchMatchIndexes: IntArray? = null
     private var mSearchMatchIndex = 0
 
@@ -137,6 +141,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         val isWidgetClickDropped = WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onCreate(savedInstanceState)
         mIsAccountEmailKnown = savedInstanceState?.getBoolean(STATE_ACCOUNT_EMAIL_KNOWN) ?: false
+        mIsPageSettled = savedInstanceState?.getBoolean(STATE_PAGE_SETTLED) ?: false
         mAccountEmail = savedInstanceState?.getString(STATE_ACCOUNT_EMAIL)
 
         if (isWidgetClickDropped && !intent.hasExtra(NoteEditorFragment.ARG_ITEM_ID)) {
@@ -172,18 +177,6 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         configureSyncStatusChip()
 
         mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
-
-        if (mNoteId != null) {
-            mNoteEditorStreams!!.loadNote(mNoteId!!) { note ->
-                if (note != null) {
-                    mNote = note
-                    invalidateOptionsMenu()
-                    if (isPreviewTabSelected()) {
-                        refreshMarkdownPreview()
-                    }
-                }
-            }
-        }
 
         if (savedInstanceState == null) {
             isMarkdownEnabled = intent.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false)
@@ -224,7 +217,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
             // A rebuilt pager returns to its saved page anyway, but only after the editor has started.
             if (isPreviewEnabled && (savedInstanceState != null || !isSearchMatch)) {
-                mViewPager!!.setCurrentItem(INDEX_TAB_PREVIEW, false)
+                selectPageWithoutSaving(INDEX_TAB_PREVIEW)
             } else if (isSearchMatch) {
                 // The search match bar keeps the pager on Edit, so saved state and the large-landscape
                 // hand-off must carry Edit too.
@@ -236,6 +229,19 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         // attach while keeping a recreated editor in step with tab changes.
         mLastSelectedPage = mViewPager!!.currentItem
         mViewPager!!.registerOnPageChangeCallback(mOnPageChangeCallback)
+
+        if (mNoteId != null) {
+            mNoteEditorStreams!!.loadNote(mNoteId!!) { note ->
+                if (note != null) {
+                    mNote = note
+                    showPageOfNote(note)
+                    invalidateOptionsMenu()
+                    if (isPreviewTabSelected()) {
+                        refreshMarkdownPreview()
+                    }
+                }
+            }
+        }
 
         if (intent.hasExtra(KEY_WIDGET_CLICK) && intent.extras != null &&
             BundleCompat.getSerializable(intent.extras!!, KEY_WIDGET_CLICK, Stat::class.java) ==
@@ -511,7 +517,11 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 refreshMarkdownPreview()
             }
 
-            if (mNoteId != null) {
+            if (!mIsSelectingPage) {
+                mIsPageSettled = true
+            }
+
+            if (mNoteId != null && !mIsSelectingPage) {
                 mNoteEditorStreams!!.setPreviewEnabled(
                     mNoteId!!,
                     position == INDEX_TAB_PREVIEW
@@ -651,6 +661,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, isMarkdownEnabled)
+        outState.putBoolean(STATE_PAGE_SETTLED, mIsPageSettled)
         outState.putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, isPreviewEnabled)
         outState.putInt(STATE_MATCHES_INDEX, mSearchMatchIndex)
         outState.putIntArray(STATE_MATCHES_LOCATIONS, mSearchMatchIndexes)
@@ -1009,6 +1020,29 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         return true
     }
 
+    // A page the editor selects itself is not the user's choice, so it must not change the note.
+    private fun selectPageWithoutSaving(position: Int) {
+        mIsSelectingPage = true
+        mViewPager!!.setCurrentItem(position, false)
+        mIsSelectingPage = false
+    }
+
+    // The launch's Markdown and Preview flags can come from an out of date list row.
+    private fun showPageOfNote(note: Note) {
+        if (note.isMarkdownEnabled != isMarkdownEnabled) {
+            isMarkdownEnabled = note.isMarkdownEnabled
+            if (isMarkdownEnabled) showTabs() else hideTabs()
+        }
+
+        // A page the user chose stays, unless the note has no Preview page.
+        if (!mIsPageSettled || !isMarkdownEnabled) {
+            // A search match stays on the Edit page, where it is highlighted.
+            isPreviewEnabled = isMarkdownEnabled && note.isPreviewEnabled && !isSearchMatch
+            selectPageWithoutSaving(if (isPreviewEnabled) INDEX_TAB_PREVIEW else INDEX_TAB_EDIT)
+        }
+        mIsPageSettled = true
+    }
+
     private fun togglePreview() {
         val position = if (mViewPager!!.currentItem == INDEX_TAB_PREVIEW) INDEX_TAB_EDIT else INDEX_TAB_PREVIEW
         mViewPager!!.currentItem = position
@@ -1050,6 +1084,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         private const val STATE_MATCHES_LOCATIONS = "MATCHES_LOCATIONS"
         private const val STATE_MATCHES_CLEARED = "MATCHES_CLEARED"
         private const val STATE_ACCOUNT_EMAIL_KNOWN = "ACCOUNT_EMAIL_KNOWN"
+        private const val STATE_PAGE_SETTLED = "PAGE_SETTLED"
         private const val STATE_ACCOUNT_EMAIL = "ACCOUNT_EMAIL"
         private const val INDEX_TAB_EDIT = 0
         private const val INDEX_TAB_PREVIEW = 1

@@ -18,7 +18,6 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -30,6 +29,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -85,6 +87,24 @@ class AboutScreenAccessibilityTest {
             .performClick()
 
         assertTrue(activity.isFinishing)
+    }
+
+    // In landscape, Android 9 to 14 can have the camera cutout beside the screen with no system bar there.
+    @Test
+    fun theScreenStaysClearOfASideCutout() {
+        val activity = launch()
+        composeRule.waitForIdle()
+
+        ViewCompat.dispatchApplyWindowInsets(
+            activity.window.decorView,
+            WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(CUTOUT, 0, 0, 0))
+                .build(),
+        )
+
+        composeRule.onNodeWithContentDescription(application.getString(R.string.description_close))
+            .fetchSemanticsNode()
+            .let { assertTrue("Close starts at ${it.boundsInRoot.left}", it.boundsInRoot.left >= CUTOUT) }
     }
 
     @Test
@@ -254,6 +274,7 @@ class AboutScreenAccessibilityTest {
         val LOGO_CENTER_Y = 100.dp
         const val LOGO_HOLD_MS = 1_000L
         const val LOGO_SPIN_UP_MS = 850L
+        const val CUTOUT = 200
 
         // Inside the links' 4dp padding and the rows' 16dp text inset, so the sample is never a glyph.
         val PRESS_INSET = 2.dp

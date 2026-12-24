@@ -67,12 +67,6 @@ class TagsScreenTest {
     }
 
     @Test
-    fun nullStateShowsEmptyTagsView() {
-        show()
-        composeRule.onNodeWithText("No tags").assertIsDisplayed()
-    }
-
-    @Test
     fun emptyListWithoutQueryShowsNoTags() {
         state.value = TagsViewModel.UiState(emptyList())
         show()

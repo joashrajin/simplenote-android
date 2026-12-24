@@ -620,6 +620,32 @@ class NoteListViewModelTest {
     }
 
     @Test
+    fun theRestOfAShortSearchIsReadWithoutAPause() {
+        notesRepository.textSearches.add(FakeTextSearch(numberedKeys(500)))
+        val shown = shownLists()
+
+        viewModel.searchNotes("needle", isSubmit = true)
+        runCurrent()
+
+        assertEquals(listOf(50, 500), shown.map { it.items.size })
+        assertTrue(shown.first().isPartial)
+        assertFalse(shown.last().isPartial)
+    }
+
+    @Test
+    fun theRestOfALongerSearchIsReadAfterThePause() {
+        notesRepository.textSearches.add(FakeTextSearch(numberedKeys(501)))
+        val shown = shownLists()
+
+        viewModel.searchNotes("needle", isSubmit = true)
+        advanceTimeBy(299)
+        assertEquals(listOf(50), shown.map { it.items.size })
+
+        advanceUntilIdle()
+        assertEquals(listOf(50, 501), shown.map { it.items.size })
+    }
+
+    @Test
     fun aSearchThatFitsTheFirstRowsIsShownOnce() {
         notesRepository.textSearches.add(FakeTextSearch(numberedKeys(50)))
         val shown = shownLists()
@@ -632,8 +658,8 @@ class NoteListViewModelTest {
     }
 
     @Test
-    fun theRestOfASearchIsNotReadWhileKeysKeepComing() {
-        val first = FakeTextSearch(numberedKeys(120))
+    fun theRestOfALongSearchIsNotReadWhileKeysKeepComing() {
+        val first = FakeTextSearch(numberedKeys(600))
         notesRepository.textSearches.add(first)
         notesRepository.textSearches.add(FakeTextSearch(numberedKeys(10)))
 

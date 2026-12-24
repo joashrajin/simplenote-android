@@ -231,8 +231,10 @@ class NoteListViewModel @Inject constructor(
             currentCoroutineContext().ensureActive()
             _noteList.value =
                 NoteListUpdate(ArrayList(items), searchSnapshot, fromNavSelect, list, isPartial = true)
-            // While keys keep coming, the rest isn't read at all.
-            delay(REST_DELAY_MILLIS)
+            // While keys keep coming, the rest of a long result isn't read at all. A short rest follows at once.
+            if (keys.size > REST_CHUNK_ROWS) {
+                delay(REST_DELAY_MILLIS)
+            }
         }
         for (chunk in keys.subList(firstRows, keys.size).chunked(REST_CHUNK_ROWS)) {
             items += readRows(search, chunk, oldIndexMarks)

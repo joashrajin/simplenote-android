@@ -734,7 +734,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             override fun supportsPredictiveItemAnimations() = false
         }
         mNotesAdapter = NoteListAdapter(activity, this)
-        recyclerView.adapter = mNotesAdapter
+        // After a restore the adapter waits for the rows, as a layout without them drops the saved place.
+        if (savedInstanceState == null) {
+            recyclerView.adapter = mNotesAdapter
+        }
 
         if (DisplayUtils.isLargeScreenLandscape(activity)) {
             setActivateOnItemClick(true)
@@ -997,6 +1000,12 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val isShownAnew = update.isPartial || update.request?.let(::isAnotherList) == true
         if (isShownAnew && (hasGivenWay || maxOf(mNotesAdapter.itemCount, currentItems.size) > LONG_LIST_ROWS)) {
             swapOutRows()
+        }
+        // All of them: a place further down than the first rows of a list would be lost too.
+        if (list?.adapter == null && currentItems.isNotEmpty() && !update.isPartial) {
+            // First rows it still holds would be what is laid out, until the comparison with all of them ends.
+            mNotesAdapter.submitList(null)
+            list?.adapter = mNotesAdapter
         }
         submitAdapterRows()
         returnFocus()

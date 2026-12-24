@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WordPressTokenStore
 import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
@@ -91,7 +92,7 @@ class SimplenoteBackupLoginTest {
 
         setPasscode()
 
-        assertNothingHoldsTheLogin(backUp())
+        assertNothingHoldsTheToken(backUp())
     }
 
     @Test
@@ -136,16 +137,41 @@ class SimplenoteBackupLoginTest {
     }
 
     @Test
-    fun withAPasscodeNothingSentHoldsTheLogin() {
+    fun withAPasscodeNothingSentHoldsTheToken() {
         signIn()
         setPasscode()
 
         val backup = backUp()
 
-        assertNothingHoldsTheLogin(backup)
+        assertNothingHoldsTheToken(backup)
         newInstall()
         restore(backup)
         assertNull(login().getString(USER_ACCESS_TOKEN_PREFERENCE, null))
+    }
+
+    @Test
+    fun withAPasscodeTheRestoredNotesWaitForTheSameAccount() {
+        signIn()
+        setPasscode()
+        val backup = backUp()
+        newInstall()
+
+        restore(backup)
+
+        assertNotesWaitForTheSameAccount()
+    }
+
+    @Test
+    fun aBackupMadeWhileTheNotesWaitRestoresThemStillWaiting() {
+        val from240 = backupFrom240(passcode = "1234".hashCode())
+        newInstall()
+        restore(from240)
+        val backup = backUp()
+        newInstall()
+
+        restore(backup)
+
+        assertNotesWaitForTheSameAccount()
     }
 
     @Test
@@ -154,7 +180,7 @@ class SimplenoteBackupLoginTest {
         setPasscode()
         File(sharedPrefs, "simperium.xml").copyTo(File(sharedPrefs, "simperium.xml.bak"))
 
-        assertNothingHoldsTheLogin(backUp())
+        assertNothingHoldsTheToken(backUp())
     }
 
     @Test
@@ -164,7 +190,7 @@ class SimplenoteBackupLoginTest {
             .putInt(PasscodePreferenceStore.PASSWORD_KEY, "1234".hashCode())
             .commit()
 
-        assertNothingHoldsTheLogin(backUp())
+        assertNothingHoldsTheToken(backUp())
     }
 
     @Test
@@ -173,7 +199,7 @@ class SimplenoteBackupLoginTest {
         loginCopy().edit().putString(USER_ACCESS_TOKEN_PREFERENCE, TOKEN).commit()
         setPasscode()
 
-        assertNothingHoldsTheLogin(backUp())
+        assertNothingHoldsTheToken(backUp())
     }
 
     @Test
@@ -202,6 +228,7 @@ class SimplenoteBackupLoginTest {
 
         assertEquals(TOKEN, login().getString(USER_ACCESS_TOKEN_PREFERENCE, null))
         assertEquals(EMAIL, login().getString(USER_EMAIL_PREFERENCE, null))
+        assertFalse(RestoredNotes.isKept(application))
         assertTrue(loginCopy().all.isEmpty())
     }
 
@@ -215,6 +242,7 @@ class SimplenoteBackupLoginTest {
         assertNull(login().getString(USER_ACCESS_TOKEN_PREFERENCE, null))
         assertNull(login().getString(USER_EMAIL_PREFERENCE, null))
         assertNull(PasscodePreferenceStore.from(application).getPassword())
+        assertNotesWaitForTheSameAccount()
         assertTrue(loginCopy().all.isEmpty())
     }
 
@@ -264,6 +292,13 @@ class SimplenoteBackupLoginTest {
         restore(backup)
 
         assertEquals(TOKEN, login().getString(USER_ACCESS_TOKEN_PREFERENCE, null))
+    }
+
+    private fun assertNotesWaitForTheSameAccount() {
+        assertNull(login().getString(USER_ACCESS_TOKEN_PREFERENCE, null))
+        assertTrue(RestoredNotes.isAwaitingSignIn(application))
+        assertFalse(RestoredNotes.isForAnotherAccount(application, EMAIL))
+        assertTrue(RestoredNotes.isForAnotherAccount(application, "other@example.com"))
     }
 
     private fun signIn() {
@@ -348,11 +383,10 @@ class SimplenoteBackupLoginTest {
         PasscodePreferenceStore.resetPendingCleanupForTesting()
     }
 
-    private fun assertNothingHoldsTheLogin(backup: Map<File, ByteArray>) {
+    private fun assertNothingHoldsTheToken(backup: Map<File, ByteArray>) {
         for ((file, bytes) in backup) {
             val content = String(bytes)
             assertFalse(file.name, TOKEN in content)
-            assertFalse(file.name, EMAIL in content)
         }
     }
 

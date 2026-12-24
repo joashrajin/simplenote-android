@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WordPressTokenStore
 import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
@@ -85,31 +87,53 @@ open class SimplenoteBackupAgent : BackupAgent() {
         }
     }
 
-    // The rules keep Simperium's preferences out of every backup. Without a passcode, the login travels as a copy.
+    // The rules keep Simperium's preferences out of every backup. What travels is a copy: the login, or with a
+    // passcode only the email, so that notes restored signed out can wait for their account.
     @SuppressLint("UseKtx")
     private fun copyLogin(passcode: PasscodePreferenceStore): Boolean {
         val login = AndroidClient.sharedPreferences(this)
         val copy = loginCopy(this).edit().clear()
-        if (passcode.getPassword() == null) {
-            LOGIN_KEYS.forEach { copy.putString(it, login.getString(it, null)) }
-        }
+        val keys = if (passcode.getPassword() == null) LOGIN_KEYS else listOf(USER_EMAIL_PREFERENCE)
+        keys.forEach { copy.putString(it, login.getString(it, null)) }
         return copy.commit()
     }
 
     @SuppressLint("UseKtx")
     private fun restoreLogin(hasPasscode: Boolean): Boolean {
         val copy = loginCopy(this)
-        val login = AndroidClient.sharedPreferences(this).edit()
-        if (hasPasscode) {
+        val login = AndroidClient.sharedPreferences(this)
+        val copiedEmail = copy.getString(USER_EMAIL_PREFERENCE, null)
+        val restored = when {
             // A 2.40 backup brings its passcode, and an install restored over may have one. Sign out, so the
             // restored notes never open without it.
-            LOGIN_KEYS.forEach { login.remove(it) }
-        } else if (copy.contains(USER_ACCESS_TOKEN_PREFERENCE)) {
-            LOGIN_KEYS.forEach { login.putString(it, copy.getString(it, null)) }
+            hasPasscode -> signOutKeepingNotes(copiedEmail ?: login.getString(USER_EMAIL_PREFERENCE, null))
+            copy.contains(USER_ACCESS_TOKEN_PREFERENCE) -> {
+                val editor = login.edit()
+                LOGIN_KEYS.forEach { editor.putString(it, copy.getString(it, null)) }
+                editor.commit().also { if (it) RestoredNotes.forget(this) }
+            }
+            // Backed up while its notes were already waiting.
+            RestoredNotes.isKept(this) -> signOutKeepingNotes(null)
+            // Backed up with a passcode.
+            copiedEmail != null -> signOutKeepingNotes(copiedEmail)
+            else -> true
         }
-        val restored = login.commit()
         clearLoginCopy(this)
         return restored
+    }
+
+    @SuppressLint("UseKtx")
+    private fun signOutKeepingNotes(email: String?): Boolean {
+        // Without any account there is nobody to keep the notes for.
+        val hasAccount = email != null || RestoredNotes.isKept(this) ||
+            PrefUtils.getBoolPref(this, PrefUtils.PREF_ACCOUNT_REQUIRED, false)
+        if (hasAccount && !RestoredNotes.keep(this, email)) {
+            return false
+        }
+
+        val login = AndroidClient.sharedPreferences(this).edit()
+        LOGIN_KEYS.forEach { login.remove(it) }
+        return login.commit()
     }
 
     companion object {

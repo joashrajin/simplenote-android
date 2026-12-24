@@ -16,6 +16,7 @@ import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WordPressTokenStore
 import com.simperium.Simperium
 import com.simperium.android.AndroidClient
@@ -70,6 +71,9 @@ class SimperiumAccountRepository @Inject constructor(
     // leave the Simperium user authorized without a persisted session (or vice versa).
     override suspend fun loginWithToken(email: String?, token: String?) =
         withContext(NonCancellable + mainDispatcher) {
+            // Before the token is there, so that nothing of the other account is sent with it.
+            removeRestoredNotesOfAnotherAccount(email)
+
             // Manually authorize the user with Simperium
             val user = simperium.user
             user.accessToken = token
@@ -81,11 +85,29 @@ class SimperiumAccountRepository @Inject constructor(
                 putString(USER_ACCESS_TOKEN_PREFERENCE, user.accessToken)
                 putString(USER_EMAIL_PREFERENCE, user.email)
             }
+            if (!token.isNullOrEmpty()) {
+                RestoredNotes.forget(context)
+            }
         }
+
+    override suspend fun prepareSignIn(email: String?) = withContext(NonCancellable + mainDispatcher) {
+        removeRestoredNotesOfAnotherAccount(email)
+    }
+
+    private fun removeRestoredNotesOfAnotherAccount(email: String?) {
+        if (RestoredNotes.isForAnotherAccount(context, email)) {
+            AppLog.add(Type.SYNC, "Removed restored notes of another account")
+            clearAccountData()
+        }
+    }
 
     override suspend fun logout() = withContext(NonCancellable + mainDispatcher) {
         simperium.deauthorizeUser()
+        clearAccountData()
+        RestoredNotes.forget(context)
+    }
 
+    private fun clearAccountData() {
         backgroundWrites.discardDuring {
             accountBucket.reset()
             notesBucket.reset()

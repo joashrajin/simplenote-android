@@ -17,6 +17,7 @@ import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.simperium.Simperium
@@ -85,6 +86,9 @@ class DeepLinkActivity : AppCompatActivity() {
                         Log.w(TAG, "Ignoring login link without a token")
                     } else if (accountRepository.isLoggedIn()) {
                         Log.i(TAG, "Signed in with this email already, so the link only opens the app")
+                    } else if (RestoredNotes.isAwaitingSignIn(this)) {
+                        // Only the token says which account this is, and restored notes wait for one.
+                        Log.w(TAG, "Ignoring login link, sign in on the login screen")
                     } else if (hasStoredToken() && !isStoredLoginRejected()) {
                         logInIfStoredLoginIsRejected(email, uri)
                         return

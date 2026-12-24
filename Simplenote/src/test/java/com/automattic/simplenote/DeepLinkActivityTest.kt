@@ -16,6 +16,7 @@ import com.automattic.simplenote.screenshottest.ScreenshotAccountRepository
 import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -30,7 +31,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -103,6 +103,16 @@ class DeepLinkActivityTest {
         val activity = launch("simplenote://login?email=$ENCODED_EMAIL")
 
         assertOpenedAppWithoutSigningIn(activity)
+    }
+
+    @Test
+    fun loginLinkWhileRestoredNotesWaitOpensTheAppWithoutSigningIn() {
+        RestoredNotes.keep(context, EMAIL)
+
+        val activity = launch(LOGIN_LINK)
+
+        assertOpenedAppWithoutSigningIn(activity)
+        RestoredNotes.forget(context)
     }
 
     @Test

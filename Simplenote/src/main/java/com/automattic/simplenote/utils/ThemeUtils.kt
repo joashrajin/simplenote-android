@@ -54,7 +54,13 @@ object ThemeUtils {
             }
         }
 
-        when (PrefUtils.getIntPref(activity, PrefUtils.PREF_THEME, THEME_SYSTEM)) {
+        applyNightMode(activity)
+    }
+
+    /** Sets the night mode the Theme setting asks for, for every screen attached from now on. */
+    @JvmStatic
+    fun applyNightMode(context: Context) {
+        when (PrefUtils.getIntPref(context, PrefUtils.PREF_THEME, THEME_SYSTEM)) {
             THEME_DARK -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
             THEME_LIGHT -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
             THEME_AUTO, THEME_SYSTEM ->

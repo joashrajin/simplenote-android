@@ -213,6 +213,36 @@ jobs:
           disable-spellchecker: true
           script: ./gradlew --stacktrace :Simplenote:connectedDebugAndroidTest
 
+      # The task itself only says "There were failing tests".
+      - name: Name the failing instrumented tests
+        if: ${{ failure() }}
+        run: |
+          python3 - <<'PY'
+          import glob
+          import xml.etree.ElementTree as ET
+
+          failed = 0
+          for path in glob.glob('Simplenote/build/outputs/androidTest-results/**/TEST-*.xml', recursive=True):
+              try:
+                  root = ET.parse(path).getroot()
+              except ET.ParseError as error:
+                  print(f'Could not read {path}: {error}')
+                  continue
+              for case in root.iter('testcase'):
+                  for problem in case.findall('failure') + case.findall('error'):
+                      failed += 1
+                      name = f"{case.get('classname')}.{case.get('name')}"
+                      lines = f"{problem.get('message') or ''}\n{problem.text or ''}".strip().splitlines()
+                      print(f'FAILED {name}')
+                      for line in lines[:20]:
+                          print(f'    {line}')
+                      # Shown on the run's summary page, without opening the log.
+                      summary = f"{name}: {lines[0] if lines else 'no message'}"
+                      print('::error::' + summary.replace('%', '%25').replace('\r', '%0D'))
+          if not failed:
+              print('No failed test is recorded in the results. See the step above and the android-test-results artifact.')
+          PY
+
       - name: Fail if no instrumented tests ran
         run: |
           shopt -s globstar nullglob

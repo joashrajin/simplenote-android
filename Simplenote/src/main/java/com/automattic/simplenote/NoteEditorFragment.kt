@@ -1044,9 +1044,13 @@ class NoteEditorFragment :
     private fun showStoredNoteChangedWhileAway(storedNote: Note) {
         val contentEditText = mContentEditText ?: return
 
-        if ((!isResumed && !isBehindPreviewTab()) || mIsLoadingNote ||
-            mNote?.simperiumKey != storedNote.simperiumKey
-        ) {
+        if (!isResumed && !isBehindPreviewTab()) {
+            // This read goes unshown, so a save must go on counting the editor as not having what changed elsewhere.
+            mIsCheckingStoredNote = true
+            return
+        }
+
+        if (mIsLoadingNote || mNote?.simperiumKey != storedNote.simperiumKey) {
             return
         }
 
@@ -3569,6 +3573,12 @@ class NoteEditorFragment :
 
         updateShareSheet()
         reloadHistoryOfRebuiltSheet()
+
+        // A change stored after this note was read and before the editor heard of changes is reported by nothing.
+        // Until it hears of them, onResume() or onStart() is still to come, and reads the note again.
+        if (mNoteEditorStreams!!.isCollectingChanges) {
+            showNoteChangedWhileAway()
+        }
     }
 
     private fun onNoteMissing(hostActivity: Activity) {

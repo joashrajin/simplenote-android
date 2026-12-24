@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import com.automattic.simplenote.models.MAX_READ_ATTEMPTS
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -11,6 +12,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.mockito.ArgumentMatchers.anyInt
+import org.mockito.ArgumentMatchers.anyString
 import org.mockito.MockedStatic
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockStatic
@@ -24,7 +26,7 @@ class NoteListWidgetFactoryCursorTest {
     @Test
     @Suppress("UNCHECKED_CAST")
     fun failedRefreshKeepsLastGoodRowsUntilLaterSuccess() {
-        val context = mock(Context::class.java)
+        val context = signedInContext()
         val intent = mock(Intent::class.java)
         val repository = mock(NotesRepository::class.java)
         val initialCursor = cursorOf(2)
@@ -113,7 +115,7 @@ class NoteListWidgetFactoryCursorTest {
      * counted from 1. The static mock lasts until the test ends.
      */
     private fun factoryWithResults(first: NoteQueryResult, later: (Int) -> NoteQueryResult): NoteListWidgetFactory {
-        val context = mock(Context::class.java)
+        val context = signedInContext()
         val streams = mockStatic(WidgetStreams::class.java)
         openStreams = streams
         var queries = 0
@@ -124,6 +126,11 @@ class NoteListWidgetFactoryCursorTest {
             .thenAnswer { later(++queries) }
         return NoteListWidgetFactory(context, mock(Intent::class.java), retryDelayMillis = 0)
             .apply { onDataSetChanged() }
+    }
+
+    /** A context in which no restored notes wait for a sign-in. */
+    private fun signedInContext(): Context = mock(Context::class.java).also {
+        `when`(it.getSharedPreferences(anyString(), anyInt())).thenReturn(mock(SharedPreferences::class.java))
     }
 
     @After

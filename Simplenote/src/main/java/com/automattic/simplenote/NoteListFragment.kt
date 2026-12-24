@@ -47,6 +47,7 @@ import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.viewmodels.NoteListUpdate
@@ -1253,12 +1254,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         // Detached-refresh contract, pinned by NoteListFragmentLifecycleTest: schedule nothing,
         // throw nothing. The guard must run before any view model access because a never-attached
         // fragment has no view model at all.
-        if (context == null) {
-            return
-        }
+        val fragmentContext = context ?: return
 
         val activity = getActivity()
-        if (activity !is NotesActivity) {
+        if (activity !is NotesActivity || RestoredNotes.isAwaitingSignIn(fragmentContext)) {
             return
         }
 

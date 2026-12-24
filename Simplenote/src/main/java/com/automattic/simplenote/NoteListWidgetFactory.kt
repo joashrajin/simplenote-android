@@ -17,6 +17,7 @@ import com.automattic.simplenote.models.readOldIndexMarks
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.utils.ChecklistUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.simperium.client.Bucket
@@ -99,6 +100,10 @@ class NoteListWidgetFactory(
      */
     @Synchronized
     override fun onDataSetChanged() {
+        if (RestoredNotes.isAwaitingSignIn(context)) {
+            rows = emptyList()
+            return
+        }
         refreshCachedPreferences()
         // RemoteViewsService delivers onDataSetChanged on a binder thread, never Main, which is
         // what lets the blocking bridge stand in for the legacy synchronous query.

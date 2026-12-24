@@ -5,6 +5,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NotesBucketFixture
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasUnstoredChanges
+import com.simperium.android.WebSocketManager
 import com.simperium.client.Bucket
 import com.simperium.client.Change
 import com.simperium.client.Channel
@@ -19,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.clearInvocations
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -318,6 +320,36 @@ class BackgroundWritesTest {
         fixture.pool.runAll()
 
         assertEquals("after the login", fixture.storedContent(KEY))
+    }
+
+    @Test
+    fun aChangeIsOnlySentOnASocketAfterItsChannelLoggedInThere() {
+        guardedChannel(mock())
+        val sent = mutableListOf<String>()
+        val socket = mock<WebSocketManager.Connection> {
+            on { send(any()) } doAnswer { sent.add(it.getArgument(0)); Unit }
+        }
+        val connections = mutableListOf<WebSocketManager.Connection>()
+        val listener = mock<WebSocketManager.ConnectionListener> {
+            on { onConnect(any()) } doAnswer { connections.add(it.getArgument(0)); Unit }
+        }
+        val sockets = backgroundWrites.guardSockets { it.onConnect(socket) }
+        val start = "0:init:{\"name\":\"${bucket.remoteName}\",\"cmd\":\"i::::50\"}"
+        val change = "0:c:{\"ccid\":\"one\"}"
+
+        sockets.connect(listener)
+        connections.last().send(change)
+        connections.last().send(start)
+        connections.last().send(change)
+
+        assertEquals(listOf(start, change), sent)
+
+        // After a reconnect the channel has to log in again first.
+        sent.clear()
+        sockets.connect(listener)
+        connections.last().send(change)
+
+        assertEquals(emptyList<String>(), sent)
     }
 
     private fun guardedChannel(channel: Bucket.Channel): Bucket.Channel {

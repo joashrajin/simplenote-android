@@ -5,10 +5,12 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.Looper
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.preference.PreferenceManager
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTrackerNosara
 import com.automattic.simplenote.utils.AppLog
+import com.automattic.simplenote.utils.PrefUtils
 import com.simperium.Simperium
 import com.simperium.android.WebSocketManager
 import com.simperium.client.User
@@ -58,6 +60,7 @@ class SimplenoteCharacterizationTest {
     private var hasPendingMetadataSnapshot: Boolean = false
     private var appLockSnapshot: AbstractAppLock? = null
     private var vectorsFromResourcesSnapshot: Boolean = false
+    private var nightModeSnapshot: Int = AppCompatDelegate.MODE_NIGHT_UNSPECIFIED
     private lateinit var appLogHeadersSnapshot: Map<Any?, Any?>
     private lateinit var appLogEntriesSnapshot: List<Any?>
 
@@ -69,6 +72,7 @@ class SimplenoteCharacterizationTest {
         hasPendingMetadataSnapshot = analyticsField("hasPendingMetadata").get(null) as Boolean
         appLockSnapshot = AppLockManager.getInstance().getAppLock()
         vectorsFromResourcesSnapshot = AppCompatDelegate.isCompatVectorFromResourcesEnabled()
+        nightModeSnapshot = AppCompatDelegate.getDefaultNightMode()
         synchronized(appLogLock()) {
             appLogHeadersSnapshot = LinkedHashMap(appLogHeaders())
             appLogEntriesSnapshot = appLogEntries().toList()
@@ -86,6 +90,7 @@ class SimplenoteCharacterizationTest {
         analyticsField("hasPendingMetadata").set(null, hasPendingMetadataSnapshot)
         AppLockManager.getInstance().setCurrentAppLock(appLockSnapshot)
         AppCompatDelegate.setCompatVectorFromResourcesEnabled(vectorsFromResourcesSnapshot)
+        AppCompatDelegate.setDefaultNightMode(nightModeSnapshot)
         synchronized(appLogLock()) {
             appLogHeaders().apply {
                 clear()
@@ -193,6 +198,26 @@ class SimplenoteCharacterizationTest {
     }
 
     @Test
+    fun onCreate_setsTheThemesNightModeBeforeAnyScreenIsAttached() {
+        val modes = mapOf(
+            "0" to AppCompatDelegate.MODE_NIGHT_NO,
+            "1" to AppCompatDelegate.MODE_NIGHT_YES,
+            "2" to AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
+            null to AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
+        )
+        modes.forEach { (theme, mode) ->
+            PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit()
+                .putString(PrefUtils.PREF_THEME, theme)
+                .commit()
+            AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_UNSPECIFIED)
+
+            createApp()
+
+            assertEquals("theme $theme", mode, AppCompatDelegate.getDefaultNightMode())
+        }
+    }
+
+    @Test
     fun missedHeartbeatIsLoggedOneTimeoutAfterTheLastBeat() {
         val app = newAttachedApp()
         val simperium = mock<Simperium>()
@@ -254,6 +279,19 @@ class SimplenoteCharacterizationTest {
                     app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
                     Mockito.verify(buckets).flushSyncTimes()
                 }
+            }
+        }
+    }
+
+    private fun createApp() {
+        val app = newAttachedApp()
+        val simperium = mock<Simperium>()
+        whenever(simperium.getUser()).thenReturn(mock<User>())
+        app.mSimperium = simperium
+
+        Mockito.mockStatic(AccountStreams::class.java).use {
+            Mockito.mockConstruction(AnalyticsTrackerNosara::class.java).use {
+                app.onCreate()
             }
         }
     }

@@ -26,6 +26,7 @@ import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.google.android.material.tabs.TabLayout
+import com.simperium.client.Bucket
 import com.simperium.client.Ghost
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.RemoteChange
@@ -54,6 +55,9 @@ import org.robolectric.shadows.ShadowWebView
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Calendar
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * The Preview tab hides the editor without resuming it, while the toolbar there acts on the editor's note. The editor
@@ -329,6 +333,93 @@ class NoteEditorActivityPreviewSyncTest {
 
         assertEquals("looking is not editing", modified, stored().modificationDate.timeInMillis)
         assertTrue(stored().isPreviewEnabled)
+    }
+
+    // The launch's flags come from a list row, which can be out of date: another device turned Preview off.
+    @Test
+    fun openingFromARowThatStillSaysPreviewShowsTheEditPageAndSavesNothing() {
+        storeNote()
+        val saves = openFromARow(markdown = true, preview = true)
+
+        assertEquals(0, pager().currentItem)
+        assertEquals(View.VISIBLE, tabs().visibility)
+        leaveAndAssertNothingSaved(saves)
+        assertFalse(stored().isPreviewEnabled)
+    }
+
+    @Test
+    fun openingFromARowThatStillSaysMarkdownHidesTheTabsAndSavesNothing() {
+        storeNote(markdown = false)
+        val saves = openFromARow(markdown = true, preview = true)
+
+        assertEquals(0, pager().currentItem)
+        assertEquals(View.GONE, tabs().visibility)
+        leaveAndAssertNothingSaved(saves)
+        assertFalse(stored().isPreviewEnabled)
+    }
+
+    @Test
+    fun openingFromARowThatDoesNotSayMarkdownYetShowsTheNotesOwnPage() {
+        storeNote(preview = true)
+        val saves = openFromARow(markdown = false, preview = false)
+
+        assertEquals(View.VISIBLE, tabs().visibility)
+        assertEquals(1, pager().currentItem)
+        leaveAndAssertNothingSaved(saves)
+        assertTrue(stored().isPreviewEnabled)
+    }
+
+    @Test
+    fun openingANoteLeftOnPreviewSavesNothing() {
+        storeNote(preview = true)
+        val saves = openFromARow(markdown = true, preview = true)
+
+        assertEquals(1, pager().currentItem)
+        controller.recreate()
+        waitForNote()
+
+        assertEquals(1, pager().currentItem)
+        leaveAndAssertNothingSaved(saves)
+    }
+
+    @Test
+    fun aPageTappedBeforeTheNoteLoadsIsKept() {
+        storeNote()
+        val release = holdNoteReads()
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent(preview = false)).setup()
+        controller.get().findViewById<TabLayout>(R.id.tabs).getTabAt(1)!!.select()
+        release.countDown()
+        waitForNote()
+
+        assertEquals(1, pager().currentItem)
+        waitUntil("the chosen page is saved") { stored().isPreviewEnabled }
+    }
+
+    @Test
+    fun tabsTappedBeforeTheNoteLoadsGoWhenTheNoteHasNoMarkdown() {
+        storeNote(markdown = false)
+        val release = holdNoteReads()
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent(preview = false)).setup()
+        controller.get().findViewById<TabLayout>(R.id.tabs).getTabAt(1)!!.select()
+        release.countDown()
+        waitForNote()
+
+        assertEquals(View.GONE, tabs().visibility)
+        assertEquals(0, pager().currentItem)
+        assertFalse(stored().isPreviewEnabled)
+    }
+
+    @Test
+    fun anEditorRecreatedBeforeTheNoteLoadsStillShowsTheNotesOwnPage() {
+        storeNote()
+        val release = holdNoteReads()
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent(preview = true)).setup()
+        controller.recreate()
+        release.countDown()
+        waitForNote()
+
+        assertEquals(0, pager().currentItem)
+        assertFalse(stored().isPreviewEnabled)
     }
 
     @Test
@@ -719,6 +810,40 @@ class NoteEditorActivityPreviewSyncTest {
         .putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, true)
         .putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, preview)
 
+    // Returns the keys of the notes saved from here on, whether or not the save changed anything.
+    private fun openFromARow(markdown: Boolean, preview: Boolean): List<String> {
+        val saves = CopyOnWriteArrayList<String>()
+        application.mBuckets.notes.addOnSaveObjectListener { _, note -> saves.add(note.simperiumKey) }
+        val row = intent(preview).putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, markdown)
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, row).setup()
+        waitForNote()
+        return saves
+    }
+
+    // Reads of notes off the main thread wait, as behind a slow database.
+    private fun holdNoteReads(): CountDownLatch {
+        val bucket = application.mBuckets.notes
+        val ghosts = ReflectionHelpers.getField<GhostStorageProvider>(bucket, "mGhostStore")
+        val release = CountDownLatch(1)
+        val held = object : GhostStorageProvider by ghosts {
+            override fun getGhost(of: Bucket<*>?, key: String?): Ghost {
+                if (Looper.myLooper() != Looper.getMainLooper()) {
+                    release.await(10, TimeUnit.SECONDS)
+                }
+                return ghosts.getGhost(of, key)
+            }
+        }
+        ReflectionHelpers.setField(bucket, "mGhostStore", held)
+        return release
+    }
+
+    private fun leaveAndAssertNothingSaved(saves: List<String>) {
+        controller.pause().stop()
+        settle()
+
+        assertEquals(emptyList<String>(), saves.toList())
+    }
+
     private fun open(preview: Boolean = false) {
         if (preview) {
             val note: Note = application.mBuckets.notes.get(NOTE_KEY)
@@ -888,12 +1013,7 @@ class NoteEditorActivityPreviewSyncTest {
         throw AssertionError("Timed out waiting until $what")
     }
 
-    private fun settle() {
-        repeat(20) {
-            idle()
-            Thread.sleep(20)
-        }
-    }
+    private fun settle() = RobolectricTestSync.settle(Duration.ofSeconds(1))
 
     private fun idle() {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))

@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.app.Activity.RESULT_OK
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -13,6 +14,7 @@ import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.annotation.StringRes
 import androidx.core.app.ShareCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.ListPreference
 import androidx.preference.Preference
@@ -458,14 +460,19 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     private fun exportData(uri: Uri, isUnsyncedNotes: Boolean) {
-        // The resolver is captured while the fragment is attached; the write itself must not
-        // touch fragment lifecycle, since it completes even when the fragment dies mid-export.
-        val resolver = requireContext().contentResolver
+        // The resolver and application context are captured while the fragment is attached; neither the write nor
+        // its message may touch fragment lifecycle, since both still happen when the fragment dies mid-export.
+        val appContext = requireContext().applicationContext
+        val resolver = appContext.contentResolver
         PreferencesStreams.exportNotes(
             lifecycleScope,
             notesRepository,
             { notes -> NotesExport.write(resolver, uri, isUnsyncedNotes, notes) },
-            { success -> toast(if (success) R.string.export_message_success else R.string.export_message_failure) }
+            onToast = {},
+            onFinished = { success ->
+                val message = if (success) R.string.export_message_success else R.string.export_message_failure
+                toast(message, context = appContext)
+            },
         )
     }
 
@@ -487,7 +494,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             lifecycleScope,
             importNotesJob,
             { Importer.fromUri(appContext, uri, notesRepo, tagsRepo) },
-            ::onImportResult,
+            { onImportResult(appContext, it) },
             onFinished = { logImportResult(it) },
         )
         if (job == null) {
@@ -498,15 +505,16 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         importNotesJob = job
     }
 
-    private fun onImportResult(result: PreferencesStreams.ImportResult) {
-        when (result) {
-            PreferencesStreams.ImportResult.Success -> toast(R.string.import_message_success)
+    private fun onImportResult(appContext: Context, result: PreferencesStreams.ImportResult) {
+        val message = when (result) {
+            PreferencesStreams.ImportResult.Success -> R.string.import_message_success
             is PreferencesStreams.ImportResult.Failure -> when (result.reason) {
-                Importer.FailureReason.FileError -> toast(R.string.import_error_file)
-                Importer.FailureReason.ParseError -> toast(R.string.import_error_parse)
-                Importer.FailureReason.UnknownExportType -> toast(R.string.import_unknown)
+                Importer.FailureReason.FileError -> R.string.import_error_file
+                Importer.FailureReason.ParseError -> R.string.import_error_parse
+                Importer.FailureReason.UnknownExportType -> R.string.import_unknown
             }
         }
+        toast(message, context = appContext)
     }
 
     private fun sortOrderLabel(index: Int): String? = when (index) {
@@ -542,8 +550,14 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         }
     }
 
-    private fun toast(@StringRes stringId: Int, length: Int = Toast.LENGTH_SHORT) {
-        Toast.makeText(requireContext(), getString(stringId), length).show()
+    private fun toast(
+        @StringRes stringId: Int,
+        length: Int = Toast.LENGTH_SHORT,
+        context: Context = requireContext(),
+    ) {
+        // Before Android 13 the app language reaches screens, not the application context some of these are read with
+        val text = ContextCompat.getContextForLanguage(context).getString(stringId)
+        Toast.makeText(context, text, length).show()
     }
 
     internal class DeleteAccountRequestHandlerImpl(fragment: PreferencesFragment) : DeleteAccountRequestHandler {

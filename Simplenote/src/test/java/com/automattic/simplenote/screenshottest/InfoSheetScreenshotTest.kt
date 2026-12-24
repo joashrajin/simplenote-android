@@ -3,12 +3,11 @@ package com.automattic.simplenote.screenshottest
 import com.automattic.simplenote.InfoBottomSheetDialog
 import com.automattic.simplenote.TagsActivity
 import com.automattic.simplenote.models.Note
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import java.util.Calendar
-import java.util.TimeZone
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -17,6 +16,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.Calendar
+import java.util.TimeZone
 
 /**
  * Acceptance record for the Material 3 bottom-sheet migration: the info sheet, shown over
@@ -32,6 +33,7 @@ import org.robolectric.annotation.GraphicsMode
  * time zone is pinned because DateTimeUtils formats in it), and the fake SyncTimes make the note
  * read as never synced, so the Synced row is gone.
  */
+@OptIn(ExperimentalRoborazziApi::class)
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

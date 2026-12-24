@@ -69,6 +69,21 @@
                 tools:listitem="@layout/note_list_row">
             </androidx.recyclerview.widget.RecyclerView>
 
+            <!-- Still, as an animation takes time from reading the notes. -->
+            <com.automattic.simplenote.widgets.RobotoRegularTextView
+                android:id="@+id/list_loading"
+                android:gravity="center_horizontal"
+                android:layout_gravity="center"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="@dimen/padding_extra_extra_large"
+                android:layout_marginStart="@dimen/padding_extra_extra_large"
+                android:layout_width="wrap_content"
+                android:text="@string/loading_notes"
+                android:textColor="?attr/colorOnSurfaceVariant"
+                android:textSize="@dimen/text_empty"
+                android:visibility="gone">
+            </com.automattic.simplenote.widgets.RobotoRegularTextView>
+
             <include
                 android:id="@android:id/empty"
                 android:visibility="gone"

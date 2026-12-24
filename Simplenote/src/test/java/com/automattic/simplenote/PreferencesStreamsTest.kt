@@ -174,9 +174,9 @@ class PreferencesStreamsTest {
     }
 
     @Test
-    fun anExportAlreadyStartedSurvivesCancellationButSkipsTheToast() = runTest {
+    fun anExportAlreadyStartedSurvivesCancellationAndStillReportsItsResult() = runTest {
         // The legacy export wrote synchronously once the user picked a file; a fragment dying
-        // mid-export must still produce the file, losing only the toast.
+        // mid-export must still produce the file and report the result.
         val scopeDispatcher = UnconfinedTestDispatcher(testScheduler)
         val scope = CoroutineScope(SupervisorJob() + scopeDispatcher)
         val gate = CompletableDeferred<Unit>()
@@ -188,6 +188,7 @@ class PreferencesStreamsTest {
         }
         var wrote = false
         var toasted = false
+        val results = mutableListOf<Boolean>()
 
         PreferencesStreams.exportNotes(
             scope,
@@ -198,6 +199,7 @@ class PreferencesStreamsTest {
             },
             { toasted = true },
             StandardTestDispatcher(testScheduler),
+            onFinished = { results.add(it) },
         )
         scope.cancel()
         gate.complete(Unit)
@@ -205,6 +207,7 @@ class PreferencesStreamsTest {
 
         assertTrue(wrote)
         assertFalse(toasted)
+        assertEquals(listOf(true), results)
     }
 
     @Test
@@ -312,7 +315,7 @@ class PreferencesStreamsTest {
     }
 
     @Test
-    fun anImportAlreadyStartedSurvivesCancellationButSkipsTheCallback() = runTest {
+    fun anImportAlreadyStartedSurvivesCancellationAndStillDeliversItsResult() = runTest {
         val scopeDispatcher = UnconfinedTestDispatcher(testScheduler)
         val scope = CoroutineScope(SupervisorJob() + scopeDispatcher)
         val gate = CompletableDeferred<Unit>()
@@ -335,7 +338,7 @@ class PreferencesStreamsTest {
         runCurrent()
 
         assertTrue(completed)
-        assertFalse(callbackInvoked)
+        assertTrue(callbackInvoked)
     }
 
     @Test
@@ -515,7 +518,7 @@ class PreferencesStreamsTest {
     }
 
     @Test
-    fun onFinishedGetsTheResultEvenWhenTheScopeWasCancelledDuringTheImport() = runTest {
+    fun bothCallbacksGetTheResultEvenWhenTheScopeWasCancelledDuringTheImport() = runTest {
         val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
         val gate = CompletableDeferred<Unit>()
         val finished = mutableListOf<PreferencesStreams.ImportResult>()
@@ -535,6 +538,6 @@ class PreferencesStreamsTest {
         runCurrent()
 
         assertEquals(listOf(PreferencesStreams.ImportResult.Success), finished)
-        assertTrue(results.isEmpty())
+        assertEquals(listOf(PreferencesStreams.ImportResult.Success), results)
     }
 }

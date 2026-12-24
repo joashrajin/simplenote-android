@@ -251,10 +251,14 @@
     <string name="note_widget_light">Note (Light)</string>
     <string name="loading_note">Loading note&#8230;</string>
     <string name="loading_notes">Loading notes&#8230;</string>
+    <string name="loading_tags">Loading tags&#8230;</string>
     <string name="note_not_found">Note not found</string>
     <string name="select_note">Select Note</string>
     <string name="log_in_add_widget">Log in to add this widget</string>
     <string name="log_in_use_widget">Log in to use widget</string>
+    <string name="restored_notes_notice">Some notes here haven\'t synced. Log in as %1$s to keep them. Logging in with another account removes them.</string>
+    <string name="restored_notes_notice_no_email">Some notes here haven\'t synced. Logging in removes them.</string>
+    <string name="restored_notes_log_in_here">Please log in on this screen</string>
     <string name="note_widget_description">View and open a pinned note from your home screen.</string>
     <string name="note_list_widget_description">Browse recent notes and create a new note from your home screen.</string>
     <string name="note_widget_preview_title">To-Do List</string>
@@ -357,6 +361,7 @@
     <string name="passcode_biometric_disable_title">Turn passcode lock off</string>
     <string name="passcode_biometric_unlock_title">Unlock Simplenote</string>
     <string name="passcode_change_passcode">Change passcode</string>
+    <string name="passcode_check_failed">Your passcode couldn\'t be checked. Please try again, or restart your device.</string>
     <string name="passcode_description_biometric">Unlock with biometrics</string>
     <string name="passcode_description_delete">Delete</string>
     <string name="passcode_enter_old_passcode">Enter your old passcode</string>

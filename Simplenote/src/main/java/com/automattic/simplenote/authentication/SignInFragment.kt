@@ -22,6 +22,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
 import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.WordPressUtils
 import com.automattic.simplenote.viewmodels.MagicLinkRequestUiState
@@ -129,6 +130,12 @@ class SignInFragment : MagicLinkableFragment() {
         manualLoginTextView.setOnClickListener {
             val email = getEmailEditText()
             launchManualLogin(email?.text?.toString())
+        }
+        if (RestoredNotes.isAwaitingSignIn(view.context)) {
+            view.findViewById<TextView>(R.id.restored_notes_notice).apply {
+                text = RestoredNotes.signInNotice(context)
+                visibility = View.VISIBLE
+            }
         }
         return view
     }

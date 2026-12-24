@@ -80,6 +80,15 @@ class FakeSimperiumServer : ConnectionProvider {
     @Volatile
     var holdsChanges = false
 
+    /** Changes whose text is longer than this are refused, as the real server does with a note that is too large. */
+    @Volatile
+    var maxChangeLength = Int.MAX_VALUE
+
+    /** How many changes [maxChangeLength] has refused. */
+    @Volatile
+    var sizeRefusals = 0
+        private set
+
     /** Runs on the server's thread before a change to [bucket] is answered. */
     @Volatile
     var beforeAnswer: (bucket: String) -> Unit = {}
@@ -259,6 +268,9 @@ class FakeSimperiumServer : ConnectionProvider {
                 } else if (current != null && change.has("sv") && change.getInt("sv") != current) {
                     // Made against an older version, which this server doesn't transform. The client sends it again.
                     refuse(change, INVALID_VERSION)
+                } else if (content.length > maxChangeLength) {
+                    sizeRefusals++
+                    refuse(change, EXCEEDS_MAX_SIZE)
                 } else {
                     apply(socket.account, bucket, change, "this-device")
                 }
@@ -290,6 +302,7 @@ class FakeSimperiumServer : ConnectionProvider {
         const val THREAD_NAME = "simperium server"
         private const val DUPLICATE = 409
         private const val INVALID_VERSION = 405
+        private const val EXCEEDS_MAX_SIZE = 413
         private const val CONNECT_MILLIS = 20L
         private const val TIMEOUT_SECONDS = 20L
     }

@@ -13,6 +13,7 @@ import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.SimperiumNotesRepository
+import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.repositories.TextSearch
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
@@ -35,6 +36,7 @@ import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mockStatic
+import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
@@ -107,11 +109,7 @@ class OldIndexListTest {
         var parts = 0
         // A second scan would find no system tags, and so no Markdown.
         val search = searchInParts { if (++parts == 2) removeRows("name = 'systemTags'") }
-        val preferences = mock<PreferencesRepository> {
-            on { preferencesChanged() } doReturn emptyFlow()
-            onBlocking { sortOrder() } doReturn SortOrder.MODIFIED_DESC
-        }
-        val viewModel = NoteListViewModel(search, preferences, mock(), Dispatchers.Unconfined)
+        val viewModel = viewModel(search)
 
         viewModel.searchNotes("Some", isSubmit = true)
         waitUntil("the whole search is shown") {
@@ -129,7 +127,7 @@ class OldIndexListTest {
     @Test
     fun aNoteSavedDuringASearchDoesNotHaveItsPartReadNoteByNote() = runBlocking {
         val inParts = searchInParts().openTextSearch(textRequest())!!
-        val viewModel = NoteListViewModel(repository, mock(), mock(), Dispatchers.Unconfined)
+        val viewModel = viewModel(repository)
         val current = viewModel.readCursorItems(inParts.rows(inParts.keys)).associateBy { it.simperiumKey }
         removeNewColumns()
         val search = searchInParts().openTextSearch(textRequest())!!
@@ -172,7 +170,7 @@ class OldIndexListTest {
         removeNewColumns()
         val cursor = cursor(request(NoteFilter.AllNotes))
 
-        NoteListViewModel(repository, mock(), mock(), Dispatchers.Unconfined).readCursorItems(cursor)
+        viewModel(repository).readCursorItems(cursor)
 
         assertEquals(1, cursor.databaseLookups)
     }
@@ -256,8 +254,21 @@ class OldIndexListTest {
     private suspend fun cursor(request: NoteSearchRequest) =
         CountingCursor((repository.search(request) as NoteQueryResult.Notes).cursor)
 
+    // The view model reads both as it works. A mock's null there fails a later coroutine test in the same JVM.
+    private fun viewModel(notes: NotesRepository): NoteListViewModel {
+        val preferences = mock<PreferencesRepository> {
+            on { preferencesChanged() } doReturn emptyFlow()
+            onBlocking { sortOrder() } doReturn SortOrder.MODIFIED_DESC
+        }
+        val tags = mock<TagsRepository> {
+            onBlocking { suggestTags(any()) } doReturn emptyList()
+        }
+
+        return NoteListViewModel(notes, preferences, tags, Dispatchers.Unconfined)
+    }
+
     private suspend fun read(request: NoteSearchRequest): Pair<List<NoteListItem>, Int> {
-        val viewModel = NoteListViewModel(repository, mock(), mock(), Dispatchers.Unconfined)
+        val viewModel = viewModel(repository)
         val cursor = cursor(request)
         val items = viewModel.readCursorItems(cursor)
         assertTrue("$request found nothing", items.isNotEmpty())

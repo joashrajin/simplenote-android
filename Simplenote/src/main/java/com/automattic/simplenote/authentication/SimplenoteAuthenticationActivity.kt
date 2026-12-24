@@ -10,6 +10,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
 import android.widget.RelativeLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -151,12 +152,14 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
             isScrollbarFadingEnabled = false
             addView(notice)
         }
+        // Simperium's landscape layout doesn't clip its children, which would draw the line over the buttons.
+        val frame = FrameLayout(this).apply { addView(scroll) }
         val place = RelativeLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             addRule(RelativeLayout.BELOW, com.simperium.R.id.text_title)
             addRule(RelativeLayout.ABOVE, buttons.id)
         }
         tagline.visibility = View.GONE
-        root.addView(scroll, place)
+        root.addView(frame, place)
     }
 
     override fun onPause() {

@@ -3,6 +3,8 @@ package com.automattic.simplenote
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Looper
@@ -197,6 +199,17 @@ class RestoredNotesScreensTest {
             assertTrue("covered: ${bottomOf(scroll)} ${topOf(it)}", bottomOf(scroll) <= topOf(it))
             assertTrue("off screen: ${bottomOf(it)} of $height", it.height > 0 && bottomOf(it) <= height)
         }
+        // A layout that doesn't clip its children would draw the rest of the line below its place.
+        val frame = screen.findViewById<View>(com.simperium.R.id.activity_authentication_root)
+        val drawn = drawingOfBelow(frame, bottomOf(scroll) - topOf(frame))
+        scroll.visibility = View.INVISIBLE
+        assertTrue("the line is drawn over the buttons", drawn.sameAs(drawingOfBelow(frame, bottomOf(scroll) - topOf(frame))))
+    }
+
+    private fun drawingOfBelow(view: View, from: Int): Bitmap {
+        val whole = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(whole))
+        return Bitmap.createBitmap(whole, 0, from, view.width, view.height - from)
     }
 
     private fun topOf(view: View) = IntArray(2).also { view.getLocationOnScreen(it) }[1]

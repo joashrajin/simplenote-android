@@ -11,12 +11,14 @@ import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
@@ -768,6 +770,34 @@ class EditorRemoteChangeTest {
         app.settle()
 
         assertFalse("in the trash", app.notes.get(SyncedEditor.KEY).isDeleted)
+    }
+
+    @Test
+    fun aNoteRestoredElsewhereIsNotOfferedForDeletion() {
+        app.open(NOTE)
+        trashElsewhere(true)
+        app.settle()
+        val menu = editorMenu()
+        trashElsewhere(false)
+        ShadowDialog.reset()
+
+        choose(menu, R.id.menu_delete)
+        app.idle()
+
+        assertNull(ShadowDialog.getLatestDialog())
+    }
+
+    @Test
+    fun aNoteStillInTheTrashIsOfferedForDeletion() {
+        app.open(NOTE)
+        trashElsewhere(true)
+        app.settle()
+        ShadowDialog.reset()
+
+        choose(editorMenu(), R.id.menu_delete)
+        app.idle()
+
+        assertTrue(ShadowDialog.getLatestDialog()?.isShowing == true)
     }
 
     private fun trashElsewhere(isTrashed: Boolean) {

@@ -1007,17 +1007,19 @@ class NoteEditorFragment :
             mIsCheckingStoredNote = true
             mSaveCount
         }
-        mNoteEditorStreams!!.loadNote(openNote.simperiumKey) { storedNote ->
-            synchronized(mSaveLock) { mIsCheckingStoredNote = false }
-            val isSavedSinceRead = synchronized(mSaveLock) { mSaveCount != saveCountBeforeRead }
-
-            if (isSavedSinceRead) {
-                // The editor saved during the read, which may predate that save.
-                showNoteChangedWhileAway()
-            } else if (storedNote == null || mNotesBucket.hasDeleted(openNote.simperiumKey)) {
-                closeDeletedNote(openNote.simperiumKey)
-            } else {
-                showStoredNoteChangedWhileAway(storedNote)
+        val key = openNote.simperiumKey
+        mNoteEditorStreams!!.loadNote(key) { storedNote ->
+            // Held until the note is shown, so that no save makes the read an old one in between.
+            synchronized(mSaveLock) {
+                mIsCheckingStoredNote = false
+                when {
+                    // A logout empties the bucket, and what was read belongs to the account that left.
+                    mNotesBucket.resetCount != mResetCountAtLoad -> Unit
+                    // A save, a change heard of or another note in the pane meanwhile: the read may predate it.
+                    mSaveCount != saveCountBeforeRead || mNote !== openNote -> showNoteChangedWhileAway()
+                    storedNote == null || mNotesBucket.hasDeleted(key) -> closeDeletedNote(key)
+                    else -> showStoredNoteChangedWhileAway(storedNote)
+                }
             }
         }
     }
@@ -1385,7 +1387,13 @@ class NoteEditorFragment :
                 true
             }
             R.id.menu_delete -> {
-                NoteUtils.showDialogDeletePermanently(requireActivity(), mNote)
+                // The menu can predate a restore made elsewhere.
+                val note = mNote?.let { readSettingsChangedElsewhere(it) }
+                if (note?.isDeleted == false) {
+                    requireActivity().invalidateOptionsMenu()
+                } else {
+                    NoteUtils.showDialogDeletePermanently(requireActivity(), note)
+                }
                 true
             }
             R.id.menu_trash -> {

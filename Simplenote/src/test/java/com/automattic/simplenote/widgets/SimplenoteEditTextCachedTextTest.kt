@@ -7,6 +7,7 @@ import android.graphics.RecordingCanvas
 import android.graphics.RenderNode
 import android.os.Looper
 import android.text.DynamicLayout
+import android.text.style.CharacterStyle
 import android.text.style.ScaleXSpan
 import android.util.TypedValue
 import android.widget.FrameLayout
@@ -14,7 +15,6 @@ import android.widget.TextView
 import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.utils.ThemeUtils
-import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -25,6 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 
 /**
  * On screen the editor draws its text from blocks it has recorded before. DynamicLayout moves those blocks only when a
@@ -176,7 +177,7 @@ class SimplenoteEditTextCachedTextTest {
         assertEquals(emptyList<Int>(), linesDrawnElsewhere(editor))
 
         val text = requireNotNull(editor.text)
-        assertEquals(0, text.getSpans(0, text.length, ScaleXSpan::class.java).size)
+        assertEquals(0, text.getSpans(0, text.length, CharacterStyle::class.java).count { it.underlying is ScaleXSpan })
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))

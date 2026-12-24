@@ -1394,7 +1394,7 @@ class NoteEditorFragment :
                 }
 
                 HapticFeedbackUtils.performConfirm(anchorView)
-                deleteNote()
+                deleteNote(isTrashing = item.title?.toString() != getString(R.string.restore))
                 true
             }
             android.R.id.home -> {
@@ -1540,11 +1540,12 @@ class NoteEditorFragment :
         }
     }
 
-    private fun deleteNote() {
+    // [isTrashing] is what the menu said: the note can have been trashed or restored elsewhere since.
+    private fun deleteNote(isTrashing: Boolean) {
         // Flush pending edits before the trash write moves to the IO dispatcher, so the
         // onPause save that follows finish() has nothing left to race it with.
         saveNote()
-        NoteUtils.deleteNote(mNote, activity)
+        NoteUtils.deleteNote(mNote, activity, isTrashing)
         closeEditor()
     }
 

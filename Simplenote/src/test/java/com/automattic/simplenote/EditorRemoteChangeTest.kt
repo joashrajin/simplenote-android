@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.view.Menu
 import android.view.ViewGroup
 import android.view.Window
 import android.widget.PopupMenu
@@ -9,6 +10,7 @@ import org.json.JSONArray
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
@@ -716,6 +718,73 @@ class EditorRemoteChangeTest {
         meanwhile()
         show.countDown()
         app.settle()
+    }
+
+    @Test
+    fun trashPutsTheNoteInTheTrash() {
+        app.open(NOTE)
+
+        choose(editorMenu(), R.id.menu_trash)
+        app.settle()
+
+        assertTrue("in the trash", app.notes.get(SyncedEditor.KEY).isDeleted)
+    }
+
+    @Test
+    fun restoreTakesTheNoteOutOfTheTrash() {
+        app.open(NOTE)
+        trashElsewhere(true)
+        app.settle()
+
+        choose(editorMenu(), R.id.menu_trash)
+        app.settle()
+
+        assertFalse("in the trash", app.notes.get(SyncedEditor.KEY).isDeleted)
+    }
+
+    @Test
+    fun trashDoesNotRestoreANoteTrashedElsewhere() {
+        app.open(NOTE)
+        val menu = editorMenu()
+        assertEquals(app.activity.getString(R.string.trash), menu.findItem(R.id.menu_trash).title)
+        trashElsewhere(true)
+
+        choose(menu, R.id.menu_trash)
+        app.settle()
+
+        assertTrue("in the trash", app.notes.get(SyncedEditor.KEY).isDeleted)
+    }
+
+    @Test
+    fun restoreDoesNotTrashANoteRestoredElsewhere() {
+        app.open(NOTE)
+        trashElsewhere(true)
+        app.settle()
+        val menu = editorMenu()
+        assertEquals(app.activity.getString(R.string.restore), menu.findItem(R.id.menu_trash).title)
+        trashElsewhere(false)
+
+        choose(menu, R.id.menu_trash)
+        app.settle()
+
+        assertFalse("in the trash", app.notes.get(SyncedEditor.KEY).isDeleted)
+    }
+
+    private fun trashElsewhere(isTrashed: Boolean) {
+        app.changeNoteElsewhere({ it.put("deleted", isTrashed) })
+        app.waitUntilReceived()
+    }
+
+    /** The editor's menu as it is now, which stays as it is when the note changes. */
+    private fun editorMenu(): Menu {
+        val popup = PopupMenu(app.activity, app.activity.window.decorView)
+        popup.menuInflater.inflate(R.menu.note_editor, popup.menu)
+        app.pane().prepareEditorMenu(popup.menu, isPreviewMode = false)
+        return popup.menu
+    }
+
+    private fun choose(menu: Menu, id: Int) {
+        app.pane().handleEditorMenuItemSelected(menu.findItem(id))
     }
 
     private fun tagInput(): TextView = ReflectionHelpers.getField(app.pane(), "mTagInput")

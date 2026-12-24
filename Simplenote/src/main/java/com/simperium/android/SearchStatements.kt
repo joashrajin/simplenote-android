@@ -25,9 +25,9 @@ class SearchStatements<T : Syncable>(
     private val fullText = "`${bucketName}_ft`"
 
     /** The rows of [query], which has no full-text match, in its order. */
-    fun allRows(query: Query<T>): Cursor {
+    fun allRows(query: Query<T>, signal: CancellationSignal): Cursor {
         val builder = PersistentStore.QueryBuilder(store, query)
-        return database.rawQuery(columns(builder) + builder.mStatement, builder.mArgs)
+        return database.rawQuery(columns(builder) + builder.mStatement, builder.mArgs, signal)
     }
 
     /** The note as Simperium's own cursor would give it, or null if it isn't stored. */

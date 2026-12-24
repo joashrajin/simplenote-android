@@ -1481,7 +1481,12 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     fun searchNotes(searchString: String, isSubmit: Boolean) {
         mViewModel.searchNotes(searchString, isSubmit)
         // After this message of the main loop, in which a rebuilt menu empties the old search box and fills the new.
-        emptyView?.post { hideEmptyViewOfAnotherList(mViewModel.activeSearchFilter, mViewModel.searchString) }
+        emptyView?.post {
+            // Once the search is closed the empty view can already be the one of the list below.
+            if (mViewModel.isSearching) {
+                hideEmptyViewOfAnotherList(mViewModel.activeSearchFilter, mViewModel.searchString)
+            }
+        }
         renderSearchChips()
     }
 

@@ -106,6 +106,17 @@ class ReviewAccountVerifyEmailFragmentTest {
         )
     }
 
+    // The check is posted from onResume, and the page can be gone before it runs.
+    @Test
+    fun aPageGoneBeforeItsVerificationCheckRunsIsLeftAlone() {
+        val fragment = launchFragment(hasSentEmail = false)
+        activity.supportFragmentManager.beginTransaction().remove(fragment).commitNow()
+
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(fragment.isAdded)
+    }
+
     @Test
     fun confirmWithoutNetworkShowsErrorToastAndReturnsFalse() {
         setNetworkAvailable(false)

@@ -12,7 +12,6 @@ import android.widget.MultiAutoCompleteTextView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
-import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.utils.TagUtils
 import org.junit.After
 import org.junit.AfterClass
@@ -66,7 +65,7 @@ class NoteEditorTagInputTest {
     }
 
     @Test
-    fun suggestionsLeaveOutCollaboratorAddresses() {
+    fun suggestionsIncludeThePeopleNotesAreSharedWith() {
         waitUntil("both tags are stored") { application.mBuckets.tags.count() == 2 }
         val adapter = tagInput().adapter as CursorAdapter
 
@@ -76,7 +75,7 @@ class NoteEditorTagInputTest {
             adapter.cursor.moveToPosition(it)
             adapter.convertToString(adapter.cursor).toString()
         }
-        assertEquals(listOf("work"), names)
+        assertEquals(listOf("friend@example.com", "work"), names)
     }
 
     @Test

@@ -76,7 +76,7 @@ object NoteUtils {
                             activity.finishLocalPermanentDelete(noteToOpen)
                         // Close editor for small devices and large devices in portrait.
                         } else if (activity is NoteEditorActivity) {
-                            activity.finish()
+                            activity.close()
                         }
                     }
                 } else {

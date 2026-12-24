@@ -55,7 +55,7 @@ object WidgetStreams {
     /** Blocking bridge for callers already off Main: the [runAsync] job. Never call on Main. */
     @JvmStatic
     fun getNoteBlocking(repository: NotesRepository, key: String): Note? = runBlocking {
-        repository.getNote(key)
+        repository.lookUpNote(key)
     }
 
     /**

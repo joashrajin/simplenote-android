@@ -3,6 +3,7 @@ package org.wordpress.passcodelock
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.util.Base64
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
@@ -274,6 +275,78 @@ class PasscodeHmacAndMigrationTest {
     }
 
     @Test
+    fun aPinSetBy240AfterTheMoveReplacesTheMovedOne() {
+        val keyProvider = InMemoryKeyProvider()
+        val appLock = createAppLock(keyProvider = keyProvider)
+        assertTrue(appLock.setPassword(PIN))
+
+        // 2.40 knows only the default preferences.
+        defaultPrefs.edit().putInt(PasscodePreferenceStore.PASSWORD_KEY, NEW_PIN.hashCode()).commit()
+
+        val updated = createAppLock(keyProvider = keyProvider)
+        assertFalse(updated.verifyPassword(PIN))
+        assertTrue(updated.verifyPassword(NEW_PIN))
+        assertFalse(defaultPrefs.contains(PasscodePreferenceStore.PASSWORD_KEY))
+        assertTrue(dedicatedPrefs.getString(PasscodePreferenceStore.HMAC_PASSWORD_KEY, null)!!.startsWith("v1:"))
+    }
+
+    @Test
+    fun aPinSetBy240AfterThePasscodeWasTurnedOffLocksAgain() {
+        val keyProvider = InMemoryKeyProvider()
+        val appLock = createAppLock(keyProvider = keyProvider)
+        assertTrue(appLock.setPassword(PIN))
+        assertTrue(appLock.setPassword(""))
+
+        defaultPrefs.edit().putString(PasscodePreferenceStore.OLD_PASSWORD_KEY, legacyMd5(NEW_PIN)).commit()
+
+        val updated = createAppLock(keyProvider = keyProvider)
+        assertTrue(updated.isPasswordLocked())
+        assertTrue(updated.verifyPassword(NEW_PIN))
+    }
+
+    @Test
+    fun aFingerprintTurnedOffStaysOffWhen240SetsAPin() {
+        val keyProvider = InMemoryKeyProvider()
+        val appLock = createAppLock(keyProvider = keyProvider)
+        assertTrue(appLock.setPassword(PIN))
+        assertTrue(appLock.disableFingerprint())
+
+        defaultPrefs.edit().putInt(PasscodePreferenceStore.PASSWORD_KEY, NEW_PIN.hashCode()).commit()
+
+        val updated = createAppLock(keyProvider = keyProvider)
+        assertTrue(updated.verifyPassword(NEW_PIN))
+        assertFalse(updated.isFingerprintEnabled())
+    }
+
+    @Test
+    fun anOldCopyThatCouldNotBeDeletedDoesNotBringBackItsPin() {
+        val keyProvider = InMemoryKeyProvider()
+        defaultPrefs.edit().putInt(PasscodePreferenceStore.PASSWORD_KEY, PIN.hashCode()).commit()
+        val store = PasscodePreferenceStore(dedicatedPrefs, failingToCommit(defaultPrefs)) {}
+        val appLock = DefaultAppLock(application, store, PasscodeHmacVerifier(keyProvider), System::currentTimeMillis)
+        assertTrue(appLock.verifyPassword(PIN))
+        assertTrue(appLock.setPassword(NEW_PIN))
+        assertTrue(defaultPrefs.contains(PasscodePreferenceStore.PASSWORD_KEY))
+
+        // A new process no longer knows that the deletion failed.
+        PasscodePreferenceStore.resetPendingCleanupForTesting()
+        val restarted = createAppLock(keyProvider = keyProvider)
+
+        assertFalse(restarted.verifyPassword(PIN))
+        assertTrue(restarted.verifyPassword(NEW_PIN))
+        assertFalse(defaultPrefs.contains(PasscodePreferenceStore.PASSWORD_KEY))
+        assertFalse(dedicatedPrefs.contains(PasscodePreferenceStore.SUPERSEDED_PIN_KEY))
+    }
+
+    private fun failingToCommit(delegate: SharedPreferences) = object : SharedPreferences by delegate {
+        override fun edit(): SharedPreferences.Editor {
+            val editor = mock(SharedPreferences.Editor::class.java)
+            `when`(editor.remove(org.mockito.kotlin.any())).thenReturn(editor)
+            return editor
+        }
+    }
+
+    @Test
     fun deterministicClockControlsDefaultAndExtendedTimeouts() {
         var nowMillis = 10_000L
         val appLock = createAppLock(clockMillis = { nowMillis })
@@ -397,6 +470,7 @@ class PasscodeHmacAndMigrationTest {
     private companion object {
         const val PIN = "1234"
         const val WRONG_PIN = "9999"
+        const val NEW_PIN = "5678"
         const val OLD_PASSWORD_SALT = "sadasauidhsuyeuihdahdiauhs"
         const val LEGACY_DES_SECRET = "5-maggio-2002-Karel-Poborsky"
         const val LEGACY_DES_SALT = "71a6d8bd-e860-4bf8-9970-eb2d904f6bc7"

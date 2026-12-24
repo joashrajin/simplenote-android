@@ -77,6 +77,14 @@ class SimperiumNotesRepository @Inject constructor(
         getStoredOrSkip(key)
     }
 
+    override suspend fun lookUpNote(key: String): Note? = withContext(ioDispatcher) {
+        notesBucket.getUnstored(key) ?: try {
+            notesBucket.get(key)
+        } catch (exception: BucketObjectMissingException) {
+            null
+        }
+    }
+
     // The LoadNoteTask fallback: a note the bucket cannot get yet may still sit in the object store.
     private fun scanObjectStore(key: String): Note? = readAgainWhileRowsChange {
         notesBucket.allObjects().use { cursor ->

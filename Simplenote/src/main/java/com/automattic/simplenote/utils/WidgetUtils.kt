@@ -31,8 +31,9 @@ object WidgetUtils {
     // updateAppWidget, which crashes the app on every widget refresh. The widget shows a few dozen lines at most.
     const val MAX_WIDGET_CONTENT_CHARS = 4000
 
-    // A note opens in a cleared task, so editors that note links left there can't come back on Back.
-    const val OPEN_NOTE_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+    // A note opens on top of the running app, so its note list stays below. NoteEditorActivity.close() keeps editors
+    // that note links left there from coming back.
+    const val OPEN_NOTE_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
 
     /**
      * Drops a widget's click from [intent] if this build can't read it. A widget keeps the extras of the build that

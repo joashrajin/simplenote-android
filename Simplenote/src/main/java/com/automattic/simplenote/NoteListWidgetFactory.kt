@@ -11,6 +11,7 @@ import androidx.annotation.LayoutRes
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_NOTE_TAPPED
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteMarks
+import com.automattic.simplenote.models.READ_RETRY_DELAY_MILLIS
 import com.automattic.simplenote.models.readAgainWhileRowsChange
 import com.automattic.simplenote.models.readOldIndexMarks
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -23,6 +24,7 @@ import com.simperium.client.Bucket
 class NoteListWidgetFactory(
     private val context: Context,
     intent: Intent,
+    private val retryDelayMillis: Long = READ_RETRY_DELAY_MILLIS,
 ) : RemoteViewsFactory {
     private var rows: List<Row> = emptyList()
     private val isLight: Boolean = intent.extras?.getBoolean(EXTRA_IS_LIGHT, true) ?: true
@@ -104,7 +106,7 @@ class NoteListWidgetFactory(
             val repository = WidgetStreams.notesRepository(context)
             val request = WidgetStreams.widgetListRequest(context, MAX_LIST_WIDGET_NOTES)
             val limit = request?.limit
-            readAgainWhileRowsChange {
+            readAgainWhileRowsChange(retryDelayMillis) {
                 val result = WidgetStreams.searchBlocking(repository, request)
                 (result as? NoteQueryResult.Notes)?.cursor?.use { readRows(it, limit) }
             }

@@ -222,6 +222,22 @@ class NotesActivityListTopTest {
     }
 
     @Test
+    fun aSearchClosedBeforeItIsReadKeepsSayingThatItsTagIsEmpty() {
+        tagRows = emptyList()
+        launch()
+        selectWorkTag()
+        gate = CompletableDeferred()
+
+        searchItem().expandActionView()
+        field<SearchView>("mSearchView").setQuery("note1", false)
+        searchItem().collapseActionView()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
     fun aSearchOpenedFromAnEmptyTagDoesNotSayThatNothingWasFound() {
         tagRows = emptyList()
         launch()

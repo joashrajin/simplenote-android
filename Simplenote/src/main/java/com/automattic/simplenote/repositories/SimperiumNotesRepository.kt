@@ -2,7 +2,6 @@ package com.automattic.simplenote.repositories
 
 import android.database.Cursor
 import android.database.CursorWrapper
-import android.database.SQLException
 import android.database.sqlite.SQLiteException
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
@@ -15,6 +14,7 @@ import com.automattic.simplenote.models.getAllUnstored
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.hasUnstoredChanges
+import com.automattic.simplenote.models.nullIfTooLong
 import com.automattic.simplenote.models.readAgainWhileRowsChange
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
@@ -59,12 +59,11 @@ class SimperiumNotesRepository @Inject constructor(
     override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
         var cursor: Bucket.ObjectCursor<Note>? = null
         return try {
-            val result = withContext(ioDispatcher) {
-                val queryCursor = searchQueryBuilder.build(notesBucket, request).execute()
+            val result = cancellingQuery { signal ->
+                val queryCursor = execute(request, signal)
                 cursor = queryCursor
                 // The cursor fills lazily, so an invalid Query.FullTextMatch term surfaces on the first count.
                 queryCursor.count
-                ensureActive()
                 NoteQueryResult.Notes(queryCursor, request.rawSearch)
             }
             cursor = null
@@ -80,11 +79,22 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
+    private fun execute(request: NoteSearchRequest, signal: CancellationSignal): Bucket.ObjectCursor<Note> {
+        val query = searchQueryBuilder.build(notesBucket, request)
+        val statements = searchDatabase.statements()
+        return if (statements == null) {
+            query.execute()
+        } else {
+            NoteRows(statements.allRows(query, signal), notesBucket, statements)
+        }
+    }
+
+    private fun Query<Note>.hasWords() = conditions.any { it.comparisonType == Query.ComparisonType.MATCH }
+
     override suspend fun openTextSearch(request: NoteSearchRequest): TextSearch? = try {
         cancellingQuery { signal ->
             val order = searchQueryBuilder.buildOrder(notesBucket, request)
-            val hasWords = order.conditions.any { it.comparisonType == Query.ComparisonType.MATCH }
-            val statements = if (hasWords) searchDatabase.statements() else null
+            val statements = if (order.hasWords()) searchDatabase.statements() else null
             statements?.order(order, signal)?.use { cursor ->
                 val docids = LinkedHashMap<String, Long>()
                 while (cursor.moveToNext()) {
@@ -167,9 +177,19 @@ class SimperiumNotesRepository @Inject constructor(
         getStoredOrSkip(key)
     }
 
+    override suspend fun isStored(key: String): Boolean = withContext(ioDispatcher) {
+        try {
+            notesBucket.getUnstored(key) != null ||
+                searchDatabase.statements()?.isStored(key) ?: (getStoredOrSkip(key) != null)
+        } catch (_: RuntimeException) {
+            // As from a database that is busy or closing, which must not pass for a deleted note.
+            true
+        }
+    }
+
     override suspend fun lookUpNote(key: String): Note? = withContext(ioDispatcher) {
         notesBucket.getUnstored(key) ?: try {
-            notesBucket.get(key)
+            nullIfTooLong { notesBucket.get(key) }
         } catch (exception: BucketObjectMissingException) {
             null
         }
@@ -416,10 +436,12 @@ class SimperiumNotesRepository @Inject constructor(
     // Writes get the same missing-ghost fallback as reads: the legacy callers mutated held
     // instances, which worked without a ghost entry, so a note the editor can open must also
     // accept its pin/trash/preview/delete writes.
-    private fun getStoredOrSkip(key: String): Note? = try {
-        notesBucket.get(key)
-    } catch (exception: BucketObjectMissingException) {
-        if (notesBucket.hasDeleted(key)) null else scanObjectStore(key)
+    private fun getStoredOrSkip(key: String): Note? = nullIfTooLong {
+        try {
+            notesBucket.get(key)
+        } catch (exception: BucketObjectMissingException) {
+            if (notesBucket.hasDeleted(key)) null else scanObjectStore(key)
+        }
     }
 
     private fun applySortOrder(query: Query<Note>, sort: SortOrder) {
@@ -449,21 +471,22 @@ class SimperiumNotesRepository @Inject constructor(
 
 private const val KEY_COLUMN = "object_key"
 
+/** Rows without the notes' data, which is read for the one note asked for. */
 private class NoteRows(
     cursor: Cursor,
     private val bucket: Bucket<Note>,
     private val statements: SearchStatements<Note>,
 ) : CursorWrapper(cursor), Bucket.ObjectCursor<Note> {
-    override fun getSimperiumKey(): String = getString(getColumnIndexOrThrow(KEY_COLUMN))
+    private val keyColumn = cursor.getColumnIndexOrThrow(KEY_COLUMN)
 
-    // Asked for a row with something missing from the index, which search() would take from the data it selects.
-    override fun getObject(): Note? = try {
-        bucket.get(simperiumKey)
-    } catch (_: BucketObjectMissingException) {
-        // A search also finds a note that has no synced copy, which the bucket doesn't give.
-        statements.storedNote(simperiumKey)
-    } catch (_: SQLException) {
-        // A synced copy longer than a cursor window, which the bucket lets through.
-        null
+    override fun getSimperiumKey(): String = getString(keyColumn)
+
+    override fun getObject(): Note? = nullIfTooLong {
+        try {
+            bucket.get(simperiumKey)
+        } catch (_: BucketObjectMissingException) {
+            // A query also finds a note that has no synced copy, which the bucket doesn't give.
+            statements.storedNote(simperiumKey)
+        }
     }
 }

@@ -1,15 +1,25 @@
 package com.automattic.simplenote
 
+import android.appwidget.AppWidgetManager
+import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
+import android.view.MenuItem
+import android.view.View
+import android.widget.TextView
 import androidx.lifecycle.Observer
 import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.automattic.simplenote.di.AppEntryPoint
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NoteSearchDatabase
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
+import com.simperium.client.User
+import dagger.hilt.android.EntryPointAccessors
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -27,8 +37,10 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Calendar
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** A search over more notes than a screen shows, on the app's own database. */
 @RunWith(RobolectricTestRunner::class)
@@ -206,6 +218,78 @@ class NotesActivitySearchPagesTest {
         assertEquals(listOf(FIRST_ROWS), rowsAfterTheFirst)
     }
 
+    @Test
+    fun theRestOfASearchDoesNotMoveAScrolledList() {
+        // A long list before the search, and a rest that needs its own comparison or none.
+        makeTheSearchLong()
+        searchFirstRows("needle")
+        val list = fragment().requireView().findViewById<RecyclerView>(android.R.id.list)
+        list.scrollBy(0, list.height / 2)
+        shadowOf(Looper.getMainLooper()).idle()
+        val before = rowsInSight(list)
+        assertTrue("Scrolled", list.getChildAdapterPosition(list.getChildAt(0)) > 0)
+        var removed = 0
+        fragment().mNotesAdapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+            override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) {
+                removed += itemCount
+            }
+        })
+
+        waitUntil("the rest") { updates.any { it.searchSnapshot == "needle" && !it.isPartial } }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(NOTES + LONG_LIST, fragment().mNotesAdapter.itemCount)
+        assertEquals(before, rowsInSight(list))
+        assertEquals("Rows that gave way", 0, removed)
+    }
+
+    // A list widget's update reads the database too, which has one connection: Main must not wait for it.
+    @Test
+    fun closingASearchWithAListWidgetShowsTheLoadingTextWhileTheListIsRead() {
+        EntryPointAccessors.fromApplication(application, AppEntryPoint::class.java).simperium().user.status =
+            User.Status.AUTHORIZED
+        shadowOf(AppWidgetManager.getInstance(application))
+            .createWidget(NoteListWidgetLight::class.java, R.layout.note_list_widget_light_default)
+        search("needle")
+        val release = holdTheDatabase()
+        val started = System.nanoTime()
+
+        ReflectionHelpers.getField<MenuItem>(controller.get(), "mSearchMenuItem").collapseActionView()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
+
+        val waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        val screen = fragment().requireView()
+        assertTrue("Main waited $waited ms for the database", waited < HELD_MILLIS)
+        assertTrue("No loading text", screen.findViewById<View>(R.id.list_loading).isShown)
+        updates.clear()
+        release.countDown()
+        waitUntil("the list") { updates.any { it.items.size == NOTES } }
+    }
+
+    // As a long list's query does, for as long as this test needs, or long enough to be told apart from a wait.
+    private fun holdTheDatabase(): CountDownLatch {
+        val repository = ReflectionHelpers.getField<Any>(viewModel(), "notesRepository")
+        val statements = ReflectionHelpers.getField<NoteSearchDatabase>(repository, "searchDatabase").statements()
+        val database = ReflectionHelpers.getField<SQLiteDatabase>(statements!!, "database")
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        thread {
+            database.beginTransaction()
+            try {
+                held.countDown()
+                release.await(HELD_MILLIS, TimeUnit.MILLISECONDS)
+            } finally {
+                database.endTransaction()
+            }
+        }
+        assertTrue(held.await(20, TimeUnit.SECONDS))
+        return release
+    }
+
+    // Each row on screen, by the note's title and where it is.
+    private fun rowsInSight(list: RecyclerView) = (0 until list.childCount).map { list.getChildAt(it) }
+        .map { it.findViewById<TextView>(R.id.note_title).text.toString() to it.top }
+
     private fun fragment(): NoteListFragment = controller.get().getNoteListFragment()
 
     private fun viewModel(): NoteListViewModel =
@@ -264,6 +348,7 @@ class NotesActivitySearchPagesTest {
         private const val NOTES = 120
         private const val FIRST_ROWS = 50
         private const val LONG_LIST = 500
+        private const val HELD_MILLIS = 5_000L
 
         // The Simperium client loads a key store of this old kind for its pinned certificates.
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"

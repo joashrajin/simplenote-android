@@ -2,7 +2,9 @@ package com.automattic.simplenote
 
 import android.app.Application
 import android.appwidget.AppWidgetManager
+import android.database.sqlite.SQLiteBlobTooBigException
 import android.os.Bundle
+import android.os.Looper
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.FrameLayout
@@ -16,6 +18,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.utils.RestoredNotes
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.Query
@@ -38,6 +41,7 @@ import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -100,6 +104,18 @@ class NoteListWidgetLightTest {
         assertEquals(app.getString(R.string.log_in_use_widget), emptyText.text.toString())
     }
 
+    // Restored notes that wait for their account give the widget no rows, however long it waits.
+    @Test
+    fun notesWaitingForTheirAccountAreNotShownAsLoading() {
+        app.noteCount = 1
+        RestoredNotes.keep(app, "owner@example.com")
+
+        val root = signedInViews().apply(app, FrameLayout(app))
+
+        assertEquals(app.getString(R.string.empty_notes_widget), message(root).text.toString())
+        RestoredNotes.forget(app)
+    }
+
     // The empty view decides between the list and the "no notes" message once the list's adapter reports its count,
     // so the signed-in update must leave both visibilities to it.
     @Test
@@ -112,15 +128,67 @@ class NoteListWidgetLightTest {
         assertShowsTheEmptyMessage(root)
     }
 
-    // Reading the rows can take a while, and "no notes" meanwhile would look like the notes were gone.
+    // Reading the rows can take a while, and a blank widget or "no notes" meanwhile would look like they were gone.
     @Test
-    fun signedInWithNotesShowsNoMessageBeforeTheRowsAreRead() {
+    fun signedInWithNotesShowsTheLoadingTextUntilTheRowsAreRead() {
         app.noteCount = 1
 
         val root = signedInViews().apply(app, FrameLayout(app))
+        assertShowsTheLoadingText(root)
 
-        assertEquals(View.VISIBLE, list(root).visibility)
-        assertEquals(View.GONE, message(root).visibility)
+        list(root).adapter = adapterWith()
+        assertShowsTheLoadingText(root)
+
+        list(root).adapter = adapterWith("Note 1")
+        assertShowsTheRows(root)
+    }
+
+    @Test
+    fun aNoteTooBigToReadCountsAsANote() {
+        app.isNoteTooBig = true
+
+        val root = signedInViews().apply(app, FrameLayout(app))
+
+        assertShowsTheLoadingText(root)
+    }
+
+    // Every saved note updates the widget.
+    @Test
+    fun anUpdateOfAListWithRowsKeepsShowingThem() {
+        app.noteCount = 1
+        val root = signedInViews().apply(app, FrameLayout(app))
+        list(root).adapter = adapterWith("Note 1")
+
+        signedInViews().reapply(app, root)
+
+        assertShowsTheRows(root)
+    }
+
+    @Test
+    fun theLastNoteGoingShowsTheEmptyMessage() {
+        app.noteCount = 1
+        val root = signedInViews().apply(app, FrameLayout(app))
+        val adapter = ArrayAdapter(app, android.R.layout.simple_list_item_1, mutableListOf("Note 1"))
+        list(root).adapter = adapter
+
+        app.noteCount = 0
+        signedInViews().reapply(app, root)
+        assertShowsTheRows(root)
+        adapter.clear()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertShowsTheEmptyMessage(root)
+    }
+
+    @Test
+    fun signingInWithNotesShowsTheLoadingTextUntilTheRowsAreRead() {
+        app.userStatus = User.Status.NOT_AUTHORIZED
+        val root = updatedViews().apply(app, FrameLayout(app))
+        app.noteCount = 1
+
+        signedInViews().reapply(app, root)
+
+        assertShowsTheLoadingText(root)
     }
 
     // The rows can reach the list with the update itself, and nothing then looks again at whether it is empty.
@@ -174,6 +242,17 @@ class NoteListWidgetLightTest {
         return viewsCaptor.firstValue
     }
 
+    private fun assertShowsTheLoadingText(root: View) {
+        assertEquals(View.VISIBLE, message(root).visibility)
+        assertEquals(View.GONE, list(root).visibility)
+        assertEquals(app.getString(R.string.loading_notes), message(root).text.toString())
+    }
+
+    private fun assertShowsTheRows(root: View) {
+        assertEquals(View.VISIBLE, list(root).visibility)
+        assertEquals(View.GONE, message(root).visibility)
+    }
+
     private fun assertShowsTheEmptyMessage(root: View) {
         assertEquals(View.VISIBLE, message(root).visibility)
         assertEquals(View.GONE, list(root).visibility)
@@ -193,8 +272,11 @@ class NoteListWidgetLightTest {
 
         // The notes the bucket has, for the provider's check that there are any.
         var noteCount = 0
+        var isNoteTooBig = false
         private val notesBucketMock = mock<Bucket<Note>>().also { bucket ->
-            val cursor = mock<Bucket.ObjectCursor<Note>> { on { count } doAnswer { noteCount } }
+            val cursor = mock<Bucket.ObjectCursor<Note>> { on { count } doAnswer {
+                if (isNoteTooBig) throw SQLiteBlobTooBigException("Row too big") else noteCount
+            } }
             doAnswer { Query<Note>(bucket) }.whenever(bucket).query()
             doReturn(cursor).whenever(bucket).searchObjects(any())
         }
@@ -206,6 +288,7 @@ class NoteListWidgetLightTest {
             userStatus = User.Status.AUTHORIZED
             notesRepository = mock()
             noteCount = 0
+            isNoteTooBig = false
         }
 
         private val component = object : GeneratedComponent, AppEntryPoint, NotesRepositoryEntryPoint {

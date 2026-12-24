@@ -51,6 +51,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
+import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
@@ -637,6 +638,7 @@ class NoteEditorFragment :
         val tagInput: TagsMultiAutoCompleteTextView = rootView.findViewById(R.id.tag_input)
         mTagInput = tagInput
         tagInput.setBucketTag(mTagsBucket)
+        tagInput.doAfterTextChanged { if (tagInput.hasFocus() && !it.isNullOrEmpty()) endListPick() }
         tagInput.setDropDownBackgroundResource(R.drawable.bg_list_popup)
         tagInput.setTokenizer(SpaceTokenizer())
         tagInput.setAdapter(mTagAutocompleteAdapter!!)
@@ -1008,7 +1010,7 @@ class NoteEditorFragment :
             mSaveCount
         }
         val key = openNote.simperiumKey
-        mNoteEditorStreams!!.loadNote(key) { storedNote ->
+        mNoteEditorStreams!!.loadNoteOrWhetherGone(key) { storedNote, isGone ->
             // Held until the note is shown, so that no save makes the read an old one in between.
             synchronized(mSaveLock) {
                 mIsCheckingStoredNote = false
@@ -1017,8 +1019,9 @@ class NoteEditorFragment :
                     mNotesBucket.resetCount != mResetCountAtLoad -> Unit
                     // A save, a change heard of or another note in the pane meanwhile: the read may predate it.
                     mSaveCount != saveCountBeforeRead || mNote !== openNote -> showNoteChangedWhileAway()
-                    storedNote == null || mNotesBucket.hasDeleted(key) -> closeDeletedNote(key)
-                    else -> showStoredNoteChangedWhileAway(storedNote)
+                    isGone || mNotesBucket.hasDeleted(key) -> closeDeletedNote(key)
+                    // A note that is stored but too long to read is left as it is.
+                    storedNote != null -> showStoredNoteChangedWhileAway(storedNote)
                 }
             }
         }
@@ -1316,6 +1319,7 @@ class NoteEditorFragment :
     }
 
     internal fun handleEditorMenuItemSelected(item: MenuItem): Boolean {
+        endListPick()
         val anchorView = snackbarAnchorView()
         return when (item.itemId) {
             R.id.menu_checklist -> {
@@ -1902,9 +1906,15 @@ class NoteEditorFragment :
         return endsHistoryPreview
     }
 
+    fun isShowingNote(): Boolean = mNote != null && !isPlaceholderVisible()
+
+    private fun endListPick() {
+        (activity as? NotesActivity)?.endListPick()
+    }
+
     // True while the user is typing in this editor: its content or tag field has the focus.
     fun isEditing(): Boolean {
-        if (mNote == null || isPlaceholderVisible()) {
+        if (!isShowingNote()) {
             return false
         }
 
@@ -2149,6 +2159,10 @@ class NoteEditorFragment :
         mIsMarkdownDirty = true
         mHasTypedSinceShown = true
         markLinksDirty()
+        // Without the focus it is the editor that changes its text.
+        if (mContentEditText?.hasFocus() == true) {
+            endListPick()
+        }
 
         // When text changes, start timer that will fire after AUTOSAVE_DELAY_MILLIS passes
         scheduleAutosave()

@@ -35,6 +35,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.Suggestion
+import com.automattic.simplenote.models.nullIfTooLong
 import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
@@ -91,7 +92,16 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         private set
     private var emptyView: LinearLayout? = null
     private var loadingView: View? = null
-    private val showLoading = Runnable { loadingView?.visibility = View.VISIBLE }
+    private val showLoading = Runnable {
+        loadingView?.visibility = View.VISIBLE
+        // A hidden list would hand its focus to the note beside it, which would then take the typing without a
+        // keyboard, and lose it to the list once the rows come. The loading text holds it meanwhile.
+        if (list?.hasFocus() == true) {
+            loadingView?.isFocusableInTouchMode = true
+            loadingView?.requestFocus()
+        }
+        list?.visibility = View.INVISIBLE
+    }
     private var emptyViewButton: RobotoRegularTextView? = null
     private var emptyViewImage: ImageView? = null
     private var emptyViewText: TextView? = null
@@ -131,6 +141,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     // The selected tag under its new name, until its list comes.
     private var renamedTag: NoteFilter? = null
+    private var renamedFrom: NoteFilter? = null
     private var markedNoteKeys: Set<String> = emptySet()
     private val selectedKeys = linkedSetOf<String>()
 
@@ -539,6 +550,14 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         return noteToOpen?.simperiumKey
     }
 
+    // Something was opened or typed in the pane, so a list on its way no longer opens its first note over it.
+    fun endPick() {
+        pendingSelectFirstNote = false
+        if (::mViewModel.isInitialized) {
+            mViewModel.endPick()
+        }
+    }
+
     // True while the list has a note selected for the pane, or is about to select one.
     fun hasSelection(): Boolean = activatedNoteId != null || pendingSelectedNoteId != null || pendingSelectFirstNote
 
@@ -608,7 +627,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     private fun isTrashedOrDeleted(key: String): Boolean = try {
-        notesBucket.get(key).isDeleted
+        nullIfTooLong { notesBucket.get(key).isDeleted } == true
     } catch (exception: BucketObjectMissingException) {
         true
     }
@@ -944,16 +963,18 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             completeItems = update.items
             pruneSelectionToCurrentItems()
         }
-        loadingView?.removeCallbacks(showLoading)
-        loadingView?.visibility = View.GONE
-        updateEmptyView(currentItems.isEmpty())
+        // Rows that gave way, to the loading text or the empty view, would come back and fade out with another list.
+        val hasGivenWay = list?.visibility != View.VISIBLE
+        showListAgain()
 
         if (update.consumeSideEffects()) {
             // Search results never open by themselves; the first note waits until the search closes.
             val isFirstNotePending = activity is NotesActivity && !mViewModel.isSearching &&
                 activity.takePendingFirstNote(currentItems.isNotEmpty())
+            val isPick = update.isFromNavSelect && mViewModel.takePick()
+            val isPickEnded = update.isFromNavSelect && !isPick
 
-            if ((update.isFromNavSelect || isFirstNotePending) && DisplayUtils.isLargeScreenLandscape(activity)) {
+            if ((isPick || isFirstNotePending) && DisplayUtils.isLargeScreenLandscape(activity)) {
                 if (currentItems.isEmpty()) {
                     pendingSelectFirstNote = false
                     if (activity is NotesActivity) {
@@ -962,7 +983,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 } else {
                     pendingSelectFirstNote = true
                 }
-            } else if (!update.isPartial && DisplayUtils.isLargeScreenLandscape(activity)) {
+            } else if (!update.isPartial && !isPickEnded && DisplayUtils.isLargeScreenLandscape(activity)) {
                 moveSelectionOffRemovedNote(previousItems)
             }
 
@@ -971,11 +992,25 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             }
         }
 
-        // Comparing a long list with the first rows of another takes longer than showing those anew.
-        if (update.isPartial && mNotesAdapter.itemCount > LONG_LIST_ROWS) {
-            mNotesAdapter.submitList(null)
+        // Another list starts at its top, so no row has a place to keep in it. Comparing two long lists takes long, and
+        // longest when every row moved, as with a new sort order.
+        val isShownAnew = update.isPartial || update.request?.let(::isAnotherList) == true
+        if (isShownAnew && (hasGivenWay || maxOf(mNotesAdapter.itemCount, currentItems.size) > LONG_LIST_ROWS)) {
+            swapOutRows()
         }
         submitAdapterRows()
+        returnFocus()
+    }
+
+    // The next rows then go in without a comparison, within the same frame. The item animator would fade the old ones
+    // out first and leave the list blank, so it sits this layout out.
+    private fun swapOutRows() {
+        list?.let { recyclerView ->
+            val animator = recyclerView.itemAnimator ?: return@let
+            recyclerView.itemAnimator = null
+            recyclerView.doOnPreDraw { recyclerView.itemAnimator = animator }
+        }
+        mNotesAdapter.submitList(null)
     }
 
     private fun pruneSelectionToCurrentItems() {
@@ -996,6 +1031,25 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 updateActionModeTitle()
             }
         }
+    }
+
+    private fun showListAgain() {
+        loadingView?.removeCallbacks(showLoading)
+        // With the focus it stays until returnFocus(), as hiding it would hand the focus to the note.
+        if (loadingView?.isFocused != true) {
+            loadingView?.visibility = View.GONE
+        }
+        updateEmptyView(currentItems.isEmpty())
+    }
+
+    // Only once the rows are the ones to stay, as a focused row that is swapped out takes the focus with it.
+    private fun returnFocus() {
+        // Unless the focus was moved meanwhile.
+        if (loadingView?.isFocused == true) {
+            list?.requestFocus()
+        }
+        loadingView?.visibility = View.GONE
+        loadingView?.isFocusable = false
     }
 
     private fun updateEmptyView(isEmpty: Boolean) {
@@ -1057,21 +1111,27 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
+    // Whether [request] reads another list than the one shown. A renamed tag's list is still the same one.
+    private fun isAnotherList(request: NoteSearchRequest): Boolean {
+        val shown = shownRequest ?: return false
+        val isRenamed = request.filter == renamedTag && shown.filter == renamedFrom &&
+            shown.copy(filter = request.filter) == request
+        return !isRenamed && shown != request
+    }
+
     // A RecyclerView follows its first row, so notes that arrive or move above it would be out of sight. Runs once the
     // rows are in, as a newer submit drops an older one's callback, and before they are laid out, so the list still
     // tells where it is.
     private fun keepListAtTop() {
         val recyclerView = list ?: return
         val request = currentRequest ?: return
-        val shown = shownRequest
-        val isRenamed = request.filter == renamedTag && shown?.filter is NoteFilter.InTag &&
-            shown.copy(filter = request.filter) == request
+        val isAnother = isAnotherList(request)
         if (request.filter == renamedTag) {
             renamedTag = null
         }
         shownRequest = request
 
-        if (!isRenamed && shown != null && shown != request) {
+        if (isAnother) {
             // Another list starts at its top, or at the note a link asked for.
             val linked = currentItems.indexOfFirst { it.simperiumKey == noteToShow }
             noteToShow = null
@@ -1236,7 +1296,12 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     // The list of a renamed tag is the one already shown, not one the user picked.
-    fun onSelectedTagRenamed(filter: NoteFilter) {
+    fun onSelectedTagRenamed(filter: NoteFilter, previousName: String?) {
+        val previous = previousName?.let(NoteFilter::InTag)
+        // Renamed again before its list came, it is still the first name's rows that show.
+        if (previous != renamedTag || currentRequest?.filter != renamedFrom) {
+            renamedFrom = previous
+        }
         renamedTag = filter
     }
 
@@ -1289,8 +1354,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
+    /** [isRecheck] when the screen asks again, just after resuming, for the list it asked for as it resumed. */
     @JvmOverloads
-    fun refreshList(fromNav: Boolean = false) {
+    fun refreshList(fromNav: Boolean = false, isRecheck: Boolean = false) {
         // Detached-refresh contract, pinned by NoteListFragmentLifecycleTest: schedule nothing,
         // throw nothing. The guard must run before any view model access because a never-attached
         // fragment has no view model at all.
@@ -1302,10 +1368,25 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         val filter = activity.selectedTag.getFilter()
+        // Once is enough: another read of the same list would follow the first, which for a long one takes seconds.
+        // What changes in the meantime reaches the screen by itself.
+        if (isRecheck && filter == mViewModel.filter) {
+            return
+        }
+        // The title already names the new list, so what the list or search left behind shows would read as its own.
+        val shown = mViewModel.noteList.value?.request
         if (mViewModel.isSearching) {
             hideEmptyViewOfAnotherList(mViewModel.activeSearchFilter, mViewModel.searchString)
-        } else {
-            hideEmptyViewOfAnotherList(filter, null)
+        } else if (shown != null) {
+            if (isLeftBehind(shown, filter)) {
+                // At once, as "no notes" is wrong until the new list says so. Rows stay for a list read at once.
+                emptyView?.visibility = View.GONE
+                loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
+            } else if (shown == currentRequest && shown.filter == filter) {
+                // Back at the list whose rows these are, before another one was read.
+                showListAgain()
+                returnFocus()
+            }
         }
         mViewModel.refreshList(filter, fromNav)
 
@@ -1326,6 +1407,16 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
+    // Whether [shown] is a search or another list than [filter]'s. A renamed tag's list is still the same one, but
+    // only while it has rows: that an empty one has none says nothing about the tag it may have been merged into.
+    private fun isLeftBehind(shown: NoteSearchRequest, filter: NoteFilter): Boolean {
+        if (!shown.rawSearch.isNullOrBlank()) {
+            return true
+        }
+        val isRenamed = filter == renamedTag && shown.filter == renamedFrom && currentItems.isNotEmpty()
+        return !isRenamed && shown.filter != filter
+    }
+
     fun refreshListFromNavSelect() {
         refreshList(true)
     }
@@ -1333,6 +1424,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     @JvmOverloads
     fun addNote(title: String, extraTags: List<String> = emptyList()) {
         val notesActivity = requireActivity() as NotesActivity
+        // The new note opens a moment later, and the list must not open another one before that.
+        notesActivity.endListPick()
 
         if (!DisplayUtils.isLargeScreenLandscape(notesActivity)) {
             notesActivity.muteNoteChanges()

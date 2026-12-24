@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.app.Application
 import android.appwidget.AppWidgetManager
 import android.os.Bundle
+import android.os.Looper
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.FrameLayout
@@ -38,6 +39,7 @@ import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -112,15 +114,58 @@ class NoteListWidgetDarkTest {
         assertShowsTheEmptyMessage(root)
     }
 
-    // Reading the rows can take a while, and "no notes" meanwhile would look like the notes were gone.
+    // Reading the rows can take a while, and a blank widget or "no notes" meanwhile would look like they were gone.
     @Test
-    fun signedInWithNotesShowsNoMessageBeforeTheRowsAreRead() {
+    fun signedInWithNotesShowsTheLoadingTextUntilTheRowsAreRead() {
         app.noteCount = 1
 
         val root = signedInViews().apply(app, FrameLayout(app))
+        assertShowsTheLoadingText(root)
 
-        assertEquals(View.VISIBLE, list(root).visibility)
-        assertEquals(View.GONE, message(root).visibility)
+        list(root).adapter = adapterWith()
+        assertShowsTheLoadingText(root)
+
+        list(root).adapter = adapterWith("Note 1")
+        assertShowsTheRows(root)
+    }
+
+    // Every saved note updates the widget.
+    @Test
+    fun anUpdateOfAListWithRowsKeepsShowingThem() {
+        app.noteCount = 1
+        val root = signedInViews().apply(app, FrameLayout(app))
+        list(root).adapter = adapterWith("Note 1")
+
+        signedInViews().reapply(app, root)
+
+        assertShowsTheRows(root)
+    }
+
+    @Test
+    fun theLastNoteGoingShowsTheEmptyMessage() {
+        app.noteCount = 1
+        val root = signedInViews().apply(app, FrameLayout(app))
+        val adapter = ArrayAdapter(app, android.R.layout.simple_list_item_1, mutableListOf("Note 1"))
+        list(root).adapter = adapter
+
+        app.noteCount = 0
+        signedInViews().reapply(app, root)
+        assertShowsTheRows(root)
+        adapter.clear()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertShowsTheEmptyMessage(root)
+    }
+
+    @Test
+    fun signingInWithNotesShowsTheLoadingTextUntilTheRowsAreRead() {
+        app.userStatus = User.Status.NOT_AUTHORIZED
+        val root = updatedViews().apply(app, FrameLayout(app))
+        app.noteCount = 1
+
+        signedInViews().reapply(app, root)
+
+        assertShowsTheLoadingText(root)
     }
 
     // The rows can reach the list with the update itself, and nothing then looks again at whether it is empty.
@@ -172,6 +217,17 @@ class NoteListWidgetDarkTest {
         val viewsCaptor = argumentCaptor<RemoteViews>()
         verify(appWidgetManager).updateAppWidget(eq(WIDGET_ID), viewsCaptor.capture())
         return viewsCaptor.firstValue
+    }
+
+    private fun assertShowsTheLoadingText(root: View) {
+        assertEquals(View.VISIBLE, message(root).visibility)
+        assertEquals(View.GONE, list(root).visibility)
+        assertEquals(app.getString(R.string.loading_notes), message(root).text.toString())
+    }
+
+    private fun assertShowsTheRows(root: View) {
+        assertEquals(View.VISIBLE, list(root).visibility)
+        assertEquals(View.GONE, message(root).visibility)
     }
 
     private fun assertShowsTheEmptyMessage(root: View) {

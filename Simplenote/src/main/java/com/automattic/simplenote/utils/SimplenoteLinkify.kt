@@ -19,10 +19,11 @@ import com.automattic.simplenote.NotesActivity
 import com.automattic.simplenote.R
 import com.automattic.simplenote.di.AppEntryPoint
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.nullIfTooLong
 import com.simperium.client.BucketObjectMissingException
 import dagger.hilt.android.EntryPointAccessors
-import java.util.regex.Pattern
 import kotlinx.coroutines.CancellationException
+import java.util.regex.Pattern
 
 object SimplenoteLinkify {
     data class LinkMatch(val start: Int, val end: Int, val url: String)
@@ -176,7 +177,7 @@ object SimplenoteLinkify {
         ).notesBucket()
 
         try {
-            openLoadedNote(activity, bucket.get(id), keepsNoteList)
+            openLoadedNote(activity, nullIfTooLong { bucket.get(id) }, keepsNoteList)
         } catch (_: BucketObjectMissingException) {
             openLoadedNote(activity, null, keepsNoteList)
         }

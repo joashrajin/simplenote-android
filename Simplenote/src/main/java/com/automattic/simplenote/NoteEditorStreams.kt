@@ -62,6 +62,17 @@ class NoteEditorStreams @JvmOverloads constructor(
         }
     }
 
+    /** As [loadNote], and also whether the note is gone, which one too long to read is not. */
+    fun loadNoteOrWhetherGone(key: String, onLoaded: (note: Note?, isGone: Boolean) -> Unit) {
+        scope.launch {
+            val note = notesRepository.getNote(key)
+            val isGone = note == null && !notesRepository.isStored(key)
+            if (isActive) {
+                onLoaded(note, isGone)
+            }
+        }
+    }
+
     /**
      * [save] is NoteEditorFragment.storeCopy, still synchronous and bucket-based this phase. It runs in the background,
      * so the editor's text has to be read before.

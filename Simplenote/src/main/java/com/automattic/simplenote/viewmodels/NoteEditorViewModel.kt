@@ -1,8 +1,10 @@
 package com.automattic.simplenote.viewmodels
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
+import com.automattic.simplenote.R
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
 import com.automattic.simplenote.models.Note
@@ -28,11 +30,13 @@ class NoteEditorViewModel @Inject constructor(
         _uiState.value = UiState(tags)
     }
 
+    fun isShowingTagsOf(note: Note): Boolean = _uiState.value?.tags == getTagsUseCase.getTags(note)
+
     fun addTag(tagName: String, note: Note) {
-        when (val result = validateTagUseCase.isTagValid(tagName)) {
-            TagValidationResult.TagEmpty,
-            TagValidationResult.TagTooLong,
-            TagValidationResult.TagWithSpaces -> _event.value = NoteEditorEvent.InvalidTag
+        when (val result = validateTagUseCase.validateTagFormat(tagName)) {
+            TagValidationResult.TagEmpty -> _event.value = NoteEditorEvent.InvalidTag(R.string.tag_error_empty)
+            TagValidationResult.TagTooLong -> _event.value = NoteEditorEvent.InvalidTag(R.string.tag_error_length)
+            TagValidationResult.TagWithSpaces -> _event.value = NoteEditorEvent.InvalidTag(R.string.tag_error_spaces)
             TagValidationResult.TagIsCollaborator -> {
                 addTagName(tagName, note, result)
                 _event.value = NoteEditorEvent.TagAsCollaborator(tagName)
@@ -79,7 +83,7 @@ class NoteEditorViewModel @Inject constructor(
     data class UiState(val tags: List<String>)
 
     sealed class NoteEditorEvent {
-        object InvalidTag : NoteEditorEvent()
+        data class InvalidTag(@StringRes val messageRes: Int) : NoteEditorEvent()
         data class TagAsCollaborator(val collaborator: String) : NoteEditorEvent()
     }
 

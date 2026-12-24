@@ -9,7 +9,7 @@ import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONException
 import org.json.JSONObject
@@ -26,7 +26,7 @@ object AccountNetworkUtils {
 
     // URL endpoints
     private const val SIMPLENOTE_DELETE_ACCOUNT = "account/request-delete"
-    private const val SIMPLENOTE_SEND_VERIFICATION_EMAIL = "verify-email/"
+    private const val SIMPLENOTE_SEND_VERIFICATION_EMAIL = "account/verify-email/"
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaTypeOrNull()
 
@@ -59,10 +59,7 @@ object AccountNetworkUtils {
     @JvmStatic
     fun makeSendVerificationEmailRequest(email: String, handler: AccountVerificationEmailHandler) {
         val encodedEmail = Base64.encodeToString(email.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
-        OkHttpClient()
-            .newBuilder()
-            .readTimeout(3000L, TimeUnit.SECONDS)
-            .build()
+        createClient()
             .newCall(Request.Builder().url(buildUrl(SIMPLENOTE_SEND_VERIFICATION_EMAIL + encodedEmail)).build())
             .enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
@@ -91,7 +88,7 @@ object AccountNetworkUtils {
         } catch (e: JSONException) {
             throw IllegalArgumentException("Cannot construct json with supplied email and token: $email, $token")
         }
-        val body = RequestBody.create(jsonMediaType, json.toString())
+        val body = json.toString().toRequestBody(jsonMediaType)
 
         return Request.Builder()
             .url(buildUrl(SIMPLENOTE_DELETE_ACCOUNT))

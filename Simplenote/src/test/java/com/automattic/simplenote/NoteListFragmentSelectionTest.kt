@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.content.DialogInterface
 import android.os.Bundle
 import android.os.Looper
 import android.view.ActionMode
@@ -7,10 +8,14 @@ import android.view.Menu
 import android.view.MenuInflater
 import android.view.View
 import android.widget.PopupMenu
+import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.MutableLiveData
 import androidx.recyclerview.widget.RecyclerView
+import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import dagger.hilt.android.internal.managers.ActivityComponentManager
@@ -34,6 +39,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
 
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -157,6 +164,134 @@ class NoteListFragmentSelectionTest {
         assertEquals(1, activity.actionModeDestroyedCount)
         assertTrue(fragment.selectedNoteKeys.isEmpty())
         assertEquals(listOf(false, false, false), fragment.mNotesAdapter.currentList.map { it.isActivated })
+    }
+
+    @Test
+    fun trashActionModeHidesPinAndLinkAndShowsRestoreAndDeletePermanently() {
+        val (activity, fragment) = launchFragment()
+        val first = NoteListItem(simperiumKey = "t1", title = "Deleted 1", contentPreview = "", isDeleted = true)
+        val second = NoteListItem(simperiumKey = "t2", title = "Deleted 2", contentPreview = "", isDeleted = true)
+        deliverNotes(fragment, listOf(first, second))
+
+        assertTrue(fragment.onNoteLongClick(first, 0))
+        idle()
+
+        val actionMode = requireNotNull(activity.activeActionMode)
+        val menu = actionMode.menu
+        assertFalse(menu.findItem(R.id.menu_pin).isVisible)
+        assertFalse(menu.findItem(R.id.menu_link).isVisible)
+        assertTrue(menu.findItem(R.id.menu_trash).isVisible)
+        assertEquals(activity.getString(R.string.restore), menu.findItem(R.id.menu_trash).title)
+        assertTrue(menu.findItem(R.id.menu_delete).isVisible)
+
+        // Single-note Delete Permanently opens confirmation dialog with singular message.
+        assertTrue(fragment.onActionItemClicked(actionMode, menu.findItem(R.id.menu_delete)))
+        idle()
+        val singleDialog = ShadowDialog.getLatestDialog() as? AlertDialog
+        assertNotNull(singleDialog)
+        assertEquals(
+            activity.getString(R.string.delete_dialog_message),
+            singleDialog!!.findViewById<TextView>(android.R.id.message)?.text?.toString(),
+        )
+        singleDialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+        idle()
+
+        // Selecting a second trashed note shows the plural message on Delete Permanently.
+        fragment.onNoteClick(second, 1)
+        idle()
+        assertTrue(fragment.onActionItemClicked(actionMode, menu.findItem(R.id.menu_delete)))
+        idle()
+        val multiDialog = ShadowDialog.getLatestDialog() as? AlertDialog
+        assertNotNull(multiDialog)
+        assertEquals(
+            activity.resources.getQuantityString(R.plurals.delete_notes_dialog_message, 2, 2),
+            multiDialog!!.findViewById<TextView>(android.R.id.message)?.text?.toString(),
+        )
+        multiDialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        idle()
+        assertFalse(fragment.isInActionMode)
+    }
+
+    @Test
+    fun deletePermanentlyIsOfferedOnlyWhenEverySelectedNoteIsInTheTrash() {
+        val (activity, fragment) = launchFragment()
+        val trashed = NoteListItem(simperiumKey = "t1", title = "Deleted", contentPreview = "", isDeleted = true)
+        val kept = NoteListItem(simperiumKey = "k1", title = "Kept", contentPreview = "")
+        deliverNotes(fragment, listOf(trashed, kept))
+        assertTrue(fragment.onNoteLongClick(trashed, 0))
+        idle()
+        val menu = requireNotNull(activity.activeActionMode).menu
+        assertTrue(menu.findItem(R.id.menu_delete).isVisible)
+
+        fragment.onNoteClick(kept, 1)
+        idle()
+
+        assertFalse(menu.findItem(R.id.menu_delete).isVisible)
+        assertEquals(activity.getString(R.string.trash), menu.findItem(R.id.menu_trash).title)
+        assertFalse(menu.findItem(R.id.menu_pin).isVisible)
+        assertFalse(menu.findItem(R.id.menu_link).isVisible)
+
+        // "Trash" moves the note that is not there yet, and restores nothing.
+        val calls = recordTrashCalls(fragment)
+        val actionMode = requireNotNull(activity.activeActionMode)
+        fragment.onActionItemClicked(actionMode, menu.findItem(R.id.menu_trash))
+        idle()
+
+        assertEquals(listOf(listOf("k1") to true, emptyList<String>() to false), calls)
+    }
+
+    private fun recordTrashCalls(fragment: NoteListFragment): List<Pair<List<String>, Boolean>> {
+        val viewModel: NoteListViewModel = ReflectionHelpers.getField(fragment, "mViewModel")
+        val real: NotesRepository = ReflectionHelpers.getField(viewModel, "notesRepository")
+        val calls = mutableListOf<Pair<List<String>, Boolean>>()
+        val recording = object : NotesRepository by real {
+            override suspend fun setTrashed(keys: List<String>, trashed: Boolean): List<Note> {
+                calls.add(keys.toList() to trashed)
+                return emptyList()
+            }
+        }
+        ReflectionHelpers.setField(viewModel, "notesRepository", recording)
+        return calls
+    }
+
+    @Test
+    @Config(qualifiers = "ru")
+    fun theDeleteConfirmationCountsOneNoteInRussian() = assertConfirmationFor(1)
+
+    @Test
+    @Config(qualifiers = "ru")
+    fun theDeleteConfirmationCountsTwoNotesInRussian() = assertConfirmationFor(2)
+
+    @Test
+    @Config(qualifiers = "ru")
+    fun theDeleteConfirmationCountsFiveNotesInRussian() = assertConfirmationFor(5)
+
+    // Russian uses the "one" form for 21 too.
+    @Test
+    @Config(qualifiers = "ru")
+    fun theDeleteConfirmationCountsTwentyOneNotesInRussian() = assertConfirmationFor(21)
+
+    private fun assertConfirmationFor(count: Int) {
+        val (activity, fragment) = launchFragment()
+        val notes = (1..count).map {
+            NoteListItem(simperiumKey = "t$it", title = "Deleted $it", contentPreview = "", isDeleted = true)
+        }
+        deliverNotes(fragment, notes)
+        assertTrue(fragment.onNoteLongClick(notes.first(), 0))
+        notes.drop(1).forEachIndexed { index, note -> fragment.onNoteClick(note, index + 1) }
+        idle()
+
+        val actionMode = requireNotNull(activity.activeActionMode)
+        assertTrue(fragment.onActionItemClicked(actionMode, actionMode.menu.findItem(R.id.menu_delete)))
+        idle()
+
+        val expected = if (count == 1) {
+            activity.getString(R.string.delete_dialog_message)
+        } else {
+            "Do you want to permanently delete the selected notes ($count)? This action cannot be undone."
+        }
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals(expected, dialog.findViewById<TextView>(android.R.id.message)?.text?.toString())
     }
 
     @Test

@@ -32,18 +32,35 @@ open class DefaultAppLock internal constructor(
 
     private var lostFocusTimeMillis: Long? = null
 
-    /** [PasscodeUnlockActivity] is always exempt. */
+    /**
+     * True from the moment the unlock screen is shown (or the lock is forced) until a successful
+     * PIN or biometric unlock, or until the passcode is cleared. While set, pausing an activity
+     * does not start a new grace period, and every non-exempt resume shows the unlock screen.
+     */
+    private var unlockPending = false
+
+    private var lastCheckFailed = false
+
+    /** Whether this process has already counted towards a key that keeps failing. */
+    private var keyErrorCounted = false
+
+    /** [PasscodeUnlockActivity] is always exempt, in any task. */
     override fun isExemptActivity(name: String?): Boolean =
         UNLOCK_CLASS_NAME == name || super.isExemptActivity(name)
 
+    override fun isExempt(activity: Activity): Boolean =
+        UNLOCK_CLASS_NAME == activity.javaClass.name || super.isExempt(activity)
+
     override fun onActivityPaused(activity: Activity) {
-        if (!isExemptActivity(activity.javaClass.name)) {
+        // Showing the unlock screen pauses the activity underneath; that must not open a grace window.
+        if (!unlockPending && !isExempt(activity)) {
             lostFocusTimeMillis = clockMillis()
         }
     }
 
     override fun onActivityResumed(activity: Activity) {
-        if (!isExemptActivity(activity.javaClass.name) && shouldShowUnlockScreen()) {
+        if (!isExempt(activity) && shouldShowUnlockScreen()) {
+            markUnlockPending()
             val intent = Intent(activity.applicationContext, PasscodeUnlockActivity::class.java)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             activity.application.startActivity(intent)
@@ -58,24 +75,23 @@ open class DefaultAppLock internal constructor(
 
     override fun enable() {
         if (!isPasswordLocked()) return
-        if (isSupportedApi()) {
-            currentApp.unregisterActivityLifecycleCallbacks(this)
-            currentApp.registerActivityLifecycleCallbacks(this)
-        }
+        currentApp.unregisterActivityLifecycleCallbacks(this)
+        currentApp.registerActivityLifecycleCallbacks(this)
     }
 
     override fun disable() {
-        if (isSupportedApi()) {
-            currentApp.unregisterActivityLifecycleCallbacks(this)
-        }
+        currentApp.unregisterActivityLifecycleCallbacks(this)
     }
 
     override fun isPasswordLocked(): Boolean = preferenceStore.getPassword() != null
 
     override fun setPassword(password: String?): Boolean {
+        lastCheckFailed = false
         if (password.isNullOrEmpty()) {
             val cleared = preferenceStore.clearPassword()
             if (cleared) {
+                forgetKeyErrors()
+                unlockPending = false
                 hmacVerifier.deleteKey()
                 disable()
             }
@@ -86,9 +102,24 @@ open class DefaultAppLock internal constructor(
         if (!preferenceStore.setPasswordHmac(encodedHmac)) {
             return false
         }
+        forgetKeyErrors()
         enable()
         return true
     }
+
+    override fun isPasscodeKeyUnavailable(): Boolean {
+        if (preferenceStore.getPassword() !is StoredPassword.HmacV1) return false
+        return when (hmacVerifier.checkKey()) {
+            PasscodeHmacVerifier.KeyState.USABLE -> {
+                forgetKeyErrors()
+                false
+            }
+            PasscodeHmacVerifier.KeyState.LOST -> true
+            PasscodeHmacVerifier.KeyState.FAILING -> preferenceStore.getKeyErrorStarts() >= LASTING_KEY_ERROR_STARTS
+        }
+    }
+
+    override fun didPasscodeCheckFail(): Boolean = lastCheckFailed
 
     override fun isFingerprintEnabled(): Boolean = preferenceStore.isFingerprintEnabled()
 
@@ -96,21 +127,31 @@ open class DefaultAppLock internal constructor(
 
     override fun disableFingerprint(): Boolean = preferenceStore.setFingerprintEnabled(false)
 
+    override fun isUnlockPending(): Boolean = unlockPending
+
     override fun forcePasswordLock() {
         lostFocusTimeMillis = null
+        unlockPending = true
     }
 
     override fun unlockWithBiometric() {
         lostFocusTimeMillis = clockMillis()
+        unlockPending = false
+    }
+
+    /** Records that an unlock screen was shown, so nothing is unlocked until it is answered. */
+    protected fun markUnlockPending() {
+        unlockPending = true
     }
 
     override fun verifyPassword(password: String?): Boolean {
+        lastCheckFailed = false
         if (password.isNullOrEmpty()) return false
 
         val stored = preferenceStore.getPassword() ?: return false
         var shouldUpgradeToHmac = false
         val matched = when (stored) {
-            is StoredPassword.HmacV1 -> hmacVerifier.verify(password, stored.encoded)
+            is StoredPassword.HmacV1 -> verifyHmac(password, stored.encoded)
             is StoredPassword.LegacyHashCode -> {
                 shouldUpgradeToHmac = true
                 password.hashCode() == stored.hashCode
@@ -135,15 +176,51 @@ open class DefaultAppLock internal constructor(
             }
         }
         lostFocusTimeMillis = clockMillis()
+        unlockPending = false
         return true
     }
 
-    private fun shouldShowUnlockScreen(): Boolean {
-        if (!isPasswordLocked()) return false
-        val lostFocus = lostFocusTimeMillis ?: return true
+    private fun verifyHmac(password: String, encodedVerifier: String): Boolean =
+        when (hmacVerifier.checkPassword(password, encodedVerifier)) {
+            PasscodeHmacVerifier.VerifyResult.MATCH -> {
+                forgetKeyErrors()
+                true
+            }
+            PasscodeHmacVerifier.VerifyResult.MISMATCH -> {
+                forgetKeyErrors()
+                false
+            }
+            PasscodeHmacVerifier.VerifyResult.CHECK_FAILED -> {
+                lastCheckFailed = true
+                countKeyError()
+                false
+            }
+            PasscodeHmacVerifier.VerifyResult.KEY_UNAVAILABLE -> false
+        }
 
+    private fun countKeyError() {
+        if (keyErrorCounted) return
+        keyErrorCounted = true
+        preferenceStore.setKeyErrorStarts(preferenceStore.getKeyErrorStarts() + 1)
+    }
+
+    private fun forgetKeyErrors() {
+        keyErrorCounted = false
+        if (preferenceStore.getKeyErrorStarts() != 0) preferenceStore.setKeyErrorStarts(0)
+    }
+
+    private fun shouldShowUnlockScreen(): Boolean {
+        if (!isPasswordLocked()) {
+            // Covers a passcode cleared by any route, so a stale prompt cannot lock a later passcode.
+            unlockPending = false
+            return false
+        }
+        // A one-time timeout applies to the next lock check only, including one that shows the unlock screen.
         val currentTimeoutSeconds = getTimeout()
         setOneTimeTimeout(DEFAULT_TIMEOUT_S)
+
+        if (unlockPending) return true
+        val lostFocus = lostFocusTimeMillis ?: return true
 
         if (timeSinceLockedSeconds(lostFocus) < currentTimeoutSeconds) return false
         lostFocusTimeMillis = null
@@ -167,8 +244,8 @@ open class DefaultAppLock internal constructor(
         BigInteger(1, digest).toString(16).padStart(32, '0')
     }.getOrNull()
 
-    private fun verifyLegacyDes(password: String, ciphertext: String): Boolean {
-        val storedPin = decryptLegacyDes(ciphertext) ?: return false
+    private fun verifyLegacyDes(password: String, storedValue: String): Boolean {
+        val storedPin = legacyDesPin(storedValue) ?: return false
         return MessageDigest.isEqual(
             storedPin.toByteArray(StandardCharsets.UTF_8),
             password.toByteArray(StandardCharsets.UTF_8),
@@ -176,41 +253,35 @@ open class DefaultAppLock internal constructor(
     }
 
     companion object {
+        private const val LASTING_KEY_ERROR_STARTS = 3
         private val UNLOCK_CLASS_NAME: String = PasscodeUnlockActivity::class.java.name
         private const val OLD_PASSWORD_SALT = "sadasauidhsuyeuihdahdiauhs"
         // Read-only legacy constants from the 2014 PasscodeLock format, retained solely to
         // decrypt and migrate pre-2015 stored PINs to Keystore HMAC on first unlock.
         private const val LEGACY_DES_SECRET = "5-maggio-2002-Karel-Poborsky"
-        private const val LEGACY_DES_SALT = "71a6d8bd-e860-4bf8-9970-eb2d904f6bc7"
         private const val LEGACY_DES_TRANSFORMATION = "DES/ECB/PKCS5Padding"
+        private const val LEGACY_PIN_LENGTH = 4
 
-        @JvmStatic
-        fun isSupportedApi(): Boolean = true
+        /**
+         * Reads the PIN out of a 2014-format value as Simplenote 2.40 did: decrypt it, or use it as it is when it
+         * doesn't decrypt, then take the middle four characters, whatever surrounds them.
+         */
+        internal fun legacyDesPin(storedValue: String): String? {
+            val plainText = decryptLegacyDes(storedValue) ?: storedValue
+            if (plainText.length < LEGACY_PIN_LENGTH) return null
+            val middle = plainText.length / 2
+            return plainText.substring(middle - LEGACY_PIN_LENGTH / 2, middle + LEGACY_PIN_LENGTH / 2)
+        }
 
         // Read-only decryption for the legacy 2014 DES/ECB format; never used for encryption.
         @SuppressLint("GetInstance")
-        internal fun decryptLegacyDes(ciphertext: String): String? {
-            if (ciphertext.isEmpty()) return null
-            return runCatching {
-                val keySpec = DESKeySpec(LEGACY_DES_SECRET.toByteArray(StandardCharsets.UTF_8))
-                val key = SecretKeyFactory.getInstance("DES").generateSecret(keySpec)
-                val encryptedBytes = Base64.decode(ciphertext, Base64.DEFAULT)
-                val cipher = Cipher.getInstance(LEGACY_DES_TRANSFORMATION)
-                cipher.init(Cipher.DECRYPT_MODE, key)
-                val plainText = String(cipher.doFinal(encryptedBytes), StandardCharsets.UTF_8)
-                stripLegacyDesSalt(plainText)
-            }.getOrNull()
-        }
-
-        private fun stripLegacyDesSalt(decrypted: String): String? {
-            val saltLength = LEGACY_DES_SALT.length
-            if (decrypted.length <= saltLength * 2 ||
-                !decrypted.startsWith(LEGACY_DES_SALT) ||
-                !decrypted.endsWith(LEGACY_DES_SALT)
-            ) {
-                return null
-            }
-            return decrypted.substring(saltLength, decrypted.length - saltLength)
-        }
+        private fun decryptLegacyDes(ciphertext: String): String? = runCatching {
+            val keySpec = DESKeySpec(LEGACY_DES_SECRET.toByteArray(StandardCharsets.UTF_8))
+            val key = SecretKeyFactory.getInstance("DES").generateSecret(keySpec)
+            val encryptedBytes = Base64.decode(ciphertext, Base64.DEFAULT)
+            val cipher = Cipher.getInstance(LEGACY_DES_TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key)
+            String(cipher.doFinal(encryptedBytes), StandardCharsets.UTF_8)
+        }.getOrNull()
     }
 }

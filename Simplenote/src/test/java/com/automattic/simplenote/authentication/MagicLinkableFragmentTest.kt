@@ -24,6 +24,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
@@ -70,6 +71,37 @@ class MagicLinkableFragmentTest {
     }
 
     @Test
+    fun signUpConfirmationReplacesTheSignUpViewWithoutAddingToBackStack() {
+        val fragmentManager = mock<FragmentManager>()
+        val transaction = mock<FragmentTransaction>()
+        whenever(fragmentManager.beginTransaction()).thenReturn(transaction)
+        whenever(transaction.add(any<Int>(), any<Fragment>(), any<String>())).thenReturn(transaction)
+        whenever(transaction.replace(any<Int>(), any<Fragment>(), any<String>())).thenReturn(transaction)
+        whenever(transaction.addToBackStack(anyOrNull())).thenReturn(transaction)
+        whenever(transaction.commit()).thenReturn(1)
+        val fragment = spy(TestMagicLinkableFragment())
+        doReturn(fragmentManager).whenever(fragment).parentFragmentManager
+
+        fragment.showSignUpConfirmation("user@example.com")
+
+        val confirmation = argumentCaptor<Fragment>()
+        verify(transaction).replace(
+            eq(R.id.fragment_container),
+            confirmation.capture(),
+            eq(SimplenoteSignupActivity.SIGNUP_FRAGMENT_TAG),
+        )
+        assertTrue(confirmation.firstValue is ConfirmationFragment)
+        assertEquals(
+            "user@example.com",
+            confirmation.firstValue.requireArguments().getString("CONFIRMATION_EMAIL_KEY"),
+        )
+        assertTrue(confirmation.firstValue.requireArguments().getBoolean("IS_SIGNUP_KEY"))
+        verify(transaction, never()).add(any<Int>(), any<Fragment>(), any<String>())
+        verify(transaction, never()).addToBackStack(anyOrNull())
+        verify(transaction).commit()
+    }
+
+    @Test
     fun destroyedViewReleasesTheEmailField() {
         val context = ContextThemeWrapper(
             ApplicationProvider.getApplicationContext(),
@@ -110,6 +142,8 @@ class MagicLinkableFragmentTest {
         override fun onActionButtonClicked(view: View, emailEditText: EditText) = Unit
 
         fun showLoginConfirmation(email: String) = showConfirmationScreen(email, false)
+
+        fun showSignUpConfirmation(email: String) = showConfirmationScreen(email, true)
 
         fun currentEmailField(): EditText? = getEmailEditText()
     }

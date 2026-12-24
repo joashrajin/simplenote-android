@@ -67,6 +67,114 @@
 
         </RelativeLayout>
 
+        <RelativeLayout
+            android:id="@+id/shortcut_show_information"
+            android:layout_height="?android:listPreferredItemHeightSmall"
+            android:layout_marginEnd="@dimen/padding_extra_extra_large"
+            android:layout_marginStart="@dimen/padding_extra_extra_large"
+            android:layout_width="match_parent">
+
+            <TextView
+                android:id="@+id/shortcut_show_information_key_second"
+                android:layout_height="@dimen/key_height"
+                android:layout_width="wrap_content"
+                android:text="@string/key_single_i"
+                style="@style/Shortcut.Key.Single">
+            </TextView>
+
+            <TextView
+                android:id="@+id/shortcut_show_information_key_first"
+                android:layout_height="@dimen/key_height"
+                android:layout_toStartOf="@+id/shortcut_show_information_key_second"
+                android:layout_width="wrap_content"
+                android:text="@string/key_multiple_ctrl"
+                style="@style/Shortcut.Key.Multiple">
+            </TextView>
+
+            <TextView
+                android:id="@+id/shortcut_show_information_text"
+                android:layout_height="match_parent"
+                android:layout_toStartOf="@+id/shortcut_show_information_key_first"
+                android:layout_width="wrap_content"
+                android:text="@string/item_action_show_information"
+                tools:ignore="RelativeOverlap"
+                style="@style/Shortcut.Item">
+            </TextView>
+
+        </RelativeLayout>
+
+        <RelativeLayout
+            android:id="@+id/shortcut_show_history"
+            android:layout_height="?android:listPreferredItemHeightSmall"
+            android:layout_marginEnd="@dimen/padding_extra_extra_large"
+            android:layout_marginStart="@dimen/padding_extra_extra_large"
+            android:layout_width="match_parent">
+
+            <TextView
+                android:id="@+id/shortcut_show_history_key_second"
+                android:layout_height="@dimen/key_height"
+                android:layout_width="wrap_content"
+                android:text="@string/key_single_h"
+                style="@style/Shortcut.Key.Single">
+            </TextView>
+
+            <TextView
+                android:id="@+id/shortcut_show_history_key_first"
+                android:layout_height="@dimen/key_height"
+                android:layout_toStartOf="@+id/shortcut_show_history_key_second"
+                android:layout_width="wrap_content"
+                android:text="@string/key_multiple_ctrl"
+                style="@style/Shortcut.Key.Multiple">
+            </TextView>
+
+            <TextView
+                android:id="@+id/shortcut_show_history_text"
+                android:layout_height="match_parent"
+                android:layout_toStartOf="@+id/shortcut_show_history_key_first"
+                android:layout_width="wrap_content"
+                android:text="@string/item_action_show_history"
+                tools:ignore="RelativeOverlap"
+                style="@style/Shortcut.Item">
+            </TextView>
+
+        </RelativeLayout>
+
+        <RelativeLayout
+            android:id="@+id/shortcut_show_share"
+            android:layout_height="?android:listPreferredItemHeightSmall"
+            android:layout_marginEnd="@dimen/padding_extra_extra_large"
+            android:layout_marginStart="@dimen/padding_extra_extra_large"
+            android:layout_width="match_parent">
+
+            <TextView
+                android:id="@+id/shortcut_show_share_key_second"
+                android:layout_height="@dimen/key_height"
+                android:layout_width="wrap_content"
+                android:text="@string/key_single_s"
+                style="@style/Shortcut.Key.Single">
+            </TextView>
+
+            <TextView
+                android:id="@+id/shortcut_show_share_key_first"
+                android:layout_height="@dimen/key_height"
+                android:layout_toStartOf="@+id/shortcut_show_share_key_second"
+                android:layout_width="wrap_content"
+                android:text="@string/key_multiple_ctrl"
+                style="@style/Shortcut.Key.Multiple">
+            </TextView>
+
+            <TextView
+                android:id="@+id/shortcut_show_share_text"
+                android:layout_height="match_parent"
+                android:layout_toStartOf="@+id/shortcut_show_share_key_first"
+                android:layout_width="wrap_content"
+                android:text="@string/item_action_show_share"
+                tools:ignore="RelativeOverlap"
+                style="@style/Shortcut.Item">
+            </TextView>
+
+        </RelativeLayout>
+
     </LinearLayout>
 
 </ScrollView>

@@ -2,46 +2,53 @@ package com.automattic.simplenote.utils
 
 import android.app.Dialog
 import android.os.Bundle
-import android.widget.TextView
 import androidx.fragment.app.DialogFragment
-import com.automattic.simplenote.R
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.automattic.simplenote.databinding.ProgressbarDialogBinding
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 class SimplenoteProgressDialogFragment : DialogFragment() {
 
-    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        retainInstance = true
         isCancelable = false
 
-        // Retained instances skip onCreate on config changes, so a saved state here means the host
-        // was rebuilt after process death: the request that would dismiss this dialog is gone.
-        if (savedInstanceState != null) {
+        val sessionViewModel = ViewModelProvider(this)[SessionViewModel::class.java]
+        if (savedInstanceState == null) {
+            sessionViewModel.isActiveSession = true
+        } else if (!sessionViewModel.isActiveSession) {
+            // The ViewModel survives configuration changes but not process death, so an inactive
+            // session with saved state means the request that would dismiss this dialog is gone.
             showsDialog = false
             dismissAllowingStateLoss()
         }
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val inflater = requireActivity().layoutInflater
-        val progressBar = inflater.inflate(R.layout.progressbar_dialog, null)
-        val messageView = progressBar.findViewById<TextView>(R.id.message)
-        messageView.text = arguments?.getString(KEY_MESSAGE) ?: ""
+        val binding = ProgressbarDialogBinding.inflate(requireActivity().layoutInflater)
+        binding.message.text = arguments?.getString(KEY_MESSAGE) ?: ""
 
         return MaterialAlertDialogBuilder(requireContext())
-            .setView(progressBar)
+            .setView(binding.root)
             .create()
     }
 
-    @Suppress("DEPRECATION")
     override fun dismiss() {
-        val fm = fragmentManager ?: return
+        val fm = try {
+            parentFragmentManager
+        } catch (_: IllegalStateException) {
+            return
+        }
         if (fm.isStateSaved) {
             dismissAllowingStateLoss()
         } else {
             super.dismiss()
         }
+    }
+
+    class SessionViewModel : ViewModel() {
+        var isActiveSession: Boolean = false
     }
 
     companion object {

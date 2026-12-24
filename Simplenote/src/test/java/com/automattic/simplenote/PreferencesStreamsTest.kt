@@ -14,6 +14,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -172,9 +174,9 @@ class PreferencesStreamsTest {
     }
 
     @Test
-    fun anExportAlreadyStartedSurvivesCancellationButSkipsTheToast() = runTest {
+    fun anExportAlreadyStartedSurvivesCancellationAndStillReportsItsResult() = runTest {
         // The legacy export wrote synchronously once the user picked a file; a fragment dying
-        // mid-export must still produce the file, losing only the toast.
+        // mid-export must still produce the file and report the result.
         val scopeDispatcher = UnconfinedTestDispatcher(testScheduler)
         val scope = CoroutineScope(SupervisorJob() + scopeDispatcher)
         val gate = CompletableDeferred<Unit>()
@@ -186,6 +188,7 @@ class PreferencesStreamsTest {
         }
         var wrote = false
         var toasted = false
+        val results = mutableListOf<Boolean>()
 
         PreferencesStreams.exportNotes(
             scope,
@@ -196,6 +199,7 @@ class PreferencesStreamsTest {
             },
             { toasted = true },
             StandardTestDispatcher(testScheduler),
+            onFinished = { results.add(it) },
         )
         scope.cancel()
         gate.complete(Unit)
@@ -203,6 +207,7 @@ class PreferencesStreamsTest {
 
         assertTrue(wrote)
         assertFalse(toasted)
+        assertEquals(listOf(true), results)
     }
 
     @Test
@@ -265,5 +270,274 @@ class PreferencesStreamsTest {
         runCurrent()
 
         assertEquals(emptyList<Boolean>(), toasts)
+    }
+
+    @Test
+    fun importNotesDeliversSuccessOnTheScopeDispatcher() = runTest {
+        val results = mutableListOf<PreferencesStreams.ImportResult>()
+        var imported = false
+
+        PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            { imported = true },
+            { results.add(it) },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+
+        assertTrue(imported)
+        assertEquals(listOf(PreferencesStreams.ImportResult.Success), results)
+    }
+
+    @Test
+    fun importNotesMapsEachFailureReason() = runTest {
+        val reasons = listOf(
+            Importer.FailureReason.FileError,
+            Importer.FailureReason.ParseError,
+            Importer.FailureReason.UnknownExportType,
+        )
+
+        reasons.forEach { reason ->
+            val results = mutableListOf<PreferencesStreams.ImportResult>()
+
+            PreferencesStreams.importNotes(
+                backgroundScope,
+                null,
+                { throw Importer.ImportException(reason) },
+                { results.add(it) },
+                StandardTestDispatcher(testScheduler),
+            )
+            runCurrent()
+
+            assertEquals(listOf(PreferencesStreams.ImportResult.Failure(reason)), results)
+        }
+    }
+
+    @Test
+    fun anImportAlreadyStartedSurvivesCancellationAndStillDeliversItsResult() = runTest {
+        val scopeDispatcher = UnconfinedTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + scopeDispatcher)
+        val gate = CompletableDeferred<Unit>()
+        var completed = false
+        var callbackInvoked = false
+
+        PreferencesStreams.importNotes(
+            scope,
+            null,
+            {
+                gate.await()
+                completed = true
+            },
+            { callbackInvoked = true },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        scope.cancel()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(completed)
+        assertTrue(callbackInvoked)
+    }
+
+    @Test
+    fun aSecondImportWhileOneIsInFlightIsIgnored() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var runs = 0
+        val results = mutableListOf<PreferencesStreams.ImportResult>()
+
+        val first = PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            {
+                runs++
+                gate.await()
+            },
+            { results.add(it) },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        val second = PreferencesStreams.importNotes(
+            backgroundScope,
+            first,
+            { runs++ },
+            { results.add(it) },
+            StandardTestDispatcher(testScheduler),
+        )
+        gate.complete(Unit)
+        runCurrent()
+
+        assertSame(first, second)
+        assertEquals(1, runs)
+        assertEquals(listOf(PreferencesStreams.ImportResult.Success), results)
+    }
+
+    @Test
+    fun anImportRunsAgainOnceThePreviousOneFinishedOrFailed() = runTest {
+        var runs = 0
+        val results = mutableListOf<PreferencesStreams.ImportResult>()
+
+        val failed = PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            {
+                if (runs++ == 0) {
+                    throw Importer.ImportException(Importer.FailureReason.ParseError)
+                }
+            },
+            { results.add(it) },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        PreferencesStreams.importNotes(
+            backgroundScope,
+            failed,
+            { runs++ },
+            { results.add(it) },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+
+        assertEquals(2, runs)
+        assertEquals(
+            listOf(
+                PreferencesStreams.ImportResult.Failure(Importer.FailureReason.ParseError),
+                PreferencesStreams.ImportResult.Success,
+            ),
+            results,
+        )
+    }
+
+    @Test
+    fun importNotesEndsWithoutACallbackWhenCancelled() = runTest {
+        val results = mutableListOf<PreferencesStreams.ImportResult>()
+
+        PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            { throw CancellationException("import cancelled") },
+            { results.add(it) },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+
+        assertTrue(results.isEmpty())
+    }
+
+    @Test
+    fun isImportRunningStaysSetUntilTheImportEnds() = runTest {
+        val gate = CompletableDeferred<Unit>()
+
+        PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            { gate.await() },
+            { },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        assertTrue(PreferencesStreams.isImportRunning)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(PreferencesStreams.isImportRunning)
+    }
+
+    @Test
+    fun isImportRunningIsClearedWhenTheImportFails() = runTest {
+        PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            { throw Importer.ImportException(Importer.FailureReason.ParseError) },
+            { },
+            StandardTestDispatcher(testScheduler),
+        )
+        assertTrue(PreferencesStreams.isImportRunning)
+        runCurrent()
+
+        assertFalse(PreferencesStreams.isImportRunning)
+    }
+
+    @Test
+    fun anImportStartedFromAnotherScreenBlocksANewOneUntilItEnds() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var runs = 0
+
+        PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            {
+                runs++
+                gate.await()
+            },
+            { },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        val blocked = PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            { runs++ },
+            { },
+            StandardTestDispatcher(testScheduler),
+        )
+        gate.complete(Unit)
+        runCurrent()
+        val next = PreferencesStreams.importNotes(
+            backgroundScope,
+            null,
+            { runs++ },
+            { },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+
+        assertNull(blocked)
+        assertNotNull(next)
+        assertEquals(2, runs)
+    }
+
+    @Test
+    fun isImportRunningIsClearedWhenTheScopeWasCancelledBeforeTheImportStarted() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        scope.cancel()
+        var imported = false
+
+        PreferencesStreams.importNotes(
+            scope,
+            null,
+            { imported = true },
+            { },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+
+        assertFalse(imported)
+        assertFalse(PreferencesStreams.isImportRunning)
+    }
+
+    @Test
+    fun bothCallbacksGetTheResultEvenWhenTheScopeWasCancelledDuringTheImport() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val gate = CompletableDeferred<Unit>()
+        val finished = mutableListOf<PreferencesStreams.ImportResult>()
+        val results = mutableListOf<PreferencesStreams.ImportResult>()
+
+        PreferencesStreams.importNotes(
+            scope,
+            null,
+            { gate.await() },
+            { results.add(it) },
+            StandardTestDispatcher(testScheduler),
+            { finished.add(it) },
+        )
+        runCurrent()
+        scope.cancel()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf(PreferencesStreams.ImportResult.Success), finished)
+        assertEquals(listOf(PreferencesStreams.ImportResult.Success), results)
     }
 }

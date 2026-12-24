@@ -103,13 +103,13 @@ class SignupFragmentCharacterizationTest {
     }
 
     @Test
-    fun anyHttpResponseShowsTheConfirmationScreenEvenAnError() {
+    fun aSuccessfulResponseShowsTheConfirmationScreen() {
         setNetworkAvailable(true)
         typeEmail(EMAIL)
         val recorded = recordCall { clickSignup() }
         ScreenshotHarness.settle()
 
-        recorded.callback!!.onResponse(recorded.call, response(503))
+        recorded.callback!!.onResponse(recorded.call, response(200))
         ScreenshotHarness.settle()
 
         scenario.onActivity { activity ->

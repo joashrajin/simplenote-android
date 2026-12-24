@@ -17,7 +17,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
@@ -664,6 +666,56 @@ class EditorRemoteChangeTest {
 
         assertEverywhere("$NOTE Mine. More.")
         assertEquals(emptyList<String>(), app.otherNotes())
+    }
+
+    @Test
+    fun aStoppedEditorDoesNotWriteAnEarlierChangeOverALaterOne() {
+        showAChangeLateInAStoppedEditor {
+            app.changeElsewhere(editMiddle)
+            app.waitUntilReceived()
+        }
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph, changed.\n\nLast paragraph.")
+    }
+
+    @Test
+    fun aStoppedEditorDoesNotRemoveATagAddedAfterTheChangeItShows() {
+        showAChangeLateInAStoppedEditor {
+            // As another screen of the app does.
+            val note = app.notes.get(SyncedEditor.KEY)
+            note.addTag("work")
+            note.save()
+            app.waitUntil("the tag is stored") { app.notes.get(SyncedEditor.KEY).tags == listOf("work") }
+        }
+
+        assertEquals(listOf("work"), app.serverTags())
+        assertEverywhere(TITLE_EDITED)
+    }
+
+    /**
+     * Changes the title elsewhere while the editor is stopped, and runs [meanwhile] once the editor has read the
+     * changed note and before it shows it.
+     */
+    private fun showAChangeLateInAStoppedEditor(meanwhile: () -> Unit) {
+        app.open(NOTE)
+        app.controller.pause()
+        app.idle()
+        app.controller.stop()
+        app.changesToEditor.isHolding = true
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+
+        val read = CountDownLatch(1)
+        val show = CountDownLatch(1)
+        app.afterNextRead {
+            read.countDown()
+            show.await(10, TimeUnit.SECONDS)
+        }
+        app.changesToEditor.release()
+        app.waitUntil("the editor has read the change") { read.count == 0L }
+        meanwhile()
+        show.countDown()
+        app.settle()
     }
 
     private fun tagInput(): TextView = ReflectionHelpers.getField(app.pane(), "mTagInput")

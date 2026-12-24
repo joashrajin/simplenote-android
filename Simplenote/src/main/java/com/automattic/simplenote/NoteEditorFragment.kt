@@ -1792,7 +1792,8 @@ class NoteEditorFragment :
             note.content = content
         }
 
-        refreshContent(true)
+        // A stopped editor with nothing typed has nothing to save, and a later change can be stored by now.
+        refreshContent(true, saveUpdate = hasUnsavedTyping || !mIsStopped)
     }
 
     /**

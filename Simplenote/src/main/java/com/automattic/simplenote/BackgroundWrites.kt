@@ -1,6 +1,8 @@
 package com.automattic.simplenote
 
+import android.database.sqlite.SQLiteBlobTooBigException
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.isCausedByTooLongRow
 import com.simperium.android.WebSocketManager.Connection
 import com.simperium.android.WebSocketManager.ConnectionListener
 import com.simperium.android.WebSocketManager.ConnectionProvider
@@ -288,6 +290,15 @@ class BackgroundWrites @Inject constructor() {
     }
 
     internal fun <T : Syncable> guard(store: BucketStore<T>): BucketStore<T> = object : BucketStore<T> by store {
+        // Thrown as newer Android does, Bucket.get calls a note too long to read missing, which its callers and the
+        // indexer cope with.
+        override fun get(key: String?): T = try {
+            store.get(key)
+        } catch (exception: RuntimeException) {
+            if (exception is SQLiteBlobTooBigException || !exception.isCausedByTooLongRow()) throw exception
+            throw SQLiteBlobTooBigException(exception.message).apply { initCause(exception) }
+        }
+
         override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) =
             writeUnlessLoggedOut({ endLocalChange(note) }) { store.save(note, key, json, indexes) }
 

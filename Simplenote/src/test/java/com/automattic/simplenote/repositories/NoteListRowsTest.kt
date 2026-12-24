@@ -2,13 +2,16 @@ package com.automattic.simplenote.repositories
 
 import android.database.AbstractWindowedCursor
 import android.database.Cursor
+import android.database.CursorIndexOutOfBoundsException
 import android.database.CursorWrapper
 import android.database.sqlite.SQLiteBlobTooBigException
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
+import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.isCausedByChangedRows
 import com.automattic.simplenote.models.nullIfTooLong
 import com.automattic.simplenote.search.NoteFilter
@@ -19,6 +22,7 @@ import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.simperium.android.PersistentStore
 import com.simperium.android.SearchStatements
 import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.storage.StorageProvider.BucketStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emptyFlow
@@ -42,6 +46,7 @@ import org.mockito.kotlin.mock
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 import java.util.Random
 
 /**
@@ -147,6 +152,51 @@ class NoteListRowsTest {
         assertEquals(emptyList<Note>(), repository.setTrashed(listOf("synced"), true))
     }
 
+    // Android 8.1 doesn't move to a row too long for its window, and Simperium reads before it all the same.
+    @Test
+    fun aNoteAndroid81CannotReadIsMissingToEveryoneWhoAsksForIt() = runBlocking {
+        save("big", JSONObject().put("content", "Big"), ghost = true)
+        save("after", JSONObject().put("content", "After"), ghost = true)
+        unreadableAsOnAndroid81("big")
+
+        assertThrows(BucketObjectMissingException::class.java) { bucket.get("big") }
+        assertThrows(BucketObjectMissingException::class.java) { bucket.getNewest("big") }
+        assertNull(repository.getNote("big"))
+        assertTrue(repository.isStored("big"))
+        assertEquals(emptyList<Note>(), repository.setPinned(listOf("big"), true))
+        assertEquals(emptyList<Note>(), repository.setTrashed(listOf("big"), true))
+        assertEquals("After", bucket.get("after").content)
+    }
+
+    @Test
+    fun theIndexerGoesOnPastANoteAndroid81CannotRead() {
+        save("big", JSONObject().put("content", "Big"), ghost = true)
+        save("after", JSONObject().put("content", "After"), ghost = true)
+        unreadableAsOnAndroid81("big")
+
+        ReflectionHelpers.getField<BucketStore<Note>>(bucket, "mStorage").prepare(bucket)
+
+        fun queued() = database.rawQuery("SELECT COUNT(*) FROM reindex_queue WHERE bucket = 'note'", null).use {
+            it.moveToFirst()
+            it.getInt(0)
+        }
+        val deadline = System.currentTimeMillis() + 10_000
+        while (queued() > 0 && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertEquals("notes left to index", 0, queued())
+    }
+
+    // Under the app's guard, a store that fails for [key] as Android 8.1 does, and whose scan stops there.
+    private fun unreadableAsOnAndroid81(key: String) {
+        val real = ReflectionHelpers.getField<BucketStore<Note>>(bucket, "mStorage")
+        val failing = object : BucketStore<Note> by real {
+            override fun get(asked: String?): Note =
+                if (asked == key) throw CursorIndexOutOfBoundsException(-1, 1) else real.get(asked)
+
+            override fun all(): Bucket.ObjectCursor<Note> = mock()
+        }
+        ReflectionHelpers.setField(bucket, "mStorage", BackgroundWrites().guard(failing))
+    }
+
     @Test
     fun aNoteThatCannotBeAskedAboutIsTakenToBeStored() = runBlocking {
         database.close()
@@ -162,6 +212,13 @@ class NoteListRowsTest {
 
         assertNull(nullIfTooLong<String> { throw failure(0) })
         assertNull(nullIfTooLong<String> { throw failure(0, column = 3) })
+        assertNull(nullIfTooLong<String> { throw CursorIndexOutOfBoundsException(-1, 1) })
+        // An empty cursor means the note is missing, and a longer one isn't a read of one note.
+        for (size in listOf(0, 2)) {
+            assertThrows(CursorIndexOutOfBoundsException::class.java) {
+                nullIfTooLong<String> { throw CursorIndexOutOfBoundsException(-1, size) }
+            }
+        }
         assertThrows(IllegalStateException::class.java) { nullIfTooLong<String> { throw failure(12) } }
         assertFalse(SQLiteBlobTooBigException().isCausedByChangedRows())
     }

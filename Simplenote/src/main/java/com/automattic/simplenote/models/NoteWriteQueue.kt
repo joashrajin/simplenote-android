@@ -1,5 +1,6 @@
 package com.automattic.simplenote.models
 
+import android.database.CursorIndexOutOfBoundsException
 import android.database.sqlite.SQLiteBlobTooBigException
 import android.database.sqlite.SQLiteException
 import android.util.Log
@@ -381,8 +382,10 @@ internal inline fun <T> nullIfTooLong(read: () -> T): T? = try {
 /** Whether reading a single row failed because it is longer than a cursor window. */
 @PublishedApi
 internal fun RuntimeException.isCausedByTooLongRow(): Boolean = this is SQLiteBlobTooBigException ||
-    // Android 8.1 and older leave the window empty instead, and reading any column of its row fails.
-    this is IllegalStateException && message?.startsWith("Couldn't read row 0, col ") == true
+    // Android 8.1 and older leave the window empty instead: reading a column of its row fails, or the cursor doesn't
+    // move to it, which Simperium's read of one note doesn't check.
+    this is IllegalStateException && message?.startsWith("Couldn't read row 0, col ") == true ||
+    this is CursorIndexOutOfBoundsException && message == "Index -1 requested, with a size of 1"
 
 const val READ_RETRY_DELAY_MILLIS = 250L
 

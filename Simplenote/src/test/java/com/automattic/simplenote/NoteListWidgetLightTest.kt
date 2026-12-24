@@ -18,6 +18,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.utils.RestoredNotes
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.Query
@@ -105,6 +106,18 @@ class NoteListWidgetLightTest {
 
     // The empty view decides between the list and the "no notes" message once the list's adapter reports its count,
     // so the signed-in update must leave both visibilities to it.
+    // Restored notes that wait for their account give the widget no rows, however long it waits.
+    @Test
+    fun notesWaitingForTheirAccountAreNotShownAsLoading() {
+        app.noteCount = 1
+        RestoredNotes.keep(app, "owner@example.com")
+
+        val root = signedInViews().apply(app, FrameLayout(app))
+
+        assertEquals(app.getString(R.string.empty_notes_widget), message(root).text.toString())
+        RestoredNotes.forget(app)
+    }
+
     @Test
     fun signedInWithNoNotesShowsTheEmptyMessage() {
         val root = signedInViews().apply(app, FrameLayout(app))

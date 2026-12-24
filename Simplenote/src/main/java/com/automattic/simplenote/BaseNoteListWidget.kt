@@ -24,6 +24,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGE
 import com.automattic.simplenote.di.AppEntryPoint
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WidgetUtils.MINIMUM_HEIGHT_FOR_BUTTON
 import com.automattic.simplenote.utils.WidgetUtils.MINIMUM_WIDTH_FOR_BUTTON
 import com.automattic.simplenote.utils.WidgetUtils.getNoteListWidgetButtonPendingIntent
@@ -142,7 +143,9 @@ abstract class BaseNoteListWidget : AppWidgetProvider() {
             .fromApplication(context.applicationContext, AppEntryPoint::class.java)
         val user = entryPoint.simperium().user
         // The query can wait long enough for a sign-out to get ahead, so the account is read again after it.
-        val hasNotes = user.status != User.Status.NOT_AUTHORIZED && hasNotes(entryPoint.notesBucket())
+        // Restored notes that wait for their account are not loading: the list stays empty until it signs in.
+        val hasNotes = user.status != User.Status.NOT_AUTHORIZED && !RestoredNotes.isAwaitingSignIn(context) &&
+            hasNotes(entryPoint.notesBucket())
 
         if (user.status == User.Status.NOT_AUTHORIZED) {
             // Create intent to navigate to notes activity which redirects to login on widget click

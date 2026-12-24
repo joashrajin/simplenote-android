@@ -30,9 +30,17 @@ fun readOldIndexMarks(cursor: Cursor): Map<String, NoteMarks>? {
     val linked = HashSet<String>()
     val shared = HashSet<String>()
     database.rawQuery(
-        // Most notes have an empty link, which there is no need to read.
-        "SELECT key, name, value FROM indexes WHERE bucket = ? AND name IN (?, ?, ?) AND value != ''",
-        arrayOf(Note.BUCKET_NAME, Note.SYSTEM_TAGS_PROPERTY, Note.TAGS_PROPERTY, Note.PUBLISH_URL_PROPERTY),
+        // Most notes have an empty link, and of the tags only an address matters. Reading no more than needed keeps
+        // the result in one cursor window, which a save can't change while it is read.
+        "SELECT key, name, value FROM indexes WHERE bucket = ? AND name IN (?, ?, ?) AND value != '' " +
+            "AND (name != ? OR value LIKE '%@%')",
+        arrayOf(
+            Note.BUCKET_NAME,
+            Note.SYSTEM_TAGS_PROPERTY,
+            Note.TAGS_PROPERTY,
+            Note.PUBLISH_URL_PROPERTY,
+            Note.TAGS_PROPERTY,
+        ),
     ).use { rows ->
         while (rows.moveToNext()) {
             val key = rows.getString(0)

@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.content.Intent
+import android.database.Cursor
 import android.database.CursorWrapper
 import android.os.Looper
 import androidx.preference.PreferenceManager
@@ -154,6 +155,28 @@ class OldIndexListTest {
         assertEquals(0, notesRead)
     }
 
+    // As during the reindex: some notes have the new columns and some don't yet.
+    @Test
+    fun aPartlyReindexedListAndWidgetReadNoNote() = runBlocking {
+        val request = request(NoteFilter.AllNotes)
+        val list = read(request).first
+        val widget = widgetRows().first
+        assertEquals(12, removeRows("name IN $NEW_COLUMNS AND key IN ('preview', 'published', 'shared')"))
+
+        assertEquals(list to 0, read(request))
+        assertEquals(widget to 0, widgetRows())
+    }
+
+    @Test
+    fun theOldRowsAreReadOnceForAList() = runBlocking {
+        removeNewColumns()
+        val cursor = cursor(request(NoteFilter.AllNotes))
+
+        NoteListViewModel(repository, mock(), mock(), Dispatchers.Unconfined).readCursorItems(cursor)
+
+        assertEquals(1, cursor.databaseLookups)
+    }
+
     @Test
     fun aMarkdownNoteOpenedFromAnOldIndexOpensAsMarkdown() {
         // The application cancels its sync worker when an activity resumes.
@@ -213,6 +236,14 @@ class OldIndexListTest {
     private class CountingCursor(private val rows: Bucket.ObjectCursor<Note>) :
         CursorWrapper(rows), Bucket.ObjectCursor<Note> {
         var notesRead = 0
+
+        // The old rows are read from the database of the cursor underneath.
+        var databaseLookups = 0
+
+        override fun getWrappedCursor(): Cursor {
+            databaseLookups++
+            return super.getWrappedCursor()
+        }
 
         override fun getSimperiumKey(): String = rows.simperiumKey
 

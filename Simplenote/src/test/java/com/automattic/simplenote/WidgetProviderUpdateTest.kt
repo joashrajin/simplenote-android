@@ -29,6 +29,7 @@ import com.simperium.client.User
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -141,6 +142,21 @@ class WidgetProviderUpdateTest {
         isLight = true,
         titleColor = R.color.text_title_light,
     )
+
+    // The provider asks the database for a note, which can wait for a list being read.
+    @Test
+    fun aListWidgetIsUpdatedOffTheMainThread() {
+        val (spied, pendingResult) = spyWithPendingResult(NoteListWidgetDark())
+        val threads = mutableListOf<Thread>()
+        doAnswer { threads.add(Thread.currentThread()) }.whenever(appWidgetManager)
+            .updateAppWidget(eq(WIDGET_ID), any<RemoteViews>())
+
+        spied.onUpdate(app, appWidgetManager, intArrayOf(WIDGET_ID))
+
+        verify(pendingResult, timeout(TIMEOUT_MS)).finish()
+        assertEquals(1, threads.size)
+        assertNotEquals(Thread.currentThread(), threads.single())
+    }
 
     @Test
     fun darkListWidgetUpdatesOnItsOwnIdsBroadcast() =

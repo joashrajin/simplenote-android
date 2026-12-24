@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.MockedStatic
@@ -47,6 +48,12 @@ class AccountRepositoryTest {
     private val tagsBucket: Bucket<Tag> = mock()
     private val preferencesBucket: Bucket<Preferences> = mock()
     private val context: Context = mock()
+
+    @Before
+    fun stubRestoredNotes() {
+        val restoredNotes = preferencesWith(editor())
+        whenever(context.getSharedPreferences("restored_notes", Context.MODE_PRIVATE)).thenReturn(restoredNotes)
+    }
 
     private fun repository(mainDispatcher: CoroutineDispatcher = coroutinesTestRule.testDispatcher) =
         SimperiumAccountRepository(

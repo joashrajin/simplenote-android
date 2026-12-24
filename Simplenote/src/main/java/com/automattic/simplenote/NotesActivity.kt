@@ -90,6 +90,7 @@ import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.PendingShareStore
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TagUtils
@@ -524,7 +525,8 @@ class NotesActivity :
                     "note_list_widget_tapped"
                 )
             } else if (BundleCompat.getSerializable(intent.extras!!, KEY_LIST_WIDGET_CLICK, Stat::class.java)
-                == NOTE_LIST_WIDGET_BUTTON_TAPPED && !mHasTappedNoteListWidgetButton
+                == NOTE_LIST_WIDGET_BUTTON_TAPPED && !mHasTappedNoteListWidgetButton &&
+                !RestoredNotes.isAwaitingSignIn(this)
             ) {
                 mHasTappedNoteListWidgetButton = true
                 AnalyticsTracker.track(
@@ -1139,7 +1141,8 @@ class NotesActivity :
         }
         val isAwaitingUnlock = isUnlockPending()
         if (!isAwaitingUnlock) {
-            setNoteListHidden(false)
+            // Restored notes stay out of sight until their account has signed in.
+            setNoteListHidden(RestoredNotes.isAwaitingSignIn(this))
         }
         mIsNoteListAwaitingUnlock = isAwaitingUnlock
     }
@@ -2043,8 +2046,13 @@ class NotesActivity :
     }
 
     fun startLoginActivity() {
-        // Clear account-specific data
-        AuthUtils.logOut(this)
+        if (RestoredNotes.isAwaitingSignIn(this)) {
+            // A logout would empty the store, where restored notes wait for their account.
+            WidgetUtils.updateNoteWidgets(this)
+        } else {
+            // Clear account-specific data
+            AuthUtils.logOut(this)
+        }
         // The pane still shows a note of the account that just logged out.
         mIsFirstNotePending = true
 

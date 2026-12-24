@@ -9,11 +9,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
@@ -865,7 +867,15 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     fun hideTabs() {
         mTabLayout!!.visibility = View.GONE
-        mViewPager!!.isUserInputEnabled = false
+        val pager = mViewPager!!
+        // A drag under way would be left between the pages, as its later events are turned down.
+        if (pager.isUserInputEnabled && pager.scrollState == ViewPager2.SCROLL_STATE_DRAGGING) {
+            val now = SystemClock.uptimeMillis()
+            val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+            pager.dispatchTouchEvent(cancel)
+            cancel.recycle()
+        }
+        pager.isUserInputEnabled = false
     }
 
     fun isPreviewTabSelected(): Boolean {

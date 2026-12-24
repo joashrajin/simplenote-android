@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WordPressTokenStore
 import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
@@ -91,7 +92,7 @@ class SimplenoteBackupLoginTest {
 
         setPasscode()
 
-        assertNothingHoldsTheLogin(backUp())
+        assertNothingHoldsTheToken(backUp())
     }
 
     @Test
@@ -136,16 +137,41 @@ class SimplenoteBackupLoginTest {
     }
 
     @Test
-    fun withAPasscodeNothingSentHoldsTheLogin() {
+    fun withAPasscodeNothingSentHoldsTheToken() {
         signIn()
         setPasscode()
 
         val backup = backUp()
 
-        assertNothingHoldsTheLogin(backup)
+        assertNothingHoldsTheToken(backup)
         newInstall()
         restore(backup)
         assertNull(login().getString(USER_ACCESS_TOKEN_PREFERENCE, null))
+    }
+
+    @Test
+    fun withAPasscodeTheRestoredNotesWaitForTheSameAccount() {
+        signIn()
+        setPasscode()
+        val backup = backUp()
+        newInstall()
+
+        restore(backup)
+
+        assertNotesWaitForTheSameAccount()
+    }
+
+    @Test
+    fun aBackupMadeWhileTheNotesWaitRestoresThemStillWaiting() {
+        val from240 = backupFrom240(passcode = "1234".hashCode())
+        newInstall()
+        restore(from240)
+        val backup = backUp()
+        newInstall()
+
+        restore(backup)
+
+        assertNotesWaitForTheSameAccount()
     }
 
     @Test
@@ -154,7 +180,7 @@ class SimplenoteBackupLoginTest {
         setPasscode()
         File(sharedPrefs, "simperium.xml").copyTo(File(sharedPrefs, "simperium.xml.bak"))
 
-        assertNothingHoldsTheLogin(backUp())
+        assertNothingHoldsTheToken(backUp())
     }
 
     @Test
@@ -164,7 +190,7 @@ class SimplenoteBackupLoginTest {
             .putInt(PasscodePreferenceStore.PASSWORD_KEY, "1234".hashCode())
             .commit()
 
-        assertNothingHoldsTheLogin(backUp())
+        assertNothingHoldsTheToken(backUp())
     }
 
     @Test
@@ -173,7 +199,7 @@ class SimplenoteBackupLoginTest {
         loginCopy().edit().putString(USER_ACCESS_TOKEN_PREFERENCE, TOKEN).commit()
         setPasscode()
 
-        assertNothingHoldsTheLogin(backUp())
+        assertNothingHoldsTheToken(backUp())
     }
 
     @Test
@@ -202,6 +228,7 @@ class SimplenoteBackupLoginTest {
 
         assertEquals(TOKEN, login().getString(USER_ACCESS_TOKEN_PREFERENCE, null))
         assertEquals(EMAIL, login().getString(USER_EMAIL_PREFERENCE, null))
+        assertFalse(RestoredNotes.isKept(application))
         assertTrue(loginCopy().all.isEmpty())
     }
 
@@ -215,6 +242,7 @@ class SimplenoteBackupLoginTest {
         assertNull(login().getString(USER_ACCESS_TOKEN_PREFERENCE, null))
         assertNull(login().getString(USER_EMAIL_PREFERENCE, null))
         assertNull(PasscodePreferenceStore.from(application).getPassword())
+        assertNotesWaitForTheSameAccount()
         assertTrue(loginCopy().all.isEmpty())
     }
 
@@ -266,10 +294,80 @@ class SimplenoteBackupLoginTest {
         assertEquals(TOKEN, login().getString(USER_ACCESS_TOKEN_PREFERENCE, null))
     }
 
-    private fun signIn() {
+    // Installs from before 1.5.6 lack the setting that sends a signed-out user to the login screen.
+    @Test
+    fun aRestoreThatSignsOutAlsoAsksForTheAccount() {
+        val backup = backupFrom240(passcode = "1234".hashCode(), accountRequired = false)
+        newInstall()
+
+        restore(backup)
+
+        assertTrue(PreferenceManager.getDefaultSharedPreferences(application).getBoolean(ACCOUNT_REQUIRED, false))
+    }
+
+    @Test
+    fun aBackupRestoredOverWaitingNotesNamesItsOwnAccount() {
+        signIn()
+        setPasscode()
+        val backup = backUp()
+        newInstall()
+        RestoredNotes.keep(application, OTHER_EMAIL)
+
+        restore(backup)
+
+        assertNotesWaitForTheSameAccount()
+    }
+
+    @Test
+    fun waitingNotesKeepTheirAccountOverAnInstallSignedInToAnother() {
+        RestoredNotes.keep(application, EMAIL)
+        val backup = backUp()
+        newInstall()
+        signIn(OTHER_EMAIL)
+        setPasscode()
+
+        restore(backup)
+
+        assertNotesWaitForTheSameAccount()
+    }
+
+    // A sign-in that didn't finish leaves its email without a token.
+    @Test
+    fun anEmailTypedWhileTheNotesWaitDoesNotBecomeTheirAccount() {
+        RestoredNotes.keep(application, EMAIL)
+        login().edit().putString(USER_EMAIL_PREFERENCE, OTHER_EMAIL).commit()
+        val backup = backUp()
+        newInstall()
+
+        restore(backup)
+
+        assertNotesWaitForTheSameAccount()
+    }
+
+    @Test
+    fun aBackupThatNamesNobodyDoesNotTakeTheAccountOfTheInstallItReplaces() {
+        val backup = backUp()
+        newInstall()
+        signIn(OTHER_EMAIL)
+        PreferenceManager.getDefaultSharedPreferences(application).edit().putBoolean(ACCOUNT_REQUIRED, true).commit()
+        setPasscode()
+
+        restore(backup)
+
+        assertTrue(RestoredNotes.isForAnotherAccount(application, OTHER_EMAIL))
+    }
+
+    private fun assertNotesWaitForTheSameAccount() {
+        assertNull(login().getString(USER_ACCESS_TOKEN_PREFERENCE, null))
+        assertTrue(RestoredNotes.isAwaitingSignIn(application))
+        assertFalse(RestoredNotes.isForAnotherAccount(application, EMAIL))
+        assertTrue(RestoredNotes.isForAnotherAccount(application, OTHER_EMAIL))
+    }
+
+    private fun signIn(email: String = EMAIL) {
         login().edit()
             .putString(USER_ACCESS_TOKEN_PREFERENCE, TOKEN)
-            .putString(USER_EMAIL_PREFERENCE, EMAIL)
+            .putString(USER_EMAIL_PREFERENCE, email)
             .commit()
     }
 
@@ -308,10 +406,12 @@ class SimplenoteBackupLoginTest {
     }
 
     /** The files 2.40, which had no backup rules, would send: Simperium's own file and the default preferences. */
-    private fun backupFrom240(passcode: Int?): Map<File, ByteArray> {
+    private fun backupFrom240(passcode: Int?, accountRequired: Boolean = true): Map<File, ByteArray> {
         signIn()
         val defaults = PreferenceManager.getDefaultSharedPreferences(application)
-        defaults.edit().putBoolean("pref_key_account_required", true).commit()
+        if (accountRequired) {
+            defaults.edit().putBoolean(ACCOUNT_REQUIRED, true).commit()
+        }
         if (passcode != null) {
             defaults.edit().putInt(PasscodePreferenceStore.PASSWORD_KEY, passcode).commit()
         }
@@ -348,11 +448,10 @@ class SimplenoteBackupLoginTest {
         PasscodePreferenceStore.resetPendingCleanupForTesting()
     }
 
-    private fun assertNothingHoldsTheLogin(backup: Map<File, ByteArray>) {
+    private fun assertNothingHoldsTheToken(backup: Map<File, ByteArray>) {
         for ((file, bytes) in backup) {
             val content = String(bytes)
             assertFalse(file.name, TOKEN in content)
-            assertFalse(file.name, EMAIL in content)
         }
     }
 
@@ -382,6 +481,8 @@ class SimplenoteBackupLoginTest {
     private companion object {
         const val TOKEN = "fake-simperium-token"
         const val EMAIL = "restore-test@example.com"
+        const val OTHER_EMAIL = "other@example.com"
+        const val ACCOUNT_REQUIRED = "pref_key_account_required"
         const val OWNER_ONLY = 384L
         const val DEVICE_TRANSFER = 1
     }

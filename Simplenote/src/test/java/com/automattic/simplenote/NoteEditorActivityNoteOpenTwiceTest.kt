@@ -399,7 +399,8 @@ class NoteEditorActivityNoteOpenTwiceTest {
     }
 
     private fun trash(controller: ActivityController<NoteEditorActivity>) {
-        ReflectionHelpers.callInstanceMethod<Unit>(editor(controller), "deleteNote")
+        val isTrashing = ClassParameter.from(Boolean::class.javaPrimitiveType, true)
+        ReflectionHelpers.callInstanceMethod<Unit>(editor(controller), "deleteNote", isTrashing)
     }
 
     private fun noteListStartedBy(controller: ActivityController<NoteEditorActivity>): Intent {

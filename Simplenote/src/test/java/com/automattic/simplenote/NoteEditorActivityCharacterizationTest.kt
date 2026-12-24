@@ -4,9 +4,12 @@ import android.content.Intent
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.RelativeLayout
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import androidx.viewpager2.widget.ViewPager2
 import com.automattic.simplenote.models.Note
@@ -124,6 +127,52 @@ class NoteEditorActivityCharacterizationTest {
         activity.showTabs()
         assertEquals(View.VISIBLE, tabs.visibility)
         assertTrue(pager.isUserInputEnabled)
+    }
+
+    @Test
+    fun hideTabsEndsADragUnderWay() {
+        val activity = launch(markdownEnabled = true)
+        val pager = activity.findViewById<ViewPager2>(R.id.pager)
+        pager.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+                val page = View(parent.context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+                return object : RecyclerView.ViewHolder(page) {}
+            }
+
+            override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) = Unit
+
+            override fun getItemCount(): Int = 2
+        }
+        pager.measure(
+            View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY)
+        )
+        pager.layout(0, 0, 1000, 1000)
+
+        var scrollState = ViewPager2.SCROLL_STATE_IDLE
+        pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+            override fun onPageScrollStateChanged(state: Int) {
+                scrollState = state
+            }
+        })
+
+        val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 750f, 300f, 0)
+        val move = MotionEvent.obtain(0L, 16L, MotionEvent.ACTION_MOVE, 250f, 300f, 0)
+        pager.dispatchTouchEvent(down)
+        pager.dispatchTouchEvent(move)
+        assertEquals(ViewPager2.SCROLL_STATE_DRAGGING, scrollState)
+
+        activity.hideTabs()
+        down.recycle()
+        move.recycle()
+
+        assertFalse(pager.isUserInputEnabled)
+        assertEquals(ViewPager2.SCROLL_STATE_SETTLING, scrollState)
     }
 
     @Test

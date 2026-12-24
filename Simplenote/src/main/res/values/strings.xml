@@ -256,6 +256,9 @@
     <string name="select_note">Select Note</string>
     <string name="log_in_add_widget">Log in to add this widget</string>
     <string name="log_in_use_widget">Log in to use widget</string>
+    <string name="restored_notes_notice">Some notes here haven\'t synced. Log in as %1$s to keep them. Logging in with another account removes them.</string>
+    <string name="restored_notes_notice_no_email">Some notes here haven\'t synced. Logging in removes them.</string>
+    <string name="restored_notes_log_in_here">Please log in on this screen</string>
     <string name="note_widget_description">View and open a pinned note from your home screen.</string>
     <string name="note_list_widget_description">Browse recent notes and create a new note from your home screen.</string>
     <string name="note_widget_preview_title">To-Do List</string>

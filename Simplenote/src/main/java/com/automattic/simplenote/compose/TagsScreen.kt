@@ -2,8 +2,10 @@ package com.automattic.simplenote.compose
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -12,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -29,6 +32,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -39,6 +44,9 @@ import com.automattic.simplenote.R
 import com.automattic.simplenote.models.TagItem
 import com.automattic.simplenote.viewmodels.TagDialogEvent
 import com.automattic.simplenote.viewmodels.TagsViewModel
+import kotlinx.coroutines.delay
+
+private const val LOADING_DELAY_MILLIS = 500L
 
 // Material 3's opacity for disabled content.
 private const val DISABLED_ALPHA = 0.38f
@@ -75,9 +83,9 @@ fun TagsScreen(viewModel: TagsViewModel) {
     ) { innerPadding, listState ->
         val state = uiState
         when {
-            // Initial null state: the first UiState lands when start()'s coroutine completes; the
-            // View world's RecyclerView also started empty with the empty view visible.
-            state == null || state.tagItems.isEmpty() -> {
+            // The first state lands once the tags are read and counted. Until then, "No tags" would be a guess.
+            state == null -> TagsLoading(Modifier.padding(innerPadding))
+            state.tagItems.isEmpty() -> {
                 val searchEmpty = state?.searchQuery != null
                 SimplenoteEmptyView(
                     iconRes = if (searchEmpty) R.drawable.ic_search_24dp else R.drawable.ic_tag_24dp,
@@ -351,5 +359,22 @@ private fun TagRow(
             onLongClick = { onDeleteLongClick(tagItem) },
             enabled = enabled,
         )
+    }
+}
+
+/** Blank at first, so that tags read at once show no spinner. */
+@Composable
+private fun TagsLoading(modifier: Modifier = Modifier) {
+    var isShown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(LOADING_DELAY_MILLIS)
+        isShown = true
+    }
+
+    if (isShown) {
+        val description = stringResource(R.string.loading_tags)
+        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.semantics { contentDescription = description })
+        }
     }
 }

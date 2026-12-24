@@ -1,5 +1,6 @@
 package com.automattic.simplenote.repositories
 
+import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
@@ -13,6 +14,7 @@ import com.automattic.simplenote.models.resetCount
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.TagUtils
+import com.automattic.simplenote.utils.database
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.Query
@@ -303,26 +305,49 @@ class SimperiumTagsRepository @Inject constructor(
     private fun countNotesByTag(targetTagNames: Set<String>): Map<String, Int> = readAgainWhileRowsChange {
         val counts = HashMap<String, Int>(targetTagNames.size)
         notesBucket.query().execute().use { notesCursor ->
-            while (notesCursor.moveToNext()) {
-                val noteTags = notesCursor.`object`.tags
-                if (noteTags.isEmpty()) {
-                    continue
-                }
-                if (noteTags.size == 1) {
-                    val tagName = noteTags[0]
-                    if (tagName in targetTagNames) {
-                        counts[tagName] = (counts[tagName] ?: 0) + 1
-                    }
-                } else {
-                    val seenOnNote = HashSet<String>(noteTags.size)
-                    for (tagName in noteTags) {
-                        if (tagName in targetTagNames && seenOnNote.add(tagName)) {
-                            counts[tagName] = (counts[tagName] ?: 0) + 1
-                        }
-                    }
-                }
+            val database = notesCursor.database()
+
+            if (database != null) {
+                countFromIndex(database, targetTagNames, counts)
+            } else {
+                countFromNotes(notesCursor, targetTagNames, counts)
             }
         }
         counts
+    }
+
+    // Every note's tags are in the index under the property's name, so no note has to be read and built.
+    private fun countFromIndex(
+        database: SQLiteDatabase,
+        targetTagNames: Set<String>,
+        counts: HashMap<String, Int>,
+    ) {
+        database.rawQuery(
+            // The reindex can write a note's rows again just after the note was deleted for good.
+            "SELECT value, COUNT(DISTINCT key) FROM indexes WHERE bucket = ? AND name = ? " +
+                "AND key IN (SELECT key FROM objects WHERE bucket = ?) GROUP BY value",
+            arrayOf(Note.BUCKET_NAME, Note.TAGS_PROPERTY, Note.BUCKET_NAME),
+        ).use { rows ->
+            while (rows.moveToNext()) {
+                val tagName = rows.getString(0)
+                if (tagName in targetTagNames) {
+                    counts[tagName] = rows.getInt(1)
+                }
+            }
+        }
+    }
+
+    private fun countFromNotes(
+        notesCursor: Bucket.ObjectCursor<Note>,
+        targetTagNames: Set<String>,
+        counts: HashMap<String, Int>,
+    ) {
+        while (notesCursor.moveToNext()) {
+            for (tagName in notesCursor.`object`.tags.toSet()) {
+                if (tagName in targetTagNames) {
+                    counts[tagName] = (counts[tagName] ?: 0) + 1
+                }
+            }
+        }
     }
 }

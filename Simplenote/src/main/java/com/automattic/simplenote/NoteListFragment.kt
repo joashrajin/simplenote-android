@@ -92,15 +92,15 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         private set
     private var emptyView: LinearLayout? = null
     private var loadingView: View? = null
-    // What took the keyboard's focus when the rows gave way to the loading text.
-    private var focusOnceHidden: View? = null
     private val showLoading = Runnable {
-        val hadFocus = list?.hasFocus() == true
-        list?.visibility = View.INVISIBLE
         loadingView?.visibility = View.VISIBLE
-        if (hadFocus) {
-            focusOnceHidden = list?.rootView?.findFocus()
+        // A hidden list would hand its focus to the note beside it, which would then take the typing without a
+        // keyboard, and lose it to the list once the rows come. The loading text holds it meanwhile.
+        if (list?.hasFocus() == true) {
+            loadingView?.isFocusableInTouchMode = true
+            loadingView?.requestFocus()
         }
+        list?.visibility = View.INVISIBLE
     }
     private var emptyViewButton: RobotoRegularTextView? = null
     private var emptyViewImage: ImageView? = null
@@ -1017,17 +1017,21 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     private fun showListAgain() {
         loadingView?.removeCallbacks(showLoading)
-        loadingView?.visibility = View.GONE
+        // With the focus it stays until returnFocus(), as hiding it would hand the focus to the note.
+        if (loadingView?.isFocused != true) {
+            loadingView?.visibility = View.GONE
+        }
         updateEmptyView(currentItems.isEmpty())
     }
 
     // Only once the rows are the ones to stay, as a focused row that is swapped out takes the focus with it.
     private fun returnFocus() {
-        // Unless the focus was moved again meanwhile.
-        if (focusOnceHidden?.isFocused == true) {
+        // Unless the focus was moved meanwhile.
+        if (loadingView?.isFocused == true) {
             list?.requestFocus()
         }
-        focusOnceHidden = null
+        loadingView?.visibility = View.GONE
+        loadingView?.isFocusable = false
     }
 
     private fun updateEmptyView(isEmpty: Boolean) {

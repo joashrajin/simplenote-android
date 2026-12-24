@@ -3,12 +3,15 @@ package com.automattic.simplenote
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
+import androidx.appcompat.widget.SearchView
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -24,6 +27,8 @@ import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -69,6 +74,8 @@ class NotesActivityTabletPickedListTest {
         save("which-trash-one", 3, isDeleted = true)
         save("which-trash-two", 4, isDeleted = true)
         application.mBuckets.tags.newObject(TagUtils.hashTag(EMPTY_TAG)).apply { name = EMPTY_TAG }.save()
+        // As under a finger, where a view that lets go of the focus hands it to a text field, not to a button.
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
         controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
         waitUntil("the list and pane show") { listKeys() == LIVE && paneKey() == "which-first" && activatedKey() == "which-first" }
         settle()
@@ -221,6 +228,108 @@ class NotesActivityTabletPickedListTest {
 
         assertTrashIsOpen()
     }
+
+    // Android 8.1 and older give a hidden view's focus to the first field, here the note beside the list.
+    @Test
+    @Config(sdk = [27])
+    fun theNoteTappedWhileTheListLoadsKeepsTheKeyboard() {
+        val reading = loadTrashWithTheListFocused()
+        tapNote()
+        release(reading)
+        waitUntil("the trash shows") { listKeys() == TRASHED }
+        settle()
+
+        assertTrue(content().isFocused)
+    }
+
+    @Test
+    @Config(sdk = [27])
+    fun whatIsTypedInTheNoteWhileTheListLoadsAndAfterStaysInIt() {
+        val reading = loadTrashWithTheListFocused()
+        tapNote()
+        keys(" during")
+        release(reading)
+        waitUntil("the trash shows") { listKeys() == TRASHED }
+        settle()
+        keys(" after")
+
+        assertStored("which-first" to "Text of which-first during after")
+    }
+
+    @Test
+    @Config(sdk = [27])
+    fun aNewNoteStartedWhileTheListLoadsKeepsTheKeyboard() {
+        openTrash()
+        rows().requestFocus()
+        val reading = holdReads()
+        pick(TagsAdapter.ALL_NOTES_ID)
+        waitUntil("the loading text shows") { loading().isShown }
+        val added = tapNewNote()
+        keys("zzz")
+        release(reading)
+        waitUntil("the live notes show") { "which-first" in listKeys() }
+        settle()
+        keys(" more")
+
+        assertStored(added to "zzz more")
+    }
+
+    @Test
+    @Config(sdk = [27])
+    fun anUntouchedListHasTheFocusAgainAndTheNoteNeverHadIt() {
+        var noteHadFocus = false
+        val reading = loadTrashWithTheListFocused {
+            content().viewTreeObserver.addOnGlobalFocusChangeListener { _, focused ->
+                noteHadFocus = noteHadFocus || focused === content()
+            }
+        }
+        assertTrue(loading().isFocused)
+        release(reading)
+        assertTrashIsOpen()
+
+        assertTrue(rows().hasFocus())
+        assertFalse(noteHadFocus)
+        assertEquals(View.GONE, loading().visibility)
+    }
+
+    @Test
+    @Config(sdk = [27])
+    fun theSearchBoxFocusedWhileTheListLoadsKeepsTheFocus() {
+        val reading = loadTrashWithTheListFocused()
+        ReflectionHelpers.getField<MenuItem>(controller.get(), "mSearchMenuItem").expandActionView()
+        val box = ReflectionHelpers.getField<SearchView>(controller.get(), "mSearchView")
+        box.requestFocus()
+        waitUntil("the search box has the focus") { box.hasFocus() }
+        release(reading)
+        settle()
+
+        assertTrue(box.hasFocus())
+    }
+
+    private fun loadTrashWithTheListFocused(watch: () -> Unit = {}): CompletableDeferred<Unit> {
+        assertTrue(rows().requestFocus())
+        watch()
+        val reading = holdReads()
+        pickTrash()
+        waitUntil("the loading text shows") { loading().isShown }
+        return reading
+    }
+
+    // A tap gives the field the focus only if it doesn't have it already.
+    private fun tapNote() {
+        touch(content())
+        content().requestFocus()
+    }
+
+    // As the keyboard does: into whatever has the focus, which no tap or request moves first.
+    private fun keys(text: String) {
+        // Not Activity.getCurrentFocus, which Robolectric does not fill.
+        val focused = content().rootView.findFocus()
+        assertSame("the keyboard's field", content(), focused)
+        content().text.append(text)
+    }
+
+    private fun loading(): View = list().requireView().findViewById(R.id.list_loading)
 
     private fun openTrash() {
         pickTrash()

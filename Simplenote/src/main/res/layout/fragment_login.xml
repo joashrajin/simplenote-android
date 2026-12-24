@@ -16,8 +16,18 @@
         android:padding="@dimen/margin_default"
         tools:layout_width="match_parent">
 
+        <TextView
+            android:id="@+id/restored_notes_notice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_margin="@dimen/margin_default_quarter"
+            android:textColor="@color/text_title"
+            android:textSize="@dimen/text_subtitle"
+            android:visibility="gone" />
+
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/input_email"
+            android:layout_below="@id/restored_notes_notice"
             style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.app.ActivityOptionsCompat
 import com.automattic.simplenote.compose.SimplenoteTheme
 import com.automattic.simplenote.compose.StyleOption
 import com.automattic.simplenote.compose.StyleScreen
@@ -23,7 +24,7 @@ import com.automattic.simplenote.utils.ThemeUtils.STYLE_SEPIA
  * The style picker, a single ComposeView hosting [StyleScreen] under [SimplenoteTheme].
  *
  * Selecting a row writes [PrefUtils.PREF_STYLE_INDEX]; ThemedAppCompatActivity's preference
- * listener then calls [recreate], which relaunches this screen under the new style with the
+ * listener then calls [restart], which relaunches this screen under the new style with the
  * list's scroll position in [EXTRA_SCROLL].
  */
 class StyleActivity : ThemedAppCompatActivity() {
@@ -65,15 +66,18 @@ class StyleActivity : ThemedAppCompatActivity() {
     }
 
     /**
-     *  Overrides recreate to allow restoring the scroll position
+     *  Overrides restart to allow restoring the scroll position
      */
-    @Suppress("DEPRECATION")
-    override fun recreate() {
+    override fun restart() {
         val intent = Intent(this, StyleActivity::class.java)
         intent.putExtra(EXTRA_SCROLL, scrollPosition())
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        startActivity(intent)
-        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        val options = ActivityOptionsCompat.makeCustomAnimation(
+            this,
+            android.R.anim.fade_in,
+            android.R.anim.fade_out,
+        ).toBundle()
+        startActivity(intent, options)
         finish()
     }
 

@@ -108,12 +108,12 @@ class NoteListFragmentLifecycleTest {
         override suspend fun allNotesForExport(): List<Note> = emptyList()
         override suspend fun createNote(content: String, key: String?): Note = Note(key ?: "fixture")
         override suspend fun saveNote(note: Note) = Unit
-        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = Unit
+        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = emptyList<Note>()
         override suspend fun emptyTrash() = Unit
-        override suspend fun setPinned(keys: List<String>, pinned: Boolean) = Unit
+        override suspend fun setPinned(keys: List<String>, pinned: Boolean) = emptyList<Note>()
         override suspend fun permanentlyDelete(key: String) = Unit
-        override suspend fun setPreviewEnabled(key: String, enabled: Boolean) = Unit
-        override suspend fun setPublished(key: String, published: Boolean) = Unit
+        override suspend fun setPreviewEnabled(key: String, enabled: Boolean): Note? = null
+        override suspend fun setPublished(key: String, published: Boolean): Note? = null
         override suspend fun getRevisions(key: String, max: Int): RevisionsResult = RevisionsResult.Failure
         override fun noteChanges(): Flow<NoteChange> = emptyFlow()
         override fun noteForImport(content: String): Note = Note("fixture-import")
@@ -134,16 +134,18 @@ class NoteListFragmentLifecycleTest {
 
     private class StubTagsRepository : TagsRepository {
         override fun saveTag(tagName: String): Boolean = false
+        override suspend fun saveTagAsync(tagName: String): Boolean = false
         override fun isTagValid(tagName: String): Boolean = false
-        override fun isTagMissing(tagName: String): Boolean = false
-        override fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
-        override fun getCanonicalTagName(tagName: String): String = tagName
-        override fun renameTag(tagName: String, oldTag: Tag): Boolean = false
+        override suspend fun isTagMissing(tagName: String): Boolean = false
+        override suspend fun isTagConflict(tagName: String, oldTagName: String): Boolean = false
+        override suspend fun getCanonicalTagName(tagName: String): String = tagName
+        override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean = false
         override suspend fun allTags(): List<TagItem> = emptyList()
         override suspend fun searchTags(query: String): List<TagItem> = emptyList()
         override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = flowOf(emptyList())
         override suspend fun suggestTags(query: String): List<String> = emptyList()
         override suspend fun deleteTag(tag: Tag) = Unit
+        override suspend fun isTagOnNotes(tag: Tag): Boolean = false
         override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
     }
 }

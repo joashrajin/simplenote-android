@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.content.pm.PackageInfo
 import android.os.Bundle
 import android.os.Looper
+import android.view.View
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import com.automattic.simplenote.models.Note
@@ -30,6 +31,8 @@ import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
@@ -40,6 +43,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowWebView
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -86,6 +91,15 @@ class NoteMarkdownFragmentTest {
         assertTrue(html.contains("<meta name=\"viewport\""))
         assertTrue(html.contains(css))
         assertTrue(html.contains("<h1>Local heading</h1>"))
+    }
+
+    @Test
+    fun thePageLimitsWhatItLoadsBeforeAnyOfItsContent() {
+        val html = NoteMarkdownFragment.getMarkdownFormattedContent("<style></style>", "text")
+        val policy = "default-src 'none'; img-src http: https: data:; style-src 'unsafe-inline'; " +
+            "form-action 'none'; base-uri 'none'"
+
+        assertTrue(html.startsWith("<html><head><meta http-equiv=\"Content-Security-Policy\" content=\"$policy\">"))
     }
 
     @Test
@@ -199,6 +213,7 @@ class NoteMarkdownFragmentTest {
                 ) {
                     if (f is NoteMarkdownFragment) {
                         f.notesRepository = repository
+                        f.markdownDispatcher = coroutinesTestRule.testDispatcher
                     }
                 }
             },
@@ -276,6 +291,97 @@ class NoteMarkdownFragmentTest {
         )
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun noteMarkdownFragmentDoesNotInflateAnOptionsMenu() {
+        val activityController = Robolectric.buildActivity(TestNoteMarkdownHostActivity::class.java).setup()
+        try {
+            val activity = activityController.get()
+            activity.supportFragmentManager.registerFragmentLifecycleCallbacks(
+                object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                    override fun onFragmentAttached(
+                        fm: androidx.fragment.app.FragmentManager,
+                        f: androidx.fragment.app.Fragment,
+                        context: android.content.Context
+                    ) {
+                        if (f is NoteMarkdownFragment) {
+                            f.notesRepository = repository
+                        }
+                    }
+                },
+                false
+            )
+
+            val fragment = NoteMarkdownFragment()
+            activity.supportFragmentManager.beginTransaction()
+                .add(android.R.id.content, fragment, "markdown_fragment")
+                .commitNow()
+
+            val menu = androidx.appcompat.view.menu.MenuBuilder(activity)
+            activity.onCreatePanelMenu(android.view.Window.FEATURE_OPTIONS_PANEL, menu)
+
+            assertEquals(0, menu.size())
+        } finally {
+            // Tear the activity down: a RESUMED activity left behind leaks its window into the
+            // shared Robolectric sandbox and races the screenshot tests' ActivityScenario idling.
+            activityController.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun missingWebViewShowsErrorStateWithWorkingRecoveryButton() = runTest {
+        ShadowWebView.setCurrentWebViewPackage(null)
+        BrowserUtils.resetIsWebViewInstalledForTesting()
+
+        val note = Note("note1").apply { content = "# Title" }
+        repository.notes["note1"] = note
+
+        val activity = Robolectric.buildActivity(TestNoteMarkdownHostActivity::class.java).setup().get()
+        activity.supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentAttached(
+                    fm: androidx.fragment.app.FragmentManager,
+                    f: androidx.fragment.app.Fragment,
+                    context: android.content.Context
+                ) {
+                    if (f is NoteMarkdownFragment) {
+                        f.notesRepository = repository
+                    }
+                }
+            },
+            false
+        )
+
+        val fragment = NoteMarkdownFragment().apply {
+            arguments = Bundle().apply { putString(NoteMarkdownFragment.ARG_ITEM_ID, "note1") }
+        }
+        activity.supportFragmentManager.beginTransaction()
+            .add(android.R.id.content, fragment, "markdown_fragment")
+            .commitNow()
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val view = fragment.requireView()
+        assertEquals(
+            "Error layout must be visible when the WebView is unavailable",
+            View.VISIBLE,
+            view.findViewById<View>(R.id.error).visibility
+        )
+        assertNull(
+            "Markdown WebView must not be inflated in the error state",
+            view.findViewById<WebView>(R.id.markdown)
+        )
+
+        view.findViewById<View>(R.id.button).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull(
+            "Robolectric has no browser, so the recovery button must not start an activity",
+            shadowOf(activity).nextStartedActivity
+        )
+        assertNotNull("Recovery button must open the browser error dialog", ShadowDialog.getLatestDialog())
+    }
+
     class TestNoteMarkdownHostActivity :
         AppCompatActivity(),
         GeneratedComponentManagerHolder {
@@ -298,13 +404,13 @@ class NoteMarkdownFragmentTest {
 
         override suspend fun getNote(key: String): Note? = notes[key]
 
-        override suspend fun setPinned(keys: List<String>, pinned: Boolean) {}
+        override suspend fun setPinned(keys: List<String>, pinned: Boolean) = emptyList<Note>()
 
-        override suspend fun setPreviewEnabled(key: String, enabled: Boolean) {}
+        override suspend fun setPreviewEnabled(key: String, enabled: Boolean): Note? = null
 
-        override suspend fun setPublished(key: String, published: Boolean) {}
+        override suspend fun setPublished(key: String, published: Boolean): Note? = null
 
-        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) {}
+        override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = emptyList<Note>()
 
         override suspend fun permanentlyDelete(key: String) {}
 

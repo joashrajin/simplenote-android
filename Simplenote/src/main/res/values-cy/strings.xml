@@ -9,7 +9,6 @@ Language: cy_GB
     <string name="notes">Nodiadau</string>
     <string name="wpcom_log_in_error_generic">Methu mewngofnodi gyda WordPress.com. Ceisiwch eto, os gwelwch yn dda.</string>
     <string name="wpcom_log_in_error_unverified">Gweithredwch eich cyfrif WordPress.com trwy e-bost a cheisiwch eto.</string>
-    <string name="collaborate_message">Ychwanegwch e-bost yn y maes tag i gydweithio â defnyddwyr eraill.</string>
     <string name="collaborate">Cydweithio</string>
     <string name="publishing">Nodyn cyhoeddi …</string>
     <string name="unpublish">Dileu dolen gyhoeddus</string>
@@ -73,7 +72,6 @@ Language: cy_GB
     <string name="empty_trash">Clirio\'r sbwriel</string>
     <string name="yes">Ydw</string>
     <string name="no">Na</string>
-    <string name="word">Geiriau</string>
     <string name="sort_order">Trefn didoli</string>
     <string name="trash">Sbwriel</string>
     <string name="undo">Dadwneud</string>

@@ -9,6 +9,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mockStatic
@@ -25,6 +26,13 @@ import java.util.UUID
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class AnalyticsTrackerNosaraTest {
+    // robolectric.properties registers ShadowTracksClient for every unit test, so no test starts the Tracks threads
+    // that would hold its application for the rest of the run.
+    @Test
+    fun unitTestsGetNoTracksClient() {
+        assertNull(TracksClient.getClient(ApplicationProvider.getApplicationContext<Context>()))
+    }
+
     @Test
     fun trackUsesLocaleIndependentEventName() {
         val originalLocale = Locale.getDefault()

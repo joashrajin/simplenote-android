@@ -11,6 +11,9 @@ import com.automattic.simplenote.repositories.NoteReference
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.SortOrder
+import com.automattic.simplenote.utils.AppLog
+import com.automattic.simplenote.utils.AppLog.Type
+import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.simperium.client.Bucket
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -43,8 +46,11 @@ class NoteEditorStreams @JvmOverloads constructor(
     private val notesRepository: NotesRepository,
     private val scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
+    @Volatile
     private var changeCollection: Job? = null
+    private var linkifyJob: Job? = null
 
     fun loadNote(key: String, onLoaded: Consumer<Note?>) {
         scope.launch {
@@ -55,7 +61,10 @@ class NoteEditorStreams @JvmOverloads constructor(
         }
     }
 
-    /** [save] is NoteEditorFragment.saveNote, still synchronous and bucket-based this phase. */
+    /**
+     * [save] is NoteEditorFragment.storeCopy, still synchronous and bucket-based this phase. It runs in the background,
+     * so the editor's text has to be read before.
+     */
     fun saveNote(save: Runnable, onSaved: Runnable) {
         scope.launch {
             withContext(NonCancellable + ioDispatcher) {
@@ -68,42 +77,40 @@ class NoteEditorStreams @JvmOverloads constructor(
     }
 
     /**
-     * The re-read after the write renews the caller's note reference, the way the legacy code
-     * observed the mutation through the shared instance it had fetched itself; null on a
-     * missing key, which legacy surfaced as a caught exception that left the reference alone.
+     * The saved object renews the caller's note reference, the way the legacy code observed the
+     * mutation through the shared instance it had fetched itself; null on a missing key, which
+     * legacy surfaced as a caught exception that left the reference alone. Reading the note back
+     * instead can return the copy from before the write, and the editor would save that over it.
      */
     fun setPreviewEnabled(key: String, enabled: Boolean, onComplete: Consumer<Note?>) {
         scope.launch {
-            val refreshed = withContext(NonCancellable) {
+            val saved = withContext(NonCancellable) {
                 notesRepository.setPreviewEnabled(key, enabled)
-                notesRepository.getNote(key)
             }
             if (isActive) {
-                onComplete.accept(refreshed)
+                onComplete.accept(saved)
             }
         }
     }
 
     fun setPinned(key: String, pinned: Boolean, onComplete: Consumer<Note?>) {
         scope.launch {
-            val refreshed = withContext(NonCancellable) {
-                notesRepository.setPinned(listOf(key), pinned)
-                notesRepository.getNote(key)
+            val saved = withContext(NonCancellable) {
+                notesRepository.setPinned(listOf(key), pinned).firstOrNull()
             }
             if (isActive) {
-                onComplete.accept(refreshed)
+                onComplete.accept(saved)
             }
         }
     }
 
     fun setPublished(key: String, published: Boolean, onComplete: Consumer<Note?>) {
         scope.launch {
-            val refreshed = withContext(NonCancellable) {
+            val saved = withContext(NonCancellable) {
                 notesRepository.setPublished(key, published)
-                notesRepository.getNote(key)
             }
             if (isActive) {
-                onComplete.accept(refreshed)
+                onComplete.accept(saved)
             }
         }
     }
@@ -152,7 +159,10 @@ class NoteEditorStreams @JvmOverloads constructor(
         /** The legacy onNetworkChange MODIFY branch for the open note, with the re-read done. */
         fun onNoteModifiedRemotely(refreshed: Note)
 
-        /** Every save callback in the bucket, any key, re-read for the fragment's sync log. */
+        /** Another device deleted the open note for good. */
+        fun onNoteDeletedRemotely(key: String) = Unit
+
+        /** The open note was saved, re-read from the bucket. Saves of other notes aren't delivered. */
         fun onNoteSaved(note: Note)
     }
 
@@ -173,6 +183,10 @@ class NoteEditorStreams @JvmOverloads constructor(
         }
     }
 
+    /** Whether [startChangeCollection] runs, so the listener hears of changes to its note. */
+    val isCollectingChanges: Boolean
+        get() = changeCollection?.isActive == true
+
     fun stopChangeCollection() {
         changeCollection?.cancel()
         changeCollection = null
@@ -180,32 +194,73 @@ class NoteEditorStreams @JvmOverloads constructor(
 
     /**
      * One change stream pump, factored out of [startChangeCollection] for the unit tests (the
-     * NotesActivityStreams precedent). A MODIFY for the open note re-reads it and swallows a
-     * missing key like the legacy BucketObjectMissingException catch; a save re-reads the saved
-     * instance the legacy callback carried, and a vanished one delivers nothing; deletes were an
-     * empty legacy callback.
+     * NotesActivityStreams precedent). A MODIFY for the open note re-reads it, delivers it only if
+     * that note is still open after the read, and swallows a missing key like the legacy
+     * BucketObjectMissingException catch; a save re-reads the saved instance the legacy callback
+     * carried, and a vanished one delivers nothing; deletes were an empty legacy callback.
      */
     suspend fun collectChanges(listener: ChangeListener) {
         notesRepository.noteChanges().collect { change ->
             when (change) {
                 is NoteChange.NetworkChanged -> {
                     val key = change.key
+                    if (change.type == Bucket.ChangeType.REMOVE && key != null && key == listener.currentNoteKey()) {
+                        listener.onNoteDeletedRemotely(key)
+                    }
+
                     if (change.type == Bucket.ChangeType.MODIFY && key != null && key == listener.currentNoteKey()) {
-                        val refreshed = notesRepository.getNote(key)
-                        if (refreshed != null) {
+                        // The stored copy has the change merged in. A save of this editor that isn't stored yet
+                        // doesn't, and the editor saves the merged note after it.
+                        val refreshed = notesRepository.getStoredNote(key)
+                        // The read suspends; on a two-pane tablet another note may have opened meanwhile.
+                        if (refreshed != null && key == listener.currentNoteKey()) {
                             listener.onNoteModifiedRemotely(refreshed)
                         }
                     }
                 }
                 is NoteChange.Saved -> {
-                    val note = notesRepository.getNote(change.key)
-                    if (note != null) {
-                        listener.onNoteSaved(note)
+                    if (change.key == listener.currentNoteKey()) {
+                        val note = notesRepository.getNote(change.key)
+                        if (note != null && change.key == listener.currentNoteKey()) {
+                            listener.onNoteSaved(note)
+                        }
+                    } else {
+                        AppLog.add(Type.SYNC, "Saved note (ID: ${change.key})")
                     }
                 }
                 is NoteChange.Deleted -> Unit
             }
         }
+    }
+
+    fun computeLinks(
+        textSnapshot: String,
+        mask: Int,
+        onComputed: Consumer<List<SimplenoteLinkify.LinkMatch>>,
+    ): Job = computeLinks(textSnapshot, mask, SimplenoteLinkify::computeLinks, onComputed)
+
+    internal fun computeLinks(
+        textSnapshot: String,
+        mask: Int,
+        computer: (CharSequence, Int) -> List<SimplenoteLinkify.LinkMatch>,
+        onComputed: Consumer<List<SimplenoteLinkify.LinkMatch>>,
+    ): Job {
+        linkifyJob?.cancel()
+        val job = scope.launch {
+            val matches = withContext(defaultDispatcher) {
+                computer(textSnapshot, mask)
+            }
+            if (isActive) {
+                onComputed.accept(matches)
+            }
+        }
+        linkifyJob = job
+        return job
+    }
+
+    fun cancelLinkify() {
+        linkifyJob?.cancel()
+        linkifyJob = null
     }
 
     fun setTrashed(key: String, trashed: Boolean) {

@@ -12,19 +12,14 @@
         <item quantity="other">@string/notes_trashed</item>
     </plurals>
 
-    <plurals name="word_count">
-        <item quantity="one">@string/word</item>
-        <item quantity="other">@string/words</item>
-    </plurals>
-
-    <plurals name="char_count">
-        <item quantity="one">@string/character</item>
-        <item quantity="other">@string/characters</item>
-    </plurals>
-
     <plurals name="references_count">
         <item quantity="one">@string/references_one</item>
         <item quantity="other">@string/references_other</item>
+    </plurals>
+
+    <plurals name="delete_notes_dialog_message">
+        <item quantity="one">Do you want to permanently delete the selected notes (%d)? This action cannot be undone.</item>
+        <item quantity="other">Do you want to permanently delete the selected notes (%d)? This action cannot be undone.</item>
     </plurals>
 
 </resources>

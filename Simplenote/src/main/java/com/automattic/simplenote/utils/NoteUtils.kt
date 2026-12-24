@@ -28,9 +28,8 @@ object NoteUtils {
     }
 
     @JvmStatic
-    fun deleteNote(note: Note?, activity: Activity?) {
+    fun deleteNote(note: Note?, activity: Activity?, isDeleted: Boolean = note?.isDeleted != true) {
         if (note != null) {
-            val isDeleted = !note.isDeleted
             NoteEditorStreams.from(activity!!).setTrashed(note.simperiumKey, isDeleted)
             val resultIntent = Intent()
             if (isDeleted) {
@@ -67,18 +66,16 @@ object NoteUtils {
                 R.string.delete
             ) { _, _ ->
                 if (note != null) {
+                    // Clear the list's selection before the delete's own refreshes, which would otherwise take it
+                    // for a delete on another device.
+                    val noteToOpen = (activity as? NotesActivity)?.beginLocalPermanentDelete(note.simperiumKey)
                     NoteEditorStreams.from(activity).permanentlyDelete(note.simperiumKey) {
-                        // Show empty placeholder for large devices in landscape.
+                        // Open the next note, or the placeholder, for large devices in landscape.
                         if (activity is NotesActivity) {
-                            val noteListFragment = activity.noteListFragment
-                            if (noteListFragment != null) {
-                                noteListFragment.updateSelectionAfterTrashAction()
-                            } else {
-                                activity.showDetailPlaceholder()
-                            }
+                            activity.finishLocalPermanentDelete(noteToOpen)
                         // Close editor for small devices and large devices in portrait.
                         } else if (activity is NoteEditorActivity) {
-                            activity.finish()
+                            activity.close()
                         }
                     }
                 } else {

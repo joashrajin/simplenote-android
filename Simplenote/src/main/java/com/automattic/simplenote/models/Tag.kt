@@ -3,8 +3,8 @@ package com.automattic.simplenote.models
 import com.automattic.simplenote.models.Note.Companion.TAGS_PROPERTY
 import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
-import com.simperium.client.Bucket.ObjectCursor
 import com.simperium.client.BucketObject
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.BucketSchema
 import com.simperium.client.Query
@@ -36,48 +36,60 @@ open class Tag : BucketObject {
         }
     }
 
+    /** Returns whether this tag is deleted, as another one took its place. The bucket can still be storing that. */
     @Throws(BucketObjectNameInvalid::class)
-    fun renameTo(tagOld: String, tagNew: String, index: Int, notesBucket: Bucket<Note>) {
+    fun renameTo(tagOld: String, tagNew: String, index: Int, notesBucket: Bucket<Note>): Boolean {
+        val tagOldHash = TagUtils.hashTag(tagOld)
+        val tagNewHash = TagUtils.hashTag(tagNew)
         // When old tag ID is equal to new tag hash, tag is being renamed to lexical variation.
-        val isOldIdEqualToNewHash = simperiumKey == TagUtils.hashTag(tagNew)
+        val isOldIdEqualToNewHash = simperiumKey == tagNewHash
         @Suppress("UNCHECKED_CAST")
         val tagsBucket = bucket as Bucket<Tag>
-        // Get all notes with old tag to update.
-        findNotes(notesBucket, tagOld).use { notes ->
-            while (notes.moveToNext()) {
-                val note = notes.getObject()
-                val tagsNew = ArrayList<String>()
-                val tagsHash = ArrayList<String>()
 
-                // Create lists of note's tags excluding old tag.
-                for (tag in note.tags) {
-                    if (tag != tagOld) {
+        // Rename or replace the tag object outside the notes loop, so it changes even when no note has the tag.
+        val tagNewOnNotes = if (isOldIdEqualToNewHash) {
+            // Update this tag's name and save it.
+            if (name != tagNew) {
+                name = tagNew
+                save()
+            }
+            tagNew
+        } else {
+            // Resolve canonical tag once; create new tag only if it doesn't already exist.
+            // This tag is deleted below after all matching notes are updated.
+            val existingTag = try {
+                tagsBucket.getObject(tagNewHash)
+            } catch (_: BucketObjectMissingException) {
+                null
+            }
+            if (existingTag != null) {
+                existingTag.name
+            } else {
+                TagUtils.createTag(tagsBucket, tagNew, index)
+                tagNew
+            }
+        }
+
+        // Get all notes with old tag to update.
+        val renameOnNotes = { notes: Query<Note> ->
+            // The query is only a pre-filter: skip notes that don't hold the old tag in any case.
+            notesBucket.changeNotes(notes, includeUnstored = true, { it.hasTagWithHash(tagOldHash) }) { note ->
+                val tags = note.tags
+                val tagHashes = HashSet<String>(tags.size)
+                val tagsNew = ArrayList<String>(tags.size)
+
+                // Create list of note's tags excluding every case variant of old tag.
+                for (tag in tags) {
+                    val hash = TagUtils.hashTag(tag)
+                    if (hash != tagOldHash) {
                         tagsNew.add(tag)
-                        tagsHash.add(TagUtils.hashTag(tag))
+                        tagHashes.add(hash)
                     }
                 }
 
-                // Add lexical tag to note. Update this tag's name and save it.
-                if (isOldIdEqualToNewHash) {
-                    tagsNew.add(tagNew)
-
-                    if (name != tagNew) {
-                        name = tagNew
-                        save()
-                    }
-                    // Add new canonical tag to note and create new tag. Delete this tag.
-                } else {
-                    // Add new tag if note doesn't already have same hashed tag.
-                    if (!tagsHash.contains(TagUtils.hashTag(tagNew))) {
-                        tagsNew.add(TagUtils.getCanonicalFromLexical(tagsBucket, tagNew) ?: tagNew)
-                    }
-
-                    // Create new tag if canonical tag doesn't already exist.
-                    if (!TagUtils.hasCanonicalOfLexical(tagsBucket, tagNew)) {
-                        TagUtils.createTag(tagsBucket, tagNew, index)
-                    }
-
-                    delete()
+                // Add new tag if note doesn't already have same hashed tag.
+                if (tagNewHash !in tagHashes) {
+                    tagsNew.add(tagNewOnNotes)
                 }
 
                 // Add new tags to note and save it.
@@ -85,10 +97,27 @@ open class Tag : BucketObject {
                 note.save()
             }
         }
+        var isFinished = renameOnNotes(findNotes(notesBucket, tagOld))
+
+        // LIKE folds ASCII case only, so it misses notes holding a non-ASCII case or normalization variant of the
+        // old tag. Scan every note before the old tag can be deleted out from under them. The scan reads the whole
+        // library, so skip it for ASCII names, which LIKE already matches in every case.
+        if (isFinished && tagOld.any { it.code > ASCII_MAX }) {
+            isFinished = renameOnNotes(notesBucket.query())
+        }
+
+        val isReplaced = isFinished && !isOldIdEqualToNewHash
+        if (isReplaced) {
+            delete()
+        }
+
+        return isReplaced
     }
 
-    fun findNotes(notesBucket: Bucket<Note>, name: String): ObjectCursor<Note> =
-        notesBucket.query().where(TAGS_PROPERTY, ComparisonType.LIKE, name).execute()
+    private fun Note.hasTagWithHash(hash: String) = tags.any { TagUtils.hashTag(it) == hash }
+
+    fun findNotes(notesBucket: Bucket<Note>, name: String): Query<Note> =
+        notesBucket.query().where(TAGS_PROPERTY, ComparisonType.LIKE, name)
 
     class Schema : BucketSchema<Tag>() {
         init {
@@ -109,6 +138,7 @@ open class Tag : BucketObject {
         const val NOTE_COUNT_INDEX_NAME = "note_count"
         const val NAME_PROPERTY = "name"
         private const val INDEX_PROPERTY = "index"
+        private const val ASCII_MAX = 0x7F
 
         @JvmStatic
         fun all(bucket: Bucket<Tag>): Query<Tag> =

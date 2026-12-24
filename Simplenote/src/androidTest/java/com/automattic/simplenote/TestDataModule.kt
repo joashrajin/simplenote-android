@@ -16,7 +16,9 @@ import com.automattic.simplenote.repositories.SimperiumAccountRepository
 import com.automattic.simplenote.repositories.SimperiumCollaboratorsRepository
 import com.automattic.simplenote.repositories.SimperiumNotesRepository
 import com.automattic.simplenote.repositories.SimperiumPreferencesRepository
+import com.automattic.simplenote.repositories.SimperiumSyncStatusRepository
 import com.automattic.simplenote.repositories.SimperiumTagsRepository
+import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.utils.TestBucket
 import com.simperium.Simperium
@@ -101,12 +103,15 @@ object TestDataModule {
     @Singleton
     fun providesNotesRepository(repository: SimperiumNotesRepository): NotesRepository = repository
 
-    // Unscoped, mirroring DataModule: the analytics snapshot freshness relies on per-injection
-    // construction.
     @Provides
+    @Singleton
     fun providesPreferencesRepository(repository: SimperiumPreferencesRepository): PreferencesRepository = repository
 
     @Provides
     @Singleton
     fun providesAccountRepository(repository: SimperiumAccountRepository): AccountRepository = repository
+
+    @Provides
+    @Singleton
+    fun providesSyncStatusRepository(repository: SimperiumSyncStatusRepository): SyncStatusRepository = repository
 }

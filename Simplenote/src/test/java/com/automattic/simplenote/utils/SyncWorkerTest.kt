@@ -5,7 +5,7 @@ import android.os.Looper
 import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import com.automattic.simplenote.Simplenote
-import com.automattic.simplenote.Simplenote.TEN_SECONDS_MILLIS
+import com.automattic.simplenote.Simplenote.Companion.TEN_SECONDS_MILLIS
 import com.automattic.simplenote.di.AppEntryPoint
 import com.automattic.simplenote.models.Note
 import com.google.common.util.concurrent.ListenableFuture

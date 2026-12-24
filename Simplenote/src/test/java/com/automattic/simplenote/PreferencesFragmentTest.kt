@@ -6,6 +6,7 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.database.Cursor
 import android.net.Uri
 import android.os.Looper
@@ -14,7 +15,9 @@ import android.text.Spanned
 import android.text.style.URLSpan
 import android.webkit.MimeTypeMap
 import android.widget.TextView
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
+import androidx.core.app.AppLocalesStorageHelper
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceManager
@@ -51,6 +54,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -79,6 +83,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -858,6 +863,44 @@ class PreferencesFragmentTest {
     }
 
     @Test
+    @Config(sdk = [32])
+    fun beforeAndroid13TheImportMessageIsInTheAppLanguageAfterSettingsClosed() {
+        val blocked = blockedImport()
+        launch()
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        assertTrue(blocked.saving.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        controller.pause().stop().destroy()
+        chooseAppLanguage("fr")
+
+        finishImport(blocked)
+
+        assertEquals(french(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    @Config(sdk = [32])
+    fun beforeAndroid13TheExportMessageIsInTheAppLanguageAfterSettingsClosed() {
+        val read = CompletableDeferred<Unit>()
+        notesRepository.stub {
+            onBlocking { allNotesForExport() } doSuspendableAnswer {
+                read.await()
+                emptyList()
+            }
+        }
+        launch()
+        click("pref_key_export")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, Uri.fromFile(tempFolder.newFile()))
+        controller.pause().stop().destroy()
+        chooseAppLanguage("fr")
+
+        read.complete(Unit)
+        awaitToast()
+
+        assertEquals(french(R.string.export_message_success), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
     fun aSecondImportIsBlockedWhileTheFirstRunsAfterSettingsWasReopened() {
         val blocked = blockedImport()
         try {
@@ -976,6 +1019,18 @@ class PreferencesFragmentTest {
         idle()
 
         assertEquals(activity.getString(R.string.export_message_failure), ShadowToast.getTextOfLatestToast())
+    }
+
+    // Writes the record AppCompat keeps of the language picked below Android 13. Call it once the screen is gone:
+    // Robolectric gives a screen and the application one set of resources, so a screen applying it would translate both.
+    private fun chooseAppLanguage(tag: String) =
+        AppLocalesStorageHelper.persistLocales(activity.applicationContext, tag)
+
+    private fun french(@StringRes id: Int): String {
+        val configuration = Configuration(activity.resources.configuration).apply { setLocale(Locale.FRENCH) }
+        val french = activity.createConfigurationContext(configuration).getString(id)
+        assertNotEquals("no French translation", activity.getString(id), french)
+        return french
     }
 
     private fun launch(needsAuthorization: Boolean = false) {

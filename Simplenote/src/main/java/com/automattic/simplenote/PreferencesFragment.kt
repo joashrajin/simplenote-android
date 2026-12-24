@@ -14,6 +14,7 @@ import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.annotation.StringRes
 import androidx.core.app.ShareCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.ListPreference
 import androidx.preference.Preference
@@ -554,7 +555,9 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         length: Int = Toast.LENGTH_SHORT,
         context: Context = requireContext(),
     ) {
-        Toast.makeText(context, context.getString(stringId), length).show()
+        // Before Android 13 the app language reaches screens, not the application context some of these are read with
+        val text = ContextCompat.getContextForLanguage(context).getString(stringId)
+        Toast.makeText(context, text, length).show()
     }
 
     internal class DeleteAccountRequestHandlerImpl(fragment: PreferencesFragment) : DeleteAccountRequestHandler {

@@ -72,6 +72,8 @@ class SimperiumAccountRepositoryTest {
 
     @Before
     fun setUp() {
+        val restoredNotes = preferencesWith(editor())
+        whenever(context.getSharedPreferences("restored_notes", Context.MODE_PRIVATE)).thenReturn(restoredNotes)
         repository = repository()
     }
 

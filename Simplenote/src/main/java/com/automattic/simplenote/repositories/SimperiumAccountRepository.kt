@@ -16,6 +16,7 @@ import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WordPressTokenStore
 import com.simperium.Simperium
 import com.simperium.android.AndroidClient
@@ -77,6 +78,9 @@ class SimperiumAccountRepository @Inject constructor(
     override suspend fun loginWithToken(email: String?, token: String?) =
         withContext(NonCancellable + mainDispatcher) {
             authMutex.withLock {
+                // Before the token is there, so that nothing of the other account is sent with it.
+                removeRestoredNotesOfAnotherAccount(email)
+
                 // Manually authorize the user with Simperium
                 val user = simperium.user
                 user.accessToken = token
@@ -88,49 +92,69 @@ class SimperiumAccountRepository @Inject constructor(
                     putString(USER_ACCESS_TOKEN_PREFERENCE, user.accessToken)
                     putString(USER_EMAIL_PREFERENCE, user.email)
                 }
+                if (!token.isNullOrEmpty()) {
+                    RestoredNotes.forget(context)
+                }
             }
         }
+
+    override suspend fun prepareSignIn(email: String?) = withContext(NonCancellable + mainDispatcher) {
+        authMutex.withLock {
+            removeRestoredNotesOfAnotherAccount(email)
+        }
+    }
+
+    private fun removeRestoredNotesOfAnotherAccount(email: String?) {
+        if (RestoredNotes.isForAnotherAccount(context, email)) {
+            AppLog.add(Type.SYNC, "Removed restored notes of another account")
+            clearAccountData()
+        }
+    }
 
     override suspend fun logout() = withContext(NonCancellable + ioDispatcher) {
         authMutex.withLock {
             simperium.deauthorizeUser()
-
-            backgroundWrites.discardDuring {
-                accountBucket.reset()
-                notesBucket.reset()
-                tagsBucket.reset()
-                preferencesBucket.reset()
-            }
-
-            accountBucket.stop()
-            AppLog.add(Type.SYNC, "Stopped account bucket (AuthUtils)")
-            notesBucket.stop()
-            AppLog.add(Type.SYNC, "Stopped note bucket (AuthUtils)")
-            tagsBucket.stop()
-            AppLog.add(Type.SYNC, "Stopped tag bucket (AuthUtils)")
-            preferencesBucket.stop()
-            AppLog.add(Type.SYNC, "Stopped preference bucket (AuthUtils)")
-
+            clearAccountData()
             if (!WordPressTokenStore.from(context).clearTokenWithRetry()) {
                 AppLog.add(Type.AUTH, "Unable to clear WordPress token during logout")
             }
-            // Left behind only if the app was killed in the middle of a backup.
-            SimplenoteBackupAgent.clearLoginCopy(context)
+            RestoredNotes.forget(context)
+        }
+    }
 
-            // Remove WordPress sites
-            PreferenceManager.getDefaultSharedPreferences(context).edit {
-                remove(PrefUtils.PREF_WORDPRESS_SITES)
-            }
+    private fun clearAccountData() {
+        backgroundWrites.discardDuring {
+            accountBucket.reset()
+            notesBucket.reset()
+            tagsBucket.reset()
+            preferencesBucket.reset()
+        }
 
-            // Remove note scroll positions
-            context.getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE).edit {
-                clear()
-            }
+        accountBucket.stop()
+        AppLog.add(Type.SYNC, "Stopped account bucket (AuthUtils)")
+        notesBucket.stop()
+        AppLog.add(Type.SYNC, "Stopped note bucket (AuthUtils)")
+        tagsBucket.stop()
+        AppLog.add(Type.SYNC, "Stopped tag bucket (AuthUtils)")
+        preferencesBucket.stop()
+        AppLog.add(Type.SYNC, "Stopped preference bucket (AuthUtils)")
 
-            // Remove note last sync times
-            context.getSharedPreferences(SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE).edit {
-                clear()
-            }
+        // Left behind only if the app was killed in the middle of a backup.
+        SimplenoteBackupAgent.clearLoginCopy(context)
+
+        // Remove WordPress sites
+        PreferenceManager.getDefaultSharedPreferences(context).edit {
+            remove(PrefUtils.PREF_WORDPRESS_SITES)
+        }
+
+        // Remove note scroll positions
+        context.getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE).edit {
+            clear()
+        }
+
+        // Remove note last sync times
+        context.getSharedPreferences(SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE).edit {
+            clear()
         }
     }
 

@@ -6,6 +6,7 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.database.Cursor
 import android.net.Uri
 import android.os.Looper
@@ -14,7 +15,9 @@ import android.text.Spanned
 import android.text.style.URLSpan
 import android.webkit.MimeTypeMap
 import android.widget.TextView
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
+import androidx.core.app.AppLocalesStorageHelper
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceManager
@@ -51,6 +54,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -61,6 +65,7 @@ import org.junit.runner.RunWith
 import org.mockito.MockedStatic
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doSuspendableAnswer
@@ -80,6 +85,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -713,6 +719,109 @@ class PreferencesFragmentTest {
         }
     }
 
+    // Behaviour the Compose settings screen has to keep
+
+    @Test
+    fun firstOpenSavesTheXmlDefaults() {
+        val stored = PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+        // ScreenshotHarness.applyStyle stores a theme; drop it so this is a first open for every key.
+        stored.edit().remove(PrefUtils.PREF_THEME).commit()
+        val keys = listOf(PrefUtils.PREF_DETECT_LINKS, PrefUtils.PREF_THEME, FONT_SIZE_KEY, PrefUtils.PREF_SORT_ORDER)
+        keys.forEach { assertFalse(it, stored.contains(it)) }
+
+        launch()
+
+        assertTrue(stored.getBoolean(PrefUtils.PREF_DETECT_LINKS, false))
+        assertEquals("2", stored.getString(PrefUtils.PREF_THEME, null))
+        assertEquals("16", stored.getString(FONT_SIZE_KEY, null))
+        assertEquals("0", stored.getString(PrefUtils.PREF_SORT_ORDER, null))
+    }
+
+    @Test
+    fun firstOpenKeepsValuesAlreadyStored() {
+        val stored = PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+        stored.edit()
+            .putBoolean(PrefUtils.PREF_DETECT_LINKS, false)
+            .putString(FONT_SIZE_KEY, "20")
+            .putString(PrefUtils.PREF_SORT_ORDER, PrefUtils.ALPHABETICAL_ASCENDING.toString())
+            .commit()
+
+        launch()
+
+        assertFalse(stored.getBoolean(PrefUtils.PREF_DETECT_LINKS, true))
+        assertEquals("20", stored.getString(FONT_SIZE_KEY, null))
+        assertEquals(PrefUtils.ALPHABETICAL_ASCENDING.toString(), stored.getString(PrefUtils.PREF_SORT_ORDER, null))
+    }
+
+    @Test
+    fun fontDetectLinksAndSortTagsChangesSendNoAnalytics() {
+        launch()
+        val font = preference<ListPreference>(FONT_SIZE_KEY)
+        val detectLinks = preference<SwitchPreferenceCompat>(PrefUtils.PREF_DETECT_LINKS)
+        val sortTags = preference<SwitchPreferenceCompat>(PrefUtils.PREF_SORT_TAGS_ALPHA)
+
+        assertTrue(font.callChangeListener("20"))
+        font.value = "20"
+        assertTrue(detectLinks.callChangeListener(false))
+        detectLinks.isChecked = false
+        assertTrue(sortTags.callChangeListener(true))
+        sortTags.isChecked = true
+        idle()
+
+        val stored = PreferenceManager.getDefaultSharedPreferences(activity)
+        assertEquals("20", stored.getString(FONT_SIZE_KEY, null))
+        assertFalse(stored.getBoolean(PrefUtils.PREF_DETECT_LINKS, true))
+        assertTrue(stored.getBoolean(PrefUtils.PREF_SORT_TAGS_ALPHA, false))
+        analytics.verify({ AnalyticsTracker.track(any(), anyOrNull(), anyOrNull()) }, never())
+        analytics.verify({ AnalyticsTracker.track(any(), anyOrNull(), anyOrNull(), anyOrNull()) }, never())
+        analytics.verify({ AnalyticsTracker.track(any()) }, never())
+        analytics.verify({ AnalyticsTracker.track(any(), anyOrNull<Map<String, *>>()) }, never())
+    }
+
+    // The link in the summary is not what opens the page: the preference's XML intent opens it from anywhere on the
+    // row, and the fragment sets no click listener of its own.
+    @Test
+    fun theWholeCookieRowOpensTheCookiePolicy() {
+        launch()
+        val cookies = preference<Preference>("pref_key_analytics_enabled_summary")
+        assertNull(cookies.onPreferenceClickListener)
+
+        cookies.performClick()
+
+        val started = shadowOf(activity).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, started.action)
+        assertEquals(Uri.parse("https://automattic.com/cookies"), started.data)
+    }
+
+    @Test
+    fun authorizedStatusLeavesTheAccountEmailSummaryAsItWas() {
+        user.stub { on { email } doReturn null }
+        launch(needsAuthorization = true)
+        val authenticate = preference<Preference>("pref_key_authenticate")
+        assertNull(authenticate.summary)
+
+        user.stub { on { email } doReturn EMAIL }
+        fragment.onUserStatusChange(User.Status.AUTHORIZED)
+        idle()
+
+        assertEquals(activity.getString(R.string.log_out), authenticate.title)
+        assertNull(authenticate.summary)
+    }
+
+    // NotesActivity registers both listeners in onCreate only. Settings replaces them and never clears or hands them
+    // back, so Simperium keeps calling the fragment after Settings closes.
+    @Test
+    fun simperiumListenersStayWithTheFragmentAfterSettingsCloses() {
+        launch()
+
+        controller.pause().stop().destroy()
+
+        verify(simperium).setUserStatusChangeListener(fragment)
+        verify(simperium).setOnUserCreatedListener(fragment)
+        verify(simperium, times(1)).setUserStatusChangeListener(anyOrNull())
+        verify(simperium, times(1)).setOnUserCreatedListener(anyOrNull())
+    }
+
     // Document results
 
     @Test
@@ -911,6 +1020,44 @@ class PreferencesFragmentTest {
     }
 
     @Test
+    @Config(sdk = [32])
+    fun beforeAndroid13TheImportMessageIsInTheAppLanguageAfterSettingsClosed() {
+        val blocked = blockedImport()
+        launch()
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        assertTrue(blocked.saving.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        controller.pause().stop().destroy()
+        chooseAppLanguage("fr")
+
+        finishImport(blocked)
+
+        assertEquals(french(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    @Config(sdk = [32])
+    fun beforeAndroid13TheExportMessageIsInTheAppLanguageAfterSettingsClosed() {
+        val read = CompletableDeferred<Unit>()
+        notesRepository.stub {
+            onBlocking { allNotesForExport() } doSuspendableAnswer {
+                read.await()
+                emptyList()
+            }
+        }
+        launch()
+        click("pref_key_export")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, Uri.fromFile(tempFolder.newFile()))
+        controller.pause().stop().destroy()
+        chooseAppLanguage("fr")
+
+        read.complete(Unit)
+        awaitToast()
+
+        assertEquals(french(R.string.export_message_success), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
     fun aSecondImportIsBlockedWhileTheFirstRunsAfterSettingsWasReopened() {
         val blocked = blockedImport()
         try {
@@ -1029,6 +1176,18 @@ class PreferencesFragmentTest {
         idle()
 
         assertEquals(activity.getString(R.string.export_message_failure), ShadowToast.getTextOfLatestToast())
+    }
+
+    // Writes the record AppCompat keeps of the language picked below Android 13. Call it once the screen is gone:
+    // Robolectric gives a screen and the application one set of resources, so a screen applying it would translate both.
+    private fun chooseAppLanguage(tag: String) =
+        AppLocalesStorageHelper.persistLocales(activity.applicationContext, tag)
+
+    private fun french(@StringRes id: Int): String {
+        val configuration = Configuration(activity.resources.configuration).apply { setLocale(Locale.FRENCH) }
+        val french = activity.createConfigurationContext(configuration).getString(id)
+        assertNotEquals("no French translation", activity.getString(id), french)
+        return french
     }
 
     private fun launch(needsAuthorization: Boolean = false) {
@@ -1163,6 +1322,7 @@ class PreferencesFragmentTest {
     private companion object {
         const val EMAIL = "user@example.com"
         const val TOKEN = "token"
+        const val FONT_SIZE_KEY = "pref_key_font_size"
         const val DOCUMENTS_AUTHORITY = "com.automattic.simplenote.test.documents"
         const val IMPORT_TIMEOUT_SECONDS = 5L
         val COMPONENT_PACKAGE =

@@ -150,6 +150,9 @@ class ScreenshotAccountRepository : AccountRepository {
     override suspend fun loginWithToken(email: String?, token: String?) {
         tokenLogins += email to token
     }
+    override suspend fun prepareSignIn(email: String?) {
+        preparedSignIns += email
+    }
     override suspend fun logout() = Unit
     override fun accountChanges(): Flow<AccountStatus> = emptyFlow()
     override suspend fun verificationStatus(): AccountStatus = AccountStatus.Unknown
@@ -163,6 +166,8 @@ class ScreenshotAccountRepository : AccountRepository {
 
         /** Every [loginWithToken] call as (email, token), for tests that check sign-in. */
         val tokenLogins = mutableListOf<Pair<String?, String?>>()
+
+        val preparedSignIns = mutableListOf<String?>()
     }
 }
 

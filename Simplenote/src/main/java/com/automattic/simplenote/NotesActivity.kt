@@ -90,6 +90,7 @@ import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.PendingShareStore
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TagUtils
@@ -525,7 +526,8 @@ class NotesActivity :
                     "note_list_widget_tapped"
                 )
             } else if (BundleCompat.getSerializable(intent.extras!!, KEY_LIST_WIDGET_CLICK, Stat::class.java)
-                == NOTE_LIST_WIDGET_BUTTON_TAPPED && !mHasTappedNoteListWidgetButton
+                == NOTE_LIST_WIDGET_BUTTON_TAPPED && !mHasTappedNoteListWidgetButton &&
+                !RestoredNotes.isAwaitingSignIn(this)
             ) {
                 mHasTappedNoteListWidgetButton = true
                 AnalyticsTracker.track(
@@ -1145,7 +1147,8 @@ class NotesActivity :
         }
         val isAwaitingUnlock = isUnlockPending()
         if (!isAwaitingUnlock) {
-            setNoteListHidden(false)
+            // Restored notes stay out of sight until their account has signed in.
+            setNoteListHidden(RestoredNotes.isAwaitingSignIn(this))
         }
         mIsNoteListAwaitingUnlock = isAwaitingUnlock
     }
@@ -2052,27 +2055,37 @@ class NotesActivity :
         if (mIsLoggingOut) {
             return
         }
+        if (RestoredNotes.isAwaitingSignIn(this)) {
+            // A logout would empty the store, where restored notes wait for their account.
+            WidgetUtils.updateNoteWidgets(this)
+            finishStartingLoginActivity()
+            return
+        }
         mIsLoggingOut = true
         // Clear account-specific data
         AuthUtils.logOut(this) {
             mIsLoggingOut = false
-            // The pane still shows a note of the account that just logged out.
-            mIsFirstNotePending = true
-
-            // A NOT_AUTHORIZED status can reach here through runOnUiThread after the activity is
-            // gone. The login launcher is unregistered once the activity is destroyed, and launching
-            // it then throws, so only the logout runs; the next NotesActivity re-checks auth in onResume.
-            if (isFinishing || isDestroyed) {
-                return@logOut
-            }
-
-            // The next account gets neither this one's search, with its tag chip, nor its text as a recent search.
-            mSearchMenuItem?.takeIf { it.isActionViewExpanded }?.collapseActionView()
-
-            val intent = Intent(this@NotesActivity, SimplenoteAuthenticationActivity::class.java)
-            mLoginLauncher.launch(intent)
-            mIsLoginScreenOpen = true
+            finishStartingLoginActivity()
         }
+    }
+
+    private fun finishStartingLoginActivity() {
+        // The pane still shows a note of the account that just logged out.
+        mIsFirstNotePending = true
+
+        // A NOT_AUTHORIZED status can reach here through runOnUiThread after the activity is
+        // gone. The login launcher is unregistered once the activity is destroyed, and launching
+        // it then throws, so only the logout runs; the next NotesActivity re-checks auth in onResume.
+        if (isFinishing || isDestroyed) {
+            return
+        }
+
+        // The next account gets neither this one's search, with its tag chip, nor its text as a recent search.
+        mSearchMenuItem?.takeIf { it.isActionViewExpanded }?.collapseActionView()
+
+        val intent = Intent(this@NotesActivity, SimplenoteAuthenticationActivity::class.java)
+        mLoginLauncher.launch(intent)
+        mIsLoginScreenOpen = true
     }
 
     // The note list opens the editor through here so that the result comes back to this activity.

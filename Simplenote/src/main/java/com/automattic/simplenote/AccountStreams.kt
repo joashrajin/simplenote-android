@@ -43,6 +43,13 @@ object AccountStreams {
     }
 
     @JvmStatic
+    fun prepareSignIn(repository: AccountRepository, email: String?) {
+        CoroutineScope(Dispatchers.Main.immediate).launch {
+            repository.prepareSignIn(email)
+        }
+    }
+
+    @JvmStatic
     @JvmOverloads
     fun logOut(
         repository: AccountRepository,

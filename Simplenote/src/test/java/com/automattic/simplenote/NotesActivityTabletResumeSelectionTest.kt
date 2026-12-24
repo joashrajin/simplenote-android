@@ -153,6 +153,40 @@ class NotesActivityTabletResumeSelectionTest {
         waitUntil("the pane shows the linked note") { paneKey() == THIRD_KEY && activatedKey() == THIRD_KEY }
     }
 
+    @Test
+    fun recreatingNotesKeepsThePreviewInThePane() {
+        openNotesWithThePreviewOfTheSecond()
+
+        controller.recreate()
+        waitUntil("the recreated pane loads the note") { paneKey() == SECOND_KEY }
+        settle()
+
+        assertEquals(true, ReflectionHelpers.getField(controller.get(), "mIsShowingMarkdown"))
+    }
+
+    @Test
+    fun restoringNotesAfterProcessDeathKeepsThePreviewInThePane() {
+        openNotesWithThePreviewOfTheSecond()
+
+        reopenAfterProcessDeath("+land")
+        waitUntil("the restored pane loads the note") { paneKey() == SECOND_KEY }
+        settle()
+
+        assertEquals(true, ReflectionHelpers.getField(controller.get(), "mIsShowingMarkdown"))
+    }
+
+    private fun openNotesWithThePreviewOfTheSecond() {
+        val note = application.mBuckets.notes.get(SECOND_KEY)
+        note.isMarkdownEnabled = true
+        note.isPreviewEnabled = true
+        note.save()
+        settle()
+        openNotes()
+        selectInList(SECOND_KEY)
+        settle()
+        assertEquals(true, ReflectionHelpers.getField(controller.get(), "mIsShowingMarkdown"))
+    }
+
     // An editor above the note list asks for this when the tablet turns to two panes.
     @Test
     fun aNoteBackFromAnEditorOpensInThePaneWithTheTagStillSelected() {

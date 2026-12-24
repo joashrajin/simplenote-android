@@ -9,7 +9,9 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.database.Cursor
 import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
+import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.text.Spanned
 import android.text.style.URLSpan
@@ -84,6 +86,8 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -770,6 +774,88 @@ class PreferencesFragmentTest {
         verify(simperium, times(1)).setOnUserCreatedListener(anyOrNull())
     }
 
+    // A new process
+
+    @Test
+    fun theImportFileChosenInANewProcessIsImported() {
+        val note = mock<Note> { on { tags } doReturn arrayListOf() }
+        whenever(notesRepository.noteForImport("imported note\n")).thenReturn(note)
+        launch()
+        click("pref_key_import")
+        val request = shadowOf(activity).nextStartedActivityForResult.requestCode
+        val uri = fileUri("notes.txt", "imported note")
+
+        restoreInANewProcess { deliverResult(request, uri) }
+        awaitToast()
+
+        verify(notesRepository).saveImportedNote(note)
+        assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun theExportFileChosenInANewProcessIsWritten() {
+        val active = note("a", "Alpha")
+        notesRepository.stub { onBlocking { allNotesForExport() } doReturn listOf(active) }
+        val file = tempFolder.newFile("export.json")
+        launch()
+        click("pref_key_export")
+        val request = shadowOf(activity).nextStartedActivityForResult.requestCode
+
+        restoreInANewProcess { deliverResult(request, Uri.fromFile(file)) }
+        awaitToast()
+
+        assertEquals(1, JSONObject(file.readText()).getJSONArray("activeNotes").length())
+        assertEquals(activity.getString(R.string.export_message_success), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun theOpenSortDialogWorksInANewProcess() {
+        launch()
+        fragment.onDisplayPreferenceDialog(preference<Preference>(SORT_KEY))
+        idle()
+
+        restoreInANewProcess {}
+
+        val dialog = latestAlertDialog()
+        assertTrue(dialog.isShowing)
+        shadowOf(dialog.listView).performItemClick(3)
+        idle()
+        assertFalse(dialog.isShowing)
+        assertEquals(3, preference<androidx.preference.ListPreference>(SORT_KEY).run { findIndexOfValue(value) })
+    }
+
+    private fun restoreInANewProcess(beforeResume: () -> Unit) {
+        val state = Bundle()
+        controller.pause().stop().saveInstanceState(state).destroy()
+        val parcel = Parcel.obtain()
+        parcel.writeBundle(state)
+        parcel.setDataPosition(0)
+        val copy = parcel.readBundle(javaClass.classLoader)!!
+        parcel.recycle()
+
+        controller = Robolectric.buildActivity(PreferencesActivity::class.java).create(copy)
+        activity = controller.get()
+        fragment = activity.supportFragmentManager.findFragmentByTag("tag_preferences") as PreferencesFragment
+        fragment.mSimperium = simperium
+        fragment.mPreferencesBucket = preferencesBucket
+        fragment.notesRepository = notesRepository
+        fragment.tagsRepository = tagsRepository
+        controller.start().restoreInstanceState(copy).postCreate(copy)
+        beforeResume()
+        controller.resume().visible()
+        idle()
+    }
+
+    private fun deliverResult(request: Int, uri: Uri) {
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            activity,
+            "onActivityResult",
+            ClassParameter.from(Int::class.javaPrimitiveType, request),
+            ClassParameter.from(Int::class.javaPrimitiveType, Activity.RESULT_OK),
+            ClassParameter.from(Intent::class.java, Intent().setData(uri)),
+        )
+    }
+
     // Document results
 
     @Test
@@ -1270,6 +1356,7 @@ class PreferencesFragmentTest {
     private companion object {
         const val EMAIL = "user@example.com"
         const val TOKEN = "token"
+        const val SORT_KEY = "pref_key_sort_order"
         const val FONT_SIZE_KEY = "pref_key_font_size"
         const val DOCUMENTS_AUTHORITY = "com.automattic.simplenote.test.documents"
         const val IMPORT_TIMEOUT_SECONDS = 5L

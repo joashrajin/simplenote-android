@@ -1,0 +1,58 @@
+name: Scratch tests
+on:
+  push:
+    branches: ['joashrajin/scratch-ci/**']
+permissions:
+  contents: read
+jobs:
+  run:
+    name: Scratch ${{ matrix.copy }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version-file: '.java-version'
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      # Robolectric downloads its android-all jars from Maven Central at test time and fails the run when
+      # that download does. Gradle's cache does not cover them. The jars are saved only after the tests pass,
+      # so a run whose download failed part way never stores an incomplete set. The v2 key leaves behind the
+      # robolectric- entries that were saved after failed runs.
+      - name: Restore Robolectric jars cache
+        id: robolectric-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-v2-${{ hashFiles('build.gradle') }}
+          restore-keys: robolectric-v2-
+
+      # verifyRoborazziDebug runs :Simplenote:testDebugUnitTest with Roborazzi verification enabled,
+      # executing all unit tests and screenshot goldens in a single pass.
+      - name: Gradle
+        run: |
+          ./gradlew --stacktrace :Simplenote:testDebugUnitTest --tests \*EditorBackInANewProcessTest --tests \*EditorRebuiltDuringAChangeTest --tests \*CollaboratorsScreenRebuiltTest --tests \*ListProcessKillTest --tests \*LoginLinkDialogRestoreTest --tests \*PasscodeScreenRestoreTest --tests \*NotesActivityTabletResumeSelectionTest --tests \*PreferencesFragmentTest 
+      - name: Results
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as E
+          n = f = s = 0
+          for p in glob.glob('*/build/test-results/**/TEST-*.xml', recursive=True):
+              for c in E.parse(p).getroot().iter('testcase'):
+                  n += 1
+                  s += c.find('skipped') is not None
+                  for e in list(c.findall('failure')) + list(c.findall('error')):
+                      f += 1
+                      print('@@ FAILED', c.get('classname'), c.get('name'))
+                      print('\n'.join('@@   ' + l[:300] for l in (e.text or '').splitlines()[:12]))
+          print(f'@@ {n} tests, {f} failed, {s} skipped')
+          PY

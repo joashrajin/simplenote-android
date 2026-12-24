@@ -9,10 +9,10 @@ import com.automattic.simplenote.models.MAX_READ_ATTEMPTS
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.models.NoteMarks
+import com.automattic.simplenote.models.OldIndexMarks
 import com.automattic.simplenote.models.READ_RETRY_DELAY_MILLIS
 import com.automattic.simplenote.models.Suggestion
 import com.automattic.simplenote.models.isCausedByChangedRows
-import com.automattic.simplenote.models.readOldIndexMarks
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
@@ -222,11 +222,12 @@ class NoteListViewModel @Inject constructor(
     ): NoteListUpdate {
         val keys = search.keys
         val items = ArrayList<NoteListItem>(keys.size)
+        val oldIndexMarks = OldIndexMarks()
         var firstRows = 0
         // A list that isn't showing yet shows its first rows at once. One that is stays until all of it is read again.
         if (_noteList.value?.request != list && keys.size > FIRST_ROWS) {
             firstRows = FIRST_ROWS
-            items += readRows(search, keys.subList(0, firstRows))
+            items += readRows(search, keys.subList(0, firstRows), oldIndexMarks)
             currentCoroutineContext().ensureActive()
             _noteList.value =
                 NoteListUpdate(ArrayList(items), searchSnapshot, fromNavSelect, list, isPartial = true)
@@ -234,17 +235,20 @@ class NoteListViewModel @Inject constructor(
             delay(REST_DELAY_MILLIS)
         }
         for (chunk in keys.subList(firstRows, keys.size).chunked(REST_CHUNK_ROWS)) {
-            items += readRows(search, chunk)
+            items += readRows(search, chunk, oldIndexMarks)
         }
         return NoteListUpdate(items, searchSnapshot, fromNavSelect && firstRows == 0, list)
     }
 
-    private suspend fun readRows(search: TextSearch, keys: List<String>): List<NoteListItem> {
-        val rows = readCursorItems(search.rows(keys)).associateBy { it.simperiumKey }
+    private suspend fun readRows(search: TextSearch, keys: List<String>, marks: OldIndexMarks): List<NoteListItem> {
+        val rows = readCursorItems(search.rows(keys), marks).associateBy { it.simperiumKey }
         return keys.mapNotNull(rows::get)
     }
 
-    internal suspend fun readCursorItems(cursor: Bucket.ObjectCursor<Note>): List<NoteListItem> {
+    internal suspend fun readCursorItems(
+        cursor: Bucket.ObjectCursor<Note>,
+        oldMarks: OldIndexMarks = OldIndexMarks(),
+    ): List<NoteListItem> {
         var enteredUse = false
         return try {
             withContext(ioDispatcher) {
@@ -274,7 +278,7 @@ class NoteListViewModel @Inject constructor(
                         -1
                     }
 
-                    val oldIndexMarks = lazy { readOldIndexMarks(activeCursor) }
+                    val oldIndexMarks = lazy { oldMarks.of(activeCursor) }
 
                     while (activeCursor.moveToNext()) {
                         ensureActive()

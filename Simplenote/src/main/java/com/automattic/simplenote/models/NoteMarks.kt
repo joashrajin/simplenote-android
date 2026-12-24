@@ -12,6 +12,13 @@ data class NoteMarks(
     val isPreviewEnabled: Boolean = false,
 )
 
+/** One scan of an old index for all the cursors of one load. */
+class OldIndexMarks {
+    private var marks: Map<String, NoteMarks>? = null
+
+    fun of(cursor: Cursor): Map<String, NoteMarks>? = marks ?: readOldIndexMarks(cursor)?.also { marks = it }
+}
+
 /**
  * The marks of the notes in [cursor]'s database, for rows whose index is from before it had columns for them, as after
  * an update until the reindex has reached a note. They are not guesses: Simperium has always indexed every property of

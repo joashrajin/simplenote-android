@@ -99,7 +99,6 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private var floatingActionButton: FloatingActionButton? = null
     private var isCondensedNoteList = false
     private var activateOnItemClickEnabled = false
-    private var longClickable = true
     private var pendingSelectFirstNote = false
     private var list: RecyclerView? = null
     private lateinit var searchChipStrip: View
@@ -175,7 +174,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     override fun onNoteLongClick(item: NoteListItem, position: Int): Boolean {
-        if (!isAdded || !longClickable) {
+        if (!isAdded) {
             return false
         }
 
@@ -1195,15 +1194,6 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
-    fun setLongClickable(longClickable: Boolean) {
-        this.longClickable = longClickable
-        if (!longClickable) {
-            actionMode?.finish()
-        }
-    }
-
-    fun isLongClickable(): Boolean = longClickable
-
     fun setActivateOnItemClick(activateOnItemClick: Boolean) {
         activateOnItemClickEnabled = activateOnItemClick
         if (!activateOnItemClick) {
@@ -1438,7 +1428,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val popup = PopupMenu(context, view, Gravity.END)
         popup.menuInflater.inflate(R.menu.bulk_edit, popup.menu)
 
-        if (noteItem.isDeleted || !longClickable) {
+        if (noteItem.isDeleted) {
             popup.menu.removeItem(R.id.menu_pin)
             popup.menu.removeItem(R.id.menu_link)
             popup.menu.findItem(R.id.menu_trash)?.setTitle(R.string.restore)

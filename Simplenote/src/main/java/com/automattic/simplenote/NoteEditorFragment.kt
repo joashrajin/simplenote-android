@@ -49,7 +49,6 @@ import androidx.core.view.MenuCompat
 import androidx.core.view.MenuProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
@@ -2292,30 +2291,6 @@ class NoteEditorFragment :
         mIsKeyboardVisible = false
 
         registerKeyboardStateFocusListener()
-
-        ViewCompat.setWindowInsetsAnimationCallback(
-            mRootView!!,
-            object : WindowInsetsAnimationCompat.Callback(
-                WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE
-            ) {
-                override fun onProgress(
-                    insets: WindowInsetsCompat,
-                    runningAnimations: List<WindowInsetsAnimationCompat>
-                ): WindowInsetsCompat {
-                    return insets
-                }
-
-                override fun onEnd(animation: WindowInsetsAnimationCompat) {
-                    super.onEnd(animation)
-                    if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
-                        mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
-                        if (isResumed && mContentEditText != null && mContentEditText!!.hasWindowFocus()) {
-                            mKeyboardState.commitPendingDismissal()
-                        }
-                    }
-                }
-            }
-        )
 
         ViewCompat.setOnApplyWindowInsetsListener(mRootView!!) { _, windowInsets ->
             val isKeyboardVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())

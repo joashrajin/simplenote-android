@@ -30,6 +30,11 @@ class SearchStatements<T : Syncable>(
         return database.rawQuery(columns(builder) + builder.mStatement, builder.mArgs, signal)
     }
 
+    /** Whether a note is stored, without reading its data, which can be too long to read. */
+    fun isStored(key: String): Boolean =
+        database.rawQuery("SELECT 1 FROM objects WHERE bucket = ? AND key = ?", arrayOf(bucketName, key))
+            .use { it.moveToFirst() }
+
     /** The note as Simperium's own cursor would give it, or null if it isn't stored or is too long to read. */
     fun storedNote(key: String): T? = try {
         store.get(key)

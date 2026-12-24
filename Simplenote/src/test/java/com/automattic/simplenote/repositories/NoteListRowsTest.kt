@@ -32,6 +32,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
@@ -139,17 +140,21 @@ class NoteListRowsTest {
             assertNull(key, repository.getStoredNote(key))
             assertNull(key, repository.lookUpNote(key))
         }
+        assertTrue(repository.isStored("synced"))
+        assertTrue(repository.isStored("unsynced"))
+        assertFalse(repository.isStored("never"))
         assertEquals(emptyList<Note>(), repository.setPinned(listOf("synced"), true))
         assertEquals(emptyList<Note>(), repository.setTrashed(listOf("synced"), true))
     }
 
     // There a window that a row does not fit is left empty, and reading from it fails.
     @Test
-    fun beforeApi28ARowTooLongShowsAsAnEmptyWindow() {
-        fun failure(row: Int) =
-            IllegalStateException("Couldn't read row $row, col 0 from CursorWindow. Make sure the Cursor is")
+    fun onAndroid81AndOlderARowTooLongShowsAsAnEmptyWindow() {
+        fun failure(row: Int, column: Int = 0) =
+            IllegalStateException("Couldn't read row $row, col $column from CursorWindow. Make sure the Cursor is")
 
         assertNull(nullIfTooLong<String> { throw failure(0) })
+        assertNull(nullIfTooLong<String> { throw failure(0, column = 3) })
         assertThrows(IllegalStateException::class.java) { nullIfTooLong<String> { throw failure(12) } }
         assertFalse(SQLiteBlobTooBigException().isCausedByChangedRows())
     }

@@ -1007,16 +1007,16 @@ class NoteEditorFragment :
             mIsCheckingStoredNote = true
             mSaveCount
         }
-        mNoteEditorStreams!!.loadNote(openNote.simperiumKey) { storedNote ->
+        mNoteEditorStreams!!.loadNoteOrWhetherGone(openNote.simperiumKey) { storedNote, isGone ->
             synchronized(mSaveLock) { mIsCheckingStoredNote = false }
             val isSavedSinceRead = synchronized(mSaveLock) { mSaveCount != saveCountBeforeRead }
 
             if (isSavedSinceRead) {
                 // The editor saved during the read, which may predate that save.
                 showNoteChangedWhileAway()
-            } else if (storedNote == null || mNotesBucket.hasDeleted(openNote.simperiumKey)) {
+            } else if (isGone || mNotesBucket.hasDeleted(openNote.simperiumKey)) {
                 closeDeletedNote(openNote.simperiumKey)
-            } else {
+            } else if (storedNote != null) {
                 showStoredNoteChangedWhileAway(storedNote)
             }
         }

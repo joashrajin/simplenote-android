@@ -178,6 +178,11 @@ class SimperiumNotesRepository @Inject constructor(
         getStoredOrSkip(key)
     }
 
+    override suspend fun isStored(key: String): Boolean = withContext(ioDispatcher) {
+        notesBucket.getUnstored(key) != null ||
+            searchDatabase.statements()?.isStored(key) ?: (getStoredOrSkip(key) != null)
+    }
+
     override suspend fun lookUpNote(key: String): Note? = withContext(ioDispatcher) {
         notesBucket.getUnstored(key) ?: try {
             nullIfTooLong { notesBucket.get(key) }

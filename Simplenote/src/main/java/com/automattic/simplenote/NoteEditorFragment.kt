@@ -1035,7 +1035,7 @@ class NoteEditorFragment :
         }
 
         leaveRemovedNote(isDeletedForGood = true)
-        hostActivity.finish()
+        hostActivity.close()
     }
 
     private fun showStoredNoteChangedWhileAway(storedNote: Note) {
@@ -1402,7 +1402,7 @@ class NoteEditorFragment :
                     return false
                 }
 
-                requireActivity().finish()
+                closeEditor()
                 true
             }
             else -> false
@@ -1544,7 +1544,16 @@ class NoteEditorFragment :
         // onPause save that follows finish() has nothing left to race it with.
         saveNote()
         NoteUtils.deleteNote(mNote, activity)
-        requireActivity().finish()
+        closeEditor()
+    }
+
+    private fun closeEditor() {
+        val hostActivity = requireActivity()
+        if (hostActivity is NoteEditorActivity) {
+            hostActivity.close()
+        } else {
+            hostActivity.finish()
+        }
     }
 
     fun clearMarkdown() {
@@ -1601,6 +1610,7 @@ class NoteEditorFragment :
 
         if (mNote != null) {
             mContentEditText?.clearFocus()
+            mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
             showHistorySheet()
         }
     }
@@ -2508,6 +2518,7 @@ class NoteEditorFragment :
             showNoteAfterHistory()
         }
         mIsHistoryPreviewActive = false
+        mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         dismissBottomSheet(findHistoryBottomSheet())
     }
 
@@ -2522,6 +2533,7 @@ class NoteEditorFragment :
         // another note, it holds that other note, and saving it would write the revision there.
         val isRevisionShown = mIsHistoryPreviewActive
         mIsHistoryPreviewActive = false
+        mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         dismissBottomSheet(findHistoryBottomSheet())
         // The restored revision is the user's choice even when it matches the text the editor last saved.
         mSyncedEditorContent = null
@@ -3549,7 +3561,7 @@ class NoteEditorFragment :
             mContentEditText!!.addTextChangedListener(this)
             setPlaceholderVisible(true)
         } else {
-            hostActivity.finish()
+            closeEditor()
         }
     }
 

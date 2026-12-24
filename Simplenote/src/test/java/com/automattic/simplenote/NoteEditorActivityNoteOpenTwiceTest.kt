@@ -1,20 +1,33 @@
 package com.automattic.simplenote
 
+import android.app.Activity
+import android.app.ActivityManager
+import android.content.ComponentName
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.os.Looper
 import android.view.View
 import android.webkit.WebView
 import android.widget.EditText
+import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_NOTE_TAPPED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_TAPPED
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.BrowserUtils
+import com.automattic.simplenote.utils.IntentUtils
+import com.automattic.simplenote.utils.NoteUtils
+import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
+import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
 import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.google.android.material.tabs.TabLayout
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -26,10 +39,14 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowAppTask
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
 import org.robolectric.shadows.ShadowWebView
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.time.Duration
 import java.util.Calendar
 import java.util.concurrent.CountDownLatch
 
@@ -70,6 +87,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
         changeInNewerEditor(older) { setMarkdown(it, true) }
         older.pause()
         settle()
+        waitForLateSaves()
 
         assertTrue(storedNote().isMarkdownEnabled)
     }
@@ -81,6 +99,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
         changeInNewerEditor(older) { setMarkdown(it, false) }
         older.pause()
         settle()
+        waitForLateSaves()
 
         assertEquals(false, storedNote().isMarkdownEnabled)
     }
@@ -107,6 +126,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
         ReflectionHelpers.callInstanceMethod<Unit>(editor(older), "saveNote")
 
         waitUntil("the typing is stored") { storedNote().content == NEW_CONTENT }
+        waitForLateSaves()
         assertTrue(storedNote().isMarkdownEnabled)
     }
 
@@ -119,6 +139,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
         editor(older).onTagAdded(TAG)
 
         waitUntil("the tag is stored") { storedNote().tags == listOf(TAG) }
+        waitForLateSaves()
         assertTrue(storedNote().isPinned)
     }
 
@@ -130,6 +151,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
         editor(older).onTagAdded(TAG)
 
         waitUntil("the tag is stored") { storedNote().tags == listOf(TAG) }
+        waitForLateSaves()
         assertTrue(storedNote().isDeleted)
     }
 
@@ -238,6 +260,7 @@ class NoteEditorActivityNoteOpenTwiceTest {
 
         assertTrue(older.get().isFinishing)
         settle()
+        waitForLateSaves()
         assertEquals(emptyList<String>(), storedContents())
         assertEquals(
             application.getString(R.string.note_deleted_elsewhere_while_editing),
@@ -268,8 +291,122 @@ class NoteEditorActivityNoteOpenTwiceTest {
         settle()
         editor.restart().resume()
         settle()
+        waitForLateSaves()
 
         assertEquals(emptyList<String>(), storedContents())
+    }
+
+    // A widget opens its note on top of the running app, where editors that links left can be below it.
+    @Test
+    fun backFromAWidgetsEditorGoesToTheRunningNoteListAndNotToTheEditorsBelow() {
+        val editor = storeAndOpenFromWidget(KEY_LIST_WIDGET_CLICK, root = NotesActivity::class.java)
+
+        editor.get().onBackPressedDispatcher.onBackPressed()
+
+        assertEquals(KEEPS_THE_NOTE_LIST, noteListStartedBy(editor).flags)
+        assertTrue(editor.get().isFinishing)
+    }
+
+    @Test
+    fun trashingANoteOpenedFromAWidgetShowsTheNoteList() {
+        val editor = storeAndOpenFromWidget(KEY_WIDGET_CLICK, root = NotesActivity::class.java)
+
+        trash(editor)
+
+        assertEquals(KEEPS_THE_NOTE_LIST, noteListStartedBy(editor).flags)
+        assertTrue(editor.get().isFinishing)
+        waitUntil("the note is in the trash") { storedNote().isDeleted }
+    }
+
+    // The app was not running: the widget's editor is all there is.
+    @Test
+    fun trashingANoteOpenedFromAWidgetWithNothingBelowShowsTheNoteList() {
+        val editor = storeAndOpenFromWidget(KEY_WIDGET_CLICK, root = NoteEditorActivity::class.java, isTaskRoot = true)
+
+        trash(editor)
+
+        assertEquals(Intent.FLAG_ACTIVITY_CLEAR_TOP, noteListStartedBy(editor).flags)
+        assertTrue(editor.get().isFinishing)
+    }
+
+    // A second tap on a widget can leave editors under the new one with no note list below them.
+    @Test
+    fun backFromAWidgetsEditorWithoutANoteListBelowReplacesTheTask() {
+        val editor = storeAndOpenFromWidget(KEY_WIDGET_CLICK, root = NoteEditorActivity::class.java)
+
+        editor.get().onBackPressedDispatcher.onBackPressed()
+
+        assertEquals(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+            noteListStartedBy(editor).flags
+        )
+    }
+
+    @Test
+    fun deletingForGoodANoteOpenedFromAWidgetShowsTheNoteList() {
+        val editor = storeAndOpenFromWidget(KEY_LIST_WIDGET_CLICK, root = NotesActivity::class.java)
+
+        NoteUtils.showDialogDeletePermanently(editor.get(), storedNote())
+        idle()
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+
+        waitUntil("the editor leaves") { editor.get().isFinishing }
+        assertEquals(KEEPS_THE_NOTE_LIST, noteListStartedBy(editor).flags)
+    }
+
+    @Test
+    fun aNoteDeletedForGoodElsewhereShowsTheNoteListFromAWidgetsEditor() {
+        val editor = storeAndOpenFromWidget(KEY_LIST_WIDGET_CLICK, root = NotesActivity::class.java)
+
+        storedNote().delete()
+        editor(editor).onNoteDeletedRemotely(NOTE_KEY)
+
+        waitUntil("the editor leaves") { editor.get().isFinishing }
+        assertEquals(KEEPS_THE_NOTE_LIST, noteListStartedBy(editor).flags)
+    }
+
+    @Test
+    fun trashingANoteOpenedFromALinkOnlyUncoversWhatIsBelow() {
+        storeAndOpenNote()
+        val linked = openNote()
+        shadowOf(linked.get()).setIsTaskRoot(false)
+
+        trash(linked)
+
+        assertNull(shadowOf(linked.get()).nextStartedActivity)
+        assertTrue(linked.get().isFinishing)
+    }
+
+    private fun storeAndOpenFromWidget(
+        click: String,
+        root: Class<out Activity>,
+        isTaskRoot: Boolean = false,
+    ): ActivityController<NoteEditorActivity> {
+        storeNote()
+        return openNote(isTaskRoot) { activity ->
+            val stat = if (click == KEY_WIDGET_CLICK) NOTE_WIDGET_NOTE_TAPPED else NOTE_LIST_WIDGET_NOTE_TAPPED
+            activity.intent.putExtra(click, stat)
+            val task = ShadowAppTask.newInstance()
+            Shadow.extract<ShadowAppTask>(task).setTaskInfo(
+                ActivityManager.RecentTaskInfo().apply {
+                    @Suppress("DEPRECATION")
+                    id = activity.taskId
+                    baseActivity = ComponentName(activity, root)
+                }
+            )
+            shadowOf(application.getSystemService(ActivityManager::class.java)).setAppTasks(listOf(task))
+        }
+    }
+
+    private fun trash(controller: ActivityController<NoteEditorActivity>) {
+        ReflectionHelpers.callInstanceMethod<Unit>(editor(controller), "deleteNote")
+    }
+
+    private fun noteListStartedBy(controller: ActivityController<NoteEditorActivity>): Intent {
+        val started = shadowOf(controller.get()).nextStartedActivity
+        assertNotNull("no screen was started", started)
+        assertEquals(IntentUtils.maybeAliasedIntent(application).component, started.component)
+        return started
     }
 
     private fun remoteChangeWhileTypingInTheNewerEditor(
@@ -301,6 +438,11 @@ class NoteEditorActivityNoteOpenTwiceTest {
         isMarkdownEnabled: Boolean = false,
         isPreviewEnabled: Boolean = false,
     ): ActivityController<NoteEditorActivity> {
+        storeNote(isMarkdownEnabled, isPreviewEnabled)
+        return openNote()
+    }
+
+    private fun storeNote(isMarkdownEnabled: Boolean = false, isPreviewEnabled: Boolean = false) {
         val note: Note = application.mBuckets.notes.newObject(NOTE_KEY)
         note.content = CONTENT
         note.isMarkdownEnabled = isMarkdownEnabled
@@ -309,18 +451,23 @@ class NoteEditorActivityNoteOpenTwiceTest {
         note.modificationDate = Calendar.getInstance().apply { add(Calendar.MINUTE, -1) }
         note.save()
         waitUntil("the note is stored") { storedNote().content == CONTENT }
-        return openNote()
     }
 
     // As SimplenoteLinkify opens a linked note.
-    private fun openNote(): ActivityController<NoteEditorActivity> {
+    private fun openNote(
+        isTaskRoot: Boolean? = null,
+        beforeCreate: (NoteEditorActivity) -> Unit = {},
+    ): ActivityController<NoteEditorActivity> {
         val note = storedNote()
         val intent = Intent(application, NoteEditorActivity::class.java)
             .putExtra(NoteEditorFragment.ARG_IS_FROM_WIDGET, false)
             .putExtra(NoteEditorFragment.ARG_ITEM_ID, NOTE_KEY)
             .putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, note.isMarkdownEnabled)
             .putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, note.isPreviewEnabled)
-        val controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
+        val controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent)
+        isTaskRoot?.let { shadowOf(controller.get()).setIsTaskRoot(it) }
+        beforeCreate(controller.get())
+        controller.setup()
         controllers.add(controller)
         waitUntil("the editor shows the note") {
             ReflectionHelpers.getField<Note?>(editor(controller), "mNote") != null &&
@@ -381,14 +528,10 @@ class NoteEditorActivityNoteOpenTwiceTest {
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
     // Lets the editors' reads and saves, which run in the background, finish.
-    private fun settle() {
-        val deadline = System.currentTimeMillis() + SETTLE_MILLIS
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            Thread.sleep(20)
-        }
-        idle()
-    }
+    private fun settle() = RobolectricTestSync.settle()
+
+    // A save that should not happen can also come late in real time, which settle() is too short to see.
+    private fun waitForLateSaves() = RobolectricTestSync.awaitQuiet(LATE_SAVE_QUIET)
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
@@ -403,14 +546,15 @@ class NoteEditorActivityNoteOpenTwiceTest {
     }
 
     companion object {
+        private val LATE_SAVE_QUIET = Duration.ofMillis(500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
-        private const val SETTLE_MILLIS = 500L
         private const val NOTE_KEY = "note-key"
         private const val CONTENT = "Linked from another note"
         private const val NEW_CONTENT = "Changed in the newer editor"
         private const val TAG = "work"
         private const val TAB_EDIT = 0
         private const val TAB_PREVIEW = 1
+        private const val KEEPS_THE_NOTE_LIST = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
 
         @JvmStatic
         @BeforeClass

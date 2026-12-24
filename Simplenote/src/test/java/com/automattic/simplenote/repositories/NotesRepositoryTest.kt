@@ -73,6 +73,7 @@ class NotesRepositoryTest {
     @Test
     fun setPreviewEnabledAppliesToAGhostNoteFoundByTheObjectStoreScan() = runTest {
         val note = ghostNote()
+        whenever(note.isMarkdownEnabled).thenReturn(true)
 
         repository.setPreviewEnabled("key1", true)
 

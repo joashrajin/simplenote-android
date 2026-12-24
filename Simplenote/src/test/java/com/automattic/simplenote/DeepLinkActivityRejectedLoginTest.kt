@@ -15,6 +15,7 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -32,6 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import java.time.Duration
 
 /**
  * A rejected login keeps the old account's token and notes until the note list logs out, while the account counts as
@@ -47,10 +49,11 @@ class DeepLinkActivityRejectedLoginTest {
 
     private var storedStatus = User.Status.NOT_AUTHORIZED
     private var storedEmail: String? = STORED_EMAIL
+    private var storedToken = "stored token"
     private val user = mock<User> {
         on { status } doAnswer { storedStatus }
         on { hasAccessToken() } doReturn true
-        on { accessToken } doReturn "stored token"
+        on { accessToken } doAnswer { storedToken }
         on { email } doAnswer { storedEmail }
     }
     private val simperium = mock<Simperium> { on { user } doReturn user }
@@ -123,12 +126,54 @@ class DeepLinkActivityRejectedLoginTest {
 
     // After a cold start the stored login counts as logged out until the server accepts it.
     @Test
-    fun aTokenLinkForTheSameAccountWhileTheStoredLoginIsUncheckedOnlyOpensTheApp() {
+    fun aTokenLinkForTheSameAccountKeepsAStoredLoginTheServerThenAccepts() {
         storedStatus = User.Status.UNKNOWN
-
         val activity = launch(tokenLink(STORED_EMAIL_UPPER_CASE_BASE64))
+        assertFalse(activity.isFinishing)
+
+        serverAnswers(User.Status.AUTHORIZED)
 
         assertOpenedTheNoteListWithoutLoggingIn(activity)
+    }
+
+    @Test
+    fun aTokenLinkForTheSameAccountLogsInWhenTheServerThenRefusesTheStoredLogin() {
+        storedStatus = User.Status.UNKNOWN
+        val activity = launch(tokenLink(STORED_EMAIL_UPPER_CASE_BASE64))
+
+        serverAnswers(User.Status.NOT_AUTHORIZED)
+        confirm()
+
+        assertEquals(
+            listOf<Pair<String?, String?>>(STORED_EMAIL_UPPER_CASE to TOKEN),
+            ScreenshotAccountRepository.tokenLogins
+        )
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    fun aTokenLinkForTheSameAccountKeepsAStoredLoginTheServerCannotCheck() {
+        storedStatus = User.Status.UNKNOWN
+        val activity = launch(tokenLink(STORED_EMAIL_UPPER_CASE_BASE64))
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
+
+        assertOpenedTheNoteListWithoutLoggingIn(activity)
+    }
+
+    @Test
+    fun aTokenLinkForAnotherAccountLogsInWhenTheStoredTokenIsEmpty() {
+        storedStatus = User.Status.UNKNOWN
+        storedToken = ""
+        val activity = launch(tokenLink(OTHER_EMAIL_BASE64))
+
+        confirm()
+
+        assertEquals(
+            listOf<Pair<String?, String?>>("other@example.com" to TOKEN),
+            ScreenshotAccountRepository.tokenLogins
+        )
+        assertTrue(activity.isFinishing)
     }
 
     @Test
@@ -156,6 +201,11 @@ class DeepLinkActivityRejectedLoginTest {
             STORED_EMAIL_UPPER_CASE,
             started.getStringExtra(SimplenoteAuthenticationActivity.KEY_MAGIC_LINK_AUTH_KEY)
         )
+    }
+
+    private fun serverAnswers(status: User.Status) {
+        storedStatus = status
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
     }
 
     private fun confirm() {

@@ -1,13 +1,13 @@
 package com.simperium.android
 
 import android.database.Cursor
+import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import android.os.CancellationSignal
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketSchema
 import com.simperium.client.Query
 import com.simperium.client.Syncable
-import org.json.JSONException
-import org.json.JSONObject
 
 /**
  * The SQL that Simperium builds for a query, without each note's stored data. With it, SQLite gets through a few
@@ -30,20 +30,14 @@ class SearchStatements<T : Syncable>(
         return database.rawQuery(columns(builder) + builder.mStatement, builder.mArgs)
     }
 
-    /** The note as Simperium's own cursor would give it, or null if it isn't stored. */
-    fun storedNote(key: String): T? = database.rawQuery(
-        "SELECT data FROM `objects` WHERE bucket = ? AND key = ?",
-        arrayOf(bucketName, key),
-    ).use { cursor ->
-        if (!cursor.moveToFirst()) {
-            return null
-        }
-        val data = try {
-            JSONObject(cursor.getString(0))
-        } catch (_: JSONException) {
-            JSONObject()
-        }
-        schema.buildWithDefaults(key, data)
+    /** The note as Simperium's own cursor would give it, or null if it isn't stored or is too long to read. */
+    fun storedNote(key: String): T? = try {
+        store.get(key)
+    } catch (_: BucketObjectMissingException) {
+        null
+    } catch (_: SQLException) {
+        // Longer than a cursor window, which the bucket's own get() takes for a missing note.
+        null
     }
 
     /** The docid of its text and the key of each match, in the query's order. A key can come up more than once. */

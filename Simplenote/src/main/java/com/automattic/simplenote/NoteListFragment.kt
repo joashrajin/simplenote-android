@@ -1449,12 +1449,6 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     fun searchNotes(searchString: String, isSubmit: Boolean) {
-        // Cleared, the whole list is read, which what a search didn't find says nothing about.
-        val isFoundNothing = currentItems.isEmpty() && !currentRequest?.rawSearch.isNullOrBlank()
-        if (searchString.isBlank() && isFoundNothing) {
-            emptyView?.visibility = View.GONE
-            loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
-        }
         mViewModel.searchNotes(searchString, isSubmit)
         renderSearchChips()
     }

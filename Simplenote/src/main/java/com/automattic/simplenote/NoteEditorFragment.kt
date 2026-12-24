@@ -958,7 +958,8 @@ class NoteEditorFragment :
 
         val typedTag = mTagInput!!.text.toString()
         viewModel!!.update(note)
-        mTagInput!!.setText(typedTag)
+        // Setting text that has a space in it adds what stands before the space as a tag.
+        mTagInput!!.setText(typedTag.trimStart())
         mTagInput!!.setSelection(mTagInput!!.length())
     }
 

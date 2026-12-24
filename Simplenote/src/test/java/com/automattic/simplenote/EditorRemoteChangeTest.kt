@@ -673,6 +673,22 @@ class EditorRemoteChangeTest {
     }
 
     @Test
+    fun aHalfTypedTagAfterASpaceIsNotAddedByAChange() {
+        app.open(NOTE)
+        tagInput().requestFocus()
+        tagInput().append(" ")
+        tagInput().append("wor")
+
+        // New tags make new chips, and the half-typed tag is set in the field again.
+        app.changeNoteElsewhere({ it.put("tags", JSONArray(listOf("office"))) })
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEquals(listOf("office"), app.serverTags())
+        assertEquals("wor", tagInput().text.toString())
+    }
+
+    @Test
     fun aStoppedEditorDoesNotWriteAnEarlierChangeOverALaterOne() {
         showAChangeLateInAStoppedEditor {
             app.changeElsewhere(editMiddle)

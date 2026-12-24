@@ -112,6 +112,7 @@ class DeepLinkActivityTest {
         val activity = launch(LOGIN_LINK)
 
         assertOpenedAppWithoutSigningIn(activity)
+        assertEquals(context.getString(R.string.restored_notes_log_in_here), ShadowToast.getTextOfLatestToast())
         RestoredNotes.forget(context)
     }
 

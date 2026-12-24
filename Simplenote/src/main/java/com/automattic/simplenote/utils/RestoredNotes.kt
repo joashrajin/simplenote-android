@@ -3,6 +3,7 @@ package com.automattic.simplenote.utils
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
+import com.automattic.simplenote.R
 import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
 
@@ -35,6 +36,21 @@ object RestoredNotes {
         val kept = keptEmail(context)?.trim()
         return kept.isNullOrEmpty() || !kept.equals(email?.trim(), ignoreCase = true)
     }
+
+    /** The kept email as far as it can be shown before anyone has signed in, such as j•••@example.com. */
+    fun maskedEmail(context: Context): String? {
+        val email = keptEmail(context)?.trim().orEmpty()
+        val at = email.lastIndexOf('@')
+        if (at < 1) {
+            return null
+        }
+        return email.substring(0, email.offsetByCodePoints(0, 1)) + "•••" + email.substring(at)
+    }
+
+    /** The line that says what signing in does to the waiting notes. Without an email, any sign-in removes them. */
+    fun signInNotice(context: Context): String = maskedEmail(context)
+        ?.let { context.getString(R.string.restored_notes_notice, it) }
+        ?: context.getString(R.string.restored_notes_notice_no_email)
 
     @SuppressLint("UseKtx")
     fun forget(context: Context) {

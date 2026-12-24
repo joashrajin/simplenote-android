@@ -104,6 +104,9 @@ class SimperiumAccountRepository @Inject constructor(
     override suspend fun logout() = withContext(NonCancellable + mainDispatcher) {
         simperium.deauthorizeUser()
         clearAccountData()
+        if (!WordPressTokenStore.from(context).clearTokenWithRetry()) {
+            AppLog.add(Type.AUTH, "Unable to clear WordPress token during logout")
+        }
         RestoredNotes.forget(context)
     }
 
@@ -124,9 +127,6 @@ class SimperiumAccountRepository @Inject constructor(
         preferencesBucket.stop()
         AppLog.add(Type.SYNC, "Stopped preference bucket (AuthUtils)")
 
-        if (!WordPressTokenStore.from(context).clearTokenWithRetry()) {
-            AppLog.add(Type.AUTH, "Unable to clear WordPress token during logout")
-        }
         // Left behind only if the app was killed in the middle of a backup.
         SimplenoteBackupAgent.clearLoginCopy(context)
 

@@ -122,6 +122,23 @@ class RestoredNotesSignInTest {
         assertFalse(RestoredNotes.isKept(context))
     }
 
+    // A change that got no answer before the backup is sent again every five seconds, also with nobody signed in.
+    @Test
+    fun nothingOfTheNoteIsSentBeforeAnyoneSignsIn() {
+        writeSentButUnanswered()
+        restoreSignedOut()
+        server.requests.clear()
+        val restored = newApp().apply { start() }
+
+        Thread.sleep(RETRY_AND_A_LITTLE_MILLIS)
+        val beforeSignIn = server.requests.filter { NOTE in it }
+        restored.logIn(OWNER)
+        restored.assertSyncedWith(OWNER)
+
+        assertEquals(emptyList<String>(), beforeSignIn)
+        assertEquals(NOT_SYNCED, server.textOnServer(OWNER))
+    }
+
     @Test
     fun anotherAccountStartsWithoutTheNoteAndNothingOfItIsSent() {
         writeUnsyncedNote()
@@ -237,9 +254,23 @@ class RestoredNotesSignInTest {
         phone.kill()
     }
 
+    private fun writeSentButUnanswered() {
+        val phone = SyncedApp(context, server)
+        phone.logIn(OWNER)
+        phone.assertSyncedWith(OWNER)
+        server.holdsChanges = true
+        phone.write(NOTE, NOT_SYNCED)
+        phone.waitUntil("sent") { phone.buckets.keys.all { phone.storedChanges(it).first.isNotEmpty() } }
+        phone.kill()
+        server.holdsChanges = false
+    }
+
     /** What the backup agent does when a restore ends on a phone with a passcode. */
     private fun restoreSignedOut() {
         assertTrue(PasscodePreferenceStore.from(context).setPasswordHmac("encoded-passcode"))
+        // What the restore puts there from the backup.
+        val email = AndroidClient.sharedPreferences(context).getString(USER_EMAIL_PREFERENCE, null)
+        context.getSharedPreferences("backup_login", 0).edit(commit = true) { putString(USER_EMAIL_PREFERENCE, email) }
         object : SimplenoteBackupAgent() {
             init {
                 attachBaseContext(context)
@@ -280,6 +311,7 @@ class RestoredNotesSignInTest {
         private const val PASSWORD = "correct-horse-battery"
         private const val NOTE = "own"
         private const val NOT_SYNCED = "not synced"
+        private const val RETRY_AND_A_LITTLE_MILLIS = 7_000L
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
 
         @JvmStatic

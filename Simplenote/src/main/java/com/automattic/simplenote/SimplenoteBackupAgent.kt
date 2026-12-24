@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import androidx.preference.PreferenceManager
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WordPressTokenStore
@@ -93,7 +94,12 @@ open class SimplenoteBackupAgent : BackupAgent() {
     private fun copyLogin(passcode: PasscodePreferenceStore): Boolean {
         val login = AndroidClient.sharedPreferences(this)
         val copy = loginCopy(this).edit().clear()
-        val keys = if (passcode.getPassword() == null) LOGIN_KEYS else listOf(USER_EMAIL_PREFERENCE)
+        val keys = when {
+            // A sign-in that didn't finish leaves an email without a token, which isn't the notes' account.
+            RestoredNotes.isAwaitingSignIn(this) -> emptyList()
+            passcode.getPassword() == null -> LOGIN_KEYS
+            else -> listOf(USER_EMAIL_PREFERENCE)
+        }
         keys.forEach { copy.putString(it, login.getString(it, null)) }
         return copy.commit()
     }
@@ -106,16 +112,16 @@ open class SimplenoteBackupAgent : BackupAgent() {
         val restored = when {
             // A 2.40 backup brings its passcode, and an install restored over may have one. Sign out, so the
             // restored notes never open without it.
-            hasPasscode -> signOutKeepingNotes(copiedEmail ?: login.getString(USER_EMAIL_PREFERENCE, null))
+            hasPasscode -> signOutKeepingNotes(copiedEmail)
             copy.contains(USER_ACCESS_TOKEN_PREFERENCE) -> {
                 val editor = login.edit()
                 LOGIN_KEYS.forEach { editor.putString(it, copy.getString(it, null)) }
                 editor.commit().also { if (it) RestoredNotes.forget(this) }
             }
-            // Backed up while its notes were already waiting.
-            RestoredNotes.isKept(this) -> signOutKeepingNotes(null)
             // Backed up with a passcode.
             copiedEmail != null -> signOutKeepingNotes(copiedEmail)
+            // Backed up while its notes were already waiting.
+            RestoredNotes.isKept(this) -> signOutKeepingNotes(null)
             else -> true
         }
         clearLoginCopy(this)
@@ -127,8 +133,11 @@ open class SimplenoteBackupAgent : BackupAgent() {
         // Without any account there is nobody to keep the notes for.
         val hasAccount = email != null || RestoredNotes.isKept(this) ||
             PrefUtils.getBoolPref(this, PrefUtils.PREF_ACCOUNT_REQUIRED, false)
-        if (hasAccount && !RestoredNotes.keep(this, email)) {
-            return false
+        if (hasAccount) {
+            // Installs from before 1.5.6 lack this, and would never be sent to the login screen.
+            val isRequired = PreferenceManager.getDefaultSharedPreferences(this).edit()
+                .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, true).commit()
+            if (!isRequired || !RestoredNotes.keep(this, email)) return false
         }
 
         val login = AndroidClient.sharedPreferences(this).edit()

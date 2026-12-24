@@ -89,6 +89,7 @@ class DeepLinkActivity : AppCompatActivity() {
                     } else if (RestoredNotes.isAwaitingSignIn(this)) {
                         // Only the token says which account this is, and restored notes wait for one.
                         Log.w(TAG, "Ignoring login link, sign in on the login screen")
+                        Toast.makeText(this, R.string.restored_notes_log_in_here, Toast.LENGTH_SHORT).show()
                     } else if (hasStoredToken() && !isStoredLoginRejected()) {
                         logInIfStoredLoginIsRejected(email, uri)
                         return

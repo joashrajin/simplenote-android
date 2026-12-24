@@ -5,8 +5,17 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.RelativeLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.ViewModelProvider
 import com.automattic.simplenote.AccountStreams
@@ -16,6 +25,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.repositories.AccountRepository
 import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.LoginLinkRequests
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.SystemBarUtils
@@ -71,6 +81,10 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
             )
         }
 
+        if (RestoredNotes.isAwaitingSignIn(this)) {
+            showRestoredNotesNotice()
+        }
+
         val isMagicLink = intent.getBooleanExtra(KEY_IS_MAGIC_LINK, false)
         val authKey = intent.getStringExtra(KEY_MAGIC_LINK_AUTH_KEY)
         val authCode = intent.getStringExtra(KEY_MAGIC_LINK_AUTH_CODE)
@@ -108,6 +122,41 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
             }
             viewModel.completeLogin(authKey, authCode, false)
         }
+    }
+
+    /**
+     * Takes the tagline's place between the title and the buttons of Simperium's layout. It scrolls if it doesn't fit,
+     * so the buttons stay where they are.
+     */
+    private fun showRestoredNotesNotice() {
+        val tagline = findViewById<View>(com.simperium.R.id.text_subtitle)
+        val root = tagline.parent as RelativeLayout
+        var buttons = findViewById<View>(com.simperium.R.id.button_signup)
+        while (buttons.parent !== root) {
+            buttons = buttons.parent as View
+        }
+        // The buttons share a row without an id in landscape.
+        if (buttons.id == View.NO_ID) {
+            buttons.id = View.generateViewId()
+        }
+
+        val notice = TextView(this).apply {
+            id = R.id.restored_notes_notice
+            gravity = Gravity.CENTER
+            setText(RestoredNotes.signInNotice(context))
+            setTextColor(ContextCompat.getColor(context, com.simperium.R.color.text_title))
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(com.simperium.R.dimen.text_subtitle))
+        }
+        val scroll = ScrollView(this).apply {
+            isScrollbarFadingEnabled = false
+            addView(notice)
+        }
+        val place = RelativeLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            addRule(RelativeLayout.BELOW, com.simperium.R.id.text_title)
+            addRule(RelativeLayout.ABOVE, buttons.id)
+        }
+        tagline.visibility = View.GONE
+        root.addView(scroll, place)
     }
 
     override fun onPause() {

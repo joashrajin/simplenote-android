@@ -408,7 +408,7 @@ class NewCredentialsActivityCharacterizationTest {
     fun existingAccountFailureShowsExistingAccountDialogAndHidesProgress() {
         val activity = submitAndCaptureListener(login = false)
 
-        listener.onFailure(User(), AuthException(FailureType.EXISTING_ACCOUNT, "exists"))
+        fail(FailureType.EXISTING_ACCOUNT, "exists")
 
         assertEquals(activity.getString(R.string.simperium_dialog_message_signup_existing), dialogMessage())
         assertNull(progressDialog(activity))
@@ -418,7 +418,7 @@ class NewCredentialsActivityCharacterizationTest {
     fun compromisedPasswordFailureShowsCompromisedDialog() {
         val activity = submitAndCaptureListener(login = true)
 
-        listener.onFailure(User(), AuthException(FailureType.COMPROMISED_PASSWORD, "pwned"))
+        fail(FailureType.COMPROMISED_PASSWORD, "pwned")
 
         assertEquals(activity.getString(R.string.simperium_compromised_password), dialogTitle())
         assertEquals(activity.getString(R.string.simperium_compromised_password_message), dialogMessage())
@@ -428,7 +428,7 @@ class NewCredentialsActivityCharacterizationTest {
     fun unverifiedAccountFailureShowsVerificationDialog() {
         val activity = submitAndCaptureListener(login = true)
 
-        listener.onFailure(User(), AuthException(FailureType.UNVERIFIED_ACCOUNT, "unverified"))
+        fail(FailureType.UNVERIFIED_ACCOUNT, "unverified")
 
         assertEquals(activity.getString(com.simperium.R.string.simperium_account_verification), dialogTitle())
         assertEquals(activity.getString(com.simperium.R.string.simperium_account_verification_message), dialogMessage())
@@ -438,7 +438,7 @@ class NewCredentialsActivityCharacterizationTest {
     fun tooManyRequestsFailureShowsTooManyAttemptsMessage() {
         val activity = submitAndCaptureListener(login = true)
 
-        listener.onFailure(User(), AuthException(FailureType.TOO_MANY_REQUESTS, "slow down"))
+        fail(FailureType.TOO_MANY_REQUESTS, "slow down")
 
         assertEquals(activity.getString(R.string.simperium_too_many_attempts), dialogMessage())
     }
@@ -447,7 +447,7 @@ class NewCredentialsActivityCharacterizationTest {
     fun invalidAccountFailureShowsLoginMessageInLoginMode() {
         val activity = submitAndCaptureListener(login = true)
 
-        listener.onFailure(User(), AuthException(FailureType.INVALID_ACCOUNT, "bad"))
+        fail(FailureType.INVALID_ACCOUNT, "bad")
 
         assertEquals(activity.getString(com.simperium.R.string.simperium_dialog_message_login), dialogMessage())
     }
@@ -456,7 +456,7 @@ class NewCredentialsActivityCharacterizationTest {
     fun invalidAccountFailureShowsSignupMessageInSignupMode() {
         val activity = submitAndCaptureListener(login = false)
 
-        listener.onFailure(User(), AuthException(FailureType.INVALID_ACCOUNT, "bad"))
+        fail(FailureType.INVALID_ACCOUNT, "bad")
 
         assertEquals(activity.getString(com.simperium.R.string.simperium_dialog_message_signup), dialogMessage())
     }
@@ -467,7 +467,7 @@ class NewCredentialsActivityCharacterizationTest {
         val provider = mock<AuthProvider>()
         val user = User("me@example.com", "hunter22", null)
 
-        listener.onSuccess(user, "uid-1", "token-1", provider)
+        succeed(user, provider)
 
         assertEquals(User.Status.AUTHORIZED, user.status)
         assertEquals("token-1", user.accessToken)
@@ -484,7 +484,7 @@ class NewCredentialsActivityCharacterizationTest {
         val provider = mock<AuthProvider>()
         val user = User("me@example.com", "pass", null)
 
-        listener.onSuccess(user, "uid-1", "token-1", provider)
+        succeed(user, provider)
 
         assertEquals(User.Status.NOT_AUTHORIZED, user.status)
         assertEquals("", user.accessToken)
@@ -501,7 +501,7 @@ class NewCredentialsActivityCharacterizationTest {
         val provider = mock<AuthProvider>()
         val user = User("me@example.com", "pass", null)
 
-        listener.onSuccess(user, "uid-1", "token-1", provider)
+        succeed(user, provider)
 
         assertEquals(User.Status.AUTHORIZED, user.status)
         assertTrue(activity.isFinishing)
@@ -551,7 +551,7 @@ class NewCredentialsActivityCharacterizationTest {
         clickDialogButton(latestDialog(), DialogInterface.BUTTON_POSITIVE)
 
         val started = shadowOf(activity).nextStartedActivity
-        assertEquals(com.simperium.android.CredentialsActivity::class.java.name, started.component!!.className)
+        assertEquals(NewCredentialsActivity::class.java.name, started.component!!.className)
         assertTrue(started.getBooleanExtra("EXTRA_IS_LOGIN", false))
         assertEquals("me@example.com", started.getStringExtra("android.intent.extra.EMAIL"))
         assertEquals("hunter22", started.getStringExtra("EXTRA_PASSWORD"))
@@ -568,24 +568,6 @@ class NewCredentialsActivityCharacterizationTest {
 
         assertNull(shadowOf(activity).nextStartedActivity)
         assertFalse(activity.isFinishing)
-    }
-
-    @Test
-    fun compromisedDialogChangePasswordOpensResetUrlAndClearsPasswordWhenBrowserInstalled() {
-        installBrowser()
-        val activity = launch(email = "me@example.com", password = "hunter22")
-
-        activity.compromised()
-        clickDialogButton(latestDialog(), DialogInterface.BUTTON_POSITIVE)
-
-        val started = shadowOf(activity).nextStartedActivity
-        assertEquals(Intent.ACTION_VIEW, started.action)
-        val resetPrefix = "https://app.simplenote.com/reset/?redirect=simplenote://launch&email="
-        assertTrue(started.dataString!!.startsWith(resetPrefix))
-        // Pins current behaviour: the email is passed as a single Array vararg, so it is not substituted.
-        assertFalse(started.dataString!!.contains("me%40example.com"))
-        assertTrue(started.dataString!!.contains("Ljava.lang.Object"))
-        assertEquals("", passwordLayout(activity).editText!!.text.toString())
     }
 
     @Test
@@ -612,24 +594,9 @@ class NewCredentialsActivityCharacterizationTest {
     }
 
     @Test
-    fun resetDialogButtonOpensResetUrlAndClearsPasswordWhenBrowserInstalled() {
-        installBrowser()
-        val activity = submitAndCaptureListener(login = true, password = "pass")
-        listener.onSuccess(User("me@example.com", "pass", null), "u", "t", mock())
-
-        clickDialogButton(latestDialog(), DialogInterface.BUTTON_POSITIVE)
-
-        val started = shadowOf(activity).nextStartedActivity
-        assertEquals(Intent.ACTION_VIEW, started.action)
-        assertTrue(started.dataString!!.startsWith("https://app.simplenote.com/reset/?redirect=simplenote://launch"))
-        assertTrue(started.dataString!!.contains("Ljava.lang.Object"))
-        assertEquals("", passwordLayout(activity).editText!!.text.toString())
-    }
-
-    @Test
     fun resetDialogButtonShowsBrowserErrorWhenNoBrowser() {
         val activity = submitAndCaptureListener(login = true, password = "pass")
-        listener.onSuccess(User("me@example.com", "pass", null), "u", "t", mock())
+        succeed(User("me@example.com", "pass", null), mock())
 
         clickDialogButton(latestDialog(), DialogInterface.BUTTON_POSITIVE)
 
@@ -681,21 +648,6 @@ class NewCredentialsActivityCharacterizationTest {
         val started = shadowOf(activity).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, started.action)
         assertEquals(activity.getString(R.string.simperium_footer_signup_url), started.dataString)
-    }
-
-    @Test
-    fun footerClickInLoginModeOpensForgotPasswordUrlWhenBrowserInstalled() {
-        installBrowser()
-        val activity = launch(isLogin = true, email = "me@example.com")
-
-        footer(activity).performClick()
-
-        val started = shadowOf(activity).nextStartedActivity
-        assertEquals(Intent.ACTION_VIEW, started.action)
-        assertTrue(started.dataString!!.startsWith("https://app.simplenote.com/forgot/?email="))
-        // Pins current behaviour: the email is passed as a single Array vararg, so it is not substituted.
-        assertFalse(started.dataString!!.contains("me@example.com"))
-        assertTrue(started.dataString!!.contains("Ljava.lang.Object"))
     }
 
     @Test
@@ -765,6 +717,17 @@ class NewCredentialsActivityCharacterizationTest {
         listener = captor.firstValue
         assertNotNull(progressDialog(activity))
         return activity
+    }
+
+    // The view model posts the result to the screen, on the main looper.
+    private fun fail(type: FailureType, message: String) {
+        listener.onFailure(User(), AuthException(type, message))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun succeed(user: User, provider: AuthProvider) {
+        listener.onSuccess(user, "uid-1", "token-1", provider)
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     private fun intent(

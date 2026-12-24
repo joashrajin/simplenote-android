@@ -96,7 +96,9 @@ class Simplenote : Application(), HeartbeatListener {
         // Replaces the AccountVerificationWatcher bucket listener; the collection delivers on
         // the main thread, where the listener's fragment transactions always belonged.
         AccountStreams.watchAccountStatus(AccountStreams.accountRepository(this), VerificationListener())
-        widgetRefreshCoordinator.start()
+        if (::widgetRefreshCoordinator.isInitialized) {
+            widgetRefreshCoordinator.start()
+        }
 
         AppCompatDelegate.setCompatVectorFromResourcesEnabled(true)
 

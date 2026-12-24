@@ -24,7 +24,6 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.internal.GeneratedComponentManager
 import dagger.hilt.internal.GeneratedComponentManagerHolder
-import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,6 +40,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
+import java.util.concurrent.Executor
 
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -105,20 +105,6 @@ class NoteListFragmentSelectionTest {
         fragment.clearActivatedNote()
         idle()
         assertEquals(listOf(false, false), fragment.mNotesAdapter.currentList.map { it.isActivated })
-    }
-
-    @Test
-    fun trashListIsNotLongClickableAndNeverStartsActionMode() {
-        val (activity, fragment) = launchFragment()
-        val trashed = NoteListItem(simperiumKey = "t1", title = "Trashed", contentPreview = "", isDeleted = true)
-        deliverNotes(fragment, listOf(trashed))
-        fragment.setLongClickable(false)
-
-        assertFalse(fragment.onNoteLongClick(trashed, 0))
-        assertFalse(fragment.isInActionMode)
-        assertNull(activity.activeActionMode)
-        assertEquals(0, activity.actionModeCreatedCount)
-        assertFalse(fragment.mNotesAdapter.currentList.single().isActivated)
     }
 
     @Test

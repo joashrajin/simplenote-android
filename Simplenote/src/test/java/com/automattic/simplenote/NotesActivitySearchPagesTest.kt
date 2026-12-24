@@ -137,6 +137,7 @@ class NotesActivitySearchPagesTest {
     @Test
     @Config(sdk = [35], qualifiers = "+sw800dp-w1280dp-h800dp-land")
     fun trashingTheOpenNoteBelowTheFirstRowsOpensTheNextOne() {
+        makeTheSearchLong()
         fragment().setNoteSelected(keys[100])
         searchFirstRows("needle")
 
@@ -148,6 +149,7 @@ class NotesActivitySearchPagesTest {
     @Test
     @Config(sdk = [35], qualifiers = "+sw800dp-w1280dp-h800dp-land")
     fun removingTheOpenNoteBelowTheFirstRowsOpensTheNextOne() {
+        makeTheSearchLong()
         fragment().setNoteSelected(keys[100])
         searchFirstRows("needle")
 
@@ -170,9 +172,7 @@ class NotesActivitySearchPagesTest {
         }
         between.modificationDate = between.creationDate
         between.save()
-        updates.clear()
-        viewModel().refreshList(NoteFilter.AllNotes, false)
-        waitUntil("the list with it") { updates.any { it.items.size == NOTES + 1 } }
+        makeTheSearchLong(others = 1)
         assertEquals(listOf(keys[3], "between"), updates.last().items.subList(3, 5).map { it.simperiumKey })
         fragment().setNoteSelected(keys[100])
         searchFirstRows("needle")
@@ -214,8 +214,27 @@ class NotesActivitySearchPagesTest {
     private fun searchFirstRows(text: String) {
         updates.clear()
         fragment().searchNotes(text, true)
-        // The rest is read after a pause, which this doesn't wait out.
+        // The rest of a long search is read after a pause, which this doesn't wait out.
         waitUntil("the first rows") { updates.any { it.isPartial } }
+        Thread.sleep(100)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("The rest came too", updates.none { it.searchSnapshot == text && !it.isPartial })
+    }
+
+    // Over 500 matches, with the older notes after all the others.
+    private fun makeTheSearchLong(others: Int = 0) {
+        repeat(LONG_LIST) { index ->
+            val note: Note = application.mBuckets.notes.newObject("older$index")
+            note.content = "A needle in older note $index"
+            note.creationDate = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+            note.modificationDate = note.creationDate
+            note.save()
+        }
+        val total = NOTES + others + LONG_LIST
+        waitUntil("the older notes are stored") { application.mBuckets.notes.count() == total }
+        updates.clear()
+        viewModel().refreshList(NoteFilter.AllNotes, false)
+        waitUntil("the list with them") { updates.any { it.items.size == total } }
     }
 
     // The note the list has selected for the pane, or is about to.

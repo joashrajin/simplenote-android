@@ -154,7 +154,8 @@ class NoteListRowsTest {
 
     private fun plainReading(request: NoteSearchRequest): List<NoteListItem> {
         val (tag, isPrefix) = searchedTag(request)
-        return notes.keys.map { key -> Note.Schema().buildWithDefaults(key, JSONObject(notes.getValue(key).toString())) }
+        val schema = Note.Schema()
+        return notes.map { (key, data) -> schema.buildWithDefaults(key, JSONObject(data.toString())) }
             .filter { note ->
                 when (val filter = request.filter) {
                     NoteFilter.AllNotes -> !note.isDeleted

@@ -1611,6 +1611,7 @@ class NoteEditorFragment :
 
         if (mNote != null && hasOlderVersions(mNote!!)) {
             mContentEditText?.clearFocus()
+            mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
             mHistoryTimeoutHandler?.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
             showHistorySheet()
         } else {
@@ -2518,6 +2519,7 @@ class NoteEditorFragment :
             showNoteAfterHistory()
         }
         mIsHistoryPreviewActive = false
+        mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         dismissBottomSheet(findHistoryBottomSheet())
     }
 
@@ -2532,6 +2534,7 @@ class NoteEditorFragment :
         // another note, it holds that other note, and saving it would write the revision there.
         val isRevisionShown = mIsHistoryPreviewActive
         mIsHistoryPreviewActive = false
+        mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         dismissBottomSheet(findHistoryBottomSheet())
         // The restored revision is the user's choice even when it matches the text the editor last saved.
         mSyncedEditorContent = null

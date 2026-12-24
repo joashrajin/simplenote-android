@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.widget.EditText
@@ -239,6 +240,45 @@ class NoteEditorActivityHistoryRestoreTest {
         assertEquals(SAVED + TYPED, settledStoredContent())
     }
 
+    @Test
+    fun historyReopenedSoonAfterCancelWaitsItsFullTimeForTheVersions() {
+        assertHistoryOpenedAgainWaitsItsFullTime { cancelHistory() }
+    }
+
+    // As the two-pane layout closes its sheets. The dialog then reports no dismissal to the editor.
+    @Test
+    fun historyOpenedAgainAfterTheSheetWasClosedFromCodeWaitsItsFullTime() {
+        assertHistoryOpenedAgainWaitsItsFullTime {
+            historySheet()!!.dismiss()
+            idle()
+            assertNull(historySheet())
+        }
+    }
+
+    @Test
+    fun cancelAndRestoreLeaveNoHistoryTimerBehind() {
+        cancelHistory()
+        holdRevisions()
+        markSynced(version = 2)
+
+        editorFragment().showHistory()
+        idle()
+        assertTrue(isHistoryTimerPending())
+        cancelHistory()
+        assertFalse("Cancel left the timer", isHistoryTimerPending())
+
+        editorFragment().showHistory()
+        idle()
+        val sheet = historySheet()!!
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
+        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        idle()
+        sheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
+        idle()
+        assertNull(historySheet())
+        assertFalse("Restore left the timer", isHistoryTimerPending())
+    }
+
     // NoteEditorActivity does not handle a uiMode change, so the system rebuilds it. [onEditorCreated] runs before the
     // rebuilt editor loads its note.
     private fun switchToDarkMode(onEditorCreated: NoteEditorFragment.() -> Unit = {}) {
@@ -327,6 +367,48 @@ class NoteEditorActivityHistoryRestoreTest {
         val sheet = openHistory()
         assertTrue("History did not open again", sheet.requireDialog().isShowing)
     }
+
+    private fun assertHistoryOpenedAgainWaitsItsFullTime(closeHistory: () -> Unit) {
+        cancelHistory()
+        holdRevisions()
+        markSynced(version = 2)
+        editorFragment().showHistory()
+        idle()
+        closeHistory()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
+        editorFragment().showHistory()
+        idle()
+
+        // Eleven seconds after the first History opened, five after this one
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+
+        assertNull(ShadowToast.getTextOfLatestToast())
+        assertTrue("the sheet closed early", historySheet()!!.requireDialog().isShowing)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+
+        assertEquals(application.getString(R.string.error_history), ShadowToast.getTextOfLatestToast())
+        assertNull(historySheet())
+    }
+
+    private fun cancelHistory() {
+        historySheet()!!.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        idle()
+        assertNull(historySheet())
+    }
+
+    // As on a slow connection: the versions History asks for don't arrive.
+    private fun holdRevisions() {
+        val editor = editorFragment()
+        val repository = object : NotesRepository by editor.notesRepository {
+            override suspend fun getRevisions(key: String, max: Int): RevisionsResult = awaitCancellation()
+        }
+        ReflectionHelpers.setField(editor, "mNoteEditorStreams", NoteEditorStreams(repository, editor.lifecycleScope))
+    }
+
+    private fun isHistoryTimerPending(): Boolean =
+        ReflectionHelpers.getField<Handler>(editorFragment(), "mHistoryTimeoutHandler")
+            .hasCallbacks(ReflectionHelpers.getField(editorFragment(), "mHistoryTimeoutRunnable"))
 
     private fun openHistory(): HistoryBottomSheetDialog {
         val fragment = editorFragment()

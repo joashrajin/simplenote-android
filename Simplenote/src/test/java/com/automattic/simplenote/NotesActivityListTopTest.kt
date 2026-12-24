@@ -7,6 +7,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.appcompat.widget.SearchView
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -254,6 +255,27 @@ class NotesActivityListTopTest {
 
         assertFalse(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
         assertTrue(isLoadingShown())
+    }
+
+    @Test
+    fun aClearedSearchThatFoundNothingSaysNothingWhileTheListIsRead() {
+        launch()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        val searchView = searchItem().actionView as SearchView
+        searchView.setQuery("nothing", true)
+        await(emptyList())
+        val empty = fragment().requireView().findViewById<View>(android.R.id.empty)
+        assertTrue(empty.isShown)
+        gate = CompletableDeferred()
+
+        searchView.findViewById<View>(androidx.appcompat.R.id.search_close_btn).performClick()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertFalse(empty.isShown)
+        assertTrue(isLoadingShown())
+        gate!!.complete(Unit)
+        await(notes)
     }
 
     @Test

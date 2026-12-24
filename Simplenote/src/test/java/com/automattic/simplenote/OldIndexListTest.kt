@@ -10,6 +10,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.SimperiumNotesRepository
 import com.automattic.simplenote.repositories.TextSearch
 import com.automattic.simplenote.search.NoteFilter
@@ -22,6 +23,7 @@ import com.simperium.android.SearchStatements
 import com.simperium.client.Bucket
 import com.simperium.storage.StorageProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.junit.AfterClass
@@ -33,6 +35,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -103,7 +106,11 @@ class OldIndexListTest {
         var parts = 0
         // A second scan would find no system tags, and so no Markdown.
         val search = searchInParts { if (++parts == 2) removeRows("name = 'systemTags'") }
-        val viewModel = NoteListViewModel(search, mock(), mock(), Dispatchers.Unconfined)
+        val preferences = mock<PreferencesRepository> {
+            on { preferencesChanged() } doReturn emptyFlow()
+            onBlocking { sortOrder() } doReturn SortOrder.MODIFIED_DESC
+        }
+        val viewModel = NoteListViewModel(search, preferences, mock(), Dispatchers.Unconfined)
 
         viewModel.searchNotes("Some", isSubmit = true)
         waitUntil("the whole search is shown") {

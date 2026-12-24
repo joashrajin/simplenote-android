@@ -73,6 +73,11 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
         // The caller can keep changing its note, so the bucket gets a copy of what was saved.
         val saved = note.copyForQueue()
         val isNext = synchronized(lock) {
+            if (note.isStaleAfterReset()) {
+                Log.w(TAG, "Dropped a save of a note from before a bucket reset")
+                return
+            }
+
             if (key in deletedKeys) {
                 // Deleted since the check above.
                 return
@@ -97,6 +102,11 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     internal fun delete(note: Note) {
         val key = note.simperiumKey
         val isNext = synchronized(lock) {
+            if (note.isStaleAfterReset()) {
+                Log.w(TAG, "Dropped a delete of a note from before a bucket reset")
+                return
+            }
+
             val pending = writes[key]
             deletedKeys.add(key)
             keysBeforeIndex.remove(key)

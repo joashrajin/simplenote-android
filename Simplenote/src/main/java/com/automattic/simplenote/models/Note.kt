@@ -50,6 +50,7 @@ class Note : BucketObject {
 
     internal var mTitle: String? = null
     internal var mContentPreview: String? = null
+    internal var resetCount: Int? = null
 
     val title: String
         get() {
@@ -351,6 +352,13 @@ class Note : BucketObject {
         getWriteQueue()?.onDiscarded(this)
     }
 
+    /** Whether the bucket was reset (e.g. on logout) after this note was loaded or created. */
+    internal fun isStaleAfterReset(): Boolean {
+        val loadedAtReset = resetCount ?: return false
+        val currentReset = getWriteQueue()?.resetCount ?: return false
+        return loadedAtReset != currentReset
+    }
+
     private fun getWriteQueue(): NoteWriteQueue? = (bucket?.schema as? Schema)?.writeQueue
 
     override fun isModified(): Boolean = mIsQueued || super.isModified()
@@ -388,6 +396,7 @@ class Note : BucketObject {
         }
         copy.setBucket(bucket)
         copy.setGhost(ghost)
+        copy.resetCount = resetCount
         return copy
     }
 
@@ -683,7 +692,8 @@ class Note : BucketObject {
 
         override fun getRemoteName(): String = Note.BUCKET_NAME
 
-        override fun build(key: String?, properties: JSONObject): Note = Note(key, properties)
+        override fun build(key: String?, properties: JSONObject): Note =
+            Note(key, properties).also { it.resetCount = writeQueue?.resetCount }
 
         override fun buildWithDefaults(key: String, properties: JSONObject): Note {
             // Bucket.newObject builds from nothing, while a stored note has properties.

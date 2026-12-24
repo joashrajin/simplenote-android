@@ -27,6 +27,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mockStatic
+import org.mockito.kotlin.any
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -99,7 +100,11 @@ class ScreenRestartTest {
         useAlternateIcon()
         val activity = Robolectric.buildActivity(Activity::class.java).create().get()
 
-        mockStatic(AuthUtils::class.java).use {
+        mockStatic(AuthUtils::class.java).use { authUtils ->
+            authUtils.`when`<Any> { AuthUtils.logOut(any(), any()) }.thenAnswer { invocation ->
+                invocation.getArgument<Runnable>(1).run()
+                null
+            }
             SimplenoteAppLock(app).signOutToResetPasscode(activity)
         }
 

@@ -449,6 +449,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             stopFollowingCursor()
         }
+        // The layout can be discarded, as fixLineSpacing() does, with a tap already waiting to be handled: without one
+        // TextView neither moves the cursor nor opens the keyboard. Reading this padding builds it now.
+        if (layout == null && isLaidOut) {
+            getExtendedPaddingTop()
+        }
         return super.dispatchTouchEvent(event)
     }
 

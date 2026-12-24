@@ -3,6 +3,7 @@ package com.automattic.simplenote.repositories
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
+import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.models.Account
@@ -54,6 +55,7 @@ class AccountRepositoryTest {
             notesBucket,
             tagsBucket,
             preferencesBucket,
+            BackgroundWrites(),
             coroutinesTestRule.testDispatcher,
             mainDispatcher,
             context,
@@ -154,6 +156,8 @@ class AccountRepositoryTest {
             .thenReturn(scrollPreferences)
         whenever(context.getSharedPreferences(Simplenote.SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE))
             .thenReturn(syncPreferences)
+        val loginCopy = preferencesWith(editor())
+        whenever(context.getSharedPreferences("backup_login", Context.MODE_PRIVATE)).thenReturn(loginCopy)
         val repository = repository(StandardTestDispatcher(coroutinesTestRule.testDispatcher.scheduler))
 
         mockLogoutStatics(tokenStore, preferencesWith(editor())).use {

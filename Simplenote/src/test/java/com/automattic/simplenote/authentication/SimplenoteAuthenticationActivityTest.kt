@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.NotesActivity
 import com.automattic.simplenote.R
+import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.viewmodels.CompleteMagicLinkViewModel
 import com.automattic.simplenote.viewmodels.MagicLinkUiState
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -110,6 +111,17 @@ class SimplenoteAuthenticationActivityTest {
         assertEquals(NotesActivity::class.java.name, started.component?.className)
         assertEquals(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK, started.flags)
         assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    fun magicLinkSuccessStateClearsTheLoginLinkRequest() {
+        LoginLinkRequests.record(application, LOGIN_EMAIL)
+        val activity = launchActivity(magicLinkIntent())
+        val viewModel = ViewModelProvider(activity)[CompleteMagicLinkViewModel::class.java]
+
+        uiState(viewModel).value = MagicLinkUiState.Success(LOGIN_EMAIL, "sync-token")
+
+        assertFalse(LoginLinkRequests.isRecentRequest(application, LOGIN_EMAIL))
     }
 
     private fun launchActivity(intent: Intent = Intent()): SimplenoteAuthenticationActivity =

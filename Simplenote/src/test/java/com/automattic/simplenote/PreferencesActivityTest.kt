@@ -124,9 +124,7 @@ class PreferencesActivityTest {
         assertEquals(R.id.preferences_container, preferences.id)
         assertEquals(R.id.preferences_container, passcode.id)
 
-        val passcodeArgs = passcode.requireArguments()
-        assertEquals(setOf(PasscodePreferenceFragmentCompat.KEY_SHOULD_INFLATE), passcodeArgs.keySet())
-        assertFalse(passcodeArgs.getBoolean(PasscodePreferenceFragmentCompat.KEY_SHOULD_INFLATE, true))
+        assertEquals(null, passcode.arguments)
         assertEquals(null, preferences.arguments)
     }
 

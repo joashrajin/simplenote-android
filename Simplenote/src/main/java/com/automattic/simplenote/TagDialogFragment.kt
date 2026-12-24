@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.app.Dialog
 import android.content.DialogInterface
 import android.content.DialogInterface.OnShowListener
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -58,7 +59,10 @@ class TagDialogFragment() : AppCompatDialogFragment(), OnShowListener {
     }
 
     private fun buildDialog(): Dialog {
+        val verticalInset = resources.getDimensionPixelSize(R.dimen.rename_tag_dialog_vertical_inset)
         val builder = MaterialAlertDialogBuilder(requireContext())
+            .setBackgroundInsetTop(verticalInset)
+            .setBackgroundInsetBottom(verticalInset)
         _binding = EditTagBinding.inflate(LayoutInflater.from(builder.context))
         _dialogEditTag = builder
             .setView(binding.root)
@@ -67,11 +71,29 @@ class TagDialogFragment() : AppCompatDialogFragment(), OnShowListener {
             .setPositiveButton(R.string.save, null)
             .create()
 
-        dialogEditTag.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialogEditTag.window?.setSoftInputMode(softInputMode(resources.configuration))
         dialogEditTag.setOnShowListener(this)
         binding.inputTagName.editText?.doAfterTextChanged { s -> viewModel.updateUiState(s.toString()) }
 
         return dialogEditTag
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // The activity handles a turned screen itself, so an open dialog is not built again.
+        _dialogEditTag?.window?.setSoftInputMode(softInputMode(newConfig))
+    }
+
+    // A very short window has no room for the dialog above the keyboard, so pan to the field, as 2.40 did.
+    // Resize is named too: a mode that leaves it unspecified keeps whatever the window had before.
+    @Suppress("DEPRECATION")
+    private fun softInputMode(configuration: Configuration): Int {
+        val adjust = if (configuration.screenHeightDp < MIN_HEIGHT_DP_TO_RESIZE) {
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+        } else {
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        }
+        return WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or adjust
     }
 
     private fun setObservers() {
@@ -80,7 +102,7 @@ class TagDialogFragment() : AppCompatDialogFragment(), OnShowListener {
         }
         observersRegistered = true
 
-        viewModel.uiState.observe(this) { (_, _, errorMsg) ->
+        viewModel.uiState.observe(this) { (_, _, errorMsg, isRenaming) ->
             val currentBinding = _binding ?: return@observe
             val currentDialog = _dialogEditTag ?: return@observe
             if (errorMsg != null) {
@@ -88,7 +110,7 @@ class TagDialogFragment() : AppCompatDialogFragment(), OnShowListener {
                 currentDialog.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = false
             } else {
                 currentBinding.inputTagName.error = null
-                currentDialog.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = true
+                currentDialog.getButton(DialogInterface.BUTTON_POSITIVE)?.isEnabled = !isRenaming
             }
         }
 
@@ -191,6 +213,7 @@ class TagDialogFragment() : AppCompatDialogFragment(), OnShowListener {
 
     companion object {
         private const val TAG_KEY_ARG = "tag_key"
+        private const val MIN_HEIGHT_DP_TO_RESIZE = 540
 
         @JvmField
         var DIALOG_TAG = "dialog_tag"

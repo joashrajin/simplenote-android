@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.text.Html
 import android.text.TextUtils
 import android.view.View
 import android.view.ViewGroup
@@ -16,13 +15,17 @@ import android.widget.CheckBox
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDialogFragment
 import androidx.appcompat.widget.AppCompatCheckedTextView
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.WordPressUtils
@@ -64,6 +67,9 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
     private var mSitesArray = JSONArray()
     private var mNote: Note? = null
     private var mAuthState: String? = null
+
+    // Registered as a property so it exists before the dialog is STARTED.
+    private val authorizationLauncher = registerForActivityResult(StartActivityForResult(), ::onAuthorizationResult)
 
     private enum class DialogStatus {
         CONNECT,
@@ -183,7 +189,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                 val colorHex = Integer.toHexString(
                     DrawableUtils.getColor(requireContext(), R.attr.colorOnSurfaceVariant) and 0xffffff
                 )
-                val rowText = Html.fromHtml(
+                val rowText = HtmlCompat.fromHtml(
                     String.format(
                         Locale.ENGLISH,
                         "%s<br/><small><span style=\"color:#$colorHex\">%s</span></small>",
@@ -211,9 +217,9 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
     private fun saveSitesToPreferences() {
         val currentActivity = activity ?: return
 
-        val editor = PreferenceManager.getDefaultSharedPreferences(currentActivity).edit()
-        editor.putString(PrefUtils.PREF_WORDPRESS_SITES, mSitesArray.toString())
-        editor.apply()
+        PreferenceManager.getDefaultSharedPreferences(currentActivity).edit {
+            putString(PrefUtils.PREF_WORDPRESS_SITES, mSitesArray.toString())
+        }
     }
 
     private fun loadSitesFromPreferences(): Boolean {
@@ -254,9 +260,11 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         }
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    // Like the request-code switch it replaces, this ignores the result code: AppAuth reports both outcomes in data.
+    private fun onAuthorizationResult(result: ActivityResult) {
+        val data = result.data
         val currentActivity = activity
-        if (requestCode != WordPressUtils.OAUTH_ACTIVITY_CODE || data == null || currentActivity == null) {
+        if (data == null || currentActivity == null) {
             return
         }
 
@@ -312,7 +320,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                 val request = authBuilder.build()
                 val authService = AuthorizationService(currentActivity)
                 val authIntent = authService.getAuthorizationRequestIntent(request)
-                startActivityForResult(authIntent, WordPressUtils.OAUTH_ACTIVITY_CODE)
+                authorizationLauncher.launch(authIntent)
                 return
             }
 
@@ -341,7 +349,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
             var title = ""
             var content = note.content
 
-            val trimmedContent = content.trim()
+            val trimmedContent = content.trim { it <= ' ' }
             val firstNewLinePosition = Note.findTitleLineEnd(trimmedContent)
 
             // Single-line notes have no body-after-title (helper returns ""), but a
@@ -349,7 +357,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
             // which correctly render an empty body. So the helper is only assigned
             // inside the branch; the fallback below stays full content + empty title.
             if (firstNewLinePosition > -1) {
-                title = trimmedContent.substring(0, firstNewLinePosition).trim()
+                title = trimmedContent.substring(0, firstNewLinePosition).trim { it <= ' ' }
                 content = note.contentAfterTitleLine
 
                 // Get rid of the #'s in front of markdown note titles
@@ -518,10 +526,9 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
 
                         currentActivity.runOnUiThread {
                             // Remove WordPress sites
-                            val editor = PreferenceManager
-                                .getDefaultSharedPreferences(currentActivity).edit()
-                            editor.remove(PrefUtils.PREF_WORDPRESS_SITES)
-                            editor.apply()
+                            PreferenceManager.getDefaultSharedPreferences(currentActivity).edit {
+                                remove(PrefUtils.PREF_WORDPRESS_SITES)
+                            }
                             // Reset to connect state if we reached an error
                             setDialogStatus(DialogStatus.CONNECT)
                         }

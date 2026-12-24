@@ -55,6 +55,7 @@ class NoteEditorStreamsLateSaveTest {
 
     @Test
     fun theEditorHoldsTheNewPreviewFlagBeforeTheWriteLands() = runTest {
+        stored[KEY] = """{"content":"body","tags":[],"systemTags":["markdown"]}"""
         var held: Note? = null
 
         streams().setPreviewEnabled(KEY, true) { held = it }

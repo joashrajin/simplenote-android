@@ -8,9 +8,11 @@ import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.MAX_READ_ATTEMPTS
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
+import com.automattic.simplenote.models.NoteMarks
 import com.automattic.simplenote.models.READ_RETRY_DELAY_MILLIS
 import com.automattic.simplenote.models.Suggestion
 import com.automattic.simplenote.models.isCausedByChangedRows
+import com.automattic.simplenote.models.readOldIndexMarks
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
@@ -272,6 +274,8 @@ class NoteListViewModel @Inject constructor(
                         -1
                     }
 
+                    val oldIndexMarks = lazy { readOldIndexMarks(activeCursor) }
+
                     while (activeCursor.moveToNext()) {
                         ensureActive()
                         val cursorKey = activeCursor.simperiumKey
@@ -286,19 +290,25 @@ class NoteListViewModel @Inject constructor(
                         val isMarkdownEnabled = readBooleanColumn(activeCursor, markdownIndex)
                         val isPreviewEnabled = readBooleanColumn(activeCursor, previewIndex)
 
-                        val needsFallback = cursorKey == null ||
+                        val lacksContent = cursorKey == null ||
                             title == null ||
                             contentPreview == null ||
                             creationDateMillis == null ||
                             modificationDateMillis == null ||
                             isPinned == null ||
-                            isPublished == null ||
+                            isDeleted == null
+                        val lacksMarks = isPublished == null ||
                             hasCollaborators == null ||
-                            isDeleted == null ||
                             isMarkdownEnabled == null ||
                             isPreviewEnabled == null
 
-                        val note = if (needsFallback) activeCursor.getObject() else null
+                        // Reading a note in full takes long enough that a library of them leaves the screen empty.
+                        val marks = if (!lacksContent && lacksMarks) {
+                            oldIndexMarks.value?.let { it[cursorKey] ?: NoteMarks() }
+                        } else {
+                            null
+                        }
+                        val note = if (lacksContent || lacksMarks && marks == null) activeCursor.getObject() else null
                         val key = cursorKey ?: note?.simperiumKey ?: continue
 
                         items.add(
@@ -317,11 +327,16 @@ class NoteListViewModel @Inject constructor(
                                 creationDateMillis = creationDateMillis ?: note?.creationDate?.timeInMillis,
                                 modificationDateMillis = modificationDateMillis ?: note?.modificationDate?.timeInMillis,
                                 isPinned = isPinned ?: (note?.isPinned == true),
-                                isPublished = isPublished ?: !note?.publishedUrl.isNullOrEmpty(),
-                                hasCollaborators = hasCollaborators ?: (note?.hasCollaborators() == true),
+                                isPublished = isPublished
+                                    ?: marks?.let { it.publishedState != Note.PUBLISHED_INDEX_NONE }
+                                    ?: !note?.publishedUrl.isNullOrEmpty(),
+                                hasCollaborators = hasCollaborators ?: marks?.hasCollaborators
+                                    ?: (note?.hasCollaborators() == true),
                                 isDeleted = isDeleted ?: (note?.isDeleted == true),
-                                isMarkdownEnabled = isMarkdownEnabled ?: (note?.isMarkdownEnabled == true),
-                                isPreviewEnabled = isPreviewEnabled ?: (note?.isPreviewEnabled == true),
+                                isMarkdownEnabled = isMarkdownEnabled ?: marks?.isMarkdownEnabled
+                                    ?: (note?.isMarkdownEnabled == true),
+                                isPreviewEnabled = isPreviewEnabled ?: marks?.isPreviewEnabled
+                                    ?: (note?.isPreviewEnabled == true),
                             )
                         )
                     }

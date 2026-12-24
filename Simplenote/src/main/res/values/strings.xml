@@ -358,6 +358,7 @@
     <string name="passcode_biometric_disable_title">Turn passcode lock off</string>
     <string name="passcode_biometric_unlock_title">Unlock Simplenote</string>
     <string name="passcode_change_passcode">Change passcode</string>
+    <string name="passcode_check_failed">Your passcode couldn\'t be checked. Please try again, or restart your device.</string>
     <string name="passcode_description_biometric">Unlock with biometrics</string>
     <string name="passcode_description_delete">Delete</string>
     <string name="passcode_enter_old_passcode">Enter your old passcode</string>

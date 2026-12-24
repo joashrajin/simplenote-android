@@ -39,6 +39,11 @@ open class DefaultAppLock internal constructor(
      */
     private var unlockPending = false
 
+    private var lastCheckFailed = false
+
+    /** Whether this process has already counted towards a key that keeps failing. */
+    private var keyErrorCounted = false
+
     /** [PasscodeUnlockActivity] is always exempt, in any task. */
     override fun isExemptActivity(name: String?): Boolean =
         UNLOCK_CLASS_NAME == name || super.isExemptActivity(name)
@@ -81,9 +86,11 @@ open class DefaultAppLock internal constructor(
     override fun isPasswordLocked(): Boolean = preferenceStore.getPassword() != null
 
     override fun setPassword(password: String?): Boolean {
+        lastCheckFailed = false
         if (password.isNullOrEmpty()) {
             val cleared = preferenceStore.clearPassword()
             if (cleared) {
+                forgetKeyErrors()
                 unlockPending = false
                 hmacVerifier.deleteKey()
                 disable()
@@ -95,12 +102,24 @@ open class DefaultAppLock internal constructor(
         if (!preferenceStore.setPasswordHmac(encodedHmac)) {
             return false
         }
+        forgetKeyErrors()
         enable()
         return true
     }
 
-    override fun isPasscodeKeyUnavailable(): Boolean =
-        preferenceStore.getPassword() is StoredPassword.HmacV1 && !hmacVerifier.isKeyUsable()
+    override fun isPasscodeKeyUnavailable(): Boolean {
+        if (preferenceStore.getPassword() !is StoredPassword.HmacV1) return false
+        return when (hmacVerifier.checkKey()) {
+            PasscodeHmacVerifier.KeyState.USABLE -> {
+                forgetKeyErrors()
+                false
+            }
+            PasscodeHmacVerifier.KeyState.LOST -> true
+            PasscodeHmacVerifier.KeyState.FAILING -> preferenceStore.getKeyErrorStarts() >= LASTING_KEY_ERROR_STARTS
+        }
+    }
+
+    override fun didPasscodeCheckFail(): Boolean = lastCheckFailed
 
     override fun isFingerprintEnabled(): Boolean = preferenceStore.isFingerprintEnabled()
 
@@ -126,12 +145,13 @@ open class DefaultAppLock internal constructor(
     }
 
     override fun verifyPassword(password: String?): Boolean {
+        lastCheckFailed = false
         if (password.isNullOrEmpty()) return false
 
         val stored = preferenceStore.getPassword() ?: return false
         var shouldUpgradeToHmac = false
         val matched = when (stored) {
-            is StoredPassword.HmacV1 -> hmacVerifier.verify(password, stored.encoded)
+            is StoredPassword.HmacV1 -> verifyHmac(password, stored.encoded)
             is StoredPassword.LegacyHashCode -> {
                 shouldUpgradeToHmac = true
                 password.hashCode() == stored.hashCode
@@ -158,6 +178,35 @@ open class DefaultAppLock internal constructor(
         lostFocusTimeMillis = clockMillis()
         unlockPending = false
         return true
+    }
+
+    private fun verifyHmac(password: String, encodedVerifier: String): Boolean =
+        when (hmacVerifier.checkPassword(password, encodedVerifier)) {
+            PasscodeHmacVerifier.VerifyResult.MATCH -> {
+                forgetKeyErrors()
+                true
+            }
+            PasscodeHmacVerifier.VerifyResult.MISMATCH -> {
+                forgetKeyErrors()
+                false
+            }
+            PasscodeHmacVerifier.VerifyResult.CHECK_FAILED -> {
+                lastCheckFailed = true
+                countKeyError()
+                false
+            }
+            PasscodeHmacVerifier.VerifyResult.KEY_UNAVAILABLE -> false
+        }
+
+    private fun countKeyError() {
+        if (keyErrorCounted) return
+        keyErrorCounted = true
+        preferenceStore.setKeyErrorStarts(preferenceStore.getKeyErrorStarts() + 1)
+    }
+
+    private fun forgetKeyErrors() {
+        keyErrorCounted = false
+        if (preferenceStore.getKeyErrorStarts() != 0) preferenceStore.setKeyErrorStarts(0)
     }
 
     private fun shouldShowUnlockScreen(): Boolean {
@@ -204,6 +253,7 @@ open class DefaultAppLock internal constructor(
     }
 
     companion object {
+        private const val LASTING_KEY_ERROR_STARTS = 3
         private val UNLOCK_CLASS_NAME: String = PasscodeUnlockActivity::class.java.name
         private const val OLD_PASSWORD_SALT = "sadasauidhsuyeuihdahdiauhs"
         // Read-only legacy constants from the 2014 PasscodeLock format, retained solely to

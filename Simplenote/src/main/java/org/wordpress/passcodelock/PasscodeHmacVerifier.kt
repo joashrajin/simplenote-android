@@ -123,7 +123,8 @@ internal class PasscodeHmacVerifier(
 
     /**
      * Like [verify], but tells a wrong PIN ([VerifyResult.MISMATCH]) apart from a Keystore key that is
-     * missing or unusable ([VerifyResult.KEY_UNAVAILABLE]), in which case no PIN can ever match.
+     * missing or unusable ([VerifyResult.KEY_UNAVAILABLE]), in which case no PIN can ever match, and from a
+     * Keystore error that may pass ([VerifyResult.CHECK_FAILED]), which says nothing about the PIN.
      */
     fun checkPassword(password: String, encodedVerifier: String): VerifyResult {
         if (password.isEmpty() || encodedVerifier.isEmpty()) return VerifyResult.MISMATCH
@@ -141,16 +142,17 @@ internal class PasscodeHmacVerifier(
                 is KeyMac.Computed ->
                     if (MessageDigest.isEqual(expectedMac, result.mac)) VerifyResult.MATCH else VerifyResult.MISMATCH
                 KeyMac.Lost -> VerifyResult.KEY_UNAVAILABLE
-                KeyMac.Failed -> VerifyResult.MISMATCH
+                KeyMac.Failed -> VerifyResult.CHECK_FAILED
             }
         }.getOrDefault(VerifyResult.MISMATCH)
     }
 
-    /**
-     * False only when the Keystore key is missing or permanently unusable. A transient Keystore error
-     * doesn't count as a lost key. Never creates a key.
-     */
-    fun isKeyUsable(): Boolean = computeMacWithStoredKey(ByteArray(SALT_LENGTH_BYTES), "") != KeyMac.Lost
+    /** Whether the stored key can be used now. Never creates a key. */
+    fun checkKey(): KeyState = when (computeMacWithStoredKey(ByteArray(SALT_LENGTH_BYTES), "")) {
+        is KeyMac.Computed -> KeyState.USABLE
+        KeyMac.Lost -> KeyState.LOST
+        KeyMac.Failed -> KeyState.FAILING
+    }
 
     /**
      * Retries once on a Keystore error that isn't permanent, and reports [KeyMac.Failed] (not
@@ -185,7 +187,9 @@ internal class PasscodeHmacVerifier(
         return mac.doFinal(password.toByteArray(StandardCharsets.UTF_8))
     }
 
-    enum class VerifyResult { MATCH, MISMATCH, KEY_UNAVAILABLE }
+    enum class VerifyResult { MATCH, MISMATCH, CHECK_FAILED, KEY_UNAVAILABLE }
+
+    enum class KeyState { USABLE, FAILING, LOST }
 
     private sealed interface KeyMac {
         class Computed(val mac: ByteArray) : KeyMac

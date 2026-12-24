@@ -266,7 +266,11 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
     }
 
     protected open fun showPasswordError(@StringRes errorMessageRes: Int? = null) {
-        val messageRes = errorMessageRes ?: R.string.passcode_wrong_passcode
+        val messageRes = errorMessageRes ?: if (getAppLock()?.didPasscodeCheckFail() == true) {
+            R.string.passcode_check_failed
+        } else {
+            R.string.passcode_wrong_passcode
+        }
         Toast.makeText(this, messageRes, Toast.LENGTH_SHORT).show()
     }
 

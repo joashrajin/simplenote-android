@@ -78,7 +78,7 @@ class NoteListFragmentClearSearchTest {
         fragment.clearSearch()
         shadowOf(Looper.getMainLooper()).idle()
 
-        verify(spyViewModel, times(1)).refreshList(any(), any(), any())
+        verify(spyViewModel, times(1)).refreshList(any(), any())
         assertFalse(spyViewModel.isSearching)
         assertNull(spyViewModel.searchString)
         assertEquals(false, spyViewModel.hasSearchQuery())

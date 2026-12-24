@@ -30,7 +30,6 @@ import com.simperium.client.Bucket
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -76,7 +75,7 @@ class NotesActivityListTopTest {
     private var sort = SortOrder.MODIFIED_DESC
     // Holds every read back until it completes.
     private var gate: CompletableDeferred<Unit>? = null
-    private val givenUp = AtomicInteger()
+    private val reads = AtomicInteger()
     private val diffs = HoldableExecutor()
     private lateinit var controller: ActivityController<NotesActivity>
 
@@ -85,12 +84,8 @@ class NotesActivityListTopTest {
         NoteListAdapter.setDiffExecutorForTesting(diffs)
         ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
             override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
-                try {
-                    gate?.await()
-                } catch (exception: CancellationException) {
-                    givenUp.incrementAndGet()
-                    throw exception
-                }
+                reads.incrementAndGet()
+                gate?.await()
                 val keys = when {
                     request.rawSearch == "nothing" -> emptyList()
                     request.filter == NoteFilter.Trash -> trashRows
@@ -146,16 +141,28 @@ class NotesActivityListTopTest {
         val reading = CompletableDeferred<Unit>()
         gate = reading
         controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
-        val deadline = System.currentTimeMillis() + 1_000
-        while (System.currentTimeMillis() < deadline) {
-            Thread.sleep(10)
-            ScreenshotHarness.settle()
-        }
+        settleFor(1_000)
 
         reading.complete(Unit)
         await(notes)
 
-        assertEquals(0, givenUp.get())
+        assertEquals(1, reads.get())
+    }
+
+    // As coming back from Settings does.
+    @Test
+    fun aNewSortOrderChosenOnAnotherScreenIsReadOnce() {
+        launch()
+        controller.pause().stop()
+        sort = SortOrder.CONTENT_ASC
+        reads.set(0)
+
+        controller.restart().start().resume()
+        settleFor(1_000)
+        await(notes.reversed())
+
+        assertEquals(1, reads.get())
+        assertEquals(notes.last(), firstVisible())
     }
 
     @Test
@@ -611,6 +618,15 @@ class NotesActivityListTopTest {
         rows = keys
         activity().onNotesChanged()
         await(keys)
+    }
+
+    // For what may still be on its way, such as the drawer's tags and what they ask for.
+    private fun settleFor(millis: Long) {
+        val deadline = System.currentTimeMillis() + millis
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            ScreenshotHarness.settle()
+        }
     }
 
     // The list is read on Dispatchers.IO, which idling the main looper does not wait for.

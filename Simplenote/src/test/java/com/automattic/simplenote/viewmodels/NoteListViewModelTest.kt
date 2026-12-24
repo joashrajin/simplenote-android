@@ -787,34 +787,6 @@ class NoteListViewModelTest {
     }
 
     @Test
-    fun aRecheckShowsTheRunningQueryAndThenItsOwn() {
-        notesRepository.isBlocking = true
-        val gates = List(2) { CompletableDeferred<NoteQueryResult>() }
-        notesRepository.gates.addAll(gates)
-        fun found(key: String) = NoteQueryResult.Notes(
-            cursorWithRows(
-                listOf(CursorRow(key = key, note = mockNote(key), title = key, contentPreview = "")),
-                includeSearchColumns = false,
-            ),
-            null,
-        )
-        fun shown() = viewModel.noteList.value?.items?.map { it.simperiumKey }
-
-        viewModel.refreshList(NoteFilter.AllNotes, false)
-        runCurrent()
-        viewModel.refreshList(NoteFilter.AllNotes, false, isRecheck = true)
-        runCurrent()
-        gates[0].complete(found("first"))
-        runCurrent()
-
-        assertEquals(listOf("first"), shown())
-
-        gates[1].complete(found("second"))
-        advanceUntilIdle()
-        assertEquals(listOf("second"), shown())
-    }
-
-    @Test
     fun openingSearchDropsADrawerPicksQueryEvenWhenItWasLeftToFinish() {
         notesRepository.isBlocking = true
         val gates = List(2) { CompletableDeferred<NoteQueryResult>() }

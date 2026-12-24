@@ -1301,6 +1301,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         val filter = activity.selectedTag.getFilter()
+        // Once is enough: another read of the same list would follow the first, which for a long one takes seconds.
+        // What changes in the meantime reaches the screen by itself.
+        if (isRecheck && filter == mViewModel.filter) {
+            return
+        }
         // The title already names the new list, so what the list or search left behind shows would read as its own.
         val shown = mViewModel.noteList.value?.request
         if (shown != null && !mViewModel.isSearching && isLeftBehind(shown, filter)) {
@@ -1308,7 +1313,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             emptyView?.visibility = View.GONE
             loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
         }
-        mViewModel.refreshList(filter, fromNav, isRecheck)
+        mViewModel.refreshList(filter, fromNav)
 
         if (!fromNav) {
             WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)

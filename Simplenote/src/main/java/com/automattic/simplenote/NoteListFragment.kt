@@ -48,6 +48,7 @@ import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.utils.WidgetUtils
@@ -1350,7 +1351,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val fragmentContext = context ?: return
 
         val activity = getActivity()
-        if (activity !is NotesActivity) {
+        if (activity !is NotesActivity || RestoredNotes.isAwaitingSignIn(fragmentContext)) {
             return
         }
 

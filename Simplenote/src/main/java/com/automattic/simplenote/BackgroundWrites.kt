@@ -623,6 +623,9 @@ class BackgroundWrites @Inject constructor() {
                         noteStart(message.substringBefore(':'), JSONObject(command.removePrefix(START_COMMAND)))
                     }
 
+                    // Without a login the channel never starts, but Simperium still sends its unanswered changes again.
+                    if (command.startsWith(CHANGE_COMMAND) && !logins.containsKey(message.substringBefore(':'))) return
+
                     if (canSend(command) && !isDownloading(message.substringBefore(':'), command)) {
                         connection.send(message)
                     }

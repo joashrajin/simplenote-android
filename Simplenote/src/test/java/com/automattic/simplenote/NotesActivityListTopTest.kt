@@ -280,6 +280,22 @@ class NotesActivityListTopTest {
         assertFalse(isLoadingShown())
     }
 
+    @Test
+    fun aMenuRebuiltDuringASearchThatFoundNothingDoesNotHideThatItDid() {
+        launch()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        field<SearchView>("mSearchView").setQuery("nothing", true)
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        activity().invalidateOptionsMenu()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertFalse(isLoadingShown())
+    }
+
     private fun assertReading() {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertFalse(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)

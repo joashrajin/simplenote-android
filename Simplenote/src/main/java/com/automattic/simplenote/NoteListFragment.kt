@@ -1241,6 +1241,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             // A link can have moved the selection elsewhere while the search stayed on its tag.
             val isRenamed = scope.tagName == previousName && selected is NoteFilter.InTag
             mViewModel.setSearchScope(if (isRenamed) selected else NoteFilter.AllNotes)
+            hideEmptyViewOfAnotherList(mViewModel.activeSearchFilter, mViewModel.searchString)
         }
         renderSearchChips()
     }
@@ -1304,7 +1305,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
     }
 
-    // The empty view of the list or search left behind would say that the one about to be read has no notes.
+    // The empty view of another list, or of a search since cleared, would say that the one about to be read has no
+    // notes. It stays while one search text is typed into another.
     private fun hideEmptyViewOfAnotherList(filter: NoteFilter, search: String?) {
         val shown = mViewModel.noteList.value?.request
         if (emptyView?.visibility == View.VISIBLE &&
@@ -1389,7 +1391,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     fun searchNotes(searchString: String, isSubmit: Boolean) {
         mViewModel.searchNotes(searchString, isSubmit)
-        hideEmptyViewOfAnotherList(mViewModel.activeSearchFilter, searchString)
+        // After this message of the main loop, in which a rebuilt menu empties the old search box and fills the new.
+        emptyView?.post { hideEmptyViewOfAnotherList(mViewModel.activeSearchFilter, mViewModel.searchString) }
         renderSearchChips()
     }
 

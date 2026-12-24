@@ -1,8 +1,10 @@
 package com.simperium.android
 
 import android.database.Cursor
+import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import android.os.CancellationSignal
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketSchema
 import com.simperium.client.Query
 import com.simperium.client.Syncable
@@ -26,6 +28,16 @@ class SearchStatements<T : Syncable>(
         val builder = PersistentStore.QueryBuilder(store, query)
         val select = "SELECT $fullText.docid, objects.key${fullTextFirst(builder)}"
         return database.rawQuery(select, builder.mArgs, signal)
+    }
+
+    /** The note as Simperium's own cursor would give it, or null if it isn't stored or is too long to read. */
+    fun storedNote(key: String): T? = try {
+        store.get(key)
+    } catch (_: BucketObjectMissingException) {
+        null
+    } catch (_: SQLException) {
+        // Longer than a cursor window, which the bucket's own get() takes for a missing note.
+        null
     }
 
     fun rowsOfDocids(query: Query<T>, docids: List<Long>, signal: CancellationSignal): Cursor =

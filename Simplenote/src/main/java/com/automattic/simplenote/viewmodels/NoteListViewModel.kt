@@ -180,7 +180,8 @@ class NoteListViewModel @Inject constructor(
         var attempt = 1
         while (true) {
             try {
-                return loadList(request, fromNavSelect)
+                // Read in parts only once: a part of long rows can fail every time a note in it is indexed again.
+                return loadList(request, fromNavSelect, inParts = attempt == 1)
             } catch (exception: RuntimeException) {
                 if (!exception.isCausedByChangedRows() || attempt++ == MAX_READ_ATTEMPTS) {
                     throw exception
@@ -190,10 +191,10 @@ class NoteListViewModel @Inject constructor(
         }
     }
 
-    private suspend fun loadList(request: NoteSearchRequest, fromNavSelect: Boolean): NoteListUpdate {
+    private suspend fun loadList(request: NoteSearchRequest, fromNavSelect: Boolean, inParts: Boolean): NoteListUpdate {
         // Which list this is. No query and a blank one read the same notes.
         val list = request.copy(rawSearch = request.rawSearch.orEmpty().ifBlank { "" })
-        val textSearch = notesRepository.openTextSearch(request)
+        val textSearch = if (inParts) notesRepository.openTextSearch(request) else null
         if (textSearch != null) {
             return loadInParts(textSearch, request.rawSearch, list, fromNavSelect)
         }

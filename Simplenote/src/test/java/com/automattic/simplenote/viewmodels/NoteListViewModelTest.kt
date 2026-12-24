@@ -703,6 +703,30 @@ class NoteListViewModelTest {
         assertEquals(search.keys - "n0070", viewModel.noteList.value?.items?.map { it.simperiumKey })
     }
 
+    @Test
+    fun aSearchWithAPartThatCannotBeReadIsThenReadWhole() {
+        val keys = numberedKeys(120)
+        notesRepository.textSearches.add(
+            FakeTextSearch(keys) { asked ->
+                check(asked.first() == keys.first()) { "Couldn't read row 0, col 0 from CursorWindow" }
+                asked
+            }
+        )
+        val another = FakeTextSearch(keys)
+        notesRepository.textSearches.add(another)
+        val rows = keys.map { CursorRow(key = it, note = mockNote(it), title = it, contentPreview = "") }
+        notesRepository.results.add(NoteQueryResult.Notes(cursorWithRows(rows, includeSearchColumns = false), "needle"))
+        val shown = shownLists()
+
+        viewModel.searchNotes("needle", isSubmit = true)
+        advanceUntilIdle()
+
+        assertEquals(listOf(50, 120), shown.map { it.items.size })
+        assertFalse(shown.last().isPartial)
+        assertEquals(1, notesRepository.requests.size)
+        assertTrue(another.reads.isEmpty())
+    }
+
     private fun numberedKeys(count: Int) = List(count) { "n%04d".format(it) }
 
     private fun shownLists(): List<NoteListUpdate> {

@@ -296,6 +296,42 @@ class NotesActivityListTopTest {
     }
 
     @Test
+    fun aNoteInSightThatMovesToTheTopDoesNotTakeTheListWithIt() {
+        launch()
+        scrollTo(10, offset = -40)
+
+        // As when it is pinned, or edited under the last modified order.
+        refresh(listOf("note11") + (notes - "note11"))
+
+        assertEquals(11, layoutManager().findFirstVisibleItemPosition())
+        assertEquals(-40, layoutManager().findViewByPosition(11)?.top)
+    }
+
+    @Test
+    fun twoNotesInSightThatMoveToTheTopDoNotTakeTheListWithThem() {
+        launch()
+        // One row down, where the first one moves as far as the two that pass it.
+        scrollTo(1, offset = -40)
+
+        refresh(listOf("note2", "note3") + (notes - "note2" - "note3"))
+
+        assertEquals(3, layoutManager().findFirstVisibleItemPosition())
+        assertEquals(-40, layoutManager().findViewByPosition(3)?.top)
+    }
+
+    @Test
+    fun theNextNoteKeepsThePlaceWhenTheFirstAndTheThirdMoveDown() {
+        launch()
+        scrollTo(10, offset = -40)
+        val secondTop = layoutManager().findViewByPosition(11)!!.top
+
+        refresh(notes - "note10" - "note12" + "note10" + "note12")
+
+        assertEquals(secondTop, layoutManager().findViewByPosition(10)?.top)
+        assertEquals("note11", fragment().mNotesAdapter.currentList[10].item.simperiumKey)
+    }
+
+    @Test
     fun theFirstTwoNotesInSightMovingAwayTogetherKeepThePlace() {
         launch()
         scrollTo(10, offset = -40)

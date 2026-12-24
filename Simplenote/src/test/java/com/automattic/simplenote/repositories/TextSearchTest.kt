@@ -1,5 +1,6 @@
 package com.automattic.simplenote.repositories
 
+import android.database.Cursor
 import android.database.sqlite.SQLiteCursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
@@ -15,11 +16,17 @@ import com.automattic.simplenote.search.SortOrder
 import com.simperium.android.SearchStatements
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.GhostStorageProvider
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -30,9 +37,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 import java.util.Calendar
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 
 /** A search read in parts against the same search read whole, on the app's own database. */
 @RunWith(RobolectricTestRunner::class)
@@ -43,6 +53,7 @@ class TextSearchTest {
     private lateinit var database: SQLiteDatabase
     private lateinit var repository: SimperiumNotesRepository
     private val statements = mutableListOf<String>()
+    private val cursors = mutableListOf<Cursor>()
 
     @Before
     fun storeNotes() {
@@ -50,7 +61,7 @@ class TextSearchTest {
         bucket = application.mBuckets.notes
         database = application.openOrCreateDatabase("simperium-store", 0) { _, driver, editTable, query ->
             statements.add(query.toString().substringAfter(": "))
-            SQLiteCursor(driver, editTable, query)
+            SQLiteCursor(driver, editTable, query).also(cursors::add)
         }
         repository = repositoryOver { SearchStatements(database, Note.BUCKET_NAME, Note.Schema()) }
         for (index in 0 until NOTES) {
@@ -162,8 +173,98 @@ class TextSearchTest {
         runBlocking { cancelled.openTextSearch(request("needle")) }
     }
 
-    private fun repositoryOver(searchDatabase: NoteSearchDatabase) =
-        SimperiumNotesRepository(bucket, SearchQueryBuilder(), Dispatchers.IO, searchDatabase)
+    @Test
+    fun aNoteWithoutASyncedCopyIsStillReadFromItsStoredData() = runBlocking {
+        save("unsynced", "A needle without a synced copy") { it.isMarkdownEnabled = true }
+        forgetSyncedCopy("unsynced")
+        val search = repository.openTextSearch(request("needle"))!!
+
+        search.rows(listOf("unsynced")).use { rows ->
+            assertTrue(rows.moveToNext())
+            assertEquals(true, rows.getObject()?.isMarkdownEnabled)
+        }
+    }
+
+    @Test
+    fun aNoteTooLongToReadIsNotReadFromItsStoredData() = runBlocking {
+        val note = bucket.newObject("long")
+        note.content = "A needle before " + "a very long tail ".repeat(200_000)
+        note.save()
+        waitUntil("the long note is stored") { bucket.count() == NOTES + 2 }
+        forgetSyncedCopy("long")
+        val search = repository.openTextSearch(request("needle"))!!
+
+        search.rows(listOf("long")).use { rows ->
+            assertTrue(rows.moveToNext())
+            assertNull(rows.getObject())
+        }
+    }
+
+    @Test
+    fun aCancelledSearchStopsItsStatement() = runBlocking {
+        val prepared = SearchStatements(database, Note.BUCKET_NAME, Note.Schema())
+        val started = CountDownLatch(1)
+        val cancellable = repositoryOver { prepared.also { started.countDown() } }
+        // While this is open, a statement from another thread waits for the connection.
+        database.beginTransaction()
+        try {
+            val read = launch(Dispatchers.Default) { cancellable.openTextSearch(request("needle")) }
+            assertTrue(started.await(10, TimeUnit.SECONDS))
+            read.cancel()
+            withTimeout(10_000) { read.join() }
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    @Test
+    fun aSearchCancelledAsItsRowsArriveClosesThem() {
+        val caller = QueuedDispatcher()
+        val io = QueuedDispatcher()
+        val queued = repositoryOver(io) { SearchStatements(database, Note.BUCKET_NAME, Note.Schema()) }
+        var search: TextSearch? = null
+        CoroutineScope(caller).launch { search = queued.openTextSearch(request("needle")) }
+        caller.runAll()
+        io.runAll()
+        caller.runAll()
+        cursors.clear()
+        var isReceived = false
+        val read = CoroutineScope(caller).launch {
+            search!!.rows(search!!.keys)
+            isReceived = true
+        }
+        caller.runAll()
+        // The rows are read, and on their way to a caller that is cancelled before it gets them.
+        io.runAll()
+        read.cancel()
+        caller.runAll()
+
+        assertFalse(isReceived)
+        assertTrue(cursors.isNotEmpty())
+        assertTrue(cursors.all { it.isClosed })
+    }
+
+    private fun forgetSyncedCopy(key: String) =
+        ReflectionHelpers.getField<GhostStorageProvider>(bucket, "mGhostStore").deleteGhost(bucket, key)
+
+    private fun repositoryOver(searchDatabase: NoteSearchDatabase) = repositoryOver(Dispatchers.IO, searchDatabase)
+
+    private fun repositoryOver(dispatcher: CoroutineDispatcher, searchDatabase: NoteSearchDatabase) =
+        SimperiumNotesRepository(bucket, SearchQueryBuilder(), dispatcher, searchDatabase)
+
+    private class QueuedDispatcher : CoroutineDispatcher() {
+        private val queue = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            queue.addLast(block)
+        }
+
+        fun runAll() {
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().run()
+            }
+        }
+    }
 
     private fun request(
         text: String,

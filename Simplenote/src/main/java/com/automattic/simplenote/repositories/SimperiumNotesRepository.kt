@@ -128,7 +128,7 @@ class SimperiumNotesRepository @Inject constructor(
                 }
                 // Read while cancelling can still stop it.
                 cursor.count
-                return NoteRows(cursor, notesBucket)
+                return NoteRows(cursor, notesBucket, statements)
             } catch (exception: Throwable) {
                 cursor.close()
                 throw exception
@@ -430,14 +430,18 @@ class SimperiumNotesRepository @Inject constructor(
 
 private const val KEY_COLUMN = "object_key"
 
-private class NoteRows(cursor: Cursor, private val bucket: Bucket<Note>) :
-    CursorWrapper(cursor), Bucket.ObjectCursor<Note> {
+private class NoteRows(
+    cursor: Cursor,
+    private val bucket: Bucket<Note>,
+    private val statements: SearchStatements<Note>,
+) : CursorWrapper(cursor), Bucket.ObjectCursor<Note> {
     override fun getSimperiumKey(): String = getString(getColumnIndexOrThrow(KEY_COLUMN))
 
     // Asked for a row with something missing from the index, which search() would take from the data it selects.
     override fun getObject(): Note? = try {
         bucket.get(simperiumKey)
     } catch (_: BucketObjectMissingException) {
-        null
+        // A search also finds a note that has no synced copy, which the bucket doesn't give.
+        statements.storedNote(simperiumKey)
     }
 }

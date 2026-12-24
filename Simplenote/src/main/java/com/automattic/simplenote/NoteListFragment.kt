@@ -439,15 +439,12 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     val isInActionMode: Boolean
         get() = actionMode != null
 
-    private fun positionsForKeys(keys: Collection<String>): List<Int> {
-        val positions = mutableListOf<Int>()
-        for (i in currentItems.indices) {
-            if (keys.contains(currentItems[i].simperiumKey)) {
-                positions.add(i)
-            }
-        }
-        return positions
-    }
+    private fun positionsForKeys(keys: Collection<String>, items: List<NoteListItem> = currentItems): List<Int> =
+        items.indices.filter { items[it].simperiumKey in keys }
+
+    // The first rows of a search may not reach the note, so the last complete list shows what is next to it.
+    private fun itemsHolding(key: String?) =
+        currentItems.takeIf { items -> items.any { it.simperiumKey == key } } ?: completeItems
 
     fun updateSelectionAfterTrashAction() {
         updateSelectionAfterTrashAction(
@@ -465,10 +462,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             return
         }
 
-        var deletedNotesPositions = positionsForKeys(trashedNoteIds)
         val activated = activatedNoteId
+        // What was trashed from the rows on screen is looked for there, whichever note is open.
+        val items = currentItems.takeIf { rows -> rows.any { it.simperiumKey in trashedNoteIds } }
+            ?: itemsHolding(activated)
+        var deletedNotesPositions = positionsForKeys(trashedNoteIds, items)
         if (deletedNotesPositions.isEmpty() && activated != null) {
-            deletedNotesPositions = positionsForKeys(listOf(activated))
+            deletedNotesPositions = positionsForKeys(listOf(activated), items)
         }
         if (deletedNotesPositions.isEmpty()) {
             return
@@ -476,7 +476,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
         val firstDeletedNote = deletedNotesPositions[0]
         var positionToSelect = -1
-        for (i in (firstDeletedNote + 1) until currentItems.size) {
+        for (i in (firstDeletedNote + 1) until items.size) {
             if (!deletedNotesPositions.contains(i)) {
                 positionToSelect = i
                 break
@@ -491,7 +491,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             }
         }
 
-        selectInPlaceOfRemovedNote(if (positionToSelect != -1) currentItems[positionToSelect] else null)
+        selectInPlaceOfRemovedNote(if (positionToSelect != -1) items[positionToSelect] else null)
     }
 
     /**
@@ -502,13 +502,14 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
      */
     fun beginLocalRemoval(removedKeys: Collection<String>?): String? {
         val activated = activatedNoteId
-        val removedPosition = currentItems.indexOfFirst { it.simperiumKey == activated }
+        val items = itemsHolding(activated)
+        val removedPosition = items.indexOfFirst { it.simperiumKey == activated }
         val noteToOpen = if (removedKeys == null || removedPosition < 0) {
             null
         } else {
             val keeps = { item: NoteListItem -> item.simperiumKey !in removedKeys }
-            currentItems.subList(removedPosition + 1, currentItems.size).firstOrNull(keeps)
-                ?: currentItems.subList(0, removedPosition).lastOrNull(keeps)
+            items.subList(removedPosition + 1, items.size).firstOrNull(keeps)
+                ?: items.subList(0, removedPosition).lastOrNull(keeps)
         }
 
         activatedNoteId = null
@@ -528,7 +529,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             return
         }
 
-        selectInPlaceOfRemovedNote(currentItems.firstOrNull { it.simperiumKey == noteToOpen })
+        selectInPlaceOfRemovedNote(itemsHolding(noteToOpen).firstOrNull { it.simperiumKey == noteToOpen })
     }
 
     // Opens [noteToSelect] in the two-pane editor, or shows its placeholder when no note is left to open.
@@ -1067,8 +1068,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val first = rows.firstOrNull() ?: return
         val anchor = when {
             move(first) < 0 -> rows.firstOrNull { move(it) >= 0 }
-            // Notes added above move the next row too, and as far.
-            move(first) > 0 -> rows.getOrNull(1)?.takeIf { move(it) < 0 }
+            // The next row stayed if it moved up by the one place that the first row left. A note that left for the
+            // top moves further, and notes added above move the next row down.
+            move(first) > 0 -> rows.getOrNull(1)?.takeIf { move(it) == -1 }
             else -> null
         } ?: return
 

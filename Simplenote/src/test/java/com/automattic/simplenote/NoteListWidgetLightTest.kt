@@ -104,8 +104,6 @@ class NoteListWidgetLightTest {
         assertEquals(app.getString(R.string.log_in_use_widget), emptyText.text.toString())
     }
 
-    // The empty view decides between the list and the "no notes" message once the list's adapter reports its count,
-    // so the signed-in update must leave both visibilities to it.
     // Restored notes that wait for their account give the widget no rows, however long it waits.
     @Test
     fun notesWaitingForTheirAccountAreNotShownAsLoading() {
@@ -118,6 +116,8 @@ class NoteListWidgetLightTest {
         RestoredNotes.forget(app)
     }
 
+    // The empty view decides between the list and the "no notes" message once the list's adapter reports its count,
+    // so the signed-in update must leave both visibilities to it.
     @Test
     fun signedInWithNoNotesShowsTheEmptyMessage() {
         val root = signedInViews().apply(app, FrameLayout(app))

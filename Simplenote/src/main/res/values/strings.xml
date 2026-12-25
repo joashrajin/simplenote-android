@@ -102,17 +102,30 @@
 
     <!-- Preferences -->
     <string name="export_file">simplenote.json</string>
-    <string name="import_error_file">Cannot read file</string>
-    <string name="import_error_parse">Cannot parse file</string>
+    <string name="import_error_file">Couldn\'t read the selected file. Check file access and try again.</string>
+    <string name="import_error_parse">Couldn\'t read notes from this file. Make sure it\'s a valid Simplenote export and try again.</string>
     <string name="import_message_success">Data loaded</string>
-    <string name="import_unknown">Unknown format</string>
+    <plurals name="import_message_success_count">
+        <item quantity="one">Imported %1$d note</item>
+        <item quantity="other">Imported %1$d notes</item>
+    </plurals>
+    <string name="import_unknown">Unsupported file format. Choose a .json, .md, or .txt file.</string>
     <string name="import_in_progress">Import in progress</string>
+    <string name="import_in_progress_summary">Importing notes&#8230;</string>
     <string name="import_in_progress_log_out">Import in progress. Log out once it finishes.</string>
+    <string name="export_in_progress_summary">Exporting notes&#8230;</string>
     <string name="export_in_progress_log_out">Export in progress. Log out once it finishes.</string>
-    <string name="export_message_failure">Data could not be saved</string>
+    <string name="export_message_failure">Couldn\'t save your notes. Check available storage and try again.</string>
     <string name="export_message_success">Data saved to file</string>
+    <plurals name="export_message_success_count">
+        <item quantity="one">Exported %1$d note</item>
+        <item quantity="other">Exported %1$d notes</item>
+    </plurals>
     <string name="import_setting">Import data</string>
+    <string name="import_setting_summary">Import from .json, .md, or .txt files</string>
     <string name="export_setting">Export data</string>
+    <string name="export_setting_summary">Save all notes to a .json file</string>
+    <string name="try_again">Try again</string>
     <string name="editor">Editor</string>
     <string name="condensed_note_list">Condensed note list</string>
     <string name="sort_order">Sort order</string>

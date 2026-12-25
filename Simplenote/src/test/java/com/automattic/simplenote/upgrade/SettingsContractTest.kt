@@ -3,15 +3,12 @@ package com.automattic.simplenote.upgrade
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
-import android.os.Looper
-import androidx.preference.ListPreference
-import androidx.preference.Preference
-import androidx.preference.PreferenceGroup
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ApplicationProvider
-import com.automattic.simplenote.PreferencesActivity
-import com.automattic.simplenote.PreferencesFragment
+import com.automattic.simplenote.SETTINGS_TALL
+import com.automattic.simplenote.SettingsRobot
 import com.automattic.simplenote.models.Preferences
-import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
+import com.automattic.simplenote.screenshottest.ScreenshotNotesRepository
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
@@ -31,9 +28,7 @@ import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.stub
 import org.mockito.kotlin.whenever
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.wordpress.passcodelock.AppLockManager
 import org.wordpress.passcodelock.DefaultAppLock
@@ -47,10 +42,14 @@ import org.wordpress.passcodelock.DefaultAppLock
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
-@Config(application = HiltTestApplication::class, sdk = [35])
+@Config(application = HiltTestApplication::class, sdk = [35], qualifiers = SETTINGS_TALL)
 class SettingsContractTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
+
+    // Unused by the View screen. A Compose one needs it, and having it now keeps the tests the same for both.
+    @get:Rule
+    val compose = createEmptyComposeRule()
 
     private val context: Application = ApplicationProvider.getApplicationContext()
     private val stored: SharedPreferences =
@@ -60,19 +59,16 @@ class SettingsContractTest {
     private val simperium = mock<Simperium> { on { user } doReturn user }
     private val synced = mock<Preferences> { on { analyticsEnabled } doReturn true }
     private val preferencesBucket = mock<Bucket<Preferences>> { on { get(any()) } doReturn synced }
+    private val settings = SettingsRobot(simperium, preferencesBucket, ScreenshotNotesRepository(), mock())
 
     @Before
     fun setUp() {
-        ScreenshotDataOverrides.simperium = simperium
-        ScreenshotDataOverrides.preferencesBucket = preferencesBucket
         AppLockManager.getInstance().setCurrentAppLock(DefaultAppLock(context))
     }
 
     @After
     fun tearDown() {
-        ScreenshotDataOverrides.simperium = null
-        ScreenshotDataOverrides.preferencesBucket = null
-        AppLockManager.getInstance().setCurrentAppLock(null)
+        SettingsRobot.reset()
     }
 
     // Nothing else: not the rows that only act, and not the style, which only the style picker writes.
@@ -80,7 +76,7 @@ class SettingsContractTest {
     fun theFirstOpenStoresTheseKeysAndNothingElse() {
         assertEquals(emptyMap<String, Any>(), stored.all)
 
-        open()
+        settings.launch()
 
         assertEquals(FIRST_OPEN_KEYS, stored.all.keys)
         assertEquals(false, stored.all["pref_key_condensed_note_list"])
@@ -90,7 +86,7 @@ class SettingsContractTest {
 
     @Test
     fun openingSettingsCreatesNoDefaultValuesFile() {
-        open()
+        settings.launch()
 
         val marker = context.getSharedPreferences("_has_set_default_values", Context.MODE_PRIVATE)
         assertEquals(emptyMap<String, Any>(), marker.all)
@@ -101,7 +97,7 @@ class SettingsContractTest {
         synced.stub { on { analyticsEnabled } doReturn false }
         stored.edit().putBoolean("pref_key_analytics_switch", true).commit()
 
-        open()
+        settings.launch()
 
         assertEquals(false, stored.all["pref_key_analytics_switch"])
     }
@@ -110,7 +106,7 @@ class SettingsContractTest {
     fun theAnalyticsCopyFollowsTheSyncedObjectWhenItIsOn() {
         stored.edit().putBoolean("pref_key_analytics_switch", false).commit()
 
-        open()
+        settings.launch()
 
         assertEquals(true, stored.all["pref_key_analytics_switch"])
     }
@@ -120,29 +116,25 @@ class SettingsContractTest {
         preferencesBucket.stub { on { get(any()) } doThrow BucketObjectMissingException() }
         whenever(preferencesBucket.newObject(any())).thenReturn(synced)
 
-        open()
+        settings.launch()
 
         assertEquals(true, stored.all["pref_key_analytics_switch"])
     }
 
     @Test
     fun headersAndRowsKeepTheirOrder() {
-        val screen = open().preferenceScreen
+        settings.launch()
 
-        val shown = screen.children().flatMap { header ->
-            listOf("# ${header.title}") + (header as PreferenceGroup).children().map { it.describe() }
-        }
-
-        assertEquals(ROWS, shown)
+        assertEquals(ROWS, settings.rows())
     }
 
     @Test
     fun listsOfferTheSameChoices() {
-        val fragment = open()
+        settings.launch()
 
-        assertEquals(SORT_CHOICES, fragment.choices("pref_key_sort_order"))
-        assertEquals(THEME_CHOICES, fragment.choices("pref_key_theme"))
-        assertEquals(FONT_CHOICES, fragment.choices("pref_key_font_size"))
+        assertEquals(SORT_CHOICES, settings.choices("pref_key_sort_order"))
+        assertEquals(THEME_CHOICES, settings.choices("pref_key_theme"))
+        assertEquals(FONT_CHOICES, settings.choices("pref_key_font_size"))
     }
 
     @Test
@@ -152,7 +144,7 @@ class SettingsContractTest {
         synced.stub { on { analyticsEnabled } doReturn false }
         val before = stored.all.toMap()
 
-        open()
+        settings.launch()
 
         val after = stored.all
         before.forEach { (key, value) ->
@@ -166,29 +158,10 @@ class SettingsContractTest {
     fun theStoredThemeWithoutANameShowsAsSystemDefaultAndStays() {
         stored.edit().putString("pref_key_theme", "3").commit()
 
-        val fragment = open()
+        settings.launch()
 
-        assertEquals("System default", fragment.findPreference<Preference>("pref_key_theme")!!.summary.toString())
+        assertEquals("System default", settings.summary("pref_key_theme"))
         assertEquals("3", stored.all["pref_key_theme"])
-    }
-
-    private fun open(): PreferencesFragment {
-        val activity = Robolectric.buildActivity(PreferencesActivity::class.java).setup().get()
-        shadowOf(Looper.getMainLooper()).idle()
-        return activity.supportFragmentManager.findFragmentByTag("tag_preferences") as PreferencesFragment
-    }
-
-    private fun PreferenceGroup.children(): List<Preference> = (0 until preferenceCount).map(::getPreference)
-
-    // The cookie row has no title.
-    private fun Preference.describe(): String {
-        val name = (title ?: summary).toString()
-        return if (isVisible) name else "$name (hidden)"
-    }
-
-    private fun PreferencesFragment.choices(key: String): List<Pair<String, String>> {
-        val list = findPreference<ListPreference>(key)!!
-        return list.entries.map { it.toString() }.zip(list.entryValues.map { it.toString() })
     }
 
     private companion object {

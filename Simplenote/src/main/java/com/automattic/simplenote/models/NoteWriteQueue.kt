@@ -4,11 +4,17 @@ import android.database.CursorIndexOutOfBoundsException
 import android.database.sqlite.SQLiteBlobTooBigException
 import android.database.sqlite.SQLiteException
 import android.util.Log
+import com.automattic.simplenote.utils.StrUtils
+import com.automattic.simplenote.utils.carryEdits
 import com.simperium.client.Bucket
 import com.simperium.client.Bucket.ChangeType
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.Ghost
 import com.simperium.client.Query
+import org.json.JSONObject
+import java.util.Calendar
 import java.util.concurrent.CancellationException
+import java.util.concurrent.TimeUnit
 
 /**
  * Stores the saves and deletes of each note one at a time and in order. Bucket.sync and Bucket.remove run on a pool
@@ -18,6 +24,8 @@ import java.util.concurrent.CancellationException
  * [Note.save] and [Note.delete] come here for every note of a bucket [attachTo] was called for. The bucket gets a
  * note's next write once it reports the last one; saves made meanwhile become one. [newest] is the saved copy that
  * isn't stored yet. Thread-safe. The bucket is never called with the lock held.
+ *
+ * It also merges a change from another device with the note's unsent text by line, as the editor does for an open note.
  */
 class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     Bucket.OnSaveObjectListener<Note>,
@@ -42,6 +50,10 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 
     // Deleted before the bucket downloaded its index, which can store a note again without a report.
     private val keysBeforeIndex = HashSet<String>()
+
+    // The note that a change from another device is being merged into.
+    @Volatile
+    private var merging: Note? = null
 
     /** How often the bucket was emptied, which logging out does. */
     @Volatile
@@ -133,6 +145,8 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
      */
     override fun onBeforeUpdateObject(bucket: Bucket<Note>?, note: Note?) {
         val key = note?.simperiumKey ?: return
+        note.mergeBase = note.syncedGhost
+        merging = note
         val handedOver = synchronized(lock) { writes[key]?.newest.takeIf { it === writes[key]?.handedOver } } ?: return
 
         if (handedOver.hasSameProperties(note)) {
@@ -143,6 +157,10 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     }
 
     override fun onNetworkChange(bucket: Bucket<Note>?, type: ChangeType?, key: String?) {
+        if (type == ChangeType.MODIFY) {
+            mergeIfTheBucketCouldNot(key)
+        }
+
         synchronized(lock) {
             when (type) {
                 ChangeType.REMOVE -> writes[key]?.newest = null
@@ -162,6 +180,55 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
                 ChangeType.INDEX -> keysBeforeIndex.addAll(deletedKeys)
                 else -> Unit
             }
+        }
+    }
+
+    /**
+     * The bucket merged a change from another device into [note] and is about to store [properties]. It merges
+     * character by character, which drops one side's word where both changed it and can put words inside other words,
+     * so the text is merged again from both sides.
+     */
+    internal fun mergeByLine(note: Note, properties: JSONObject) {
+        val base = note.takeMergeBase() ?: return
+        properties.put(Note.CONTENT_PROPERTY, mergedContent(note, base, note.content))
+    }
+
+    // A note the bucket can't merge is left as it was, and would be sent over the other device's text.
+    private fun mergeIfTheBucketCouldNot(key: String?) {
+        val note = merging?.takeIf { it.simperiumKey == key } ?: return
+        val base = note.takeMergeBase() ?: return
+        val local = newest(note.simperiumKey) ?: note
+        local.content = mergedContent(note, base, local.content)
+        local.save()
+    }
+
+    // Null if no change was applied to this note, or if the editor's text went into it: then the editor merges.
+    private fun Note.takeMergeBase(): Ghost? {
+        val base = mergeBase?.takeIf { it !== syncedGhost } ?: return null
+        mergeBase = null
+        return base.takeUnless { isTextFromEditor }
+    }
+
+    /** [ours] and the server's text put together, or the server's if they clash, with [ours] kept in a new note. */
+    private fun mergedContent(note: Note, base: Ghost, ours: String): String {
+        val theirs = note.syncedGhost.content
+        return carryEdits(base.content, ours, theirs) ?: theirs.also {
+            // Stored before the bucket stores the note without this text, so that it isn't lost if the app dies.
+            awaitStored(bucket.saveAsNewNote(note, ours).simperiumKey)
+        }
+    }
+
+    // Not through onSaveObject: the bucket reports that only after the thread that waits here has moved on.
+    private fun awaitStored(key: String) {
+        val resetCountBefore = resetCount
+        val start = System.nanoTime()
+
+        while (nullIfTooLong { isStored(key) } != true && resetCount == resetCountBefore) {
+            if (System.nanoTime() - start > TimeUnit.MILLISECONDS.toNanos(STORE_WAIT_MILLIS)) {
+                Log.w(TAG, "A note kept from a clash isn't stored yet")
+                return
+            }
+            Thread.sleep(STORE_POLL_MILLIS)
         }
     }
 
@@ -256,6 +323,8 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 
     companion object {
         private const val TAG = "NoteWriteQueue"
+        private const val STORE_WAIT_MILLIS = 5_000L
+        private const val STORE_POLL_MILLIS = 5L
 
         /** Sends every later save and delete of [bucket]'s notes through a queue. [schema] must be the bucket's. */
         fun attachTo(bucket: Bucket<Note>, schema: Note.Schema) {
@@ -267,6 +336,22 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
             schema.writeQueue = queue
         }
     }
+}
+
+internal val Ghost?.content: String
+    get() = this?.diffableValue?.optString(Note.CONTENT_PROPERTY).orEmpty()
+
+/** Saves [content] as a new note with the tags and Markdown setting of [note]. */
+fun Bucket<Note>.saveAsNewNote(note: Note, content: String): Note {
+    val newNote = newObject()
+    newNote.content = content
+    newNote.creationDate = Calendar.getInstance()
+    newNote.modificationDate = newNote.creationDate
+    // A collaborator is an email tag. Keeping it would share the note again after someone deleted it for good.
+    newNote.tags = note.tags.filterNot { StrUtils.isEmail(it) }
+    newNote.isMarkdownEnabled = note.isMarkdownEnabled
+    newNote.save()
+    return newNote
 }
 
 /** The note's newest saved copy, stored or not. */

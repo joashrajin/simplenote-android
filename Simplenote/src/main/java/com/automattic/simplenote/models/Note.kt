@@ -48,6 +48,10 @@ class Note : BucketObject {
     internal val syncedGhost: Ghost?
         get() = ghost
 
+    // Set while a change from another device is merged into this instance: see NoteWriteQueue.mergeByLine.
+    internal var mergeBase: Ghost? = null
+    internal var isTextFromEditor = false
+
     internal var mTitle: String? = null
     internal var mContentPreview: String? = null
 
@@ -698,6 +702,7 @@ class Note : BucketObject {
             JSONObject(properties.toString()).also { updateDefaultValues(it) }
 
         override fun update(note: Note, properties: JSONObject) {
+            writeQueue?.mergeByLine(note, properties)
             note.properties = properties
             note.isMerged = true
             note.mTitle = null

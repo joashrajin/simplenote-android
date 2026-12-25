@@ -2475,9 +2475,13 @@ class NoteEditorFragment :
         }
         ft.addToBackStack(null)
 
+        val noteKey = mNote?.simperiumKey
+        if (noteKey.isNullOrEmpty()) {
+            return
+        }
+
         // Create and show the dialog.
-        val wpDialogFragment = WordPressDialogFragment()
-        wpDialogFragment.setNote(mNote)
+        val wpDialogFragment = WordPressDialogFragment.newInstance(noteKey)
         wpDialogFragment.show(ft, WordPressDialogFragment.DIALOG_TAG)
     }
 

@@ -113,6 +113,9 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mSyncStatusIcon: ImageView? = null
     private var mSyncStatusText: TextView? = null
     private var mWasNotSynced = false
+
+    // Whether the window had room for two panes when it was last looked at, as in NotesActivity.
+    private var mIsTwoPane = false
     private var mHideSyncedChipJob: Job? = null
 
     /** Set while the note has had changes that the server has not confirmed. */
@@ -123,6 +126,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val isWidgetClickDropped = WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onCreate(savedInstanceState)
+        mIsTwoPane = DisplayUtils.isTwoPane(this)
         mIsAccountEmailKnown = savedInstanceState?.getBoolean(STATE_ACCOUNT_EMAIL_KNOWN) ?: false
         mIsPageSettled = savedInstanceState?.getBoolean(STATE_PAGE_SETTLED) ?: false
         mAccountEmail = savedInstanceState?.getString(STATE_ACCOUNT_EMAIL)
@@ -759,8 +763,11 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         }
 
         // If changing to two-pane width, we finish the activity to go back to
-        // NotesActivity with the note selected in the multipane layout.
-        if (DisplayUtils.isTwoPane(this) && mNoteId != null) {
+        // NotesActivity with the note selected in the multipane layout. An editor opened in a window that was
+        // already that wide, e.g. from a widget, stays through a rotation.
+        val wasTwoPane = mIsTwoPane
+        mIsTwoPane = DisplayUtils.isTwoPane(this)
+        if (!wasTwoPane && mIsTwoPane && mNoteId != null) {
             val resultIntent = Intent()
             resultIntent.putExtra(Simplenote.SELECTED_NOTE_ID, mNoteId)
             resultIntent.putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, isPreviewEnabled)

@@ -93,6 +93,7 @@ import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.PreviewFindViewport
+import com.automattic.simplenote.utils.ScrollPositionKeeper
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.automattic.simplenote.utils.SimplenoteMovementMethod
@@ -281,6 +282,7 @@ class NoteEditorFragment :
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
     private var mFindViewport: PreviewFindViewport? = null
+    private var mScrollKeeper: ScrollPositionKeeper? = null
     private var mMarkdownRenderJob: Job? = null
     private var mLastRenderedMarkdownInput: Pair<String, String>? = null
     private var mInFlightMarkdownInput: Pair<String, String>? = null
@@ -711,7 +713,8 @@ class NoteEditorFragment :
                     mMarkdown!!,
                     mScrollView!!,
                     ::saveScrollPosition,
-                    listOf(rootView.findViewById(R.id.editor_content))
+                    listOf(rootView.findViewById(R.id.editor_content)),
+                    onTouched = { mScrollKeeper?.cancel() }
                 )
                 mMarkdown!!.webViewClient = object : PreviewWebViewClient(requireActivity()) {
                     override fun onPageFinished(view: WebView, url: String) {
@@ -723,9 +726,12 @@ class NoteEditorFragment :
                                     if (mNote != null && mNote!!.simperiumKey != null &&
                                         mFindViewport?.isOn != true
                                     ) {
-                                        mScrollView?.scrollTo(
-                                            0,
-                                            mPreferences!!.getInt(mNote!!.simperiumKey, 0)
+                                        // A WebView measured to the text's height asks for no other when
+                                        // its page is longer, which would cut the page off there.
+                                        mMarkdown?.requestLayout()
+                                        scrollKeeper()?.restore(
+                                            mPreferences!!.getInt(mNote!!.simperiumKey, 0),
+                                            waitsForContent = true
                                         )
                                     }
                                 },
@@ -928,19 +934,19 @@ class NoteEditorFragment :
             }
 
             val scrollView = mScrollView ?: return
+            mScrollKeeper?.cancel()
             mContentEditText!!.scrollViewportToOffset(scrollView, matchLocation, true)
         } else if (mNote != null && mNote!!.simperiumKey != null) {
-            val scrollView = mScrollView ?: return
+            val keeper = scrollKeeper() ?: return
             // A find with matches in a note just loaded scrolls to its own, and the saved position would undo that.
-            if (!isLoad || !hasFindMatches()) {
-                val savedScroll = mPreferences!!.getInt(mNote!!.simperiumKey, 0)
-                mContentEditText!!.scrollViewportTo(scrollView, savedScroll)
-            }
-            scrollView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                // While a find scrolls the preview itself, this stays at the top.
-                if (mFindViewport?.isOn != true) {
-                    saveScrollPosition(scrollY)
-                }
+            val savedScroll = mPreferences!!.getInt(mNote!!.simperiumKey, 0)
+            keeper.listen()
+            // An update leaves the reader in place when the saved position, as one saved in the preview can, lies
+            // past the text's end. The text itself is not waited for.
+            if (if (isLoad) !hasFindMatches() else keeper.canReach(savedScroll)) {
+                keeper.restore(savedScroll, waitsForContent = false)
+            } else {
+                keeper.cancel()
             }
         }
     }
@@ -951,8 +957,19 @@ class NoteEditorFragment :
         }
     }
 
+    private fun scrollKeeper(): ScrollPositionKeeper? {
+        val scrollView = mScrollView ?: return null
+        return mScrollKeeper ?: ScrollPositionKeeper(
+            scrollView,
+            { mContentEditText?.scrollViewportTo(scrollView, it) },
+            // While a find scrolls the preview itself, this stays at the top.
+            { mFindViewport?.isOn == true },
+            ::saveScrollPosition
+        ).also { mScrollKeeper = it }
+    }
+
     fun removeScrollListener() {
-        mScrollView?.setOnScrollChangeListener(null as View.OnScrollChangeListener?)
+        mScrollKeeper?.stop()
     }
 
     fun scrollToMatch(location: Int) {
@@ -1368,6 +1385,8 @@ class NoteEditorFragment :
         mTwoPaneFindController = null
         (activity as? NotesActivity)?.setFindBarClosesOnBack(false)
         mFindHighlights.clear()
+        mScrollKeeper?.stop()
+        mScrollKeeper = null
         mFindViewport?.destroy()
         mFindViewport = null
         mScrollView = null
@@ -1867,6 +1886,7 @@ class NoteEditorFragment :
         } else {
             mError!!.visibility = View.INVISIBLE
         }
+        mScrollKeeper?.cancel()
         mTwoPaneFindController?.setPreviewMode(false)
     }
 

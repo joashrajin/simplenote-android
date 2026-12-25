@@ -266,7 +266,56 @@ class InNoteFindTwoPaneTest {
         assertTrue(!find.isOn)
     }
 
+    @Test
+    fun aSavedPositionTheContentCannotReachYetIsNotOverwritten() {
+        val other = storeLongNote()
+        val scrollPositions = application.getSharedPreferences(
+            Simplenote.SCROLL_POSITION_PREFERENCES,
+            Context.MODE_PRIVATE
+        )
+        scrollPositions.edit().putInt(LONG_NOTE_KEY, 100_000).commit()
+
+        editorFragment().setNote(LONG_NOTE_KEY, null)
+        waitUntil("the pane shows the long note") { editorText() == other }
+        finishScroll()
+
+        assertTrue(scrollView().scrollY > 0)
+        assertEquals(100_000, scrollPositions.getInt(LONG_NOTE_KEY, 0))
+    }
+
+    @Test
+    fun aPositionPastTheTextsEndIsNotChasedOrGoneBackToOnAnUpdate() {
+        val other = storeLongNote()
+        val scrollPositions = application.getSharedPreferences(
+            Simplenote.SCROLL_POSITION_PREFERENCES,
+            Context.MODE_PRIVATE
+        )
+        scrollPositions.edit().putInt(LONG_NOTE_KEY, 100_000).commit()
+        editorFragment().setNote(LONG_NOTE_KEY, null)
+        waitUntil("the pane shows the long note") { editorText() == other }
+        finishScroll()
+        val atEnd = scrollView().scrollY
+
+        // As when the keyboard opens: a shorter window over the same text.
+        val view = scrollView()
+        view.layout(view.left, view.top, view.right, view.top + view.height / 2)
+        view.viewTreeObserver.dispatchOnPreDraw()
+        finishScroll()
+        assertEquals(atEnd, view.scrollY)
+
+        editorFragment().removeScrollListener()
+        view.scrollTo(0, 100)
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            editorFragment(),
+            "setScroll",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false)
+        )
+        finishScroll()
+        assertEquals(100, view.scrollY)
+    }
+
     private fun storeLongNote(): String {
+
         val text = (1..400).joinToString("\n") { if (it == 150 || it == 250) "milestone $it" else "Line $it" }
         val note: Note = application.mBuckets.notes.newObject(LONG_NOTE_KEY)
         note.content = text

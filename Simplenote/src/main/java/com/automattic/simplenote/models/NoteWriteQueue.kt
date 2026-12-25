@@ -14,7 +14,15 @@ import com.simperium.client.Query
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.concurrent.CancellationException
-import java.util.concurrent.TimeUnit
+
+/** Writes of the note bucket that Simperium's change thread makes itself, without the pool of Bucket.sync. */
+interface ChangeThreadWrites {
+    /** Stores [note] before returning. Nothing is sent or reported. */
+    fun store(bucket: Bucket<Note>, note: Note)
+
+    /** Sends what the stored copy of [key] then has and the server's hasn't. */
+    fun queueChange(bucket: Bucket<Note>, key: String)
+}
 
 /**
  * Stores the saves and deletes of each note one at a time and in order. Bucket.sync and Bucket.remove run on a pool
@@ -27,7 +35,10 @@ import java.util.concurrent.TimeUnit
  *
  * It also merges a change from another device with the note's unsent text by line, as the editor does for an open note.
  */
-class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
+class NoteWriteQueue private constructor(
+    private val bucket: Bucket<Note>,
+    private val changeThreadWrites: ChangeThreadWrites?,
+) :
     Bucket.OnSaveObjectListener<Note>,
     Bucket.OnDeleteObjectListener<Note>,
     Bucket.OnBeforeUpdateObjectListener<Note>,
@@ -189,7 +200,14 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
      */
     internal fun mergeByLine(note: Note, properties: JSONObject) {
         val base = note.takeMergeBase() ?: return
-        properties.put(Note.CONTENT_PROPERTY, mergedContent(note, base, note.content))
+        val ours = note.content
+        properties.put(Note.CONTENT_PROPERTY, mergedContent(note, base, ours))
+
+        // The server can have this text already, in a change it has yet to answer. It then merges that itself, and the
+        // answer only updates the synced copy here. So the text has to be sent again.
+        if (ours != base.content) {
+            changeThreadWrites?.queueChange(bucket, note.simperiumKey)
+        }
     }
 
     // A note the bucket can't merge is left as it was, and would be sent over the other device's text.
@@ -197,9 +215,17 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
         val note = merging.get()?.takeIf { it.simperiumKey == key } ?: return
         merging.remove()
         val base = note.takeMergeBase() ?: return
-        val local = newest(note.simperiumKey) ?: note
+        val unstored = newest(note.simperiumKey)
+        val local = unstored ?: note
         local.content = mergedContent(note, base, local.content)
-        local.save()
+
+        if (unstored != null || changeThreadWrites == null) {
+            local.save()
+        } else {
+            // A save's write on the pool could land after the next change of this batch, and undo it.
+            changeThreadWrites.store(bucket, local)
+            changeThreadWrites.queueChange(bucket, local.simperiumKey)
+        }
     }
 
     // Null if no change was applied to this note, if it is being deleted here, or if the editor's text went into it:
@@ -215,21 +241,7 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
         val theirs = note.syncedGhost.content
         return carryEdits(base.content, ours, theirs) ?: theirs.also {
             // Stored before the bucket stores the note without this text, so that it isn't lost if the app dies.
-            awaitStored(bucket.saveAsNewNote(note, ours).simperiumKey)
-        }
-    }
-
-    // Not through onSaveObject: the bucket reports that only after the thread that waits here has moved on.
-    private fun awaitStored(key: String) {
-        val resetCountBefore = resetCount
-        val start = System.nanoTime()
-
-        while (nullIfTooLong { isStored(key) } != true && resetCount == resetCountBefore) {
-            if (System.nanoTime() - start > TimeUnit.MILLISECONDS.toNanos(STORE_WAIT_MILLIS)) {
-                Log.w(TAG, "A note kept from a clash isn't stored yet")
-                return
-            }
-            Thread.sleep(STORE_POLL_MILLIS)
+            bucket.saveAsNewNote(note, ours) { changeThreadWrites?.store(bucket, it) }
         }
     }
 
@@ -324,12 +336,10 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 
     companion object {
         private const val TAG = "NoteWriteQueue"
-        private const val STORE_WAIT_MILLIS = 5_000L
-        private const val STORE_POLL_MILLIS = 5L
 
         /** Sends every later save and delete of [bucket]'s notes through a queue. [schema] must be the bucket's. */
-        fun attachTo(bucket: Bucket<Note>, schema: Note.Schema) {
-            val queue = NoteWriteQueue(bucket)
+        fun attachTo(bucket: Bucket<Note>, schema: Note.Schema, changeThreadWrites: ChangeThreadWrites? = null) {
+            val queue = NoteWriteQueue(bucket, changeThreadWrites)
             bucket.addOnSaveObjectListener(queue)
             bucket.addOnDeleteObjectListener(queue)
             bucket.addOnBeforeUpdateObjectListener(queue)
@@ -342,8 +352,8 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 internal val Ghost?.content: String
     get() = this?.diffableValue?.optString(Note.CONTENT_PROPERTY).orEmpty()
 
-/** Saves [content] as a new note with the tags and Markdown setting of [note]. */
-fun Bucket<Note>.saveAsNewNote(note: Note, content: String): Note {
+/** Saves [content] as a new note with the tags and Markdown setting of [note], after [beforeSave] of it. */
+fun Bucket<Note>.saveAsNewNote(note: Note, content: String, beforeSave: (Note) -> Unit = {}): Note {
     val newNote = newObject()
     newNote.content = content
     newNote.creationDate = Calendar.getInstance()
@@ -351,6 +361,7 @@ fun Bucket<Note>.saveAsNewNote(note: Note, content: String): Note {
     // A collaborator is an email tag. Keeping it would share the note again after someone deleted it for good.
     newNote.tags = note.tags.filterNot { StrUtils.isEmail(it) }
     newNote.isMarkdownEnabled = note.isMarkdownEnabled
+    beforeSave(newNote)
     newNote.save()
     return newNote
 }

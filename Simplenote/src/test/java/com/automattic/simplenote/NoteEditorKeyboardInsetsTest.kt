@@ -12,6 +12,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.widgets.SimplenoteEditText
 import org.junit.After
 import org.junit.AfterClass
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -115,14 +116,32 @@ class NoteEditorKeyboardInsetsTest {
         assertFalse(fragment().isKeyboardDismissed())
     }
 
-    private fun showKeyboard(isVisible: Boolean) {
-        val height = if (isVisible) 300 else 0
-        val insets = WindowInsetsCompat.Builder()
-            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height))
-            .setVisible(WindowInsetsCompat.Type.ime(), isVisible)
-            .build()
-        ViewCompat.dispatchApplyWindowInsets(fragment().requireView(), insets)
+    /** Android 15 reports a keyboard as tall as the window for a moment while the user switches keyboards. */
+    @Test
+    fun aKeyboardAsTallAsTheWindowLeavesTheNoteFocused() {
+        val content = controller.get().findViewById<View>(android.R.id.content)
+        val parent = controller.get().findViewById<View>(R.id.main_parent_view)
+        val keyboard = content.height
+        val editorHeight = editor().height
+        assertTrue(parent.height in 1..keyboard)
+
+        ViewCompat.dispatchApplyWindowInsets(content, keyboardInsets(keyboard))
+        idle(100)
+
+        assertEquals(keyboard, parent.paddingBottom)
+        assertTrue(editor().hasFocus())
+        assertEquals(editorHeight, editor().height)
     }
+
+    private fun showKeyboard(isVisible: Boolean) {
+        ViewCompat.dispatchApplyWindowInsets(fragment().requireView(), keyboardInsets(if (isVisible) 300 else 0))
+    }
+
+    private fun keyboardInsets(height: Int): WindowInsetsCompat =
+        WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height))
+            .setVisible(WindowInsetsCompat.Type.ime(), height > 0)
+            .build()
 
     private fun editor(): SimplenoteEditText = fragment().requireView().findViewById(R.id.note_content)
 

@@ -1,0 +1,128 @@
+package com.automattic.simplenote
+
+import android.content.Intent
+import android.os.Looper
+import android.widget.CursorAdapter
+import android.widget.EditText
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NoteQueryResult
+import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.search.SortOrder
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import org.junit.After
+import org.junit.AfterClass
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.BeforeClass
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class NoteEditorSuggestionsWhileTypingTest {
+    private lateinit var application: Simplenote
+    private lateinit var controller: ActivityController<NoteEditorActivity>
+
+    @Before
+    fun openEditor() {
+        application = ApplicationProvider.getApplicationContext()
+        // The application cancels its sync worker when an activity resumes.
+        WorkManagerTestInitHelper.initializeTestWorkManager(application)
+        saveNote("other-note", "Alpha plans")
+        saveNote(OPEN_KEY, "Open text")
+        waitUntil("the notes are stored") { application.mBuckets.notes.count() == 2 }
+        val intent = Intent(application, NoteEditorActivity::class.java)
+            .putExtra(NoteEditorFragment.ARG_ITEM_ID, OPEN_KEY)
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
+        idle()
+    }
+
+    @After
+    fun closeEditor() {
+        runCatching { controller.pause().stop().destroy() }
+    }
+
+    // A query given up for the next one answers with nothing, which closes the dropdown until that one is read.
+    @Test
+    fun typingOnKeepsTheSuggestionsOfTheQueryInFlight() {
+        val editor = controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
+        val started = CountDownLatch(1)
+        val answer = CompletableDeferred<Unit>()
+        val real = WidgetStreams.notesRepository(application)
+        val slow = object : NotesRepository by real {
+            override suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult {
+                started.countDown()
+                answer.await()
+                return real.interlinkSuggestions(titleFilter, sort)
+            }
+        }
+        ReflectionHelpers.setField(editor, "mNoteEditorStreams", NoteEditorStreams(slow, CoroutineScope(SupervisorJob())))
+        val adapter = ReflectionHelpers.getField<CursorAdapter>(editor, "mLinkAutocompleteAdapter")
+        var rows: Int? = null
+        val query = thread { rows = adapter.runQueryOnBackgroundThread("alp")?.use { it.count } }
+        assertTrue(started.await(10, TimeUnit.SECONDS))
+
+        editor.requireView().findViewById<EditText>(R.id.note_content).append("h")
+        answer.complete(Unit)
+        query.join(10_000)
+
+        assertEquals(1, rows)
+    }
+
+    private fun saveNote(key: String, content: String) {
+        val note: Note = application.mBuckets.notes.newObject(key)
+        note.content = content
+        note.save()
+    }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+
+    private fun waitUntil(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            idle()
+            if (condition()) {
+                return
+            }
+
+            Thread.sleep(20)
+        }
+
+        throw AssertionError("Timed out waiting until $what")
+    }
+
+    companion object {
+        private const val OPEN_KEY = "open-note"
+        private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
+
+        // The Simperium client loads a version 1 key store, which Robolectric refuses unless told otherwise.
+        @JvmStatic
+        @BeforeClass
+        fun allowSimperiumTrustStore() {
+            System.setProperty(BKS_V1_PROPERTY, "true")
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun restoreTrustStoreDefault() {
+            System.clearProperty(BKS_V1_PROPERTY)
+        }
+    }
+}

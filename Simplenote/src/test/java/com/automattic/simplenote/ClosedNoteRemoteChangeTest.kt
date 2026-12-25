@@ -153,7 +153,11 @@ class ClosedNoteRemoteChangeTest {
 
     @Test
     fun theNewNoteKeepsTheTagsAndMarkdownOfTheOldOne() {
-        val app = deviceWithNote("buy milk today", tags = listOf("home", "friend@example.com"), systemTags = listOf("markdown"))
+        val app = deviceWithNote(
+            "buy milk today",
+            tags = listOf("home", "friend@example.com"),
+            systemTags = listOf("markdown"),
+        )
 
         app.editOffline("buy bread today")
         editElsewhere("buy eggs today")
@@ -441,6 +445,27 @@ class ClosedNoteRemoteChangeTest {
     }
 
     @Test
+    fun aChangeSentBeforeARestartIsSentAgainAfterTheMerge() {
+        server.transformsOldChanges = true
+        val app = deviceWithNote(SHOPPING)
+        server.holdsChanges = true
+        app.saveAndSend(BREAD)
+        editElsewhere(EGGS)
+        app.kill()
+        // The server merges the change after the other one, and its answer doesn't reach the app that sent it.
+        server.holdsReplies = true
+        server.sendHeldChanges()
+        server.await { server.loseReplies() }
+        server.holdsReplies = false
+
+        val restarted = newApp(context)
+        restarted.start()
+        restarted.awaitAgreement()
+
+        restarted.assertNotes(EGGS, BREAD)
+    }
+
+    @Test
     fun thisDevicesTextIsStoredBeforeTheNoteIsReplacedAlsoWhenThePoolIsBusy() {
         val app = deviceWithNote("Shopping\nbuy milk today")
         app.editOffline("Shopping\nbuy bread today")
@@ -500,7 +525,9 @@ class ClosedNoteRemoteChangeTest {
         systemTags = listOf("pinned", "preview"),
     )
 
-    /** As [assertArrivingAtOnce], with a change of the lists on each device, that of [first] reaching the server first. */
+    /**
+     * As [assertArrivingAtOnce], with a change of the lists on each device, that of [first] reaching the server first.
+     */
     private fun assertListsArrivingAtOnce(
         first: Note.() -> Unit,
         second: Note.() -> Unit,

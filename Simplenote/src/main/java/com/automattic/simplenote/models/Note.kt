@@ -158,9 +158,6 @@ class Note : BucketObject {
             }
         }
 
-    val isShared: Boolean
-        get() = hasSystemTag(SHARED_TAG)
-
     var isPreviewEnabled: Boolean
         get() = hasSystemTag(PREVIEW_TAG)
         set(value) {
@@ -493,7 +490,6 @@ class Note : BucketObject {
         const val BUCKET_NAME = "note"
         const val MARKDOWN_TAG = "markdown"
         const val PINNED_TAG = "pinned"
-        const val SHARED_TAG = "shared"
         const val PREVIEW_TAG = "preview"
         const val PUBLISHED_TAG = "published"
         const val NEW_LINE = "\n"

@@ -1,8 +1,6 @@
 package com.automattic.simplenote.authentication
 
-import android.os.Build
 import android.os.Bundle
-import android.os.LocaleList
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -11,6 +9,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.viewModels
 import com.automattic.simplenote.R
+import com.automattic.simplenote.utils.AccountNetworkUtils
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.HtmlCompat
@@ -18,14 +17,7 @@ import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.viewmodels.SignupUiState
 import com.automattic.simplenote.viewmodels.SignupViewModel
-import okhttp3.HttpUrl
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
-import okhttp3.RequestBody
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONException
-import org.json.JSONObject
-import java.util.Locale
 
 class SignupFragment : MagicLinkableFragment() {
     private val viewModel: SignupViewModel by viewModels()
@@ -74,38 +66,13 @@ class SignupFragment : MagicLinkableFragment() {
         viewModel.signup(email, buildCall(email))
     }
 
-    private fun buildCall(email: String): Request {
-        return Request.Builder()
-            .url(buildUrl())
-            .post(buildJsonBody(email))
-            .header(ACCEPT_LANGUAGE, getLanguage())
-            .build()
-    }
-
-    private fun buildJsonBody(email: String): RequestBody {
-        val json = JSONObject()
-        try {
-            json.put("username", email)
-        } catch (e: JSONException) {
-            throw IllegalArgumentException("Cannot construct json with supplied email: $email")
+    internal fun buildCall(email: String): Request {
+        val body = AccountNetworkUtils.buildJsonRequestBody(
+            mapOf("username" to email)
+        ) {
+            "Cannot construct json with supplied email: $email"
         }
-        return json.toString().toRequestBody(JSON_MEDIA_TYPE)
-    }
-
-    private fun buildUrl(): HttpUrl {
-        return HttpUrl.Builder()
-            .scheme(HTTP_SCHEME)
-            .host(HTTP_HOST)
-            .addPathSegments(SIMPLENOTE_SIGNUP_PATH)
-            .build()
-    }
-
-    private fun getLanguage(): String {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            LocaleList.getDefault().toLanguageTags()
-        } else {
-            Locale.getDefault().language
-        }
+        return AccountNetworkUtils.buildPostRequest(SIMPLENOTE_SIGNUP_PATH, body)
     }
 
     private fun initFooter(footer: TextView) {
@@ -128,10 +95,6 @@ class SignupFragment : MagicLinkableFragment() {
     }
 
     companion object {
-        private const val HTTP_SCHEME = "https"
-        private const val HTTP_HOST = "app.simplenote.com"
         private const val SIMPLENOTE_SIGNUP_PATH = "account/request-signup"
-        private const val ACCEPT_LANGUAGE = "Accept-Language"
-        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaTypeOrNull()
     }
 }

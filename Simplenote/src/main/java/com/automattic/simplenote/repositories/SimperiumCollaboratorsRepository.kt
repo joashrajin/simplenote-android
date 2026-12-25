@@ -5,6 +5,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.utils.Either
 import com.automattic.simplenote.utils.StrUtils.isEmail
+import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -53,8 +54,13 @@ class SimperiumCollaboratorsRepository @Inject constructor(
         is Either.Left -> result.l
         is Either.Right -> {
             val note = result.r
-            note.addTag(collaborator)
-            CollaboratorsActionResult.CollaboratorsList(filterCollaborators(note))
+            val trimmedCollaborator = collaborator.trim()
+            if (TagUtils.findTagsMatch(filterCollaborators(note), trimmedCollaborator).isNotEmpty()) {
+                CollaboratorsActionResult.CollaboratorAlreadyExists
+            } else {
+                note.addTag(trimmedCollaborator)
+                CollaboratorsActionResult.CollaboratorsList(filterCollaborators(note))
+            }
         }
     }
 

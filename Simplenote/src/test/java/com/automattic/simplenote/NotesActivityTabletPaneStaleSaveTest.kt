@@ -35,6 +35,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Calendar
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The two-pane editor keeps its note and text while NotesActivity is in the background, and stops hearing of
@@ -461,8 +462,8 @@ class NotesActivityTabletPaneStaleSaveTest {
     // Lets the list query, a selection it triggers and the pane's note load run on their background threads.
     private fun settle() = RobolectricTestSync.settle(SETTLE_TIME)
 
-    // A stale save can also come late in real time, which the quiet time of settle() is too short to see.
-    private fun waitForLateSaves() = RobolectricTestSync.awaitQuiet(LATE_SAVE_QUIET)
+    // Wait for any in-flight editor saves, coroutines, and bucket executor tasks to complete.
+    private fun waitForLateSaves() = RobolectricTestSync.settle()
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
@@ -472,7 +473,7 @@ class NotesActivityTabletPaneStaleSaveTest {
                 return
             }
 
-            Thread.sleep(20)
+            Thread.sleep(2)
         }
 
         throw AssertionError("Timed out waiting until $what")
@@ -486,8 +487,9 @@ class NotesActivityTabletPaneStaleSaveTest {
      * Holds the notes bucket's background work, saves included, the way its executor lags when index and ghost work
      * pile up during a large sync. Bucket.get still reads the store, so it returns the copy from before a held save.
      */
-    private class LaggingStore(val original: Executor) : Executor {
+    private class LaggingStore(val original: Executor) : Executor, RobolectricTestSync.Trackable {
         private val held = ArrayList<Runnable>()
+        private val inFlight = AtomicInteger(0)
         private var isLagging = true
 
         override fun execute(task: Runnable) {
@@ -499,7 +501,19 @@ class NotesActivityTabletPaneStaleSaveTest {
             }
 
             if (!isHeld) {
-                original.execute(task)
+                inFlight.incrementAndGet()
+                try {
+                    original.execute {
+                        try {
+                            task.run()
+                        } finally {
+                            inFlight.decrementAndGet()
+                        }
+                    }
+                } catch (t: Throwable) {
+                    inFlight.decrementAndGet()
+                    throw t
+                }
             }
         }
 
@@ -511,11 +525,12 @@ class NotesActivityTabletPaneStaleSaveTest {
             }
             tasks.forEach { it.run() }
         }
+
+        override fun hasActiveWork(): Boolean = inFlight.get() > 0 || RobolectricTestSync.isExecutorBusy(original)
     }
 
     companion object {
         private val SETTLE_TIME = Duration.ofMillis(12_500)
-        private val LATE_SAVE_QUIET = Duration.ofMillis(1_500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val OPEN_KEY = "tablet-pane-open-note"
         private const val OTHER_KEY = "tablet-pane-other-note"

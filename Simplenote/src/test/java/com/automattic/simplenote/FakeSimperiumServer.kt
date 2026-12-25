@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Speaks Simperium's protocol over sockets that call their listeners on one thread, as the real ones do. A token is the
@@ -71,6 +72,7 @@ class FakeSimperiumServer : ConnectionProvider {
     }
 
     private val thread = Executors.newSingleThreadExecutor { Thread(it, THREAD_NAME) }
+    private val pendingTasks = AtomicInteger(0)
     private val accounts = HashMap<String, Account>()
     private val heldAnswers = ArrayList<() -> Unit>()
     private val heldReplies = ArrayDeque<() -> Unit>()
@@ -144,10 +146,40 @@ class FakeSimperiumServer : ConnectionProvider {
         }.groupBy({ (channel, _) -> buckets[channel] ?: channel }, { (_, request) -> request })
     }
 
-    fun onThread(action: () -> Unit) = thread.execute(action)
+    val isIdle: Boolean get() = pendingTasks.get() == 0
+
+    fun onThread(action: () -> Unit) {
+        pendingTasks.incrementAndGet()
+        try {
+            thread.execute {
+                try {
+                    action()
+                } finally {
+                    pendingTasks.decrementAndGet()
+                }
+            }
+        } catch (t: Throwable) {
+            pendingTasks.decrementAndGet()
+            throw t
+        }
+    }
 
     /** Runs [action] on the server's thread after everything it was handed before. */
-    fun <T> await(action: () -> T): T = thread.submit(action).get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    fun <T> await(action: () -> T): T {
+        pendingTasks.incrementAndGet()
+        return try {
+            thread.submit<T> {
+                try {
+                    action()
+                } finally {
+                    pendingTasks.decrementAndGet()
+                }
+            }.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (t: Throwable) {
+            if (thread.isShutdown) pendingTasks.decrementAndGet()
+            throw t
+        }
+    }
 
     fun stop() {
         thread.shutdownNow()

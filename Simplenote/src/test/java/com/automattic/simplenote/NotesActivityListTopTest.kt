@@ -180,12 +180,8 @@ class NotesActivityListTopTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
 
         reading.complete(Unit)
-        // The list is read on Dispatchers.IO, which idling the main looper does not wait for.
-        val deadline = System.currentTimeMillis() + 5_000
-        while (isLoadingShown() && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10)
-            ScreenshotHarness.settle()
-        }
+        RobolectricTestSync.awaitIdle()
+        ScreenshotHarness.settle()
 
         assertFalse(isLoadingShown())
         assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
@@ -215,11 +211,7 @@ class NotesActivityListTopTest {
     fun aListReadAtOnceNeverShowsThatItIsLoading() {
         controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
         // Without advancing the clock, so that the delay cannot pass before the list is in.
-        val deadline = System.currentTimeMillis() + 5_000
-        while (fragment().mNotesAdapter.currentList.size != notes.size && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10)
-            shadowOf(Looper.getMainLooper()).idle()
-        }
+        RobolectricTestSync.awaitIdle()
         assertEquals(notes.size, fragment().mNotesAdapter.currentList.size)
 
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
@@ -469,12 +461,8 @@ class NotesActivityListTopTest {
         ShadowChoreographer.setPaused(true)
         ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
         read()
-        val deadline = System.currentTimeMillis() + 5_000
+        RobolectricTestSync.awaitIdle()
         fun shown() = fragment().mNotesAdapter.currentList.map { it.item.simperiumKey }
-        while (shown() != keys && System.currentTimeMillis() < deadline) {
-            Thread.sleep(5)
-            shadowOf(Looper.getMainLooper()).idle()
-        }
         assertEquals(keys, shown())
         val rowList = fragment().requireView().findViewById<RecyclerView>(android.R.id.list)
         repeat(20) {
@@ -867,19 +855,18 @@ class NotesActivityListTopTest {
 
     // For what may still be on its way, such as the drawer's tags and what they ask for.
     private fun settleFor(millis: Long) {
-        val deadline = System.currentTimeMillis() + millis
-        while (System.currentTimeMillis() < deadline) {
-            Thread.sleep(10)
-            ScreenshotHarness.settle()
-        }
+        RobolectricTestSync.settle(Duration.ofMillis(millis))
+        ScreenshotHarness.settle()
     }
 
     // The list is read on Dispatchers.IO, which idling the main looper does not wait for.
     private fun await(keys: List<String>) {
         fun shown() = fragment().mNotesAdapter.currentList.map { it.item.simperiumKey }
+        RobolectricTestSync.awaitIdle()
+        ScreenshotHarness.settle()
         val deadline = System.currentTimeMillis() + 5_000
         while (shown() != keys && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10)
+            Thread.sleep(2)
             ScreenshotHarness.settle()
         }
         assertEquals(keys, shown())
@@ -889,8 +876,10 @@ class NotesActivityListTopTest {
     private fun awaitHeld(count: Int) {
         val deadline = System.currentTimeMillis() + 5_000
         while (diffs.heldCount() < count && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10)
+            RobolectricTestSync.awaitIdle()
             ScreenshotHarness.settle()
+            if (diffs.heldCount() >= count) break
+            Thread.sleep(2)
         }
         assertEquals(count, diffs.heldCount())
     }

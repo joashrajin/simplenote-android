@@ -30,6 +30,7 @@ import java.lang.reflect.Proxy
 import java.time.Duration
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.FutureTask
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -39,11 +40,13 @@ class HoldableDispatcher : CoroutineDispatcher() {
     var isHolding = false
 
     private val held = ConcurrentLinkedQueue<Runnable>()
+    private val inFlight = AtomicInteger(0)
 
     val heldCount get() = held.size
+    val isIdle get() = held.isEmpty() && inFlight.get() == 0
 
     override fun dispatch(context: CoroutineContext, block: Runnable) {
-        if (isHolding) held.add(block) else Dispatchers.IO.dispatch(context, block)
+        if (isHolding) held.add(block) else dispatchTracked(context, block)
     }
 
     /** Runs what is held here, on the calling thread. */
@@ -53,7 +56,23 @@ class HoldableDispatcher : CoroutineDispatcher() {
 
     fun release() {
         isHolding = false
-        while (true) Dispatchers.IO.dispatch(EmptyCoroutineContext, held.poll() ?: return)
+        while (true) dispatchTracked(EmptyCoroutineContext, held.poll() ?: return)
+    }
+
+    private fun dispatchTracked(context: CoroutineContext, block: Runnable) {
+        inFlight.incrementAndGet()
+        try {
+            Dispatchers.IO.dispatch(context) {
+                try {
+                    block.run()
+                } finally {
+                    inFlight.decrementAndGet()
+                }
+            }
+        } catch (t: Throwable) {
+            inFlight.decrementAndGet()
+            throw t
+        }
     }
 }
 
@@ -292,28 +311,37 @@ class SyncedEditor {
     /** Lets everything run: the editor hears of changes, autosaves and sends, and the server answers. */
     fun settle() {
         changesToEditor.release()
-        repeat(SETTLE_ROUNDS) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+        waitUntilSynced()
+        // If syncing delivered changes that scheduled another autosave or main-thread task, flush it too.
+        if (!shadowOf(Looper.getMainLooper()).isIdle || !isQuiet()) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
             waitUntilSynced()
         }
     }
 
     private fun waitUntilSynced() {
-        var quietSince = 0L
+        var idlePasses = 0
         waitUntil("everything is synced") {
-            val now = System.nanoTime()
-            if (!isQuiet()) quietSince = 0L else if (quietSince == 0L) quietSince = now
-            quietSince != 0L && now - quietSince > QUIET_NANOS
+            if (isQuiet() && shadowOf(Looper.getMainLooper()).isIdle) {
+                ++idlePasses >= 2
+            } else {
+                idlePasses = 0
+                false
+            }
         }
     }
 
     private fun isQuiet(): Boolean {
+        if (!changesToEditor.isIdle || !server.isIdle || !RobolectricTestSync.isIdle()) return false
         val processor = changeProcessor()
         val isQueueEmpty = listOf("mRemoteQueue", "mLocalQueue").all {
-            ReflectionHelpers.getField<Collection<Any>>(processor, it).isEmpty()
+            val queue = ReflectionHelpers.getField<Collection<Any>>(processor, it)
+            synchronized(queue) { queue.isEmpty() }
         }
-        return isQueueEmpty && ReflectionHelpers.getField<Map<Any, Any>>(processor, "mPendingChanges").isEmpty() &&
-            notes.getAllUnstored().isEmpty() && isChangeThreadAsleep()
+        val pending = ReflectionHelpers.getField<Map<Any, Any>>(processor, "mPendingChanges")
+        val noPending = synchronized(pending) { pending.isEmpty() }
+        return isQueueEmpty && noPending && notes.getAllUnstored().isEmpty() && isChangeThreadAsleep()
     }
 
     fun channel(): Channel = ReflectionHelpers.getField<Map<Int, Channel>>(sockets, "mChannels")
@@ -354,7 +382,7 @@ class SyncedEditor {
         while (System.currentTimeMillis() < deadline) {
             idle()
             if (condition()) return
-            Thread.sleep(10)
+            Thread.sleep(1)
         }
         throw AssertionError("Timed out waiting until $what")
     }
@@ -385,8 +413,6 @@ class SyncedEditor {
     companion object {
         const val KEY = "synced-note"
         private const val ACCOUNT = "me"
-        private const val SETTLE_ROUNDS = 3
         private const val TIMEOUT_MILLIS = 10_000L
-        private const val QUIET_NANOS = 150_000_000L
     }
 }

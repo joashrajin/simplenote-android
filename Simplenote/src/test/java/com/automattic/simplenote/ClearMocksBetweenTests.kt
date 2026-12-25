@@ -20,6 +20,7 @@ class ClearMocksBetweenTests : TestEnvironmentLifecyclePlugin {
     override fun onSetupApplicationState() {
         Mockito.framework().clearInlineMocks()
         clearAppCompatActivityDelegates()
+        RobolectricTestSync.install()
     }
 
     private fun clearAppCompatActivityDelegates() {

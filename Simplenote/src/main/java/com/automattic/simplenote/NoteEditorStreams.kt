@@ -4,6 +4,7 @@ import android.app.Activity
 import androidx.core.util.Consumer
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import com.automattic.simplenote.di.ThreadModule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteChange
 import com.automattic.simplenote.repositories.NoteQueryResult
@@ -22,7 +23,6 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
@@ -46,8 +46,8 @@ import kotlinx.coroutines.withContext
 class NoteEditorStreams @JvmOverloads constructor(
     private val notesRepository: NotesRepository,
     private val scope: CoroutineScope,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val ioDispatcher: CoroutineDispatcher = ThreadModule.provideIoDispatcher(),
+    private val defaultDispatcher: CoroutineDispatcher = ThreadModule.provideDefaultDispatcher(),
 ) {
     @Volatile
     private var changeCollection: Job? = null

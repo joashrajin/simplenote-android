@@ -179,6 +179,41 @@ class SyncedApp(
 
     fun allWaitingChanges(): List<Change> = buckets.keys.flatMap(::waitingChanges)
 
+    /** True when every bucket's queues are empty, change threads are asleep, and client/server executors are idle. */
+    fun isIdle(): Boolean {
+        if (!server.isIdle) return false
+        val executor = ReflectionHelpers.getField<ExecutorService>(client, "mExecutor")
+        if (RobolectricTestSync.isExecutorBusy(executor)) return false
+        if (allWaitingChanges().isNotEmpty()) return false
+        return buckets.keys.all { name ->
+            receivedChanges(name).isEmpty() && isChangeThreadAsleep(name)
+        }
+    }
+
+    /** Waits until all sync queues, change processor threads, client executor, server thread, and looper are idle. */
+    fun awaitIdle() {
+        var idlePasses = 0
+        waitUntil("sync queues and executors are idle") {
+            if (isIdle() && shadowOf(Looper.getMainLooper()).isIdle) {
+                if (++idlePasses >= 2) {
+                    true
+                } else {
+                    // Drain any message already submitted to the fake server before confirming idle.
+                    server.await {}
+                    false
+                }
+            } else {
+                idlePasses = 0
+                false
+            }
+        }
+    }
+
+    private fun isChangeThreadAsleep(bucket: String): Boolean {
+        val thread = ReflectionHelpers.getField<Thread?>(processor(bucket), "mThread") ?: return true
+        return !thread.isAlive || thread.state == Thread.State.WAITING
+    }
+
     /** The ids of [bucket]'s changes that would still be there without the process: those sent, and the others. */
     fun storedChanges(bucket: String): Pair<Set<String>, Set<String>> {
         val database = ReflectionHelpers.getField<SQLiteDatabase>(client, "mDatabase")
@@ -216,7 +251,7 @@ class SyncedApp(
             idle()
             if (condition()) return
             assertTrue("Timed out waiting until $what", System.currentTimeMillis() < deadline)
-            Thread.sleep(10)
+            Thread.sleep(2)
         }
     }
 

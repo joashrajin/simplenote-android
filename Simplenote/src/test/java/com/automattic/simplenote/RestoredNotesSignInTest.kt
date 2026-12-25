@@ -130,7 +130,12 @@ class RestoredNotesSignInTest {
         server.requests.clear()
         val restored = newApp().apply { start() }
 
-        Thread.sleep(RETRY_AND_A_LITTLE_MILLIS)
+        // Fire any scheduled retry timers immediately rather than sleeping past the 5s retry interval.
+        restored.buckets.keys.flatMap { restored.sentChanges(it).values }.forEach { change ->
+            runCatching { change.timer }.getOrNull()?.run()
+        }
+        server.await {}
+        RobolectricTestSync.awaitIdle()
         val beforeSignIn = server.requests.filter { NOTE in it }
         restored.logIn(OWNER)
         restored.assertSyncedWith(OWNER)
@@ -311,7 +316,6 @@ class RestoredNotesSignInTest {
         private const val PASSWORD = "correct-horse-battery"
         private const val NOTE = "own"
         private const val NOT_SYNCED = "not synced"
-        private const val RETRY_AND_A_LITTLE_MILLIS = 7_000L
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
 
         @JvmStatic

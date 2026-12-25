@@ -4,6 +4,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteCursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
+import android.os.CancellationSignal
 import android.os.Looper
 import android.os.OperationCanceledException
 import androidx.test.core.app.ApplicationProvider
@@ -35,6 +36,9 @@ import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.mock
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -216,6 +220,22 @@ class TextSearchTest {
     }
 
     @Test
+    fun aNoteWithMoreMatchesThanAWindowHoldsIsFoundInPartsAndWhole() = runBlocking {
+        val note = bucket.newObject("long")
+        note.content = "A needle\n" + "needle after ".repeat(250_000)
+        note.save()
+        waitUntil("the long note is indexed") {
+            runBlocking { "long" in repository.openTextSearch(request("needle"))!!.keys }
+        }
+
+        val part = repository.openTextSearch(request("needle"))!!.rows(listOf("long"))
+        val whole = (repository.search(request("needle")) as NoteQueryResult.Notes).cursor
+
+        assertEquals(listOf("long"), rows(part).map { it.first() })
+        assertTrue("long" in rows(whole).map { it.first() })
+    }
+
+    @Test
     fun aCancelledSearchStopsItsStatement() = runBlocking {
         val prepared = SearchStatements(database, Note.BUCKET_NAME, Note.Schema())
         val started = CountDownLatch(1)
@@ -257,6 +277,29 @@ class TextSearchTest {
         assertFalse(isReceived)
         assertTrue(cursors.isNotEmpty())
         assertTrue(cursors.all { it.isClosed })
+    }
+
+    @Test
+    fun cancellingTheReadOfAListStopsItsStatement() = runBlocking {
+        val asked = CountDownLatch(1)
+        val stopped = CountDownLatch(1)
+        val statements = mock<SearchStatements<Note>> {
+            on { allRows(any(), any()) } doAnswer { invocation ->
+                val signal = invocation.getArgument<CancellationSignal>(1)
+                asked.countDown()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while (!signal.isCanceled && System.nanoTime() < deadline) Thread.sleep(10)
+                if (signal.isCanceled) stopped.countDown()
+                throw OperationCanceledException()
+            }
+        }
+        val reading = launch(Dispatchers.Default) { repositoryOver { statements }.search(request("")) }
+        assertTrue(asked.await(10, TimeUnit.SECONDS))
+
+        reading.cancel()
+        reading.join()
+
+        assertTrue(stopped.await(0, TimeUnit.SECONDS))
     }
 
     private fun forgetSyncedCopy(key: String) =

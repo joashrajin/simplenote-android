@@ -45,6 +45,9 @@ interface NotesRepository {
     /** The note as the bucket has it, without saves it hasn't stored yet. */
     suspend fun getStoredNote(key: String): Note? = getNote(key)
 
+    /** Whether the note is there, also one too long for [getNote] to read. */
+    suspend fun isStored(key: String): Boolean = getNote(key) != null
+
     /** As [getNote], but a note the bucket cannot look up is null right away, without reading every note for it. */
     suspend fun lookUpNote(key: String): Note? = getNote(key)
 

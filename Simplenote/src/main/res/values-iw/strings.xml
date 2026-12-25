@@ -49,7 +49,6 @@ Language: he_IL
     <string name="shared_with">שותף עם</string>
     <string name="tag_error_collaborator">לא ניתן להוסיף כתובות אימייל בתור תגיות</string>
     <string name="tag_added_as_collaborator">המשתמש ⁦%1$s⁩ נוסף כשותף לעריכה.</string>
-    <string name="invalid_tag">תגית לא חוקית</string>
     <string name="simperium_okay">בסדר</string>
     <string name="simperium_account_verification_message">עליך לאמת את כתובת האימייל שלך כדי להתחבר לחשבון.</string>
     <string name="simperium_account_verification">נדרש אימות לחשבון</string>
@@ -165,13 +164,10 @@ Language: he_IL
     <string name="item_action_toggle_checklist_error">יש לבחור פתק כדי לשנות את רשימת המשימות</string>
     <string name="item_action_toggle_checklist_edit_error">יש לבחור את הלשונית \'לערוך\' כדי לשנות את רשימת המשימות</string>
     <string name="item_action_show_share_error">יש לבחור פתק כדי להציג את השיתוף</string>
-    <string name="item_action_show_share_edit_error">יש לבחור את הלשונית \'לערוך\' כדי להציג את השיתוף</string>
     <string name="item_action_show_share">להציג את השיתוף</string>
     <string name="item_action_show_information_error">יש לבחור פתק כדי להציג מידע</string>
-    <string name="item_action_show_information_edit_error">יש לבחור את הלשונית \'לערוך\' כדי להציג מידע</string>
     <string name="item_action_show_information">להציג מידע</string>
     <string name="item_action_show_history_error">יש לבחור פתק כדי להציג היסטוריה</string>
-    <string name="item_action_show_history_edit_error">יש לבחור את הלשונית \'לערוך\' כדי להציג היסטוריה</string>
     <string name="item_action_show_history">להציג היסטוריה</string>
     <string name="item_action_open_search">לפתוח חיפוש</string>
     <string name="action">פעולה</string>

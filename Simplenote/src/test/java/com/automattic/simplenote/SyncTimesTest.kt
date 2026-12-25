@@ -483,6 +483,42 @@ class SyncTimesTest {
         verify(persistence.editor).commit()
     }
 
+    @Test
+    fun batchListenerReceivesOneCallbackPerLocalQueueChangeAndNoneWhenUnchanged() {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        val batches = mutableListOf<Set<String?>>()
+        var perKeyUpdates = 0
+        syncTimes.addListener(
+            object : SyncTimes.SyncTimeListener {
+                override fun onRemove(entityId: String?) = Unit
+
+                override fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean) {
+                    perKeyUpdates++
+                }
+
+                override fun onQueueUpdate(changedEntityIds: Set<String?>, syncTimes: SyncTimes<*>) {
+                    batches += changedEntityIds.toSet()
+                }
+            },
+        )
+
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY, OTHER_KEY))
+        assertEquals(listOf(setOf<String?>(KEY, OTHER_KEY)), batches)
+        assertEquals(0, perKeyUpdates)
+
+        // Identical queue produces no callback.
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY, OTHER_KEY))
+        assertEquals(1, batches.size)
+
+        // Logout RESET notifies batch listener once with all cleared keys.
+        syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.RESET, null)
+        assertEquals(
+            listOf(setOf<String?>(KEY, OTHER_KEY), setOf<String?>(KEY, OTHER_KEY)),
+            batches,
+        )
+        assertEquals(0, perKeyUpdates)
+    }
+
     private class RecordingListener : SyncTimes.SyncTimeListener {
         val events = mutableListOf<String>()
 

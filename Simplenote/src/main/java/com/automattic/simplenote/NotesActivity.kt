@@ -6,6 +6,7 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -16,6 +17,7 @@ import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.Window
 import android.widget.ImageView
@@ -32,6 +34,7 @@ import androidx.annotation.RequiresApi
 import androidx.annotation.StringRes
 import androidx.appcompat.app.ActionBarDrawerToggle
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.view.menu.MenuBuilder
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.app.ActivityOptionsCompat
@@ -172,6 +175,7 @@ class NotesActivity :
     private var mDrawerToggle: ActionBarDrawerToggle? = null
     private var mTagsAdapter: TagsAdapter? = null
     private var mSelectedTag: TagsAdapter.TagMenuItem? = null
+    private var mRenderedTagSnapshot: List<Pair<String?, String>>? = null
 
     // Not a lambda in configureNavigationDrawer, which would renumber the classes the baseline profile names there.
     private val renamedTag: (String) -> String? = { getTagsUseCase.renamedTo(it) }
@@ -921,6 +925,7 @@ class NotesActivity :
         }
 
         mNavigationMenu = navigationView.menu
+        mRenderedTagSnapshot = null
         mNavigationMenu!!.add(GROUP_PRIMARY, ALL_NOTES_ID, Menu.NONE, getString(R.string.all_notes))
             .setIcon(R.drawable.ic_notes_24dp).setCheckable(true)
         mNavigationMenu!!.add(GROUP_PRIMARY, TRASH_ID, Menu.NONE, getString(R.string.trash))
@@ -975,7 +980,7 @@ class NotesActivity :
     }
 
     private fun reconcileSelectedTagAfterResume() {
-        applySelectedTagFilter(trackSelection = true, revealList = false, fromNavSelect = false)
+        applySelectedTagFilter(trackSelection = true, revealList = false, fromNavSelect = false, isRecheck = true)
     }
 
     // Returns whether the list should open its first note. Asking with notes in the list settles it.
@@ -987,11 +992,41 @@ class NotesActivity :
         return isPending
     }
 
+    // A note was opened or typed into. Neither the list being read nor the start's opens its first note over it.
+    fun endListPick() {
+        mIsFirstNotePending = false
+        mNoteListFragment?.endPick()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && isOnPaneNote(event)) {
+            endListPick()
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun isOnPaneNote(event: MotionEvent): Boolean {
+        val editor = mNoteEditorFragment?.takeIf { it.isShowingNote() } ?: return false
+        if (!DisplayUtils.isLargeScreenLandscape(this) ||
+            mDrawerLayout?.isDrawerVisible(GravityCompat.START) == true
+        ) {
+            return false
+        }
+
+        val bounds = Rect()
+        return editor.view?.getGlobalVisibleRect(bounds) == true && bounds.contains(event.x.toInt(), event.y.toInt())
+    }
+
     private fun refreshSelectedTagAfterChange() {
         applySelectedTagFilter(trackSelection = false, revealList = false, fromNavSelect = false)
     }
 
-    private fun applySelectedTagFilter(trackSelection: Boolean, revealList: Boolean, fromNavSelect: Boolean) {
+    private fun applySelectedTagFilter(
+        trackSelection: Boolean,
+        revealList: Boolean,
+        fromNavSelect: Boolean,
+        isRecheck: Boolean = false,
+    ) {
         mSelectedTag = mTagsAdapter!!.rebindSelection(mSelectedTag).item
         val selectedMenuItem = mNavigationMenu!!.findItem(mSelectedTag!!.id.toInt())
 
@@ -1014,7 +1049,7 @@ class NotesActivity :
         if (fromNavSelect) {
             getNoteListFragment().refreshListFromNavSelect()
         } else {
-            getNoteListFragment().refreshList()
+            getNoteListFragment().refreshList(isRecheck = isRecheck)
         }
 
         val properties: Map<String, String>? = when (mSelectedTag!!.id.toInt()) {
@@ -1272,41 +1307,56 @@ class NotesActivity :
         }
     }
 
+    @SuppressLint("RestrictedApi")
     private fun updateNavigationDrawerItems(tags: List<Tag>): TagsAdapter.SelectionUpdate {
         mTagsAdapter!!.submitList(tags)
         val selectionUpdate = mTagsAdapter!!.rebindSelection(mSelectedTag)
         mSelectedTag = selectionUpdate.item
-        mNavigationMenu!!.removeGroup(GROUP_SECONDARY)
-        mNavigationMenu!!.removeGroup(GROUP_TERTIARY)
 
-        val emptyTagsDivider = findViewById<View>(R.id.empty_tags_hint_divider)
-        val emptyTagsHint = findViewById<View>(R.id.empty_tags_hint_text)
-
-        val tagsHeader = mNavigationMenu!!.add(GROUP_SECONDARY, TAGS_ID, Menu.NONE, getString(R.string.tags))
-            .setActionView(R.layout.drawer_action_edit).setEnabled(false)
-        tagsHeader.actionView!!.findViewById<View>(R.id.edit).setOnClickListener {
-            startActivity(Intent(this@NotesActivity, TagsActivity::class.java))
+        val tagSnapshot = tags.map { it.simperiumKey to it.name }
+        if (tagSnapshot == mRenderedTagSnapshot) {
+            setSelectedTagActive(rebind = false)
+            return selectionUpdate
         }
 
-        if (mTagsAdapter!!.getCountCustom() > 0) {
-            for (i in 0 until mTagsAdapter!!.getCount()) {
-                val name = mTagsAdapter!!.getItem(i).name
-                val id = mTagsAdapter!!.getItem(i).id.toInt()
+        val menuBuilder = mNavigationMenu as? MenuBuilder
+        menuBuilder?.stopDispatchingItemsChanged()
+        try {
+            mNavigationMenu!!.removeGroup(GROUP_SECONDARY)
+            mNavigationMenu!!.removeGroup(GROUP_TERTIARY)
 
-                if (id >= 0) { // Custom tags have a positive ID.
-                    mNavigationMenu!!.add(GROUP_SECONDARY, id, Menu.NONE, name).setCheckable(true)
-                }
+            val emptyTagsDivider = findViewById<View>(R.id.empty_tags_hint_divider)
+            val emptyTagsHint = findViewById<View>(R.id.empty_tags_hint_text)
+
+            val tagsHeader = mNavigationMenu!!.add(GROUP_SECONDARY, TAGS_ID, Menu.NONE, getString(R.string.tags))
+                .setActionView(R.layout.drawer_action_edit).setEnabled(false)
+            tagsHeader.actionView!!.findViewById<View>(R.id.edit).setOnClickListener {
+                startActivity(Intent(this@NotesActivity, TagsActivity::class.java))
             }
 
-            mNavigationMenu!!.add(GROUP_TERTIARY, UNTAGGED_NOTES_ID, Menu.NONE, getString(R.string.untagged_notes))
-                .setIcon(R.drawable.ic_untagged_24dp).setCheckable(true)
-            emptyTagsDivider.visibility = View.GONE
-            emptyTagsHint.visibility = View.GONE
-        } else {
-            emptyTagsDivider.visibility = View.VISIBLE
-            emptyTagsHint.visibility = View.VISIBLE
+            if (mTagsAdapter!!.getCountCustom() > 0) {
+                for (i in 0 until mTagsAdapter!!.getCount()) {
+                    val item = mTagsAdapter!!.getItem(i)
+                    val id = item.id.toInt()
+
+                    if (id >= 0) { // Custom tags have a positive ID.
+                        mNavigationMenu!!.add(GROUP_SECONDARY, id, Menu.NONE, item.name).setCheckable(true)
+                    }
+                }
+
+                mNavigationMenu!!.add(GROUP_TERTIARY, UNTAGGED_NOTES_ID, Menu.NONE, getString(R.string.untagged_notes))
+                    .setIcon(R.drawable.ic_untagged_24dp).setCheckable(true)
+                emptyTagsDivider.visibility = View.GONE
+                emptyTagsHint.visibility = View.GONE
+            } else {
+                emptyTagsDivider.visibility = View.VISIBLE
+                emptyTagsHint.visibility = View.VISIBLE
+            }
+            setSelectedTagActive(rebind = false)
+            mRenderedTagSnapshot = tagSnapshot
+        } finally {
+            menuBuilder?.startDispatchingItemsChanged()
         }
-        setSelectedTagActive()
         return selectionUpdate
     }
 
@@ -1329,12 +1379,14 @@ class NotesActivity :
 
     private fun isSearchQueryNotNull(): Boolean = mSearchView != null && mSearchView!!.query != null
 
-    private fun setSelectedTagActive() {
+    private fun setSelectedTagActive(rebind: Boolean = true) {
         if (mSelectedTag == null) {
             mSelectedTag = mTagsAdapter!!.getDefaultItem()
         }
 
-        mSelectedTag = mTagsAdapter!!.rebindSelection(mSelectedTag).item
+        if (rebind) {
+            mSelectedTag = mTagsAdapter!!.rebindSelection(mSelectedTag).item
+        }
         val selectedMenuItem = mNavigationMenu!!.findItem(mSelectedTag!!.id.toInt())
 
         if (selectedMenuItem != null) {
@@ -1350,7 +1402,7 @@ class NotesActivity :
         val previousName = mSelectedTag?.name
         val selectionUpdate = updateNavigationDrawerItems(tags)
         if (selectionUpdate.isRenamed) {
-            mNoteListFragment?.onSelectedTagRenamed(selectionUpdate.item.getFilter())
+            mNoteListFragment?.onSelectedTagRenamed(selectionUpdate.item.getFilter(), previousName)
         }
         mNoteListFragment?.onTagsChangedInSearch(tags.map { it.name }, previousName, selectionUpdate.item.getFilter())
 
@@ -1645,12 +1697,15 @@ class NotesActivity :
             toggleSidebar(item)
             return true
         } else if (itemId == R.id.menu_markdown_preview) {
+            endListPick()
             togglePreview(item)
             return true
         } else if (itemId == R.id.menu_delete) {
+            endListPick()
             NoteUtils.showDialogDeletePermanently(this@NotesActivity, mCurrentNote)
             return true
         } else if (itemId == R.id.menu_trash) {
+            endListPick()
             if (mNoteEditorFragment != null && mCurrentNote != null) {
                 trashNote(mCurrentNote)
             }
@@ -1924,7 +1979,7 @@ class NotesActivity :
         isPreviewEnabled: Boolean,
         activityOptions: ActivityOptionsCompat?
     ) {
-        mIsFirstNotePending = false
+        endListPick()
 
         if (!DisplayUtils.isLargeScreenLandscape(this)) {
             // Launch the editor activity

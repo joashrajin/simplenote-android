@@ -88,6 +88,13 @@ class SyncTimes<T : Syncable> private constructor(
         }
     }
 
+    private fun notifyQueueUpdate(changedEntityIds: Set<String?>) {
+        if (changedEntityIds.isEmpty()) return
+        for (listener in listeners) {
+            listener.onQueueUpdate(changedEntityIds, this)
+        }
+    }
+
     private fun notifyRemove(entityId: String?) {
         for (listener in listeners) {
             listener.onRemove(entityId)
@@ -166,9 +173,9 @@ class SyncTimes<T : Syncable> private constructor(
                 unsyncedKeys.addAll(queued)
             }
 
-            for (entityId in changed) {
-                Log.d(TAG, "updateIsSynced: $entityId (${isSynced(entityId)})")
-                notifyUpdate(entityId)
+            if (changed.isNotEmpty()) {
+                Log.d(TAG, "updateIsSynced: ${changed.size} keys changed")
+                notifyQueueUpdate(changed)
             }
         }
 
@@ -220,6 +227,11 @@ class SyncTimes<T : Syncable> private constructor(
         fun onRemove(entityId: String?)
         fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean)
         fun onLoaded() = Unit
+        fun onQueueUpdate(changedEntityIds: Set<String?>, syncTimes: SyncTimes<*>) {
+            for (entityId in changedEntityIds) {
+                onUpdate(entityId, syncTimes.getLastSyncTime(entityId), syncTimes.isSynced(entityId))
+            }
+        }
     }
 
     internal interface SyncTimePersistence {

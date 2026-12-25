@@ -89,9 +89,10 @@ class NoteEditorFragmentMenuTest {
         addFragment(activity, containerId, "note1")
 
         val menu = menuOf(activity)
-        assertEquals("All note_editor items should be inflated", 12, menu.size())
+        assertEquals("All note_editor items should be inflated", 13, menu.size())
 
         assertTrue("Info action is visible once a note is loaded", item(activity, R.id.menu_info)!!.isVisible)
+        assertTrue("Find in note is enabled for an active note", item(activity, R.id.menu_find_in_note)!!.isEnabled)
 
         val trash = item(activity, R.id.menu_trash)!!
         assertEquals("Trash", activity.getString(R.string.trash), trash.title?.toString())

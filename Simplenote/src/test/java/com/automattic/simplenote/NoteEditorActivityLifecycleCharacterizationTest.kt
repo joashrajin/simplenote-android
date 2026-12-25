@@ -10,7 +10,6 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.widget.ImageButton
-import android.widget.RelativeLayout
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentPagerAdapter
@@ -18,7 +17,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.widgets.NoteEditorViewPager
-import com.automattic.simplenote.widgets.RobotoMediumTextView
 import com.google.android.material.tabs.TabLayout
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -180,8 +178,7 @@ class NoteEditorActivityLifecycleCharacterizationTest {
         val restored = controller(launchIntent).create(savedState).get()
 
         assertEquals(8, restored.getCurrentSearchMatchIndexLocation())
-        assertEquals("2", text(restored, R.id.text_position))
-        assertEquals("3", text(restored, R.id.text_total))
+        assertEquals("2 of 3", text(restored, R.id.find_match_count))
         assertTrue(restored.findViewById<ImageButton>(R.id.button_previous).isEnabled)
         assertTrue(restored.findViewById<ImageButton>(R.id.button_next).isEnabled)
     }
@@ -384,7 +381,7 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     @Test
     fun searchMatchBarCanBeHiddenAgain() {
         val activity = launch(intent().putExtra(NoteEditorFragment.ARG_MATCH_OFFSETS, "1 3 3 7"))
-        val bar = activity.findViewById<RelativeLayout>(R.id.search_match_bar)
+        val bar = activity.findViewById<View>(R.id.search_match_bar)
 
         activity.setSearchMatchBarVisible(false)
         assertEquals(View.GONE, bar.visibility)
@@ -398,18 +395,18 @@ class NoteEditorActivityLifecycleCharacterizationTest {
 
         activity.setSearchMatchBarVisible(true)
 
-        assertEquals(View.GONE, activity.findViewById<RelativeLayout>(R.id.search_match_bar).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.search_match_bar).visibility)
     }
 
     @Test
-    fun nextAtLastMatchDoesNothing() {
+    fun nextAtSingleMatchStaysOnFirstMatch() {
         val activity = launch(intent().putExtra(NoteEditorFragment.ARG_MATCH_OFFSETS, "1 3 3 7"))
 
         activity.findViewById<ImageButton>(R.id.button_next).performClick()
         shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
 
         assertEquals(3, activity.getCurrentSearchMatchIndexLocation())
-        assertEquals("1", text(activity, R.id.text_position))
+        assertEquals("1 of 1", text(activity, R.id.find_match_count))
     }
 
     @Test
@@ -523,5 +520,5 @@ class NoteEditorActivityLifecycleCharacterizationTest {
         KeyEvent(0L, 0L, KeyEvent.ACTION_UP, code, 0, metaState)
 
     private fun text(activity: NoteEditorActivity, id: Int): String =
-        activity.findViewById<RobotoMediumTextView>(id).text.toString()
+        activity.findViewById<android.widget.TextView>(id).text.toString()
 }

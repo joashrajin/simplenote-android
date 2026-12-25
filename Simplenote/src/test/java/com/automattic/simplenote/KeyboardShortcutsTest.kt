@@ -51,7 +51,7 @@ class KeyboardShortcutsTest {
     }
 
     @Test
-    fun editorEditModeProvidesFiveEditorShortcuts() {
+    fun editorEditModeProvidesSixEditorShortcuts() {
         val group = ShortcutDialogFragment.buildKeyboardShortcutGroup(phoneContext, true, false)
 
         assertEquals(
@@ -65,6 +65,11 @@ class KeyboardShortcutsTest {
                     phoneContext.getString(R.string.item_action_toggle_preview),
                     KeyEvent.KEYCODE_P,
                     KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+                ),
+                Triple(
+                    phoneContext.getString(R.string.item_action_find_in_note),
+                    KeyEvent.KEYCODE_F,
+                    KeyEvent.META_CTRL_ON
                 ),
                 Triple(
                     phoneContext.getString(R.string.item_action_show_information),
@@ -98,6 +103,11 @@ class KeyboardShortcutsTest {
                     KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
                 ),
                 Triple(
+                    phoneContext.getString(R.string.item_action_find_in_note),
+                    KeyEvent.KEYCODE_F,
+                    KeyEvent.META_CTRL_ON
+                ),
+                Triple(
                     phoneContext.getString(R.string.item_action_show_information),
                     KeyEvent.KEYCODE_I,
                     KeyEvent.META_CTRL_ON
@@ -118,10 +128,10 @@ class KeyboardShortcutsTest {
     }
 
     @Test
-    fun largeScreenLandscapeProvidesAllEightShortcuts() {
+    fun largeScreenLandscapeProvidesAllNineShortcuts() {
         val group = ShortcutDialogFragment.buildKeyboardShortcutGroup(tabletLandscapeContext, false, false)
 
-        assertEquals(8, group.items.size)
+        assertEquals(9, group.items.size)
         assertEquals(
             listOf(
                 R.string.item_action_note_new,
@@ -129,6 +139,7 @@ class KeyboardShortcutsTest {
                 R.string.item_action_toggle_checklist,
                 R.string.item_action_toggle_preview,
                 R.string.item_action_toggle_list,
+                R.string.item_action_find_in_note,
                 R.string.item_action_show_information,
                 R.string.item_action_show_history,
                 R.string.item_action_show_share,

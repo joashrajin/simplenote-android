@@ -23,6 +23,7 @@ import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.ContextUtils
+import com.automattic.simplenote.utils.InNoteFindController
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
@@ -42,7 +43,7 @@ import org.intellij.markdown.parser.MarkdownParser
 import javax.inject.Inject
 
 @AndroidEntryPoint
-class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
+class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNoteFindController.PreviewFindTarget {
 
     companion object {
         const val ARG_ITEM_ID = "item_id"
@@ -137,6 +138,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                             }
                         }
                     }, delay)
+                    (activity as? NoteEditorActivity)?.onMarkdownPreviewLoaded()
                 }
             }
             mCss = ContextUtils.readCssFile(requireContext(), ThemeUtils.getCssFromStyle(requireContext()))
@@ -305,5 +307,28 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
             mLastRenderedInput = input
             markdown.loadDataWithBaseURL(null, formattedContent, "text/html", "utf-8", null)
         }
+    }
+
+    override fun findAllInPreview(query: String, onResults: (activeOrdinal: Int, total: Int) -> Unit) {
+        val webView = mMarkdown
+        if (webView == null) {
+            onResults(0, 0)
+            return
+        }
+        webView.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
+            if (isDoneCounting) {
+                onResults(activeMatchOrdinal, numberOfMatches)
+            }
+        }
+        webView.findAllAsync(query)
+    }
+
+    override fun findNextInPreview(forward: Boolean) {
+        mMarkdown?.findNext(forward)
+    }
+
+    override fun clearPreviewFindMatches() {
+        mMarkdown?.setFindListener(null)
+        mMarkdown?.clearMatches()
     }
 }

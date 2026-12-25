@@ -55,6 +55,12 @@
         android:id="@+id/group_1">
 
         <item
+            android:id="@+id/menu_find_in_note"
+            android:title="@string/find_in_note"
+            app:showAsAction="never">
+        </item>
+
+        <item
             android:id="@+id/menu_pin"
             android:checkable="true"
             android:title="@string/pin"

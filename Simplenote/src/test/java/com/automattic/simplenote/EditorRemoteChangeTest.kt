@@ -538,6 +538,24 @@ class EditorRemoteChangeTest {
     }
 
     @Test
+    fun aTagAddedInTheOpenEditorOfflineStaysBesideATagAndPinFromElsewhere() {
+        app.open(NOTE, tags = listOf("work"))
+        app.disconnect()
+        app.pane().onTagAdded("home")
+        app.waitUntil("the tag is stored") { app.notes.get(SyncedEditor.KEY).tags == listOf("work", "home") }
+
+        app.changeWhileDisconnected {
+            it.put("tags", JSONArray(listOf("work", "trip"))).put("systemTags", JSONArray(listOf("pinned")))
+        }
+        app.reconnect()
+        app.settle()
+
+        assertEquals(listOf("work", "trip", "home"), app.serverTags())
+        assertEquals(listOf("work", "trip", "home"), app.notes.get(SyncedEditor.KEY).tags)
+        assertTrue(app.notes.get(SyncedEditor.KEY).isPinned)
+    }
+
+    @Test
     fun pinningDoesNotUndoTextThatIsStoredMeanwhile() {
         app.open(NOTE)
         app.changesToEditor.isHolding = true

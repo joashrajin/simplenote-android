@@ -273,6 +273,22 @@ class SyncedEditor {
         server.socket.receive("note", "c:" + JSONArray(listOf(change)))
     }
 
+    /** Drops the connection until [reconnect]. Simperium itself would try again after three seconds. */
+    fun disconnect() = server.await {
+        server.socket.disconnect()
+        ReflectionHelpers.callInstanceMethod<Unit>(sockets, "cancelReconnect")
+    }
+
+    fun reconnect() = sockets.connect()
+
+    /** Another device changes the note; the app gets the change once it connects again. */
+    fun changeWhileDisconnected(change: (JSONObject) -> Unit) = server.await {
+        val account = server.account(ACCOUNT)
+        val data = JSONObject(account.entitiesOf("note")[KEY]!!.data.toString())
+        change(data)
+        server.change(account, "note", KEY, data)
+    }
+
     /** Until the client has merged every change that the server has. */
     fun waitUntilReceived() {
         // Asked without blocking: the server's thread may be waiting for the change thread, which waits for this one.

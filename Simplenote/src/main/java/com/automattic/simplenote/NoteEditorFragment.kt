@@ -73,6 +73,7 @@ import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
 import com.automattic.simplenote.models.saveAsNewNote
+import com.automattic.simplenote.models.whenAllStored
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
@@ -102,6 +103,7 @@ import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.carryEdits
 import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
 import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
+import com.automattic.simplenote.utils.withEntryChanges
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel.NoteEditorEvent
@@ -263,6 +265,7 @@ class NoteEditorFragment :
 
     // Changes with each save of the editor, so a read can tell whether one happened meanwhile. Needs mSaveLock.
     private var mSaveCount = 0
+    private var mWidgetSaveCount = 0
 
     // The version of the newest SaveCopy. Anything that makes a copy older than the editor raises it, and a save of
     // an older copy stores nothing. Only the main thread changes it.
@@ -965,6 +968,7 @@ class NoteEditorFragment :
         if (mContentEditText?.plainTextContent != mSyncedEditorContent) {
             saveNote()
         }
+        updateWidgetsAfterSaves()
 
         // A change merged without this editor would be lost under a save that isn't stored yet, so until then
         // onNoteSaved() is left to end it.
@@ -1286,6 +1290,18 @@ class NoteEditorFragment :
         mHighlighter!!.stop()
         saveNote()
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)")
+    }
+
+    // The widgets last read the note when the editor opened, a new one while it was empty. Not on each save, which
+    // typing makes often.
+    private fun updateWidgetsAfterSaves() {
+        val saveCount = synchronized(mSaveLock) { mSaveCount }
+        if (saveCount != mWidgetSaveCount) {
+            mWidgetSaveCount = saveCount
+            // A save is stored in the background, maybe after this editor is destroyed.
+            val context = requireContext().applicationContext
+            mNotesBucket.whenAllStored { WidgetUtils.updateNoteWidgets(context) }
+        }
     }
 
     override fun onDestroyView() {
@@ -3583,15 +3599,6 @@ class NoteEditorFragment :
             properties.put(name, if (isList) withEntryChanges(current, old, new) else new)
         }
         mNotesBucket.schema.update(note, properties)
-    }
-
-    private fun withEntryChanges(current: JSONArray, before: JSONArray, after: JSONArray): JSONArray {
-        fun entries(array: JSONArray) = List(array.length()) { array.getString(it) }
-
-        val old = entries(before)
-        val new = entries(after)
-        val kept = entries(current).filterNot { it in old && it !in new }
-        return JSONArray(kept + new.filterNot { it in old || it in kept })
     }
 
     // Returns the editor's text if it went into [note].

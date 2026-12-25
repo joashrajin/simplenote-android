@@ -9,6 +9,7 @@ import android.view.View
 import android.widget.TextView
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.text.HtmlCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.doAfterTextChanged
@@ -16,7 +17,6 @@ import androidx.lifecycle.Lifecycle
 import com.automattic.simplenote.databinding.ActivityTagAddBinding
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.HapticFeedbackUtils
-import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.viewmodels.AddTagViewModel
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -139,7 +139,8 @@ class AddTagActivity : AppCompatActivity() {
                         ),
                         "\">",
                         "</span>"
-                    )
+                    ),
+                    HtmlCompat.FROM_HTML_MODE_LEGACY
                 )
             )
             .setPositiveButton(android.R.string.ok, null)

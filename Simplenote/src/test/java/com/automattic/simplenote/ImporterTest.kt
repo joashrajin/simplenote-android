@@ -1,12 +1,17 @@
 package com.automattic.simplenote
 
+import android.content.Context
+import android.net.Uri
+import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.TagsRepository
+import com.automattic.simplenote.utils.FileUtils
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.mockito.Mockito
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.inOrder
@@ -232,6 +237,64 @@ class ImporterTest {
         assertEquals(Importer.FailureReason.ParseError, exception.reason)
         verify(notesRepository, never()).saveImportedNote(any())
         verifyNoInteractions(tagsRepository)
+    }
+
+    @Test
+    fun markdownExtensionAndUppercaseExtensionsRouteToMarkdownAndReturnCount() {
+        listOf("markdown", "MD", "MARKDOWN").forEach { extension ->
+            val note = noteWithTags()
+            whenever(notesRepository.noteForImport("# title")).thenReturn(note)
+
+            val count = importer.dispatchFileImport(extension, "# title")
+
+            assertEquals(1, count)
+            inOrder(notesRepository, note) {
+                verify(notesRepository).noteForImport("# title")
+                verify(note).enableMarkdown()
+                verify(notesRepository).saveImportedNote(note)
+            }
+        }
+    }
+
+    @Test
+    fun dispatchFileImportReturnsExactCountsForPlaintextAndJson() {
+        val txtNote = noteWithTags()
+        whenever(notesRepository.noteForImport("hello")).thenReturn(txtNote)
+        assertEquals(1, importer.dispatchFileImport("TXT", "hello"))
+
+        val active1 = noteWithTags()
+        val active2 = noteWithTags()
+        val trashed = noteWithTags()
+        whenever(notesRepository.noteForImport(any<JSONObject>())).thenReturn(active1, active2, trashed)
+
+        val jsonCount = importer.dispatchFileImport(
+            "JSON",
+            """{"activeNotes":[{"content":"a"},{"content":"b"}],"trashedNotes":[{"content":"c"}]}""",
+        )
+
+        assertEquals(3, jsonCount)
+    }
+
+    @Test
+    fun fromUriReturnsExactImportedNoteCount() {
+        val context = mock<Context>()
+        val uri = mock<Uri>()
+        val active = noteWithTags()
+        val trashed = noteWithTags()
+        whenever(notesRepository.noteForImport(any<JSONObject>())).thenReturn(active, trashed)
+
+        Mockito.mockStatic(FileUtils::class.java).use { fileUtils ->
+            Mockito.mockStatic(AnalyticsTracker::class.java).use {
+                fileUtils.`when`<String?> { FileUtils.getFileExtension(context, uri) }.thenReturn("JSON")
+                fileUtils.`when`<String> { FileUtils.readFile(context, uri) }.thenReturn(
+                    """{"activeNotes":[{"content":"a"}],"trashedNotes":[{"content":"b"}]}"""
+                )
+
+                val count = Importer.fromUri(context, uri, notesRepository, tagsRepository)
+
+                assertEquals(2, count)
+            }
+        }
     }
 
     private fun noteWithTags(vararg tagNames: String): Note = mock {

@@ -22,10 +22,10 @@ object NotesExport {
 
     /**
      * Writes [notes] to [uri], or only the notes that have not synced when [isUnsyncedNotes] is true. Runs off Main;
-     * returns write success.
+     * returns the number of exported notes on success, or null if writing fails.
      */
     @JvmStatic
-    fun write(resolver: ContentResolver, uri: Uri, isUnsyncedNotes: Boolean, notes: List<Note>): Boolean {
+    fun write(resolver: ContentResolver, uri: Uri, isUnsyncedNotes: Boolean, notes: List<Note>): Int? {
         return try {
             val activeNotes = JSONArray()
             val trashedNotes = JSONArray()
@@ -72,10 +72,10 @@ object NotesExport {
             openForOverwrite(resolver, uri)?.use { parcelFileDescriptor ->
                 FileOutputStream(parcelFileDescriptor.fileDescriptor)
                     .write(account.toString(2).replace("\\/", "/").toByteArray())
-                true
-            } ?: false
+                activeNotes.length() + trashedNotes.length()
+            }
         } catch (e: Exception) {
-            false
+            null
         }
     }
 

@@ -753,9 +753,12 @@ class NotesActivity :
             lifecycleScope,
             notesRepository,
             { notes -> NotesExport.write(resolver, uri, true, notes) },
-            { success ->
+            { exportResult ->
                 mIsExportingUnsyncedNotes = false
-                val message = if (success) R.string.export_message_success else R.string.export_message_failure
+                val message = when (exportResult) {
+                    is PreferencesStreams.ExportResult.Success -> R.string.export_message_success
+                    PreferencesStreams.ExportResult.Failure -> R.string.export_message_failure
+                }
                 Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
                 onWritten()
             }

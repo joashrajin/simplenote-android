@@ -10,6 +10,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -27,7 +30,16 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object PreferencesStreams {
 
+    sealed interface TransferState {
+        data object Idle : TransferState
+        data object Running : TransferState
+    }
+
     private val importRunning = AtomicBoolean(false)
+    private val _importState = MutableStateFlow<TransferState>(TransferState.Idle)
+
+    /** Observable import transfer state for Settings UI (View and Compose). */
+    val importState: StateFlow<TransferState> = _importState.asStateFlow()
 
     /**
      * True from the moment [importNotes] accepts an import until that import ends or fails. It lives here rather
@@ -39,6 +51,10 @@ object PreferencesStreams {
         get() = importRunning.get()
 
     private val runningExports = AtomicInteger()
+    private val _exportState = MutableStateFlow<TransferState>(TransferState.Idle)
+
+    /** Observable export transfer state for Settings UI (View and Compose). */
+    val exportState: StateFlow<TransferState> = _exportState.asStateFlow()
 
     /** True while an export reads the store. Logging out then would empty it and leave the file short. */
     @JvmStatic
@@ -46,11 +62,16 @@ object PreferencesStreams {
         get() = runningExports.get() > 0
 
     sealed interface ImportResult {
-        data object Success : ImportResult
+        data class Success(val noteCount: Int) : ImportResult
         data class Failure(
             val reason: Importer.FailureReason,
             val message: String? = null,
         ) : ImportResult
+    }
+
+    sealed interface ExportResult {
+        data class Success(val noteCount: Int) : ExportResult
+        data object Failure : ExportResult
     }
 
     /** Returns [inFlight] untouched while it is still active, so a repeated logout tap runs one check. */
@@ -77,36 +98,45 @@ object PreferencesStreams {
     }
 
     /**
-     * [write] runs off Main and must not touch fragment lifecycle; it returns write success. [onFinished] gets the
-     * result on the scope's thread also when the scope was cancelled meanwhile, [onToast] only on a live scope.
+     * [write] runs off Main and must not touch fragment lifecycle; it returns the exported note count on success or
+     * null on failure. [onFinished] gets the result on the scope's thread also when the scope was cancelled meanwhile,
+     * [onToast] only on a live scope.
      */
     @JvmStatic
     @JvmOverloads
     fun exportNotes(
         scope: CoroutineScope,
         repository: NotesRepository,
-        write: Function<List<Note>, Boolean>,
-        onToast: Consumer<Boolean>,
+        write: Function<List<Note>, Int?>,
+        onToast: Consumer<ExportResult>,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-        onFinished: Consumer<Boolean> = Consumer {},
+        onFinished: Consumer<ExportResult> = Consumer {},
     ) {
         scope.launch {
             runningExports.incrementAndGet()
+            _exportState.value = TransferState.Running
             withContext(NonCancellable) {
-                val success = withContext(ioDispatcher) {
+                val result = withContext(ioDispatcher) {
                     try {
-                        write.apply(repository.allNotesForExport())
+                        val exportedCount = write.apply(repository.allNotesForExport())
+                        if (exportedCount != null) {
+                            ExportResult.Success(exportedCount)
+                        } else {
+                            ExportResult.Failure
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        false
+                        ExportResult.Failure
                     } finally {
-                        runningExports.decrementAndGet()
+                        if (runningExports.decrementAndGet() == 0) {
+                            _exportState.value = TransferState.Idle
+                        }
                     }
                 }
-                onFinished.accept(success)
+                onFinished.accept(result)
                 if (this@launch.isActive) {
-                    onToast.accept(success)
+                    onToast.accept(result)
                 }
             }
         }
@@ -123,7 +153,7 @@ object PreferencesStreams {
     fun importNotes(
         scope: CoroutineScope,
         inFlight: Job?,
-        import: suspend () -> Unit,
+        import: suspend () -> Int,
         onResult: Consumer<ImportResult>,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         onFinished: Consumer<ImportResult> = Consumer {},
@@ -134,12 +164,12 @@ object PreferencesStreams {
         if (!importRunning.compareAndSet(false, true)) {
             return null
         }
+        _importState.value = TransferState.Running
         val job = scope.launch {
             withContext(NonCancellable) {
                 val result = withContext(ioDispatcher) {
                     val finished: ImportResult = try {
-                        import()
-                        ImportResult.Success
+                        ImportResult.Success(import())
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Importer.ImportException) {
@@ -154,7 +184,10 @@ object PreferencesStreams {
             }
         }
         // Also runs for a job whose scope was cancelled before it started.
-        job.invokeOnCompletion { importRunning.set(false) }
+        job.invokeOnCompletion {
+            importRunning.set(false)
+            _importState.value = TransferState.Idle
+        }
         return job
     }
 }

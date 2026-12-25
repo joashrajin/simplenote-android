@@ -53,6 +53,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -80,7 +81,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -376,7 +379,7 @@ class PreferencesFragmentTest {
         click("pref_key_export")
 
         deliverAfterStop(Uri.fromFile(file))
-        awaitSnackbar()
+        awaitTransfers()
 
         assertEquals("a", JSONObject(file.readText()).getJSONArray("activeNotes").getJSONObject(0).getString("id"))
     }
@@ -390,11 +393,11 @@ class PreferencesFragmentTest {
         click("pref_key_import")
 
         deliverAfterStop(fileUri("notes.txt", "imported note"))
-        awaitSnackbar()
+        awaitTransfers()
 
         assertEquals(
             activity.resources.getQuantityString(R.plurals.import_message_success_count, 1, 1),
-            settings.snackbarText(),
+            settings.snackbarText() ?: ShadowToast.getTextOfLatestToast(),
         )
     }
 
@@ -415,7 +418,7 @@ class PreferencesFragmentTest {
             idle()
 
             deliverAfterStop(Uri.fromFile(file))
-            awaitSnackbar()
+            awaitTransfers()
         }
 
         assertEquals("a", JSONObject(file.readText()).getJSONArray("activeNotes").getJSONObject(0).getString("id"))
@@ -987,6 +990,25 @@ class PreferencesFragmentTest {
     }
 
     @Test
+    fun aMessageThatWaitsForAnotherOneIsStillShownAfterACollection() {
+        launch()
+        val fragment = activity.supportFragmentManager.fragments.filterIsInstance<PreferencesFragment>().single()
+        showTransferMessage(fragment, "first")
+        idle()
+        assertEquals("first", settings.snackbarText())
+
+        showTransferMessage(fragment, "second")
+        // Messages in the main thread's queue hold it at first, and nothing does while the first one slides away.
+        val looper = shadowOf(Looper.getMainLooper())
+        while (!looper.isIdle) {
+            looper.runOneTask()
+            collectGarbage()
+        }
+
+        assertEquals("second", settings.snackbarText())
+    }
+
+    @Test
     fun importResultReportsEachImportFailure() {
         launch()
         val failures = listOf(
@@ -1132,6 +1154,17 @@ class PreferencesFragmentTest {
             Thread.sleep(10)
         }
         assertFalse(PreferencesStreams.isExportRunning)
+    }
+
+    // Not for the message: a transfer that ends before Settings is resumed again reports it as a Toast.
+    private fun awaitTransfers() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SNACKBAR_TIMEOUT_SECONDS)
+        while (PreferencesStreams.isImportRunning || PreferencesStreams.isExportRunning) {
+            assertTrue("The transfer did not end", System.nanoTime() < deadline)
+            idle()
+            Thread.sleep(10)
+        }
+        idle()
     }
 
     @Test
@@ -1443,6 +1476,93 @@ class PreferencesFragmentTest {
         assertFalse(settings.isBusy("pref_key_export"))
     }
 
+    @Test
+    fun aStoppedScreenGetsTheImportMessageAsAToast() {
+        val blocked = blockedImport()
+        launch()
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        assertTrue(blocked.saving.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        controller.pause().stop()
+
+        finishImport(blocked)
+
+        assertEquals(importedOneNote(), ShadowToast.getTextOfLatestToast())
+        assertNull(settings.snackbarText())
+    }
+
+    // The message belongs to the screen that started the import, not to the one that replaced it.
+    @Test
+    fun aRecreatedScreenGetsTheImportMessageAsAToast() {
+        val blocked = blockedImport()
+        launch()
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        assertTrue(blocked.saving.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        settings.recreate()
+
+        finishImport(blocked)
+
+        assertEquals(importedOneNote(), ShadowToast.getTextOfLatestToast())
+        assertNull(settings.snackbarText())
+    }
+
+    @Test
+    fun tryAgainAfterAFailedExportOpensAPickerThatExportsEveryNote() {
+        val notes = listOf(note("new", "New", isNew = true), note("synced", "Synced"))
+        failTheFirstExport(notes)
+        launch()
+        click("pref_key_export")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, Uri.fromFile(tempFolder.newFile()))
+        awaitSnackbar(expectedText = activity.getString(R.string.export_message_failure))
+
+        settings.tapSnackbarAction()
+
+        assertEquals(listOf("new", "synced"), exportedIds())
+    }
+
+    @Test
+    fun tryAgainAfterAFailedUnsyncedExportKeepsToUnsyncedNotes() {
+        val notes = listOf(note("new", "New", isNew = true), note("synced", "Synced"))
+        notesRepository.stub { onBlocking { hasUnsyncedNotes() } doReturn true }
+        failTheFirstExport(notes)
+        launch()
+        click("pref_key_authenticate")
+        idle()
+        SettingsRobot.latestDialog().tap(DialogButton.NEUTRAL)
+        idle()
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, Uri.fromFile(tempFolder.newFile()))
+        awaitSnackbar(expectedText = activity.getString(R.string.export_message_failure))
+
+        settings.tapSnackbarAction()
+
+        assertEquals(listOf("new"), exportedIds())
+    }
+
+    private fun failTheFirstExport(notes: List<Note>) {
+        var reads = 0
+        notesRepository.stub {
+            onBlocking { allNotesForExport() } doSuspendableAnswer {
+                check(reads++ > 0) { "bucket" }
+                notes
+            }
+        }
+    }
+
+    // Answers the picker that is open, and returns the ids of the notes written to the chosen file.
+    private fun exportedIds(): List<String> {
+        val request = shadowOf(activity).nextStartedActivityForResult.intent
+        assertCreatesExportDocument(request)
+        val file = tempFolder.newFile("retried.json")
+        deliver(request, Uri.fromFile(file))
+        awaitExports()
+        val written = JSONObject(file.readText()).getJSONArray("activeNotes")
+        return (0 until written.length()).map { written.getJSONObject(it).getString("id") }
+    }
+
+    private fun importedOneNote(): String =
+        activity.resources.getQuantityString(R.plurals.import_message_success_count, 1, 1)
+
     // Writes the record AppCompat keeps of the language picked below Android 13. Call it once the screen is gone:
     // Robolectric gives a screen and the application one set of resources, so a screen applying it would translate both.
     private fun chooseAppLanguage(tag: String) =
@@ -1570,6 +1690,25 @@ class PreferencesFragmentTest {
         on { isModified } doReturn modified
     }
 
+    private fun showTransferMessage(fragment: PreferencesFragment, text: String) {
+        ReflectionHelpers.callInstanceMethod<Boolean>(
+            fragment,
+            "showTransferMessage",
+            ReflectionHelpers.ClassParameter.from(
+                SettingsTransfers.Message::class.java,
+                SettingsTransfers.Message(text),
+            ),
+        )
+    }
+
+    private fun collectGarbage() {
+        val collected = WeakReference(Any())
+        while (collected.get() != null) {
+            System.gc()
+            Thread.sleep(10)
+        }
+    }
+
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
     // The export write runs on Dispatchers.IO and posts its toast back to the main looper.
@@ -1581,13 +1720,20 @@ class PreferencesFragmentTest {
         }
     }
 
+    // The work behind a snackbar runs on Dispatchers.IO, so a busy machine can take seconds to get to it.
     private fun awaitSnackbar(expectedText: String? = null) {
-        repeat(200) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SNACKBAR_TIMEOUT_SECONDS)
+        do {
             idle()
             val text = settings.snackbarText()
             if (text != null && (expectedText == null || text == expectedText)) return
             Thread.sleep(10)
-        }
+        } while (System.nanoTime() < deadline)
+        fail(
+            "No snackbar \"${expectedText.orEmpty()}\". Showing: ${settings.snackbarText()}, " +
+                "latest toast: ${ShadowToast.getTextOfLatestToast()}, " +
+                "import running: ${PreferencesStreams.isImportRunning}"
+        )
     }
 
     private companion object {
@@ -1596,6 +1742,7 @@ class PreferencesFragmentTest {
         const val FONT_SIZE_KEY = "pref_key_font_size"
         const val DOCUMENTS_AUTHORITY = "com.automattic.simplenote.test.documents"
         const val IMPORT_TIMEOUT_SECONDS = 5L
+        const val SNACKBAR_TIMEOUT_SECONDS = 20L
         val COMPONENT_PACKAGE =
             if (BuildConfig.DEBUG) "com.automattic.simplenote.debug" else "com.automattic.simplenote"
     }

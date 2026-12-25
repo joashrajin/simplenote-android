@@ -37,6 +37,7 @@ import android.view.ViewTreeObserver
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import android.widget.CursorAdapter
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -90,6 +91,7 @@ import com.automattic.simplenote.utils.MatchOffsetHighlighter
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.PreviewFindViewport
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.automattic.simplenote.utils.SimplenoteMovementMethod
@@ -190,9 +192,8 @@ class NoteEditorFragment :
             historyViewModel?.setNoteLoading(value)
         }
 
-    // DODROID-884: cursor position/focus to restore after activity recreation; -1 = none
-    private var mRestoreCursorPosition = -1
-    private var mRestoreContentFocus = false
+    // Where the user was typing before this editor took over, until its note is shown.
+    private var mTypingState: NoteEditorTypingState? = null
     private var mIsMarkdownEnabled = false
     private var mIsPreviewEnabled = false
     private var mActionMode: ActionMode? = null
@@ -276,6 +277,7 @@ class NoteEditorFragment :
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
     private val mMarkdownPreviewRenderer = MarkdownPreviewRenderer()
+    private var mFindViewport: PreviewFindViewport? = null
     private var mIsMarkdownDirty = true
     private var mIsPaused = false
 
@@ -648,11 +650,10 @@ class NoteEditorFragment :
             contentEditText.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO
         }
         if (savedInstanceState != null) {
-            mRestoreCursorPosition = savedInstanceState.getInt(STATE_CURSOR_POSITION, -1)
-            mRestoreContentFocus = savedInstanceState.getBoolean(STATE_CONTENT_HAS_FOCUS, false)
-            mKeyboardState = NoteEditorKeyboardState(
-                savedInstanceState.getBoolean(STATE_KEYBOARD_DISMISSED, false)
-            )
+            mTypingState = NoteEditorTypingState.from(savedInstanceState)
+            mKeyboardState = NoteEditorKeyboardState(mTypingState?.isKeyboardDismissed == true)
+        } else {
+            takeOverTyping(arguments?.getString(ARG_ITEM_ID), arguments?.getBundle(ARG_TYPING_STATE))
         }
         contentEditText.addOnSelectionChangedListener(this)
         contentEditText.setOnCheckboxToggledListener(this)
@@ -698,12 +699,24 @@ class NoteEditorFragment :
             if (BrowserUtils.isWebViewInstalled(requireContext())) {
                 (rootView.findViewById<View>(R.id.stub_webview) as ViewStub).inflate()
                 mMarkdown = mRootView!!.findViewById(R.id.markdown)
+                // The editor under the preview is as tall as its text, which would still scroll the preview away.
+                mFindViewport = PreviewFindViewport(
+                    mMarkdown!!,
+                    mScrollView!!,
+                    ::saveScrollPosition,
+                    listOf(rootView.findViewById(R.id.editor_content)),
+                )
                 mMarkdown!!.configureMarkdownPreview(
                     activity = requireActivity(),
                     preferences = mPreferences,
                     noteKeyProvider = { mNote?.simperiumKey },
                     shouldRestoreScroll = { mMarkdown?.visibility == View.VISIBLE },
-                    onRestoreScroll = { scrollY -> mScrollView?.scrollTo(0, scrollY) },
+                    onRestoreScroll = { scrollY ->
+                        // A find scrolls to its match, which the saved position would undo.
+                        if (mFindViewport?.isOn != true) {
+                            mScrollView?.scrollTo(0, scrollY)
+                        }
+                    },
                     onPageLoaded = { mTwoPaneFindController?.onPreviewContentLoaded() },
                 )
                 mCss = loadMarkdownPreviewCss(requireContext())
@@ -789,9 +802,34 @@ class NoteEditorFragment :
                     return true
                 }
             })
+        } else {
+            showActiveFindMatchAfterLayout()
         }
 
         hideToolbarForLandscapeEditing()
+    }
+
+    /** Lines wrap anew in a window of another width, which can leave a typed find's match out of view. */
+    private fun showActiveFindMatchAfterLayout() {
+        // While the note is typed in, its matches stay, and the view belongs to the cursor.
+        if (!hasFindMatches() || mContentEditText?.hasFocus() == true) {
+            return
+        }
+        val root = mRootView ?: return
+        // The pane can be removed before this is drawn, and a detached view has another observer.
+        val observer = root.viewTreeObserver
+        observer.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                (if (observer.isAlive) observer else root.viewTreeObserver).removeOnPreDrawListener(this)
+                val host = activity
+                if (host is NoteEditorActivity) {
+                    host.showActiveFindMatch()
+                } else {
+                    mTwoPaneFindController?.scrollToActiveMatch()
+                }
+                return true
+            }
+        })
     }
 
     private fun getFirstSearchMatchLocation(): Int {
@@ -881,10 +919,17 @@ class NoteEditorFragment :
                 mContentEditText!!.scrollViewportTo(scrollView, savedScroll)
             }
             scrollView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                if (mNote != null) {
-                    mPreferences!!.edit().putInt(mNote!!.simperiumKey, scrollY).apply()
+                // While a find scrolls the preview itself, this stays at the top.
+                if (mFindViewport?.isOn != true) {
+                    saveScrollPosition(scrollY)
                 }
             }
+        }
+    }
+
+    private fun saveScrollPosition(scrollY: Int) {
+        if (mNote != null) {
+            mPreferences!!.edit().putInt(mNote!!.simperiumKey, scrollY).apply()
         }
     }
 
@@ -1203,7 +1248,8 @@ class NoteEditorFragment :
             val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
                 if (hasFocus) {
                     removeWindowFocusListener()
-                    if (activity != null && mContentEditText != null) {
+                    // Showing the keyboard would give the content the focus back, maybe with another note in it.
+                    if (activity != null && mContentEditText?.hasFocus() == true) {
                         val controller = WindowCompat.getInsetsController(requireActivity().window, mContentEditText!!)
                         controller.show(WindowInsetsCompat.Type.ime())
                     }
@@ -1301,6 +1347,8 @@ class NoteEditorFragment :
         mTwoPaneFindController = null
         (activity as? NotesActivity)?.setFindBarClosesOnBack(false)
         mFindHighlights.clear()
+        mFindViewport?.destroy()
+        mFindViewport = null
         mScrollView = null
     }
 
@@ -1326,17 +1374,88 @@ class NoteEditorFragment :
         }
         mTwoPaneFindController?.saveState(outState)
 
-        // DODROID-884: persist the cursor position/focus the EditText no longer saves itself.
-        val contentEditText = mContentEditText
-        if (contentEditText != null) {
-            outState.putInt(STATE_CURSOR_POSITION, contentEditText.selectionStart)
-            outState.putBoolean(STATE_CONTENT_HAS_FOCUS, contentEditText.hasFocus())
-            outState.putBoolean(STATE_KEYBOARD_DISMISSED, mKeyboardState.isDismissed)
-        }
+        currentTypingState()?.writeTo(outState)
 
         outState.putBoolean(STATE_HISTORY_PREVIEW_ACTIVE, mIsHistoryPreviewActive)
         outState.putBoolean(STATE_REMOTE_UPDATE_DURING_HISTORY, mHasRemoteUpdateDuringHistory)
         outState.putString(STATE_SHARE_SHEET_NOTE_KEY, mShareSheetNoteKey)
+    }
+
+    // DODROID-884: the EditText no longer saves its cursor and focus itself.
+    private fun currentTypingState(): NoteEditorTypingState? {
+        // Until the note is shown, the editor has no cursor of its own.
+        mTypingState?.let { return it }
+
+        val contentEditText = mContentEditText ?: return null
+        val text = contentEditText.text.toString()
+        val start = contentEditText.selectionStart
+        val end = contentEditText.selectionEnd
+        if (start < 0 || end < 0) {
+            return null
+        }
+
+        return NoteEditorTypingState(
+            mNote?.simperiumKey,
+            contentEditText.hasFocus(),
+            mKeyboardState.isDismissed,
+            NoteEditorTypingState.Position(text, start),
+            NoteEditorTypingState.Position(text, end),
+        )
+    }
+
+    /** What the editor of another layout needs to go on with the typing here, or null if nobody types in the note. */
+    fun typingState(): Bundle? {
+        // The cursor in a version that History shows isn't one in the note.
+        if (isPlaceholderVisible() || isBehindPreviewTab() || isTabletMarkdownVisible() || isHistoryPreviewActive()) {
+            return null
+        }
+        return currentTypingState()?.takeIf { it.hasFocus }?.let { state -> Bundle().also(state::writeTo) }
+    }
+
+    /** Goes on with the typing that [typingState] of another editor returned, once the note is shown. */
+    fun takeOverTyping(noteID: String?, bundle: Bundle?) {
+        val typingState = bundle?.let(NoteEditorTypingState::from)?.takeIf { it.noteKey == noteID } ?: return
+        mTypingState = typingState
+        mKeyboardState = NoteEditorKeyboardState(typingState.isKeyboardDismissed)
+    }
+
+    /** Runs [action], which takes the focus, and gives it back to the note if the user was typing there. */
+    internal fun keepTypingDuring(action: () -> Unit) {
+        val contentEditText = mContentEditText?.takeIf { it.hasFocus() } ?: return action()
+        val start = contentEditText.selectionStart
+        val end = contentEditText.selectionEnd
+        val wantsKeyboard = mKeyboardState.shouldShowKeyboardOnResume(true)
+
+        action()
+
+        if (contentEditText.requestFocus()) {
+            contentEditText.setSelection(start, end)
+            // An editor that isn't resumed yet does this in onResume().
+            if (wantsKeyboard && isResumed) {
+                showSoftKeyboard()
+            }
+        }
+    }
+
+    // Needs the text with its checkboxes, as the cursor was saved in that, and fields that can take the focus.
+    private fun restoreTyping() {
+        // Another note's typing waits, as that note can still be loading.
+        val typingState = mTypingState?.takeIf { it.isFor(mNote?.simperiumKey) } ?: return
+        mTypingState = null
+
+        val contentEditText = mContentEditText!!
+        // The user may have gone on to another field while the note loaded.
+        val takesFocus = typingState.hasFocus && requireActivity().currentFocus !is EditText &&
+            contentEditText.requestFocus()
+
+        // After the focus, which can move the cursor.
+        val (start, end) = typingState.selectionIn(contentEditText.text.toString())
+        contentEditText.setSelection(start, end)
+
+        // An editor that isn't resumed yet does this in onResume().
+        if (takesFocus && isResumed && mKeyboardState.shouldShowKeyboardOnResume(true)) {
+            showSoftKeyboard()
+        }
     }
 
     // The pager hides the menu of the page it is not showing, and a provider has to honour that itself.
@@ -1709,6 +1828,7 @@ class NoteEditorFragment :
     }
 
     fun clearMarkdown() {
+        mFindViewport?.exit(keepPosition = false)
         mMarkdownPreviewRenderer.reset()
         mIsMarkdownDirty = true
         mMarkdown?.loadDataWithBaseURL("file:///android_asset/", mCss + "", "text/html", "utf-8", null)
@@ -1857,6 +1977,10 @@ class NoteEditorFragment :
             text = contentEditText.previewTextContent,
             isVisible = { view != null && isTabletMarkdownVisible() },
             isCurrentWebView = { it === mMarkdown },
+            onBeforeLoad = {
+                // A new page starts at full height, and the find run on it anew takes it from there.
+                mFindViewport?.exit()
+            },
         )
     }
 
@@ -1873,6 +1997,7 @@ class NoteEditorFragment :
             saveNote()
         }
         setMatchOffsets(matchOffsets)
+        mTypingState = mTypingState?.takeIf { it.isFor(noteID) }
         if (mNote != null && mNote?.simperiumKey != noteID) {
             mTwoPaneFindController?.onNoteLeft()
         }
@@ -2148,16 +2273,6 @@ class NoteEditorFragment :
             // Set the scroll position after the note's content has been rendered
             mRootView!!.post { setScroll(isLoad = !isNoteUpdate) }
 
-            // DODROID-884: restore the cursor position persisted across activity recreation,
-            // since the EditText no longer saves its own instance state.
-            if (mRestoreCursorPosition >= 0) {
-                if (mRestoreContentFocus) {
-                    contentEditText.requestFocus()
-                }
-                contentEditText.setSelection(minOf(mRestoreCursorPosition, contentEditText.length()))
-                mRestoreCursorPosition = -1
-            }
-
             if (isNoteUpdate) {
                 // Update markdown and preview flags from updated note.
                 mIsMarkdownEnabled = mNote!!.isMarkdownEnabled
@@ -2398,6 +2513,7 @@ class NoteEditorFragment :
                 saveNote()
             }
             mNote = null
+            mTypingState = null
             mContentEditText!!.setText("")
             cancelLinkifyJob()
             mTwoPaneFindController?.close(returnFocusToEditor = false)
@@ -2451,26 +2567,25 @@ class NoteEditorFragment :
         registerKeyboardStateFocusListener()
 
         ViewCompat.setOnApplyWindowInsetsListener(mRootView!!) { _, windowInsets ->
-            val isKeyboardVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
-
-            if (isKeyboardVisible != mIsKeyboardVisible) {
-                mIsKeyboardVisible = isKeyboardVisible
-                mKeyboardState.onKeyboardVisibilityChanged(
-                    isKeyboardVisible,
-                    isResumed,
-                    mContentEditText!!.hasWindowFocus()
-                )
-                if (!isKeyboardVisible && isResumed && mContentEditText!!.hasWindowFocus()) {
-                    mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
-                    mKeyboardCommitHandler.postDelayed(mKeyboardCommitRunnable, 300)
-                } else {
-                    mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
-                }
-                hideToolbarForLandscapeEditing()
-            }
-
+            onKeyboardVisibilityReported(windowInsets.isVisible(WindowInsetsCompat.Type.ime()))
             windowInsets
         }
+    }
+
+    /** The insets tell the editor itself, except as a pane: NotesActivity's drawer keeps them from its content. */
+    internal fun onKeyboardVisibilityReported(isKeyboardVisible: Boolean) {
+        val contentEditText = mContentEditText ?: return
+        if (isKeyboardVisible == mIsKeyboardVisible) {
+            return
+        }
+
+        mIsKeyboardVisible = isKeyboardVisible
+        mKeyboardState.onKeyboardVisibilityChanged(isKeyboardVisible, isResumed, contentEditText.hasWindowFocus())
+        mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
+        if (mKeyboardState.hasPendingDismissal) {
+            mKeyboardCommitHandler.postDelayed(mKeyboardCommitRunnable, 300)
+        }
+        hideToolbarForLandscapeEditing()
     }
 
     @VisibleForTesting
@@ -3621,6 +3736,10 @@ class NoteEditorFragment :
             return
         }
 
+        if (note == null) {
+            mTypingState = null
+        }
+
         if (note != null) {
             mNote = note
             mResetCountAtLoad = mNotesBucket.resetCount
@@ -3663,6 +3782,7 @@ class NoteEditorFragment :
         // NoteEditorActivity loads its note without setNote(), so an empty note must hide the placeholder here too.
         if (mNote != null) {
             setPlaceholderVisible(false)
+            restoreTyping()
         }
 
         if (mNote != null && mNote!!.content.isEmpty()) {
@@ -3913,9 +4033,14 @@ class NoteEditorFragment :
             onResults(0, 0)
             return
         }
-        markdown.setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
-            onResults(activeMatchOrdinal, numberOfMatches)
+        markdown.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
+            // Between notes the last one's page can still answer, and its position is not the next one's to save.
+            val viewport = mFindViewport?.takeIf { mMarkdownPreviewRenderer.hasRendered() }
+            if (isDoneCounting && viewport?.onFindResult(activeMatchOrdinal, numberOfMatches) != false) {
+                onResults(activeMatchOrdinal, numberOfMatches)
+            }
         }
+        mFindViewport?.onSearch()
         markdown.findAllAsync(query)
     }
 
@@ -3926,6 +4051,7 @@ class NoteEditorFragment :
     override fun clearPreviewFindMatches() {
         mMarkdown?.setFindListener(null)
         mMarkdown?.clearMatches()
+        mFindViewport?.exit()
     }
 
     companion object {
@@ -3935,14 +4061,9 @@ class NoteEditorFragment :
         const val ARG_MATCH_OFFSETS = "match_offsets"
         const val ARG_MARKDOWN_ENABLED = "markdown_enabled"
         const val ARG_PREVIEW_ENABLED = "preview_enabled"
+        const val ARG_TYPING_STATE = "typing_state"
 
         private const val STATE_NOTE_ID = "state_note_id"
-
-        // DODROID-884: the content EditText no longer saves its own instance state (it would
-        // overflow binder for large notes), so we persist just the cursor position ourselves.
-        private const val STATE_CURSOR_POSITION = "state_cursor_position"
-        private const val STATE_CONTENT_HAS_FOCUS = "state_content_has_focus"
-        private const val STATE_KEYBOARD_DISMISSED = "state_keyboard_dismissed"
         private const val STATE_HISTORY_PREVIEW_ACTIVE = "state_history_preview_active"
         private const val STATE_REMOTE_UPDATE_DURING_HISTORY = "state_remote_update_during_history"
         private const val STATE_SHARE_SHEET_NOTE_KEY = "state_share_sheet_note_key"

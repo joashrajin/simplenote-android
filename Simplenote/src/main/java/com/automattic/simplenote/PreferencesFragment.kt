@@ -20,6 +20,7 @@ import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import androidx.core.app.ShareCompat
 import androidx.core.content.ContextCompat
+import androidx.core.text.HtmlCompat
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -33,12 +34,10 @@ import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
 import com.automattic.simplenote.repositories.NotesRepository
-import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DialogUtils
-import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.utils.locale.AppLanguage
@@ -54,7 +53,6 @@ import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.lang.ref.WeakReference
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -69,7 +67,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     internal lateinit var notesRepository: NotesRepository
 
     @Inject
-    internal lateinit var tagsRepository: TagsRepository
+    internal lateinit var transfers: SettingsTransfers
 
     private val deleteAccountViewModel: DeleteAccountViewModel by viewModels()
 
@@ -79,49 +77,34 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     private var unsyncedNotesCheck: Job? = null
     private var importNotesJob: Job? = null
 
+    // A transfer holds this only weakly, so it has to live as long as the fragment.
+    private val transferScreen = SettingsTransfers.Screen(::showTransferMessage)
+
+    // Nothing else holds a Snackbar that waits for another one to go, and a collected one is never shown.
+    private var transferSnackbar: Snackbar? = null
+
     // Registered as properties so they exist before the fragment is STARTED. The document intents are built by
     // hand rather than through OpenDocument/CreateDocument, which would drop CATEGORY_OPENABLE.
     private val loginLauncher = registerForActivityResult(StartActivityForResult()) { }
     private val importLauncher = registerForActivityResult(StartActivityForResult()) { result ->
         onDocumentResult(
             result,
-            onMissingUri = {
-                deliverTransferFeedback(
-                    fragmentRef = WeakReference(this),
-                    appContext = requireContext().applicationContext,
-                    message = getString(R.string.import_error_file),
-                    retryAction = ::launchImportPicker,
-                )
-            },
+            onMissingUri = { transfers.missingUri(SettingsTransfers.Retry.IMPORT, transferScreen) },
             onDocument = ::importData,
         )
     }
     private val exportLauncher = registerForActivityResult(StartActivityForResult()) { result ->
         onDocumentResult(
             result,
-            onMissingUri = {
-                deliverTransferFeedback(
-                    fragmentRef = WeakReference(this),
-                    appContext = requireContext().applicationContext,
-                    message = getString(R.string.export_message_failure),
-                    retryAction = ::launchExportPicker,
-                )
-            },
-            onDocument = { uri -> exportData(uri, isUnsyncedNotes = false) },
+            onMissingUri = { transfers.missingUri(SettingsTransfers.Retry.EXPORT, transferScreen) },
+            onDocument = { uri -> exportData(uri, unsyncedOnly = false) },
         )
     }
     private val exportUnsyncedLauncher = registerForActivityResult(StartActivityForResult()) { result ->
         onDocumentResult(
             result,
-            onMissingUri = {
-                deliverTransferFeedback(
-                    fragmentRef = WeakReference(this),
-                    appContext = requireContext().applicationContext,
-                    message = getString(R.string.export_message_failure),
-                    retryAction = ::launchExportUnsyncedPicker,
-                )
-            },
-            onDocument = { uri -> exportData(uri, isUnsyncedNotes = true) },
+            onMissingUri = { transfers.missingUri(SettingsTransfers.Retry.EXPORT_UNSYNCED, transferScreen) },
+            onDocument = { uri -> exportData(uri, unsyncedOnly = true) },
         )
     }
 
@@ -301,7 +284,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             "</a>"
         )
         requirePreference<Preference>("pref_key_analytics_enabled_summary").summary =
-            HtmlCompat.fromHtml(formattedSummary)
+            HtmlCompat.fromHtml(formattedSummary, HtmlCompat.FROM_HTML_MODE_LEGACY)
 
         analyticsSwitch = requirePreference("pref_key_analytics_switch")
         analyticsSwitch.setOnPreferenceChangeListener { _, newValue ->
@@ -362,6 +345,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         deleteAccountDialog?.dismiss()
         deleteAccountDialog = null
         renderedDeleteAccountState = null
+        transferSnackbar = null
         super.onDestroyView()
     }
 
@@ -616,109 +600,36 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         )
     }
 
-    private fun exportData(uri: Uri, isUnsyncedNotes: Boolean) {
-        // The resolver and application context are captured while the fragment is attached; neither the write nor
-        // its message may touch fragment lifecycle, since both still happen when the fragment dies mid-export.
-        val appContext = requireContext().applicationContext
-        val resolver = appContext.contentResolver
-        val notesRepo = notesRepository
-        val fragmentRef = WeakReference(this)
-        PreferencesStreams.exportNotes(
-            lifecycleScope,
-            export = { NotesExport.write(resolver, uri, isUnsyncedNotes, notesRepo, appContext.cacheDir) },
-            onToast = {},
-            onFinished = { result ->
-                val localizedContext = ContextCompat.getContextForLanguage(appContext)
-                when (result) {
-                    is PreferencesStreams.ExportResult.Success -> {
-                        val message = localizedContext.resources.getQuantityString(
-                            R.plurals.export_message_success_count,
-                            result.noteCount,
-                            result.noteCount,
-                        )
-                        deliverTransferFeedback(fragmentRef, appContext, message)
-                    }
-                    PreferencesStreams.ExportResult.Failure -> {
-                        val message = localizedContext.getString(R.string.export_message_failure)
-                        deliverTransferFeedback(
-                            fragmentRef = fragmentRef,
-                            appContext = appContext,
-                            message = message,
-                            retryAction = {
-                                val fragment = fragmentRef.get() ?: return@deliverTransferFeedback
-                                if (isUnsyncedNotes) {
-                                    fragment.launchExportUnsyncedPicker()
-                                } else {
-                                    fragment.launchExportPicker()
-                                }
-                            },
-                        )
-                    }
-                }
-            },
-        )
+    private fun exportData(uri: Uri, unsyncedOnly: Boolean) {
+        transfers.export(lifecycleScope, uri, unsyncedOnly, transferScreen)
     }
 
     private fun importData(uri: Uri) {
-        if (importNotesJob?.isActive == true) {
-            return
-        }
-
-        AppLog.add(AppLog.Type.IMPORT, "Importing notes from $uri.")
-
-        // Capture applicationContext and repositories while the fragment is attached; the import
-        // itself must not hold a reference to the fragment or activity since it completes under
-        // NonCancellable even if the fragment is destroyed mid-import.
-        val appContext = requireContext().applicationContext
-        val notesRepo = notesRepository
-        val tagsRepo = tagsRepository
-        val fragmentRef = WeakReference(this)
-
-        val job = PreferencesStreams.importNotes(
-            lifecycleScope,
-            importNotesJob,
-            { Importer.fromUri(appContext, uri, notesRepo, tagsRepo) },
-            { onImportResult(fragmentRef, appContext, it) },
-            onFinished = { logImportResult(it) },
-        )
+        val job = transfers.import(lifecycleScope, uri, transferScreen, importNotesJob)
         if (job == null) {
-            AppLog.add(AppLog.Type.IMPORT, "Another import is still running.")
             toast(R.string.import_in_progress)
             return
         }
         importNotesJob = job
     }
 
-    private fun onImportResult(
-        fragmentRef: WeakReference<PreferencesFragment>,
-        appContext: Context,
-        result: PreferencesStreams.ImportResult,
-    ) {
-        val localizedContext = ContextCompat.getContextForLanguage(appContext)
-        when (result) {
-            is PreferencesStreams.ImportResult.Success -> {
-                val message = localizedContext.resources.getQuantityString(
-                    R.plurals.import_message_success_count,
-                    result.noteCount,
-                    result.noteCount,
-                )
-                deliverTransferFeedback(fragmentRef, appContext, message)
-            }
-            is PreferencesStreams.ImportResult.Failure -> {
-                val messageRes = when (result.reason) {
-                    Importer.FailureReason.FileError -> R.string.import_error_file
-                    Importer.FailureReason.ParseError -> R.string.import_error_parse
-                    Importer.FailureReason.UnknownExportType -> R.string.import_unknown
-                }
-                val message = localizedContext.getString(messageRes)
-                deliverTransferFeedback(
-                    fragmentRef = fragmentRef,
-                    appContext = appContext,
-                    message = message,
-                    retryAction = { fragmentRef.get()?.launchImportPicker() },
-                )
-            }
+    private fun showTransferMessage(message: SettingsTransfers.Message): Boolean {
+        val anchorView = view?.takeIf { isSettingsVisible() } ?: return false
+        val retry = message.retry
+        val duration = if (retry != null) Snackbar.LENGTH_LONG else Snackbar.LENGTH_SHORT
+        val snackbar = Snackbar.make(anchorView, message.text, duration)
+        if (retry != null) {
+            snackbar.setAction(R.string.try_again) { launchPicker(retry) }
         }
+        transferSnackbar = snackbar
+        snackbar.show()
+        return true
+    }
+
+    private fun launchPicker(transfer: SettingsTransfers.Retry) = when (transfer) {
+        SettingsTransfers.Retry.IMPORT -> launchImportPicker()
+        SettingsTransfers.Retry.EXPORT -> launchExportPicker()
+        SettingsTransfers.Retry.EXPORT_UNSYNCED -> launchExportUnsyncedPicker()
     }
 
     private fun sortOrderLabel(index: Int): String? = when (index) {
@@ -762,43 +673,5 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         // Before Android 13 the app language reaches screens, not the application context some of these are read with
         val text = ContextCompat.getContextForLanguage(context).getString(stringId)
         Toast.makeText(context, text, length).show()
-    }
-
-    companion object {
-        private fun deliverTransferFeedback(
-            fragmentRef: WeakReference<PreferencesFragment>,
-            appContext: Context,
-            message: String,
-            retryAction: (() -> Unit)? = null,
-        ) {
-            val fragment = fragmentRef.get()
-            val anchorView = fragment?.takeIf { it.isSettingsVisible() }?.view
-            if (anchorView != null) {
-                val duration = if (retryAction != null) Snackbar.LENGTH_LONG else Snackbar.LENGTH_SHORT
-                val snackbar = Snackbar.make(anchorView, message, duration)
-                if (retryAction != null) {
-                    snackbar.setAction(R.string.try_again) { retryAction() }
-                }
-                snackbar.show()
-            } else {
-                Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        // Runs for every import, also when Settings closed before it ended, so it must not touch the fragment.
-        private fun logImportResult(result: PreferencesStreams.ImportResult) {
-            val message = when (result) {
-                is PreferencesStreams.ImportResult.Success -> "Notes imported correctly!"
-                is PreferencesStreams.ImportResult.Failure -> when (result.reason) {
-                    Importer.FailureReason.FileError ->
-                        "File error while importing note. Exception: " + result.message
-                    Importer.FailureReason.ParseError ->
-                        "Parse error while importing note. Exception: " + result.message
-                    Importer.FailureReason.UnknownExportType ->
-                        "Unknown error while importing note. Exception: " + result.message
-                }
-            }
-            AppLog.add(AppLog.Type.IMPORT, message)
-        }
     }
 }

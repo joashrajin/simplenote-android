@@ -6,7 +6,9 @@ import android.os.Looper
 import android.text.style.BackgroundColorSpan
 import android.view.KeyEvent
 import android.view.View
+import android.webkit.WebView
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.widget.NestedScrollView
 import androidx.preference.PreferenceManager
@@ -15,6 +17,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.InNoteFindController
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.PreviewFindViewport
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -182,6 +185,85 @@ class InNoteFindTwoPaneTest {
 
         assertTrue(atSecondMatch > lineTop(other.indexOf("milestone")))
         assertEquals(atSecondMatch, scrollView().scrollY)
+    }
+
+    @Test
+    fun aConfigurationChangeKeepsATypedFindsCurrentMatchInView() {
+        val other = storeLongNote()
+        editorFragment().setNote(LONG_NOTE_KEY, null)
+        waitUntil("the pane shows the long note") { editorText() == other }
+        finishScroll()
+        editorFragment().openInNoteFind()
+        val findBar = editorFragment().requireView().findViewById<View>(R.id.search_match_bar)
+        findBar.findViewById<EditText>(R.id.find_query_input).setText("milestone")
+        finishScroll()
+        findBar.findViewById<View>(R.id.button_next).performClick()
+        finishScroll()
+        scrollView().scrollTo(0, 0)
+
+        editorFragment().onConfigurationChanged(Configuration(application.resources.configuration))
+        editorFragment().requireView().viewTreeObserver.dispatchOnPreDraw()
+        finishScroll()
+
+        assertEquals(lineTop(other.lastIndexOf("milestone")), scrollView().scrollY)
+    }
+
+    @Test
+    fun clearingThePreviewForAnotherNoteEndsTheFindsHoldOnThePage() {
+        // The pane has no preview for this note, so it is handed one.
+        val activity = controller.get()
+        val page = WebView(activity).apply { layoutParams = FrameLayout.LayoutParams(1, 1) }
+        val find = PreviewFindViewport(page, NestedScrollView(activity), {})
+        ReflectionHelpers.setField(editorFragment(), "mFindViewport", find)
+        find.onFindResult(0, 1)
+        assertTrue(find.isOn)
+
+        editorFragment().clearMarkdown()
+
+        assertTrue(!find.isOn)
+    }
+
+    @Test
+    fun aConfigurationChangeWhileTypingDoesNotGoBackToTheFindsMatch() {
+        val other = storeLongNote()
+        editorFragment().setNote(LONG_NOTE_KEY, null)
+        waitUntil("the pane shows the long note") { editorText() == other }
+        finishScroll()
+        editorFragment().openInNoteFind()
+        val findBar = editorFragment().requireView().findViewById<View>(R.id.search_match_bar)
+        findBar.findViewById<EditText>(R.id.find_query_input).setText("milestone")
+        finishScroll()
+        assertTrue(editorFragment().requireView().findViewById<EditText>(R.id.note_content).requestFocus())
+        scrollView().scrollTo(0, 0)
+
+        editorFragment().onConfigurationChanged(Configuration(application.resources.configuration))
+        editorFragment().requireView().viewTreeObserver.dispatchOnPreDraw()
+        finishScroll()
+
+        assertEquals(0, scrollView().scrollY)
+    }
+
+    @Test
+    fun theLastNotesPageAnsweringAFindDoesNotTakeThePositionOver() {
+        val activity = controller.get()
+        var listener: WebView.FindListener? = null
+        val page = object : WebView(activity) {
+            override fun setFindListener(findListener: WebView.FindListener?) {
+                listener = findListener
+            }
+
+            override fun findAllAsync(find: String) = Unit
+        }
+        page.layoutParams = FrameLayout.LayoutParams(1, 1)
+        val find = PreviewFindViewport(page, NestedScrollView(activity), {})
+        ReflectionHelpers.setField(editorFragment(), "mMarkdown", page)
+        ReflectionHelpers.setField(editorFragment(), "mFindViewport", find)
+        editorFragment().clearMarkdown()
+
+        editorFragment().findAllInPreview("milestone") { _, _ -> }
+        listener!!.onFindResultReceived(0, 3, true)
+
+        assertTrue(!find.isOn)
     }
 
     private fun storeLongNote(): String {

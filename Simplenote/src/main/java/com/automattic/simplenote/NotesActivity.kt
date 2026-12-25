@@ -40,9 +40,11 @@ import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.os.BundleCompat
+import androidx.core.text.HtmlCompat
 import androidx.core.view.GravityCompat
 import androidx.core.view.MenuCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
@@ -90,7 +92,6 @@ import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DisplayUtils.disableScreenshotsIfLocked
 import com.automattic.simplenote.utils.DrawableUtils
-import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
@@ -193,6 +194,9 @@ class NotesActivity :
     // read from the intent again, as the system restores the activity with the intent it was first started with.
     private var mLinkedNoteId: String? = null
 
+    // Where the user was typing before the layout changed, for the editor that opens that note next.
+    private var mTypingState: Bundle? = null
+
     // The pane's note of a screen rebuilt in a window with one pane, until it is opened again.
     private var mPaneNoteToReopen: String? = null
 
@@ -273,6 +277,7 @@ class NotesActivity :
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NotesActivity))
         AppLog.add(Type.SCREEN, "Created (NotesActivity)")
         setContentView(R.layout.activity_notes)
+        tellPaneAboutKeyboard()
         // A rebuilt screen starts out visible. Only here: hiding on a resume would take the focus from a field being
         // typed in.
         if (isUnlockPending()) {
@@ -300,6 +305,13 @@ class NotesActivity :
         mKeepsNoteList = savedInstanceState?.getBoolean(STATE_KEEP_NOTE_LIST) ?: false
         mPaneNoteToReopen = savedInstanceState?.getString(STATE_PANE_NOTE_ID)
             ?.takeUnless { DisplayUtils.isTwoPane(this) }
+        // A pane that is still there restores its own.
+        mTypingState = if (savedInstanceState == null) {
+            intent.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE)
+        } else {
+            savedInstanceState.getBundle(STATE_TYPING_STATE)?.takeIf { mPaneNoteToReopen != null }
+        }
+        intent.removeExtra(NoteEditorFragment.ARG_TYPING_STATE)
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
             lifecycleScope
@@ -484,6 +496,7 @@ class NotesActivity :
         super.onNewIntent(intent)
         intent.getStringExtra(KEY_OPEN_NOTE_ID)?.let {
             mLinkedNoteId = it
+            mTypingState = intent.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE)
             mKeepsNoteList = intent.getBooleanExtra(KEY_KEEP_NOTE_LIST, false)
         }
         checkForSharedContent(intent)
@@ -622,7 +635,8 @@ class NotesActivity :
             getString(
                 R.string.dialog_already_logged_in_message,
                 "<b>$email</b>"
-            )
+            ),
+            HtmlCompat.FROM_HTML_MODE_LEGACY
         )
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_already_logged_in_title)
@@ -858,6 +872,14 @@ class NotesActivity :
         super.onStop()
     }
 
+    // Above the drawer, which consumes the insets. They go on as they would without a listener.
+    private fun tellPaneAboutKeyboard() {
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, windowInsets ->
+            mNoteEditorFragment?.onKeyboardVisibilityReported(windowInsets.isVisible(WindowInsetsCompat.Type.ime()))
+            ViewCompat.onApplyWindowInsets(view, windowInsets)
+        }
+    }
+
     override fun onDestroy() {
         // A share whose note save had not landed loses its callback with this instance (and a
         // recreated instance does not re-run the share), so the editor will never open.
@@ -881,6 +903,10 @@ class NotesActivity :
         outState.putString(
             STATE_PANE_NOTE_ID,
             mPaneNoteToReopen ?: mCurrentNote?.simperiumKey?.takeIf { mIsTwoPane }
+        )
+        outState.putBundle(
+            STATE_TYPING_STATE,
+            if (mPaneNoteToReopen != null) mTypingState else mNoteEditorFragment?.typingState()
         )
         super.onSaveInstanceState(outState)
     }
@@ -1342,6 +1368,8 @@ class NotesActivity :
                 }
             } else {
                 mIsShareLockExemptionPending = false
+                // Its editor has the note now. Here it would be the pane's note as soon as there is a pane.
+                mCurrentNote = null
             }
         }
     }
@@ -1763,11 +1791,15 @@ class NotesActivity :
         if (!list.isSearching || searchMenuItem.isActionViewExpanded) return
 
         val query = mEmptiedSearchQuery ?: list.searchQuery
-        mIsRestoringSearch = true
-        searchMenuItem.expandActionView()
-        mIsRestoringSearch = false
-        mSearchView?.setQuery(query, false)
-        mSearchView?.clearFocus()
+        val openSearch = {
+            mIsRestoringSearch = true
+            searchMenuItem.expandActionView()
+            mIsRestoringSearch = false
+            mSearchView?.setQuery(query, false)
+            mSearchView?.clearFocus()
+            Unit
+        }
+        mNoteEditorFragment?.keepTypingDuring(openSearch) ?: openSearch()
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -1912,7 +1944,8 @@ class NotesActivity :
                     "<font color=\"%s\">%s</font>",
                     hintHexColor,
                     TextUtils.htmlEncode(hintText)
-                )
+                ),
+                HtmlCompat.FROM_HTML_MODE_LEGACY
             )
         )
     }
@@ -2068,6 +2101,8 @@ class NotesActivity :
         activityOptions: ActivityOptionsCompat?
     ) {
         endListPick()
+        val typingState = mTypingState
+        mTypingState = null
 
         if (!DisplayUtils.isTwoPane(this)) {
             // Launch the editor activity
@@ -2080,12 +2115,15 @@ class NotesActivity :
                 arguments.putString(NoteEditorFragment.ARG_MATCH_OFFSETS, matchOffsets)
             }
 
+            arguments.putBundle(NoteEditorFragment.ARG_TYPING_STATE, typingState)
+
             val editNoteIntent = Intent(this, NoteEditorActivity::class.java)
             editNoteIntent.putExtras(arguments)
 
             mEditNoteLauncher.launch(editNoteIntent, activityOptions)
         } else {
             mNoteEditorFragment!!.removeScrollListener()
+            mNoteEditorFragment!!.takeOverTyping(noteID, typingState)
             mNoteEditorFragment!!.setNote(noteID, matchOffsets)
             getNoteListFragment().setNoteSelected(noteID)
             setMarkdownShowing(isPreviewEnabled && matchOffsets == null)
@@ -2244,6 +2282,7 @@ class NotesActivity :
                 val selectedNoteId = data.getStringExtra(Simplenote.SELECTED_NOTE_ID)
                 val isPreviewEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false)
                 val isMarkdownEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false)
+                mTypingState = data.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE)
                 onNoteSelected(selectedNoteId, null, isMarkdownEnabled, isPreviewEnabled, null)
 
                 // Relaunch shortcut dialog if it was showing in editor (Chrome OS).
@@ -2331,6 +2370,8 @@ class NotesActivity :
         }
         mIsTwoPane = isTwoPane
         mIsShowingMarkdown = false
+        // Before the pane goes. Without one, keep what an editor above handed over.
+        mNoteEditorFragment?.let { mTypingState = it.typingState() }
 
         if (isTwoPane) {
             // Entering two-pane mode: attach the editor pane alongside the list.
@@ -2732,6 +2773,7 @@ class NotesActivity :
         private const val STATE_LINKED_NOTE_ID = "STATE_LINKED_NOTE_ID"
         private const val STATE_KEEP_NOTE_LIST = "STATE_KEEP_NOTE_LIST"
         private const val STATE_PANE_NOTE_ID = "STATE_PANE_NOTE_ID"
+        private const val STATE_TYPING_STATE = "STATE_TYPING_STATE"
         private const val STATE_LOGIN_SCREEN_OPEN = "STATE_LOGIN_SCREEN_OPEN"
 
         // Menu drawer

@@ -30,6 +30,8 @@ class MarkdownPreviewRenderer(
     private var lastRenderedInput: Pair<String, String>? = null
     private var inFlightInput: Pair<String, String>? = null
 
+    fun hasRendered(): Boolean = lastRenderedInput != null
+
     fun hasRenderedOrActiveJob(): Boolean = lastRenderedInput != null || renderJob?.isActive == true
 
     fun cancelInFlight() {
@@ -52,6 +54,7 @@ class MarkdownPreviewRenderer(
         isVisible: () -> Boolean,
         isCurrentWebView: (WebView) -> Boolean,
         onSkippedWhileHidden: () -> Unit = {},
+        onBeforeLoad: () -> Unit = {},
     ) {
         render(
             scope = scope,
@@ -62,6 +65,7 @@ class MarkdownPreviewRenderer(
             isTargetValid = { isCurrentWebView(webView) },
             onSkippedWhileHidden = onSkippedWhileHidden,
             onHtmlReady = { html ->
+                onBeforeLoad()
                 webView.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
             },
         )

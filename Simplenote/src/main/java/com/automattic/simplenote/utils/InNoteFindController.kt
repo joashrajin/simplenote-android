@@ -101,6 +101,12 @@ class InNoteFindController(
     /** Whether the text has matches of the query, which the view is scrolled to. */
     fun hasTextMatches(): Boolean = isOpen && !isPreviewMode && query.isNotEmpty() && matches.isNotEmpty()
 
+    fun scrollToActiveMatch() {
+        if (hasTextMatches()) {
+            editTarget?.scrollToCharacterOffset(matches[activeIndex].first)
+        }
+    }
+
     fun getActiveIndex(): Int = if (isPreviewMode) previewActiveIndex else activeIndex
 
     fun getMatchCount(): Int = when {

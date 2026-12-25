@@ -253,7 +253,16 @@
     <string name="loading_notes">Loading notes&#8230;</string>
     <string name="loading_tags">Loading tags&#8230;</string>
     <string name="note_not_found">Note not found</string>
+    <string name="note_widget_in_trash">Note in Trash</string>
+    <string name="note_widget_tap_to_select">Tap to select a note</string>
     <string name="select_note">Select Note</string>
+    <string name="note_widget_sign_in_title">Sign in</string>
+    <string name="note_widget_sign_in_action">Sign in</string>
+    <string name="note_widget_search_hint">Search notes</string>
+    <string name="note_widget_clear_search">Clear search</string>
+    <string name="note_widget_empty_no_matches">No matching notes found</string>
+    <string name="note_widget_load_error">Couldn\'t load notes. Please try again.</string>
+    <string name="note_widget_new_note">New note</string>
     <string name="log_in_add_widget">Log in to add this widget</string>
     <string name="log_in_use_widget">Log in to use widget</string>
     <string name="restored_notes_notice">Some notes here haven\'t synced. Log in as %1$s to keep them. Logging in with another account removes them.</string>

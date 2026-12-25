@@ -23,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
@@ -121,7 +122,6 @@ class NoteEditorActivityPreviewTabRecreationTest {
     }
 
     @Test
-    @Config(qualifiers = "xlarge-land")
     fun searchMatchLaunchHandsTheEditTabItShowsToTheTwoPaneLayout() {
         controller.pause().stop().destroy()
         val note = application.mBuckets.notes.get(NOTE_KEY)
@@ -137,11 +137,8 @@ class NoteEditorActivityPreviewTabRecreationTest {
         val activity = controller.get()
         assertEquals(TAB_EDIT, activity.findViewById<NoteEditorViewPager>(R.id.pager).currentItem)
 
-        activity.onConfigurationChanged(
-            Configuration(activity.resources.configuration).apply {
-                orientation = Configuration.ORIENTATION_LANDSCAPE
-            }
-        )
+        RuntimeEnvironment.setQualifiers("+xlarge-land")
+        activity.onConfigurationChanged(Configuration(activity.resources.configuration))
 
         val result = shadowOf(activity).resultIntent
         assertEquals(Activity.RESULT_OK, shadowOf(activity).resultCode)

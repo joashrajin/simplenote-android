@@ -76,6 +76,8 @@ class ShortcutDialogFragment : AppCompatDialogFragment() {
             ShortcutEntry(R.string.item_action_toggle_preview, KeyEvent.KEYCODE_P, META_CTRL_SHIFT)
         private val SHORTCUT_TOGGLE_LIST =
             ShortcutEntry(R.string.item_action_toggle_list, KeyEvent.KEYCODE_L, META_CTRL_SHIFT)
+        private val SHORTCUT_FIND_IN_NOTE =
+            ShortcutEntry(R.string.item_action_find_in_note, KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON)
         private val SHORTCUT_SHOW_INFORMATION =
             ShortcutEntry(R.string.item_action_show_information, KeyEvent.KEYCODE_I, KeyEvent.META_CTRL_ON)
         private val SHORTCUT_SHOW_HISTORY =
@@ -91,6 +93,7 @@ class ShortcutDialogFragment : AppCompatDialogFragment() {
             SHORTCUT_TOGGLE_CHECKLIST,
             SHORTCUT_TOGGLE_PREVIEW,
             SHORTCUT_TOGGLE_LIST,
+            SHORTCUT_FIND_IN_NOTE,
             SHORTCUT_SHOW_INFORMATION,
             SHORTCUT_SHOW_HISTORY,
             SHORTCUT_SHOW_SHARE,
@@ -106,6 +109,7 @@ class ShortcutDialogFragment : AppCompatDialogFragment() {
             SHORTCUT_REDO,
             SHORTCUT_TOGGLE_CHECKLIST,
             SHORTCUT_TOGGLE_PREVIEW,
+            SHORTCUT_FIND_IN_NOTE,
             SHORTCUT_SHOW_INFORMATION,
             SHORTCUT_SHOW_HISTORY,
             SHORTCUT_SHOW_SHARE,
@@ -113,6 +117,7 @@ class ShortcutDialogFragment : AppCompatDialogFragment() {
 
         private val SHORTCUTS_EDITOR_PREVIEW = listOf(
             SHORTCUT_TOGGLE_PREVIEW,
+            SHORTCUT_FIND_IN_NOTE,
             SHORTCUT_SHOW_INFORMATION,
             SHORTCUT_SHOW_HISTORY,
             SHORTCUT_SHOW_SHARE,

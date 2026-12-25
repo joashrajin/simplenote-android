@@ -2413,6 +2413,31 @@ class NotesActivity :
                 super.onKeyUp(keyCode, event)
             }
 
+            KeyEvent.KEYCODE_ESCAPE -> return if (isLargeLandscapeAndNoteSelected() &&
+                mNoteEditorFragment?.isInNoteFindOpen() == true
+            ) {
+                mNoteEditorFragment?.closeInNoteFind()
+                true
+            } else {
+                super.onKeyUp(keyCode, event)
+            }
+
+            KeyEvent.KEYCODE_F -> return if (event.isCtrlPressed && !event.isShiftPressed) {
+                if (isLargeLandscapeAndNoteSelected()) {
+                    mNoteEditorFragment?.openInNoteFind()
+                } else {
+                    Toast.makeText(
+                        this@NotesActivity,
+                        R.string.item_action_find_in_note_error,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+
+                true
+            } else {
+                super.onKeyUp(keyCode, event)
+            }
+
             KeyEvent.KEYCODE_H -> return if (event.isCtrlPressed) {
                 if (isLargeLandscapeAndNoteSelected()) {
                     if (mNoteEditorFragment != null) {

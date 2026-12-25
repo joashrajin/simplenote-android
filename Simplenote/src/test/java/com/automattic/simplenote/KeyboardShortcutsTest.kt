@@ -138,6 +138,16 @@ class KeyboardShortcutsTest {
     }
 
     @Test
+    fun theFullScreenEditorOfALargeScreenHasOnlyEditorShortcuts() {
+        val group = ShortcutDialogFragment.buildKeyboardShortcutGroup(tabletLandscapeContext, true, false)
+
+        assertEquals(
+            ShortcutDialogFragment.buildKeyboardShortcutGroup(phoneContext, true, false).items.map { it.keycode },
+            group.items.map { it.keycode },
+        )
+    }
+
+    @Test
     fun largeScreenLandscapeProvidesAllElevenShortcuts() {
         val group = ShortcutDialogFragment.buildKeyboardShortcutGroup(tabletLandscapeContext, false, false)
 

@@ -134,8 +134,8 @@ class ShortcutDialogFragment : AppCompatDialogFragment() {
         @JvmStatic
         internal fun resolveMode(context: Context, isEditor: Boolean, isPreview: Boolean): Mode =
             when {
-                DisplayUtils.isTwoPane(context) -> Mode.ALL
-                !isEditor -> Mode.LIST
+                // The full-screen editor has only its own shortcuts, also in a window with room for two panes.
+                !isEditor -> if (DisplayUtils.isTwoPane(context)) Mode.ALL else Mode.LIST
                 isPreview -> Mode.EDITOR_PREVIEW
                 else -> Mode.EDITOR_EDIT
             }

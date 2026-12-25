@@ -1,20 +1,23 @@
 package com.automattic.simplenote.repositories
 
+import android.database.Cursor
 import android.database.sqlite.SQLiteException
+import android.os.CancellationSignal
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SortOrder
+import com.simperium.android.SearchStatements
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -251,6 +254,37 @@ class SimperiumNotesRepositoryTest {
         assertEquals(listOf("deleted NOT_EQUAL_TO true", "title LIKE %meeting%"), conditionsOf(query))
         assertEquals(listOf("pinned", "title"), includesOf(query))
         assertEquals(listOf("pinned DESCENDING", "modified DESCENDING"), sortersOf(query))
+        assertEquals(SimperiumNotesRepository.INTERLINK_SUGGESTIONS_LIMIT, query.limit)
+    }
+
+    @Test
+    fun interlinkSuggestionsUsesSearchStatementsAllRowsWithLimitAndCancellationSignal() = runTest {
+        val rawCursor = mock<Cursor>()
+        whenever(rawCursor.getColumnIndexOrThrow("object_key")).thenReturn(0)
+        val statements = mock<SearchStatements<Note>>()
+        whenever(statements.allRows(any(), any())).thenReturn(rawCursor)
+        val statementsRepository = SimperiumNotesRepository(
+            notesBucket,
+            SearchQueryBuilder(),
+            coroutinesTestRule.testDispatcher,
+            NoteSearchDatabase { statements },
+        )
+
+        val notes = statementsRepository.interlinkSuggestions("meeting", SortOrder.MODIFIED_DESC)
+            as NoteQueryResult.Notes
+
+        assertNull(notes.searchSnapshot)
+        verify(notesBucket, never()).searchObjects(any())
+        verify(rawCursor).getColumnIndexOrThrow("object_key")
+        val queryCaptor = argumentCaptor<Query<Note>>()
+        val signalCaptor = argumentCaptor<CancellationSignal>()
+        verify(statements).allRows(queryCaptor.capture(), signalCaptor.capture())
+        val query = queryCaptor.firstValue
+        assertEquals(listOf("deleted NOT_EQUAL_TO true", "title LIKE %meeting%"), conditionsOf(query))
+        assertEquals(listOf("pinned", "title"), includesOf(query))
+        assertEquals(listOf("pinned DESCENDING", "modified DESCENDING"), sortersOf(query))
+        assertEquals(SimperiumNotesRepository.INTERLINK_SUGGESTIONS_LIMIT, query.limit)
+        assertFalse(signalCaptor.firstValue.isCanceled)
     }
 
     @Test

@@ -26,16 +26,19 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -44,6 +47,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.text.ParseException
 import java.util.Calendar
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
@@ -79,8 +83,10 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    private fun execute(request: NoteSearchRequest, signal: CancellationSignal): Bucket.ObjectCursor<Note> {
-        val query = searchQueryBuilder.build(notesBucket, request)
+    private fun execute(request: NoteSearchRequest, signal: CancellationSignal): Bucket.ObjectCursor<Note> =
+        execute(searchQueryBuilder.build(notesBucket, request), signal)
+
+    private fun execute(query: Query<Note>, signal: CancellationSignal): Bucket.ObjectCursor<Note> {
         val statements = searchDatabase.statements()
         return if (statements == null) {
             query.execute()
@@ -151,21 +157,32 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     // Cancelling stops the statement inside the database, so that the next search doesn't wait for this one.
-    private suspend fun <T> cancellingQuery(block: (CancellationSignal) -> T): T = coroutineScope {
+    private suspend fun <T> cancellingQuery(block: (CancellationSignal) -> T): T {
         val signal = CancellationSignal()
-        val result = async(ioDispatcher) {
-            try {
-                block(signal)
-            } catch (exception: OperationCanceledException) {
-                throw CancellationException("The query was cancelled").apply { initCause(exception) }
+        val finished = AtomicBoolean(false)
+        val cancelWatcher = CoroutineScope(currentCoroutineContext() + Dispatchers.Unconfined)
+            .launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    if (!finished.get()) {
+                        signal.cancel()
+                    }
+                }
             }
-        }
-        try {
-            result.await()
+        return try {
+            withContext(ioDispatcher) {
+                try {
+                    block(signal)
+                } catch (exception: OperationCanceledException) {
+                    throw CancellationException("The query was cancelled").apply { initCause(exception) }
+                } finally {
+                    finished.set(true)
+                }
+            }
         } finally {
-            if (!result.isCompleted) {
-                signal.cancel()
-            }
+            finished.set(true)
+            cancelWatcher.cancel()
         }
     }
 
@@ -215,7 +232,7 @@ class SimperiumNotesRepository @Inject constructor(
     override suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult {
         var cursor: Bucket.ObjectCursor<Note>? = null
         return try {
-            val result = withContext(ioDispatcher) {
+            val result = cancellingQuery { signal ->
                 val query = notesBucket.query()
                 query.include(Note.PINNED_INDEX_NAME)
                 query.include(Note.TITLE_INDEX_NAME)
@@ -223,11 +240,11 @@ class SimperiumNotesRepository @Inject constructor(
                 query.where(Note.TITLE_INDEX_NAME, Query.ComparisonType.LIKE, "%$titleFilter%")
                 query.order(Note.PINNED_INDEX_NAME, Query.SortType.DESCENDING)
                 applySortOrder(query, sort)
-                val queryCursor = query.execute()
+                query.limit(INTERLINK_SUGGESTIONS_LIMIT)
+                val queryCursor = execute(query, signal)
                 cursor = queryCursor
                 // Fill on the IO dispatcher, matching the legacy background filter thread.
                 queryCursor.count
-                ensureActive()
                 NoteQueryResult.Notes(queryCursor, null)
             }
             cursor = null
@@ -467,6 +484,10 @@ class SimperiumNotesRepository @Inject constructor(
 
     private fun referenceCount(key: String, content: String): Int =
         Regex(SIMPLENOTE_LINK_PREFIX + key).findAll(content).count()
+
+    companion object {
+        internal const val INTERLINK_SUGGESTIONS_LIMIT = 50
+    }
 }
 
 private const val KEY_COLUMN = "object_key"

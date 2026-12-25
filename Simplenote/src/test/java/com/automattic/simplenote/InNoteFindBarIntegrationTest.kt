@@ -1,9 +1,12 @@
 package com.automattic.simplenote
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
+import android.text.SpannedString
 import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
@@ -158,6 +161,25 @@ class InNoteFindBarIntegrationTest {
         idle()
 
         assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    fun textCopiedWhileHighlightedHasNoFindColors() {
+        controller.get().openInNoteFind()
+        queryInput().setText("roadmap")
+        advanceDebounce()
+        val editor = editor()!!
+        val start = content.indexOf("roadmap")
+        editor.requestFocus()
+        editor.setSelection(start, start + "roadmap".length)
+
+        editor.onTextContextMenuItem(android.R.id.copy)
+
+        val clipboard = controller.get().getSystemService(ClipboardManager::class.java)
+        val copied = SpannedString(clipboard.primaryClip!!.getItemAt(0).text)
+        assertEquals("roadmap", copied.toString())
+        assertEquals(0, copied.getSpans(0, copied.length, BackgroundColorSpan::class.java).size)
+        assertEquals(0, copied.getSpans(0, copied.length, ForegroundColorSpan::class.java).size)
     }
 
     @Test

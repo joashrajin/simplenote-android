@@ -2173,18 +2173,24 @@ class NotesActivity :
     }
 
     override fun onUndo() {
-        if (mUndoBarController == null) return
+        val controller = mUndoBarController ?: return
 
-        val deletedNoteIds = mUndoBarController!!.deletedNoteIds
-        if (deletedNoteIds != null) {
-            // A missing key is skipped and the rest still restore; the legacy loop aborted on
-            // the first missing note, which could strand the remainder in the trash.
-            mNotesActivityStreams!!.restoreNotes(ArrayList(deletedNoteIds)) {
-                val fragment = mNoteListFragment
-                if (fragment != null) {
-                    fragment.getPrefs()
-                    fragment.refreshList()
-                }
+        val noteIds = controller.deletedNoteIds ?: return
+        val refresh = Runnable {
+            val fragment = mNoteListFragment
+            if (fragment != null) {
+                fragment.getPrefs()
+                fragment.refreshList()
+            }
+        }
+        when (controller.undoAction) {
+            UndoBarController.UndoAction.RESTORE_TRASHED -> {
+                // A missing key is skipped and the rest still restore; the legacy loop aborted on
+                // the first missing note, which could strand the remainder in the trash.
+                mNotesActivityStreams!!.restoreNotes(ArrayList(noteIds), refresh)
+            }
+            UndoBarController.UndoAction.TRASH_RESTORED -> {
+                mNotesActivityStreams!!.trashNotes(ArrayList(noteIds), refresh)
             }
         }
     }
@@ -2585,6 +2591,21 @@ class NotesActivity :
                 resources.getQuantityString(R.plurals.trashed_notes, noteIds.size, noteIds.size)
             )
         }
+    }
+
+    fun showRestoreUndoBarWithNoteIds(noteIds: List<String>) {
+        if (mUndoBarController != null) {
+            mUndoBarController!!.deletedNoteIds = noteIds
+            mUndoBarController!!.showUndoBar(
+                getUndoView(),
+                resources.getQuantityString(R.plurals.restored_notes, noteIds.size, noteIds.size),
+                UndoBarController.UndoAction.TRASH_RESTORED,
+            )
+        }
+    }
+
+    override fun onNotesRestored(noteIds: List<String>) {
+        showRestoreUndoBarWithNoteIds(noteIds)
     }
 
     private fun togglePreview(item: MenuItem) {

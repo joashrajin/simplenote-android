@@ -362,7 +362,7 @@ class TagsRepositoryTest {
     }
 
     @Test
-    fun allTagsOrdersByKeyWhileSuggestTagsOrdersByUse() = runTest {
+    fun allTagsOrdersByKeyWhileSuggestTagsIncludesNameWithoutSorters() = runTest {
         val cursor = mock<Bucket.ObjectCursor<Tag>>()
         whenever(tagsBucket.searchObjects(any())).thenReturn(cursor)
         whenever(cursor.count).thenReturn(0)
@@ -377,8 +377,9 @@ class TagsRepositoryTest {
         assertEquals(listOf("null ASCENDING"), queries[0].sorters.map {
             "${it.key} ${it.type.name}"
         })
-        assertEquals(listOf("note_count DESCENDING"), queries[1].sorters.map {
+        assertEquals(emptyList<String>(), queries[1].sorters.map {
             "${it.key} ${it.type.name}"
         })
+        assertEquals(listOf(Tag.NAME_PROPERTY), queries[1].fields.map { it.name })
     }
 }

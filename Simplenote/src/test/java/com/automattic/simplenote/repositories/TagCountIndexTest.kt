@@ -5,6 +5,8 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.search.SearchQueryBuilder
 import com.simperium.client.Bucket
 import com.simperium.client.Query
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +32,9 @@ import java.util.concurrent.TimeUnit
 class TagCountIndexTest {
     private val application: Simplenote = ApplicationProvider.getApplicationContext()
     private val notesBucket = application.mBuckets.notes
+    private val tagsBucket = application.mBuckets.tags
     private var notesRead = 0
+    private var tagsRead = 0
 
     @Test
     fun countsAreThoseOfTheNotesThemselves() = runBlocking {
@@ -59,12 +63,51 @@ class TagCountIndexTest {
         assertEquals("notes read in full", 0, notesRead)
     }
 
+    @Test
+    fun suggestTagsOrdersByLiveIndexCountsWithoutReadingTagsOrNotes() = runBlocking {
+        saveTag("alpha", "Alpha")
+        saveTag("beta", "Beta")
+        saveTag("gamma", "Gamma")
+        // Notes are saved after tags without re-saving existing tags.
+        saveNote("one", listOf("Gamma"))
+        saveNote("two", listOf("Gamma", "Alpha"))
+        saveNote("three", listOf("Gamma"), isDeleted = true)
+        waitForIndexedNotes(3)
+
+        val suggestions = SimperiumTagsRepository(
+            countingTagsBucket(),
+            countingNotesBucket(),
+            Dispatchers.Unconfined,
+        ).suggestTags(SearchQueryBuilder.TAG_PREFIX)
+
+        assertEquals(listOf("Gamma", "Alpha", "Beta"), suggestions)
+        assertEquals("tags read in full", 0, tagsRead)
+        assertEquals("notes read in full", 0, notesRead)
+    }
+
     private fun walkCount(name: String): Int = notesBucket.query().execute().use { notes ->
         var count = 0
         while (notes.moveToNext()) {
             if (name in notes.getObject().tags) count++
         }
         count
+    }
+
+    private fun countingTagsBucket(): Bucket<Tag> {
+        val counting = spy(tagsBucket)
+        doAnswer { CountingTagsCursor(tagsBucket.searchObjects(it.getArgument<Query<Tag>>(0))) }
+            .whenever(counting).searchObjects(any())
+        return counting
+    }
+
+    private inner class CountingTagsCursor(private val rows: Bucket.ObjectCursor<Tag>) :
+        CursorWrapper(rows), Bucket.ObjectCursor<Tag> {
+        override fun getSimperiumKey(): String = rows.simperiumKey
+
+        override fun getObject(): Tag {
+            tagsRead++
+            return rows.getObject()
+        }
     }
 
     private fun countingNotesBucket(): Bucket<Note> {

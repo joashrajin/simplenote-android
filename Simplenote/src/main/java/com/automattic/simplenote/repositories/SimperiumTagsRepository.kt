@@ -254,19 +254,33 @@ class SimperiumTagsRepository @Inject constructor(
     }
 
     override suspend fun suggestTags(query: String): List<String> = withContext(ioDispatcher) {
-        val tags = Tag.all(tagsBucket).reorder().order(Tag.NOTE_COUNT_INDEX_NAME, Query.SortType.DESCENDING)
+        val tags = tagsBucket.query().include(Tag.NAME_PROPERTY)
 
         if (!query.endsWith(SearchQueryBuilder.TAG_PREFIX)) {
             tags.where(Tag.NAME_PROPERTY, Query.ComparisonType.LIKE, "%$query%")
         }
 
-        tags.execute().use { cursor ->
-            val names = mutableListOf<String>()
-            while (cursor.moveToNext()) {
-                names.add(cursor.getObject().name)
+        val names = tags.execute().use { cursor ->
+            val nameColumnIndex = cursor.getColumnIndex(Tag.NAME_PROPERTY)
+            buildList {
+                while (cursor.moveToNext()) {
+                    val indexedName = if (nameColumnIndex >= 0) cursor.getString(nameColumnIndex) else null
+                    val name = when {
+                        indexedName != null -> indexedName
+                        nameColumnIndex >= 0 -> cursor.simperiumKey ?: cursor.`object`.name
+                        else -> cursor.`object`.name
+                    }
+                    add(name)
+                }
             }
-            names
         }
+
+        if (names.isEmpty()) {
+            return@withContext emptyList()
+        }
+
+        val noteCounts = countNotesByTag(names.toSet())
+        names.sortedByDescending { name -> noteCounts[name] ?: 0 }
     }
 
     private fun cursorToTagItems(cursor: Bucket.ObjectCursor<Tag>): List<TagItem> {

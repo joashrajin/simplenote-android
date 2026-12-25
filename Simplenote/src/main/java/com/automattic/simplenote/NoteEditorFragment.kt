@@ -71,6 +71,7 @@ import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
+import com.automattic.simplenote.models.whenAllStored
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
@@ -1229,7 +1230,9 @@ class NoteEditorFragment :
         val saveCount = synchronized(mSaveLock) { mSaveCount }
         if (saveCount != mWidgetSaveCount) {
             mWidgetSaveCount = saveCount
-            WidgetUtils.updateNoteWidgets(requireContext().applicationContext)
+            // A save is stored in the background, maybe after this editor is destroyed.
+            val context = requireContext().applicationContext
+            mNotesBucket.whenAllStored { WidgetUtils.updateNoteWidgets(context) }
         }
     }
 

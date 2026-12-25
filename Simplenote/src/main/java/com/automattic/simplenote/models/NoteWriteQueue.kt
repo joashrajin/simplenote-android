@@ -40,6 +40,8 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     private val writes = HashMap<String, Writes>()
     private val deletedKeys = HashSet<String>()
 
+    private val storedActions = ArrayList<() -> Unit>()
+
     // Deleted before the bucket downloaded its index, which can store a note again without a report.
     private val keysBeforeIndex = HashSet<String>()
 
@@ -58,6 +60,21 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     /** Whether a change to a note isn't stored yet, so that the bucket can't tell it has to be synced. */
     internal fun hasUnstoredChanges(): Boolean = synchronized(lock) {
         writes.values.any { it.isDeletePending || it.newest?.isSaveWithNothingToSync == false }
+    }
+
+    /**
+     * Runs [action] once no save is waiting to be stored: now, or on the bucket's thread that stores the last one.
+     * A logout drops it.
+     */
+    internal fun whenAllStored(action: () -> Unit) {
+        synchronized(lock) {
+            if (writes.values.any { it.newest != null }) {
+                storedActions.add(action)
+                return
+            }
+        }
+
+        action()
     }
 
     /** Whether [key] was deleted here and can't have come back. False when that isn't certain. */
@@ -156,6 +173,7 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
                     // Logging out: these belong to the account that is gone, and the bucket won't report the ones it
                     // has, which BackgroundWrites discards.
                     writes.clear()
+                    storedActions.clear()
                     deletedKeys.clear()
                     keysBeforeIndex.clear()
                 }
@@ -188,6 +206,16 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 
         if (next != null) {
             handOver(next.handedOver, next.isDelete)
+        }
+
+        takeStoredActions().forEach { it() }
+    }
+
+    private fun takeStoredActions(): List<() -> Unit> = synchronized(lock) {
+        if (writes.values.any { it.newest != null }) {
+            emptyList()
+        } else {
+            storedActions.toList().also { storedActions.clear() }
         }
     }
 
@@ -267,6 +295,11 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
             schema.writeQueue = queue
         }
     }
+}
+
+/** See [NoteWriteQueue.whenAllStored]. */
+fun Bucket<Note>.whenAllStored(action: () -> Unit) {
+    (schema as? Note.Schema)?.writeQueue?.whenAllStored(action) ?: action()
 }
 
 /** The note's newest saved copy, stored or not. */

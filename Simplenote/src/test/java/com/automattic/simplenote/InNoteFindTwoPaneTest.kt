@@ -117,6 +117,26 @@ class InNoteFindTwoPaneTest {
         assertEquals(View.GONE, findBar.visibility)
     }
 
+    @Test
+    fun escapeFromTheListSearchBoxLeavesTheFocusThere() {
+        val activity = controller.get()
+        editorFragment().setNote(NOTE_KEY, SEARCH_MATCHES)
+        waitUntil("the pane shows the note") { editorText() == content }
+        val ctrlShift = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+        activity.onKeyUp(
+            KeyEvent.KEYCODE_S,
+            KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_S, 0, ctrlShift)
+        )
+        idle()
+        val searchView = activity.findViewById<View>(androidx.appcompat.R.id.search_src_text)
+        assertTrue(searchView.requestFocus())
+
+        activity.onKeyUp(KeyEvent.KEYCODE_ESCAPE, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE))
+        idle()
+
+        assertTrue(searchView.hasFocus())
+    }
+
     private fun editorFragment(): NoteEditorFragment =
         controller.get().supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_EDITOR) as NoteEditorFragment
 
@@ -142,6 +162,9 @@ class InNoteFindTwoPaneTest {
 
     companion object {
         private const val NOTE_KEY = "two-pane-find-test-note"
+
+        // Both "milestone"s, as the note list's search reports them.
+        private const val SEARCH_MATCHES = "1 0 25 9 1 0 47 9"
         private val WAIT_TIMEOUT: Duration = Duration.ofSeconds(10)
         private const val ALLOW_BKS_V1 = "org.bouncycastle.bks.enable_v1"
         private var previousBksSetting: String? = null

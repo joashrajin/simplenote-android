@@ -3862,7 +3862,8 @@ class NoteEditorFragment :
         if (!controller.isBarOpen()) {
             return false
         }
-        controller.close(returnFocusToEditor = !isTabletMarkdownVisible())
+        // Only from inside the pane: Escape in the list, e.g. in its search box, must not move the focus into the note.
+        controller.close(returnFocusToEditor = !isTabletMarkdownVisible() && view?.hasFocus() == true)
         return true
     }
 

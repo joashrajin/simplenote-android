@@ -872,7 +872,7 @@ class NoteEditorFragment :
         mHighlighter?.clearLocationIndex()
     }
 
-    private fun setScroll() {
+    private fun setScroll(isLoad: Boolean = false) {
         // If a note was loaded with search matches, scroll to the first match in the editor
         if (mMatchOffsets != null) {
             if (!isAdded) {
@@ -889,8 +889,11 @@ class NoteEditorFragment :
             mContentEditText!!.scrollViewportToOffset(scrollView, matchLocation, true)
         } else if (mNote != null && mNote!!.simperiumKey != null) {
             val scrollView = mScrollView ?: return
-            val savedScroll = mPreferences!!.getInt(mNote!!.simperiumKey, 0)
-            mContentEditText!!.scrollViewportTo(scrollView, savedScroll)
+            // A find with matches in a note just loaded scrolls to its own, and the saved position would undo that.
+            if (!isLoad || !hasFindMatches()) {
+                val savedScroll = mPreferences!!.getInt(mNote!!.simperiumKey, 0)
+                mContentEditText!!.scrollViewportTo(scrollView, savedScroll)
+            }
             scrollView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
                 if (mNote != null) {
                     mPreferences!!.edit().putInt(mNote!!.simperiumKey, scrollY).apply()
@@ -2163,7 +2166,7 @@ class NoteEditorFragment :
             contentEditText.setText(displayContent)
             markLinksDirty()
             // Set the scroll position after the note's content has been rendered
-            mRootView!!.post { setScroll() }
+            mRootView!!.post { setScroll(isLoad = !isNoteUpdate) }
 
             // DODROID-884: restore the cursor position persisted across activity recreation,
             // since the EditText no longer saves its own instance state.
@@ -3876,6 +3879,14 @@ class NoteEditorFragment :
             return hostActivity.isInteractiveFindActive()
         }
         return mTwoPaneFindController?.isInteractiveQueryActive() == true
+    }
+
+    private fun hasFindMatches(): Boolean {
+        val hostActivity = activity
+        if (hostActivity is NoteEditorActivity) {
+            return hostActivity.hasFindMatches()
+        }
+        return mTwoPaneFindController?.hasTextMatches() == true
     }
 
     private fun notifyEditorContentChangedForFind() {

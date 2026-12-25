@@ -1,10 +1,12 @@
 package com.automattic.simplenote
 
+import android.content.Context
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
 import android.widget.TextView
+import androidx.core.widget.NestedScrollView
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -25,6 +27,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Calendar
 
@@ -137,6 +140,56 @@ class InNoteFindTwoPaneTest {
         assertTrue(searchView.hasFocus())
     }
 
+    @Test
+    fun anOpenQueryShowsTheFirstMatchOfTheNextNoteNotItsSavedPosition() {
+        val other = storeLongNote()
+        val scrollPositions = application.getSharedPreferences(
+            Simplenote.SCROLL_POSITION_PREFERENCES,
+            Context.MODE_PRIVATE
+        )
+        editorFragment().openInNoteFind()
+        val findBar = editorFragment().requireView().findViewById<View>(R.id.search_match_bar)
+        findBar.findViewById<EditText>(R.id.find_query_input).setText("milestone")
+        finishScroll()
+        findBar.findViewById<View>(R.id.button_next).performClick()
+        finishScroll()
+        scrollPositions.edit().putInt(LONG_NOTE_KEY, 100_000).commit()
+
+        editorFragment().setNote(LONG_NOTE_KEY, null)
+        waitUntil("the pane shows the long note") { editorText() == other }
+        finishScroll()
+
+        assertEquals("1 of 2", findBar.findViewById<TextView>(R.id.find_match_count).text.toString())
+        assertEquals(lineTop(other.indexOf("milestone")), scrollView().scrollY)
+    }
+
+    private fun storeLongNote(): String {
+        val text = (1..400).joinToString("\n") { if (it == 150 || it == 250) "milestone $it" else "Line $it" }
+        val note: Note = application.mBuckets.notes.newObject(LONG_NOTE_KEY)
+        note.content = text
+        note.creationDate = Calendar.getInstance()
+        note.modificationDate = note.creationDate
+        note.save()
+        waitUntil("the long note is stored") {
+            runCatching { (application.mBuckets.notes.get(LONG_NOTE_KEY) as Note).content }.getOrNull() == text
+        }
+        return text
+    }
+
+    private fun scrollView(): NestedScrollView = ReflectionHelpers.getField(editorFragment(), "mScrollView")
+
+    private fun lineTop(offset: Int): Int {
+        val layout = editorFragment().requireView().findViewById<EditText>(R.id.note_content).layout
+        return layout.getLineTop(layout.getLineForOffset(offset))
+    }
+
+    private fun finishScroll() {
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(1))
+        scrollView().computeScroll()
+        main.idleFor(Duration.ofSeconds(1))
+    }
+
     private fun editorFragment(): NoteEditorFragment =
         controller.get().supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_EDITOR) as NoteEditorFragment
 
@@ -162,6 +215,7 @@ class InNoteFindTwoPaneTest {
 
     companion object {
         private const val NOTE_KEY = "two-pane-find-test-note"
+        private const val LONG_NOTE_KEY = "two-pane-find-long-note"
 
         // Both "milestone"s, as the note list's search reports them.
         private const val SEARCH_MATCHES = "1 0 25 9 1 0 47 9"

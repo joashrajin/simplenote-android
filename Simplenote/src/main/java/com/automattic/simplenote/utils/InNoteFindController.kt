@@ -79,6 +79,9 @@ class InNoteFindController(
 
     fun getQuery(): String = query
 
+    /** Whether the text has matches of the query, which the view is scrolled to. */
+    fun hasTextMatches(): Boolean = isOpen && !isPreviewMode && query.isNotEmpty() && matches.isNotEmpty()
+
     fun getActiveIndex(): Int = if (isPreviewMode) previewActiveIndex else activeIndex
 
     fun getMatchCount(): Int = when {
@@ -147,9 +150,13 @@ class InNoteFindController(
         }
     }
 
-    /** A bar without a query doesn't follow to another note. */
+    /** A bar without a query doesn't follow to another note. One with a query does, and starts at its first match. */
     fun onNoteLeft() {
         if (query.isNotEmpty()) {
+            cancelPendingSearch()
+            matches = emptyList()
+            activeIndex = 0
+            previewActiveIndex = 0
             return
         }
         isOpenedByUser = false

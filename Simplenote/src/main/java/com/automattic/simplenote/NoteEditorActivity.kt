@@ -921,6 +921,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     fun isInteractiveFindActive(): Boolean = mFindController?.isInteractiveQueryActive() == true
 
+    fun hasFindMatches(): Boolean = mFindController?.hasTextMatches() == true
+
     fun onEditorContentChangedForFind() {
         mFindController?.onEditorContentChanged()
     }

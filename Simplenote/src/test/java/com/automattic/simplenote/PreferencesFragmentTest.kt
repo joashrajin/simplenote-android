@@ -377,7 +377,7 @@ class PreferencesFragmentTest {
         click("pref_key_export")
 
         deliverAfterStop(Uri.fromFile(file))
-        awaitSnackbar()
+        awaitTransfers()
 
         assertEquals("a", JSONObject(file.readText()).getJSONArray("activeNotes").getJSONObject(0).getString("id"))
     }
@@ -391,11 +391,11 @@ class PreferencesFragmentTest {
         click("pref_key_import")
 
         deliverAfterStop(fileUri("notes.txt", "imported note"))
-        awaitSnackbar()
+        awaitTransfers()
 
         assertEquals(
             activity.resources.getQuantityString(R.plurals.import_message_success_count, 1, 1),
-            settings.snackbarText(),
+            settings.snackbarText() ?: ShadowToast.getTextOfLatestToast(),
         )
     }
 
@@ -416,7 +416,7 @@ class PreferencesFragmentTest {
             idle()
 
             deliverAfterStop(Uri.fromFile(file))
-            awaitSnackbar()
+            awaitTransfers()
         }
 
         assertEquals("a", JSONObject(file.readText()).getJSONArray("activeNotes").getJSONObject(0).getString("id"))
@@ -1133,6 +1133,17 @@ class PreferencesFragmentTest {
             Thread.sleep(10)
         }
         assertFalse(PreferencesStreams.isExportRunning)
+    }
+
+    // Not for the message: a transfer that ends before Settings is resumed again reports it as a Toast.
+    private fun awaitTransfers() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SNACKBAR_TIMEOUT_SECONDS)
+        while (PreferencesStreams.isImportRunning || PreferencesStreams.isExportRunning) {
+            assertTrue("The transfer did not end", System.nanoTime() < deadline)
+            idle()
+            Thread.sleep(10)
+        }
+        idle()
     }
 
     @Test

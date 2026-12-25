@@ -4,6 +4,9 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.SpannableStringBuilder
+import android.view.KeyEvent
+import android.view.View
+import android.webkit.WebView
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -349,6 +352,19 @@ class NotesActivityTabletPaneAutosaveTest {
         settle()
 
         assertStoredNoteIsShownAndEditsAreInOneNewNote("$TYPED_CONTENT, and more")
+    }
+
+    @Test
+    fun theChecklistShortcutLeavesTheTextWhileThePaneShowsThePreview() {
+        openNotes()
+        val preview = WebView(controller.get()).apply { visibility = View.VISIBLE }
+        ReflectionHelpers.setField(pane(), "mMarkdown", preview)
+        val meta = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+        val press = KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_C, 0, meta)
+
+        controller.get().onKeyUp(KeyEvent.KEYCODE_C, press)
+
+        assertEquals(OPEN_CONTENT, editor().plainTextContent)
     }
 
     @Test

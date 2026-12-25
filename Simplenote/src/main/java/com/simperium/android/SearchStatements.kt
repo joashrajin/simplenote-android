@@ -26,13 +26,41 @@ class SearchStatements<T : Syncable>(
     /** The rows of [query] in its order. */
     fun allRows(query: Query<T>, signal: CancellationSignal): Cursor {
         val builder = PersistentStore.QueryBuilder(store, query)
-        return database.rawQuery(columns(builder) + builder.mStatement, builder.mArgs, signal)
+        val limit = if (query.hasLimit()) {
+            buildString {
+                append(" LIMIT ")
+                append(query.limit)
+                if (query.hasOffset()) {
+                    append(", ")
+                    append(query.offset)
+                }
+            }
+        } else {
+            ""
+        }
+        return database.rawQuery(columns(builder) + builder.mStatement + limit, builder.mArgs, signal)
     }
 
     /** Whether a note is stored, without reading its data, which can be too long to read. */
     fun isStored(key: String): Boolean =
         database.rawQuery("SELECT 1 FROM objects WHERE bucket = ? AND key = ?", arrayOf(bucketName, key))
             .use { it.moveToFirst() }
+
+    /**
+     * Up to [count] stored keys after [after], or from the start, in key order. Unlike a cursor over all of them,
+     * which is read in parts, this skips no note when others are saved or deleted between two pages.
+     */
+    fun keys(after: String?, count: Int): List<String> {
+        val args = listOfNotNull(bucketName, after)
+        val following = if (after == null) "" else " AND key > ?"
+        val select = "SELECT key FROM objects WHERE bucket = ?$following ORDER BY key LIMIT $count"
+        return database.rawQuery(select, args.toTypedArray()).use { cursor ->
+            List(cursor.count) {
+                cursor.moveToPosition(it)
+                cursor.getString(0)
+            }
+        }
+    }
 
     /** The note as Simperium's own cursor would give it, or null if it isn't stored. */
     fun storedNote(key: String): T? = try {

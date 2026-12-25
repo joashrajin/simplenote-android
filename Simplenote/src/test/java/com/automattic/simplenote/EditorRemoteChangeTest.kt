@@ -153,6 +153,31 @@ class EditorRemoteChangeTest {
     }
 
     @Test
+    fun anUnsentEditAndAClashingChangeMakeOneNewNote() = assertOneNewNoteFromAClash {}
+
+    @Test
+    fun aClashWhileTheOpenEditorIsStoppedMakesOneNewNote() =
+        assertOneNewNoteFromAClash { app.controller.pause().stop() }
+
+    private fun assertOneNewNoteFromAClash(beforeTheChange: () -> Unit) {
+        app.open("Shopping\nbuy milk today")
+        app.server.holdsChanges = true
+        app.editor().text!!.apply { replace(indexOf("milk"), indexOf("milk") + "milk".length, "bread") }
+        app.pane().saveNoteNow()
+        app.waitUntil("the edit is stored") { app.storedContent() == "Shopping\nbuy bread today" }
+        beforeTheChange()
+
+        app.changeElsewhere({ it.replace("milk", "eggs") })
+        app.waitUntilReceived()
+        app.server.sendHeldChanges()
+        app.settle()
+
+        assertEquals("on the server", "Shopping\nbuy eggs today", app.serverContent())
+        assertEquals("in the app", "Shopping\nbuy eggs today", app.storedContent())
+        assertEquals(listOf("Shopping\nbuy bread today"), app.otherNotes())
+    }
+
+    @Test
     fun aCursorAtTheEndStaysAtTheEnd() {
         app.open(NOTE)
         app.editor().requestFocus()

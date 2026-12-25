@@ -7,6 +7,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.SystemClock
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.SyncTimes
 import com.automattic.simplenote.models.Note
@@ -18,7 +19,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -34,7 +34,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
-import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -48,6 +47,7 @@ class SimperiumSyncStatusRepository internal constructor(
     private val scope: CoroutineScope,
     private val debounceMillis: Long = DEBOUNCE_MILLIS,
     initialHasAccount: Boolean = true,
+    private val clockMillis: () -> Long = SystemClock::elapsedRealtime,
 ) : SyncStatusRepository {
 
     private var unregisterNetworkCallback: (() -> Unit)? = null
@@ -58,12 +58,23 @@ class SimperiumSyncStatusRepository internal constructor(
         @ApplicationContext context: Context,
         noteSyncTimes: SyncTimes<Note>,
     ) : this(
+        context = context,
+        noteSyncTimes = noteSyncTimes,
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    )
+
+    internal constructor(
+        context: Context,
+        noteSyncTimes: SyncTimes<Note>,
+        scope: CoroutineScope,
+    ) : this(
         noteSyncTimes = noteSyncTimes,
         initialNetworkAvailable = NetworkUtils.isNetworkAvailable(context),
         registerNetworkCallback = null,
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        scope = scope,
         debounceMillis = DEBOUNCE_MILLIS,
         initialHasAccount = hasAccount(context),
+        clockMillis = SystemClock::elapsedRealtime,
     ) {
         unregisterNetworkCallback = registerSystemNetworkCallback(context) { available ->
             onSystemNetworkAvailabilityChanged(available)
@@ -115,18 +126,51 @@ class SimperiumSyncStatusRepository internal constructor(
 
     /** The keys that have each been unsynced for [SYNCING_DELAY_MILLIS] without a break. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val slowNoteKeys: Flow<Set<String>> = channelFlow {
-        // In the order they began to wait, so the first unfinished one is the next to finish.
-        val waits = LinkedHashMap<String, Job>()
+    internal val slowNoteKeys: Flow<Set<String>> = channelFlow {
+        // Insertion-ordered by first-seen time; with a monotonic clock, deadlines are non-decreasing.
+        val pendingDeadlines = LinkedHashMap<String, Long>()
+        val slowKeys = LinkedHashSet<String>()
+        var dirty = true
+
         unsyncedNoteKeys.collectLatest { keys ->
-            waits.keys.retainAll(keys)
-            keys.forEach { key -> waits.getOrPut(key) { launch { delay(SYNCING_DELAY_MILLIS) } } }
-            do {
-                // Chosen before the finished ones are read, so that none can finish unseen in between.
-                val next = waits.values.firstOrNull { !it.isCompleted }
-                send(waits.filterValues { it.isCompleted }.keys.toSet())
-                next?.join()
-            } while (next != null)
+            pendingDeadlines.keys.retainAll(keys)
+            if (slowKeys.retainAll(keys)) {
+                dirty = true
+            }
+
+            var now = clockMillis()
+            for (key in keys) {
+                if (key !in slowKeys && key !in pendingDeadlines) {
+                    pendingDeadlines[key] = now + SYNCING_DELAY_MILLIS
+                }
+            }
+
+            while (true) {
+                val iterator = pendingDeadlines.entries.iterator()
+                while (iterator.hasNext()) {
+                    val entry = iterator.next()
+                    if (entry.value <= now) {
+                        if (slowKeys.add(entry.key)) {
+                            dirty = true
+                        }
+                        iterator.remove()
+                    } else {
+                        break
+                    }
+                }
+
+                if (dirty) {
+                    send(slowKeys.toSet())
+                    dirty = false
+                }
+
+                val nextDeadline = pendingDeadlines.values.firstOrNull() ?: break
+                val remaining = nextDeadline - now
+                if (remaining > 0L) {
+                    delay(remaining)
+                }
+                now = maxOf(clockMillis(), nextDeadline)
+            }
         }
     }
 
@@ -164,7 +208,12 @@ class SimperiumSyncStatusRepository internal constructor(
         override fun onRemove(entityId: String?) = readSyncTimes()
 
         override fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean) = readSyncTimes()
+
+        override fun onQueueUpdate(changedEntityIds: Set<String?>, syncTimes: SyncTimes<*>) = readSyncTimes()
     }
+
+    internal val syncTimeReadCount: Long
+        get() = syncTimeRevision.value
 
     // More than one Simperium thread reports, so each reads and writes in one step: an older set must not land last.
     @Synchronized

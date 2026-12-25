@@ -12,8 +12,9 @@ import okio.Buffer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mockConstruction
@@ -64,16 +65,29 @@ class AccountNetworkUtilsTest {
     }
 
     @Test
-    fun deleteAccountWithNullEmailAndTokenBuildsTheRequestWithoutThoseKeys() {
+    fun deleteAccountRejectsNullOrBlankEmailAndTokenBeforeEnqueuing() {
         val handler = mock<DeleteAccountRequestHandler>()
-        val recorder = recordCall { AccountNetworkUtils.makeDeleteAccountRequest(null, null, handler) }
+        val invalidPairs = listOf(
+            null to TOKEN,
+            "" to TOKEN,
+            "   " to TOKEN,
+            EMAIL to null,
+            EMAIL to "",
+            EMAIL to "   ",
+            null to null,
+        )
 
-        val request = recorder.request!!
-        assertEquals("POST", request.method)
-        val body = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
-        val json = JSONObject(body)
-        assertFalse(json.has("username"))
-        assertFalse(json.has("token"))
+        for ((email, token) in invalidPairs) {
+            val recorder = recordCall {
+                assertThrows(IllegalArgumentException::class.java) {
+                    AccountNetworkUtils.makeDeleteAccountRequest(email, token, handler)
+                }
+            }
+            assertNull(recorder.request)
+            assertThrows(IllegalArgumentException::class.java) {
+                AccountNetworkUtils.buildDeleteAccountRequest(email, token)
+            }
+        }
     }
 
     @Test

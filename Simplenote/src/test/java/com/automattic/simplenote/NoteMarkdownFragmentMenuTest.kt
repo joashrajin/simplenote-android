@@ -114,7 +114,15 @@ class NoteMarkdownFragmentMenuTest {
         setEditorNote(activity, note)
 
         val menu = createAndPrepareMenu(activity)
-        assertEquals("All note_editor items should be inflated", 12, menu.size())
+        assertEquals("All note_editor items should be inflated", 14, menu.size())
+
+        val undo = menu.findItem(R.id.menu_undo)!!
+        assertFalse("Undo is disabled in Preview", undo.isEnabled)
+        assertEquals("Undo is dimmed to 30% alpha in Preview", expectedDimmedAlpha(), undo.icon!!.alpha)
+
+        val redo = menu.findItem(R.id.menu_redo)!!
+        assertFalse("Redo is disabled in Preview", redo.isEnabled)
+        assertEquals("Redo is dimmed to 30% alpha in Preview", expectedDimmedAlpha(), redo.icon!!.alpha)
 
         val info = menu.findItem(R.id.menu_info)!!
         assertTrue("Info is visible in Preview", info.isVisible)
@@ -192,6 +200,8 @@ class NoteMarkdownFragmentMenuTest {
             assertFalse("Copy Link is disabled in Trash", menu.findItem(R.id.menu_copy)!!.isEnabled)
             assertFalse("Markdown is disabled in Trash", menu.findItem(R.id.menu_markdown)!!.isEnabled)
             assertFalse("Checklist is disabled in Trash", menu.findItem(R.id.menu_checklist)!!.isEnabled)
+            assertFalse("Undo is disabled in Trash", menu.findItem(R.id.menu_undo)!!.isEnabled)
+            assertFalse("Redo is disabled in Trash", menu.findItem(R.id.menu_redo)!!.isEnabled)
         }
     }
 
@@ -307,8 +317,12 @@ class NoteMarkdownFragmentMenuTest {
         activity.onCreateOptionsMenu(menu)
         // AnimatedVectorDrawable.getAlpha() returns 0 under Robolectric; attach ColorDrawables
         // before onPrepareOptionsMenu so DrawableUtils.setMenuItemAlpha() is directly observable.
+        assertNotNull(menu.findItem(R.id.menu_undo)!!.icon)
+        assertNotNull(menu.findItem(R.id.menu_redo)!!.icon)
         assertNotNull(menu.findItem(R.id.menu_info)!!.icon)
         assertNotNull(menu.findItem(R.id.menu_checklist)!!.icon)
+        menu.findItem(R.id.menu_undo)!!.icon = ColorDrawable(Color.BLACK)
+        menu.findItem(R.id.menu_redo)!!.icon = ColorDrawable(Color.BLACK)
         menu.findItem(R.id.menu_info)!!.icon = ColorDrawable(Color.BLACK)
         menu.findItem(R.id.menu_checklist)!!.icon = ColorDrawable(Color.BLACK)
         activity.onPrepareOptionsMenu(menu)

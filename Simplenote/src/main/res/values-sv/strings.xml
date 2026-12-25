@@ -49,7 +49,6 @@ Language: sv_SE
     <string name="shared_with">Delad med</string>
     <string name="tag_error_collaborator">Etiketter kan inte vara e-postmeddelanden</string>
     <string name="tag_added_as_collaborator">%1$s har lagts till som medarbetare.</string>
-    <string name="invalid_tag">Ogiltig etikett</string>
     <string name="simperium_okay">Okej</string>
     <string name="simperium_account_verification_message">Du måste verifiera din e-post innan du loggar in på ditt konto.</string>
     <string name="simperium_account_verification">Verifiering av konto krävs</string>
@@ -165,13 +164,10 @@ Language: sv_SE
     <string name="item_action_toggle_checklist_error">Välj en anteckning för att växla checklista</string>
     <string name="item_action_toggle_checklist_edit_error">Välj fliken Redigera för att växla checklista</string>
     <string name="item_action_show_share_error">Välj en anteckning för att visa dela</string>
-    <string name="item_action_show_share_edit_error">Välj redigeringsflik för att visa dela</string>
     <string name="item_action_show_share">Visa dela</string>
     <string name="item_action_show_information_error">Välj en anteckning för att visa information</string>
-    <string name="item_action_show_information_edit_error">Välj redigeringsflik för att visa information</string>
     <string name="item_action_show_information">Visa information</string>
     <string name="item_action_show_history_error">Välj en anteckning för att visa historik</string>
-    <string name="item_action_show_history_edit_error">Välj redigeringsflik för att visa historik</string>
     <string name="item_action_show_history">Visa historik</string>
     <string name="item_action_open_search">Öppna sök</string>
     <string name="action">Åtgärd</string>

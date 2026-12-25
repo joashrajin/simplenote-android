@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.app.Application
 import android.appwidget.AppWidgetManager
 import android.os.Bundle
+import android.os.Looper
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.FrameLayout
@@ -18,6 +19,7 @@ import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.NotesRepository
 import com.simperium.Simperium
 import com.simperium.client.Bucket
+import com.simperium.client.Query
 import com.simperium.client.User
 import dagger.hilt.internal.GeneratedComponent
 import dagger.hilt.internal.GeneratedComponentManager
@@ -35,7 +37,9 @@ import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -110,6 +114,71 @@ class NoteListWidgetDarkTest {
         assertShowsTheEmptyMessage(root)
     }
 
+    // Reading the rows can take a while, and a blank widget or "no notes" meanwhile would look like they were gone.
+    @Test
+    fun signedInWithNotesShowsTheLoadingTextUntilTheRowsAreRead() {
+        app.noteCount = 1
+
+        val root = signedInViews().apply(app, FrameLayout(app))
+        assertShowsTheLoadingText(root)
+
+        list(root).adapter = adapterWith()
+        assertShowsTheLoadingText(root)
+
+        list(root).adapter = adapterWith("Note 1")
+        assertShowsTheRows(root)
+    }
+
+    // Every saved note updates the widget.
+    @Test
+    fun anUpdateOfAListWithRowsKeepsShowingThem() {
+        app.noteCount = 1
+        val root = signedInViews().apply(app, FrameLayout(app))
+        list(root).adapter = adapterWith("Note 1")
+
+        signedInViews().reapply(app, root)
+
+        assertShowsTheRows(root)
+    }
+
+    @Test
+    fun theLastNoteGoingShowsTheEmptyMessage() {
+        app.noteCount = 1
+        val root = signedInViews().apply(app, FrameLayout(app))
+        val adapter = ArrayAdapter(app, android.R.layout.simple_list_item_1, mutableListOf("Note 1"))
+        list(root).adapter = adapter
+
+        app.noteCount = 0
+        signedInViews().reapply(app, root)
+        assertShowsTheRows(root)
+        adapter.clear()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertShowsTheEmptyMessage(root)
+    }
+
+    @Test
+    fun signingInWithNotesShowsTheLoadingTextUntilTheRowsAreRead() {
+        app.userStatus = User.Status.NOT_AUTHORIZED
+        val root = updatedViews().apply(app, FrameLayout(app))
+        app.noteCount = 1
+
+        signedInViews().reapply(app, root)
+
+        assertShowsTheLoadingText(root)
+    }
+
+    // The rows can reach the list with the update itself, and nothing then looks again at whether it is empty.
+    @Test
+    fun anEmptyListUpdatedAgainKeepsItsMessage() {
+        val root = signedInViews().apply(app, FrameLayout(app))
+        list(root).adapter = adapterWith()
+
+        signedInViews().reapply(app, root)
+
+        assertShowsTheEmptyMessage(root)
+    }
+
     @Test
     fun signedInWithNotesShowsTheList() {
         val root = signedInViews().apply(app, FrameLayout(app))
@@ -150,6 +219,17 @@ class NoteListWidgetDarkTest {
         return viewsCaptor.firstValue
     }
 
+    private fun assertShowsTheLoadingText(root: View) {
+        assertEquals(View.VISIBLE, message(root).visibility)
+        assertEquals(View.GONE, list(root).visibility)
+        assertEquals(app.getString(R.string.loading_notes), message(root).text.toString())
+    }
+
+    private fun assertShowsTheRows(root: View) {
+        assertEquals(View.VISIBLE, list(root).visibility)
+        assertEquals(View.GONE, message(root).visibility)
+    }
+
     private fun assertShowsTheEmptyMessage(root: View) {
         assertEquals(View.VISIBLE, message(root).visibility)
         assertEquals(View.GONE, list(root).visibility)
@@ -167,17 +247,26 @@ class NoteListWidgetDarkTest {
         var userStatus: User.Status = User.Status.AUTHORIZED
         lateinit var notesRepository: NotesRepository
 
+        // The notes the bucket has, for the provider's check that there are any.
+        var noteCount = 0
+        private val notesBucketMock = mock<Bucket<Note>>().also { bucket ->
+            val cursor = mock<Bucket.ObjectCursor<Note>> { on { count } doAnswer { noteCount } }
+            doAnswer { Query<Note>(bucket) }.whenever(bucket).query()
+            doReturn(cursor).whenever(bucket).searchObjects(any())
+        }
+
         private val userMock = mock<User> { on { status } doAnswer { userStatus } }
         private val simperiumMock = mock<Simperium> { on { user } doReturn userMock }
 
         fun reset() {
             userStatus = User.Status.AUTHORIZED
             notesRepository = mock()
+            noteCount = 0
         }
 
         private val component = object : GeneratedComponent, AppEntryPoint, NotesRepositoryEntryPoint {
             override fun simperium(): Simperium = simperiumMock
-            override fun notesBucket(): Bucket<Note> = mock()
+            override fun notesBucket(): Bucket<Note> = notesBucketMock
             override fun tagsBucket(): Bucket<Tag> = mock()
             override fun preferencesBucket(): Bucket<Preferences> = mock()
             override fun accountBucket(): Bucket<Account> = mock()

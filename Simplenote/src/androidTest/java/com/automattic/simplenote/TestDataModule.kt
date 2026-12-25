@@ -10,6 +10,7 @@ import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.repositories.AccountRepository
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import com.automattic.simplenote.repositories.MagicLinkRepository
+import com.automattic.simplenote.repositories.NoteSearchDatabase
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.SimperiumAccountRepository
@@ -102,6 +103,10 @@ object TestDataModule {
     @Provides
     @Singleton
     fun providesNotesRepository(repository: SimperiumNotesRepository): NotesRepository = repository
+
+    // The test buckets aren't in a database.
+    @Provides
+    fun providesNoteSearchDatabase(): NoteSearchDatabase = NoteSearchDatabase { null }
 
     @Provides
     @Singleton

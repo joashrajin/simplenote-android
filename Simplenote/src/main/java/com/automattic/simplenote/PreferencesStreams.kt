@@ -10,6 +10,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -27,7 +30,16 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object PreferencesStreams {
 
+    sealed interface TransferState {
+        data object Idle : TransferState
+        data object Running : TransferState
+    }
+
     private val importRunning = AtomicBoolean(false)
+    private val _importState = MutableStateFlow<TransferState>(TransferState.Idle)
+
+    /** Observable import transfer state for Settings UI (View and Compose). */
+    val importState: StateFlow<TransferState> = _importState.asStateFlow()
 
     /**
      * True from the moment [importNotes] accepts an import until that import ends or fails. It lives here rather
@@ -39,6 +51,10 @@ object PreferencesStreams {
         get() = importRunning.get()
 
     private val runningExports = AtomicInteger()
+    private val _exportState = MutableStateFlow<TransferState>(TransferState.Idle)
+
+    /** Observable export transfer state for Settings UI (View and Compose). */
+    val exportState: StateFlow<TransferState> = _exportState.asStateFlow()
 
     /** True while an export reads the store. Logging out then would empty it and leave the file short. */
     @JvmStatic
@@ -46,11 +62,16 @@ object PreferencesStreams {
         get() = runningExports.get() > 0
 
     sealed interface ImportResult {
-        data object Success : ImportResult
+        data class Success(val noteCount: Int) : ImportResult
         data class Failure(
             val reason: Importer.FailureReason,
             val message: String? = null,
         ) : ImportResult
+    }
+
+    sealed interface ExportResult {
+        data class Success(val noteCount: Int) : ExportResult
+        data object Failure : ExportResult
     }
 
     /** Returns [inFlight] untouched while it is still active, so a repeated logout tap runs one check. */
@@ -76,47 +97,84 @@ object PreferencesStreams {
         }
     }
 
-    /** [write] runs off Main and must not touch fragment lifecycle; it returns write success. */
+    /**
+     * [export] runs off Main and must not touch fragment lifecycle; it returns the exported note count on success or
+     * null on failure. [onFinished] gets the result on the scope's thread also when the scope was cancelled meanwhile,
+     * [onToast] only on a live scope.
+     */
+    @JvmOverloads
+    fun exportNotes(
+        scope: CoroutineScope,
+        export: suspend () -> Int?,
+        onToast: Consumer<ExportResult>,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        onFinished: Consumer<ExportResult> = Consumer {},
+    ) {
+        scope.launch {
+            runningExports.incrementAndGet()
+            _exportState.value = TransferState.Running
+            withContext(NonCancellable) {
+                val result = withContext(ioDispatcher) {
+                    try {
+                        val exportedCount = export()
+                        if (exportedCount != null) {
+                            ExportResult.Success(exportedCount)
+                        } else {
+                            ExportResult.Failure
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        ExportResult.Failure
+                    } finally {
+                        if (runningExports.decrementAndGet() == 0) {
+                            _exportState.value = TransferState.Idle
+                        }
+                    }
+                }
+                onFinished.accept(result)
+                if (this@launch.isActive) {
+                    onToast.accept(result)
+                }
+            }
+        }
+    }
+
+    /**
+     * [write] runs off Main and must not touch fragment lifecycle; it returns write success. [onFinished] gets the
+     * result on the scope's thread also when the scope was cancelled meanwhile, [onToast] only on a live scope.
+     */
     @JvmStatic
     @JvmOverloads
     fun exportNotes(
         scope: CoroutineScope,
         repository: NotesRepository,
-        write: Function<List<Note>, Boolean>,
-        onToast: Consumer<Boolean>,
+        write: Function<List<Note>, Int?>,
+        onToast: Consumer<ExportResult>,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        onFinished: Consumer<ExportResult> = Consumer {},
     ) {
-        scope.launch {
-            runningExports.incrementAndGet()
-            val success = withContext(NonCancellable + ioDispatcher) {
-                try {
-                    write.apply(repository.allNotesForExport())
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    false
-                } finally {
-                    runningExports.decrementAndGet()
-                }
-            }
-            if (isActive) {
-                onToast.accept(success)
-            }
-        }
+        exportNotes(
+            scope = scope,
+            export = { write.apply(repository.allNotesForExport()) },
+            onToast = onToast,
+            ioDispatcher = ioDispatcher,
+            onFinished = onFinished,
+        )
     }
 
     /**
      * Returns [inFlight] untouched while it is still active, and null while an import started anywhere else is
      * running, so overlapping imports do not run. [isImportRunning] stays set until the returned job completes.
      * [import] runs off Main under [NonCancellable] and must not touch fragment lifecycle. [onFinished] gets the
-     * result on that same thread, also when the scope was cancelled first, while [onResult] only gets it on a live
-     * scope.
+     * result on that same thread and [onResult] on the scope's thread, both also when the scope was cancelled
+     * meanwhile.
      */
     @JvmOverloads
     fun importNotes(
         scope: CoroutineScope,
         inFlight: Job?,
-        import: suspend () -> Unit,
+        import: suspend () -> Int,
         onResult: Consumer<ImportResult>,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         onFinished: Consumer<ImportResult> = Consumer {},
@@ -127,27 +185,30 @@ object PreferencesStreams {
         if (!importRunning.compareAndSet(false, true)) {
             return null
         }
+        _importState.value = TransferState.Running
         val job = scope.launch {
-            val result = withContext(NonCancellable + ioDispatcher) {
-                val finished: ImportResult = try {
-                    import()
-                    ImportResult.Success
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Importer.ImportException) {
-                    ImportResult.Failure(e.reason, e.message)
-                } catch (e: Exception) {
-                    ImportResult.Failure(Importer.FailureReason.FileError, e.message)
+            withContext(NonCancellable) {
+                val result = withContext(ioDispatcher) {
+                    val finished: ImportResult = try {
+                        ImportResult.Success(import())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Importer.ImportException) {
+                        ImportResult.Failure(e.reason, e.message)
+                    } catch (e: Exception) {
+                        ImportResult.Failure(Importer.FailureReason.FileError, e.message)
+                    }
+                    onFinished.accept(finished)
+                    finished
                 }
-                onFinished.accept(finished)
-                finished
-            }
-            if (isActive) {
                 onResult.accept(result)
             }
         }
         // Also runs for a job whose scope was cancelled before it started.
-        job.invokeOnCompletion { importRunning.set(false) }
+        job.invokeOnCompletion {
+            importRunning.set(false)
+            _importState.value = TransferState.Idle
+        }
         return job
     }
 }

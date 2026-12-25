@@ -36,16 +36,29 @@ import java.util.Calendar
 interface NotesRepository {
     suspend fun search(request: NoteSearchRequest): NoteQueryResult
 
+    /** [request] to read in parts, or null when [search] is to read it whole. */
+    suspend fun openTextSearch(request: NoteSearchRequest): TextSearch? = null
+
     /** The note as last saved, even if the bucket hasn't stored that save yet. */
     suspend fun getNote(key: String): Note?
 
     /** The note as the bucket has it, without saves it hasn't stored yet. */
     suspend fun getStoredNote(key: String): Note? = getNote(key)
+
+    /** Whether the note is there, also one too long for [getNote] to read. */
+    suspend fun isStored(key: String): Boolean = getNote(key) != null
+
+    /** As [getNote], but a note the bucket cannot look up is null right away, without reading every note for it. */
+    suspend fun lookUpNote(key: String): Note? = getNote(key)
+
     suspend fun trashedNoteCount(): Int
     suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult
     suspend fun referencesTo(key: String): List<NoteReference>
     suspend fun hasUnsyncedNotes(): Boolean
     suspend fun allNotesForExport(): List<Note>
+
+    /** The notes for an export, read one at a time, or null when only [allNotesForExport] can give them. */
+    suspend fun openNotesForExport(): NotesExportSource? = null
 
     // A non-null key can throw BucketObjectNameInvalid; the caller owns key validity.
     suspend fun createNote(content: String = "", key: String? = null): Note
@@ -69,6 +82,8 @@ interface NotesRepository {
 
     /** The notes under [keys], at the requested state; a missing key is left out. */
     suspend fun setPinned(keys: List<String>, pinned: Boolean): List<Note>
+
+    /** Only a note in the trash is deleted. */
     suspend fun permanentlyDelete(key: String)
 
     /** The saved note, or null for a missing key. */
@@ -78,6 +93,13 @@ interface NotesRepository {
     suspend fun setPublished(key: String, published: Boolean): Note?
     suspend fun getRevisions(key: String, max: Int): RevisionsResult
     fun noteChanges(): Flow<NoteChange>
+}
+
+/** As [NotesRepository.permanentlyDelete], and returns the note if that keeps it, being no longer in the trash. */
+suspend fun NotesRepository.permanentlyDeleteUnlessRestored(key: String): Note? {
+    val restored = getNote(key)?.takeUnless { it.isDeleted }
+    permanentlyDelete(key)
+    return restored
 }
 
 sealed class NoteChange {
@@ -104,3 +126,11 @@ data class NoteReference(
     val date: Calendar,
     val count: Int,
 )
+
+interface NotesExportSource {
+    /** Every note there is when the source is opened. */
+    val keys: Collection<String>
+
+    /** The newest copy of the note, or null once it is deleted. Fails after a logout, which takes the others too. */
+    suspend fun note(key: String): Note?
+}

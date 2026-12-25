@@ -155,14 +155,14 @@ class PreferencesStreamsTest {
             onBlocking { allNotesForExport() } doReturn notes
         }
         val written = mutableListOf<List<Note>>()
-        val toasts = mutableListOf<Boolean>()
+        val toasts = mutableListOf<PreferencesStreams.ExportResult>()
 
         PreferencesStreams.exportNotes(
             backgroundScope,
             repository,
             { list ->
                 written.add(list)
-                false
+                null
             },
             { toasts.add(it) },
             StandardTestDispatcher(testScheduler),
@@ -170,13 +170,13 @@ class PreferencesStreamsTest {
         runCurrent()
 
         assertEquals(listOf(notes), written)
-        assertEquals(listOf(false), toasts)
+        assertEquals(listOf(PreferencesStreams.ExportResult.Failure), toasts)
     }
 
     @Test
-    fun anExportAlreadyStartedSurvivesCancellationButSkipsTheToast() = runTest {
+    fun anExportAlreadyStartedSurvivesCancellationAndStillReportsItsResult() = runTest {
         // The legacy export wrote synchronously once the user picked a file; a fragment dying
-        // mid-export must still produce the file, losing only the toast.
+        // mid-export must still produce the file and report the result.
         val scopeDispatcher = UnconfinedTestDispatcher(testScheduler)
         val scope = CoroutineScope(SupervisorJob() + scopeDispatcher)
         val gate = CompletableDeferred<Unit>()
@@ -188,16 +188,18 @@ class PreferencesStreamsTest {
         }
         var wrote = false
         var toasted = false
+        val results = mutableListOf<PreferencesStreams.ExportResult>()
 
         PreferencesStreams.exportNotes(
             scope,
             repository,
             {
                 wrote = true
-                true
+                4
             },
             { toasted = true },
             StandardTestDispatcher(testScheduler),
+            onFinished = { results.add(it) },
         )
         scope.cancel()
         gate.complete(Unit)
@@ -205,6 +207,7 @@ class PreferencesStreamsTest {
 
         assertTrue(wrote)
         assertFalse(toasted)
+        assertEquals(listOf(PreferencesStreams.ExportResult.Success(4)), results)
     }
 
     @Test
@@ -213,14 +216,14 @@ class PreferencesStreamsTest {
             onBlocking { allNotesForExport() } doThrow IllegalStateException("cursor closed")
         }
         var wrote = false
-        val toasts = mutableListOf<Boolean>()
+        val toasts = mutableListOf<PreferencesStreams.ExportResult>()
 
         PreferencesStreams.exportNotes(
             backgroundScope,
             repository,
             {
                 wrote = true
-                true
+                1
             },
             { toasts.add(it) },
             StandardTestDispatcher(testScheduler),
@@ -228,7 +231,7 @@ class PreferencesStreamsTest {
         runCurrent()
 
         assertFalse(wrote)
-        assertEquals(listOf(false), toasts)
+        assertEquals(listOf(PreferencesStreams.ExportResult.Failure), toasts)
     }
 
     @Test
@@ -236,7 +239,7 @@ class PreferencesStreamsTest {
         val repository = mock<NotesRepository> {
             onBlocking { allNotesForExport() } doReturn listOf(Note("a"))
         }
-        val toasts = mutableListOf<Boolean>()
+        val toasts = mutableListOf<PreferencesStreams.ExportResult>()
 
         PreferencesStreams.exportNotes(
             backgroundScope,
@@ -247,7 +250,7 @@ class PreferencesStreamsTest {
         )
         runCurrent()
 
-        assertEquals(listOf(false), toasts)
+        assertEquals(listOf(PreferencesStreams.ExportResult.Failure), toasts)
     }
 
     @Test
@@ -255,7 +258,7 @@ class PreferencesStreamsTest {
         val repository = mock<NotesRepository> {
             onBlocking { allNotesForExport() } doReturn listOf(Note("a"))
         }
-        val toasts = mutableListOf<Boolean>()
+        val toasts = mutableListOf<PreferencesStreams.ExportResult>()
 
         PreferencesStreams.exportNotes(
             backgroundScope,
@@ -266,7 +269,33 @@ class PreferencesStreamsTest {
         )
         runCurrent()
 
-        assertEquals(emptyList<Boolean>(), toasts)
+        assertEquals(emptyList<PreferencesStreams.ExportResult>(), toasts)
+    }
+
+    @Test
+    fun exportStateTransitionsFromIdleToRunningAndBackToIdle() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repository = mock<NotesRepository> {
+            onBlocking { allNotesForExport() } doSuspendableAnswer {
+                gate.await()
+                listOf(Note("a"))
+            }
+        }
+        assertEquals(PreferencesStreams.TransferState.Idle, PreferencesStreams.exportState.value)
+
+        PreferencesStreams.exportNotes(
+            backgroundScope,
+            repository,
+            { notes -> notes.size },
+            { },
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        assertEquals(PreferencesStreams.TransferState.Running, PreferencesStreams.exportState.value)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(PreferencesStreams.TransferState.Idle, PreferencesStreams.exportState.value)
     }
 
     @Test
@@ -277,14 +306,17 @@ class PreferencesStreamsTest {
         PreferencesStreams.importNotes(
             backgroundScope,
             null,
-            { imported = true },
+            {
+                imported = true
+                3
+            },
             { results.add(it) },
             StandardTestDispatcher(testScheduler),
         )
         runCurrent()
 
         assertTrue(imported)
-        assertEquals(listOf(PreferencesStreams.ImportResult.Success), results)
+        assertEquals(listOf(PreferencesStreams.ImportResult.Success(3)), results)
     }
 
     @Test
@@ -312,7 +344,7 @@ class PreferencesStreamsTest {
     }
 
     @Test
-    fun anImportAlreadyStartedSurvivesCancellationButSkipsTheCallback() = runTest {
+    fun anImportAlreadyStartedSurvivesCancellationAndStillDeliversItsResult() = runTest {
         val scopeDispatcher = UnconfinedTestDispatcher(testScheduler)
         val scope = CoroutineScope(SupervisorJob() + scopeDispatcher)
         val gate = CompletableDeferred<Unit>()
@@ -325,6 +357,7 @@ class PreferencesStreamsTest {
             {
                 gate.await()
                 completed = true
+                1
             },
             { callbackInvoked = true },
             StandardTestDispatcher(testScheduler),
@@ -335,7 +368,7 @@ class PreferencesStreamsTest {
         runCurrent()
 
         assertTrue(completed)
-        assertFalse(callbackInvoked)
+        assertTrue(callbackInvoked)
     }
 
     @Test
@@ -350,6 +383,7 @@ class PreferencesStreamsTest {
             {
                 runs++
                 gate.await()
+                1
             },
             { results.add(it) },
             StandardTestDispatcher(testScheduler),
@@ -358,7 +392,10 @@ class PreferencesStreamsTest {
         val second = PreferencesStreams.importNotes(
             backgroundScope,
             first,
-            { runs++ },
+            {
+                runs++
+                1
+            },
             { results.add(it) },
             StandardTestDispatcher(testScheduler),
         )
@@ -367,7 +404,7 @@ class PreferencesStreamsTest {
 
         assertSame(first, second)
         assertEquals(1, runs)
-        assertEquals(listOf(PreferencesStreams.ImportResult.Success), results)
+        assertEquals(listOf(PreferencesStreams.ImportResult.Success(1)), results)
     }
 
     @Test
@@ -382,6 +419,7 @@ class PreferencesStreamsTest {
                 if (runs++ == 0) {
                     throw Importer.ImportException(Importer.FailureReason.ParseError)
                 }
+                1
             },
             { results.add(it) },
             StandardTestDispatcher(testScheduler),
@@ -390,7 +428,10 @@ class PreferencesStreamsTest {
         PreferencesStreams.importNotes(
             backgroundScope,
             failed,
-            { runs++ },
+            {
+                runs++
+                2
+            },
             { results.add(it) },
             StandardTestDispatcher(testScheduler),
         )
@@ -400,7 +441,7 @@ class PreferencesStreamsTest {
         assertEquals(
             listOf(
                 PreferencesStreams.ImportResult.Failure(Importer.FailureReason.ParseError),
-                PreferencesStreams.ImportResult.Success,
+                PreferencesStreams.ImportResult.Success(2),
             ),
             results,
         )
@@ -429,16 +470,21 @@ class PreferencesStreamsTest {
         PreferencesStreams.importNotes(
             backgroundScope,
             null,
-            { gate.await() },
+            {
+                gate.await()
+                1
+            },
             { },
             StandardTestDispatcher(testScheduler),
         )
         runCurrent()
         assertTrue(PreferencesStreams.isImportRunning)
+        assertEquals(PreferencesStreams.TransferState.Running, PreferencesStreams.importState.value)
 
         gate.complete(Unit)
         runCurrent()
         assertFalse(PreferencesStreams.isImportRunning)
+        assertEquals(PreferencesStreams.TransferState.Idle, PreferencesStreams.importState.value)
     }
 
     @Test
@@ -451,9 +497,11 @@ class PreferencesStreamsTest {
             StandardTestDispatcher(testScheduler),
         )
         assertTrue(PreferencesStreams.isImportRunning)
+        assertEquals(PreferencesStreams.TransferState.Running, PreferencesStreams.importState.value)
         runCurrent()
 
         assertFalse(PreferencesStreams.isImportRunning)
+        assertEquals(PreferencesStreams.TransferState.Idle, PreferencesStreams.importState.value)
     }
 
     @Test
@@ -467,6 +515,7 @@ class PreferencesStreamsTest {
             {
                 runs++
                 gate.await()
+                1
             },
             { },
             StandardTestDispatcher(testScheduler),
@@ -475,7 +524,10 @@ class PreferencesStreamsTest {
         val blocked = PreferencesStreams.importNotes(
             backgroundScope,
             null,
-            { runs++ },
+            {
+                runs++
+                1
+            },
             { },
             StandardTestDispatcher(testScheduler),
         )
@@ -484,7 +536,10 @@ class PreferencesStreamsTest {
         val next = PreferencesStreams.importNotes(
             backgroundScope,
             null,
-            { runs++ },
+            {
+                runs++
+                1
+            },
             { },
             StandardTestDispatcher(testScheduler),
         )
@@ -504,7 +559,10 @@ class PreferencesStreamsTest {
         PreferencesStreams.importNotes(
             scope,
             null,
-            { imported = true },
+            {
+                imported = true
+                1
+            },
             { },
             StandardTestDispatcher(testScheduler),
         )
@@ -512,10 +570,11 @@ class PreferencesStreamsTest {
 
         assertFalse(imported)
         assertFalse(PreferencesStreams.isImportRunning)
+        assertEquals(PreferencesStreams.TransferState.Idle, PreferencesStreams.importState.value)
     }
 
     @Test
-    fun onFinishedGetsTheResultEvenWhenTheScopeWasCancelledDuringTheImport() = runTest {
+    fun bothCallbacksGetTheResultEvenWhenTheScopeWasCancelledDuringTheImport() = runTest {
         val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
         val gate = CompletableDeferred<Unit>()
         val finished = mutableListOf<PreferencesStreams.ImportResult>()
@@ -524,7 +583,10 @@ class PreferencesStreamsTest {
         PreferencesStreams.importNotes(
             scope,
             null,
-            { gate.await() },
+            {
+                gate.await()
+                5
+            },
             { results.add(it) },
             StandardTestDispatcher(testScheduler),
             { finished.add(it) },
@@ -534,7 +596,7 @@ class PreferencesStreamsTest {
         gate.complete(Unit)
         runCurrent()
 
-        assertEquals(listOf(PreferencesStreams.ImportResult.Success), finished)
-        assertTrue(results.isEmpty())
+        assertEquals(listOf(PreferencesStreams.ImportResult.Success(5)), finished)
+        assertEquals(listOf(PreferencesStreams.ImportResult.Success(5)), results)
     }
 }

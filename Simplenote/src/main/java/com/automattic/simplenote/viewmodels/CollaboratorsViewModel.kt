@@ -2,6 +2,7 @@ package com.automattic.simplenote.viewmodels
 
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.automattic.simplenote.analytics.AnalyticsTracker
@@ -9,18 +10,25 @@ import com.automattic.simplenote.repositories.CollaboratorsActionResult
 import com.automattic.simplenote.repositories.CollaboratorsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class CollaboratorsViewModel @Inject constructor(
-    private val collaboratorsRepository: CollaboratorsRepository
+    private val collaboratorsRepository: CollaboratorsRepository,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
     private val _uiState = MutableLiveData<UiState>()
     val uiState: LiveData<UiState> = _uiState
 
     private val _event = SingleLiveEvent<Event>()
     val event: LiveData<Event> = _event
+
+    private val _collaboratorToRemove = MutableStateFlow(savedStateHandle.get<String>(KEY_COLLABORATOR_TO_REMOVE))
+    val collaboratorToRemove: StateFlow<String?> = _collaboratorToRemove.asStateFlow()
 
     private var noteId: String? = null
 
@@ -51,6 +59,7 @@ class CollaboratorsViewModel @Inject constructor(
                 }
             is CollaboratorsActionResult.NoteDeleted -> _uiState.value = UiState.NoteDeleted
             is CollaboratorsActionResult.NoteInTrash -> _uiState.value = UiState.NoteInTrash
+            is CollaboratorsActionResult.CollaboratorAlreadyExists -> Unit
         }
     }
 
@@ -79,7 +88,27 @@ class CollaboratorsViewModel @Inject constructor(
     }
 
     fun clickRemoveCollaborator(collaborator: String) {
+        setCollaboratorToRemove(collaborator)
         _event.value = Event.RemoveCollaboratorEvent(collaborator)
+    }
+
+    fun dismissRemoveCollaboratorDialog() {
+        setCollaboratorToRemove(null)
+    }
+
+    fun confirmRemoveCollaborator() {
+        val collaborator = _collaboratorToRemove.value ?: return
+        setCollaboratorToRemove(null)
+        removeCollaborator(collaborator)
+    }
+
+    private fun setCollaboratorToRemove(collaborator: String?) {
+        if (collaborator == null) {
+            savedStateHandle.remove<String>(KEY_COLLABORATOR_TO_REMOVE)
+        } else {
+            savedStateHandle[KEY_COLLABORATOR_TO_REMOVE] = collaborator
+        }
+        _collaboratorToRemove.value = collaborator
     }
 
     fun longClickRemoveCollaborator() {
@@ -125,8 +154,13 @@ class CollaboratorsViewModel @Inject constructor(
                 }
                 is CollaboratorsActionResult.NoteDeleted -> _uiState.value = UiState.NoteDeleted
                 is CollaboratorsActionResult.NoteInTrash -> _uiState.value = UiState.NoteInTrash
+                is CollaboratorsActionResult.CollaboratorAlreadyExists -> Unit
             }
         }
+    }
+
+    private companion object {
+        const val KEY_COLLABORATOR_TO_REMOVE = "collaborator_to_remove"
     }
 
     sealed class UiState {

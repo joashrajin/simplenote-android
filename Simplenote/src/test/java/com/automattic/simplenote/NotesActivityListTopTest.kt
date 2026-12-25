@@ -1,8 +1,13 @@
 package com.automattic.simplenote
 
 import android.content.Context
+import android.os.Looper
 import android.view.Menu
 import android.view.MenuItem
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.appcompat.widget.SearchView
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -22,13 +27,17 @@ import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.PrefUtils
+import com.google.android.material.chip.Chip
 import com.simperium.client.Bucket
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -40,9 +49,13 @@ import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
+import java.time.Duration
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 
 /** The note list stays at its top, with more notes than fit on the screen, and keeps its place once scrolled. */
 @HiltAndroidTest
@@ -65,6 +78,9 @@ class NotesActivityListTopTest {
 
     @Volatile
     private var sort = SortOrder.MODIFIED_DESC
+    // Holds every read back until it completes.
+    private var gate: CompletableDeferred<Unit>? = null
+    private val reads = AtomicInteger()
     private val diffs = HoldableExecutor()
     private lateinit var controller: ActivityController<NotesActivity>
 
@@ -73,7 +89,10 @@ class NotesActivityListTopTest {
         NoteListAdapter.setDiffExecutorForTesting(diffs)
         ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
             override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
+                reads.incrementAndGet()
+                gate?.await()
                 val keys = when {
+                    !request.rawSearch.isNullOrBlank() -> rows.filter { request.rawSearch.orEmpty() in it }
                     request.filter == NoteFilter.Trash -> trashRows
                     request.filter is NoteFilter.InTag -> tagRows
                     request.sort == SortOrder.CONTENT_ASC -> rows.reversed()
@@ -96,10 +115,381 @@ class NotesActivityListTopTest {
 
     @After
     fun tearDown() {
+        ShadowChoreographer.reset()
         if (::controller.isInitialized) controller.destroy()
         ScreenshotDataOverrides.notesRepository = null
         ScreenshotDataOverrides.preferencesRepository = null
         NoteListAdapter.setDiffExecutorForTesting(null)
+    }
+
+    @Test
+    fun aListThatTakesAWhileToReadShowsThatItIsLoading() {
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+
+        // Not for a list that is read at once.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        assertFalse(isLoadingShown())
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(isLoadingShown())
+        assertFalse(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+
+        reading.complete(Unit)
+        await(notes)
+        assertFalse(isLoadingShown())
+    }
+
+    // The drawer's tags arrive after the screen resumes, and have it ask for the list again.
+    @Test
+    fun theListBeingReadAsTheScreenResumesIsNotGivenUpForAnotherReadOfIt() {
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        settleFor(1_000)
+
+        reading.complete(Unit)
+        await(notes)
+
+        assertEquals(1, reads.get())
+    }
+
+    // As coming back from Settings does.
+    @Test
+    fun aNewSortOrderChosenOnAnotherScreenIsReadOnce() {
+        launch()
+        controller.pause().stop()
+        sort = SortOrder.CONTENT_ASC
+        reads.set(0)
+
+        controller.restart().start().resume()
+        settleFor(1_000)
+        await(notes.reversed())
+
+        assertEquals(1, reads.get())
+        assertEquals(notes.last(), firstVisible())
+    }
+
+    @Test
+    fun anEmptyListStopsLoadingAndSaysThatItIsEmpty() {
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+        rows = emptyList()
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        reading.complete(Unit)
+        // The list is read on Dispatchers.IO, which idling the main looper does not wait for.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (isLoadingShown() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            ScreenshotHarness.settle()
+        }
+
+        assertFalse(isLoadingShown())
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+    }
+
+    @Test
+    fun anEmptyListLeftBehindDoesNotSayThatTheNextOneIsEmpty() {
+        trashRows = emptyList()
+        launch()
+        activity().selectTrashTag()
+        await(trashRows)
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+
+        activity().selectDefaultTag()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertFalse(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertTrue(isLoadingShown())
+        reading.complete(Unit)
+        await(notes)
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun aListReadAtOnceNeverShowsThatItIsLoading() {
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        // Without advancing the clock, so that the delay cannot pass before the list is in.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (fragment().mNotesAdapter.currentList.size != notes.size && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals(notes.size, fragment().mNotesAdapter.currentList.size)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun anEmptyListReadAgainKeepsSayingThatItIsEmpty() {
+        trashRows = emptyList()
+        launch()
+        activity().selectTrashTag()
+        await(trashRows)
+        gate = CompletableDeferred()
+
+        activity().onNotesChanged()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun aClosedSearchThatFoundNothingDoesNotSayThatTheListIsEmpty() {
+        launch()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        fragment().searchNotes("nothing", true)
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        searchItem().collapseActionView()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertFalse(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertTrue(isLoadingShown())
+    }
+
+    @Test
+    fun aSearchClosedBeforeItIsReadKeepsSayingThatItsTagIsEmpty() {
+        tagRows = emptyList()
+        launch()
+        selectWorkTag()
+        gate = CompletableDeferred()
+
+        searchItem().expandActionView()
+        field<SearchView>("mSearchView").setQuery("note1", false)
+        searchItem().collapseActionView()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun aSearchOpenedFromAnEmptyTagDoesNotSayThatNothingWasFound() {
+        tagRows = emptyList()
+        launch()
+        selectWorkTag()
+        gate = CompletableDeferred()
+
+        searchItem().expandActionView()
+
+        assertReading()
+    }
+
+    @Test
+    fun aClearedSearchThatFoundNothingDoesNotSayThatNothingWasFound() {
+        launch()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        val search = field<SearchView>("mSearchView")
+        search.setQuery("nothing", true)
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        search.setQuery("", false)
+
+        assertReading()
+    }
+
+    @Test
+    fun aSearchWidenedFromAnEmptyTagDoesNotSayThatNothingWasFound() {
+        tagRows = emptyList()
+        launch()
+        selectWorkTag()
+        searchItem().expandActionView()
+        await(notes)
+        tagChip().performClick()
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        tagChip().performClick()
+
+        assertReading()
+    }
+
+    @Test
+    fun aSearchThatFoundNothingKeepsSayingSoDuringASync() {
+        launch()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        fragment().searchNotes("nothing", true)
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        activity().onNotesChanged()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun theRowsOfAListLeftBehindGiveWayWhenTheNextOneTakesAWhile() {
+        launch()
+        activity().selectTrashTag()
+        await(trashRows)
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+        val rowList = fragment().requireView().findViewById<View>(android.R.id.list)
+
+        activity().selectDefaultTag()
+        // They stay for now, as a list read at once replaces them without a spinner in between.
+        assertTrue(rowList.isShown)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertFalse(rowList.isShown)
+        assertTrue(isLoadingShown())
+        reading.complete(Unit)
+        await(notes)
+        assertTrue(rowList.isShown)
+        assertFalse(isLoadingShown())
+
+        // A list read again keeps its rows.
+        gate = CompletableDeferred()
+        activity().onNotesChanged()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(rowList.isShown)
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun aMenuRebuiltDuringASearchThatFoundNothingDoesNotHideThatItDid() {
+        launch()
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        field<SearchView>("mSearchView").setQuery("nothing", true)
+        await(emptyList())
+        gate = CompletableDeferred()
+
+        activity().invalidateOptionsMenu()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertFalse(isLoadingShown())
+    }
+
+    private fun assertReading() {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertFalse(fragment().requireView().findViewById<View>(android.R.id.empty).isShown)
+        assertTrue(isLoadingShown())
+    }
+
+    private fun tagChip(): Chip {
+        ScreenshotHarness.settle()
+        fun chips(view: View): List<Chip> = when (view) {
+            is Chip -> listOf(view)
+            is ViewGroup -> (0 until view.childCount).flatMap { chips(view.getChildAt(it)) }
+            else -> emptyList()
+        }
+        return chips(activity().window.decorView).single { "work" in it.text }
+    }
+
+    @Test
+    fun goingBackBeforeTheNextListIsReadKeepsTheRowsOfTheFirst() {
+        launch()
+        scrollTo(10)
+        val rowList = fragment().requireView().findViewById<View>(android.R.id.list)
+        gate = CompletableDeferred()
+
+        activity().selectTrashTag()
+        activity().selectDefaultTag()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertTrue(rowList.isShown)
+        assertFalse(isLoadingShown())
+
+        // And once the loading text has taken their place.
+        activity().selectTrashTag()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(isLoadingShown())
+        activity().selectDefaultTag()
+
+        assertTrue(rowList.isShown)
+        assertFalse(isLoadingShown())
+    }
+
+    @Test
+    fun theRowsThatGaveWayToTheLoadingTextDoNotComeBackWithTheNextList() {
+        launch()
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+        activity().selectTrashTag()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertRowsComeAlone(trashRows) { reading.complete(Unit) }
+    }
+
+    @Test
+    fun theRowsFromBeforeAnEmptyListDoNotComeBackWithTheNextOne() {
+        trashRows = emptyList()
+        launch()
+        activity().selectTrashTag()
+        await(trashRows)
+        rows = notes.drop(30)
+
+        assertRowsComeAlone(rows) { activity().selectDefaultTag() }
+    }
+
+    @Test
+    fun keyboardFocusComesBackToTheRowsAfterTheLoadingText() {
+        launch(inTouchMode = false)
+        searchItem().expandActionView()
+        ScreenshotHarness.settle()
+        fragment().searchNotes("note1", true)
+        await(notes.filter { "note1" in it })
+        assertTrue(layoutManager().findViewByPosition(2)!!.requestFocus())
+        ScreenshotHarness.settle()
+        val rowList = fragment().requireView().findViewById<View>(android.R.id.list)
+        val reading = CompletableDeferred<Unit>()
+        gate = reading
+
+        searchItem().collapseActionView()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(isLoadingShown())
+        assertFalse(rowList.hasFocus())
+        reading.complete(Unit)
+        settleFor(1_000)
+
+        assertTrue(rowList.hasFocus())
+    }
+
+    // Looked at frame by frame, as a row on its way out is still drawn.
+    private fun assertRowsComeAlone(keys: List<String>, read: () -> Unit) {
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        read()
+        val deadline = System.currentTimeMillis() + 5_000
+        fun shown() = fragment().mNotesAdapter.currentList.map { it.item.simperiumKey }
+        while (shown() != keys && System.currentTimeMillis() < deadline) {
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals(keys, shown())
+        val rowList = fragment().requireView().findViewById<RecyclerView>(android.R.id.list)
+        repeat(20) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+            val drawn = (0 until rowList.childCount)
+                .map { rowList.getChildAt(it).findViewById<TextView>(R.id.note_title).text.toString() }
+            assertEquals(emptyList<String>(), drawn - keys.toSet())
+        }
+    }
+
+    private fun isLoadingShown(): Boolean {
+        val message = activity().getString(R.string.loading_notes)
+        fun shown(view: View): Boolean = view is TextView && view.text == message && view.isShown ||
+            view is ViewGroup && (0 until view.childCount).any { shown(view.getChildAt(it)) }
+        return shown(fragment().requireView())
     }
 
     @Test
@@ -165,14 +555,33 @@ class NotesActivityListTopTest {
         launch()
         scrollTo(10)
 
+        // As when a sync changes the date of most notes.
+        refresh(rows.reversed())
+
+        assertFalse(layoutManager().supportsPredictiveItemAnimations())
+    }
+
+    @Test
+    fun aLongListInANewSortOrderIsShownWithoutComparingItWithTheOldOne() {
+        rows = (0 until 2_000).map { "long$it" }
+        launch()
+        scrollTo(10)
+        diffs.hold()
+
+        val recyclerView = fragment().requireView().findViewById<RecyclerView>(android.R.id.list)
+        val animator = recyclerView.itemAnimator
+        assertNotNull(animator)
+
         sort = SortOrder.CONTENT_ASC
         NotesActivity::class.java.getDeclaredMethod("onPreferencesResult")
             .apply { isAccessible = true }
             .invoke(activity())
         await(rows.reversed())
 
-        assertFalse(layoutManager().supportsPredictiveItemAnimations())
+        assertEquals(0, diffs.heldCount())
         assertEquals("long1999", firstVisible())
+        // It sat out the swap, so the old rows did not fade out first, and is back for the changes to come.
+        assertSame(animator, recyclerView.itemAnimator)
     }
 
     @Test
@@ -267,6 +676,68 @@ class NotesActivityListTopTest {
         // As the ListView did: the same row number, at the same height.
         assertEquals(10, layoutManager().findFirstVisibleItemPosition())
         assertEquals(-40, layoutManager().findViewByPosition(10)?.top)
+    }
+
+    @Test
+    fun aScrolledListKeepsItsPlaceWhenItsFirstNoteMovesDown() {
+        launch()
+        scrollTo(10, offset = -40)
+        val secondTop = layoutManager().findViewByPosition(11)!!.top
+
+        // As when the oldest first order holds the note being edited in the pane.
+        refresh(notes - "note10" + "note10")
+
+        // The notes below it stay where they are.
+        assertEquals(secondTop, layoutManager().findViewByPosition(10)?.top)
+        assertEquals("note11", fragment().mNotesAdapter.currentList[10].item.simperiumKey)
+    }
+
+    @Test
+    fun aScrolledListKeepsItsPlaceWhenItsFirstNoteSwapsWithTheNext() {
+        launch()
+        scrollTo(10, offset = -40)
+        val secondTop = layoutManager().findViewByPosition(11)!!.top
+
+        refresh(notes.take(10) + "note11" + "note10" + notes.drop(12))
+
+        val second = fragment().mNotesAdapter.currentList.indexOfFirst { it.item.simperiumKey == "note11" }
+        assertEquals(secondTop, layoutManager().findViewByPosition(second)?.top)
+    }
+
+    @Test
+    fun aNoteInSightThatMovesToTheTopDoesNotTakeTheListWithIt() {
+        launch()
+        scrollTo(10, offset = -40)
+
+        // As when it is pinned, or edited under the last modified order.
+        refresh(listOf("note11") + (notes - "note11"))
+
+        assertEquals(11, layoutManager().findFirstVisibleItemPosition())
+        assertEquals(-40, layoutManager().findViewByPosition(11)?.top)
+    }
+
+    @Test
+    fun twoNotesInSightThatMoveToTheTopDoNotTakeTheListWithThem() {
+        launch()
+        // One row down, where the first one moves as far as the two that pass it.
+        scrollTo(1, offset = -40)
+
+        refresh(listOf("note2", "note3") + (notes - "note2" - "note3"))
+
+        assertEquals(3, layoutManager().findFirstVisibleItemPosition())
+        assertEquals(-40, layoutManager().findViewByPosition(3)?.top)
+    }
+
+    @Test
+    fun theNextNoteKeepsThePlaceWhenTheFirstAndTheThirdMoveDown() {
+        launch()
+        scrollTo(10, offset = -40)
+        val secondTop = layoutManager().findViewByPosition(11)!!.top
+
+        refresh(notes - "note10" - "note12" + "note10" + "note12")
+
+        assertEquals(secondTop, layoutManager().findViewByPosition(10)?.top)
+        assertEquals("note11", fragment().mNotesAdapter.currentList[10].item.simperiumKey)
     }
 
     @Test
@@ -392,6 +863,15 @@ class NotesActivityListTopTest {
         rows = keys
         activity().onNotesChanged()
         await(keys)
+    }
+
+    // For what may still be on its way, such as the drawer's tags and what they ask for.
+    private fun settleFor(millis: Long) {
+        val deadline = System.currentTimeMillis() + millis
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            ScreenshotHarness.settle()
+        }
     }
 
     // The list is read on Dispatchers.IO, which idling the main looper does not wait for.

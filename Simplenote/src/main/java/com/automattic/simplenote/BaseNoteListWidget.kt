@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteBlobTooBigException
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -21,11 +22,14 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGE
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_SIGN_IN_TAPPED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_TAPPED
 import com.automattic.simplenote.di.AppEntryPoint
+import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WidgetUtils.MINIMUM_HEIGHT_FOR_BUTTON
 import com.automattic.simplenote.utils.WidgetUtils.MINIMUM_WIDTH_FOR_BUTTON
 import com.automattic.simplenote.utils.WidgetUtils.getNoteListWidgetButtonPendingIntent
 import com.automattic.simplenote.utils.WidgetUtils.getNoteListWidgetLayoutPendingIntent
+import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.EntryPointAccessors
 
@@ -93,10 +97,16 @@ abstract class BaseNoteListWidget : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        for (appWidgetId in appWidgetIds) {
-            val appWidgetOptions = appWidgetManager.getAppWidgetOptions(appWidgetId)
-            updateWidget(context, appWidgetManager, appWidgetId, appWidgetOptions)
+        // The update asks the database for a note, which waits for a list being read, so it runs off Main.
+        val pendingResult = goAsync()
+        val update = Runnable {
+            for (appWidgetId in appWidgetIds) {
+                val appWidgetOptions = appWidgetManager.getAppWidgetOptions(appWidgetId)
+                updateWidget(context, appWidgetManager, appWidgetId, appWidgetOptions)
+            }
         }
+        // There is no broadcast to keep alive in a direct call.
+        if (pendingResult == null) update.run() else WidgetStreams.runAsync(pendingResult, update)
     }
 
     private fun resizeWidget(context: Context, appWidgetOptions: Bundle, views: RemoteViews) {
@@ -129,10 +139,13 @@ abstract class BaseNoteListWidget : AppWidgetProvider() {
         resizeWidget(context, appWidgetOptions, views)
 
         // Verify user authentication
-        val simperium = EntryPointAccessors
+        val entryPoint = EntryPointAccessors
             .fromApplication(context.applicationContext, AppEntryPoint::class.java)
-            .simperium()
-        val user = simperium.user
+        val user = entryPoint.simperium().user
+        // The query can wait long enough for a sign-out to get ahead, so the account is read again after it.
+        // Restored notes that wait for their account are not loading: the list stays empty until it signs in.
+        val hasNotes = user.status != User.Status.NOT_AUTHORIZED && !RestoredNotes.isAwaitingSignIn(context) &&
+            hasNotes(entryPoint.notesBucket())
 
         if (user.status == User.Status.NOT_AUTHORIZED) {
             // Create intent to navigate to notes activity which redirects to login on widget click
@@ -193,11 +206,20 @@ abstract class BaseNoteListWidget : AppWidgetProvider() {
                 R.id.widget_text,
                 context.resources.getColor(titleColorRes, context.theme)
             )
-            views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.empty_notes_widget))
+            // The empty view shows this while the list has no rows, so also while they are being read.
+            val message = if (hasNotes) R.string.loading_notes else R.string.empty_notes_widget
+            views.setTextViewText(R.id.widget_text, context.resources.getString(message))
         }
 
         // Also when signed out, so the previous account's rows are dropped before another account signs in.
         appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_list)
         appWidgetManager.updateAppWidget(appWidgetId, views)
+    }
+
+    private fun hasNotes(bucket: Bucket<Note>): Boolean = try {
+        Note.all(bucket).limit(1).execute().use { it.count > 0 }
+    } catch (_: SQLiteBlobTooBigException) {
+        // Which also says that there is a note.
+        true
     }
 }

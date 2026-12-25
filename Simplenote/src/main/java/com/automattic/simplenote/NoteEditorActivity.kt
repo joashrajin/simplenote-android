@@ -108,6 +108,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var isMarkdownEnabled = false
     private var isPreviewEnabled = false
     private var isSearchMatch = false
+
+    // Set once the page is the loaded note's, or one the user chose.
+    private var mIsPageSettled = false
+    private var mIsSelectingPage = false
     private var mSearchMatchIndexes: IntArray? = null
     private var mSearchMatchIndex = 0
 
@@ -139,6 +143,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         val isWidgetClickDropped = WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onCreate(savedInstanceState)
         mIsAccountEmailKnown = savedInstanceState?.getBoolean(STATE_ACCOUNT_EMAIL_KNOWN) ?: false
+        mIsPageSettled = savedInstanceState?.getBoolean(STATE_PAGE_SETTLED) ?: false
         mAccountEmail = savedInstanceState?.getString(STATE_ACCOUNT_EMAIL)
 
         if (isWidgetClickDropped && !intent.hasExtra(NoteEditorFragment.ARG_ITEM_ID)) {
@@ -180,18 +185,6 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
         mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
 
-        if (mNoteId != null) {
-            mNoteEditorStreams!!.loadNote(mNoteId!!) { note ->
-                if (note != null) {
-                    mNote = note
-                    invalidateOptionsMenu()
-                    if (isPreviewTabSelected()) {
-                        refreshMarkdownPreview()
-                    }
-                }
-            }
-        }
-
         // Registered on every create, not only the first: a recreated editor must still save the
         // preview setting, hide the keyboard and keep isPreviewEnabled in step with the tabs.
         mViewPager!!.addOnPageChangeListener(
@@ -204,7 +197,11 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                         refreshMarkdownPreview()
                     }
 
-                    if (mNoteId != null) {
+                    if (!mIsSelectingPage) {
+                        mIsPageSettled = true
+                    }
+
+                    if (mNoteId != null && !mIsSelectingPage) {
                         mNoteEditorStreams!!.setPreviewEnabled(
                             mNoteId!!,
                             position == INDEX_TAB_PREVIEW
@@ -296,11 +293,24 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
             // A rebuilt pager returns to its saved page anyway, but only after the editor has started.
             if (isPreviewEnabled && (savedInstanceState != null || !isSearchMatch)) {
-                mViewPager!!.currentItem = mNoteEditorFragmentPagerAdapter!!.count - 1
+                selectPageWithoutSaving(INDEX_TAB_PREVIEW)
             } else if (isSearchMatch) {
                 // The search match bar keeps the pager on Edit, so saved state and the large-landscape
                 // hand-off must carry Edit too.
                 isPreviewEnabled = false
+            }
+        }
+
+        if (mNoteId != null) {
+            mNoteEditorStreams!!.loadNote(mNoteId!!) { note ->
+                if (note != null) {
+                    mNote = note
+                    showPageOfNote(note)
+                    invalidateOptionsMenu()
+                    if (isPreviewTabSelected()) {
+                        refreshMarkdownPreview()
+                    }
+                }
             }
         }
 
@@ -344,7 +354,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             WindowInsetsCompat.CONSUMED
         }
 
-        mReturnToNoteListOnBack.isEnabled = isTaskRoot
+        mReturnToNoteListOnBack.isEnabled = isTaskRoot || isOpenedFromWidget()
         onBackPressedDispatcher.addCallback(this, mReturnToNoteListOnBack)
     }
 
@@ -403,7 +413,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             mUnconfirmedChipJob?.cancel()
             mWasNotSynced = false
             mIsAwaitingServer = false
-            chip.visibility = View.GONE
+            setSyncStatusChipVisibility(View.GONE)
             return
         }
         if (!state.isSynced) {
@@ -427,7 +437,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                     textColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineOnSurfaceColor),
                     iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineIconColor),
                 )
-                chip.visibility = View.VISIBLE
+                setSyncStatusChipVisibility(View.VISIBLE)
             }
             isHeld -> {
                 mHideSyncedChipJob?.cancel()
@@ -436,7 +446,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 mIsAwaitingServer = false
                 when {
                     !state.isSynced -> showPendingChip()
-                    mNoteId == null -> chip.visibility = View.GONE
+                    mNoteId == null -> setSyncStatusChipVisibility(View.GONE)
                     // A change refused before the login was is not queued, and only the stored note tells.
                     else -> mUnconfirmedChipJob = lifecycleScope.launch { settleUnqueued(state.noteKey, 0L) }
                 }
@@ -451,7 +461,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                     textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurface),
                     iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSecondaryContainer),
                 )
-                chip.visibility = View.VISIBLE
+                setSyncStatusChipVisibility(View.VISIBLE)
             }
             !state.isSynced -> {
                 // Just edited: leave the chip as it is until the change has waited a while.
@@ -484,7 +494,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             note == null -> {
                 mWasNotSynced = false
                 mIsAwaitingServer = false
-                mSyncStatusChip?.visibility = View.GONE
+                setSyncStatusChipVisibility(View.GONE)
             }
             note.differsFromServer() -> showPendingChip()
             else -> {
@@ -498,7 +508,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         when {
             mWasNotSynced -> showSyncedChip()
             // Leave the "Synced" chip up while its auto-hide timer runs.
-            mHideSyncedChipJob?.isActive != true -> mSyncStatusChip?.visibility = View.GONE
+            mHideSyncedChipJob?.isActive != true -> setSyncStatusChipVisibility(View.GONE)
         }
     }
 
@@ -512,10 +522,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
             iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
         )
-        mSyncStatusChip?.visibility = View.VISIBLE
+        setSyncStatusChipVisibility(View.VISIBLE)
         mHideSyncedChipJob = lifecycleScope.launch {
             delay(SYNCED_CHIP_DISPLAY_MILLIS)
-            mSyncStatusChip?.visibility = View.GONE
+            setSyncStatusChipVisibility(View.GONE)
         }
     }
 
@@ -528,7 +538,15 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurface),
             iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
         )
-        mSyncStatusChip?.visibility = View.VISIBLE
+        setSyncStatusChipVisibility(View.VISIBLE)
+    }
+
+    private fun setSyncStatusChipVisibility(visibility: Int) {
+        val chip = mSyncStatusChip ?: return
+        if (chip.visibility != visibility) {
+            chip.visibility = visibility
+            prepareToolbarMenuAgain()
+        }
     }
 
     private fun applyChipStyle(
@@ -546,14 +564,40 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         mSyncStatusIcon?.imageTintList = ColorStateList.valueOf(iconColor)
     }
 
-    // The editor can be the task root when it comes from an action on a widget. In these cases,
-    // instead of going to the home screen, the notes activity is started. Only enabled when the
-    // editor is the task root; otherwise the default back behaviour applies.
+    // For an editor that goes back to the note list and not to whatever is below it, see close(). Otherwise the default
+    // back behaviour applies.
     private val mReturnToNoteListOnBack: OnBackPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             AppLog.add(Type.ACTION, "Returned to note list instead of home (NoteEditorActivity)")
-            openNoteList()
+            close()
         }
+    }
+
+    private fun isOpenedFromWidget() =
+        intent.hasExtra(KEY_WIDGET_CLICK) || intent.hasExtra(KEY_LIST_WIDGET_CLICK)
+
+    /**
+     * Leaves the editor, on Back or once its note is trashed or gone. An editor opened from a widget can sit on editors
+     * that note links left in the task, so it goes to the note list, which closes them. So does one with nothing below.
+     */
+    fun close() {
+        if (isFinishing) {
+            return
+        }
+
+        // Stopped, it has another screen over it, which going to the note list would close too.
+        if ((isTaskRoot || isOpenedFromWidget()) && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            val intent = IntentUtils.maybeAliasedIntent(applicationContext)
+            intent.flags = when {
+                // The running note list, with its tag, search and scroll position.
+                isNoteListAtTaskRoot() -> Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                isTaskRoot -> Intent.FLAG_ACTIVITY_CLEAR_TOP
+                else -> Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            }
+            startActivity(intent)
+        }
+
+        finish()
     }
 
     private fun openNoteList() {
@@ -700,6 +744,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         }
 
         outState.putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, isMarkdownEnabled)
+        outState.putBoolean(STATE_PAGE_SETTLED, mIsPageSettled)
         outState.putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, isPreviewEnabled)
         outState.putInt(STATE_MATCHES_INDEX, mSearchMatchIndex)
         outState.putIntArray(STATE_MATCHES_LOCATIONS, mSearchMatchIndexes)
@@ -711,6 +756,9 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+
+        // Where Undo and Redo go beside the sync chip depends on the width.
+        prepareToolbarMenuAgain()
 
         // Relaunch shortcut dialog when window is maximized or restored (Chrome OS).
         if (supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null) {
@@ -747,7 +795,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         val isPreview = isPreviewTabSelected() || (isMarkdownEnabled && mViewPager?.currentItem == INDEX_TAB_PREVIEW)
-        mNoteEditorFragment?.prepareEditorMenu(menu, isPreview, this)
+        val isSyncChipVisible = mSyncStatusChip?.visibility == View.VISIBLE
+        mNoteEditorFragment?.prepareEditorMenu(menu, isPreview, this, isSyncChipVisible)
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -1056,6 +1105,29 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         return true
     }
 
+    // A page the editor selects itself is not the user's choice, so it must not change the note.
+    private fun selectPageWithoutSaving(position: Int) {
+        mIsSelectingPage = true
+        mViewPager!!.currentItem = position
+        mIsSelectingPage = false
+    }
+
+    // The launch's Markdown and Preview flags can come from an out of date list row.
+    private fun showPageOfNote(note: Note) {
+        if (note.isMarkdownEnabled != isMarkdownEnabled) {
+            isMarkdownEnabled = note.isMarkdownEnabled
+            if (isMarkdownEnabled) showTabs() else hideTabs()
+        }
+
+        // A page the user chose stays, unless the note has no Preview page.
+        if (!mIsPageSettled || !isMarkdownEnabled) {
+            // A search match stays on the Edit page, where it is highlighted.
+            isPreviewEnabled = isMarkdownEnabled && note.isPreviewEnabled && !isSearchMatch
+            selectPageWithoutSaving(if (isPreviewEnabled) INDEX_TAB_PREVIEW else INDEX_TAB_EDIT)
+        }
+        mIsPageSettled = true
+    }
+
     private fun togglePreview() {
         val position = if (mViewPager!!.currentItem == INDEX_TAB_PREVIEW) INDEX_TAB_EDIT else INDEX_TAB_PREVIEW
         mViewPager!!.currentItem = position
@@ -1112,6 +1184,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         private const val STATE_MATCHES_LOCATIONS = "MATCHES_LOCATIONS"
         private const val STATE_MATCHES_CLEARED = "MATCHES_CLEARED"
         private const val STATE_ACCOUNT_EMAIL_KNOWN = "ACCOUNT_EMAIL_KNOWN"
+        private const val STATE_PAGE_SETTLED = "PAGE_SETTLED"
         private const val STATE_ACCOUNT_EMAIL = "ACCOUNT_EMAIL"
         private const val INDEX_TAB_EDIT = 0
         private const val INDEX_TAB_PREVIEW = 1

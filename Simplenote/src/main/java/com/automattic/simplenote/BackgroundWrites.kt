@@ -1,6 +1,9 @@
 package com.automattic.simplenote
 
+import android.database.sqlite.SQLiteBlobTooBigException
+import com.automattic.simplenote.models.ChangeThreadWrites
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.isCausedByTooLongRow
 import com.simperium.android.WebSocketManager.Connection
 import com.simperium.android.WebSocketManager.ConnectionListener
 import com.simperium.android.WebSocketManager.ConnectionProvider
@@ -50,7 +53,7 @@ import kotlin.concurrent.write
  * The app's own threads only create notes, which they can do without a login. Those are written as before.
  */
 @Singleton
-class BackgroundWrites @Inject constructor() {
+class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     private class DiscardedWriteException : RuntimeException("Discarded a write from before the logout")
 
     /** What a thread of the pool or the socket's thread is doing, and the login it does that for. */
@@ -83,6 +86,9 @@ class BackgroundWrites @Inject constructor() {
     // The login whose changes each bucket's change thread is at, and its channel, by the name of the thread.
     private val changeLogins = ConcurrentHashMap<String, Int>()
     private val channels = ConcurrentHashMap<String, Bucket.Channel>()
+
+    // The guarded store of each bucket, by the bucket's name.
+    private val stores = ConcurrentHashMap<String, BucketStore<*>>()
 
     // By the id of the change, the oldest first.
     private val localChanges = Collections.synchronizedMap(LinkedHashMap<String, LocalChange>())
@@ -199,6 +205,21 @@ class BackgroundWrites @Inject constructor() {
         }
     }
 
+    override fun store(bucket: Bucket<Note>, note: Note) {
+        @Suppress("UNCHECKED_CAST")
+        val store = stores[bucket.name] as BucketStore<Note>?
+        store?.save(note, note.simperiumKey, note.diffableValue.toString(), bucket.schema.indexesFor(note))
+    }
+
+    override fun sendAgainIfUnanswered(bucket: Bucket<Note>, key: String) {
+        // For an earlier login's change thread this would take the place of a change of the current one.
+        if (outdatedChangeThread() != null) return
+
+        if (localChangesOf(bucket.name).any { it.change.key == key && it.login == login && it.isSent }) {
+            channels[CHANGE_THREAD_PREFIX + bucket.name]?.queueLocalChange(key)
+        }
+    }
+
     /** [client] with a pool, stores and channels that take part in this. Its sockets and queue have to be too. */
     fun guard(client: ClientFactory): ClientFactory = object : ClientFactory by client {
         override fun buildExecutor(): Executor = guard(client.buildExecutor())
@@ -223,6 +244,7 @@ class BackgroundWrites @Inject constructor() {
         // After the process was gone. A logout has deleted what was left of its login.
         override fun restore(bucket: Bucket<*>?): Channel.SerializedQueue = queue.restore(bucket).also { restored ->
             (restored.pending.values + restored.queued).forEach { localChanges[it.changeId] = LocalChange(it, login) }
+            restored.pending.values.forEach { localChanges[it.changeId]?.isSent = true }
         }
 
         override fun onQueueChange(change: Change) {
@@ -288,6 +310,15 @@ class BackgroundWrites @Inject constructor() {
     }
 
     internal fun <T : Syncable> guard(store: BucketStore<T>): BucketStore<T> = object : BucketStore<T> by store {
+        // Thrown as newer Android does, Bucket.get calls a note too long to read missing, which its callers and the
+        // indexer cope with.
+        override fun get(key: String?): T = try {
+            store.get(key)
+        } catch (exception: RuntimeException) {
+            if (exception is SQLiteBlobTooBigException || !exception.isCausedByTooLongRow()) throw exception
+            throw SQLiteBlobTooBigException(exception.message).apply { initCause(exception) }
+        }
+
         override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) =
             writeUnlessLoggedOut({ endLocalChange(note) }) { store.save(note, key, json, indexes) }
 
@@ -335,7 +366,7 @@ class BackgroundWrites @Inject constructor() {
 
     private fun guard(stores: StorageProvider) = object : StorageProvider {
         override fun <T : Syncable> createStore(name: String?, schema: BucketSchema<T>?): BucketStore<T> =
-            guard(stores.createStore(name, schema))
+            guard(stores.createStore(name, schema)).also { if (name != null) this@BackgroundWrites.stores[name] = it }
     }
 
     private fun guard(provider: ChannelProvider) = object : ChannelProvider by provider {
@@ -611,6 +642,9 @@ class BackgroundWrites @Inject constructor() {
                     if (command.startsWith(START_COMMAND)) {
                         noteStart(message.substringBefore(':'), JSONObject(command.removePrefix(START_COMMAND)))
                     }
+
+                    // Without a login the channel never starts, but Simperium still sends its unanswered changes again.
+                    if (command.startsWith(CHANGE_COMMAND) && !logins.containsKey(message.substringBefore(':'))) return
 
                     if (canSend(command) && !isDownloading(message.substringBefore(':'), command)) {
                         connection.send(message)

@@ -17,12 +17,15 @@ import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.simperium.Simperium
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import net.openid.appauth.RedirectUriReceiverActivity
 import java.lang.IllegalArgumentException
 import java.nio.charset.StandardCharsets
@@ -81,18 +84,17 @@ class DeepLinkActivity : AppCompatActivity() {
                         intent.putExtra(NotesActivity.KEY_ALREADY_LOGGED_IN, !isStoredLoginRejected())
                     } else if (token.isNullOrBlank()) {
                         Log.w(TAG, "Ignoring login link without a token")
-                    } else if (accountRepository.isLoggedIn() ||
-                        (!simperium.user.accessToken.isNullOrEmpty() && !isStoredLoginRejected())
-                    ) {
+                    } else if (accountRepository.isLoggedIn()) {
                         Log.i(TAG, "Signed in with this email already, so the link only opens the app")
+                    } else if (RestoredNotes.isAwaitingSignIn(this)) {
+                        // Only the token says which account this is, and restored notes wait for one.
+                        Log.w(TAG, "Ignoring login link, sign in on the login screen")
+                        Toast.makeText(this, R.string.restored_notes_log_in_here, Toast.LENGTH_SHORT).show()
+                    } else if (hasStoredToken() && !isStoredLoginRejected()) {
+                        logInIfStoredLoginIsRejected(email, uri)
+                        return
                     } else {
-                        // Signed out: ask before signing in, so a link cannot silently sign the
-                        // user into someone else's account.
-                        showLoginLinkConfirmation(email) {
-                            LoginLinkRequests.clear(this)
-                            AuthUtils.magicLinkLogin(this, uri)
-                            openAppAndFinish()
-                        }
+                        confirmTokenLogin(email, uri)
                         return
                     }
                     startNotesActivity(intent)
@@ -104,6 +106,33 @@ class DeepLinkActivity : AppCompatActivity() {
             }
         }
         finish()
+    }
+
+    /**
+     * A stored login is unchecked after a cold start: it may work, or the server may be about to refuse it. The app
+     * starts syncing as this screen resumes, so wait for the answer. The link's token is only used for a refused
+     * login; with any other outcome the stored login stays.
+     */
+    private fun logInIfStoredLoginIsRejected(email: String, uri: Uri) {
+        lifecycleScope.launch {
+            withTimeoutOrNull(LOGIN_CHECK_TIMEOUT_MILLIS) {
+                while (simperium.user.status == User.Status.UNKNOWN) delay(LOGIN_CHECK_INTERVAL_MILLIS)
+            }
+            if (isStoredLoginRejected()) {
+                confirmTokenLogin(email, uri)
+            } else {
+                openAppAndFinish()
+            }
+        }
+    }
+
+    // Signed out: ask before signing in, so a link cannot silently sign the user into someone else's account.
+    private fun confirmTokenLogin(email: String, uri: Uri) {
+        showLoginLinkConfirmation(email) {
+            LoginLinkRequests.clear(this)
+            AuthUtils.magicLinkLogin(this, uri)
+            openAppAndFinish()
+        }
     }
 
     override fun onDestroy() {
@@ -173,7 +202,7 @@ class DeepLinkActivity : AppCompatActivity() {
         } else if (!username.isNullOrBlank() && !authCode.isNullOrBlank()) {
 
             val intent = Intent(this, SimplenoteAuthenticationActivity::class.java)
-            intent.putExtra(SimplenoteAuthenticationActivity.KEY_IS_MAGIC_LINK, true);
+            intent.putExtra(SimplenoteAuthenticationActivity.KEY_IS_MAGIC_LINK, true)
             intent.putExtra(SimplenoteAuthenticationActivity.KEY_MAGIC_LINK_AUTH_KEY, username)
             intent.putExtra(SimplenoteAuthenticationActivity.KEY_MAGIC_LINK_AUTH_CODE, authCode)
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -192,7 +221,7 @@ class DeepLinkActivity : AppCompatActivity() {
                 Toast.LENGTH_SHORT
             ).show()
 
-            SimplenoteAuthenticationActivity.startNotesActivity(applicationContext, false);
+            SimplenoteAuthenticationActivity.startNotesActivity(applicationContext, false)
             return false
         }
     }
@@ -206,8 +235,11 @@ class DeepLinkActivity : AppCompatActivity() {
      */
     private fun isForAnotherStoredAccount(email: String): Boolean {
         val user = simperium.user
-        return !accountRepository.isLoggedIn() && user.hasAccessToken() && !email.equals(user.email, ignoreCase = true)
+        return !accountRepository.isLoggedIn() && hasStoredToken() && !email.equals(user.email, ignoreCase = true)
     }
+
+    // A login that ended in a password reset request stores an empty token, which is no login.
+    private fun hasStoredToken(): Boolean = !simperium.user.accessToken.isNullOrEmpty()
 
     private fun isStoredLoginRejected(): Boolean = simperium.user.status == User.Status.NOT_AUTHORIZED
 
@@ -279,9 +311,8 @@ class DeepLinkActivity : AppCompatActivity() {
         startActivity(intent)
     }
 
-    private fun queryParamContainsData(path: String?, otherString: String) : Boolean = path?.contains(otherString, true) == true
-
-
+    private fun queryParamContainsData(path: String?, otherString: String): Boolean =
+        path?.contains(otherString, true) == true
 
     companion object {
         private const val AUTHENTICATION_SCHEME = "auth"
@@ -291,6 +322,9 @@ class DeepLinkActivity : AppCompatActivity() {
 
         private const val USERNAME_KEY_QUERY = "email"
         private const val AUTH_CODE_QUERY = "auth_code"
+
+        private const val LOGIN_CHECK_TIMEOUT_MILLIS = 5_000L
+        private const val LOGIN_CHECK_INTERVAL_MILLIS = 100L
 
         private val NOTE_ID_PATTERN = Regex("^${SimplenoteLinkify.SIMPLENOTE_LINK_ID}$")
     }

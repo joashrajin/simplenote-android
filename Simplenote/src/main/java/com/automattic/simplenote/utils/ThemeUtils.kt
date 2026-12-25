@@ -33,7 +33,6 @@ object ThemeUtils {
 
     private const val PREFERENCES_URI_AUTHORITY = "preferences"
     private const val URI_SEGMENT_THEME = "theme"
-    private const val THEME_AUTO = 2
     private const val THEME_DARK = 1
     private const val THEME_LIGHT = 0
     private const val THEME_SYSTEM = 3
@@ -54,13 +53,21 @@ object ThemeUtils {
             }
         }
 
-        when (PrefUtils.getIntPref(activity, PrefUtils.PREF_THEME, THEME_SYSTEM)) {
-            THEME_DARK -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-            THEME_LIGHT -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
-            THEME_AUTO, THEME_SYSTEM ->
-                AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
-        }
+        applyNightMode(activity)
     }
+
+    /** Sets the night mode the Theme setting asks for, for every screen attached from now on. */
+    @JvmStatic
+    fun applyNightMode(context: Context) = AppCompatDelegate.setDefaultNightMode(getNightMode(context))
+
+    /** The night mode the Theme setting asks for. Settings that mean the same, or none, give the same one. */
+    @JvmStatic
+    fun getNightMode(context: Context): Int =
+        when (PrefUtils.getIntPref(context, PrefUtils.PREF_THEME, THEME_SYSTEM)) {
+            THEME_DARK -> AppCompatDelegate.MODE_NIGHT_YES
+            THEME_LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+            else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        }
 
     @JvmStatic
     fun isLightTheme(context: Context): Boolean =

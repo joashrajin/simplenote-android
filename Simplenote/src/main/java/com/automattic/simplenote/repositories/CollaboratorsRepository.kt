@@ -27,5 +27,6 @@ interface CollaboratorsRepository {
 sealed class CollaboratorsActionResult {
     object NoteInTrash : CollaboratorsActionResult()
     object NoteDeleted : CollaboratorsActionResult()
-    data class CollaboratorsList(val collaborators: List<String>): CollaboratorsActionResult()
+    object CollaboratorAlreadyExists : CollaboratorsActionResult()
+    data class CollaboratorsList(val collaborators: List<String>) : CollaboratorsActionResult()
 }

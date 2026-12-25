@@ -15,10 +15,10 @@ import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
-import dagger.hilt.android.EntryPointAccessors
 import com.automattic.simplenote.di.AppEntryPoint
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.widgets.SimplenoteEditText
+import dagger.hilt.android.EntryPointAccessors
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -121,6 +121,8 @@ class NoteEditorKeyboardDismissalTest {
         showKeyboard()
         device.pressBack()
         assertTrue("IME never hid", waitUntil { !isImeVisible() })
+        // A recreation right after the hide pauses the editor before it has recorded the dismissal.
+        SystemClock.sleep(SETTLE_MILLIS)
         val previous = resumedEditor()
 
         // ThemedAppCompatActivity.recreate() starts a fresh activity without saved state, and the

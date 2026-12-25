@@ -43,7 +43,12 @@ class FakeSimperiumServer : ConnectionProvider {
         val buckets = HashMap<String, String>()
         lateinit var account: Account
 
-        override fun close() = Unit
+        @Volatile
+        private var isClosed = false
+
+        override fun close() {
+            isClosed = true
+        }
 
         override fun send(message: String) = onThread {
             requests.add(message)
@@ -61,7 +66,16 @@ class FakeSimperiumServer : ConnectionProvider {
 
         fun open() = listener.onConnect(this)
 
-        fun disconnect() = listener.onDisconnect(null)
+        fun disconnect() {
+            isClosed = true
+            listener.onDisconnect(null)
+        }
+
+        /** Sends [change] to [bucket]'s channel, if this socket has one and is open. */
+        fun push(account: Account, bucket: String, change: JSONObject) {
+            val channel = buckets.entries.find { it.value == bucket }?.key ?: return
+            if (!isClosed && this.account === account) reply("$channel:c:${JSONArray(listOf(change))}")
+        }
 
         fun receive(message: String) = listener.onMessage(message)
 
@@ -80,9 +94,28 @@ class FakeSimperiumServer : ConnectionProvider {
     @Volatile
     var holdsChanges = false
 
+    /** Changes whose text is longer than this are refused, as the real server does with a note that is too large. */
+    @Volatile
+    var maxChangeLength = Int.MAX_VALUE
+
+    /** How many changes [maxChangeLength] has refused. */
+    @Volatile
+    var sizeRefusals = 0
+        private set
+
     /** Runs on the server's thread before a change to [bucket] is answered. */
     @Volatile
     var beforeAnswer: (bucket: String) -> Unit = {}
+
+    /** Transforms a change made against an older version, as the real server does, instead of refusing it. */
+    @Volatile
+    var transformsOldChanges = false
+
+    /** Sends what one socket changes to the account's other sockets at once. */
+    @Volatile
+    var pushesChanges = false
+
+    private val sockets = CopyOnWriteArrayList<Socket>()
 
     /** What clients sent. */
     val requests = CopyOnWriteArrayList<String>()
@@ -115,6 +148,7 @@ class FakeSimperiumServer : ConnectionProvider {
         // A channel only notes that it has to start on connecting after it has asked for the socket.
         Thread.sleep(CONNECT_MILLIS)
         socket = Socket(listener)
+        sockets.add(socket)
         socketCount++
         socket.open()
     }
@@ -159,6 +193,16 @@ class FakeSimperiumServer : ConnectionProvider {
 
         return apply(account, bucket, change, "another-device")
     }
+
+    /** What [holdsChanges] kept never arrives, as with a connection that was lost. */
+    fun loseHeldChanges() = await {
+        holdsChanges = false
+        heldChanges.clear()
+    }
+
+    /** Another device's change, which reaches the client now rather than at its next login. */
+    fun push(account: Account, bucket: String, change: JSONObject) =
+        await { sockets.forEach { it.push(account, bucket, change) } }
 
     fun sendHeldChanges() = onThread {
         holdsChanges = false
@@ -256,11 +300,19 @@ class FakeSimperiumServer : ConnectionProvider {
                 val result = if (socket.account.hasChange(bucket, change.getString("ccid"))) {
                     // A client sends its change again when the answer takes longer than five seconds.
                     refuse(change, DUPLICATE)
-                } else if (current != null && change.has("sv") && change.getInt("sv") != current) {
-                    // Made against an older version, which this server doesn't transform. The client sends it again.
+                } else if (isOld(change, current) && !transformsOldChanges) {
+                    // The client sends it again.
                     refuse(change, INVALID_VERSION)
+                } else if (content.length > maxChangeLength) {
+                    sizeRefusals++
+                    refuse(change, EXCEEDS_MAX_SIZE)
                 } else {
-                    apply(socket.account, bucket, change, "this-device")
+                    if (isOld(change, current)) transform(socket.account, bucket, change)
+                    apply(socket.account, bucket, change, "this-device").also { applied ->
+                        if (pushesChanges) sockets.filter { it !== socket }.forEach {
+                            it.push(socket.account, bucket, JSONObject(applied.toString()))
+                        }
+                    }
                 }
                 val answer = { socket.reply("$channel:c:${JSONArray(listOf(result))}") }
                 if (holdsAnswers) {
@@ -271,6 +323,17 @@ class FakeSimperiumServer : ConnectionProvider {
                 }
             }
         }
+    }
+
+    private fun isOld(change: JSONObject, current: Int?) =
+        current != null && change.has("sv") && change.getInt("sv") != current
+
+    // What the change does to the version it was made against, carried over what has happened to the entity since.
+    private fun transform(account: Account, bucket: String, change: JSONObject) {
+        val key = change.getString("id")
+        val base = account.versions.getValue(Triple(bucket, key, change.getInt("sv")))
+        val since = JSONDiff.diff(base, account.entitiesOf(bucket).getValue(key).data).getJSONObject("v")
+        change.put("v", JSONDiff.transform(change.getJSONObject("v"), since, base))
     }
 
     private fun refuse(change: JSONObject, error: Int) = JSONObject()
@@ -290,6 +353,7 @@ class FakeSimperiumServer : ConnectionProvider {
         const val THREAD_NAME = "simperium server"
         private const val DUPLICATE = 409
         private const val INVALID_VERSION = 405
+        private const val EXCEEDS_MAX_SIZE = 413
         private const val CONNECT_MILLIS = 20L
         private const val TIMEOUT_SECONDS = 20L
     }

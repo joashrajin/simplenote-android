@@ -4,6 +4,9 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.SpannableStringBuilder
+import android.view.KeyEvent
+import android.view.View
+import android.webkit.WebView
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -349,6 +352,19 @@ class NotesActivityTabletPaneAutosaveTest {
         settle()
 
         assertStoredNoteIsShownAndEditsAreInOneNewNote("$TYPED_CONTENT, and more")
+    }
+
+    @Test
+    fun theChecklistShortcutLeavesTheTextWhileThePaneShowsThePreview() {
+        openNotes()
+        val preview = WebView(controller.get()).apply { visibility = View.VISIBLE }
+        ReflectionHelpers.setField(pane(), "mMarkdown", preview)
+        val meta = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+        val press = KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_C, 0, meta)
+
+        controller.get().onKeyUp(KeyEvent.KEYCODE_C, press)
+
+        assertEquals(OPEN_CONTENT, editor().plainTextContent)
     }
 
     @Test
@@ -844,16 +860,7 @@ class NotesActivityTabletPaneAutosaveTest {
     }
 
     // Lets the list query, a selection it triggers, the pane's note load and a pending autosave run.
-    private fun settle() {
-        val deadline = System.currentTimeMillis() + SETTLE_MILLIS
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            Thread.sleep(20)
-        }
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
-        Thread.sleep(200)
-        idle()
-    }
+    private fun settle() = RobolectricTestSync.settle(SETTLE_TIME)
 
     private fun waitUntil(what: String, condition: () -> Boolean) = waitFor(what, ::idle, condition)
 
@@ -878,8 +885,8 @@ class NotesActivityTabletPaneAutosaveTest {
     }
 
     companion object {
+        private val SETTLE_TIME = Duration.ofMillis(12_500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
-        private const val SETTLE_MILLIS = 1_500L
         private const val CHECKLIST_ITEMS = 1_000
         private const val OPEN_KEY = "tablet-pane-open-note"
         private const val OTHER_KEY = "tablet-pane-other-note"

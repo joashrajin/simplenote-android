@@ -4,18 +4,19 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.os.Looper
+import android.os.SystemClock
 import android.text.Editable
 import android.text.SpanWatcher
 import android.text.Spannable
 import android.text.Spanned
 import android.view.ContextThemeWrapper
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.utils.ThemeUtils
-import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -29,6 +30,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /**
  * A checkbox icon is taller than the text line it replaces. The icon window takes the icons of the checklists below the
@@ -119,6 +121,22 @@ class SimplenoteEditTextChecklistIconWindowGeometryTest {
         relayoutAndIdle()
 
         assertEquals(lineTop(editor, target), scroll.scrollY)
+    }
+
+    @Test
+    fun aTapWhileTheLayoutIsDroppedPlacesTheCursorWhereItLands() {
+        val (_, editor) = attachedEditorWithADroppedLayoutAtTheTop()
+        editor.setSelection(editor.length())
+
+        val now = SystemClock.uptimeMillis()
+        listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { action ->
+            val event = MotionEvent.obtain(now, now, action, editor.width / 2f, editor.compoundPaddingTop + 1f, 0)
+            editor.dispatchTouchEvent(event)
+            event.recycle()
+        }
+
+        val firstLineEnd = editor.text.toString().indexOf('\n')
+        assertTrue("The cursor is at ${editor.selectionEnd}", editor.selectionEnd in 0..firstLineEnd)
     }
 
     /** At the top of a long note, just after the window has taken the icons below it away and rebuilt the layout. */

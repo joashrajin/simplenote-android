@@ -1,5 +1,6 @@
 package com.automattic.simplenote.repositories
 
+import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
@@ -13,6 +14,7 @@ import com.automattic.simplenote.models.resetCount
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.TagUtils
+import com.automattic.simplenote.utils.database
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.Query
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -236,6 +239,8 @@ class SimperiumTagsRepository @Inject constructor(
                 }
             }
         }
+    }.distinctUntilChangedBy { tags ->
+        tags.map { tag -> tag.simperiumKey to tag.name }
     }
 
     override suspend fun allTags(): List<TagItem> = withContext(ioDispatcher) {
@@ -252,19 +257,33 @@ class SimperiumTagsRepository @Inject constructor(
     }
 
     override suspend fun suggestTags(query: String): List<String> = withContext(ioDispatcher) {
-        val tags = Tag.all(tagsBucket).reorder().order(Tag.NOTE_COUNT_INDEX_NAME, Query.SortType.DESCENDING)
+        val tags = tagsBucket.query().include(Tag.NAME_PROPERTY)
 
         if (!query.endsWith(SearchQueryBuilder.TAG_PREFIX)) {
             tags.where(Tag.NAME_PROPERTY, Query.ComparisonType.LIKE, "%$query%")
         }
 
-        tags.execute().use { cursor ->
-            val names = mutableListOf<String>()
-            while (cursor.moveToNext()) {
-                names.add(cursor.getObject().name)
+        val names = tags.execute().use { cursor ->
+            val nameColumnIndex = cursor.getColumnIndex(Tag.NAME_PROPERTY)
+            buildList {
+                while (cursor.moveToNext()) {
+                    val indexedName = if (nameColumnIndex >= 0) cursor.getString(nameColumnIndex) else null
+                    val name = when {
+                        indexedName != null -> indexedName
+                        nameColumnIndex >= 0 -> cursor.simperiumKey ?: cursor.`object`.name
+                        else -> cursor.`object`.name
+                    }
+                    add(name)
+                }
             }
-            names
         }
+
+        if (names.isEmpty()) {
+            return@withContext emptyList()
+        }
+
+        val noteCounts = countNotesByTag(names.toSet(), includeTrashed = false)
+        names.sortedByDescending { name -> noteCounts[name] ?: 0 }
     }
 
     private fun cursorToTagItems(cursor: Bucket.ObjectCursor<Tag>): List<TagItem> {
@@ -290,34 +309,68 @@ class SimperiumTagsRepository @Inject constructor(
         for (tag in tags) {
             targetTagNames.add(tag.name)
         }
-        val noteCounts = countNotesByTag(targetTagNames)
+        val noteCounts = countNotesByTag(targetTagNames, includeTrashed = true)
         return tags.map { tag -> TagItem(tag, noteCounts[tag.name] ?: 0) }
     }
 
     // The walk reads again from the start, with new counts, if notes are deleted meanwhile.
-    private fun countNotesByTag(targetTagNames: Set<String>): Map<String, Int> = readAgainWhileRowsChange {
+    private fun countNotesByTag(
+        targetTagNames: Set<String>,
+        includeTrashed: Boolean,
+    ): Map<String, Int> = readAgainWhileRowsChange {
         val counts = HashMap<String, Int>(targetTagNames.size)
         notesBucket.query().execute().use { notesCursor ->
-            while (notesCursor.moveToNext()) {
-                val noteTags = notesCursor.`object`.tags
-                if (noteTags.isEmpty()) {
-                    continue
-                }
-                if (noteTags.size == 1) {
-                    val tagName = noteTags[0]
-                    if (tagName in targetTagNames) {
-                        counts[tagName] = (counts[tagName] ?: 0) + 1
-                    }
-                } else {
-                    val seenOnNote = HashSet<String>(noteTags.size)
-                    for (tagName in noteTags) {
-                        if (tagName in targetTagNames && seenOnNote.add(tagName)) {
-                            counts[tagName] = (counts[tagName] ?: 0) + 1
-                        }
-                    }
-                }
+            val database = notesCursor.database()
+
+            if (database != null) {
+                countFromIndex(database, targetTagNames, includeTrashed, counts)
+            } else {
+                countFromNotes(notesCursor, targetTagNames, includeTrashed, counts)
             }
         }
         counts
+    }
+
+    // Every note's tags are in the index under the property's name, so no note has to be read and built.
+    private fun countFromIndex(
+        database: SQLiteDatabase,
+        targetTagNames: Set<String>,
+        includeTrashed: Boolean,
+        counts: HashMap<String, Int>,
+    ) {
+        // A note with no row for the property was never trashed.
+        val notTrashed = if (includeTrashed) "" else
+            "AND key NOT IN (SELECT key FROM indexes WHERE bucket = ? AND name = ? AND value = 1) "
+        val notTrashedArgs = if (includeTrashed) emptyArray() else arrayOf(Note.BUCKET_NAME, Note.DELETED_PROPERTY)
+        database.rawQuery(
+            // The reindex can write a note's rows again just after the note was deleted for good.
+            "SELECT value, COUNT(DISTINCT key) FROM indexes WHERE bucket = ? AND name = ? " +
+                "AND key IN (SELECT key FROM objects WHERE bucket = ?) ${notTrashed}GROUP BY value",
+            arrayOf(Note.BUCKET_NAME, Note.TAGS_PROPERTY, Note.BUCKET_NAME, *notTrashedArgs),
+        ).use { rows ->
+            while (rows.moveToNext()) {
+                val tagName = rows.getString(0)
+                if (tagName in targetTagNames) {
+                    counts[tagName] = rows.getInt(1)
+                }
+            }
+        }
+    }
+
+    private fun countFromNotes(
+        notesCursor: Bucket.ObjectCursor<Note>,
+        targetTagNames: Set<String>,
+        includeTrashed: Boolean,
+        counts: HashMap<String, Int>,
+    ) {
+        while (notesCursor.moveToNext()) {
+            val note = notesCursor.`object`
+            if (!includeTrashed && note.isDeleted) continue
+            for (tagName in note.tags.toSet()) {
+                if (tagName in targetTagNames) {
+                    counts[tagName] = (counts[tagName] ?: 0) + 1
+                }
+            }
+        }
     }
 }

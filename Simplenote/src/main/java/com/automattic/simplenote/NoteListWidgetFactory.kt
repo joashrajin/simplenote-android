@@ -10,10 +10,14 @@ import android.widget.RemoteViewsService.RemoteViewsFactory
 import androidx.annotation.LayoutRes
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_NOTE_TAPPED
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.NoteMarks
+import com.automattic.simplenote.models.READ_RETRY_DELAY_MILLIS
 import com.automattic.simplenote.models.readAgainWhileRowsChange
+import com.automattic.simplenote.models.readOldIndexMarks
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.utils.ChecklistUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.simperium.client.Bucket
@@ -21,6 +25,7 @@ import com.simperium.client.Bucket
 class NoteListWidgetFactory(
     private val context: Context,
     intent: Intent,
+    private val retryDelayMillis: Long = READ_RETRY_DELAY_MILLIS,
 ) : RemoteViewsFactory {
     private var rows: List<Row> = emptyList()
     private val isLight: Boolean = intent.extras?.getBoolean(EXTRA_IS_LIGHT, true) ?: true
@@ -92,11 +97,15 @@ class NoteListWidgetFactory(
      */
     @Synchronized
     override fun onDataSetChanged() {
+        if (RestoredNotes.isAwaitingSignIn(context)) {
+            rows = emptyList()
+            return
+        }
         // RemoteViewsService delivers onDataSetChanged on a binder thread, never Main, which is
         // what lets the blocking bridge stand in for the legacy synchronous query.
         val loaded = try {
             val repository = WidgetStreams.notesRepository(context)
-            readAgainWhileRowsChange {
+            readAgainWhileRowsChange(retryDelayMillis) {
                 val result = WidgetStreams.searchBlocking(repository, WidgetStreams.widgetListRequest(context))
                 (result as? NoteQueryResult.Notes)?.cursor?.use(::readRows)
             }
@@ -126,6 +135,8 @@ class NoteListWidgetFactory(
         val markdownIndex = cursor.getColumnIndex(Note.MARKDOWN_INDEX_NAME)
         val previewIndex = cursor.getColumnIndex(Note.PREVIEW_INDEX_NAME)
 
+        val oldIndexMarks = lazy { readOldIndexMarks(cursor) }
+
         for (position in 0 until count) {
             check(cursor.moveToPosition(position)) { "Row $position of $count left the query" }
             val row = readRow(
@@ -136,6 +147,7 @@ class NoteListWidgetFactory(
                 publishedIndex = publishedIndex,
                 markdownIndex = markdownIndex,
                 previewIndex = previewIndex,
+                oldIndexMarks = oldIndexMarks,
             )
             // A window loaded after a note moved up in the list has a row the one before it had.
             check(rows.put(row.key, row) == null) { "Row $position repeats a note" }
@@ -151,6 +163,7 @@ class NoteListWidgetFactory(
         publishedIndex: Int,
         markdownIndex: Int,
         previewIndex: Int,
+        oldIndexMarks: Lazy<Map<String, NoteMarks>?>,
     ): Row {
         val cursorKey = cursor.simperiumKey
         val cursorTitle = readStringColumn(cursor, titleIndex)
@@ -160,24 +173,24 @@ class NoteListWidgetFactory(
         val cursorMarkdown = readBooleanColumn(cursor, markdownIndex)
         val cursorPreview = readBooleanColumn(cursor, previewIndex)
 
-        val needsFallback = cursorKey == null ||
-            cursorTitle == null ||
-            cursorContentPreview == null ||
-            cursorPinned == null ||
-            cursorPublished == null ||
-            cursorMarkdown == null ||
-            cursorPreview == null
+        if (cursorKey != null && cursorTitle != null && cursorContentPreview != null && cursorPinned != null) {
+            val lacksMarks = cursorPublished == null || cursorMarkdown == null || cursorPreview == null
+            val marks = if (lacksMarks) oldIndexMarks.value?.let { it[cursorKey] ?: NoteMarks() } else null
+            val isPublished = cursorPublished ?: marks?.let { it.publishedState == Note.PUBLISHED_INDEX_PUBLISHED }
+            val isMarkdownEnabled = cursorMarkdown ?: marks?.isMarkdownEnabled
+            val isPreviewEnabled = cursorPreview ?: marks?.isPreviewEnabled
 
-        if (!needsFallback) {
-            return Row(
-                key = cursorKey,
-                title = cursorTitle,
-                contentPreview = cursorContentPreview,
-                isPinned = cursorPinned,
-                isPublished = cursorPublished,
-                isMarkdownEnabled = cursorMarkdown,
-                isPreviewEnabled = cursorPreview,
-            )
+            if (isPublished != null && isMarkdownEnabled != null && isPreviewEnabled != null) {
+                return Row(
+                    key = cursorKey,
+                    title = cursorTitle,
+                    contentPreview = cursorContentPreview,
+                    isPinned = cursorPinned,
+                    isPublished = isPublished,
+                    isMarkdownEnabled = isMarkdownEnabled,
+                    isPreviewEnabled = isPreviewEnabled,
+                )
+            }
         }
 
         val note = cursor.getObject()

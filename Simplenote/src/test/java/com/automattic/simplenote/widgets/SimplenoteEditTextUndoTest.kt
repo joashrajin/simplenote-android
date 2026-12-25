@@ -13,6 +13,7 @@ import android.view.inputmethod.InputConnection
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.utils.ThemeUtils
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -606,6 +607,76 @@ class SimplenoteEditTextUndoTest {
         assertTrue(connection(editText).performContextMenuAction(android.R.id.undo))
 
         assertSaved(editText, "- [ ] milk\n- [x] eggs")
+    }
+
+    @Test
+    fun canUndoAndCanRedoTrackTypingUndoRedoAndReset() {
+        val editText = editor("- [ ] milk")
+        val transitions = mutableListOf<Pair<Boolean, Boolean>>()
+        editText.setOnUndoRedoStateChangedListener { canUndo, canRedo ->
+            transitions.add(canUndo to canRedo)
+        }
+
+        assertFalse(editText.canUndo)
+        assertFalse(editText.canRedo)
+
+        type(editText, "s", at = editText.length())
+        assertTrue(editText.canUndo)
+        assertFalse(editText.canRedo)
+        assertEquals(listOf(true to false), transitions)
+
+        // Additional merged keystrokes do not emit redundant state transitions.
+        type(editText, "hake", at = editText.length())
+        assertTrue(editText.canUndo)
+        assertFalse(editText.canRedo)
+        assertEquals(listOf(true to false), transitions)
+
+        undo(editText)
+        assertFalse(editText.canUndo)
+        assertTrue(editText.canRedo)
+        assertSaved(editText, "- [ ] milk")
+        assertEquals(listOf(true to false, false to true), transitions)
+
+        redo(editText)
+        assertTrue(editText.canUndo)
+        assertFalse(editText.canRedo)
+        assertSaved(editText, "- [ ] milkshake")
+        assertEquals(listOf(true to false, false to true, true to false), transitions)
+
+        // Typing after an undo clears redo availability.
+        undo(editText)
+        assertTrue(editText.canRedo)
+        type(editText, "!", at = editText.length())
+        assertTrue(editText.canUndo)
+        assertFalse(editText.canRedo)
+
+        // Loading a new note via setText resets both flags.
+        editText.setText("New note")
+        assertFalse(editText.canUndo)
+        assertFalse(editText.canRedo)
+    }
+
+    @Test
+    fun insertChecklistUpdatesUndoRedoAvailabilityAndPreservesCheckboxes() {
+        val editText = editor("milk")
+        assertFalse(editText.canUndo)
+        assertFalse(editText.canRedo)
+
+        editText.setSelection(editText.length())
+        editText.insertChecklist()
+        assertTrue(editText.canUndo)
+        assertFalse(editText.canRedo)
+        assertSaved(editText, "- [ ] milk")
+
+        undo(editText)
+        assertFalse(editText.canUndo)
+        assertTrue(editText.canRedo)
+        assertSaved(editText, "milk")
+
+        redo(editText)
+        assertTrue(editText.canUndo)
+        assertFalse(editText.canRedo)
+        assertSaved(editText, "- [ ] milk")
     }
 
     /** [lines] checklist lines of 65 characters in the editor, every third one checked. */

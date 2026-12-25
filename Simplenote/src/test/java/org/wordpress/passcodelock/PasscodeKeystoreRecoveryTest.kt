@@ -77,14 +77,14 @@ class PasscodeKeystoreRecoveryTest {
         assertEquals(PasscodeHmacVerifier.VerifyResult.MATCH, verifier.checkPassword(PIN, encoded))
         assertEquals(PasscodeHmacVerifier.VerifyResult.MISMATCH, verifier.checkPassword(WRONG_PIN, encoded))
         assertEquals(PasscodeHmacVerifier.VerifyResult.MISMATCH, verifier.checkPassword(PIN, "v1:!!!:!!!"))
-        assertTrue(verifier.isKeyUsable())
+        assertEquals(PasscodeHmacVerifier.KeyState.USABLE, verifier.checkKey())
 
         keyProvider.deleteKey()
 
         assertEquals(PasscodeHmacVerifier.VerifyResult.KEY_UNAVAILABLE, verifier.checkPassword(PIN, encoded))
         assertEquals(PasscodeHmacVerifier.VerifyResult.KEY_UNAVAILABLE, verifier.checkPassword(WRONG_PIN, encoded))
         assertFalse(verifier.verify(PIN, encoded))
-        assertFalse(verifier.isKeyUsable())
+        assertEquals(PasscodeHmacVerifier.KeyState.LOST, verifier.checkKey())
     }
 
     @Test
@@ -93,9 +93,9 @@ class PasscodeKeystoreRecoveryTest {
         val encoded = verifier.createVerifier(PIN)!!
 
         keyProvider.alwaysFail = KeyStoreException("Simulated transient Keystore failure")
-        assertEquals(PasscodeHmacVerifier.VerifyResult.MISMATCH, verifier.checkPassword(PIN, encoded))
+        assertEquals(PasscodeHmacVerifier.VerifyResult.CHECK_FAILED, verifier.checkPassword(PIN, encoded))
         assertFalse(verifier.verify(PIN, encoded))
-        assertTrue("A transient error isn't a lost key", verifier.isKeyUsable())
+        assertEquals("A transient error isn't a lost key", PasscodeHmacVerifier.KeyState.FAILING, verifier.checkKey())
 
         val permanentFailures = listOf(
             KeyPermanentlyInvalidatedException("Simulated invalidated key"),
@@ -110,7 +110,7 @@ class PasscodeKeystoreRecoveryTest {
                 PasscodeHmacVerifier.VerifyResult.KEY_UNAVAILABLE,
                 verifier.checkPassword(PIN, encoded),
             )
-            assertFalse(message, verifier.isKeyUsable())
+            assertEquals(message, PasscodeHmacVerifier.KeyState.LOST, verifier.checkKey())
         }
     }
 
@@ -124,10 +124,10 @@ class PasscodeKeystoreRecoveryTest {
         assertEquals(2, keyProvider.getKeyCalls)
 
         keyProvider.failNext(KeyStoreException("Simulated transient Keystore failure"))
-        assertTrue(verifier.isKeyUsable())
+        assertEquals(PasscodeHmacVerifier.KeyState.USABLE, verifier.checkKey())
 
         keyProvider.failNext(KeyStoreException("first"), KeyStoreException("second"))
-        assertEquals(PasscodeHmacVerifier.VerifyResult.MISMATCH, verifier.checkPassword(PIN, encoded))
+        assertEquals(PasscodeHmacVerifier.VerifyResult.CHECK_FAILED, verifier.checkPassword(PIN, encoded))
         assertEquals(2, keyProvider.getKeyCalls)
 
         keyProvider.failNext(KeyPermanentlyInvalidatedException("Simulated invalidated key"))
@@ -228,7 +228,7 @@ class PasscodeKeystoreRecoveryTest {
     }
 
     @Test
-    fun unlockScreenTreatsTransientKeystoreErrorAsWrongPinWithoutRecoveryOption() {
+    fun unlockScreenAsksToTryAgainAfterTransientKeystoreError() {
         val appLock = createAppLock(canSignOut = true)
         assertTrue(appLock.setPassword(PIN))
         keyProvider.alwaysFail = KeyStoreException("Simulated transient Keystore failure")
@@ -237,16 +237,61 @@ class PasscodeKeystoreRecoveryTest {
         assertEquals(View.GONE, recoveryButton(activity).visibility)
         assertEquals(application.getString(R.string.passcodelock_prompt_message), prompt(activity))
 
-        enterPin(activity, WRONG_PIN)
+        enterPin(activity, PIN)
 
         assertFalse(activity.isFinishing)
         assertEquals(View.GONE, recoveryButton(activity).visibility)
-        assertEquals(application.getString(R.string.passcode_wrong_passcode), ShadowToast.getTextOfLatestToast())
+        assertEquals(application.getString(R.string.passcode_check_failed), ShadowToast.getTextOfLatestToast())
 
         keyProvider.alwaysFail = null
         enterPin(activity, PIN)
         assertTrue(activity.isFinishing)
         assertEquals(0, appLock.signOutCount)
+    }
+
+    @Test
+    fun aKeyErrorThatLastsOverThreeAppStartsOffersLogOut() {
+        assertTrue(createAppLock(canSignOut = true).setPassword(PIN))
+        keyProvider.alwaysFail = KeyStoreException("Simulated lasting Keystore failure")
+
+        repeat(2) { assertEquals(View.GONE, startAppAndEnterPinTwice()) }
+        assertEquals(View.VISIBLE, startAppAndEnterPinTwice())
+    }
+
+    @Test
+    fun aKeyErrorThatPassesStartsTheCountAgain() {
+        assertTrue(createAppLock(canSignOut = true).setPassword(PIN))
+        val failure = KeyStoreException("Simulated passing Keystore failure")
+
+        keyProvider.alwaysFail = failure
+        repeat(2) { assertEquals(View.GONE, startAppAndEnterPinTwice()) }
+
+        keyProvider.alwaysFail = null
+        assertTrue(createAppLock(canSignOut = true).verifyPassword(PIN))
+
+        keyProvider.alwaysFail = failure
+        repeat(2) { assertEquals(View.GONE, startAppAndEnterPinTwice()) }
+    }
+
+    @Test
+    fun aNewPasscodeStartsTheCountAgain() {
+        assertTrue(createAppLock(canSignOut = true).setPassword(PIN))
+        val failure = KeyStoreException("Simulated passing Keystore failure")
+
+        keyProvider.alwaysFail = failure
+        repeat(2) { assertEquals(View.GONE, startAppAndEnterPinTwice()) }
+
+        assertTrue(createAppLock(canSignOut = true).setPassword(PIN))
+        repeat(2) { assertEquals(View.GONE, startAppAndEnterPinTwice()) }
+    }
+
+    /** A new lock stands for a new process. Returns the visibility of the log out button. */
+    private fun startAppAndEnterPinTwice(): Int {
+        createAppLock(canSignOut = true)
+        val activity = launchUnlock()
+        repeat(2) { enterPin(activity, PIN) }
+        assertFalse(activity.isFinishing)
+        return recoveryButton(activity).visibility
     }
 
     @Test
@@ -257,6 +302,8 @@ class PasscodeKeystoreRecoveryTest {
         assertTrue(appLock.setPassword(PIN))
         assertTrue(appLock.enableFingerprint())
         keyProvider.deleteKey()
+        // With no PIN able to match, the prompt opens by itself even once the PIN was chosen.
+        PasscodePreferenceStore.from(application).setPinChosen(true)
 
         val activity = launchUnlock()
         val biometricMessage = application.getString(R.string.passcode_key_unavailable_biometric_message)

@@ -1,23 +1,31 @@
 package com.automattic.simplenote
 
+import android.view.Menu
 import android.view.ViewGroup
 import android.view.Window
+import android.view.inputmethod.EditorInfo
 import android.widget.PopupMenu
 import android.widget.TextView
+import com.automattic.simplenote.widgets.CheckableSpan
 import com.google.android.material.chip.Chip
 import org.json.JSONArray
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
@@ -142,6 +150,31 @@ class EditorRemoteChangeTest {
 
         assertEverywhere(TRIP_WITHOUT_TENT)
         assertKeptElsewhere("small stove")
+    }
+
+    @Test
+    fun anUnsentEditAndAClashingChangeMakeOneNewNote() = assertOneNewNoteFromAClash {}
+
+    @Test
+    fun aClashWhileTheOpenEditorIsStoppedMakesOneNewNote() =
+        assertOneNewNoteFromAClash { app.controller.pause().stop() }
+
+    private fun assertOneNewNoteFromAClash(beforeTheChange: () -> Unit) {
+        app.open("Shopping\nbuy milk today")
+        app.server.holdsChanges = true
+        app.editor().text!!.apply { replace(indexOf("milk"), indexOf("milk") + "milk".length, "bread") }
+        app.pane().saveNoteNow()
+        app.waitUntil("the edit is stored") { app.storedContent() == "Shopping\nbuy bread today" }
+        beforeTheChange()
+
+        app.changeElsewhere({ it.replace("milk", "eggs") })
+        app.waitUntilReceived()
+        app.server.sendHeldChanges()
+        app.settle()
+
+        assertEquals("on the server", "Shopping\nbuy eggs today", app.serverContent())
+        assertEquals("in the app", "Shopping\nbuy eggs today", app.storedContent())
+        assertEquals(listOf("Shopping\nbuy bread today"), app.otherNotes())
     }
 
     @Test
@@ -270,6 +303,29 @@ class EditorRemoteChangeTest {
         app.settle()
 
         assertEverywhere("Title\n\n- [x] milk")
+        assertEquals(emptyList<String>(), app.otherNotes())
+    }
+
+    // An undo gets the boxes back from the editor's own log of changes, and a change from elsewhere replaces the text.
+    @Test
+    fun aChecklistUndoneAndAutosavedKeepsItsBoxesAndTextWhenAChangeArrives() {
+        app.open("Shopping\n- [x] milk\n- [ ] eggs")
+        app.editor().requestFocus()
+        app.editor().setSelection(app.editor().text.toString().indexOf("milk") + "milk".length)
+        app.editor().onCreateInputConnection(EditorInfo())!!.commitText("\n", 1)
+        app.settle()
+        assertEverywhere("Shopping\n- [x] milk\n- [ ] \n- [ ] eggs")
+
+        assertTrue(app.editor().onTextContextMenuItem(android.R.id.undo))
+        app.settle()
+        assertEverywhere("Shopping\n- [x] milk\n- [ ] eggs")
+
+        app.changeElsewhere({ it.replace("Shopping", "Big shopping").replace("- [ ] eggs", "- [x] eggs") })
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEverywhere("Big shopping\n- [x] milk\n- [x] eggs")
+        assertEquals("the ticks of the boxes in the editor", listOf(true, true), boxTicks())
         assertEquals(emptyList<String>(), app.otherNotes())
     }
 
@@ -482,6 +538,24 @@ class EditorRemoteChangeTest {
     }
 
     @Test
+    fun aTagAddedInTheOpenEditorOfflineStaysBesideATagAndPinFromElsewhere() {
+        app.open(NOTE, tags = listOf("work"))
+        app.disconnect()
+        app.pane().onTagAdded("home")
+        app.waitUntil("the tag is stored") { app.notes.get(SyncedEditor.KEY).tags == listOf("work", "home") }
+
+        app.changeWhileDisconnected {
+            it.put("tags", JSONArray(listOf("work", "trip"))).put("systemTags", JSONArray(listOf("pinned")))
+        }
+        app.reconnect()
+        app.settle()
+
+        assertEquals(listOf("work", "trip", "home"), app.serverTags())
+        assertEquals(listOf("work", "trip", "home"), app.notes.get(SyncedEditor.KEY).tags)
+        assertTrue(app.notes.get(SyncedEditor.KEY).isPinned)
+    }
+
+    @Test
     fun pinningDoesNotUndoTextThatIsStoredMeanwhile() {
         app.open(NOTE)
         app.changesToEditor.isHolding = true
@@ -664,6 +738,195 @@ class EditorRemoteChangeTest {
 
         assertEverywhere("$NOTE Mine. More.")
         assertEquals(emptyList<String>(), app.otherNotes())
+    }
+
+    @Test
+    fun aChangeMergedIntoAPausedEditorThatDroppedItsReadGetsNoSecondNote() {
+        app.open(NOTE)
+        app.controller.pause().stop()
+        app.changesToEditor.isHolding = true
+        app.controller.restart().resume()
+        app.idle()
+        app.controller.pause()
+        app.settle()
+        assertTrue("the read is dropped", ReflectionHelpers.getField<Boolean>(app.pane(), "mIsCheckingStoredNote"))
+
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+        app.settle()
+        app.type(" Mine.")
+        app.controller.stop()
+        app.settle()
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph. Mine.")
+        assertEquals(emptyList<String>(), app.otherNotes())
+    }
+
+    @Test
+    fun aHalfTypedTagAfterASpaceIsNotAddedByAChange() {
+        app.open(NOTE)
+        tagInput().requestFocus()
+        tagInput().append(" ")
+        tagInput().append("wor")
+
+        // New tags make new chips, and the half-typed tag is set in the field again.
+        app.changeNoteElsewhere({ it.put("tags", JSONArray(listOf("office"))) })
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEquals(listOf("office"), app.serverTags())
+        assertEquals("wor", tagInput().text.toString())
+    }
+
+    @Test
+    fun aStoppedEditorDoesNotWriteAnEarlierChangeOverALaterOne() {
+        showAChangeLateInAStoppedEditor {
+            app.changeElsewhere(editMiddle)
+            app.waitUntilReceived()
+        }
+
+        assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph, changed.\n\nLast paragraph.")
+    }
+
+    @Test
+    fun aStoppedEditorDoesNotRemoveATagAddedAfterTheChangeItShows() {
+        showAChangeLateInAStoppedEditor {
+            // As another screen of the app does.
+            val note = app.notes.get(SyncedEditor.KEY)
+            note.addTag("work")
+            note.save()
+            app.waitUntil("the tag is stored") { app.notes.get(SyncedEditor.KEY).tags == listOf("work") }
+        }
+
+        assertEquals(listOf("work"), app.serverTags())
+        assertEverywhere(TITLE_EDITED)
+    }
+
+    /**
+     * Changes the title elsewhere while the editor is stopped, and runs [meanwhile] once the editor has read the
+     * changed note and before it shows it.
+     */
+    private fun showAChangeLateInAStoppedEditor(meanwhile: () -> Unit) {
+        app.open(NOTE)
+        app.controller.pause()
+        app.idle()
+        app.controller.stop()
+        app.changesToEditor.isHolding = true
+        app.changeElsewhere(editTitle)
+        app.waitUntilReceived()
+
+        val read = CountDownLatch(1)
+        val show = CountDownLatch(1)
+        app.afterNextRead {
+            read.countDown()
+            show.await(10, TimeUnit.SECONDS)
+        }
+        app.changesToEditor.release()
+        app.waitUntil("the editor has read the change") { read.count == 0L }
+        meanwhile()
+        show.countDown()
+        app.settle()
+    }
+
+    @Test
+    fun trashPutsTheNoteInTheTrash() {
+        app.open(NOTE)
+
+        choose(editorMenu(), R.id.menu_trash)
+        app.settle()
+
+        assertTrue("in the trash", app.notes.get(SyncedEditor.KEY).isDeleted)
+    }
+
+    @Test
+    fun restoreTakesTheNoteOutOfTheTrash() {
+        app.open(NOTE)
+        trashElsewhere(true)
+        app.settle()
+
+        choose(editorMenu(), R.id.menu_trash)
+        app.settle()
+
+        assertFalse("in the trash", app.notes.get(SyncedEditor.KEY).isDeleted)
+    }
+
+    @Test
+    fun trashDoesNotRestoreANoteTrashedElsewhere() {
+        app.open(NOTE)
+        val menu = editorMenu()
+        assertEquals(app.activity.getString(R.string.trash), menu.findItem(R.id.menu_trash).title)
+        trashElsewhere(true)
+
+        choose(menu, R.id.menu_trash)
+        app.settle()
+
+        assertTrue("in the trash", app.notes.get(SyncedEditor.KEY).isDeleted)
+    }
+
+    @Test
+    fun restoreDoesNotTrashANoteRestoredElsewhere() {
+        app.open(NOTE)
+        trashElsewhere(true)
+        app.settle()
+        val menu = editorMenu()
+        assertEquals(app.activity.getString(R.string.restore), menu.findItem(R.id.menu_trash).title)
+        trashElsewhere(false)
+
+        choose(menu, R.id.menu_trash)
+        app.settle()
+
+        assertFalse("in the trash", app.notes.get(SyncedEditor.KEY).isDeleted)
+    }
+
+    @Test
+    fun aNoteRestoredElsewhereIsNotOfferedForDeletion() {
+        app.open(NOTE)
+        trashElsewhere(true)
+        app.settle()
+        val menu = editorMenu()
+        trashElsewhere(false)
+        ShadowDialog.reset()
+
+        choose(menu, R.id.menu_delete)
+        app.idle()
+
+        assertNull(ShadowDialog.getLatestDialog())
+    }
+
+    @Test
+    fun aNoteStillInTheTrashIsOfferedForDeletion() {
+        app.open(NOTE)
+        trashElsewhere(true)
+        app.settle()
+        ShadowDialog.reset()
+
+        choose(editorMenu(), R.id.menu_delete)
+        app.idle()
+
+        assertTrue(ShadowDialog.getLatestDialog()?.isShowing == true)
+    }
+
+    private fun trashElsewhere(isTrashed: Boolean) {
+        app.changeNoteElsewhere({ it.put("deleted", isTrashed) })
+        app.waitUntilReceived()
+    }
+
+    /** The editor's menu as it is now, which stays as it is when the note changes. */
+    private fun editorMenu(): Menu {
+        val popup = PopupMenu(app.activity, app.activity.window.decorView)
+        popup.menuInflater.inflate(R.menu.note_editor, popup.menu)
+        app.pane().prepareEditorMenu(popup.menu, isPreviewMode = false)
+        return popup.menu
+    }
+
+    private fun choose(menu: Menu, id: Int) {
+        app.pane().handleEditorMenuItemSelected(menu.findItem(id))
+    }
+
+    private fun boxTicks(): List<Boolean> {
+        val text = app.editor().text!!
+        val boxes = text.getSpans(0, text.length, CheckableSpan::class.java)
+        return boxes.sortedBy(text::getSpanStart).map { it.isChecked }
     }
 
     private fun tagInput(): TextView = ReflectionHelpers.getField(app.pane(), "mTagInput")

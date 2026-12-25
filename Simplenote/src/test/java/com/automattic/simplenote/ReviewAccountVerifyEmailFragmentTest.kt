@@ -3,9 +3,11 @@ package com.automattic.simplenote
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.widget.AppCompatButton
 import androidx.fragment.app.FragmentActivity
@@ -36,6 +38,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowToast
+import java.util.concurrent.TimeUnit
 
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -106,6 +109,17 @@ class ReviewAccountVerifyEmailFragmentTest {
         )
     }
 
+    // The check is posted from onResume, and the page can be gone before it runs.
+    @Test
+    fun aPageGoneBeforeItsVerificationCheckRunsIsLeftAlone() {
+        val fragment = launchFragment(hasSentEmail = false)
+        activity.supportFragmentManager.beginTransaction().remove(fragment).commitNow()
+
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(fragment.isAdded)
+    }
+
     @Test
     fun confirmWithoutNetworkShowsErrorToastAndReturnsFalse() {
         setNetworkAvailable(false)
@@ -135,8 +149,13 @@ class ReviewAccountVerifyEmailFragmentTest {
 
             assertFalse(result)
             val view = fragment.requireView()
+            assertEquals(View.VISIBLE, view.findViewById<ProgressBar>(R.id.progress_sending).visibility)
             assertFalse(view.findViewById<AppCompatButton>(R.id.button_primary).isEnabled)
             assertFalse(view.findViewById<AppCompatButton>(R.id.button_secondary).isEnabled)
+            assertEquals(
+                activity.getString(R.string.verification_email_sending),
+                view.findViewById<AppCompatButton>(R.id.button_primary).text.toString(),
+            )
             assertEquals(View.VISIBLE, view.findViewById<AppCompatButton>(R.id.button_primary).visibility)
             assertEquals(
                 activity.getString(R.string.fullscreen_review_account_title),
@@ -146,13 +165,27 @@ class ReviewAccountVerifyEmailFragmentTest {
             capturedHandler!!.onSuccess("https://app.simplenote.com/verify-email/abc")
             shadowOf(Looper.getMainLooper()).idle()
 
+            assertEquals(View.GONE, view.findViewById<ProgressBar>(R.id.progress_sending).visibility)
             assertTrue(view.findViewById<AppCompatButton>(R.id.button_primary).isEnabled)
-            assertTrue(view.findViewById<AppCompatButton>(R.id.button_secondary).isEnabled)
+            assertFalse(view.findViewById<AppCompatButton>(R.id.button_secondary).isEnabled)
             assertEquals(View.GONE, view.findViewById<AppCompatButton>(R.id.button_primary).visibility)
             assertEquals(
                 activity.getString(R.string.fullscreen_verify_email_title),
                 view.findViewById<TextView>(R.id.text_title).text.toString(),
             )
+            assertEquals(
+                activity.getString(R.string.description_mail),
+                view.findViewById<ImageView>(R.id.image).contentDescription.toString(),
+            )
+            assertTrue(
+                Regex("""Resend email \(\d+s\)""")
+                    .matches(view.findViewById<AppCompatButton>(R.id.button_secondary).text.toString()),
+            )
+
+            shadowOf(Looper.getMainLooper())
+                .idleFor(ReviewAccountVerifyEmailFragment.RESEND_COOLDOWN_MS, TimeUnit.MILLISECONDS)
+
+            assertTrue(view.findViewById<AppCompatButton>(R.id.button_secondary).isEnabled)
             assertEquals(
                 activity.getString(R.string.fullscreen_verify_email_button_secondary),
                 view.findViewById<AppCompatButton>(R.id.button_secondary).text.toString(),
@@ -178,8 +211,13 @@ class ReviewAccountVerifyEmailFragmentTest {
             shadowOf(Looper.getMainLooper()).idle()
 
             val view = fragment.requireView()
+            assertEquals(View.GONE, view.findViewById<ProgressBar>(R.id.progress_sending).visibility)
             assertTrue(view.findViewById<AppCompatButton>(R.id.button_primary).isEnabled)
             assertTrue(view.findViewById<AppCompatButton>(R.id.button_secondary).isEnabled)
+            assertEquals(
+                activity.getString(R.string.fullscreen_review_account_button_primary),
+                view.findViewById<AppCompatButton>(R.id.button_primary).text.toString(),
+            )
             assertEquals(View.VISIBLE, view.findViewById<AppCompatButton>(R.id.button_primary).visibility)
             assertEquals(
                 activity.getString(R.string.fullscreen_review_account_title),
@@ -206,12 +244,96 @@ class ReviewAccountVerifyEmailFragmentTest {
                 }
 
             fragment.onConfirmClicked(mock<FullScreenDialogController>())
+            val view = fragment.requireView()
+            assertEquals(View.VISIBLE, view.findViewById<ProgressBar>(R.id.progress_sending).visibility)
+            assertEquals(
+                activity.getString(R.string.verification_email_sending),
+                view.findViewById<AppCompatButton>(R.id.button_secondary).text.toString(),
+            )
             assertEquals(null, ShadowToast.getTextOfLatestToast())
 
             capturedHandler!!.onSuccess("https://app.simplenote.com/verify-email/abc")
             shadowOf(Looper.getMainLooper()).idle()
 
+            assertEquals(View.GONE, view.findViewById<ProgressBar>(R.id.progress_sending).visibility)
             assertEquals(activity.getString(R.string.toast_email_sent), ShadowToast.getTextOfLatestToast())
+            assertFalse(view.findViewById<AppCompatButton>(R.id.button_secondary).isEnabled)
+        }
+    }
+
+    @Test
+    fun savedInstanceStatePreservesVerifyEmailStateAndCooldownAcrossRecreation() {
+        setNetworkAvailable(true)
+        val fragment = launchFragment(hasSentEmail = false)
+        var capturedHandler: AccountVerificationEmailHandler? = null
+
+        mockStatic(AccountNetworkUtils::class.java).use { networkUtils ->
+            networkUtils.`when`<Unit> { AccountNetworkUtils.makeSendVerificationEmailRequest(any(), any()) }
+                .doAnswer { invocation ->
+                    capturedHandler = invocation.getArgument(1)
+                    Unit
+                }
+
+            fragment.onConfirmClicked(mock<FullScreenDialogController>())
+            capturedHandler!!.onSuccess("https://app.simplenote.com/verify-email/abc")
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+
+        val savedState = Bundle()
+        fragment.onSaveInstanceState(savedState)
+
+        val repo = mock<AccountRepository> {
+            on { userEmail() } doReturn "user@example.com"
+            onBlocking { verificationStatus() } doReturn AccountStatus.Unverified(false)
+        }
+        val recreated = ReviewAccountVerifyEmailFragment().apply {
+            arguments = ReviewAccountVerifyEmailFragment.newBundle(false)
+        }
+        val view = mockStatic(AccountStreams::class.java).use { streams ->
+            streams.`when`<AccountRepository> { AccountStreams.accountRepository(any()) }.doReturn(repo)
+            activity.supportFragmentManager.beginTransaction()
+                .add(android.R.id.content, recreated)
+                .commitNow()
+            recreated.onCreateView(activity.layoutInflater, null, savedState)!!
+        }
+
+        assertEquals(
+            activity.getString(R.string.fullscreen_verify_email_title),
+            view.findViewById<TextView>(R.id.text_title).text.toString(),
+        )
+        assertEquals(View.GONE, view.findViewById<AppCompatButton>(R.id.button_primary).visibility)
+        assertFalse(view.findViewById<AppCompatButton>(R.id.button_secondary).isEnabled)
+        assertTrue(
+            Regex("""Resend email \(\d+s\)""")
+                .matches(view.findViewById<AppCompatButton>(R.id.button_secondary).text.toString()),
+        )
+        assertEquals(
+            activity.getString(R.string.description_mail),
+            view.findViewById<ImageView>(R.id.image).contentDescription.toString(),
+        )
+    }
+
+    @Test
+    fun resendDuringActiveCooldownDoesNotTriggerDuplicateRequest() {
+        setNetworkAvailable(true)
+        val fragment = launchFragment(hasSentEmail = true)
+        var callCount = 0
+        var capturedHandler: AccountVerificationEmailHandler? = null
+
+        mockStatic(AccountNetworkUtils::class.java).use { networkUtils ->
+            networkUtils.`when`<Unit> { AccountNetworkUtils.makeSendVerificationEmailRequest(any(), any()) }
+                .doAnswer { invocation ->
+                    callCount++
+                    capturedHandler = invocation.getArgument(1)
+                    Unit
+                }
+
+            fragment.onConfirmClicked(mock<FullScreenDialogController>())
+            capturedHandler!!.onSuccess("https://app.simplenote.com/verify-email/abc")
+            shadowOf(Looper.getMainLooper()).idle()
+
+            fragment.onConfirmClicked(mock<FullScreenDialogController>())
+            assertEquals(1, callCount)
         }
     }
 

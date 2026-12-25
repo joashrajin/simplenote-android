@@ -204,8 +204,7 @@ class NotesActivityHistoryRotationTest {
 
     // Runs any pending autosave, then lets the bucket's background store finish.
     private fun settledStoredContent(): String? {
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
-        Thread.sleep(500)
+        RobolectricTestSync.settle(Duration.ofSeconds(5))
         return storedContent()
     }
 

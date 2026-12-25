@@ -2,6 +2,7 @@ package com.automattic.simplenote.utils
 
 import android.app.Application
 import android.text.SpannableString
+import com.simperium.android.SearchStatements
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -12,6 +13,20 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [35])
 class MatchOffsetHighlighterTest {
     private val spanFactory = MatchOffsetHighlighter.SpanFactory { arrayOf(Any()) }
+
+    // "1 0 7 16" cut after its "1" is still four numbers, and would mark one letter.
+    @Test
+    fun theLastGroupOfOffsetsThatASearchCutIsNotMarked() {
+        val text = SpannableString("needle haystack")
+        val others = "0 0 0 6 ".repeat(SearchStatements.MAX_MATCH_CHARS / 8 - 1)
+        val cut = (others + "1 0 7 1").padStart(SearchStatements.MAX_MATCH_CHARS)
+
+        MatchOffsetHighlighter.highlightMatches(text, cut, text.toString(), 1, spanFactory)
+        assertEquals(0, text.getSpans(0, text.length, Any::class.java).size)
+
+        MatchOffsetHighlighter.highlightMatches(text, "1 0 7 8", text.toString(), 1, spanFactory)
+        assertEquals(1, text.getSpans(0, text.length, Any::class.java).size)
+    }
 
     @Test
     fun highlightingMatchEndingInMultibyteCharacter() {

@@ -49,9 +49,9 @@ import androidx.core.view.MenuCompat
 import androidx.core.view.MenuProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
+import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
@@ -67,10 +67,13 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNP
 import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.models.content
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
+import com.automattic.simplenote.models.saveAsNewNote
+import com.automattic.simplenote.models.whenAllStored
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
@@ -89,7 +92,6 @@ import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.automattic.simplenote.utils.SimplenoteMovementMethod
 import com.automattic.simplenote.utils.SpaceTokenizer
-import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView.OnTagAddedListener
 import com.automattic.simplenote.utils.TextHighlighter
@@ -99,6 +101,7 @@ import com.automattic.simplenote.utils.markdown.MarkdownPreviewRenderer
 import com.automattic.simplenote.utils.markdown.bindMissingWebViewButton
 import com.automattic.simplenote.utils.markdown.configureMarkdownPreview
 import com.automattic.simplenote.utils.markdown.loadMarkdownPreviewCss
+import com.automattic.simplenote.utils.withEntryChanges
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel.NoteEditorEvent
@@ -207,6 +210,7 @@ class NoteEditorFragment :
     private var mMatchOffsets: String? = null
     private var mSearchMatchIndexedContent: String? = null
     private val mSearchMatchCharacterLocations = SparseIntArray()
+    internal var mSearchMatchLocationIndex: MatchOffsetHighlighter.LocationIndex? = null
     private var mChecklistTyping: ChecklistTyping? = null
 
     // A remote update of the open note arrived while the history sheet was showing a revision in the editor.
@@ -248,6 +252,7 @@ class NoteEditorFragment :
 
     // Changes with each save of the editor, so a read can tell whether one happened meanwhile. Needs mSaveLock.
     private var mSaveCount = 0
+    private var mWidgetSaveCount = 0
 
     // The version of the newest SaveCopy. Anything that makes a copy older than the editor raises it, and a save of
     // an older copy stores nothing. Only the main thread changes it.
@@ -281,6 +286,7 @@ class NoteEditorFragment :
     private var mNoteEditorStreams: NoteEditorStreams? = null
     private var mTextVersion: Long = 0L
     private var mLinksDirty = false
+    @Volatile
     private var mHasActiveView = false
 
     @VisibleForTesting
@@ -562,23 +568,31 @@ class NoteEditorFragment :
                     return null
                 }
 
+                val currentContext = context ?: return null
                 val sortOrder = SortOrder.fromPreference(
-                    PrefUtils.getIntPref(requireContext(), PrefUtils.PREF_SORT_ORDER)
+                    PrefUtils.getIntPref(currentContext, PrefUtils.PREF_SORT_ORDER)
                 )
-                val result = mNoteEditorStreams!!.interlinkSuggestions(filter.toString(), sortOrder)
+                val result = mNoteEditorStreams?.interlinkSuggestions(filter.toString(), sortOrder)
 
                 if (result !is NoteQueryResult.Notes) {
                     return null
                 }
 
                 val cursor: Cursor = result.cursor
+                val viewContext = context
+                if (viewContext == null || !mHasActiveView) {
+                    cursor.close()
+                    return null
+                }
 
-                val heightAutocomplete = DisplayUtils.dpToPx(requireContext(), cursor.count * 48)
-                val heightDisplay = DisplayUtils.getDisplayPixelSize(requireContext()).y
+                val heightAutocomplete = DisplayUtils.dpToPx(viewContext, cursor.count * 48)
+                val heightDisplay = DisplayUtils.getDisplayPixelSize(viewContext).y
                 val heightDropdown = minOf(heightDisplay / 4, heightAutocomplete)
 
                 mActivity.runOnUiThread {
-                    mContentEditText!!.dropDownHeight = heightDropdown
+                    if (mHasActiveView) {
+                        mContentEditText?.dropDownHeight = heightDropdown
+                    }
                 }
                 return cursor
             }
@@ -624,6 +638,7 @@ class NoteEditorFragment :
         contentEditText.setOnChecklistErrorListener { error ->
             mCrashLogging.sendReport(error, emptyMap(), null)
         }
+        contentEditText.setOnUndoRedoStateChangedListener { _, _ -> activity?.prepareToolbarMenuAgain() }
         contentEditText.movementMethod = SimplenoteMovementMethod.getInstance()
         contentEditText.onFocusChangeListener = this
         contentEditText.setTextSize(TypedValue.COMPLEX_UNIT_SP, PrefUtils.getFontSize(requireContext()).toFloat())
@@ -632,6 +647,7 @@ class NoteEditorFragment :
         val tagInput: TagsMultiAutoCompleteTextView = rootView.findViewById(R.id.tag_input)
         mTagInput = tagInput
         tagInput.setBucketTag(mTagsBucket)
+        tagInput.doAfterTextChanged { if (tagInput.hasFocus() && !it.isNullOrEmpty()) endListPick() }
         tagInput.setDropDownBackgroundResource(R.drawable.bg_list_popup)
         tagInput.setTokenizer(SpaceTokenizer())
         tagInput.setAdapter(mTagAutocompleteAdapter!!)
@@ -751,29 +767,36 @@ class NoteEditorFragment :
             return getSearchMatchCharacterLocation(byteLocation)
         }
 
-        val defaultFirstLocation = MatchOffsetHighlighter.getFirstMatchLocation(
-            mContentEditText!!.text,
-            mMatchOffsets,
-            getSearchMatchIndexedContent()
-        )
-
-        return defaultFirstLocation
+        val byteLocation = MatchOffsetHighlighter.getFirstMatchByteLocation(mMatchOffsets)
+        return getSearchMatchCharacterLocation(byteLocation)
     }
 
     private fun getSearchMatchCharacterLocation(byteLocation: Int): Int {
-        val indexedContent = getSearchMatchIndexedContent()
         val cachedIndex = mSearchMatchCharacterLocations.indexOfKey(byteLocation)
         if (cachedIndex >= 0) {
             return mSearchMatchCharacterLocations.valueAt(cachedIndex)
         }
 
-        val characterLocation = MatchOffsetHighlighter.getCharacterLocation(
-            mContentEditText!!.text,
-            indexedContent,
-            byteLocation
-        )
+        val locationIndex = getSearchMatchLocationIndex()
+        val characterLocation = locationIndex?.getCharacterLocation(byteLocation) ?: 0
         mSearchMatchCharacterLocations.put(byteLocation, characterLocation)
         return characterLocation
+    }
+
+    private fun getSearchMatchLocationIndex(): MatchOffsetHighlighter.LocationIndex? {
+        mSearchMatchLocationIndex?.let { return it }
+
+        val content = mContentEditText?.text ?: return null
+        val indexedContent = getSearchMatchIndexedContent() ?: return null
+
+        val highlighterIndex = mHighlighter?.locationIndex
+        val locationIndex = if (highlighterIndex != null && highlighterIndex.matchesContentLength(content.length)) {
+            highlighterIndex
+        } else {
+            MatchOffsetHighlighter.LocationIndex.build(content, indexedContent)
+        }
+        mSearchMatchLocationIndex = locationIndex
+        return locationIndex
     }
 
     private fun getSearchMatchIndexedContent(): String? {
@@ -789,8 +812,14 @@ class NoteEditorFragment :
 
     private fun setMatchOffsets(matchOffsets: String?) {
         mMatchOffsets = matchOffsets
+        clearSearchMatchLocationCache()
+    }
+
+    private fun clearSearchMatchLocationCache() {
         mSearchMatchIndexedContent = null
         mSearchMatchCharacterLocations.clear()
+        mSearchMatchLocationIndex = null
+        mHighlighter?.clearLocationIndex()
     }
 
     private fun setScroll() {
@@ -877,6 +906,7 @@ class NoteEditorFragment :
         if (mContentEditText?.plainTextContent != mSyncedEditorContent) {
             saveNote()
         }
+        updateWidgetsAfterSaves()
 
         // A change merged without this editor would be lost under a save that isn't stored yet, so until then
         // onNoteSaved() is left to end it.
@@ -938,7 +968,8 @@ class NoteEditorFragment :
 
         val typedTag = mTagInput!!.text.toString()
         viewModel!!.update(note)
-        mTagInput!!.setText(typedTag)
+        // Setting text that has a space in it adds what stands before the space as a tag.
+        mTagInput!!.setText(typedTag.trimStart())
         mTagInput!!.setSelection(mTagInput!!.length())
     }
 
@@ -987,17 +1018,20 @@ class NoteEditorFragment :
             mIsCheckingStoredNote = true
             mSaveCount
         }
-        mNoteEditorStreams!!.loadNote(openNote.simperiumKey) { storedNote ->
-            synchronized(mSaveLock) { mIsCheckingStoredNote = false }
-            val isSavedSinceRead = synchronized(mSaveLock) { mSaveCount != saveCountBeforeRead }
-
-            if (isSavedSinceRead) {
-                // The editor saved during the read, which may predate that save.
-                showNoteChangedWhileAway()
-            } else if (storedNote == null || mNotesBucket.hasDeleted(openNote.simperiumKey)) {
-                closeDeletedNote(openNote.simperiumKey)
-            } else {
-                showStoredNoteChangedWhileAway(storedNote)
+        val key = openNote.simperiumKey
+        mNoteEditorStreams!!.loadNoteOrWhetherGone(key) { storedNote, isGone ->
+            // Held until the note is shown, so that no save makes the read an old one in between.
+            synchronized(mSaveLock) {
+                mIsCheckingStoredNote = false
+                when {
+                    // A logout empties the bucket, and what was read belongs to the account that left.
+                    mNotesBucket.resetCount != mResetCountAtLoad -> Unit
+                    // A save, a change heard of or another note in the pane meanwhile: the read may predate it.
+                    mSaveCount != saveCountBeforeRead || mNote !== openNote -> showNoteChangedWhileAway()
+                    isGone || mNotesBucket.hasDeleted(key) -> closeDeletedNote(key)
+                    // A note that is stored but too long to read is left as it is.
+                    storedNote != null -> showStoredNoteChangedWhileAway(storedNote)
+                }
             }
         }
     }
@@ -1015,15 +1049,19 @@ class NoteEditorFragment :
         }
 
         leaveRemovedNote(isDeletedForGood = true)
-        hostActivity.finish()
+        hostActivity.close()
     }
 
     private fun showStoredNoteChangedWhileAway(storedNote: Note) {
         val contentEditText = mContentEditText ?: return
 
-        if ((!isResumed && !isBehindPreviewTab()) || mIsLoadingNote ||
-            mNote?.simperiumKey != storedNote.simperiumKey
-        ) {
+        if (!isResumed && !isBehindPreviewTab()) {
+            // This read goes unshown, so a save must go on counting the editor as not having what changed elsewhere.
+            mIsCheckingStoredNote = true
+            return
+        }
+
+        if (mIsLoadingNote || mNote?.simperiumKey != storedNote.simperiumKey) {
             return
         }
 
@@ -1192,15 +1230,29 @@ class NoteEditorFragment :
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)")
     }
 
+    // The widgets last read the note when the editor opened, a new one while it was empty. Not on each save, which
+    // typing makes often.
+    private fun updateWidgetsAfterSaves() {
+        val saveCount = synchronized(mSaveLock) { mSaveCount }
+        if (saveCount != mWidgetSaveCount) {
+            mWidgetSaveCount = saveCount
+            // A save is stored in the background, maybe after this editor is destroyed.
+            val context = requireContext().applicationContext
+            mNotesBucket.whenAllStored { WidgetUtils.updateNoteWidgets(context) }
+        }
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
         mMarkdownPreviewRenderer.reset()
         mIsMarkdownDirty = true
         mHasActiveView = false
+        clearSearchMatchLocationCache()
         cancelLinkifyJob()
         // The link's action bar belongs to the activity, which can stay when this editor goes.
         mActionMode?.finish()
         mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
+        mContentEditText?.setOnUndoRedoStateChangedListener(null)
         removeWindowFocusListener()
         removeKeyboardStateFocusListener()
     }
@@ -1287,8 +1339,17 @@ class NoteEditorFragment :
     }
 
     internal fun handleEditorMenuItemSelected(item: MenuItem): Boolean {
+        endListPick()
         val anchorView = snackbarAnchorView()
         return when (item.itemId) {
+            R.id.menu_undo -> {
+                undo()
+                true
+            }
+            R.id.menu_redo -> {
+                redo()
+                true
+            }
             R.id.menu_checklist -> {
                 insertChecklist()
                 true
@@ -1362,7 +1423,13 @@ class NoteEditorFragment :
                 true
             }
             R.id.menu_delete -> {
-                NoteUtils.showDialogDeletePermanently(requireActivity(), mNote)
+                // The menu can predate a restore made elsewhere.
+                val note = mNote?.let { readSettingsChangedElsewhere(it) }
+                if (note?.isDeleted == false) {
+                    requireActivity().invalidateOptionsMenu()
+                } else {
+                    NoteUtils.showDialogDeletePermanently(requireActivity(), note)
+                }
                 true
             }
             R.id.menu_trash -> {
@@ -1371,7 +1438,7 @@ class NoteEditorFragment :
                 }
 
                 HapticFeedbackUtils.performConfirm(anchorView)
-                deleteNote()
+                deleteNote(isTrashing = item.title?.toString() != getString(R.string.restore))
                 true
             }
             android.R.id.home -> {
@@ -1380,7 +1447,7 @@ class NoteEditorFragment :
                     return false
                 }
 
-                requireActivity().finish()
+                closeEditor()
                 true
             }
             else -> false
@@ -1410,7 +1477,8 @@ class NoteEditorFragment :
     internal fun prepareEditorMenu(
         menu: Menu,
         isPreviewMode: Boolean,
-        context: Context = requireActivity()
+        context: Context = requireActivity(),
+        isSyncStatusChipVisible: Boolean = false
     ) {
         DrawableUtils.tintMenuWithAttribute(context, menu, R.attr.toolbarIconColor)
 
@@ -1426,11 +1494,46 @@ class NoteEditorFragment :
             val deleteItem = menu.findItem(R.id.menu_delete)
             val trashItem = menu.findItem(R.id.menu_trash)
             val checklistItem = menu.findItem(R.id.menu_checklist)
+            val undoItem = menu.findItem(R.id.menu_undo)
+            val redoItem = menu.findItem(R.id.menu_redo)
             mChecklistMenuItem = checklistItem
             mInformationMenuItem = infoItem
 
             val isPreview = isPreviewMode || (mMarkdown != null && mMarkdown!!.visibility == View.VISIBLE)
             val note = mNote
+
+            val isEditable = !isPreview && note != null && !note.isDeleted
+            val canUndo = isEditable && mContentEditText?.canUndo == true
+            val canRedo = isEditable && mContentEditText?.canRedo == true
+            val hideUndoRedoForSyncChip = isSyncStatusChipVisible &&
+                !DisplayUtils.isLargeScreen(context) &&
+                (!isEditable || (!canUndo && !canRedo))
+
+            if (hideUndoRedoForSyncChip) {
+                undoItem?.isVisible = false
+                redoItem?.isVisible = false
+            } else if (activity is NoteEditorActivity) {
+                undoItem?.isVisible = true
+                redoItem?.isVisible = true
+            }
+
+            // A narrow toolbar has no room for both buttons beside the sync chip's label.
+            if (activity is NoteEditorActivity) {
+                val isCrowded = isSyncStatusChipVisible &&
+                    context.resources.configuration.screenWidthDp < MIN_WIDTH_DP_FOR_CHIP_AND_UNDO_REDO
+                val showAsAction = if (isCrowded) MenuItem.SHOW_AS_ACTION_NEVER else MenuItem.SHOW_AS_ACTION_ALWAYS
+                undoItem?.setShowAsAction(showAsAction)
+                redoItem?.setShowAsAction(showAsAction)
+            }
+
+            undoItem?.let {
+                it.isEnabled = canUndo
+                DrawableUtils.setMenuItemAlpha(it, if (canUndo) 1.0 else 0.3)
+            }
+            redoItem?.let {
+                it.isEnabled = canRedo
+                DrawableUtils.setMenuItemAlpha(it, if (canRedo) 1.0 else 0.3)
+            }
 
             if (note != null) {
                 infoItem.isVisible = true
@@ -1480,7 +1583,23 @@ class NoteEditorFragment :
             }
         }
     }
+    // Keyboard shortcuts call this, shareNote() and showHistory() past the menu, so each refuses what its item does.
+    private val isNoteTrashed: Boolean
+        get() = mNote?.isDeleted == true
+
+    fun undo() {
+        mContentEditText?.onTextContextMenuItem(android.R.id.undo)
+    }
+
+    fun redo() {
+        mContentEditText?.onTextContextMenuItem(android.R.id.redo)
+    }
+
     fun insertChecklist() {
+        if (isNoteTrashed || mMarkdown?.visibility == View.VISIBLE) {
+            return
+        }
+
         DrawableUtils.startAnimatedVectorDrawable(mChecklistMenuItem?.icon)
 
         try {
@@ -1517,12 +1636,22 @@ class NoteEditorFragment :
         }
     }
 
-    private fun deleteNote() {
+    // [isTrashing] is what the menu said: the note can have been trashed or restored elsewhere since.
+    private fun deleteNote(isTrashing: Boolean) {
         // Flush pending edits before the trash write moves to the IO dispatcher, so the
         // onPause save that follows finish() has nothing left to race it with.
         saveNote()
-        NoteUtils.deleteNote(mNote, activity)
-        requireActivity().finish()
+        NoteUtils.deleteNote(mNote, activity, isTrashing)
+        closeEditor()
+    }
+
+    private fun closeEditor() {
+        val hostActivity = requireActivity()
+        if (hostActivity is NoteEditorActivity) {
+            hostActivity.close()
+        } else {
+            hostActivity.finish()
+        }
     }
 
     fun clearMarkdown() {
@@ -1555,7 +1684,7 @@ class NoteEditorFragment :
     }
 
     fun shareNote() {
-        if (mNote != null) {
+        if (mNote != null && !isNoteTrashed) {
             mContentEditText?.clearFocus()
             showShareSheet()
             AnalyticsTracker.track(
@@ -1568,12 +1697,13 @@ class NoteEditorFragment :
 
     fun showHistory() {
         // Until the load ends, mNote is still the note the pane is leaving.
-        if (mIsLoadingNote) {
+        if (mIsLoadingNote || isNoteTrashed) {
             return
         }
 
         if (mNote != null && hasOlderVersions(mNote!!)) {
             mContentEditText?.clearFocus()
+            mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
             mHistoryTimeoutHandler?.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
             showHistorySheet()
         } else {
@@ -1738,7 +1868,8 @@ class NoteEditorFragment :
             note.content = content
         }
 
-        refreshContent(true)
+        // A stopped editor with nothing typed has nothing to save, and a later change can be stored by now.
+        refreshContent(true, saveUpdate = hasUnsavedTyping || !mIsStopped)
     }
 
     /**
@@ -1834,9 +1965,15 @@ class NoteEditorFragment :
         return endsHistoryPreview
     }
 
+    fun isShowingNote(): Boolean = mNote != null && !isPlaceholderVisible()
+
+    private fun endListPick() {
+        (activity as? NotesActivity)?.endListPick()
+    }
+
     // True while the user is typing in this editor: its content or tag field has the focus.
     fun isEditing(): Boolean {
-        if (mNote == null || isPlaceholderVisible()) {
+        if (!isShowingNote()) {
             return false
         }
 
@@ -1877,7 +2014,7 @@ class NoteEditorFragment :
             if (areEditsKeptElsewhere()) {
                 storeKeptEdits(note, content, mIsMarkdownEnabled)
             } else {
-                saveAsNewNote(note, content)
+                mNotesBucket.saveAsNewNote(note, content)
             }
             R.string.note_deleted_elsewhere_edits_saved_as_new_note
         } else {
@@ -1893,17 +2030,6 @@ class NoteEditorFragment :
         mTagInput?.clearFocus()
         DisplayUtils.hideKeyboard(mContentEditText)
         Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
-    }
-
-    private fun saveAsNewNote(deletedNote: Note, content: String) {
-        val newNote = mNotesBucket.newObject()
-        newNote.content = content
-        newNote.creationDate = Calendar.getInstance()
-        newNote.modificationDate = newNote.creationDate
-        // A collaborator is an email tag. Keeping it would share the note again after someone deleted it for good.
-        newNote.tags = deletedNote.tags.filterNot { StrUtils.isEmail(it) }
-        newNote.isMarkdownEnabled = deletedNote.isMarkdownEnabled
-        newNote.save()
     }
 
     /**
@@ -1946,6 +2072,7 @@ class NoteEditorFragment :
             } else {
                 mNote!!.content
             }
+            clearSearchMatchLocationCache()
             contentEditText.setText(displayContent)
             markLinksDirty()
             // Set the scroll position after the note's content has been rendered
@@ -2081,6 +2208,10 @@ class NoteEditorFragment :
         mIsMarkdownDirty = true
         mHasTypedSinceShown = true
         markLinksDirty()
+        // Without the focus it is the editor that changes its text.
+        if (mContentEditText?.hasFocus() == true) {
+            endListPick()
+        }
 
         // When text changes, start timer that will fire after AUTOSAVE_DELAY_MILLIS passes
         scheduleAutosave()
@@ -2100,6 +2231,8 @@ class NoteEditorFragment :
             activity?.let { currentActivity ->
                 currentActivity.intent.removeExtra(ARG_MATCH_OFFSETS)
             }
+        } else {
+            clearSearchMatchLocationCache()
         }
 
         (activity as? NoteEditorActivity)?.onSearchMatchesCleared()
@@ -2238,30 +2371,6 @@ class NoteEditorFragment :
         mIsKeyboardVisible = false
 
         registerKeyboardStateFocusListener()
-
-        ViewCompat.setWindowInsetsAnimationCallback(
-            mRootView!!,
-            object : WindowInsetsAnimationCompat.Callback(
-                WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE
-            ) {
-                override fun onProgress(
-                    insets: WindowInsetsCompat,
-                    runningAnimations: List<WindowInsetsAnimationCompat>
-                ): WindowInsetsCompat {
-                    return insets
-                }
-
-                override fun onEnd(animation: WindowInsetsAnimationCompat) {
-                    super.onEnd(animation)
-                    if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
-                        mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
-                        if (isResumed && mContentEditText != null && mContentEditText!!.hasWindowFocus()) {
-                            mKeyboardState.commitPendingDismissal()
-                        }
-                    }
-                }
-            }
-        )
 
         ViewCompat.setOnApplyWindowInsetsListener(mRootView!!) { _, windowInsets ->
             val isKeyboardVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
@@ -2408,6 +2517,10 @@ class NoteEditorFragment :
         }
 
         if (!isAdded) return
+        if (isOpenWithoutPasscode()) {
+            (activity as? NoteEditorActivity)?.askForPasscodeIfResumedWithoutIt()
+            return
+        }
         val manager = parentFragmentManager
 
         val ft = manager.beginTransaction()
@@ -2417,9 +2530,13 @@ class NoteEditorFragment :
         }
         ft.addToBackStack(null)
 
+        val noteKey = mNote?.simperiumKey
+        if (noteKey.isNullOrEmpty()) {
+            return
+        }
+
         // Create and show the dialog.
-        val wpDialogFragment = WordPressDialogFragment()
-        wpDialogFragment.setNote(mNote)
+        val wpDialogFragment = WordPressDialogFragment.newInstance(noteKey)
         wpDialogFragment.show(ft, WordPressDialogFragment.DIALOG_TAG)
     }
 
@@ -2465,6 +2582,7 @@ class NoteEditorFragment :
             showNoteAfterHistory()
         }
         mIsHistoryPreviewActive = false
+        mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         dismissBottomSheet(findHistoryBottomSheet())
     }
 
@@ -2479,6 +2597,7 @@ class NoteEditorFragment :
         // another note, it holds that other note, and saving it would write the revision there.
         val isRevisionShown = mIsHistoryPreviewActive
         mIsHistoryPreviewActive = false
+        mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         dismissBottomSheet(findHistoryBottomSheet())
         // The restored revision is the user's choice even when it matches the text the editor last saved.
         mSyncedEditorContent = null
@@ -3177,6 +3296,7 @@ class NoteEditorFragment :
                         null
                     }
                     mMerge = addEditorTextTo(note)?.let {
+                        note.isTextFromEditor = true
                         Merge(note, it, note.content, storedProperties, unstored, ghost)
                     }
                 }
@@ -3297,7 +3417,7 @@ class NoteEditorFragment :
         val kept = if (content == null) textForNewNote(merge, typed, note) else typed
         if (!isOpen) {
             if (content == null) {
-                saveAsNewNote(note, kept)
+                mNotesBucket.saveAsNewNote(note, kept)
             }
             return
         }
@@ -3316,13 +3436,10 @@ class NoteEditorFragment :
     private fun textForNewNote(merge: Merge, typed: String, note: Note): String {
         val own = carryEdits(merge.editorContent, typed, merge.content)
         if (own == null && merge.content != note.content) {
-            saveAsNewNote(note, merge.content)
+            mNotesBucket.saveAsNewNote(note, merge.content)
         }
         return own ?: typed
     }
-
-    private val Ghost?.content: String
-        get() = this?.diffableValue?.optString(Note.CONTENT_PROPERTY).orEmpty()
 
     // The bucket couldn't merge and left the note without the change. Saving it as it is would undo the change on
     // every device, so the note takes what the change did.
@@ -3360,15 +3477,6 @@ class NoteEditorFragment :
             properties.put(name, if (isList) withEntryChanges(current, old, new) else new)
         }
         mNotesBucket.schema.update(note, properties)
-    }
-
-    private fun withEntryChanges(current: JSONArray, before: JSONArray, after: JSONArray): JSONArray {
-        fun entries(array: JSONArray) = List(array.length()) { array.getString(it) }
-
-        val old = entries(before)
-        val new = entries(after)
-        val kept = entries(current).filterNot { it in old && it !in new }
-        return JSONArray(kept + new.filterNot { it in old || it in kept })
     }
 
     // Returns the editor's text if it went into [note].
@@ -3502,6 +3610,12 @@ class NoteEditorFragment :
 
         updateShareSheet()
         reloadHistoryOfRebuiltSheet()
+
+        // A change stored after this note was read and before the editor heard of changes is reported by nothing.
+        // Until it hears of them, onResume() or onStart() is still to come, and reads the note again.
+        if (mNoteEditorStreams!!.isCollectingChanges) {
+            showNoteChangedWhileAway()
+        }
     }
 
     private fun onNoteMissing(hostActivity: Activity) {
@@ -3512,7 +3626,7 @@ class NoteEditorFragment :
             mContentEditText!!.addTextChangedListener(this)
             setPlaceholderVisible(true)
         } else {
-            hostActivity.finish()
+            closeEditor()
         }
     }
 
@@ -3642,6 +3756,7 @@ class NoteEditorFragment :
         private const val STATE_REMOTE_UPDATE_DURING_HISTORY = "state_remote_update_during_history"
         private const val STATE_SHARE_SHEET_NOTE_KEY = "state_share_sheet_note_key"
         private const val AUTOSAVE_DELAY_MILLIS = 2000L
+        private const val MIN_WIDTH_DP_FOR_CHIP_AND_UNDO_REDO = 480
         private const val MAX_REVISIONS = 30
         private const val PUBLISH_TIMEOUT = 20000L
         private const val HISTORY_TIMEOUT = 10000L

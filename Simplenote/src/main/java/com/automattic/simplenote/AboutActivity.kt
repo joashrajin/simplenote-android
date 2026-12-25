@@ -13,10 +13,10 @@ import androidx.activity.compose.setContent
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.net.toUri
+import androidx.core.text.HtmlCompat
 import com.automattic.simplenote.compose.AboutLink
 import com.automattic.simplenote.compose.AboutScreen
 import com.automattic.simplenote.utils.BrowserUtils
-import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SystemBarUtils
 import com.automattic.simplenote.utils.ThemeUtils
@@ -104,7 +104,12 @@ open class AboutActivity : AppCompatActivity() {
         // Theme.Simplestyle.About still parents MaterialComponents, so this renders the M2
         // MaterialAlertDialog (like the browser-error dialogs on this screen), not our M3 overlay.
         val dialog = MaterialAlertDialogBuilder(this)
-            .setMessage(HtmlCompat.fromHtml(String.format(item, "<span style=\"color:#", accent, "\">", "</span>")))
+            .setMessage(
+                HtmlCompat.fromHtml(
+                    String.format(item, "<span style=\"color:#", accent, "\">", "</span>"),
+                    HtmlCompat.FROM_HTML_MODE_LEGACY,
+                )
+            )
             .show()
         val handler = Handler(Looper.getMainLooper())
         val dismiss = Runnable {

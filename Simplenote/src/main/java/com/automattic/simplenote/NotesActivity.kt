@@ -40,6 +40,7 @@ import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.os.BundleCompat
+import androidx.core.text.HtmlCompat
 import androidx.core.view.GravityCompat
 import androidx.core.view.MenuCompat
 import androidx.core.view.ViewCompat
@@ -91,7 +92,6 @@ import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DisplayUtils.disableScreenshotsIfLocked
 import com.automattic.simplenote.utils.DrawableUtils
-import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
@@ -635,7 +635,8 @@ class NotesActivity :
             getString(
                 R.string.dialog_already_logged_in_message,
                 "<b>$email</b>"
-            )
+            ),
+            HtmlCompat.FROM_HTML_MODE_LEGACY
         )
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_already_logged_in_title)
@@ -1943,7 +1944,8 @@ class NotesActivity :
                     "<font color=\"%s\">%s</font>",
                     hintHexColor,
                     TextUtils.htmlEncode(hintText)
-                )
+                ),
+                HtmlCompat.FROM_HTML_MODE_LEGACY
             )
         )
     }

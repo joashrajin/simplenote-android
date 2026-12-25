@@ -1380,7 +1380,8 @@ class NoteEditorFragment :
 
     /** What the editor of another layout needs to go on with the typing here, or null if nobody types in the note. */
     fun typingState(): Bundle? {
-        if (isPlaceholderVisible() || isBehindPreviewTab() || isTabletMarkdownVisible()) {
+        // The cursor in a version that History shows isn't one in the note.
+        if (isPlaceholderVisible() || isBehindPreviewTab() || isTabletMarkdownVisible() || isHistoryPreviewActive()) {
             return null
         }
         return currentTypingState()?.takeIf { it.hasFocus }?.let { state -> Bundle().also(state::writeTo) }

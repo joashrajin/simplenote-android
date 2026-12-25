@@ -7,6 +7,7 @@ import android.os.Looper
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.SeekBar
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.core.graphics.Insets
@@ -18,6 +19,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.viewpager.widget.ViewPager
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.widgets.SimplenoteEditText
 import org.junit.After
@@ -353,6 +355,41 @@ class KeepsTypingAfterRotationTest {
         assertNotTyping(editor)
     }
 
+    // The cursor is one in the version that History shows, not in the note.
+    @Test
+    fun turningToOnePaneUnderHistoryTakesNoFocus() {
+        val list = openPane()
+        type(list, 6)
+        openOlderVersion(list)
+
+        val editor = turnToOnePane(list)
+
+        assertNotTyping(editor)
+    }
+
+    @Test
+    fun turningToTwoPanesUnderHistoryTakesNoFocus() {
+        val list = openPane()
+        val editor = turnToOnePane(list)
+        type(editor, 6)
+        openOlderVersion(editor)
+
+        turnToTwoPanes(list, editor)
+
+        assertNotTyping(list)
+    }
+
+    @Test
+    fun aPaneRebuiltAsOnePaneUnderHistoryTakesNoFocus() {
+        val list = openPane()
+        type(list, 6)
+        openOlderVersion(list)
+
+        val editor = openEditorOf(rebuildAsOnePane(list))
+
+        assertNotTyping(editor)
+    }
+
     @Test
     fun turningToTwoPanesKeepsTheCursorTheSelectionAndTheKeyboard() {
         val list = openPane()
@@ -593,6 +630,22 @@ class KeepsTypingAfterRotationTest {
         editor.windowFocusChanged(true)
         waitUntil("the new note takes the focus") { content(editor).hasFocus() }
         waitUntil("the keyboard comes up") { isKeyboardAskedFor() }
+    }
+
+    /** The sheet is shown as a keyboard's user sees it, whose focus stays in the note. */
+    private fun openOlderVersion(controller: ActivityController<out AppCompatActivity>) {
+        val editor = editorFragment(controller)
+        val sheet = HistoryBottomSheetDialog()
+        sheet.show(editor.parentFragmentManager, ReflectionHelpers.getField<Note>(editor, "mNote"))
+        val olderVersion = Note(KEY).apply {
+            content = "An older version of the note"
+            modificationDate = Calendar.getInstance()
+        }
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderVersion)))
+        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        idle()
+        assertEquals("An older version of the note", content(controller).text.toString())
+        assertTrue(content(controller).hasFocus())
     }
 
     private fun openMarkdownEditor(): ActivityController<NoteEditorActivity> {

@@ -18,7 +18,6 @@
     <string name="log_in">Log in</string>
     <string name="log_out">Log out</string>
     <string name="words">Words</string>
-    <string name="invalid_tag">Invalid Tag</string>
     <string name="tag_added_as_collaborator">%1$s added as a collaborator.</string>
     <string name="edit_tags">Edit Tags</string>
     <string name="rename_tag">Rename Tag</string>
@@ -139,6 +138,8 @@
     <string name="undo">Undo</string>
     <string name="note_deleted">Note trashed.</string>
     <string name="notes_trashed">Notes trashed.</string>
+    <string name="note_restored">%d note restored</string>
+    <string name="notes_restored">%d notes restored</string>
 
     <!-- welcome note for new users -->
     <string name="welcome_note">Welcome to Simplenote Android!\nOpen this note for instructions.\n\nTo create a new note, tap the \"New Note\" button with the plus icon.\n\nTo search your notes, tap the \"Search\" button with the magnifying glass icon and enter any text. Simplenote will show you recent searches initially and suggested searches while entering text. Notes matching the entered text will be shown once the search is submitted.\n\nGot a really important note? Pin it to the top of the note list. You can pin a note in two ways. Long-press the note in the list and tap the \"Pin to top\" button with the pin icon. Tap the \"More Options\" button with the three vertical dots icon while viewing a note and check the \"Pin\" box.\n\nUse tags to help organize your notes. Create a tag in either the \"Edit Tags\" screen using the \"Add Tag\" button or the \"Add tag&#8230;\" field at the bottom of a note. You can also add an email address as a tag to share a note with someone.\n\nEasily share notes with other Android apps by tapping \"Share\" in the \"More Options\" menu while viewing a note.\n\nDeleted notes go in the trash. You can restore them if you want, or empty the trash to get rid of them forever.\n\nYou can access your notes on the web and your other devices. Go to http://simplenote.com to get started.\n\nWe hope you enjoy using Simplenote!</string>
@@ -256,6 +257,9 @@
     <string name="select_note">Select Note</string>
     <string name="log_in_add_widget">Log in to add this widget</string>
     <string name="log_in_use_widget">Log in to use widget</string>
+    <string name="restored_notes_notice">Some notes here haven\'t synced. Log in as %1$s to keep them. Logging in with another account removes them.</string>
+    <string name="restored_notes_notice_no_email">Some notes here haven\'t synced. Logging in removes them.</string>
+    <string name="restored_notes_log_in_here">Please log in on this screen</string>
     <string name="note_widget_description">View and open a pinned note from your home screen.</string>
     <string name="note_list_widget_description">Browse recent notes and create a new note from your home screen.</string>
     <string name="note_widget_preview_title">To-Do List</string>
@@ -405,13 +409,10 @@
     <string name="item_action_note_new" translatable="false">@string/new_note</string>
     <string name="item_action_open_search">Open Search</string>
     <string name="item_action_show_history">Show History</string>
-    <string name="item_action_show_history_edit_error">Select Edit tab to show history</string>
     <string name="item_action_show_history_error">Select a note to show history</string>
     <string name="item_action_show_information">Show Information</string>
-    <string name="item_action_show_information_edit_error">Select Edit tab to show information</string>
     <string name="item_action_show_information_error">Select a note to show information</string>
     <string name="item_action_show_share">Show Share</string>
-    <string name="item_action_show_share_edit_error">Select Edit tab to show share</string>
     <string name="item_action_show_share_error">Select a note to show share</string>
     <string name="item_action_toggle_checklist" translatable="false">@string/toggle_checklist</string>
     <string name="item_action_toggle_checklist_edit_error">Select Edit tab to toggle checklist</string>

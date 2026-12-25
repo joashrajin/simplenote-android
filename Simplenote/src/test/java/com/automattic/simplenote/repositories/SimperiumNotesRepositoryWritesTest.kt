@@ -304,11 +304,22 @@ class SimperiumNotesRepositoryWritesTest {
     @Test
     fun permanentlyDeleteDeletesTheBucketObject() = runTest {
         val note = mock<Note>()
+        whenever(note.isDeleted).thenReturn(true)
         whenever(notesBucket.get("key1")).thenReturn(note)
 
         repository.permanentlyDelete("key1")
 
         verify(note).delete()
+    }
+
+    @Test
+    fun permanentlyDeleteKeepsANoteThatIsNotInTheTrash() = runTest {
+        val note = mock<Note>()
+        whenever(notesBucket.get("key1")).thenReturn(note)
+
+        repository.permanentlyDelete("key1")
+
+        verify(note, never()).delete()
     }
 
     @Test
@@ -323,6 +334,7 @@ class SimperiumNotesRepositoryWritesTest {
     fun permanentlyDeleteMissingFromTheBucketFallsBackToTheObjectStoreScan() = runTest {
         whenever(notesBucket.get("key1")).thenThrow(BucketObjectMissingException())
         val ghostless = noteWithKey("key1")
+        whenever(ghostless.isDeleted).thenReturn(true)
         objectStoreWith(ghostless)
 
         repository.permanentlyDelete("key1")

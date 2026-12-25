@@ -65,6 +65,7 @@ import org.junit.runner.RunWith
 import org.mockito.MockedStatic
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doSuspendableAnswer
@@ -73,6 +74,7 @@ import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.stub
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
@@ -359,6 +361,69 @@ class PreferencesFragmentTest {
             authUtils.verify { AuthUtils.logOut(any()) }
         }
         assertTrue(activity.isFinishing)
+    }
+
+    // Building Settings for the first time saves the Theme default. That is no theme change, so the screen must still
+    // be there for what it asked for.
+    @Test
+    fun theFirstVisitKeepsTheFileToExportTo() {
+        forgetTheTheme()
+        val alpha = note("a", "Alpha")
+        notesRepository.stub { onBlocking { allNotesForExport() } doReturn listOf(alpha) }
+        val file = tempFolder.newFile("export.json")
+        launch()
+        click("pref_key_export")
+
+        deliverAfterStop(Uri.fromFile(file))
+        awaitToast()
+
+        assertEquals("a", JSONObject(file.readText()).getJSONArray("activeNotes").getJSONObject(0).getString("id"))
+    }
+
+    @Test
+    fun theFirstVisitKeepsTheFileToImport() {
+        forgetTheTheme()
+        val note = mock<Note> { on { tags } doReturn arrayListOf() }
+        whenever(notesRepository.noteForImport("imported note\n")).thenReturn(note)
+        launch()
+        click("pref_key_import")
+
+        deliverAfterStop(fileUri("notes.txt", "imported note"))
+        awaitToast()
+
+        assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun theFirstVisitKeepsTheFileForUnsyncedNotes() {
+        forgetTheTheme()
+        val alpha = note("a", "Alpha", isNew = true)
+        notesRepository.stub {
+            onBlocking { hasUnsyncedNotes() } doReturn true
+            onBlocking { allNotesForExport() } doReturn listOf(alpha)
+        }
+        val file = tempFolder.newFile("unsynced.json")
+        mockStatic(AuthUtils::class.java).use {
+            launch(needsAuthorization = false)
+            click("pref_key_authenticate")
+            idle()
+            latestAlertDialog().button(AlertDialog.BUTTON_NEUTRAL).performClick()
+            idle()
+
+            deliverAfterStop(Uri.fromFile(file))
+            awaitToast()
+        }
+
+        assertEquals("a", JSONObject(file.readText()).getJSONArray("activeNotes").getJSONObject(0).getString("id"))
+    }
+
+    @Test
+    fun theFirstVisitStaysForTheLoginItStarted() {
+        forgetTheTheme()
+        launch(needsAuthorization = true)
+        click("pref_key_authenticate")
+
+        deliverAfterStop(Uri.EMPTY)
     }
 
     @Test
@@ -663,6 +728,109 @@ class PreferencesFragmentTest {
                 "condensed_list_preference",
             )
         }
+    }
+
+    // Behaviour the Compose settings screen has to keep
+
+    @Test
+    fun firstOpenSavesTheXmlDefaults() {
+        val stored = PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+        // ScreenshotHarness.applyStyle stores a theme; drop it so this is a first open for every key.
+        stored.edit().remove(PrefUtils.PREF_THEME).commit()
+        val keys = listOf(PrefUtils.PREF_DETECT_LINKS, PrefUtils.PREF_THEME, FONT_SIZE_KEY, PrefUtils.PREF_SORT_ORDER)
+        keys.forEach { assertFalse(it, stored.contains(it)) }
+
+        launch()
+
+        assertTrue(stored.getBoolean(PrefUtils.PREF_DETECT_LINKS, false))
+        assertEquals("2", stored.getString(PrefUtils.PREF_THEME, null))
+        assertEquals("16", stored.getString(FONT_SIZE_KEY, null))
+        assertEquals("0", stored.getString(PrefUtils.PREF_SORT_ORDER, null))
+    }
+
+    @Test
+    fun firstOpenKeepsValuesAlreadyStored() {
+        val stored = PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+        stored.edit()
+            .putBoolean(PrefUtils.PREF_DETECT_LINKS, false)
+            .putString(FONT_SIZE_KEY, "20")
+            .putString(PrefUtils.PREF_SORT_ORDER, PrefUtils.ALPHABETICAL_ASCENDING.toString())
+            .commit()
+
+        launch()
+
+        assertFalse(stored.getBoolean(PrefUtils.PREF_DETECT_LINKS, true))
+        assertEquals("20", stored.getString(FONT_SIZE_KEY, null))
+        assertEquals(PrefUtils.ALPHABETICAL_ASCENDING.toString(), stored.getString(PrefUtils.PREF_SORT_ORDER, null))
+    }
+
+    @Test
+    fun fontDetectLinksAndSortTagsChangesSendNoAnalytics() {
+        launch()
+        val font = preference<ListPreference>(FONT_SIZE_KEY)
+        val detectLinks = preference<SwitchPreferenceCompat>(PrefUtils.PREF_DETECT_LINKS)
+        val sortTags = preference<SwitchPreferenceCompat>(PrefUtils.PREF_SORT_TAGS_ALPHA)
+
+        assertTrue(font.callChangeListener("20"))
+        font.value = "20"
+        assertTrue(detectLinks.callChangeListener(false))
+        detectLinks.isChecked = false
+        assertTrue(sortTags.callChangeListener(true))
+        sortTags.isChecked = true
+        idle()
+
+        val stored = PreferenceManager.getDefaultSharedPreferences(activity)
+        assertEquals("20", stored.getString(FONT_SIZE_KEY, null))
+        assertFalse(stored.getBoolean(PrefUtils.PREF_DETECT_LINKS, true))
+        assertTrue(stored.getBoolean(PrefUtils.PREF_SORT_TAGS_ALPHA, false))
+        analytics.verify({ AnalyticsTracker.track(any(), anyOrNull(), anyOrNull()) }, never())
+        analytics.verify({ AnalyticsTracker.track(any(), anyOrNull(), anyOrNull(), anyOrNull()) }, never())
+        analytics.verify({ AnalyticsTracker.track(any()) }, never())
+        analytics.verify({ AnalyticsTracker.track(any(), anyOrNull<Map<String, *>>()) }, never())
+    }
+
+    // The link in the summary is not what opens the page: the preference's XML intent opens it from anywhere on the
+    // row, and the fragment sets no click listener of its own.
+    @Test
+    fun theWholeCookieRowOpensTheCookiePolicy() {
+        launch()
+        val cookies = preference<Preference>("pref_key_analytics_enabled_summary")
+        assertNull(cookies.onPreferenceClickListener)
+
+        cookies.performClick()
+
+        val started = shadowOf(activity).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, started.action)
+        assertEquals(Uri.parse("https://automattic.com/cookies"), started.data)
+    }
+
+    @Test
+    fun authorizedStatusLeavesTheAccountEmailSummaryAsItWas() {
+        user.stub { on { email } doReturn null }
+        launch(needsAuthorization = true)
+        val authenticate = preference<Preference>("pref_key_authenticate")
+        assertNull(authenticate.summary)
+
+        user.stub { on { email } doReturn EMAIL }
+        fragment.onUserStatusChange(User.Status.AUTHORIZED)
+        idle()
+
+        assertEquals(activity.getString(R.string.log_out), authenticate.title)
+        assertNull(authenticate.summary)
+    }
+
+    // NotesActivity registers both listeners in onCreate only. Settings replaces them and never clears or hands them
+    // back, so Simperium keeps calling the fragment after Settings closes.
+    @Test
+    fun simperiumListenersStayWithTheFragmentAfterSettingsCloses() {
+        launch()
+
+        controller.pause().stop().destroy()
+
+        verify(simperium).setUserStatusChangeListener(fragment)
+        verify(simperium).setOnUserCreatedListener(fragment)
+        verify(simperium, times(1)).setUserStatusChangeListener(anyOrNull())
+        verify(simperium, times(1)).setOnUserCreatedListener(anyOrNull())
     }
 
     // Document results
@@ -1106,6 +1274,23 @@ class PreferencesFragmentTest {
         idle()
     }
 
+    private fun forgetTheTheme() {
+        PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext()).edit()
+            .remove(PrefUtils.PREF_THEME)
+            .commit()
+    }
+
+    /** Answers the last request the way a picker does: while the screen is stopped, then it comes back. */
+    private fun deliverAfterStop(uri: Uri) {
+        val request = shadowOf(activity).nextStartedActivityForResult.intent
+        controller.pause().stop()
+        shadowOf(activity).receiveResult(request, Activity.RESULT_OK, Intent().setData(uri))
+        controller.restart()
+        assertFalse("Settings was rebuilt and lost the result", activity.isFinishing)
+        controller.start().resume()
+        idle()
+    }
+
     // Imports resolve their type through the content resolver, so they are served by a content provider.
     private fun fileUri(name: String, content: String): Uri {
         tempFolder.newFile(name).writeText(content)
@@ -1165,6 +1350,7 @@ class PreferencesFragmentTest {
     private companion object {
         const val EMAIL = "user@example.com"
         const val TOKEN = "token"
+        const val FONT_SIZE_KEY = "pref_key_font_size"
         const val DOCUMENTS_AUTHORITY = "com.automattic.simplenote.test.documents"
         const val IMPORT_TIMEOUT_SECONDS = 5L
         val COMPONENT_PACKAGE =

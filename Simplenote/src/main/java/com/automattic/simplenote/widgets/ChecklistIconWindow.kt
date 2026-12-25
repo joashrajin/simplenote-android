@@ -5,6 +5,7 @@ import android.graphics.drawable.Drawable
 import android.text.Editable
 import android.text.Layout
 import android.text.Spannable
+import android.text.style.CharacterStyle
 import android.text.style.ScaleXSpan
 
 /**
@@ -152,7 +153,9 @@ class ChecklistIconWindow(private val context: Context) {
         }
 
         val lineCount = layout.lineCount
-        val stretch = ScaleXSpan(PAST_THE_LINE_WIDTH)
+        // Wrapped, so that it is no ParcelableSpan: with a keyboard that follows the text, TextView takes one that
+        // comes or goes for a change of the text, and scrolls to the cursor when the keyboard ends its next batch.
+        val stretch = CharacterStyle.wrap(ScaleXSpan(PAST_THE_LINE_WIDTH))
         return try {
             editable.setSpan(stretch, at, at + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             layout.lineCount != lineCount

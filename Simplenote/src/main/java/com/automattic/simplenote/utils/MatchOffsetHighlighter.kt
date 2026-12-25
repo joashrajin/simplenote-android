@@ -7,6 +7,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
 import com.automattic.simplenote.widgets.SimplenoteEditText
+import com.simperium.android.SearchStatements
 import java.nio.charset.StandardCharsets
 import java.util.Collections
 import java.util.regex.Pattern
@@ -53,11 +54,33 @@ class MatchOffsetHighlighter(
             factory: SpanFactory,
             listener: OnMatchListener
         ) {
+            highlightMatches(
+                content = content,
+                matches = matches,
+                plainTextContent = plainTextContent,
+                columnIndex = columnIndex,
+                factory = factory,
+                listener = listener,
+                onLocationIndexBuilt = null
+            )
+        }
+
+        internal fun highlightMatches(
+            content: Spannable,
+            matches: String?,
+            plainTextContent: String,
+            columnIndex: Int,
+            factory: SpanFactory,
+            listener: OnMatchListener,
+            onLocationIndexBuilt: ((LocationIndex) -> Unit)?
+        ) {
             if (TextUtils.isEmpty(matches)) return
 
             val reader = IntTokenReader(matches!!)
+            // A search cuts very long offsets, which can leave the last number of all a shorter one.
+            val isCut = matches.length >= SearchStatements.MAX_MATCH_CHARS
             var checklistIndex: ChecklistIndex? = null
-            var utf8Index: Utf8OffsetIndex? = null
+            var locationIndex: LocationIndex? = null
 
             while (reader.hasMoreTokens()) {
                 if (Thread.interrupted()) return
@@ -68,21 +91,29 @@ class MatchOffsetHighlighter(
                 reader.nextIntOrNull() ?: return
                 val start = reader.nextIntOrNull() ?: return
                 val length = reader.nextIntOrNull() ?: return
+                if (isCut && !reader.hasMoreTokens()) return
 
                 if (column != columnIndex) {
                     continue
                 }
 
-                val checklists = checklistIndex ?: ChecklistIndex.build(plainTextContent).also {
+                val checklists = locationIndex?.checklistIndex ?: checklistIndex ?: ChecklistIndex.build(
+                    plainTextContent
+                ).also {
                     checklistIndex = it
                 }
                 if (start < 0 || checklists.totalBytes < start) {
                     continue
                 }
 
-                val utf8 = utf8Index ?: Utf8OffsetIndex.build(content).also {
-                    utf8Index = it
+                val index = locationIndex ?: LocationIndex(
+                    checklistIndex = checklists,
+                    utf8Index = Utf8OffsetIndex.build(content)
+                ).also {
+                    locationIndex = it
+                    onLocationIndexBuilt?.invoke(it)
                 }
+                val utf8 = index.utf8Index
 
                 val checklistOffset = checklists.byteOffsetAt(start)
                 val displayStart = start - checklistOffset
@@ -115,7 +146,7 @@ class MatchOffsetHighlighter(
             return getCharacterLocation(content, indexedTextContent, getFirstMatchByteLocation(matches))
         }
 
-        private fun getFirstMatchByteLocation(matches: String?): Int {
+        internal fun getFirstMatchByteLocation(matches: String?): Int {
             if (TextUtils.isEmpty(matches)) {
                 return 0
             }
@@ -134,42 +165,11 @@ class MatchOffsetHighlighter(
 
         @JvmStatic
         fun getCharacterLocation(content: Spannable?, indexedTextContent: String?, byteLocation: Int): Int {
-            if (indexedTextContent == null || content == null) {
+            if (indexedTextContent == null || content == null || byteLocation < 0) {
                 return 0
             }
 
-            val indexedTextBytes = indexedTextContent.toByteArray(StandardCharsets.UTF_8)
-            if (byteLocation < 0 || byteLocation > indexedTextBytes.size) {
-                return 0
-            }
-
-            val displayByteLocation = byteLocation -
-                getChecklistByteOffset(indexedTextContent, indexedTextBytes, byteLocation)
-            if (displayByteLocation < 0) {
-                return 0
-            }
-
-            val characterLocation = displayByteLocation + getByteOffset(content, 0, displayByteLocation)
-            return if (characterLocation <= content.length) characterLocation else 0
-        }
-
-        private fun getChecklistByteOffset(
-            plainTextContent: String,
-            plainTextBytes: ByteArray,
-            byteLocation: Int
-        ): Int {
-            val characterLocation = String(plainTextBytes, 0, byteLocation, StandardCharsets.UTF_8).length
-            val textUpToMatch = plainTextContent.substring(0, characterLocation)
-            val matcher = CHECKLIST_PATTERN.matcher(textUpToMatch)
-            var checklistOffset = 0
-            while (matcher.find()) {
-                val checklist = matcher.group(2)
-                if (checklist != null) {
-                    checklistOffset += checklist.toByteArray(StandardCharsets.UTF_8).size -
-                        CHECKLIST_REPLACEMENT_BYTE_LENGTH
-                }
-            }
-            return checklistOffset
+            return LocationIndex.build(content, indexedTextContent).getCharacterLocation(byteLocation)
         }
 
         // Returns the byte offset of the source string up to the matching search result.
@@ -254,6 +254,11 @@ class MatchOffsetHighlighter(
     private var mGeneration = 0
     @Volatile
     private var mHandler: Handler? = mTextView?.handler
+    @Volatile
+    private var mLocationIndex: LocationIndex? = null
+
+    val locationIndex: LocationIndex?
+        get() = mLocationIndex
 
     override fun run() {
         val spannable = mSpannable ?: return
@@ -282,15 +287,29 @@ class MatchOffsetHighlighter(
             }
         }
 
-        highlightMatches(copy, mMatches, plainText, mIndex, mFactory) { _, _, start, end ->
-            if (mStopped || mGeneration != generation) return@highlightMatches
-            val target = batch ?: IntArray(SPAN_BATCH_SIZE * 2).also { batch = it }
-            target[batchCount++] = start
-            target[batchCount++] = end
-            if (batchCount == target.size) {
-                flushBatch()
+        highlightMatches(
+            content = copy,
+            matches = mMatches,
+            plainTextContent = plainText,
+            columnIndex = mIndex,
+            factory = mFactory,
+            listener = { _, _, start, end ->
+                if (mStopped || mGeneration != generation) return@highlightMatches
+                val target = batch ?: IntArray(SPAN_BATCH_SIZE * 2).also { batch = it }
+                target[batchCount++] = start
+                target[batchCount++] = end
+                if (batchCount == target.size) {
+                    flushBatch()
+                }
+            },
+            onLocationIndexBuilt = { index ->
+                synchronized(this) {
+                    if (!mStopped && mGeneration == generation) {
+                        mLocationIndex = index
+                    }
+                }
             }
-        }
+        )
 
         if (!mStopped && mGeneration == generation) {
             flushBatch()
@@ -308,10 +327,17 @@ class MatchOffsetHighlighter(
         mThread?.start()
     }
 
+    @Synchronized
     fun stop() {
         mStopped = true
         mGeneration++
+        mLocationIndex = null
         mThread?.interrupt()
+    }
+
+    @Synchronized
+    fun clearLocationIndex() {
+        mLocationIndex = null
     }
 
     fun highlightMatches(matches: String?, columnIndex: Int) {
@@ -364,7 +390,42 @@ class MatchOffsetHighlighter(
         }
     }
 
-    private class ChecklistIndex(
+    class LocationIndex internal constructor(
+        internal val checklistIndex: ChecklistIndex,
+        internal val utf8Index: Utf8OffsetIndex
+    ) {
+        fun getCharacterLocation(byteLocation: Int): Int {
+            if (byteLocation < 0 || byteLocation > checklistIndex.totalBytes) {
+                return 0
+            }
+
+            val displayByteLocation = byteLocation - checklistIndex.byteOffsetAt(byteLocation)
+            if (displayByteLocation < 0) {
+                return 0
+            }
+
+            val characterLocation = displayByteLocation + utf8Index.byteOffset(0, displayByteLocation)
+            return if (characterLocation <= utf8Index.contentLength) characterLocation else 0
+        }
+
+        fun getFirstMatchLocation(matches: String?): Int {
+            return getCharacterLocation(getFirstMatchByteLocation(matches))
+        }
+
+        internal fun matchesContentLength(length: Int): Boolean = utf8Index.contentLength == length
+
+        companion object {
+            @JvmStatic
+            fun build(content: Spannable, indexedTextContent: String): LocationIndex {
+                return LocationIndex(
+                    checklistIndex = ChecklistIndex.build(indexedTextContent),
+                    utf8Index = Utf8OffsetIndex.build(content)
+                )
+            }
+        }
+    }
+
+    internal class ChecklistIndex(
         val totalBytes: Int,
         private val endBytes: IntArray,
         private val cumulativeDeltas: IntArray
@@ -430,9 +491,10 @@ class MatchOffsetHighlighter(
         }
     }
 
-    private class Utf8OffsetIndex(
+    internal class Utf8OffsetIndex(
         private val byteToChar: IntArray,
-        val totalBytes: Int
+        val totalBytes: Int,
+        val contentLength: Int
     ) {
         fun byteOffset(start: Int, end: Int): Int {
             val startPos = if (start < 0) 0 else start
@@ -492,7 +554,7 @@ class MatchOffsetHighlighter(
                         }
                     }
                 }
-                return Utf8OffsetIndex(byteToChar, totalBytes)
+                return Utf8OffsetIndex(byteToChar, totalBytes, len)
             }
         }
     }

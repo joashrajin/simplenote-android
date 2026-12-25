@@ -1,5 +1,7 @@
 package com.automattic.simplenote.models
 
+import android.database.CursorIndexOutOfBoundsException
+import android.database.sqlite.SQLiteBlobTooBigException
 import android.database.sqlite.SQLiteException
 import android.util.Log
 import com.simperium.client.Bucket
@@ -269,7 +271,9 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 
 /** The note's newest saved copy, stored or not. */
 @Throws(BucketObjectMissingException::class)
-fun Bucket<Note>.getNewest(key: String): Note = getUnstored(key) ?: get(key)
+fun Bucket<Note>.getNewest(key: String): Note =
+    // The synced copy of a note can be too long to read too, which the bucket doesn't report as a missing note.
+    getUnstored(key) ?: nullIfTooLong { get(key) } ?: throw BucketObjectMissingException()
 
 /** Whether [isWanted] is true for a note the query finds, or for one since a save that isn't stored yet. */
 fun Bucket<Note>.anyNote(query: Query<Note>, isWanted: (Note) -> Boolean): Boolean {
@@ -362,7 +366,26 @@ internal fun <T> readAgainWhileRowsChange(retryDelayMillis: Long = READ_RETRY_DE
  * by running the query again, and fails on the rows that no longer exist. A new query works once the writes are done.
  */
 fun RuntimeException.isCausedByChangedRows(): Boolean =
-    this is SQLiteException || this is IllegalStateException && this !is CancellationException
+    this is SQLiteException && this !is SQLiteBlobTooBigException ||
+        this is IllegalStateException && this !is CancellationException
+
+/** What [read], of one note by its key, gives, or null for a note too long to read. */
+internal inline fun <T> nullIfTooLong(read: () -> T): T? = try {
+    read()
+} catch (exception: RuntimeException) {
+    if (!exception.isCausedByTooLongRow()) {
+        throw exception
+    }
+    null
+}
+
+/** Whether reading a single row failed because it is longer than a cursor window. */
+@PublishedApi
+internal fun RuntimeException.isCausedByTooLongRow(): Boolean = this is SQLiteBlobTooBigException ||
+    // Android 8.1 and older leave the window empty instead: reading a column of its row fails, or the cursor doesn't
+    // move to it, which Simperium's read of one note doesn't check.
+    this is IllegalStateException && message?.startsWith("Couldn't read row 0, col ") == true ||
+    this is CursorIndexOutOfBoundsException && message == "Index -1 requested, with a size of 1"
 
 const val READ_RETRY_DELAY_MILLIS = 250L
 

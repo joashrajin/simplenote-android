@@ -12,6 +12,13 @@ data class NoteMarks(
     val isPreviewEnabled: Boolean = false,
 )
 
+/** One scan of an old index for all the cursors of one load. */
+class OldIndexMarks {
+    private var marks: Map<String, NoteMarks>? = null
+
+    fun of(cursor: Cursor): Map<String, NoteMarks>? = marks ?: readOldIndexMarks(cursor)?.also { marks = it }
+}
+
 /**
  * The marks of the notes in [cursor]'s database, for rows whose index is from before it had columns for them, as after
  * an update until the reindex has reached a note. They are not guesses: Simperium has always indexed every property of
@@ -23,9 +30,17 @@ fun readOldIndexMarks(cursor: Cursor): Map<String, NoteMarks>? {
     val linked = HashSet<String>()
     val shared = HashSet<String>()
     database.rawQuery(
-        // Most notes have an empty link, which there is no need to read.
-        "SELECT key, name, value FROM indexes WHERE bucket = ? AND name IN (?, ?, ?) AND value != ''",
-        arrayOf(Note.BUCKET_NAME, Note.SYSTEM_TAGS_PROPERTY, Note.TAGS_PROPERTY, Note.PUBLISH_URL_PROPERTY),
+        // Most notes have an empty link, and of the tags only an address matters. Reading no more than needed keeps
+        // the result in one cursor window, which a save can't change while it is read.
+        "SELECT key, name, value FROM indexes WHERE bucket = ? AND name IN (?, ?, ?) AND value != '' " +
+            "AND (name != ? OR value LIKE '%@%')",
+        arrayOf(
+            Note.BUCKET_NAME,
+            Note.SYSTEM_TAGS_PROPERTY,
+            Note.TAGS_PROPERTY,
+            Note.PUBLISH_URL_PROPERTY,
+            Note.TAGS_PROPERTY,
+        ),
     ).use { rows ->
         while (rows.moveToNext()) {
             val key = rows.getString(0)

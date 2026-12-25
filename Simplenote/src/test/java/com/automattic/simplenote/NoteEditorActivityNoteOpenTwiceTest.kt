@@ -345,6 +345,11 @@ class NoteEditorActivityNoteOpenTwiceTest {
     @Test
     fun deletingForGoodANoteOpenedFromAWidgetShowsTheNoteList() {
         val editor = storeAndOpenFromWidget(KEY_LIST_WIDGET_CLICK, root = NotesActivity::class.java)
+        storedNote().apply {
+            isDeleted = true
+            save()
+        }
+        waitUntil("the note is in the trash") { storedNote().isDeleted }
 
         NoteUtils.showDialogDeletePermanently(editor.get(), storedNote())
         idle()
@@ -399,7 +404,8 @@ class NoteEditorActivityNoteOpenTwiceTest {
     }
 
     private fun trash(controller: ActivityController<NoteEditorActivity>) {
-        ReflectionHelpers.callInstanceMethod<Unit>(editor(controller), "deleteNote")
+        val isTrashing = ClassParameter.from(Boolean::class.javaPrimitiveType, true)
+        ReflectionHelpers.callInstanceMethod<Unit>(editor(controller), "deleteNote", isTrashing)
     }
 
     private fun noteListStartedBy(controller: ActivityController<NoteEditorActivity>): Intent {

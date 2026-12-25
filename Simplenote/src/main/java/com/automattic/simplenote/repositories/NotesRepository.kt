@@ -36,11 +36,17 @@ import java.util.Calendar
 interface NotesRepository {
     suspend fun search(request: NoteSearchRequest): NoteQueryResult
 
+    /** [request] to read in parts, or null when [search] is to read it whole. */
+    suspend fun openTextSearch(request: NoteSearchRequest): TextSearch? = null
+
     /** The note as last saved, even if the bucket hasn't stored that save yet. */
     suspend fun getNote(key: String): Note?
 
     /** The note as the bucket has it, without saves it hasn't stored yet. */
     suspend fun getStoredNote(key: String): Note? = getNote(key)
+
+    /** Whether the note is there, also one too long for [getNote] to read. */
+    suspend fun isStored(key: String): Boolean = getNote(key) != null
 
     /** As [getNote], but a note the bucket cannot look up is null right away, without reading every note for it. */
     suspend fun lookUpNote(key: String): Note? = getNote(key)
@@ -73,6 +79,8 @@ interface NotesRepository {
 
     /** The notes under [keys], at the requested state; a missing key is left out. */
     suspend fun setPinned(keys: List<String>, pinned: Boolean): List<Note>
+
+    /** Only a note in the trash is deleted. */
     suspend fun permanentlyDelete(key: String)
 
     /** The saved note, or null for a missing key. */
@@ -82,6 +90,13 @@ interface NotesRepository {
     suspend fun setPublished(key: String, published: Boolean): Note?
     suspend fun getRevisions(key: String, max: Int): RevisionsResult
     fun noteChanges(): Flow<NoteChange>
+}
+
+/** As [NotesRepository.permanentlyDelete], and returns the note if that keeps it, being no longer in the trash. */
+suspend fun NotesRepository.permanentlyDeleteUnlessRestored(key: String): Note? {
+    val restored = getNote(key)?.takeUnless { it.isDeleted }
+    permanentlyDelete(key)
+    return restored
 }
 
 sealed class NoteChange {

@@ -10,7 +10,13 @@ import javax.inject.Inject
 /** Builds the production note-list and search queries executed by SimperiumNotesRepository. */
 class SearchQueryBuilder @Inject constructor() {
 
-    fun build(bucket: Bucket<Note>, request: NoteSearchRequest): Query<Note> {
+    fun build(bucket: Bucket<Note>, request: NoteSearchRequest): Query<Note> = build(bucket, request, hasRows = true)
+
+    /** The same matches in the same order, with no columns. */
+    fun buildOrder(bucket: Bucket<Note>, request: NoteSearchRequest): Query<Note> =
+        build(bucket, request, hasRows = false)
+
+    private fun build(bucket: Bucket<Note>, request: NoteSearchRequest, hasRows: Boolean): Query<Note> {
         val query = when (val filter = request.filter) {
             is NoteFilter.AllNotes -> Note.all(bucket)
             is NoteFilter.Trash -> Note.allDeleted(bucket)
@@ -21,12 +27,16 @@ class SearchQueryBuilder @Inject constructor() {
         val searchString = extractTagConditions(query, request)
         if (!searchString.isNullOrBlank()) {
             query.where(Query.FullTextMatch(SearchTokenizer(searchString)))
-            query.include(Query.FullTextOffsets(MATCH_OFFSETS_INDEX_NAME))
-            query.include(Query.FullTextSnippet(Note.MATCHED_TITLE_INDEX_NAME, Note.TITLE_INDEX_NAME))
-            query.include(Query.FullTextSnippet(Note.MATCHED_CONTENT_INDEX_NAME, Note.CONTENT_PROPERTY))
+            if (hasRows) {
+                query.include(Query.FullTextOffsets(MATCH_OFFSETS_INDEX_NAME))
+                query.include(Query.FullTextSnippet(Note.MATCHED_TITLE_INDEX_NAME, Note.TITLE_INDEX_NAME))
+                query.include(Query.FullTextSnippet(Note.MATCHED_CONTENT_INDEX_NAME, Note.CONTENT_PROPERTY))
+            }
         }
 
-        query.include(*METADATA_COLUMNS)
+        if (hasRows) {
+            query.include(*METADATA_COLUMNS)
+        }
 
         if (request.pinnedFirst) {
             query.order(Note.PINNED_INDEX_NAME, Query.SortType.DESCENDING)

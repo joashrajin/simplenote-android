@@ -2,13 +2,16 @@ package com.automattic.simplenote
 
 import android.content.Intent
 import android.os.Looper
+import androidx.appcompat.app.AppCompatActivity
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.getAllUnstored
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.widgets.SimplenoteEditText
+import com.google.android.material.navigation.NavigationView
 import com.simperium.android.WebSocketManager
 import com.simperium.client.Bucket
 import com.simperium.client.Channel
@@ -65,14 +68,50 @@ class SyncedEditor {
     val changesToEditor = HoldableDispatcher()
 
     lateinit var application: Simplenote
-    lateinit var controller: ActivityController<NoteEditorActivity>
+    lateinit var controller: ActivityController<out AppCompatActivity>
     private lateinit var sockets: WebSocketManager
     private var isDestroyed = false
 
     val notes: Bucket<Note> get() = application.mBuckets.notes
-    val activity: NoteEditorActivity get() = controller.get()
+    val screen: AppCompatActivity get() = controller.get()
+    val activity: NoteEditorActivity get() = screen as NoteEditorActivity
 
-    fun open(content: String, tags: List<String> = emptyList()) {
+    fun open(content: String, tags: List<String> = emptyList(), isTrashed: Boolean = false) {
+        download(content, tags, isTrashed)
+
+        val intent = Intent(application, NoteEditorActivity::class.java).putExtra(NoteEditorFragment.ARG_ITEM_ID, KEY)
+        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
+        waitUntilShown()
+    }
+
+    /**
+     * The note list on the trash, with the note in the pane beside it; [others] are older notes in the trash. Only for
+     * a test configured as a large screen in landscape.
+     */
+    fun openTrashInTwoPanes(content: String, vararg others: Pair<String, String>) {
+        download(content, isTrashed = true, others = others.toList())
+
+        val list = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        controller = list
+        waitUntilSynced()
+        list.get().findViewById<NavigationView>(R.id.navigation_view)
+            .menu.performIdentifierAction(TagsAdapter.TRASH_ID, 0)
+        waitUntilShown()
+    }
+
+    private fun waitUntilShown() {
+        waitUntil("the editor shows the note") {
+            editor().text.toString().isNotEmpty() && !ReflectionHelpers.getField<Boolean>(pane(), "mIsLoadingNote")
+        }
+        waitUntilSynced()
+    }
+
+    private fun download(
+        content: String,
+        tags: List<String> = emptyList(),
+        isTrashed: Boolean = false,
+        others: List<Pair<String, String>> = emptyList(),
+    ) {
         application = ApplicationProvider.getApplicationContext()
         WorkManagerTestInitHelper.initializeTestWorkManager(application)
         PreferenceManager.getDefaultSharedPreferences(application).edit()
@@ -88,27 +127,24 @@ class SyncedEditor {
 
         server.await {
             val now = System.currentTimeMillis() / 1000
-            val data = JSONObject()
-                .put("content", content)
-                .put("tags", JSONArray(tags))
-                .put("systemTags", JSONArray())
-                .put("deleted", false)
-                .put("shareURL", "")
-                .put("publishURL", "")
-                .put("creationDate", now)
-                .put("modificationDate", now)
-            server.change(server.account(ACCOUNT), "note", KEY, data)
+            (listOf(KEY to content) + others).forEachIndexed { age, (key, text) ->
+                val data = JSONObject()
+                    .put("content", text)
+                    .put("tags", JSONArray(tags))
+                    .put("systemTags", JSONArray())
+                    .put("deleted", isTrashed)
+                    .put("shareURL", "")
+                    .put("publishURL", "")
+                    .put("creationDate", now - age)
+                    .put("modificationDate", now - age)
+                server.change(server.account(ACCOUNT), "note", key, data)
+            }
         }
         AccountStreams.logInWithToken(accounts, ACCOUNT, ACCOUNT)
         with(application.mBuckets) { listOf(notes, this.tags, preferences, account) }.forEach { it.start() }
-        waitUntil("the note is downloaded") { channel().haveCompleteIndex() && storedContent() == content }
-
-        val intent = Intent(application, NoteEditorActivity::class.java).putExtra(NoteEditorFragment.ARG_ITEM_ID, KEY)
-        controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
-        waitUntil("the editor shows the note") {
-            editor().text.toString().isNotEmpty() && !ReflectionHelpers.getField<Boolean>(pane(), "mIsLoadingNote")
+        waitUntil("the note is downloaded") {
+            channel().haveCompleteIndex() && storedContent() == content && notes.count() == others.size + 1
         }
-        waitUntilSynced()
     }
 
     private fun repository(): Any = EntryPointAccessors.fromApplication(
@@ -116,7 +152,7 @@ class SyncedEditor {
         NotesRepositoryEntryPoint::class.java
     ).notesRepository()
 
-    fun pane(): NoteEditorFragment = activity.supportFragmentManager.fragments
+    fun pane(): NoteEditorFragment = screen.supportFragmentManager.fragments
         .filterIsInstance<NoteEditorFragment>().single()
 
     fun editor(): SimplenoteEditText = ReflectionHelpers.getField(pane(), "mContentEditText")
@@ -125,8 +161,17 @@ class SyncedEditor {
 
     fun storedContent(): String? = runCatching { notes.get(KEY).content }.getOrNull()
 
-    fun serverContent(): String? = server.await {
-        server.account(ACCOUNT).entitiesOf("note")[KEY]?.data?.getString("content")
+    fun serverContent(key: String = KEY): String? = server.await {
+        server.account(ACCOUNT).entitiesOf("note")[key]?.data?.getString("content")
+    }
+
+    fun isTrashedOnServer(): Boolean? = server.await {
+        server.account(ACCOUNT).entitiesOf("note")[KEY]?.data?.getBoolean("deleted")
+    }
+
+    /** The notes that the server was told to delete for good. */
+    fun serverRemovals(): List<String> = server.await {
+        server.account(ACCOUNT).changesOf("note").filter { it.getString("o") == "-" }.map { it.getString("id") }
     }
 
     fun serverTags(): List<String> = server.await {

@@ -73,6 +73,7 @@ import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
 import com.automattic.simplenote.models.saveAsNewNote
+import com.automattic.simplenote.models.whenAllStored
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
@@ -83,7 +84,9 @@ import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.ContextUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.FindHighlights
 import com.automattic.simplenote.utils.HapticFeedbackUtils
+import com.automattic.simplenote.utils.InNoteFindController
 import com.automattic.simplenote.utils.MatchOffsetHighlighter
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
@@ -100,10 +103,12 @@ import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.carryEdits
 import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
 import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
+import com.automattic.simplenote.utils.withEntryChanges
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel.NoteEditorEvent
 import com.automattic.simplenote.widgets.ChecklistTyping
+import com.automattic.simplenote.widgets.InNoteFindBarView
 import com.automattic.simplenote.widgets.SimplenoteEditText
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
@@ -137,7 +142,9 @@ class NoteEditorFragment :
     OnTagAddedListener,
     View.OnFocusChangeListener,
     SimplenoteEditText.OnSelectionChangedListener,
-    SimplenoteEditText.OnCheckboxToggledListener {
+    SimplenoteEditText.OnCheckboxToggledListener,
+    InNoteFindController.EditFindTarget,
+    InNoteFindController.PreviewFindTarget {
 
     @Inject
     lateinit var mCrashLogging: CrashLogging
@@ -209,6 +216,10 @@ class NoteEditorFragment :
     private var mMapIcon: Drawable? = null
     private var mShareIcon: Drawable? = null
     private var mMatchHighlighter: MatchOffsetHighlighter.SpanFactory? = null
+    private var mActiveMatchHighlighter: TextHighlighter? = null
+    private val mFindHighlights = FindHighlights()
+    private var mScrollView: NestedScrollView? = null
+    private var mTwoPaneFindController: InNoteFindController? = null
     private var mMatchOffsets: String? = null
     private var mSearchMatchIndexedContent: String? = null
     private val mSearchMatchCharacterLocations = SparseIntArray()
@@ -254,6 +265,7 @@ class NoteEditorFragment :
 
     // Changes with each save of the editor, so a read can tell whether one happened meanwhile. Needs mSaveLock.
     private var mSaveCount = 0
+    private var mWidgetSaveCount = 0
 
     // The version of the newest SaveCopy. Anything that makes a copy older than the editor raises it, and a save of
     // an older copy stores nothing. Only the main thread changes it.
@@ -520,6 +532,11 @@ class NoteEditorFragment :
             R.attr.editorSearchHighlightForegroundColor,
             R.attr.editorSearchHighlightBackgroundColor
         )
+        mActiveMatchHighlighter = TextHighlighter(
+            requireActivity(),
+            R.attr.colorOnPrimary,
+            R.attr.colorPrimary
+        )
         mTagAutocompleteAdapter = object : CursorAdapter(activity, null, 0x0) {
             override fun newView(context: Context?, cursor: Cursor?, parent: ViewGroup?): View? {
                 val hostActivity = context as Activity? ?: return null
@@ -612,8 +629,15 @@ class NoteEditorFragment :
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
-        val rootView = inflater.inflate(R.layout.fragment_note_editor, container, false)
+        // NoteEditorActivity has a find bar of its own. Elsewhere the editor brings one, which stays through a fold.
+        val layout = if (requireActivity() is NoteEditorActivity) {
+            R.layout.fragment_note_editor
+        } else {
+            R.layout.fragment_note_editor_with_find
+        }
+        val rootView = inflater.inflate(layout, container, false)
         mRootView = rootView
+        mScrollView = rootView.findViewById(R.id.note_editor)
         val contentEditText: SimplenoteEditText = rootView.findViewById(R.id.note_content)
         mContentEditText = contentEditText
         mHasActiveView = true
@@ -659,9 +683,21 @@ class NoteEditorFragment :
         mTagPadding = rootView.findViewById(R.id.tag_padding)
         mHighlighter = MatchOffsetHighlighter(mMatchHighlighter!!, contentEditText)
         mPlaceholderView = rootView.findViewById(R.id.placeholder)
+        // Beside the list, showing a note does not move the focus into its text.
+        if (DisplayUtils.isTwoPane(requireActivity())) {
+            rootView.findViewById<View>(R.id.editor_content).isFocusableInTouchMode = true
+        }
+        rootView.findViewById<InNoteFindBarView>(R.id.search_match_bar)?.let { findBar ->
+            val controller = InNoteFindController(findBar)
+            controller.editTarget = this
+            controller.previewTarget = this
+            controller.onOpenedByUserChanged = { (activity as? NotesActivity)?.setFindBarClosesOnBack(it) }
+            controller.restoreState(savedInstanceState)
+            mTwoPaneFindController = controller
+        }
         trackKeyboardVisibility()
 
-        if (DisplayUtils.isLargeScreenLandscape(requireActivity()) && mNote == null) {
+        if (DisplayUtils.isTwoPane(requireActivity()) && mNote == null) {
             showPlaceholderView(true)
             requireActivity().invalidateOptionsMenu()
 
@@ -676,7 +712,7 @@ class NoteEditorFragment :
                             Handler(Looper.getMainLooper()).postDelayed(
                                 {
                                     if (mNote != null && mNote!!.simperiumKey != null) {
-                                        (mRootView as NestedScrollView).scrollTo(
+                                        mScrollView?.scrollTo(
                                             0,
                                             mPreferences!!.getInt(mNote!!.simperiumKey, 0)
                                         )
@@ -684,6 +720,7 @@ class NoteEditorFragment :
                                 },
                                 requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
                             )
+                            mTwoPaneFindController?.onPreviewContentLoaded()
                         }
                     }
                 }
@@ -718,7 +755,7 @@ class NoteEditorFragment :
             if (key != null) {
                 loadNote(key)
             }
-        } else if (DisplayUtils.isLargeScreenLandscape(requireActivity()) && savedInstanceState != null) {
+        } else if (DisplayUtils.isTwoPane(requireActivity()) && savedInstanceState != null) {
             // Restore selected note when in dual pane mode
             val noteId = savedInstanceState.getString(STATE_NOTE_ID)
 
@@ -786,7 +823,9 @@ class NoteEditorFragment :
             return getSearchMatchCharacterLocation(byteLocation)
         }
 
-        val byteLocation = MatchOffsetHighlighter.getFirstMatchByteLocation(mMatchOffsets)
+        // The pane's find bar can be past the first match, e.g. when the device turns.
+        val byteLocation = mTwoPaneFindController?.findCurrentStaticMatchByteOffset()
+            ?: MatchOffsetHighlighter.getFirstMatchByteLocation(mMatchOffsets)
         return getSearchMatchCharacterLocation(byteLocation)
     }
 
@@ -841,7 +880,7 @@ class NoteEditorFragment :
         mHighlighter?.clearLocationIndex()
     }
 
-    private fun setScroll() {
+    private fun setScroll(isLoad: Boolean = false) {
         // If a note was loaded with search matches, scroll to the first match in the editor
         if (mMatchOffsets != null) {
             if (!isAdded) {
@@ -854,11 +893,16 @@ class NoteEditorFragment :
                 return
             }
 
-            mContentEditText!!.scrollViewportToOffset(mRootView as NestedScrollView, matchLocation, true)
+            val scrollView = mScrollView ?: return
+            mContentEditText!!.scrollViewportToOffset(scrollView, matchLocation, true)
         } else if (mNote != null && mNote!!.simperiumKey != null) {
-            val savedScroll = mPreferences!!.getInt(mNote!!.simperiumKey, 0)
-            mContentEditText!!.scrollViewportTo(mRootView as NestedScrollView, savedScroll)
-            mRootView!!.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            val scrollView = mScrollView ?: return
+            // A find with matches in a note just loaded scrolls to its own, and the saved position would undo that.
+            if (!isLoad || !hasFindMatches()) {
+                val savedScroll = mPreferences!!.getInt(mNote!!.simperiumKey, 0)
+                mContentEditText!!.scrollViewportTo(scrollView, savedScroll)
+            }
+            scrollView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
                 if (mNote != null) {
                     mPreferences!!.edit().putInt(mNote!!.simperiumKey, scrollY).apply()
                 }
@@ -867,13 +911,14 @@ class NoteEditorFragment :
     }
 
     fun removeScrollListener() {
-        mRootView!!.setOnScrollChangeListener(null)
+        mScrollView?.setOnScrollChangeListener(null as View.OnScrollChangeListener?)
     }
 
     fun scrollToMatch(location: Int) {
+        val scrollView = mScrollView ?: return
         if (isAdded && view != null && mMatchOffsets != null) {
             val characterLocation = getSearchMatchCharacterLocation(location)
-            mContentEditText!!.scrollViewportToOffset(mRootView as NestedScrollView, characterLocation, true)
+            mContentEditText!!.scrollViewportToOffset(scrollView, characterLocation, true)
         }
     }
 
@@ -925,6 +970,7 @@ class NoteEditorFragment :
         if (mContentEditText?.plainTextContent != mSyncedEditorContent) {
             saveNote()
         }
+        updateWidgetsAfterSaves()
 
         // A change merged without this editor would be lost under a save that isn't stored yet, so until then
         // onNoteSaved() is left to end it.
@@ -1155,7 +1201,7 @@ class NoteEditorFragment :
         // was not installed when the fragment was created.  So, recreate the activity to refresh
         // the editor view.
         if (BrowserUtils.isWebViewInstalled(requireContext()) && mMarkdown == null &&
-            DisplayUtils.isLargeScreenLandscape(requireContext())
+            DisplayUtils.isTwoPane(requireContext())
         ) {
             requireActivity().recreate()
         }
@@ -1248,6 +1294,18 @@ class NoteEditorFragment :
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)")
     }
 
+    // The widgets last read the note when the editor opened, a new one while it was empty. Not on each save, which
+    // typing makes often.
+    private fun updateWidgetsAfterSaves() {
+        val saveCount = synchronized(mSaveLock) { mSaveCount }
+        if (saveCount != mWidgetSaveCount) {
+            mWidgetSaveCount = saveCount
+            // A save is stored in the background, maybe after this editor is destroyed.
+            val context = requireContext().applicationContext
+            mNotesBucket.whenAllStored { WidgetUtils.updateNoteWidgets(context) }
+        }
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
         mMarkdownRenderJob?.cancel()
@@ -1264,6 +1322,11 @@ class NoteEditorFragment :
         mContentEditText?.setOnUndoRedoStateChangedListener(null)
         removeWindowFocusListener()
         removeKeyboardStateFocusListener()
+        mTwoPaneFindController?.destroy()
+        mTwoPaneFindController = null
+        (activity as? NotesActivity)?.setFindBarClosesOnBack(false)
+        mFindHighlights.clear()
+        mScrollView = null
     }
 
     override fun onDestroy() {
@@ -1283,9 +1346,10 @@ class NoteEditorFragment :
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
 
-        if (DisplayUtils.isLargeScreenLandscape(requireActivity()) && mNote != null) {
+        if (DisplayUtils.isTwoPane(requireActivity()) && mNote != null) {
             outState.putString(STATE_NOTE_ID, mNote!!.simperiumKey)
         }
+        mTwoPaneFindController?.saveState(outState)
 
         // DODROID-884: persist the cursor position/focus the EditText no longer saves itself.
         val contentEditText = mContentEditText
@@ -1320,7 +1384,7 @@ class NoteEditorFragment :
 
             // NotesActivity's two-pane menu already holds the editor items. NoteEditorActivity owns the unified
             // menu itself so Edit and Preview share a single menu.
-            if (!mIsFromWidget && activity is NotesActivity && DisplayUtils.isLargeScreenLandscape(requireActivity()) &&
+            if (!mIsFromWidget && activity is NotesActivity && DisplayUtils.isTwoPane(requireActivity()) &&
                 mNoteMarkdownFragment == null
             ) {
                 return
@@ -1361,6 +1425,10 @@ class NoteEditorFragment :
             }
             R.id.menu_checklist -> {
                 insertChecklist()
+                true
+            }
+            R.id.menu_find_in_note -> {
+                openInNoteFind()
                 true
             }
             R.id.menu_copy -> {
@@ -1505,6 +1573,7 @@ class NoteEditorFragment :
             val checklistItem = menu.findItem(R.id.menu_checklist)
             val undoItem = menu.findItem(R.id.menu_undo)
             val redoItem = menu.findItem(R.id.menu_redo)
+            val findInNoteItem = menu.findItem(R.id.menu_find_in_note)
             mChecklistMenuItem = checklistItem
             mInformationMenuItem = infoItem
 
@@ -1545,6 +1614,7 @@ class NoteEditorFragment :
             }
 
             if (note != null) {
+                findInNoteItem?.isEnabled = true
                 infoItem.isVisible = true
                 infoItem.isEnabled = true
                 DrawableUtils.setMenuItemAlpha(infoItem, 1.0) // 1.0 is 100% opacity.
@@ -1681,6 +1751,7 @@ class NoteEditorFragment :
         } else {
             mError!!.visibility = View.INVISIBLE
         }
+        mTwoPaneFindController?.setPreviewMode(false)
     }
 
     fun showMarkdown() {
@@ -1690,6 +1761,7 @@ class NoteEditorFragment :
         } else {
             mError!!.visibility = View.VISIBLE
         }
+        mTwoPaneFindController?.setPreviewMode(true)
 
         Handler(Looper.getMainLooper()).postDelayed(
             mInvalidateOptionsMenuRunnable,
@@ -1849,6 +1921,20 @@ class NoteEditorFragment :
             saveNote()
         }
         setMatchOffsets(matchOffsets)
+        if (mNote != null && mNote?.simperiumKey != noteID) {
+            mTwoPaneFindController?.onNoteLeft()
+        }
+        // A note opened from a note list search shows that search's matches, not those of a query left open.
+        if (!matchOffsets.isNullOrBlank()) {
+            mTwoPaneFindController?.dropQuery()
+        }
+        if (mTwoPaneFindController?.isInteractiveQueryActive() != true) {
+            if (matchOffsets != null) {
+                mTwoPaneFindController?.resetStaticMatchOffsets(matchOffsets, scrollToCurrent = false)
+            } else {
+                mTwoPaneFindController?.onStaticMatchesCleared()
+            }
+        }
         loadNote(noteID)
     }
 
@@ -2108,7 +2194,7 @@ class NoteEditorFragment :
             contentEditText.setText(displayContent)
             markLinksDirty()
             // Set the scroll position after the note's content has been rendered
-            mRootView!!.post { setScroll() }
+            mRootView!!.post { setScroll(isLoad = !isNoteUpdate) }
 
             // DODROID-884: restore the cursor position persisted across activity recreation,
             // since the EditText no longer saves its own instance state.
@@ -2135,7 +2221,7 @@ class NoteEditorFragment :
 
                 // Update current note object on large screen devices in landscape orientation. A NoteEditorActivity
                 // opened in a large landscape window (from a widget or an internote link) has no current note to set.
-                if (DisplayUtils.isLargeScreenLandscape(requireContext())) {
+                if (DisplayUtils.isTwoPane(requireContext())) {
                     (activity as? NotesActivity)?.setCurrentNote(mNote)
                 }
 
@@ -2145,8 +2231,9 @@ class NoteEditorFragment :
 
             afterTextChanged(contentEditText.text)
             contentEditText.processChecklistsOutsideUndoHistory()
-            // After the checkboxes are shown, so that both texts have each as one character.
-            if (isNoteUpdate && contentEditText.hasFocus()) {
+            // After the checkboxes are shown, so that both texts have each as one character. Also without the focus,
+            // which the find bar can hold and then give back.
+            if (isNoteUpdate) {
                 val cursor = newCursorLocation(contentEditText.text.toString(), shownBefore, cursorBefore)
                 contentEditText.setSelection(cursor.coerceIn(0, contentEditText.length()))
             }
@@ -2267,7 +2354,13 @@ class NoteEditorFragment :
             clearSearchMatchLocationCache()
         }
 
+        if (isInteractiveFindActive()) {
+            notifyEditorContentChangedForFind()
+            return
+        }
+
         (activity as? NoteEditorActivity)?.onSearchMatchesCleared()
+        mTwoPaneFindController?.onStaticMatchesCleared()
     }
 
     /**
@@ -2355,6 +2448,7 @@ class NoteEditorFragment :
             mNote = null
             mContentEditText!!.setText("")
             cancelLinkifyJob()
+            mTwoPaneFindController?.close(returnFocusToEditor = false)
         }
 
         showPlaceholderView(isVisible)
@@ -3511,15 +3605,6 @@ class NoteEditorFragment :
         mNotesBucket.schema.update(note, properties)
     }
 
-    private fun withEntryChanges(current: JSONArray, before: JSONArray, after: JSONArray): JSONArray {
-        fun entries(array: JSONArray) = List(array.length()) { array.getString(it) }
-
-        val old = entries(before)
-        val new = entries(after)
-        val kept = entries(current).filterNot { it in old && it !in new }
-        return JSONArray(kept + new.filterNot { it in old || it in kept })
-    }
-
     // Returns the editor's text if it went into [note].
     @MainThread
     private fun addEditorTextTo(note: Note): String? {
@@ -3647,6 +3732,8 @@ class NoteEditorFragment :
         updateMarkdownView()
         requireActivity().invalidateOptionsMenu()
         linkifyEditorContent()
+        (activity as? NoteEditorActivity)?.onEditorNoteLoadedForFind()
+        mTwoPaneFindController?.onNoteLoaded()
         mIsLoadingNote = false
 
         updateShareSheet()
@@ -3777,6 +3864,117 @@ class NoteEditorFragment :
             }
             mTagChips!!.addView(chip)
         }
+    }
+
+    fun openInNoteFind(): Boolean {
+        val hostActivity = activity
+        if (hostActivity is NoteEditorActivity) {
+            hostActivity.openInNoteFind()
+            return true
+        }
+        val controller = mTwoPaneFindController ?: return false
+        if (!isShowingNote()) {
+            return false
+        }
+        controller.setPreviewMode(isTabletMarkdownVisible())
+        controller.open(focusInput = true)
+        return true
+    }
+
+    fun closeInNoteFind(): Boolean {
+        val controller = mTwoPaneFindController ?: return false
+        if (!controller.isBarOpen()) {
+            return false
+        }
+        // Only from inside the pane: Escape in the list, e.g. in its search box, must not move the focus into the note.
+        controller.close(returnFocusToEditor = !isTabletMarkdownVisible() && view?.hasFocus() == true)
+        return true
+    }
+
+    fun isInNoteFindOpen(): Boolean = mTwoPaneFindController?.isBarOpen() == true
+
+    private fun isInteractiveFindActive(): Boolean {
+        val hostActivity = activity
+        if (hostActivity is NoteEditorActivity) {
+            return hostActivity.isInteractiveFindActive()
+        }
+        return mTwoPaneFindController?.isInteractiveQueryActive() == true
+    }
+
+    private fun hasFindMatches(): Boolean {
+        val hostActivity = activity
+        if (hostActivity is NoteEditorActivity) {
+            return hostActivity.hasFindMatches()
+        }
+        return mTwoPaneFindController?.hasTextMatches() == true
+    }
+
+    private fun notifyEditorContentChangedForFind() {
+        val hostActivity = activity
+        if (hostActivity is NoteEditorActivity) {
+            hostActivity.onEditorContentChangedForFind()
+        } else {
+            mTwoPaneFindController?.onEditorContentChanged()
+        }
+    }
+
+    override fun getEditableText(): CharSequence? = mContentEditText?.text
+
+    override fun applyInteractiveFindHighlights(matches: List<IntRange>, activeIndex: Int) {
+        val editable = mContentEditText?.text ?: return
+        val matchFactory = mMatchHighlighter ?: return
+        mFindHighlights.show(editable, matches, activeIndex, matchFactory, mActiveMatchHighlighter ?: matchFactory)
+    }
+
+    override fun clearInteractiveFindHighlights() {
+        mFindHighlights.clear()
+    }
+
+    override fun scrollToCharacterOffset(offset: Int) {
+        val scrollView = mScrollView ?: return
+        val contentEditText = mContentEditText ?: return
+        if (!isAdded || view == null) {
+            return
+        }
+        val clamped = offset.coerceIn(0, contentEditText.length())
+        contentEditText.scrollViewportToOffset(scrollView, clamped, true)
+    }
+
+    override fun scrollToStaticMatchByteOffset(byteOffset: Int) {
+        scrollToMatch(byteOffset)
+    }
+
+    override fun clearStaticSearchMatches() {
+        if (mMatchOffsets != null) {
+            setMatchOffsets(null)
+            mHighlighter?.removeMatches()
+            arguments?.remove(ARG_MATCH_OFFSETS)
+            activity?.intent?.removeExtra(ARG_MATCH_OFFSETS)
+        }
+    }
+
+    override fun focusEditorContent() {
+        mContentEditText?.requestFocus()
+    }
+
+    override fun findAllInPreview(query: String, onResults: (activeOrdinal: Int, total: Int) -> Unit) {
+        val markdown = mMarkdown ?: run {
+            onResults(0, 0)
+            return
+        }
+        markdown.setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
+            onResults(activeMatchOrdinal, numberOfMatches)
+        }
+        markdown.findAllAsync(query)
+    }
+
+    override fun findNextInPreview(forward: Boolean) {
+        mMarkdown?.findNext(forward)
+    }
+
+    override fun clearPreviewFindMatches() {
+        mMarkdown?.setFindListener(null)
+        mMarkdown?.clearMatches()
     }
 
     companion object {

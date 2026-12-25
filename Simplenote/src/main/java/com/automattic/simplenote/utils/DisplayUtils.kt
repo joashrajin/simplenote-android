@@ -14,6 +14,8 @@ import com.automattic.simplenote.R
 import org.wordpress.passcodelock.AppLockManager
 
 object DisplayUtils {
+    private const val TWO_PANE_MIN_SMALLEST_WIDTH_DP = 600
+
     @JvmStatic
     fun isLandscape(context: Context?): Boolean {
         return context != null && context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -85,10 +87,14 @@ object DisplayUtils {
         return isLarge(context) || isXLarge(context)
     }
 
+    /**
+     * Whether the list and the editor are shown side by side: on a large screen in landscape, and in either
+     * orientation on a window at least 600dp both ways. A phone held sideways is wide but not that tall.
+     */
     @JvmStatic
-    fun isLargeScreenLandscape(context: Context): Boolean {
-        return isLargeScreen(context) && isLandscape(context)
-    }
+    fun isTwoPane(context: Context): Boolean =
+        context.resources.configuration.smallestScreenWidthDp >= TWO_PANE_MIN_SMALLEST_WIDTH_DP ||
+            isLargeScreen(context) && isLandscape(context)
 
     /**
      * returns the height of the ActionBar if one is enabled - supports both the native ActionBar
@@ -117,7 +123,7 @@ object DisplayUtils {
      * @param context   {@link Context} from which to determine size of font plus checkbox extra.
      * @param isList    {@link Boolean} if checkbox is in list to determine size.
      *
-     * @return          {@link Integer} value of checkbox in pixels.
+     * @return {@link Integer} value of checkbox in pixels.
      */
     @JvmStatic
     fun getChecklistIconSize(context: Context, isList: Boolean): Int {

@@ -26,6 +26,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
+import kotlin.system.measureNanoTime
 
 /**
  * Reproducible Robolectric SQLite benchmark comparing legacy unbounded `query.execute()`
@@ -76,34 +77,32 @@ class InterlinkSuggestionsBenchmarkTest {
             runOptimizedInterlinkQuery("Project")
         }
 
+        // In turns, and the fastest run of each: a pause of the machine only makes single runs slower.
         var baselineRows = 0
-        val baselineStartNs = System.nanoTime()
-        repeat(MEASURED_ITERATIONS) {
-            baselineRows = runLegacyUnboundedQuery("Project")
-        }
-        val baselineAvgMs = (System.nanoTime() - baselineStartNs) / 1_000_000.0 / MEASURED_ITERATIONS
-
         var optimizedRows = 0
-        val optimizedStartNs = System.nanoTime()
+        var baselineNs = Long.MAX_VALUE
+        var optimizedNs = Long.MAX_VALUE
         repeat(MEASURED_ITERATIONS) {
-            optimizedRows = runOptimizedInterlinkQuery("Project")
+            baselineNs = minOf(baselineNs, measureNanoTime { baselineRows = runLegacyUnboundedQuery("Project") })
+            optimizedNs = minOf(optimizedNs, measureNanoTime { optimizedRows = runOptimizedInterlinkQuery("Project") })
         }
-        val optimizedAvgMs = (System.nanoTime() - optimizedStartNs) / 1_000_000.0 / MEASURED_ITERATIONS
+        val baselineMs = baselineNs / 1_000_000.0
+        val optimizedMs = optimizedNs / 1_000_000.0
 
-        val speedup = baselineAvgMs / optimizedAvgMs.coerceAtLeast(0.001)
+        val speedup = baselineMs / optimizedMs.coerceAtLeast(0.001)
         println(
             "InterlinkSuggestionsBenchmark ($NOTE_COUNT notes x ~16 KB): " +
-                "baseline=${"%.2f".format(baselineAvgMs)} ms ($baselineRows rows), " +
-                "optimized=${"%.2f".format(optimizedAvgMs)} ms ($optimizedRows rows), " +
+                "baseline=${"%.2f".format(baselineMs)} ms ($baselineRows rows), " +
+                "optimized=${"%.2f".format(optimizedMs)} ms ($optimizedRows rows), " +
                 "speedup=${"%.2f".format(speedup)}x"
         )
 
         assertEquals(NOTE_COUNT, baselineRows)
         assertEquals(SimperiumNotesRepository.INTERLINK_SUGGESTIONS_LIMIT, optimizedRows)
         assertTrue(
-            "Expected optimized query (${"%.2f".format(optimizedAvgMs)} ms) to be faster than " +
-                "unbounded baseline (${"%.2f".format(baselineAvgMs)} ms)",
-            optimizedAvgMs < baselineAvgMs
+            "Expected optimized query (${"%.2f".format(optimizedMs)} ms) to be faster than " +
+                "unbounded baseline (${"%.2f".format(baselineMs)} ms)",
+            optimizedMs < baselineMs
         )
     }
 

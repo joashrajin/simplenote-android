@@ -99,14 +99,16 @@
             android:layout_height="match_parent"
             android:layout_width="match_parent">
 
+            <!-- Aligning baselines measures the panes without a size first. While the panes move, no layout follows,
+                 and the list would show a note that moves up twice, or crash. -->
             <LinearLayout
                 android:id="@+id/note_fragment_container"
                 android:layout_height="match_parent"
                 android:layout_width="match_parent"
+                android:baselineAligned="false"
                 android:orientation="horizontal"
                 android:showDividers="middle"
-                android:animateLayoutChanges="true"
-                android:weightSum="10">
+                android:animateLayoutChanges="true">
             </LinearLayout>
 
         </FrameLayout>

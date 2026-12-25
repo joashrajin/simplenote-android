@@ -2,6 +2,7 @@ package com.automattic.simplenote.utils
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.text.NoCopySpan
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 
@@ -36,10 +37,18 @@ class TextHighlighter(
         }
     }
 
-    override fun buildSpans(): Array<Any> = buildSpans(null)
+    // These mark matches in an editor, so text copied from it mustn't take them along.
+    override fun buildSpans(): Array<Any> = arrayOf(
+        UncopiedForegroundColorSpan(foregroundColor),
+        UncopiedBackgroundColorSpan(backgroundColor)
+    )
 
     override fun buildSpans(content: String?): Array<Any> = arrayOf(
         ForegroundColorSpan(foregroundColor),
         BackgroundColorSpan(backgroundColor)
     )
 }
+
+private class UncopiedForegroundColorSpan(color: Int) : ForegroundColorSpan(color), NoCopySpan
+
+private class UncopiedBackgroundColorSpan(color: Int) : BackgroundColorSpan(color), NoCopySpan

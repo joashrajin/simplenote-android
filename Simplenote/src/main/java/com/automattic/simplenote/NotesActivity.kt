@@ -187,6 +187,9 @@ class NotesActivity :
     // read from the intent again, as the system restores the activity with the intent it was first started with.
     private var mLinkedNoteId: String? = null
 
+    // Where the user was typing before the layout changed, for the editor that opens that note next.
+    private var mTypingState: Bundle? = null
+
     // Set when the editor that asks for that note was above this activity, whose tag and search then stay.
     private var mKeepsNoteList = false
 
@@ -272,6 +275,10 @@ class NotesActivity :
         }
         // Read once. A theme restart copies the extras into a new intent, which would open the note again.
         intent.removeExtra(KEY_OPEN_NOTE_ID)
+        if (savedInstanceState == null) {
+            mTypingState = intent.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE)
+        }
+        intent.removeExtra(NoteEditorFragment.ARG_TYPING_STATE)
         mKeepsNoteList = savedInstanceState?.getBoolean(STATE_KEEP_NOTE_LIST) ?: false
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
@@ -457,6 +464,7 @@ class NotesActivity :
         super.onNewIntent(intent)
         intent.getStringExtra(KEY_OPEN_NOTE_ID)?.let {
             mLinkedNoteId = it
+            mTypingState = intent.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE)
             mKeepsNoteList = intent.getBooleanExtra(KEY_KEEP_NOTE_LIST, false)
         }
         checkForSharedContent(intent)
@@ -1960,6 +1968,8 @@ class NotesActivity :
         activityOptions: ActivityOptionsCompat?
     ) {
         endListPick()
+        val typingState = mTypingState
+        mTypingState = null
 
         if (!DisplayUtils.isLargeScreenLandscape(this)) {
             // Launch the editor activity
@@ -1972,12 +1982,15 @@ class NotesActivity :
                 arguments.putString(NoteEditorFragment.ARG_MATCH_OFFSETS, matchOffsets)
             }
 
+            arguments.putBundle(NoteEditorFragment.ARG_TYPING_STATE, typingState)
+
             val editNoteIntent = Intent(this, NoteEditorActivity::class.java)
             editNoteIntent.putExtras(arguments)
 
             mEditNoteLauncher.launch(editNoteIntent, activityOptions)
         } else {
             mNoteEditorFragment!!.removeScrollListener()
+            mNoteEditorFragment!!.takeOverTyping(noteID, typingState)
             mNoteEditorFragment!!.setNote(noteID, matchOffsets)
             getNoteListFragment().setNoteSelected(noteID)
             setMarkdownShowing(isPreviewEnabled && matchOffsets == null)
@@ -2136,6 +2149,7 @@ class NotesActivity :
                 val selectedNoteId = data.getStringExtra(Simplenote.SELECTED_NOTE_ID)
                 val isPreviewEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false)
                 val isMarkdownEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false)
+                mTypingState = data.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE)
                 onNoteSelected(selectedNoteId, null, isMarkdownEnabled, isPreviewEnabled, null)
 
                 // Relaunch shortcut dialog if it was showing in editor (Chrome OS).
@@ -2203,6 +2217,8 @@ class NotesActivity :
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         mDrawerToggle!!.onConfigurationChanged(newConfig)
+        // Before the pane goes or loads its note again. Without one, keep what an editor above handed over.
+        mNoteEditorFragment?.let { mTypingState = it.typingState() }
 
         // Relaunch shortcut dialog when window is maximized or restored (Chrome OS).
         if (supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null) {

@@ -8,11 +8,14 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.Toolbar
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.NestedScrollView
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import androidx.viewpager.widget.ViewPager
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.PrefUtils
@@ -50,6 +53,7 @@ import java.util.Calendar
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class KeepsTypingAfterRotationTest {
     private lateinit var application: Simplenote
+    private val keyboard get() = application.getSystemService(InputMethodManager::class.java)
     private val controllers = mutableListOf<ActivityController<out AppCompatActivity>>()
 
     @Before
@@ -80,7 +84,7 @@ class KeepsTypingAfterRotationTest {
         val editor = openEditor()
         type(editor, 6, 11)
 
-        editor.recreate()
+        rebuild(editor)
 
         waitForNote(editor)
         assertTyping(editor, 6, 11)
@@ -94,7 +98,7 @@ class KeepsTypingAfterRotationTest {
         val cursor = CHECKLIST_SHOWN.length - 3
         type(editor, cursor)
 
-        editor.recreate()
+        rebuild(editor)
 
         waitForNote(editor, CHECKLIST_SHOWN)
         assertTyping(editor, cursor)
@@ -135,6 +139,19 @@ class KeepsTypingAfterRotationTest {
 
     @Test
     @Config(qualifiers = PHONE)
+    fun anEditorRebuiltAgainBeforeItsNoteLoadedKeepsTheCursor() {
+        val editor = openEditor()
+        type(editor, 6, 11)
+
+        editor.recreate()
+        rebuild(editor)
+
+        waitForNote(editor)
+        assertTyping(editor, 6, 11)
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
     fun aRebuiltEditorOfARemovedNoteCloses() {
         val editor = openEditor()
         type(editor, 6)
@@ -156,12 +173,12 @@ class KeepsTypingAfterRotationTest {
         type(editor, 6)
         hideKeyboard(editor)
 
-        editor.recreate()
+        rebuild(editor)
 
         waitForNote(editor)
         assertTrue(content(editor).hasFocus())
         assertSelection(editor, 6)
-        assertFalse(isKeyboardAskedFor(editor))
+        assertFalse(isKeyboardAskedFor())
     }
 
     @Test
@@ -169,7 +186,7 @@ class KeepsTypingAfterRotationTest {
     fun aRebuiltEditorThatWasNotTypedInTakesNoFocus() {
         val editor = openEditor()
 
-        editor.recreate()
+        rebuild(editor)
 
         waitForNote(editor)
         assertNotTyping(editor)
@@ -181,7 +198,7 @@ class KeepsTypingAfterRotationTest {
         val editor = openEditor()
         tagField(editor).requestFocus()
 
-        editor.recreate()
+        rebuild(editor)
 
         waitForNote(editor)
         assertTrue(tagField(editor).hasFocus())
@@ -195,7 +212,7 @@ class KeepsTypingAfterRotationTest {
         val list = openPane()
         type(list, 6, 11)
 
-        list.recreate()
+        rebuild(list)
 
         waitForNote(list)
         assertTyping(list, 6, 11)
@@ -216,14 +233,14 @@ class KeepsTypingAfterRotationTest {
     fun aRebuiltPaneThatWasNotTypedInTakesNoFocus() {
         val list = openPane()
 
-        list.recreate()
+        rebuild(list)
 
         waitForNote(list)
         assertNotTyping(list)
     }
 
     @Test
-    fun aRebuiltPaneOfARemovedNoteDoesNotCrash() {
+    fun aRebuiltPaneOfARemovedNoteLeavesTheNextNoteAlone() {
         val list = openPane()
         type(list, 6)
         val state = Bundle()
@@ -236,6 +253,7 @@ class KeepsTypingAfterRotationTest {
         rebuilt.windowFocusChanged(true)
         RobolectricTestSync.settle(Duration.ofSeconds(1))
 
+        assertEquals("The first note", shownText(rebuilt))
         assertNotTyping(rebuilt)
     }
 
@@ -274,7 +292,7 @@ class KeepsTypingAfterRotationTest {
 
         assertTrue(content(editor).hasFocus())
         assertSelection(editor, 6)
-        assertFalse(isKeyboardAskedFor(editor))
+        assertFalse(isKeyboardAskedFor())
     }
 
     @Test
@@ -331,7 +349,7 @@ class KeepsTypingAfterRotationTest {
 
         assertTrue(content(list).hasFocus())
         assertSelection(list, 6)
-        assertFalse(isKeyboardAskedFor(list))
+        assertFalse(isKeyboardAskedFor())
     }
 
     @Test
@@ -361,7 +379,7 @@ class KeepsTypingAfterRotationTest {
     fun anotherNoteOpenedAfterTheTurnTakesNoFocus() {
         val list = openPane()
         type(list, 6)
-        turnToOnePane(list)
+        turnToOnePane(list).pause()
 
         list.get().onNoteSelected(FIRST_KEY, null, false, false)
 
@@ -379,6 +397,7 @@ class KeepsTypingAfterRotationTest {
         type(editor, 6, 11)
         turn(editor, LARGE_LANDSCAPE)
         assertTrue(editor.get().isFinishing)
+        closeKeyboard(editor)
 
         val opened = shadowOf(editor.get()).nextStartedActivity
         assertNotNull(opened)
@@ -394,6 +413,136 @@ class KeepsTypingAfterRotationTest {
 
     @Test
     @Config(qualifiers = PHONE)
+    fun aRebuiltEditorKeepsItsScrollPosition() {
+        val long = (1..200).joinToString("\n") { "Line $it" }
+        store(long)
+        val editor = openEditor(long)
+        val scrollView = editorFragment(editor).requireView() as NestedScrollView
+        type(editor, long.indexOf("Line 60"))
+        scrollView.scrollTo(0, 900)
+        idle()
+        assertEquals(900, scrollView.scrollY)
+
+        rebuild(editor)
+
+        waitForNote(editor, long)
+        idle()
+        assertTrue(content(editor).hasFocus())
+        assertEquals(900, (editorFragment(editor).requireView() as NestedScrollView).scrollY)
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aRebuiltEditorBehindThePreviewDoesNotAskForTheKeyboard() {
+        val editor = openMarkdownEditor()
+        type(editor, 6)
+        selectPreview(editor)
+
+        rebuild(editor)
+
+        waitForNote(editor)
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+        assertTrue(editor.get().isEditorBehindPreview())
+        assertFalse(isKeyboardAskedFor())
+    }
+
+    @Test
+    fun turningThePreviewToTwoPanesTakesNoFocus() {
+        val list = openPane()
+        val editor = turnToOnePane(list)
+        type(editor, 6)
+        editor.get().setMarkdownEnabled(true)
+        selectPreview(editor)
+
+        turnToTwoPanes(list, editor)
+
+        assertNotTyping(list)
+    }
+
+    @Test
+    fun turningWithTheSearchOpenTakesNoFocusFromIt() {
+        val list = openPane()
+        type(list, 6)
+        val search = searchField(list)
+
+        turn(list, "+w1100dp-h700dp")
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+
+        assertTrue(search.hasFocus())
+        assertFalse(content(list).hasFocus())
+    }
+
+    @Test
+    fun aSearchOpenedWhileTheNoteLoadsKeepsTheFocus() {
+        val list = openPane()
+        type(list, 6)
+        val state = editorFragment(list).typingState()
+        assertNotNull(state)
+        val search = searchField(list)
+
+        editorFragment(list).takeOverTyping(KEY, state)
+        editorFragment(list).setNote(KEY, null)
+
+        waitForNote(list)
+        assertTrue(search.hasFocus())
+        assertSelection(list, 6)
+    }
+
+    @Test
+    fun pickingTheNoteAgainAfterAResizeTakesNoFocus() {
+        val list = openPane()
+        type(list, 6)
+        turn(list, "+w1100dp-h700dp")
+        waitForNote(list)
+        content(list).clearFocus()
+        closeKeyboard(list)
+
+        list.get().onNoteSelected(KEY, null, false, false)
+
+        waitForNote(list)
+        assertNotTyping(list)
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aDialogOverARebuiltEditorKeepsTheKeyboardAway() {
+        val editor = openEditor()
+        type(editor, 6)
+        ShortcutDialogFragment.showShortcuts(editor.get(), false)
+        idle()
+
+        closeKeyboard(editor)
+        val state = Bundle()
+        editor.pause().saveInstanceState(state).stop().destroy()
+        val rebuilt = track(Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent()).setup(state))
+
+        waitForNote(rebuilt)
+        val dialogTag = ShortcutDialogFragment.DIALOG_TAG
+        assertNotNull(rebuilt.get().supportFragmentManager.findFragmentByTag(dialogTag))
+        assertFalse(content(rebuilt).hasWindowFocus())
+        assertTrue(content(rebuilt).hasFocus())
+        assertFalse(isKeyboardAskedFor())
+        rebuilt.windowFocusChanged(true)
+        idle()
+        assertTrue(isKeyboardAskedFor())
+    }
+
+    @Test
+    fun turningToOnePaneWithATrashedNoteTakesNoFocus() {
+        val note: Note = application.mBuckets.notes.get(KEY)
+        note.isDeleted = true
+        note.save()
+        waitUntil("the note is in the trash") { application.mBuckets.notes.get(KEY).isDeleted }
+        RobolectricTestSync.settle()
+        val list = openPane()
+
+        val editor = turnToOnePane(list)
+
+        assertNotTyping(editor)
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
     fun openingANoteTakesNoFocusAndANewNoteDoes() {
         assertNotTyping(openEditor())
 
@@ -401,8 +550,42 @@ class KeepsTypingAfterRotationTest {
         val editor = track(Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent()).setup())
         editor.windowFocusChanged(true)
         waitUntil("the new note takes the focus") { content(editor).hasFocus() }
-        val keyboard = application.getSystemService(InputMethodManager::class.java)
-        waitUntil("the keyboard comes up") { shadowOf(keyboard).isSoftInputVisible }
+        waitUntil("the keyboard comes up") { isKeyboardAskedFor() }
+    }
+
+    private fun openMarkdownEditor(): ActivityController<NoteEditorActivity> {
+        val note: Note = application.mBuckets.notes.get(KEY)
+        note.isMarkdownEnabled = true
+        note.save()
+        waitUntil("the note has Markdown") { application.mBuckets.notes.get(KEY).isMarkdownEnabled }
+        RobolectricTestSync.settle()
+        val intent = editorIntent().putExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, true)
+        val editor = track(Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup())
+        editor.windowFocusChanged(true)
+        waitForNote(editor)
+        return editor
+    }
+
+    private fun selectPreview(editor: ActivityController<NoteEditorActivity>) {
+        editor.get().findViewById<ViewPager>(R.id.pager).currentItem = 1
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+        assertTrue(editor.get().isEditorBehindPreview())
+    }
+
+    private fun searchField(list: ActivityController<NotesActivity>): View {
+        val item = list.get().findViewById<Toolbar>(R.id.toolbar).menu.findItem(R.id.menu_search)
+        item.expandActionView()
+        idle()
+        val field = item.actionView!!.findViewById<View>(androidx.appcompat.R.id.search_src_text)
+        field.requestFocus()
+        assertTrue(field.hasFocus())
+        return field
+    }
+
+    private fun rebuild(controller: ActivityController<out AppCompatActivity>) {
+        closeKeyboard(controller)
+        controller.recreate()
+        controller.windowFocusChanged(true)
     }
 
     private fun openEditor(text: String = CONTENT): ActivityController<NoteEditorActivity> {
@@ -428,10 +611,14 @@ class KeepsTypingAfterRotationTest {
         turn(list, PORTRAIT)
         val opened = shadowOf(list.get()).nextStartedActivityForResult.intent
         assertEquals(NoteEditorActivity::class.java.name, opened.component?.className)
+        startedEditor = opened
+        closeKeyboard(list)
         list.windowFocusChanged(false)
         list.pause()
 
         val editor = track(Robolectric.buildActivity(NoteEditorActivity::class.java, opened).setup())
+        // An editor that nobody waits for opens the note list itself.
+        shadowOf(editor.get()).setCallingActivity(list.get().componentName)
         editor.windowFocusChanged(true)
         list.stop()
         waitForNote(editor)
@@ -447,14 +634,13 @@ class KeepsTypingAfterRotationTest {
         val result = shadowOf(editor.get())
         assertTrue(editor.get().isFinishing)
         assertEquals(Activity.RESULT_OK, result.resultCode)
+        closeKeyboard(editor)
         editor.windowFocusChanged(false)
         editor.pause()
 
         list.restart()
         list.configurationChange()
-        list.start()
-        val request = Intent(result.resultIntent)
-        shadowOf(list.get()).receiveResult(startedEditor, Activity.RESULT_OK, request)
+        shadowOf(list.get()).receiveResult(startedEditor, Activity.RESULT_OK, result.resultIntent)
         list.resume()
         list.windowFocusChanged(true)
         editor.stop().destroy()
@@ -466,7 +652,6 @@ class KeepsTypingAfterRotationTest {
         RuntimeEnvironment.setQualifiers(qualifiers)
         controller.configurationChange()
         idle()
-        (shadowOf(controller.get()).peekNextStartedActivityForResult())?.let { startedEditor = it.intent }
     }
 
     private lateinit var startedEditor: Intent
@@ -474,15 +659,23 @@ class KeepsTypingAfterRotationTest {
     private fun type(controller: ActivityController<out AppCompatActivity>, start: Int, end: Int = start) {
         assertTrue(content(controller).requestFocus())
         content(controller).setSelection(start, end)
+        keyboard.showSoftInput(content(controller), 0)
         ViewCompat.dispatchApplyWindowInsets(editorFragment(controller).requireView(), keyboardInsets(300))
         idle()
         assertFalse(editorFragment(controller).isKeyboardDismissed())
     }
 
     private fun hideKeyboard(controller: ActivityController<out AppCompatActivity>) {
+        keyboard.hideSoftInputFromWindow(content(controller).windowToken, 0)
         ViewCompat.dispatchApplyWindowInsets(editorFragment(controller).requireView(), keyboardInsets(0))
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
         assertTrue(editorFragment(controller).isKeyboardDismissed())
+    }
+
+    // The system closes the keyboard along with its window, and Robolectric's keyboard stays open.
+    private fun closeKeyboard(controller: ActivityController<out AppCompatActivity>) {
+        keyboard.hideSoftInputFromWindow(controller.get().window.decorView.windowToken, 0)
+        assertFalse(isKeyboardAskedFor())
     }
 
     private fun keyboardInsets(height: Int): WindowInsetsCompat = WindowInsetsCompat.Builder()
@@ -493,7 +686,7 @@ class KeepsTypingAfterRotationTest {
     private fun assertTyping(controller: ActivityController<out AppCompatActivity>, start: Int, end: Int = start) {
         assertTrue("the note has no focus", content(controller).hasFocus())
         assertSelection(controller, start, end)
-        assertTrue("the keyboard was not asked for", isKeyboardAskedFor(controller))
+        assertTrue("the keyboard was not asked for", isKeyboardAskedFor())
     }
 
     private fun assertSelection(controller: ActivityController<out AppCompatActivity>, start: Int, end: Int = start) =
@@ -502,15 +695,10 @@ class KeepsTypingAfterRotationTest {
     private fun assertNotTyping(controller: ActivityController<out AppCompatActivity>) {
         RobolectricTestSync.settle(Duration.ofSeconds(1))
         assertFalse("the note took the focus", content(controller).hasFocus())
-        assertFalse("the keyboard was asked for", isKeyboardAskedFor(controller))
+        assertFalse("the keyboard was asked for", isKeyboardAskedFor())
     }
 
-    // Robolectric has no keyboard, but the window remembers what the app asks for.
-    private fun isKeyboardAskedFor(controller: ActivityController<out AppCompatActivity>): Boolean {
-        val insets = content(controller).windowInsetsController ?: return false
-        val visible: Int = ReflectionHelpers.callInstanceMethod(insets, "getRequestedVisibleTypes")
-        return visible and WindowInsetsCompat.Type.ime() != 0
-    }
+    private fun isKeyboardAskedFor(): Boolean = shadowOf(keyboard).isSoftInputVisible
 
     private fun editorFragment(controller: ActivityController<out AppCompatActivity>): NoteEditorFragment =
         controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()

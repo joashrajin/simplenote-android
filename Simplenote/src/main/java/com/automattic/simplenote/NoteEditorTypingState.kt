@@ -1,0 +1,91 @@
+package com.automattic.simplenote
+
+import android.os.Bundle
+
+/**
+ * Where the user is in a note's text, for the editor that replaces this one when the screen turns, folds or is split.
+ * It holds no text, which can be too long for a saved state (DODROID-884).
+ */
+internal class NoteEditorTypingState(
+    val noteKey: String?,
+    val hasFocus: Boolean,
+    val isKeyboardDismissed: Boolean,
+    private val start: Position,
+    private val end: Position,
+) {
+    /** The selection's start and end in [text], which can have changed since. */
+    fun selectionIn(text: String): Pair<Int, Int> = start.findIn(text) to end.findIn(text)
+
+    fun writeTo(state: Bundle) {
+        state.putString(STATE_CURSOR_NOTE_ID, noteKey)
+        state.putInt(STATE_CURSOR_POSITION, start.offset)
+        state.putIntArray(STATE_SELECTION_START, start.toIntArray())
+        state.putIntArray(STATE_SELECTION_END, end.toIntArray())
+        state.putBoolean(STATE_CONTENT_HAS_FOCUS, hasFocus)
+        state.putBoolean(STATE_KEYBOARD_DISMISSED, isKeyboardDismissed)
+    }
+
+    /** An offset with hashes of the text before and after it, which find it again after a change on one side. */
+    class Position private constructor(private val values: IntArray) {
+        constructor(text: String, offset: Int) : this(
+            intArrayOf(offset, text.length, text.hash(0, offset), text.hash(offset, text.length))
+        )
+
+        val offset get() = values[0]
+
+        fun toIntArray() = values
+
+        // As NoteEditorFragment.newCursorLocation() does for a change that comes in while the note is open.
+        fun findIn(text: String): Int {
+            if (values.size < SIZE) {
+                return offset.coerceIn(0, text.length)
+            }
+
+            val (_, length, hashBefore, hashAfter) = values
+            val moved = offset + text.length - length
+            return when {
+                offset <= text.length && text.hash(0, offset) == hashBefore -> offset
+                moved in 0..text.length && text.hash(moved, text.length) == hashAfter -> moved
+                else -> offset.coerceIn(0, text.length)
+            }
+        }
+
+        companion object {
+            private const val SIZE = 4
+
+            // The app before this one saved the offset alone.
+            fun from(values: IntArray?, offset: Int) =
+                Position(values?.takeIf { it.size == SIZE } ?: intArrayOf(offset))
+
+            private fun String.hash(start: Int, end: Int): Int {
+                var hash = 0
+                for (i in start until end) hash = 31 * hash + this[i].code
+                return hash
+            }
+        }
+    }
+
+    companion object {
+        private const val STATE_CURSOR_NOTE_ID = "state_cursor_note_id"
+        private const val STATE_CURSOR_POSITION = "state_cursor_position"
+        private const val STATE_SELECTION_START = "state_selection_start"
+        private const val STATE_SELECTION_END = "state_selection_end"
+        private const val STATE_CONTENT_HAS_FOCUS = "state_content_has_focus"
+        private const val STATE_KEYBOARD_DISMISSED = "state_keyboard_dismissed"
+
+        fun from(state: Bundle): NoteEditorTypingState? {
+            val cursor = state.getInt(STATE_CURSOR_POSITION, -1)
+            if (cursor < 0) {
+                return null
+            }
+
+            return NoteEditorTypingState(
+                state.getString(STATE_CURSOR_NOTE_ID),
+                state.getBoolean(STATE_CONTENT_HAS_FOCUS),
+                state.getBoolean(STATE_KEYBOARD_DISMISSED),
+                Position.from(state.getIntArray(STATE_SELECTION_START), cursor),
+                Position.from(state.getIntArray(STATE_SELECTION_END), cursor),
+            )
+        }
+    }
+}

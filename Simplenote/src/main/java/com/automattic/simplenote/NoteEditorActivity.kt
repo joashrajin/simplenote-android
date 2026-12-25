@@ -757,6 +757,9 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
 
+        // Where Undo and Redo go beside the sync chip depends on the width.
+        prepareToolbarMenuAgain()
+
         // Relaunch shortcut dialog when window is maximized or restored (Chrome OS).
         if (supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null) {
             ShortcutDialogFragment.showShortcuts(this@NoteEditorActivity, isPreviewTabSelected())

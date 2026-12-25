@@ -2,18 +2,24 @@ package com.automattic.simplenote
 
 import android.content.Intent
 import android.os.Looper
+import android.text.Layout
 import android.view.Menu
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.TextView
 import androidx.appcompat.widget.Toolbar
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteSyncState
+import com.simperium.Simperium
+import com.simperium.client.User
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -22,12 +28,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.time.Duration
+import kotlin.math.ceil
 
 /**
  * The phone editor's Undo and Redo buttons follow the history and the sync chip without the menu being
@@ -37,6 +46,7 @@ import java.time.Duration
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NoteEditorUndoMenuTest {
     private lateinit var controller: ActivityController<NoteEditorActivity>
 
@@ -88,13 +98,98 @@ class NoteEditorUndoMenuTest {
         assertTrue(toolbar().isOverflowMenuShowing)
     }
 
-    private fun showChip(isOnline: Boolean) {
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun everySyncChipLabelFitsOnAPhoneAfterTyping() {
+        assertEveryChipLabelFitsAfterTyping()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun everySyncChipLabelFitsOnAPhoneWithLargerText() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        controller.recreate()
+        waitForNoteInEditor()
+
+        assertEveryChipLabelFitsAfterTyping()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun besideTheSyncChipUndoAndRedoWorkFromTheOverflow() {
+        type("!")
+        showChip(isOnline = false)
+
+        assertNull(button(R.id.menu_undo))
+        assertNull(button(R.id.menu_redo))
+        assertTrue(toolbar().menu.performIdentifierAction(R.id.menu_undo, 0))
+        idle()
+        assertEquals(CONTENT, editor().text.toString())
+        assertTrue(toolbar().menu.performIdentifierAction(R.id.menu_redo, 0))
+        idle()
+        assertTrue(editor().text.contains("!"))
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun aPhoneHeldSidewaysKeepsUndoAndRedoBesideTheSyncChip() {
+        type("!")
+        showChip(isOnline = false)
+
+        RuntimeEnvironment.setQualifiers("w740dp-h360dp-land-xhdpi")
+        controller.configurationChange()
+        idle()
+
+        assertNotNull(button(R.id.menu_undo))
+        assertNotNull(button(R.id.menu_redo))
+        assertEquals(View.VISIBLE, chip().visibility)
+    }
+
+    private fun button(id: Int): View? = toolbar().findViewById(id)
+
+    private fun assertEveryChipLabelFitsAfterTyping() {
+        // Signed out, a change that is syncing reads as pending.
+        ReflectionHelpers.getField<Simperium>(controller.get(), "mSimperium").user.status = User.Status.AUTHORIZED
+        type("!")
+        val states = mapOf<String, () -> Unit>(
+            "Offline" to { showChip(isOnline = false) },
+            "Syncing" to { showChip(isOnline = true, isSyncing = true) },
+            "Pending sync" to { call("showPendingChip") },
+            "Synced" to { call("showSyncedChip") }
+        )
+        for ((text, show) in states) {
+            show()
+            val label = controller.get().findViewById<TextView>(R.id.editor_sync_status_text)
+            assertEquals(text, label.text.toString())
+            assertEquals(View.VISIBLE, chip().visibility)
+            val needed = ceil(Layout.getDesiredWidth(label.text, label.paint)).toInt()
+            assertTrue("$text has ${label.width}px of the $needed it needs", label.width >= needed)
+        }
+    }
+
+    private fun type(text: String) {
+        editor().onCreateInputConnection(EditorInfo())!!.commitText(text, 1)
+        idle()
+    }
+
+    private fun call(method: String) {
+        ReflectionHelpers.callInstanceMethod<Unit>(controller.get(), method)
+        idle()
+    }
+
+    private fun showChip(isOnline: Boolean, isSyncing: Boolean = false) {
         ReflectionHelpers.callInstanceMethod<Unit>(
             controller.get(),
             "renderSyncStatusChip",
             ClassParameter.from(
                 NoteSyncState::class.java,
-                NoteSyncState(NOTE_KEY, isSynced = true, lastSyncTime = null, isOnline = isOnline)
+                NoteSyncState(
+                    NOTE_KEY,
+                    isSynced = !isSyncing,
+                    lastSyncTime = null,
+                    isOnline = isOnline,
+                    isSyncing = isSyncing
+                )
             )
         )
         idle()

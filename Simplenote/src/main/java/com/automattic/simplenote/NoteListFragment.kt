@@ -144,8 +144,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private var renamedTag: NoteFilter? = null
     private var renamedFrom: NoteFilter? = null
     private var markedNoteKeys: Set<String> = emptySet()
-    private val selectedKeys: Set<String>
-        get() = if (::mViewModel.isInitialized) mViewModel.currentSelectedKeys else emptySet()
+
+    // The ViewModel's own set, so it changes with every change made there.
+    private var selectedKeys: Set<String> = emptySet()
 
     /**
      * The search string the delivered snapshot was built against, never the live query text.
@@ -666,6 +667,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(requireContext()))
         AppLog.add(Type.SCREEN, "Created (NoteListFragment)")
         mViewModel = ViewModelProvider(this)[NoteListViewModel::class.java]
+        selectedKeys = mViewModel.currentSelectedKeys
 
         if (savedInstanceState != null) {
             mViewModel.stopSearching()
@@ -760,16 +762,6 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
         loadingView = view.findViewById(R.id.list_loading)
         mViewModel.noteList.observe(viewLifecycleOwner) { update -> onNoteListUpdated(update) }
-        mViewModel.selectedNoteKeys.observe(viewLifecycleOwner) { keys ->
-            if (actionMode != null) {
-                if (keys.isEmpty()) {
-                    actionMode?.finish()
-                } else {
-                    updateActionModeTitle()
-                    submitAdapterRows()
-                }
-            }
-        }
         // A blank list would look like one with no notes. One that is read at once shows no spinner.
         if (mViewModel.noteList.value == null) {
             loadingView?.postDelayed(showLoading, LOADING_DELAY_MILLIS)
@@ -1066,14 +1058,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
         mViewModel.pruneSelection(validKeys)
 
-        val surviving = selectedKeys
         if (actionMode != null) {
-            if (surviving.isEmpty()) {
+            if (selectedKeys.isEmpty()) {
                 actionMode?.finish()
             } else {
                 updateActionModeTitle()
             }
-        } else if (surviving.isNotEmpty() && isAdded) {
+        } else if (selectedKeys.isNotEmpty() && isAdded) {
             actionMode = requireActivity().startActionMode(this)
             if (actionMode == null) {
                 mViewModel.clearSelection()

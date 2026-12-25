@@ -66,13 +66,12 @@ class NoteListViewModel @Inject constructor(
     private val _searchScope = MutableLiveData<NoteFilter>(NoteFilter.AllNotes)
     val searchScope: LiveData<NoteFilter> = _searchScope
 
-    private val _selectedNoteKeys = MutableLiveData<Set<String>>(
-        savedStateHandle.get<ArrayList<String>>(STATE_SELECTED_NOTE_KEYS)?.let(::LinkedHashSet) ?: emptySet(),
+    // Changed in place: the list holds this set.
+    private val selection = LinkedHashSet(
+        savedStateHandle.get<ArrayList<String>>(STATE_SELECTED_NOTE_KEYS).orEmpty(),
     )
-    val selectedNoteKeys: LiveData<Set<String>> = _selectedNoteKeys
-
     val currentSelectedKeys: Set<String>
-        get() = _selectedNoteKeys.value.orEmpty()
+        get() = selection
 
     var filter: NoteFilter = NoteFilter.AllNotes
         private set
@@ -504,41 +503,35 @@ class NoteListViewModel @Inject constructor(
     }
 
     fun startSelection(key: String) {
-        updateSelectedKeys(linkedSetOf(key))
+        selection.clear()
+        selection.add(key)
+        saveSelection()
     }
 
     fun toggleSelection(key: String) {
-        val updated = LinkedHashSet(currentSelectedKeys)
-        if (!updated.remove(key)) {
-            updated.add(key)
+        if (!selection.remove(key)) {
+            selection.add(key)
         }
-        updateSelectedKeys(updated)
+        saveSelection()
     }
 
     fun clearSelection() {
-        if (currentSelectedKeys.isNotEmpty() || savedStateHandle.contains(STATE_SELECTED_NOTE_KEYS)) {
-            updateSelectedKeys(emptySet())
-        }
+        selection.clear()
+        saveSelection()
     }
 
     fun pruneSelection(validKeys: Set<String>) {
-        val current = currentSelectedKeys
-        if (current.isEmpty()) {
-            return
-        }
-        val updated = LinkedHashSet(current)
-        if (updated.retainAll(validKeys)) {
-            updateSelectedKeys(updated)
+        if (selection.retainAll(validKeys)) {
+            saveSelection()
         }
     }
 
-    private fun updateSelectedKeys(keys: Set<String>) {
-        if (keys.isEmpty()) {
+    private fun saveSelection() {
+        if (selection.isEmpty()) {
             savedStateHandle.remove<ArrayList<String>>(STATE_SELECTED_NOTE_KEYS)
         } else {
-            savedStateHandle[STATE_SELECTED_NOTE_KEYS] = ArrayList(keys)
+            savedStateHandle[STATE_SELECTED_NOTE_KEYS] = ArrayList(selection)
         }
-        _selectedNoteKeys.value = if (keys.isEmpty()) emptySet() else LinkedHashSet(keys)
     }
 
     fun pinNotes(notesToPin: List<String>, notesToUnpin: List<String>, onComplete: Runnable) {

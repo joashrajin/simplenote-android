@@ -154,6 +154,31 @@ class NoteListFragmentSelectionTest {
     }
 
     @Test
+    fun eachSelectionTapComparesTheRowsOnce() {
+        var comparisons = 0
+        NoteListAdapter.setDiffExecutorForTesting(
+            Executor { comparison ->
+                comparisons++
+                comparison.run()
+            }
+        )
+        val (_, fragment) = launchFragment()
+        val a = NoteListItem(simperiumKey = "a", title = "Alpha", contentPreview = "")
+        val b = NoteListItem(simperiumKey = "b", title = "Beta", contentPreview = "")
+        deliverNotes(fragment, listOf(a, b))
+
+        comparisons = 0
+        assertTrue(fragment.onNoteLongClick(a, 0))
+        idle()
+        assertEquals(1, comparisons)
+
+        comparisons = 0
+        fragment.onNoteClick(b, 1)
+        idle()
+        assertEquals(1, comparisons)
+    }
+
+    @Test
     fun trashActionModeHidesPinAndLinkAndShowsRestoreAndDeletePermanently() {
         val (activity, fragment) = launchFragment()
         val first = NoteListItem(simperiumKey = "t1", title = "Deleted 1", contentPreview = "", isDeleted = true)

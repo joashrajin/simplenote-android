@@ -908,7 +908,7 @@ class NotesActivityShareIntakeTest {
 
     private fun logOutAnyway() {
         (showingDialogs().single() as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
-        idle()
+        RobolectricTestSync.settle()
     }
 
     /** The screens opened for a result since the last call. */

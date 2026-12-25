@@ -12,13 +12,16 @@ import android.widget.EditText
 import android.widget.ListView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.core.os.BundleCompat
 import androidx.test.core.app.ApplicationProvider
-import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
+import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.search.NoteSearchRequest
+import com.automattic.simplenote.utils.IntentUtils
+import com.automattic.simplenote.utils.WidgetUtils
 import com.google.android.material.button.MaterialButton
 import com.simperium.Simperium
 import com.simperium.client.Bucket.ObjectCursor
@@ -103,7 +106,7 @@ class NoteWidgetConfigureActivityTest {
         }
         ScreenshotDataOverrides.notesRepository = repository
 
-        val activity = launch(NoteWidgetLightConfigureActivity::class.java).get()
+        val activity = launch(NoteWidgetLightConfigureActivity::class.java, isFromWidget = true).get()
         val dialog = ShadowDialog.getLatestDialog() as AlertDialog
 
         assertFalse(activity.isFinishing)
@@ -225,7 +228,7 @@ class NoteWidgetConfigureActivityTest {
         }
         ScreenshotDataOverrides.notesRepository = repository
 
-        val activity = launch(NoteWidgetLightConfigureActivity::class.java).get()
+        val activity = launch(NoteWidgetLightConfigureActivity::class.java, isFromWidget = true).get()
         val dialog = ShadowDialog.getLatestDialog() as AlertDialog
 
         dialog.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
@@ -235,6 +238,43 @@ class NoteWidgetConfigureActivityTest {
         assertNotNull(startedIntent)
         assertEquals(NoteListFragment.ACTION_NEW_NOTE, startedIntent.action)
         assertTrue(activity.isFinishing)
+    }
+
+    // Leaving to write a note cancels the placement, which would remove the widget being added.
+    @Test
+    fun placingAWidgetOffersNoNewNote() {
+        configureSignedInUser()
+        val repository = mock<NotesRepository>()
+        wheneverBlocking { repository.search(any()) }.thenAnswer {
+            NoteQueryResult.Notes(fakeCursor(emptyList()), searchSnapshot = null)
+        }
+        ScreenshotDataOverrides.notesRepository = repository
+
+        launch(NoteWidgetLightConfigureActivity::class.java)
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+
+        assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.empty_state)!!.visibility)
+        assertEquals(View.GONE, dialog.findViewById<View>(R.id.empty_action_button)!!.visibility)
+        assertEquals(View.GONE, dialog.getButton(DialogInterface.BUTTON_NEUTRAL).visibility)
+    }
+
+    @Test
+    fun placingAWidgetStillOffersToClearASearchThatMatchesNothing() {
+        configureSignedInUser()
+        val repository = mock<NotesRepository>()
+        wheneverBlocking { repository.search(any()) }.thenAnswer { invocation ->
+            val isSearch = invocation.getArgument<NoteSearchRequest>(0).rawSearch != null
+            val rows = if (isSearch) emptyList() else listOf("To-Do List" to "Milk")
+            NoteQueryResult.Notes(fakeCursor(rows), searchSnapshot = null)
+        }
+        ScreenshotDataOverrides.notesRepository = repository
+
+        launch(NoteWidgetLightConfigureActivity::class.java)
+        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+        dialog.findViewById<EditText>(R.id.search_input)!!.setText("nothing")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.empty_action_button)!!.visibility)
     }
 
     private fun <A : Activity> assertSignedOutShowsSignInDialog(activityClass: Class<A>) {
@@ -259,7 +299,15 @@ class NoteWidgetConfigureActivityTest {
 
         val startedIntent = shadowOf(activity).nextStartedActivity
         assertNotNull(startedIntent)
-        assertEquals(SimplenoteAuthenticationActivity::class.java.name, startedIntent.component?.className)
+        assertEquals(IntentUtils.getMainActivityClassName(context), startedIntent.component?.className)
+        assertEquals(
+            AnalyticsTracker.Stat.NOTE_WIDGET_SIGN_IN_TAPPED,
+            BundleCompat.getSerializable(
+                startedIntent.extras!!,
+                WidgetUtils.KEY_WIDGET_CLICK,
+                AnalyticsTracker.Stat::class.java
+            )
+        )
         assertTrue(activity.isFinishing)
         assertEquals(Activity.RESULT_CANCELED, shadowOf(activity).resultCode)
     }
@@ -269,9 +317,15 @@ class NoteWidgetConfigureActivityTest {
         ScreenshotDataOverrides.simperium = mock<Simperium> { on { user } doReturn signedInUser }
     }
 
-    private fun <A : Activity> launch(activityClass: Class<A>): ActivityController<A> {
+    private fun <A : Activity> launch(
+        activityClass: Class<A>,
+        isFromWidget: Boolean = false
+    ): ActivityController<A> {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val intent = Intent(context, activityClass).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, WIDGET_ID)
+        if (isFromWidget) {
+            intent.putExtra(WidgetUtils.KEY_WIDGET_CLICK, AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED)
+        }
         val controller = Robolectric.buildActivity(activityClass, intent).create()
         controllers.add(controller)
         shadowOf(Looper.getMainLooper()).idle()

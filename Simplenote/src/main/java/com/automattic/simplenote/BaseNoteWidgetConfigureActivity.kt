@@ -32,7 +32,7 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_TAPPED
-import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_SIGN_IN_TAPPED
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
@@ -154,20 +154,25 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
         mDialog = MaterialAlertDialogBuilder(context)
             .setTitle(R.string.note_widget_sign_in_title)
             .setMessage(R.string.log_in_add_widget)
-            .setPositiveButton(R.string.note_widget_sign_in_action) { _, _ ->
-                val authIntent = Intent(
-                    this@BaseNoteWidgetConfigureActivity,
-                    SimplenoteAuthenticationActivity::class.java
-                ).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                }
-                startActivity(authIntent)
-                finish()
-            }
+            .setPositiveButton(R.string.note_widget_sign_in_action) { _, _ -> openAppToSignIn() }
             .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
             .setOnDismissListener { finish() }
             .show()
     }
+
+    // Not the login screen directly: after a rejected login the app first warns about unsynced notes and logs out.
+    private fun openAppToSignIn() {
+        val appIntent = IntentUtils.maybeAliasedIntent(this).apply {
+            putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_SIGN_IN_TAPPED)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        startActivity(appIntent)
+        finish()
+    }
+
+    // Leaving to write a note cancels the configuration, and a widget still being placed is then removed.
+    private val canCreateNote: Boolean
+        get() = intent.hasExtra(KEY_WIDGET_CLICK)
 
     private fun showPickerDialog() {
         val context = ContextThemeWrapper(
@@ -217,12 +222,14 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
             loadNotes(mCurrentQuery)
         }
 
-        mDialog = builder.setView(layout)
+        builder.setView(layout)
             .setTitle(R.string.select_note)
-            .setNeutralButton(R.string.note_widget_new_note) { _, _ -> launchCreateNewNote() }
             .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
             .setOnDismissListener { finish() }
-            .show()
+        if (canCreateNote) {
+            builder.setNeutralButton(R.string.note_widget_new_note) { _, _ -> launchCreateNewNote() }
+        }
+        mDialog = builder.show()
 
         loadNotes("")
     }
@@ -271,6 +278,7 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
         mListView?.visibility = View.GONE
         mErrorState?.visibility = View.GONE
         mEmptyState?.visibility = View.VISIBLE
+        mEmptyActionButton?.visibility = if (isSearchActive || canCreateNote) View.VISIBLE else View.GONE
         if (isSearchActive) {
             mEmptyMessage?.setText(R.string.note_widget_empty_no_matches)
             mEmptyActionButton?.setText(R.string.note_widget_clear_search)

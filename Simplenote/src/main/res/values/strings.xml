@@ -304,6 +304,9 @@
     <string name="wordpress_post_link">Share WordPress Post</string>
     <string name="could_not_access_site_data">Could not access site data.</string>
     <string name="empty_note_post">Can\'t post an empty note.</string>
+    <string name="wordpress_loading_sites">Loading sites…</string>
+    <string name="wordpress_no_sites">No WordPress sites found for this account.</string>
+    <string name="wordpress_publish_interrupted">Publishing was interrupted. Check your site before posting again, as the post may already be there.</string>
     <string name="sort_tags_alphabetically">Sort alphabetically</string>
     <string name="appearance">Appearance</string>
     <string name="all_notes">All Notes</string>

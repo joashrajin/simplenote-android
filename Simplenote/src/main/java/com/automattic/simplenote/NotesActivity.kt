@@ -1624,6 +1624,8 @@ class NotesActivity :
             menu.findItem(R.id.menu_search).setVisible(true)
             menu.findItem(R.id.menu_share).setVisible(false)
             menu.findItem(R.id.menu_info).setVisible(false)
+            menu.findItem(R.id.menu_undo).setVisible(false)
+            menu.findItem(R.id.menu_redo).setVisible(false)
             menu.findItem(R.id.menu_checklist).setVisible(false)
             menu.findItem(R.id.menu_markdown_preview).setVisible(false)
             menu.findItem(R.id.menu_collaborators).setVisible(false)
@@ -1645,6 +1647,8 @@ class NotesActivity :
             updateTrashMenuItem(false)
 
             menu.findItem(R.id.menu_search).setVisible(false)
+            menu.findItem(R.id.menu_undo).setVisible(false)
+            menu.findItem(R.id.menu_redo).setVisible(false)
             menu.findItem(R.id.menu_checklist).setVisible(false)
         }
 
@@ -1865,6 +1869,8 @@ class NotesActivity :
     private fun updateActionsForLargeLandscape(menu: Menu) {
         val currentNote = mCurrentNote
         if (currentNote != null) {
+            menu.findItem(R.id.menu_undo).setVisible(!currentNote.isDeleted)
+            menu.findItem(R.id.menu_redo).setVisible(!currentNote.isDeleted)
             menu.findItem(R.id.menu_checklist).setVisible(true)
             menu.findItem(R.id.menu_markdown_preview).setVisible(currentNote.isMarkdownEnabled)
             menu.findItem(R.id.menu_sidebar).setVisible(true)
@@ -1873,6 +1879,8 @@ class NotesActivity :
             menu.setGroupVisible(R.id.group_2, true)
             menu.setGroupVisible(R.id.group_3, true)
         } else {
+            menu.findItem(R.id.menu_undo).setVisible(false)
+            menu.findItem(R.id.menu_redo).setVisible(false)
             menu.findItem(R.id.menu_checklist).setVisible(false)
             menu.findItem(R.id.menu_markdown_preview).setVisible(false)
             menu.findItem(R.id.menu_sidebar).setVisible(false)

@@ -640,6 +640,7 @@ class NoteEditorFragment :
         contentEditText.setOnChecklistErrorListener { error ->
             mCrashLogging.sendReport(error, emptyMap(), null)
         }
+        contentEditText.setOnUndoRedoStateChangedListener { _, _ -> activity?.prepareToolbarMenuAgain() }
         contentEditText.movementMethod = SimplenoteMovementMethod.getInstance()
         contentEditText.onFocusChangeListener = this
         contentEditText.setTextSize(TypedValue.COMPLEX_UNIT_SP, PrefUtils.getFontSize(requireContext()).toFloat())
@@ -1257,6 +1258,7 @@ class NoteEditorFragment :
         // The link's action bar belongs to the activity, which can stay when this editor goes.
         mActionMode?.finish()
         mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
+        mContentEditText?.setOnUndoRedoStateChangedListener(null)
         removeWindowFocusListener()
         removeKeyboardStateFocusListener()
     }
@@ -1346,6 +1348,14 @@ class NoteEditorFragment :
         endListPick()
         val anchorView = snackbarAnchorView()
         return when (item.itemId) {
+            R.id.menu_undo -> {
+                undo()
+                true
+            }
+            R.id.menu_redo -> {
+                redo()
+                true
+            }
             R.id.menu_checklist -> {
                 insertChecklist()
                 true
@@ -1473,7 +1483,8 @@ class NoteEditorFragment :
     internal fun prepareEditorMenu(
         menu: Menu,
         isPreviewMode: Boolean,
-        context: Context = requireActivity()
+        context: Context = requireActivity(),
+        isSyncStatusChipVisible: Boolean = false
     ) {
         DrawableUtils.tintMenuWithAttribute(context, menu, R.attr.toolbarIconColor)
 
@@ -1489,11 +1500,46 @@ class NoteEditorFragment :
             val deleteItem = menu.findItem(R.id.menu_delete)
             val trashItem = menu.findItem(R.id.menu_trash)
             val checklistItem = menu.findItem(R.id.menu_checklist)
+            val undoItem = menu.findItem(R.id.menu_undo)
+            val redoItem = menu.findItem(R.id.menu_redo)
             mChecklistMenuItem = checklistItem
             mInformationMenuItem = infoItem
 
             val isPreview = isPreviewMode || (mMarkdown != null && mMarkdown!!.visibility == View.VISIBLE)
             val note = mNote
+
+            val isEditable = !isPreview && note != null && !note.isDeleted
+            val canUndo = isEditable && mContentEditText?.canUndo == true
+            val canRedo = isEditable && mContentEditText?.canRedo == true
+            val hideUndoRedoForSyncChip = isSyncStatusChipVisible &&
+                !DisplayUtils.isLargeScreen(context) &&
+                (!isEditable || (!canUndo && !canRedo))
+
+            if (hideUndoRedoForSyncChip) {
+                undoItem?.isVisible = false
+                redoItem?.isVisible = false
+            } else if (activity is NoteEditorActivity) {
+                undoItem?.isVisible = true
+                redoItem?.isVisible = true
+            }
+
+            // A narrow toolbar has no room for both buttons beside the sync chip's label.
+            if (activity is NoteEditorActivity) {
+                val isCrowded = isSyncStatusChipVisible &&
+                    context.resources.configuration.screenWidthDp < MIN_WIDTH_DP_FOR_CHIP_AND_UNDO_REDO
+                val showAsAction = if (isCrowded) MenuItem.SHOW_AS_ACTION_NEVER else MenuItem.SHOW_AS_ACTION_ALWAYS
+                undoItem?.setShowAsAction(showAsAction)
+                redoItem?.setShowAsAction(showAsAction)
+            }
+
+            undoItem?.let {
+                it.isEnabled = canUndo
+                DrawableUtils.setMenuItemAlpha(it, if (canUndo) 1.0 else 0.3)
+            }
+            redoItem?.let {
+                it.isEnabled = canRedo
+                DrawableUtils.setMenuItemAlpha(it, if (canRedo) 1.0 else 0.3)
+            }
 
             if (note != null) {
                 infoItem.isVisible = true
@@ -1546,6 +1592,14 @@ class NoteEditorFragment :
     // Keyboard shortcuts call this, shareNote() and showHistory() past the menu, so each refuses what its item does.
     private val isNoteTrashed: Boolean
         get() = mNote?.isDeleted == true
+
+    fun undo() {
+        mContentEditText?.onTextContextMenuItem(android.R.id.undo)
+    }
+
+    fun redo() {
+        mContentEditText?.onTextContextMenuItem(android.R.id.redo)
+    }
 
     fun insertChecklist() {
         if (isNoteTrashed || mMarkdown?.visibility == View.VISIBLE) {
@@ -3747,6 +3801,7 @@ class NoteEditorFragment :
         private const val STATE_REMOTE_UPDATE_DURING_HISTORY = "state_remote_update_during_history"
         private const val STATE_SHARE_SHEET_NOTE_KEY = "state_share_sheet_note_key"
         private const val AUTOSAVE_DELAY_MILLIS = 2000L
+        private const val MIN_WIDTH_DP_FOR_CHIP_AND_UNDO_REDO = 480
         private const val MAX_REVISIONS = 30
         private const val PUBLISH_TIMEOUT = 20000L
         private const val HISTORY_TIMEOUT = 10000L

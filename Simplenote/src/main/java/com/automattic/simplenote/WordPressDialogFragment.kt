@@ -161,10 +161,16 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         fetchSitesFromAPI() // Fetch any new sites from the API
     }
 
+    // A screen a share opened skips the lock. Any other keeps the dialog behind the unlock screen until answered.
     private fun isOpenWithoutPasscode(): Boolean {
         val appLock = AppLockManager.getInstance().getAppLock() ?: return false
-        val isResumedWithoutPasscode = (activity as? NoteEditorActivity)?.isResumedWithoutPasscode == true
-        return appLock.isPasswordLocked() && (isResumedWithoutPasscode || appLock.isUnlockPending())
+        val host = activity ?: return false
+        return appLock.isPasswordLocked() && appLock.isExempt(host)
+    }
+
+    private fun isUnlockPending(): Boolean {
+        val appLock = AppLockManager.getInstance().getAppLock() ?: return false
+        return appLock.isPasswordLocked() && appLock.isUnlockPending()
     }
 
     private fun loadSites() {
@@ -313,7 +319,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
     private val onPostClickListener = object : View.OnClickListener {
         override fun onClick(view: View) {
             val note = mNote
-            if (note == null || !isAdded) {
+            if (note == null || !isAdded || isUnlockPending()) {
                 return
             }
 

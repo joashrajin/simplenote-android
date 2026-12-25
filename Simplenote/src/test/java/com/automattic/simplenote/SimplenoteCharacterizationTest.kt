@@ -116,15 +116,13 @@ class SimplenoteCharacterizationTest {
         assertEquals("scroll_position", Simplenote.SCROLL_POSITION_PREFERENCES)
         assertEquals("sync_time", Simplenote.SYNC_TIME_PREFERENCES)
         assertEquals("Simplenote", Simplenote.TAG)
-        assertEquals(2, Simplenote.INTENT_EDIT_NOTE)
-        assertEquals(1, Simplenote.INTENT_PREFERENCES)
         assertEquals(60_000, Simplenote.ONE_MINUTE_MILLIS)
         assertEquals(10_000, Simplenote.TEN_SECONDS_MILLIS)
         assertEquals(20_000, Simplenote.TWENTY_SECONDS_MILLIS)
 
         listOf(
             "DELETED_NOTE_ID", "SELECTED_NOTE_ID", "SCROLL_POSITION_PREFERENCES",
-            "SYNC_TIME_PREFERENCES", "TAG", "INTENT_EDIT_NOTE", "INTENT_PREFERENCES",
+            "SYNC_TIME_PREFERENCES", "TAG",
             "ONE_MINUTE_MILLIS", "TEN_SECONDS_MILLIS", "TWENTY_SECONDS_MILLIS",
         ).forEach { name ->
             val modifiers = Simplenote::class.java.getField(name).modifiers

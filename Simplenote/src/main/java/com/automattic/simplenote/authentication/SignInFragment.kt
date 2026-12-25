@@ -212,8 +212,6 @@ class SignInFragment : MagicLinkableFragment() {
     companion object {
         private const val STATE_AUTH_STATE = "STATE_AUTH_STATE"
 
-        const val LOGIN_MANUALLY_SUBSTRING = "log in manually"
-
         fun showLoginWithPassword(activity: Activity?, username: String?) {
             activity?.let { act ->
                 val intent = Intent(act, NewCredentialsActivity::class.java)

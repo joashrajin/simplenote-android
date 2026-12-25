@@ -22,8 +22,6 @@ import com.google.android.material.textfield.TextInputLayout
  */
 abstract class MagicLinkableFragment : Fragment() {
 
-    private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
-
     private var emailField: EditText? = null
 
     abstract fun inflateLayout(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View?
@@ -102,23 +100,17 @@ abstract class MagicLinkableFragment : Fragment() {
     }
 
     fun showProgressDialog(label: String) {
-        val existingProgressFrag = parentFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
-        if (existingProgressFrag == null) {
-            progressDialogFragment =
-                SimplenoteProgressDialogFragment.newInstance(label)
-            progressDialogFragment?.setStyle(DialogFragment.STYLE_NO_TITLE, R.style.Simperium)
-            progressDialogFragment?.show(parentFragmentManager, SimplenoteProgressDialogFragment.TAG)
-        }
+        SimplenoteProgressDialogFragment.show(
+            fragmentManager = parentFragmentManager,
+            message = label,
+            style = DialogFragment.STYLE_NO_TITLE,
+            theme = R.style.Simperium,
+            skipIfShowing = true
+        )
     }
 
     protected fun hideDialogProgress() {
-        val existingProgressFrag = progressDialogFragment ?: (parentFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG) as SimplenoteProgressDialogFragment?)
-        existingProgressFrag?.let {
-            if (!it.isHidden) {
-                it.dismiss()
-                progressDialogFragment = null
-            }
-        }
+        SimplenoteProgressDialogFragment.dismiss(parentFragmentManager)
     }
 
     protected fun showDialogError(message: String) {

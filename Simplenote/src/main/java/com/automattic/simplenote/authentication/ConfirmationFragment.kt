@@ -27,7 +27,6 @@ import kotlin.math.ceil
 class ConfirmationFragment : Fragment() {
     private val viewModel: SignupViewModel by viewModels()
 
-    private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
     private var resendEmailButton: Button? = null
     private var changeEmailButton: Button? = null
     private var resendCooldownTimer: CountDownTimer? = null
@@ -179,29 +178,18 @@ class ConfirmationFragment : Fragment() {
     }
 
     private fun showProgressDialog(label: String) {
-        findProgressDialog()?.let {
-            progressDialogFragment = it
-            return
-        }
-
-        progressDialogFragment = SimplenoteProgressDialogFragment.newInstance(label)
-        progressDialogFragment?.setStyle(DialogFragment.STYLE_NO_TITLE, R.style.Simperium)
-        progressDialogFragment?.show(parentFragmentManager, SimplenoteProgressDialogFragment.TAG)
+        SimplenoteProgressDialogFragment.show(
+            fragmentManager = parentFragmentManager,
+            message = label,
+            style = DialogFragment.STYLE_NO_TITLE,
+            theme = R.style.Simperium,
+            skipIfShowing = true,
+        )
     }
 
     private fun hideDialogProgress() {
-        findProgressDialog()?.let {
-            if (!it.isHidden) {
-                it.dismiss()
-            }
-        }
-        progressDialogFragment = null
+        SimplenoteProgressDialogFragment.dismiss(parentFragmentManager)
     }
-
-    private fun findProgressDialog(): SimplenoteProgressDialogFragment? =
-        progressDialogFragment
-            ?: parentFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
-                as? SimplenoteProgressDialogFragment
 
     private fun initSupport(support: TextView) {
         val supportEmail = getString(R.string.support_email)

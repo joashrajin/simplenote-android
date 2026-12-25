@@ -49,7 +49,6 @@ Language: pt_BR
     <string name="shared_with">Compartilhada com</string>
     <string name="tag_error_collaborator">Tags não podem ser e-mails</string>
     <string name="tag_added_as_collaborator">%1$s agora tem a função de colaborador.</string>
-    <string name="invalid_tag">Tag inválida</string>
     <string name="simperium_okay">OK</string>
     <string name="simperium_account_verification_message">Confirme seu e-mail antes de fazer login na sua conta.</string>
     <string name="simperium_account_verification">Verificação de conta necessária</string>
@@ -165,13 +164,10 @@ Language: pt_BR
     <string name="item_action_toggle_checklist_error">Selecione uma nota para alternar a lista de tarefas</string>
     <string name="item_action_toggle_checklist_edit_error">Selecione a aba Editar para alternar a lista de tarefas</string>
     <string name="item_action_show_share_error">Selecione uma nota para exibir o compartilhamento</string>
-    <string name="item_action_show_share_edit_error">Selecione a aba Editar para exibir o compartilhamento</string>
     <string name="item_action_show_share">Exibir compartilhamento</string>
     <string name="item_action_show_information_error">Selecione uma nota para exibir as informações</string>
-    <string name="item_action_show_information_edit_error">Selecione a aba Editar para exibir as informações</string>
     <string name="item_action_show_information">Exibir informações</string>
     <string name="item_action_show_history_error">Selecione uma nota para exibir o histórico</string>
-    <string name="item_action_show_history_edit_error">Selecione a aba Editar para exibir o histórico</string>
     <string name="item_action_show_history">Exibir histórico</string>
     <string name="item_action_open_search">Abrir pesquisa</string>
     <string name="action">Ação</string>

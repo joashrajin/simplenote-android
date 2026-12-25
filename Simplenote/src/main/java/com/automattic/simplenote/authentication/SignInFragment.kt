@@ -2,7 +2,6 @@ package com.automattic.simplenote.authentication
 
 import android.app.Activity
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.LayoutInflater
@@ -23,15 +22,12 @@ import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.RestoredNotes
-import com.automattic.simplenote.utils.StrUtils
+import com.automattic.simplenote.utils.WordPressOAuthResult
 import com.automattic.simplenote.utils.WordPressUtils
 import com.automattic.simplenote.viewmodels.MagicLinkRequestUiState
 import com.automattic.simplenote.viewmodels.RequestMagicLinkViewModel
 import dagger.hilt.android.AndroidEntryPoint
-import net.openid.appauth.AuthorizationException
-import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationService
-import java.util.UUID
 
 const val TAG = "SignInFragment"
 
@@ -51,34 +47,21 @@ class SignInFragment : MagicLinkableFragment() {
     }
 
     private var resultLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-
         val data = result.data
         if (data == null) {
             Log.d(TAG, "Result code does not match WordPressUtils.OAUTH_ACTIVITY_CODE, or data was null")
             return@registerForActivityResult
         }
 
-        val authorizationResponse = AuthorizationResponse.fromIntent(data)
-        val authorizationException = AuthorizationException.fromIntent(data)
-
-        if (authorizationException != null) {
-            val dataUri: Uri = data.data ?: return@registerForActivityResult
-            if (StrUtils.isSameStr(dataUri.getQueryParameter("code"), "1")) {
-                showDialogError(getString(R.string.wpcom_log_in_error_unverified))
-            } else {
-                showDialogError(getString(R.string.wpcom_log_in_error_generic))
-            }
-        } else if (authorizationResponse != null) {
-            // Save token and finish activity.
-            val authSuccess = WordPressUtils.processAuthResponse(
-                activity?.application as Simplenote?,
-                authorizationResponse,
+        when (
+            val authResult = WordPressUtils.handleAuthResult(
+                activity?.application as? Simplenote,
+                data,
                 authState,
                 true
             )
-            if (!authSuccess) {
-                showDialogError(getString(R.string.wpcom_log_in_error_generic))
-            } else {
+        ) {
+            WordPressOAuthResult.Success -> {
                 AnalyticsTracker.track(
                     Stat.WPCC_LOGIN_SUCCEEDED,
                     AnalyticsTracker.CATEGORY_USER,
@@ -86,6 +69,10 @@ class SignInFragment : MagicLinkableFragment() {
                 )
                 activity?.finish()
             }
+            is WordPressOAuthResult.Error -> {
+                showDialogError(getString(authResult.messageRes))
+            }
+            WordPressOAuthResult.Ignored -> Unit
         }
     }
 
@@ -99,15 +86,11 @@ class SignInFragment : MagicLinkableFragment() {
 
         val loginWithWordpress: Button? = view.findViewById(R.id.button_login_with_wordpress)
         loginWithWordpress?.setOnClickListener {
-            val authRequestBuilder = WordPressUtils.getWordPressAuthorizationRequestBuilder()
+            val oauthRequest = WordPressUtils.createAuthorizationRequest()
+            authState = oauthRequest.state
 
-            // Set unique state value.
-            authState = "app-" + UUID.randomUUID()
-            authRequestBuilder.setState(authState)
-
-            val request = authRequestBuilder.build()
             authService = AuthorizationService(loginWithWordpress.context)
-            authService?.getAuthorizationRequestIntent(request)?.let {
+            authService?.getAuthorizationRequestIntent(oauthRequest.request)?.let {
                 resultLauncher.launch(it)
             }
 
@@ -211,8 +194,6 @@ class SignInFragment : MagicLinkableFragment() {
 
     companion object {
         private const val STATE_AUTH_STATE = "STATE_AUTH_STATE"
-
-        const val LOGIN_MANUALLY_SUBSTRING = "log in manually"
 
         fun showLoginWithPassword(activity: Activity?, username: String?) {
             activity?.let { act ->

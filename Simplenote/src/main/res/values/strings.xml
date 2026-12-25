@@ -94,6 +94,10 @@
     <!-- Sign Up -->
     <string name="dialog_message_signup_error">We\'re having problems. Please try again soon.</string>
     <string name="email_confirmation_text">We\'ve sent an email to %1$s. Please check your inbox and follow the instructions.</string>
+    <string name="confirmation_resend_email">Resend email</string>
+    <string name="confirmation_resend_email_cooldown">Resend email (%1$ds)</string>
+    <string name="confirmation_resend_email_success">Confirmation email resent to %1$s</string>
+    <string name="confirmation_change_email">Change email</string>
     <string name="support_text">Didn\'t get an email? You may already have an account. Contact %1$s for help.</string>
 
     <!-- Sign In with Magic Link -->
@@ -102,17 +106,30 @@
 
     <!-- Preferences -->
     <string name="export_file">simplenote.json</string>
-    <string name="import_error_file">Cannot read file</string>
-    <string name="import_error_parse">Cannot parse file</string>
+    <string name="import_error_file">Couldn\'t read the selected file. Check file access and try again.</string>
+    <string name="import_error_parse">Couldn\'t read notes from this file. Make sure it\'s a valid Simplenote export and try again.</string>
     <string name="import_message_success">Data loaded</string>
-    <string name="import_unknown">Unknown format</string>
+    <plurals name="import_message_success_count">
+        <item quantity="one">Imported %1$d note</item>
+        <item quantity="other">Imported %1$d notes</item>
+    </plurals>
+    <string name="import_unknown">Unsupported file format. Choose a .json, .md, or .txt file.</string>
     <string name="import_in_progress">Import in progress</string>
+    <string name="import_in_progress_summary">Importing notes&#8230;</string>
     <string name="import_in_progress_log_out">Import in progress. Log out once it finishes.</string>
+    <string name="export_in_progress_summary">Exporting notes&#8230;</string>
     <string name="export_in_progress_log_out">Export in progress. Log out once it finishes.</string>
-    <string name="export_message_failure">Data could not be saved</string>
+    <string name="export_message_failure">Couldn\'t save your notes. Check available storage and try again.</string>
     <string name="export_message_success">Data saved to file</string>
+    <plurals name="export_message_success_count">
+        <item quantity="one">Exported %1$d note</item>
+        <item quantity="other">Exported %1$d notes</item>
+    </plurals>
     <string name="import_setting">Import data</string>
+    <string name="import_setting_summary">Import from .json, .md, or .txt files</string>
     <string name="export_setting">Export data</string>
+    <string name="export_setting_summary">Save all notes to a .json file</string>
+    <string name="try_again">Try again</string>
     <string name="editor">Editor</string>
     <string name="condensed_note_list">Condensed note list</string>
     <string name="sort_order">Sort order</string>
@@ -136,6 +153,7 @@
 
     <!-- Undo -->
     <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
     <string name="note_deleted">Note trashed.</string>
     <string name="notes_trashed">Notes trashed.</string>
     <string name="note_restored">%d note restored</string>
@@ -304,6 +322,9 @@
     <string name="wordpress_post_link">Share WordPress Post</string>
     <string name="could_not_access_site_data">Could not access site data.</string>
     <string name="empty_note_post">Can\'t post an empty note.</string>
+    <string name="wordpress_loading_sites">Loading sites…</string>
+    <string name="wordpress_no_sites">No WordPress sites found for this account.</string>
+    <string name="wordpress_publish_interrupted">Publishing was interrupted. Check your site before posting again, as the post may already be there.</string>
     <string name="sort_tags_alphabetically">Sort alphabetically</string>
     <string name="appearance">Appearance</string>
     <string name="all_notes">All Notes</string>
@@ -342,6 +363,8 @@
     <string name="fullscreen_verify_email_subtitle">We’ve sent a verification email to &lt;b&gt;%1$s&lt;/b&gt;.  Please, check your inbox and follow the instructions.</string>
     <string name="fullscreen_verify_email_title">Verify Your Email</string>
     <string name="fullscreen_verify_email_button_secondary">Resend email</string>
+    <string name="fullscreen_verify_email_button_secondary_cooldown">Resend email (%1$ds)</string>
+    <string name="verification_email_sending">Sending&#8230;</string>
 
     <string name="snackbar_deleted_recent_search">Deleted recent search item.</string>
 
@@ -358,10 +381,12 @@
     <string name="collaborators">Collaborators</string>
     <string name="remove">Remove</string>
     <string name="remove_collaborator_message">Are you sure you want to remove this collaborator?</string>
+    <string name="remove_collaborator_message_with_email">Are you sure you want to remove %1$s as a collaborator?</string>
     <string name="email_address">Email Address</string>
     <string name="accept">Accept</string>
     <string name="invalid_collaborator">Please enter a valid email address</string>
     <string name="collaborator_is_current_user">You cannot add yourself as a collaborator</string>
+    <string name="collaborator_already_exists">This email is already a collaborator</string>
     <string name="collaborators_note_deleted">Note was deleted. You cannot edit collaborators on a note that was deleted.</string>
     <string name="collaborators_note_trashed">Note was trashed. You cannot edit collaborators on a note that is in the trash.</string>
     <string name="no_collaborators">No Collaborators</string>
@@ -424,6 +449,8 @@
     <string name="item_action_toggle_preview">Toggle Preview</string>
     <string name="item_action_toggle_preview_enable_error">Enable markdown to toggle preview</string>
     <string name="item_action_toggle_preview_error">Select a note to toggle preview</string>
+    <string name="item_action_undo" translatable="false">@string/undo</string>
+    <string name="item_action_redo" translatable="false">@string/redo</string>
     <string name="key_multiple_ctrl" translatable="false">Ctrl</string>
     <string name="key_multiple_shift" translatable="false">Shift</string>
     <string name="key_single_c" translatable="false">C</string>
@@ -432,6 +459,7 @@
     <string name="key_single_l" translatable="false">L</string>
     <string name="key_single_p" translatable="false">P</string>
     <string name="key_single_s" translatable="false">S</string>
+    <string name="key_single_z" translatable="false">Z</string>
 
     <!-- SIMPERIUM -->
     <!-- simperium_title, simperium_subtitle and simperium_button_login_email override the Simperium library's strings,

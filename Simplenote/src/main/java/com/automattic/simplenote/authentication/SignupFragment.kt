@@ -66,14 +66,7 @@ class SignupFragment : MagicLinkableFragment() {
         viewModel.signup(email, buildCall(email))
     }
 
-    internal fun buildCall(email: String): Request {
-        val body = AccountNetworkUtils.buildJsonRequestBody(
-            mapOf("username" to email)
-        ) {
-            "Cannot construct json with supplied email: $email"
-        }
-        return AccountNetworkUtils.buildPostRequest(SIMPLENOTE_SIGNUP_PATH, body)
-    }
+    internal fun buildCall(email: String): Request = buildSignupRequest(email)
 
     private fun initFooter(footer: TextView) {
         val colorLink = Integer.toHexString(
@@ -97,5 +90,14 @@ class SignupFragment : MagicLinkableFragment() {
 
     companion object {
         private const val SIMPLENOTE_SIGNUP_PATH = "account/request-signup"
+
+        internal fun buildSignupRequest(email: String): Request {
+            val body = AccountNetworkUtils.buildJsonRequestBody(
+                mapOf("username" to email)
+            ) {
+                "Cannot construct json with supplied email: $email"
+            }
+            return AccountNetworkUtils.buildPostRequest(SIMPLENOTE_SIGNUP_PATH, body)
+        }
     }
 }

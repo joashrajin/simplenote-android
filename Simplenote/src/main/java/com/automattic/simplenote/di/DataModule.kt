@@ -82,7 +82,8 @@ abstract class DataModule {
             @ApplicationContext context: Context,
             simperium: Simperium,
             client: GuardedAndroidClient,
-        ): SimperiumBuckets = SimperiumBuckets(context, simperium, client::restoredKeys)
+            backgroundWrites: BackgroundWrites,
+        ): SimperiumBuckets = SimperiumBuckets(context, simperium, client::restoredKeys, backgroundWrites)
 
         @Provides
         @Singleton

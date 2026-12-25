@@ -378,10 +378,29 @@ internal fun SimplenoteConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    SimplenoteConfirmDialog(
+        titleRes = titleRes,
+        message = stringResource(messageRes),
+        confirmRes = confirmRes,
+        dismissRes = dismissRes,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+internal fun SimplenoteConfirmDialog(
+    @StringRes titleRes: Int,
+    message: String,
+    @StringRes confirmRes: Int,
+    @StringRes dismissRes: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(titleRes)) },
-        text = { Text(stringResource(messageRes)) },
+        text = { Text(message) },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text(stringResource(confirmRes))

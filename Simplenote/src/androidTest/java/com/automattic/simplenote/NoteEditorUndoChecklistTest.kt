@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
+import androidx.appcompat.widget.Toolbar
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -177,6 +178,27 @@ class NoteEditorUndoChecklistTest {
 
         onEditor { assertEquals("  milk\n  eggs", it.text.toString()) }
         assertSaved("- [ ] milk\n- [x] eggs")
+    }
+
+    @Test
+    fun toolbarUndoAndRedoPreserveChecklistMarkers() {
+        open("- [ ] milk\n- [x] eggs")
+        onEditor { type(it, "\n", at = it.text!!.length) }
+        assertPlainText("- [ ] milk\n- [x] eggs\n- [ ] ")
+
+        scenario.onActivity { activity ->
+            val undoItem = activity.findViewById<Toolbar>(R.id.toolbar).menu.findItem(R.id.menu_undo)
+            activity.onOptionsItemSelected(undoItem)
+        }
+        instrumentation.waitForIdleSync()
+        assertPlainText("- [ ] milk\n- [x] eggs")
+
+        scenario.onActivity { activity ->
+            val redoItem = activity.findViewById<Toolbar>(R.id.toolbar).menu.findItem(R.id.menu_redo)
+            activity.onOptionsItemSelected(redoItem)
+        }
+        instrumentation.waitForIdleSync()
+        assertSaved("- [ ] milk\n- [x] eggs\n- [ ] ")
     }
 
     private fun open(content: String) {

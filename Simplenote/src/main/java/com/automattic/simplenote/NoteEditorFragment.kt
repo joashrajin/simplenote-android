@@ -67,10 +67,13 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNP
 import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.models.content
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
+import com.automattic.simplenote.models.saveAsNewNote
+import com.automattic.simplenote.models.whenAllStored
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
@@ -90,7 +93,6 @@ import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.automattic.simplenote.utils.SimplenoteMovementMethod
 import com.automattic.simplenote.utils.SpaceTokenizer
-import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView.OnTagAddedListener
 import com.automattic.simplenote.utils.TextHighlighter
@@ -99,6 +101,7 @@ import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.carryEdits
 import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
 import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
+import com.automattic.simplenote.utils.withEntryChanges
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel.NoteEditorEvent
@@ -253,6 +256,7 @@ class NoteEditorFragment :
 
     // Changes with each save of the editor, so a read can tell whether one happened meanwhile. Needs mSaveLock.
     private var mSaveCount = 0
+    private var mWidgetSaveCount = 0
 
     // The version of the newest SaveCopy. Anything that makes a copy older than the editor raises it, and a save of
     // an older copy stores nothing. Only the main thread changes it.
@@ -640,6 +644,7 @@ class NoteEditorFragment :
         contentEditText.setOnChecklistErrorListener { error ->
             mCrashLogging.sendReport(error, emptyMap(), null)
         }
+        contentEditText.setOnUndoRedoStateChangedListener { _, _ -> activity?.prepareToolbarMenuAgain() }
         contentEditText.movementMethod = SimplenoteMovementMethod.getInstance()
         contentEditText.onFocusChangeListener = this
         contentEditText.setTextSize(TypedValue.COMPLEX_UNIT_SP, PrefUtils.getFontSize(requireContext()).toFloat())
@@ -921,6 +926,7 @@ class NoteEditorFragment :
         if (mContentEditText?.plainTextContent != mSyncedEditorContent) {
             saveNote()
         }
+        updateWidgetsAfterSaves()
 
         // A change merged without this editor would be lost under a save that isn't stored yet, so until then
         // onNoteSaved() is left to end it.
@@ -1244,6 +1250,18 @@ class NoteEditorFragment :
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)")
     }
 
+    // The widgets last read the note when the editor opened, a new one while it was empty. Not on each save, which
+    // typing makes often.
+    private fun updateWidgetsAfterSaves() {
+        val saveCount = synchronized(mSaveLock) { mSaveCount }
+        if (saveCount != mWidgetSaveCount) {
+            mWidgetSaveCount = saveCount
+            // A save is stored in the background, maybe after this editor is destroyed.
+            val context = requireContext().applicationContext
+            mNotesBucket.whenAllStored { WidgetUtils.updateNoteWidgets(context) }
+        }
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
         mMarkdownRenderJob?.cancel()
@@ -1257,6 +1275,7 @@ class NoteEditorFragment :
         // The link's action bar belongs to the activity, which can stay when this editor goes.
         mActionMode?.finish()
         mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
+        mContentEditText?.setOnUndoRedoStateChangedListener(null)
         removeWindowFocusListener()
         removeKeyboardStateFocusListener()
     }
@@ -1346,6 +1365,14 @@ class NoteEditorFragment :
         endListPick()
         val anchorView = snackbarAnchorView()
         return when (item.itemId) {
+            R.id.menu_undo -> {
+                undo()
+                true
+            }
+            R.id.menu_redo -> {
+                redo()
+                true
+            }
             R.id.menu_checklist -> {
                 insertChecklist()
                 true
@@ -1473,7 +1500,8 @@ class NoteEditorFragment :
     internal fun prepareEditorMenu(
         menu: Menu,
         isPreviewMode: Boolean,
-        context: Context = requireActivity()
+        context: Context = requireActivity(),
+        isSyncStatusChipVisible: Boolean = false
     ) {
         DrawableUtils.tintMenuWithAttribute(context, menu, R.attr.toolbarIconColor)
 
@@ -1489,11 +1517,46 @@ class NoteEditorFragment :
             val deleteItem = menu.findItem(R.id.menu_delete)
             val trashItem = menu.findItem(R.id.menu_trash)
             val checklistItem = menu.findItem(R.id.menu_checklist)
+            val undoItem = menu.findItem(R.id.menu_undo)
+            val redoItem = menu.findItem(R.id.menu_redo)
             mChecklistMenuItem = checklistItem
             mInformationMenuItem = infoItem
 
             val isPreview = isPreviewMode || (mMarkdown != null && mMarkdown!!.visibility == View.VISIBLE)
             val note = mNote
+
+            val isEditable = !isPreview && note != null && !note.isDeleted
+            val canUndo = isEditable && mContentEditText?.canUndo == true
+            val canRedo = isEditable && mContentEditText?.canRedo == true
+            val hideUndoRedoForSyncChip = isSyncStatusChipVisible &&
+                !DisplayUtils.isLargeScreen(context) &&
+                (!isEditable || (!canUndo && !canRedo))
+
+            if (hideUndoRedoForSyncChip) {
+                undoItem?.isVisible = false
+                redoItem?.isVisible = false
+            } else if (activity is NoteEditorActivity) {
+                undoItem?.isVisible = true
+                redoItem?.isVisible = true
+            }
+
+            // A narrow toolbar has no room for both buttons beside the sync chip's label.
+            if (activity is NoteEditorActivity) {
+                val isCrowded = isSyncStatusChipVisible &&
+                    context.resources.configuration.screenWidthDp < MIN_WIDTH_DP_FOR_CHIP_AND_UNDO_REDO
+                val showAsAction = if (isCrowded) MenuItem.SHOW_AS_ACTION_NEVER else MenuItem.SHOW_AS_ACTION_ALWAYS
+                undoItem?.setShowAsAction(showAsAction)
+                redoItem?.setShowAsAction(showAsAction)
+            }
+
+            undoItem?.let {
+                it.isEnabled = canUndo
+                DrawableUtils.setMenuItemAlpha(it, if (canUndo) 1.0 else 0.3)
+            }
+            redoItem?.let {
+                it.isEnabled = canRedo
+                DrawableUtils.setMenuItemAlpha(it, if (canRedo) 1.0 else 0.3)
+            }
 
             if (note != null) {
                 infoItem.isVisible = true
@@ -1546,6 +1609,14 @@ class NoteEditorFragment :
     // Keyboard shortcuts call this, shareNote() and showHistory() past the menu, so each refuses what its item does.
     private val isNoteTrashed: Boolean
         get() = mNote?.isDeleted == true
+
+    fun undo() {
+        mContentEditText?.onTextContextMenuItem(android.R.id.undo)
+    }
+
+    fun redo() {
+        mContentEditText?.onTextContextMenuItem(android.R.id.redo)
+    }
 
     fun insertChecklist() {
         if (isNoteTrashed || mMarkdown?.visibility == View.VISIBLE) {
@@ -1987,7 +2058,7 @@ class NoteEditorFragment :
             if (areEditsKeptElsewhere()) {
                 storeKeptEdits(note, content, mIsMarkdownEnabled)
             } else {
-                saveAsNewNote(note, content)
+                mNotesBucket.saveAsNewNote(note, content)
             }
             R.string.note_deleted_elsewhere_edits_saved_as_new_note
         } else {
@@ -2003,17 +2074,6 @@ class NoteEditorFragment :
         mTagInput?.clearFocus()
         DisplayUtils.hideKeyboard(mContentEditText)
         Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
-    }
-
-    private fun saveAsNewNote(deletedNote: Note, content: String) {
-        val newNote = mNotesBucket.newObject()
-        newNote.content = content
-        newNote.creationDate = Calendar.getInstance()
-        newNote.modificationDate = newNote.creationDate
-        // A collaborator is an email tag. Keeping it would share the note again after someone deleted it for good.
-        newNote.tags = deletedNote.tags.filterNot { StrUtils.isEmail(it) }
-        newNote.isMarkdownEnabled = deletedNote.isMarkdownEnabled
-        newNote.save()
     }
 
     /**
@@ -2514,9 +2574,13 @@ class NoteEditorFragment :
         }
         ft.addToBackStack(null)
 
+        val noteKey = mNote?.simperiumKey
+        if (noteKey.isNullOrEmpty()) {
+            return
+        }
+
         // Create and show the dialog.
-        val wpDialogFragment = WordPressDialogFragment()
-        wpDialogFragment.setNote(mNote)
+        val wpDialogFragment = WordPressDialogFragment.newInstance(noteKey)
         wpDialogFragment.show(ft, WordPressDialogFragment.DIALOG_TAG)
     }
 
@@ -3276,6 +3340,7 @@ class NoteEditorFragment :
                         null
                     }
                     mMerge = addEditorTextTo(note)?.let {
+                        note.isTextFromEditor = true
                         Merge(note, it, note.content, storedProperties, unstored, ghost)
                     }
                 }
@@ -3396,7 +3461,7 @@ class NoteEditorFragment :
         val kept = if (content == null) textForNewNote(merge, typed, note) else typed
         if (!isOpen) {
             if (content == null) {
-                saveAsNewNote(note, kept)
+                mNotesBucket.saveAsNewNote(note, kept)
             }
             return
         }
@@ -3415,13 +3480,10 @@ class NoteEditorFragment :
     private fun textForNewNote(merge: Merge, typed: String, note: Note): String {
         val own = carryEdits(merge.editorContent, typed, merge.content)
         if (own == null && merge.content != note.content) {
-            saveAsNewNote(note, merge.content)
+            mNotesBucket.saveAsNewNote(note, merge.content)
         }
         return own ?: typed
     }
-
-    private val Ghost?.content: String
-        get() = this?.diffableValue?.optString(Note.CONTENT_PROPERTY).orEmpty()
 
     // The bucket couldn't merge and left the note without the change. Saving it as it is would undo the change on
     // every device, so the note takes what the change did.
@@ -3459,15 +3521,6 @@ class NoteEditorFragment :
             properties.put(name, if (isList) withEntryChanges(current, old, new) else new)
         }
         mNotesBucket.schema.update(note, properties)
-    }
-
-    private fun withEntryChanges(current: JSONArray, before: JSONArray, after: JSONArray): JSONArray {
-        fun entries(array: JSONArray) = List(array.length()) { array.getString(it) }
-
-        val old = entries(before)
-        val new = entries(after)
-        val kept = entries(current).filterNot { it in old && it !in new }
-        return JSONArray(kept + new.filterNot { it in old || it in kept })
     }
 
     // Returns the editor's text if it went into [note].
@@ -3747,6 +3800,7 @@ class NoteEditorFragment :
         private const val STATE_REMOTE_UPDATE_DURING_HISTORY = "state_remote_update_during_history"
         private const val STATE_SHARE_SHEET_NOTE_KEY = "state_share_sheet_note_key"
         private const val AUTOSAVE_DELAY_MILLIS = 2000L
+        private const val MIN_WIDTH_DP_FOR_CHIP_AND_UNDO_REDO = 480
         private const val MAX_REVISIONS = 30
         private const val PUBLISH_TIMEOUT = 20000L
         private const val HISTORY_TIMEOUT = 10000L

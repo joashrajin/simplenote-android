@@ -269,20 +269,50 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    override suspend fun allNotesForExport(): List<Note> = withContext(ioDispatcher) {
+    override suspend fun allNotesForExport(): List<Note> {
+        val notes = mutableListOf<Note>()
+        forEachNoteForExport { notes.add(it) }
+        return notes
+    }
+
+    override fun openNotesForExport(): NotesExportSource = NotesExportSource { isUnsyncedNotes, trashed, action ->
+        forEachNoteForExport(isUnsyncedNotes = isUnsyncedNotes, trashed = trashed, action = action)
+    }
+
+    private suspend fun forEachNoteForExport(
+        isUnsyncedNotes: Boolean = false,
+        trashed: Boolean? = null,
+        action: (Note) -> Unit,
+    ) = withContext(ioDispatcher) {
         // Asked first, so that a save stored meanwhile is in one of the two.
         val unstored = notesBucket.getAllUnstored().associateByTo(LinkedHashMap()) { it.simperiumKey }
 
         notesBucket.allObjects().use { cursor ->
-            val notes = mutableListOf<Note>()
             while (cursor.moveToNext()) {
                 val note = cursor.getObject()
                 val key = note.simperiumKey
                 val newest = unstored.remove(key) ?: note.takeUnless { notesBucket.hasDeleted(key) }
-                newest?.let(notes::add)
+                if (newest != null && matchesExportFilter(newest, isUnsyncedNotes, trashed)) {
+                    action(newest)
+                }
             }
-            notes + unstored.values
         }
+
+        for (note in unstored.values) {
+            if (matchesExportFilter(note, isUnsyncedNotes, trashed)) {
+                action(note)
+            }
+        }
+    }
+
+    private fun matchesExportFilter(note: Note, isUnsyncedNotes: Boolean, trashed: Boolean?): Boolean {
+        if (isUnsyncedNotes && !note.isNew && !note.isModified) {
+            return false
+        }
+        if (trashed != null && note.isDeleted != trashed) {
+            return false
+        }
+        return true
     }
 
     override suspend fun createNote(content: String, key: String?): Note = withContext(ioDispatcher) {

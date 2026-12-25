@@ -77,15 +77,14 @@ object PreferencesStreams {
     }
 
     /**
-     * [write] runs off Main and must not touch fragment lifecycle; it returns write success. [onFinished] gets the
-     * result on the scope's thread also when the scope was cancelled meanwhile, [onToast] only on a live scope.
+     * [export] streams notes off Main under [NonCancellable] and must not touch fragment lifecycle; it returns write
+     * success. [onFinished] gets the result on the scope's thread also when the scope was cancelled meanwhile,
+     * [onToast] only on a live scope.
      */
-    @JvmStatic
     @JvmOverloads
     fun exportNotes(
         scope: CoroutineScope,
-        repository: NotesRepository,
-        write: Function<List<Note>, Boolean>,
+        export: suspend () -> Boolean,
         onToast: Consumer<Boolean>,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         onFinished: Consumer<Boolean> = Consumer {},
@@ -95,7 +94,7 @@ object PreferencesStreams {
             withContext(NonCancellable) {
                 val success = withContext(ioDispatcher) {
                     try {
-                        write.apply(repository.allNotesForExport())
+                        export()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -110,6 +109,29 @@ object PreferencesStreams {
                 }
             }
         }
+    }
+
+    /**
+     * [write] runs off Main and must not touch fragment lifecycle; it returns write success. [onFinished] gets the
+     * result on the scope's thread also when the scope was cancelled meanwhile, [onToast] only on a live scope.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun exportNotes(
+        scope: CoroutineScope,
+        repository: NotesRepository,
+        write: Function<List<Note>, Boolean>,
+        onToast: Consumer<Boolean>,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        onFinished: Consumer<Boolean> = Consumer {},
+    ) {
+        exportNotes(
+            scope = scope,
+            export = { write.apply(repository.allNotesForExport()) },
+            onToast = onToast,
+            ioDispatcher = ioDispatcher,
+            onFinished = onFinished,
+        )
     }
 
     /**

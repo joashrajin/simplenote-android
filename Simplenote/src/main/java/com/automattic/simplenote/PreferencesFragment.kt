@@ -464,10 +464,10 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         // its message may touch fragment lifecycle, since both still happen when the fragment dies mid-export.
         val appContext = requireContext().applicationContext
         val resolver = appContext.contentResolver
+        val notesRepo = notesRepository
         PreferencesStreams.exportNotes(
             lifecycleScope,
-            notesRepository,
-            { notes -> NotesExport.write(resolver, uri, isUnsyncedNotes, notes) },
+            export = { NotesExport.write(resolver, uri, isUnsyncedNotes, notesRepo) },
             onToast = {},
             onFinished = { success ->
                 val message = if (success) R.string.export_message_success else R.string.export_message_failure

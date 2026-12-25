@@ -15,12 +15,9 @@ import com.simperium.util.Uuid
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import java.math.BigDecimal
 import java.text.ParseException
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
-import java.util.TimeZone
 import java.util.regex.Pattern
 
 class Note : BucketObject {
@@ -573,16 +570,18 @@ class Note : BucketObject {
         fun fromExportedJson(notesBucket: Bucket<Note>, noteJson: JSONObject): Note {
             val note = notesBucket.newObject()
             note.content = noteJson.optString("content", "")
-            note.creationDate = if (noteJson.has("creationDate")) {
-                DateTimeUtils.getDateCalendar(noteJson.getString("creationDate"))
+            val creationMillis = if (noteJson.has("creationDate")) {
+                DateTimeUtils.parseUtcIsoDateMillis(noteJson.getString("creationDate"))
             } else {
-                Calendar.getInstance()
+                System.currentTimeMillis()
             }
-            note.modificationDate = if (noteJson.has("lastModified")) {
-                DateTimeUtils.getDateCalendar(noteJson.getString("lastModified"))
+            note.setProperty(CREATION_DATE_PROPERTY, creationMillis / 1000)
+            val modificationMillis = if (noteJson.has("lastModified")) {
+                DateTimeUtils.parseUtcIsoDateMillis(noteJson.getString("lastModified"))
             } else {
-                Calendar.getInstance()
+                System.currentTimeMillis()
             }
+            note.setProperty(MODIFICATION_DATE_PROPERTY, modificationMillis / 1000)
             note.setTags(if (noteJson.has("tags")) noteJson.getJSONArray("tags") else JSONArray())
             note.isPinned = noteJson.optBoolean("pinned", false)
             note.isMarkdownEnabled = noteJson.optBoolean("markdown", false)
@@ -617,12 +616,11 @@ class Note : BucketObject {
 
         @JvmStatic
         fun numberToDateString(number: Number): String {
-            val milliseconds = BigDecimal(number.toString()).multiply(BigDecimal(1000)).toLong()
-            val calendar = Calendar.getInstance()
-            calendar.timeInMillis = milliseconds
-            val date = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-            date.timeZone = TimeZone.getTimeZone("UTC")
-            return date.format(calendar.time)
+            val milliseconds = when (number) {
+                is Long, is Int, is Short, is Byte -> number.toLong() * 1000L
+                else -> Math.round(number.toDouble() * 1000.0)
+            }
+            return DateTimeUtils.formatUtcIsoDate(milliseconds)
         }
 
         /**

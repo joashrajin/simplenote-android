@@ -2386,171 +2386,54 @@ class NotesActivity :
         }
     }
 
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        when (keyCode) {
-            KeyEvent.KEYCODE_C -> return if (event.isShiftPressed && event.isCtrlPressed) {
-                if (isLargeLandscapeAndNoteSelected()) {
-                    if (mNoteEditorFragment != null) {
-                        mNoteEditorFragment!!.insertChecklist()
-                    }
-                } else {
-                    Toast.makeText(
-                        this@NotesActivity,
-                        R.string.item_action_toggle_checklist_error,
-                        Toast.LENGTH_SHORT
-                    ).show()
+    private val shortcutEditorActions = KeyboardShortcutDispatcher.EditorActions(
+        isMarkdownEnabled = { mCurrentNote?.isMarkdownEnabled == true },
+        canRunEditorActions = { isLargeLandscapeAndNoteSelected() },
+        insertChecklist = { mNoteEditorFragment?.insertChecklist() },
+        showHistory = { mNoteEditorFragment?.showHistory() },
+        showInfo = { mNoteEditorFragment?.showInfo() },
+        shareNote = { mNoteEditorFragment?.shareNote() },
+        togglePreview = { togglePreview(mMenu!!.findItem(R.id.menu_markdown_preview)) },
+        showShortcuts = { ShortcutDialogFragment.showShortcuts(this@NotesActivity, false) },
+    )
+
+    private val shortcutListActions = KeyboardShortcutDispatcher.ListActions(
+        createNewNote = { getNoteListFragment().createNewNote("", "keyboard_shortcut") },
+        toggleSidebar = { toggleSidebar(mMenu!!.findItem(R.id.menu_sidebar)) },
+        openSearch = { openSearchFromShortcut() },
+    )
+
+    private fun openSearchFromShortcut() {
+        if (mSearchMenuItem != null && mSearchView != null) {
+            if (!mSearchMenuItem!!.isActionViewExpanded) {
+                // Search leaves trashed notes out, and a refresh that takes the pane's note away rebuilds the
+                // menu, which takes the focus from the search box.
+                if (isTrashSelected() && emptyDetailPane()) {
+                    mNoteListFragment?.beginLocalRemoval(null)
                 }
-
-                true
-            } else {
-                super.onKeyUp(keyCode, event)
+                mSearchMenuItem!!.expandActionView()
             }
-
-            KeyEvent.KEYCODE_COMMA -> return if (event.isCtrlPressed) {
-                ShortcutDialogFragment.showShortcuts(this@NotesActivity, false)
-                true
-            } else {
-                super.onKeyUp(keyCode, event)
-            }
-
-            KeyEvent.KEYCODE_ESCAPE -> return if (isLargeLandscapeAndNoteSelected() &&
-                mNoteEditorFragment?.isInNoteFindOpen() == true
-            ) {
-                mNoteEditorFragment?.closeInNoteFind()
-                true
-            } else {
-                super.onKeyUp(keyCode, event)
-            }
-
-            KeyEvent.KEYCODE_F -> return if (event.isCtrlPressed && !event.isShiftPressed) {
-                if (isLargeLandscapeAndNoteSelected()) {
-                    mNoteEditorFragment?.openInNoteFind()
-                } else {
-                    Toast.makeText(
-                        this@NotesActivity,
-                        R.string.item_action_find_in_note_error,
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-
-                true
-            } else {
-                super.onKeyUp(keyCode, event)
-            }
-
-            KeyEvent.KEYCODE_H -> return if (event.isCtrlPressed) {
-                if (isLargeLandscapeAndNoteSelected()) {
-                    if (mNoteEditorFragment != null) {
-                        mNoteEditorFragment!!.showHistory()
-                    }
-                } else {
-                    Toast.makeText(
-                        this@NotesActivity,
-                        R.string.item_action_show_history_error,
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-
-                true
-            } else {
-                super.onKeyUp(keyCode, event)
-            }
-
-            KeyEvent.KEYCODE_I -> return if (event.isShiftPressed && event.isCtrlPressed) {
-                getNoteListFragment().createNewNote("", "keyboard_shortcut")
-                true
-            } else if (event.isCtrlPressed) {
-                if (isLargeLandscapeAndNoteSelected()) {
-                    if (mNoteEditorFragment != null) {
-                        mNoteEditorFragment!!.showInfo()
-                    }
-                } else {
-                    Toast.makeText(
-                        this@NotesActivity,
-                        R.string.item_action_show_information_error,
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-
-                true
-            } else {
-                super.onKeyUp(keyCode, event)
-            }
-
-            KeyEvent.KEYCODE_L -> return if (event.isShiftPressed && event.isCtrlPressed) {
-                if (isLargeLandscapeAndNoteSelected()) {
-                    toggleSidebar(mMenu!!.findItem(R.id.menu_sidebar))
-                } else {
-                    Toast.makeText(
-                        this@NotesActivity,
-                        R.string.item_action_toggle_list_error,
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-
-                true
-            } else {
-                super.onKeyUp(keyCode, event)
-            }
-
-            KeyEvent.KEYCODE_P -> return if (event.isShiftPressed && event.isCtrlPressed) {
-                if (isLargeLandscapeAndNoteSelected()) {
-                    if (mCurrentNote != null && mCurrentNote!!.isMarkdownEnabled) {
-                        togglePreview(mMenu!!.findItem(R.id.menu_markdown_preview))
-                    } else {
-                        Toast.makeText(
-                            this@NotesActivity,
-                            R.string.item_action_toggle_preview_enable_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                } else {
-                    Toast.makeText(
-                        this@NotesActivity,
-                        R.string.item_action_toggle_preview_error,
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-
-                true
-            } else {
-                super.onKeyUp(keyCode, event)
-            }
-
-            KeyEvent.KEYCODE_S -> return if (event.isShiftPressed && event.isCtrlPressed) {
-                if (mSearchMenuItem != null && mSearchView != null) {
-                    if (!mSearchMenuItem!!.isActionViewExpanded) {
-                        // Search leaves trashed notes out, and a refresh that takes the pane's note away rebuilds the
-                        // menu, which takes the focus from the search box.
-                        if (isTrashSelected() && emptyDetailPane()) {
-                            mNoteListFragment?.beginLocalRemoval(null)
-                        }
-                        mSearchMenuItem!!.expandActionView()
-                    }
-                    mSearchView!!.requestFocus()
-                }
-
-                true
-            } else if (event.isCtrlPressed) {
-                if (isLargeLandscapeAndNoteSelected()) {
-                    if (mNoteEditorFragment != null) {
-                        mNoteEditorFragment!!.shareNote()
-                    }
-                } else {
-                    Toast.makeText(
-                        this@NotesActivity,
-                        R.string.item_action_show_share_error,
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-
-                true
-            } else {
-                super.onKeyUp(keyCode, event)
-            }
-
-            else -> return super.onKeyUp(keyCode, event)
+            mSearchView!!.requestFocus()
         }
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = when {
+        keyCode == KeyEvent.KEYCODE_ESCAPE && isLargeLandscapeAndNoteSelected() &&
+            mNoteEditorFragment?.isInNoteFindOpen() == true -> {
+            mNoteEditorFragment?.closeInNoteFind()
+            true
+        }
+        keyCode == KeyEvent.KEYCODE_F && event.isCtrlPressed && !event.isShiftPressed -> {
+            if (isLargeLandscapeAndNoteSelected()) {
+                mNoteEditorFragment?.openInNoteFind()
+            } else {
+                Toast.makeText(this, R.string.item_action_find_in_note_error, Toast.LENGTH_SHORT).show()
+            }
+            true
+        }
+        else -> KeyboardShortcutDispatcher
+            .dispatch(this, keyCode, event, shortcutEditorActions, shortcutListActions) ||
+            super.onKeyUp(keyCode, event)
     }
 
     @RequiresApi(Build.VERSION_CODES.N)

@@ -822,94 +822,28 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         return root == NotesActivity::class.java.name || root == IntentUtils.getMainActivityClassName(this)
     }
 
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        when (keyCode) {
-            KeyEvent.KEYCODE_C -> {
-                if (event.isShiftPressed && event.isCtrlPressed) {
-                    if (!isPreviewTabSelected()) {
-                        if (mNoteEditorFragment != null) {
-                            mNoteEditorFragment!!.insertChecklist()
-                        }
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditorActivity,
-                            R.string.item_action_toggle_checklist_edit_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+    private val shortcutEditorActions = KeyboardShortcutDispatcher.EditorActions(
+        isMarkdownEnabled = { mNote?.isMarkdownEnabled == true },
+        isPreviewSelected = { isPreviewTabSelected() },
+        insertChecklist = { mNoteEditorFragment?.insertChecklist() },
+        showHistory = { mNoteEditorFragment?.showHistory() },
+        showInfo = { mNoteEditorFragment?.showInfo() },
+        shareNote = { mNoteEditorFragment?.shareNote() },
+        togglePreview = { togglePreview() },
+        showShortcuts = { ShortcutDialogFragment.showShortcuts(this@NoteEditorActivity, isPreviewTabSelected()) },
+    )
 
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            KeyEvent.KEYCODE_COMMA -> {
-                if (event.isCtrlPressed) {
-                    ShortcutDialogFragment.showShortcuts(this@NoteEditorActivity, isPreviewTabSelected())
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            KeyEvent.KEYCODE_ESCAPE -> {
-                if (mFindController?.isBarOpen() == true) {
-                    mFindController?.close(returnFocusToEditor = true)
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            KeyEvent.KEYCODE_F -> {
-                if (event.isCtrlPressed && !event.isShiftPressed) {
-                    openInNoteFind()
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            KeyEvent.KEYCODE_H -> {
-                if (event.isCtrlPressed) {
-                    mNoteEditorFragment?.showHistory()
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            KeyEvent.KEYCODE_I -> {
-                if (event.isCtrlPressed) {
-                    mNoteEditorFragment?.showInfo()
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            KeyEvent.KEYCODE_P -> {
-                if (event.isShiftPressed && event.isCtrlPressed) {
-                    if (mNote != null && mNote!!.isMarkdownEnabled) {
-                        togglePreview()
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditorActivity,
-                            R.string.item_action_toggle_preview_enable_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            KeyEvent.KEYCODE_S -> {
-                if (event.isCtrlPressed) {
-                    mNoteEditorFragment?.shareNote()
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            else -> return super.onKeyUp(keyCode, event)
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = when {
+        keyCode == KeyEvent.KEYCODE_ESCAPE && mFindController?.isBarOpen() == true -> {
+            mFindController?.close(returnFocusToEditor = true)
+            true
         }
+        keyCode == KeyEvent.KEYCODE_F && event.isCtrlPressed && !event.isShiftPressed -> {
+            openInNoteFind()
+            true
+        }
+        else -> KeyboardShortcutDispatcher.dispatch(this, keyCode, event, shortcutEditorActions) ||
+            super.onKeyUp(keyCode, event)
     }
 
     @RequiresApi(Build.VERSION_CODES.N)

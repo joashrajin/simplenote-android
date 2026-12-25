@@ -108,64 +108,24 @@ class DisplayUtilsTest {
     }
 
     @Test
-    fun isTwoPaneReturnsFalseAt599dpInPortrait() {
-        RuntimeEnvironment.setQualifiers("w599dp-h900dp-port")
-        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
-        assertFalse(DisplayUtils.isTwoPane(activity))
+    fun aPhoneHeldSidewaysIsSinglePane() {
+        assertFalse(isTwoPaneOn("w640dp-h360dp-normal-land"))
+        assertFalse(isTwoPaneOn("w780dp-h360dp-normal-land"))
+        assertFalse(isTwoPaneOn("w891dp-h411dp-normal-land"))
     }
 
     @Test
-    fun isTwoPaneReturnsFalseAt599dpInLandscape() {
-        RuntimeEnvironment.setQualifiers("w599dp-h400dp-land")
-        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
-        assertFalse(DisplayUtils.isTwoPane(activity))
+    fun aLargeScreenInLandscapeIsTwoPaneHoweverNarrowItsShortSide() {
+        assertTrue(isTwoPaneOn("w853dp-h533dp-large-land"))
+        assertFalse(isTwoPaneOn("w533dp-h853dp-large-port"))
     }
 
     @Test
-    fun isTwoPaneReturnsTrueAt600dpInPortrait() {
-        RuntimeEnvironment.setQualifiers("w600dp-h900dp-port")
-        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
-        assertTrue(DisplayUtils.isTwoPane(activity))
-    }
-
-    @Test
-    fun isTwoPaneReturnsTrueAt600dpInLandscape() {
-        RuntimeEnvironment.setQualifiers("w600dp-h400dp-land")
-        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
-        assertTrue(DisplayUtils.isTwoPane(activity))
-    }
-
-    @Test
-    fun isTwoPaneEvaluatesNonActivityContextUsingScreenWidthDp() {
-        val narrowPortrait = context.createConfigurationContext(
-            Configuration(context.resources.configuration).apply {
-                screenWidthDp = 599
-                orientation = Configuration.ORIENTATION_PORTRAIT
-            }
-        )
-        val narrowLandscape = context.createConfigurationContext(
-            Configuration(context.resources.configuration).apply {
-                screenWidthDp = 599
-                orientation = Configuration.ORIENTATION_LANDSCAPE
-            }
-        )
-        val widePortrait = context.createConfigurationContext(
-            Configuration(context.resources.configuration).apply {
-                screenWidthDp = 600
-                orientation = Configuration.ORIENTATION_PORTRAIT
-            }
-        )
-        val wideLandscape = context.createConfigurationContext(
-            Configuration(context.resources.configuration).apply {
-                screenWidthDp = 600
-                orientation = Configuration.ORIENTATION_LANDSCAPE
-            }
-        )
-
-        assertFalse(DisplayUtils.isTwoPane(narrowPortrait))
-        assertFalse(DisplayUtils.isTwoPane(narrowLandscape))
-        assertTrue(DisplayUtils.isTwoPane(widePortrait))
-        assertTrue(DisplayUtils.isTwoPane(wideLandscape))
+    fun aScreenAtLeast600dpBothWaysIsTwoPaneInPortraitToo() {
+        assertTrue(isTwoPaneOn("w600dp-h900dp-port"))
+        assertTrue(isTwoPaneOn("w673dp-h841dp-port"))
+        assertTrue(isTwoPaneOn("w800dp-h1280dp-large-port"))
+        assertFalse(isTwoPaneOn("w599dp-h900dp-port"))
     }
 
     @Test
@@ -194,5 +154,10 @@ class DisplayUtilsTest {
         val view = View(context)
         DisplayUtils.hideKeyboard(view)
         DisplayUtils.showKeyboard(view)
+    }
+
+    private fun isTwoPaneOn(qualifiers: String): Boolean {
+        RuntimeEnvironment.setQualifiers(qualifiers)
+        return DisplayUtils.isTwoPane(Robolectric.buildActivity(Activity::class.java).create().get())
     }
 }

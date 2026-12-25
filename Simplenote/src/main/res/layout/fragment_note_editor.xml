@@ -16,6 +16,7 @@
         android:layout_width="match_parent">
 
         <LinearLayout
+            android:id="@+id/editor_content"
             android:clipChildren="false"
             android:clipToPadding="false"
             android:layout_width="match_parent"

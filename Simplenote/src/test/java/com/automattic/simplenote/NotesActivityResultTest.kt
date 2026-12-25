@@ -47,7 +47,6 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
@@ -191,8 +190,9 @@ class NotesActivityResultTest {
     }
 
     // The editor hands the note back when a large screen is rotated to landscape while it is open.
+    // Under 600dp wide, so that it is single-pane until then.
     @Test
-    @Config(qualifiers = "w480dp-h800dp-port")
+    @Config(qualifiers = "w533dp-h853dp-large-port")
     fun editorResultWithSelectedNoteInLargeLandscapeSelectsItInThePaneAndReopensShortcuts() {
         val activity = launchActivity()
         val request = openEditor(activity)
@@ -208,7 +208,7 @@ class NotesActivityResultTest {
     }
 
     @Test
-    @Config(qualifiers = "w480dp-h800dp-port")
+    @Config(qualifiers = "w533dp-h853dp-large-port")
     fun editorResultWithSelectedNoteInLargeLandscapeLeavesShortcutsClosedUnlessTheyWereOpen() {
         val activity = launchActivity()
         val request = openEditor(activity)
@@ -223,7 +223,7 @@ class NotesActivityResultTest {
     }
 
     @Test
-    @Config(qualifiers = "w480dp-h800dp-port")
+    @Config(qualifiers = "w533dp-h853dp-large-port")
     fun editorResultWithDeletedNoteWinsOverSelectedNoteInLargeLandscape() {
         val activity = launchActivity()
         val request = openEditor(activity)
@@ -238,9 +238,9 @@ class NotesActivityResultTest {
         assertNull(activity.supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG))
     }
 
-    // Shrinking below two-pane width reopens the current note in the editor, without a transition.
+    // Rotating a large screen back to portrait reopens the current note in the editor, without a transition.
     @Test
-    @Config(qualifiers = "w480dp-h800dp-port")
+    @Config(qualifiers = "w533dp-h853dp-large-port")
     fun rotatingALargeScreenToPortraitReopensTheCurrentNoteForAResultWithoutATransition() {
         val activity = launchActivity()
         val note = mock<Note> {
@@ -248,6 +248,7 @@ class NotesActivityResultTest {
             on { isMarkdownEnabled } doReturn true
             on { isPreviewEnabled } doReturn false
         }
+        // As if the list had been two-pane until now.
         NotesActivity::class.java.getDeclaredField("mIsTwoPane")
             .apply { isAccessible = true }
             .set(activity, true)
@@ -485,7 +486,10 @@ class NotesActivityResultTest {
         NotesActivity::class.java.getDeclaredField("mNoteEditorFragment")
             .apply { isAccessible = true }
             .set(activity, editor)
-        RuntimeEnvironment.setQualifiers("w800dp-h600dp-land")
+        val landscape = Configuration(activity.resources.configuration)
+        landscape.orientation = Configuration.ORIENTATION_LANDSCAPE
+        @Suppress("DEPRECATION")
+        activity.resources.updateConfiguration(landscape, activity.resources.displayMetrics)
         assertTrue(DisplayUtils.isTwoPane(activity))
         return editor
     }

@@ -17,6 +17,7 @@ import com.automattic.simplenote.utils.PrefUtils
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -87,6 +88,7 @@ class TwoPaneWidthGatingTest {
 
         // Markdown WebView or error stub is inflated in two-pane portrait without crashing.
         val editorRoot = editorFragment.requireView()
+        assertTrue(editorRoot.findViewById<View>(R.id.editor_content).isFocusableInTouchMode)
         assertTrue(
             editorRoot.findViewById<View>(R.id.markdown) != null ||
                 editorRoot.findViewById<View>(R.id.error) != null
@@ -200,6 +202,34 @@ class TwoPaneWidthGatingTest {
         assertTrue(shadow.resultIntent.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false))
         assertTrue(shadow.resultIntent.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false))
         assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-normal-port")
+    fun aPhoneTurnedSidewaysKeepsOneListPane() {
+        val activity = launchNotesActivity()
+
+        RuntimeEnvironment.setQualifiers("w780dp-h360dp-normal-land")
+        activity.onConfigurationChanged(Configuration(activity.resources.configuration))
+        idle()
+
+        assertNull(activity.supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_EDITOR))
+        assertNull(shadowOf(activity).nextStartedActivityForResult)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-normal-port")
+    fun aPhoneTurnedSidewaysKeepsTheEditorOpen() {
+        val intent = Intent(application, NoteEditorActivity::class.java)
+            .putExtra(NoteEditorFragment.ARG_ITEM_ID, NOTE_KEY)
+        val controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).create()
+        editorController = controller
+        val activity = controller.get()
+
+        RuntimeEnvironment.setQualifiers("w780dp-h360dp-normal-land")
+        activity.onConfigurationChanged(Configuration(activity.resources.configuration))
+
+        assertFalse(activity.isFinishing)
     }
 
     private fun launchNotesActivity(): NotesActivity {

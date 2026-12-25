@@ -647,6 +647,10 @@ class NoteEditorFragment :
         mTagPadding = rootView.findViewById(R.id.tag_padding)
         mHighlighter = MatchOffsetHighlighter(mMatchHighlighter!!, contentEditText)
         mPlaceholderView = rootView.findViewById(R.id.placeholder)
+        // Beside the list, showing a note does not move the focus into its text.
+        if (DisplayUtils.isTwoPane(requireActivity())) {
+            rootView.findViewById<View>(R.id.editor_content).isFocusableInTouchMode = true
+        }
         trackKeyboardVisibility()
 
         if (DisplayUtils.isTwoPane(requireActivity()) && mNote == null) {

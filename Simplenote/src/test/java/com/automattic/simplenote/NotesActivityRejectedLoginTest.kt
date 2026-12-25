@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Looper
 import android.widget.TextView
@@ -50,7 +51,6 @@ import org.mockito.kotlin.reset
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
@@ -308,8 +308,9 @@ class NotesActivityRejectedLoginTest {
         assertEquals(1, loginRequests(activity))
     }
 
+    // A large screen under 600dp wide, so single-pane until it is held sideways.
     @Test
-    @Config(qualifiers = "w480dp-h800dp-port")
+    @Config(qualifiers = "w533dp-h853dp-large-port")
     fun theLargeScreenPaneIsSavedBeforeTheCheckAndClearedBeforeLogout() {
         userStatus = User.Status.AUTHORIZED
         val activity = launch().get()
@@ -439,7 +440,10 @@ class NotesActivityRejectedLoginTest {
         NotesActivity::class.java.getDeclaredField("mNoteEditorFragment")
             .apply { isAccessible = true }
             .set(activity, editorPane)
-        RuntimeEnvironment.setQualifiers("w800dp-h600dp-land")
+        val landscape = Configuration(activity.resources.configuration)
+        landscape.orientation = Configuration.ORIENTATION_LANDSCAPE
+        @Suppress("DEPRECATION")
+        activity.resources.updateConfiguration(landscape, activity.resources.displayMetrics)
         assertTrue(DisplayUtils.isTwoPane(activity))
     }
 

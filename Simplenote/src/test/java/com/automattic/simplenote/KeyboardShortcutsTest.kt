@@ -23,10 +23,10 @@ import org.robolectric.annotation.Config
 class KeyboardShortcutsTest {
 
     private val phoneContext: Context
-        get() = contextWithConfig(360, Configuration.ORIENTATION_PORTRAIT)
+        get() = contextWithConfig(Configuration.SCREENLAYOUT_SIZE_NORMAL, Configuration.ORIENTATION_PORTRAIT)
 
     private val tabletLandscapeContext: Context
-        get() = contextWithConfig(800, Configuration.ORIENTATION_LANDSCAPE)
+        get() = contextWithConfig(Configuration.SCREENLAYOUT_SIZE_LARGE, Configuration.ORIENTATION_LANDSCAPE)
 
     @Test
     fun listModeProvidesNewNoteAndSearchShortcuts() {
@@ -182,10 +182,10 @@ class KeyboardShortcutsTest {
     private fun KeyboardShortcutGroup.toTriples(): List<Triple<String, Int, Int>> =
         items.map { Triple(it.label.toString(), it.keycode, it.modifiers) }
 
-    private fun contextWithConfig(screenWidthDp: Int, orientation: Int): Context {
+    private fun contextWithConfig(screenLayoutSize: Int, orientation: Int): Context {
         val base = RuntimeEnvironment.getApplication()
         val config = Configuration(base.resources.configuration).apply {
-            this.screenWidthDp = screenWidthDp
+            this.screenLayout = (this.screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK.inv()) or screenLayoutSize
             this.orientation = orientation
         }
         return base.createConfigurationContext(config)

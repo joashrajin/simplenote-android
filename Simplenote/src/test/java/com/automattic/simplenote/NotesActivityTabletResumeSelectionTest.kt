@@ -1028,7 +1028,7 @@ class NotesActivityTabletResumeSelectionTest {
         private const val THIRD_CONTENT = "Third note"
         private const val TAG_NAME = "work"
         private const val LARGE_LANDSCAPE = "+w960dp-h600dp-large-land"
-        private const val SMALL_LANDSCAPE = "+w560dp-h360dp-normal-land"
+        private const val SMALL_LANDSCAPE = "+w640dp-h360dp-normal-land"
         private const val TYPED = ", typed in the pane"
         private const val LINK = " http://simplenote.com"
         private const val OLDER_REVISION = "Second note, oldest revision"

@@ -431,8 +431,18 @@
     <string name="pref_key_fingerprint_unlock" translatable="false">fingerprint_unlock</string>
     <string name="pref_key_passcode_toggle" translatable="false">turn_passcode_on_off</string>
 
+    <!-- IN-NOTE FIND -->
+    <string name="find_in_note">Find in note</string>
+    <string name="find_in_note_hint">Find in note</string>
+    <string name="find_match_count">%1$d of %2$d</string>
+    <string name="previous_match">Previous match</string>
+    <string name="next_match">Next match</string>
+    <string name="close_find_bar">Close find bar</string>
+
     <!-- SHORTCUTS -->
     <string name="action">Action</string>
+    <string name="item_action_find_in_note" translatable="false">@string/find_in_note</string>
+    <string name="item_action_find_in_note_error">Select a note to find in note</string>
     <string name="item_action_note_new" translatable="false">@string/new_note</string>
     <string name="item_action_open_search">Open Search</string>
     <string name="item_action_show_history">Show History</string>
@@ -454,6 +464,7 @@
     <string name="key_multiple_ctrl" translatable="false">Ctrl</string>
     <string name="key_multiple_shift" translatable="false">Shift</string>
     <string name="key_single_c" translatable="false">C</string>
+    <string name="key_single_f" translatable="false">F</string>
     <string name="key_single_h" translatable="false">H</string>
     <string name="key_single_i" translatable="false">I</string>
     <string name="key_single_l" translatable="false">L</string>

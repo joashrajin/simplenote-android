@@ -11,7 +11,6 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowMetrics
 import androidx.test.core.app.ApplicationProvider
-import com.automattic.simplenote.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -22,6 +21,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -104,7 +104,28 @@ class DisplayUtilsTest {
         val isLargeScreen = DisplayUtils.isLargeScreen(context)
 
         assertEquals(isLarge || isXLarge, isLargeScreen)
-        assertFalse(DisplayUtils.isLargeScreenLandscape(context))
+        assertFalse(DisplayUtils.isTwoPane(context))
+    }
+
+    @Test
+    fun aPhoneHeldSidewaysIsSinglePane() {
+        assertFalse(isTwoPaneOn("w640dp-h360dp-normal-land"))
+        assertFalse(isTwoPaneOn("w780dp-h360dp-normal-land"))
+        assertFalse(isTwoPaneOn("w891dp-h411dp-normal-land"))
+    }
+
+    @Test
+    fun aLargeScreenInLandscapeIsTwoPaneHoweverNarrowItsShortSide() {
+        assertTrue(isTwoPaneOn("w853dp-h533dp-large-land"))
+        assertFalse(isTwoPaneOn("w533dp-h853dp-large-port"))
+    }
+
+    @Test
+    fun aScreenAtLeast600dpBothWaysIsTwoPaneInPortraitToo() {
+        assertTrue(isTwoPaneOn("w600dp-h900dp-port"))
+        assertTrue(isTwoPaneOn("w673dp-h841dp-port"))
+        assertTrue(isTwoPaneOn("w800dp-h1280dp-large-port"))
+        assertFalse(isTwoPaneOn("w599dp-h900dp-port"))
     }
 
     @Test
@@ -133,5 +154,10 @@ class DisplayUtilsTest {
         val view = View(context)
         DisplayUtils.hideKeyboard(view)
         DisplayUtils.showKeyboard(view)
+    }
+
+    private fun isTwoPaneOn(qualifiers: String): Boolean {
+        RuntimeEnvironment.setQualifiers(qualifiers)
+        return DisplayUtils.isTwoPane(Robolectric.buildActivity(Activity::class.java).create().get())
     }
 }

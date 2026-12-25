@@ -16,7 +16,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.concurrent.CancellationException
-import java.util.concurrent.TimeUnit
+
+/** Writes of the note bucket that Simperium's change thread makes itself, without the pool of Bucket.sync. */
+interface ChangeThreadWrites {
+    /** Stores [note] before returning. Nothing is sent or reported. */
+    fun store(bucket: Bucket<Note>, note: Note)
+
+    /** Sends what the stored copy of [key] then has and the server's hasn't. */
+    fun queueChange(bucket: Bucket<Note>, key: String)
+}
 
 /**
  * Stores the saves and deletes of each note one at a time and in order. Bucket.sync and Bucket.remove run on a pool
@@ -30,7 +38,10 @@ import java.util.concurrent.TimeUnit
  * It also merges a change from another device with the note's unsent text by line, as the editor does for an open note,
  * and with its unsent tags and system tags entry by entry.
  */
-class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
+class NoteWriteQueue private constructor(
+    private val bucket: Bucket<Note>,
+    private val changeThreadWrites: ChangeThreadWrites?,
+) :
     Bucket.OnSaveObjectListener<Note>,
     Bucket.OnDeleteObjectListener<Note>,
     Bucket.OnBeforeUpdateObjectListener<Note>,
@@ -193,9 +204,19 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
      */
     internal fun mergeByLine(note: Note, properties: JSONObject) {
         val base = note.takeMergeBase() ?: return
-        mergeEntries(base, note, properties)
+        val areListsEdited = mergeEntries(base, note, properties)
+        var isTextEdited = false
+
         if (!note.isTextFromEditor) {
-            properties.put(Note.CONTENT_PROPERTY, mergedContent(note, base, note.content))
+            val ours = note.content
+            properties.put(Note.CONTENT_PROPERTY, mergedContent(note, base, ours))
+            isTextEdited = ours != base.content
+        }
+
+        // The server can have these edits already, in a change it has yet to answer. It then merges that itself, and
+        // the answer only updates the synced copy here. So the note has to be sent again.
+        if (areListsEdited || isTextEdited) {
+            changeThreadWrites?.queueChange(bucket, note.simperiumKey)
         }
     }
 
@@ -204,28 +225,40 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
         val note = merging.get()?.takeIf { it.simperiumKey == key } ?: return
         merging.remove()
         val base = note.takeMergeBase()?.takeUnless { note.isTextFromEditor } ?: return
-        val local = newest(note.simperiumKey) ?: note
+        val unstored = newest(note.simperiumKey)
+        val local = unstored ?: note
         local.content = mergedContent(note, base, local.content)
         mergeEntries(base, local, local.diffableValue, note.syncedGhost)
-        local.save()
+
+        if (unstored != null || changeThreadWrites == null) {
+            local.save()
+        } else {
+            // A save's write on the pool could land after the next change of this batch, and undo it.
+            changeThreadWrites.store(bucket, local)
+            changeThreadWrites.queueChange(bucket, local.simperiumKey)
+        }
     }
 
-    /** Puts into [into] the lists of [theirs] with what was added to and removed from them in [note] since [base]. */
-    private fun mergeEntries(base: Ghost, note: Note, into: JSONObject, theirs: Ghost? = note.syncedGhost) {
-        val remote = theirs?.diffableValue ?: return
+    /**
+     * Puts into [into] the lists of [theirs] with what was added to and removed from them in [note] since [base].
+     * Returns whether anything was.
+     */
+    private fun mergeEntries(base: Ghost, note: Note, into: JSONObject, theirs: Ghost? = note.syncedGhost): Boolean {
+        val remote = theirs?.diffableValue ?: return false
+        var isEdited = false
 
         for (name in listOf(Note.TAGS_PROPERTY, Note.SYSTEM_TAGS_PROPERTY)) {
             val ours = note.diffableValue.optJSONArray(name) ?: continue
-            val entries = withEntryChanges(
-                remote.optJSONArray(name) ?: JSONArray(),
-                base.diffableValue.optJSONArray(name) ?: JSONArray(),
-                ours,
-            )
+            val before = base.diffableValue.optJSONArray(name) ?: JSONArray()
+            val entries = withEntryChanges(remote.optJSONArray(name) ?: JSONArray(), before, ours)
+            isEdited = isEdited || ours.toString() != before.toString()
             // A list that the server's copy lacks is not added empty, which would be sent.
             if (remote.has(name) || entries.length() > 0) {
                 into.put(name, entries)
             }
         }
+
+        return isEdited
     }
 
     // Null if no change was applied to this note, or if it is being deleted here.
@@ -240,21 +273,7 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
         val theirs = note.syncedGhost.content
         return carryEdits(base.content, ours, theirs) ?: theirs.also {
             // Stored before the bucket stores the note without this text, so that it isn't lost if the app dies.
-            awaitStored(bucket.saveAsNewNote(note, ours).simperiumKey)
-        }
-    }
-
-    // Not through onSaveObject: the bucket reports that only after the thread that waits here has moved on.
-    private fun awaitStored(key: String) {
-        val resetCountBefore = resetCount
-        val start = System.nanoTime()
-
-        while (nullIfTooLong { isStored(key) } != true && resetCount == resetCountBefore) {
-            if (System.nanoTime() - start > TimeUnit.MILLISECONDS.toNanos(STORE_WAIT_MILLIS)) {
-                Log.w(TAG, "A note kept from a clash isn't stored yet")
-                return
-            }
-            Thread.sleep(STORE_POLL_MILLIS)
+            bucket.saveAsNewNote(note, ours) { changeThreadWrites?.store(bucket, it) }
         }
     }
 
@@ -349,12 +368,10 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 
     companion object {
         private const val TAG = "NoteWriteQueue"
-        private const val STORE_WAIT_MILLIS = 5_000L
-        private const val STORE_POLL_MILLIS = 5L
 
         /** Sends every later save and delete of [bucket]'s notes through a queue. [schema] must be the bucket's. */
-        fun attachTo(bucket: Bucket<Note>, schema: Note.Schema) {
-            val queue = NoteWriteQueue(bucket)
+        fun attachTo(bucket: Bucket<Note>, schema: Note.Schema, changeThreadWrites: ChangeThreadWrites? = null) {
+            val queue = NoteWriteQueue(bucket, changeThreadWrites)
             bucket.addOnSaveObjectListener(queue)
             bucket.addOnDeleteObjectListener(queue)
             bucket.addOnBeforeUpdateObjectListener(queue)
@@ -367,8 +384,8 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 internal val Ghost?.content: String
     get() = this?.diffableValue?.optString(Note.CONTENT_PROPERTY).orEmpty()
 
-/** Saves [content] as a new note with the tags and Markdown setting of [note]. */
-fun Bucket<Note>.saveAsNewNote(note: Note, content: String): Note {
+/** Saves [content] as a new note with the tags and Markdown setting of [note], after [beforeSave] of it. */
+fun Bucket<Note>.saveAsNewNote(note: Note, content: String, beforeSave: (Note) -> Unit = {}): Note {
     val newNote = newObject()
     newNote.content = content
     newNote.creationDate = Calendar.getInstance()
@@ -376,6 +393,7 @@ fun Bucket<Note>.saveAsNewNote(note: Note, content: String): Note {
     // A collaborator is an email tag. Keeping it would share the note again after someone deleted it for good.
     newNote.tags = note.tags.filterNot { StrUtils.isEmail(it) }
     newNote.isMarkdownEnabled = note.isMarkdownEnabled
+    beforeSave(newNote)
     newNote.save()
     return newNote
 }

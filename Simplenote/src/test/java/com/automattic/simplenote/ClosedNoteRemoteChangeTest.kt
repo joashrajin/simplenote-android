@@ -394,6 +394,187 @@ class ClosedNoteRemoteChangeTest {
 
     private fun JSONArray.strings() = List(length()) { getString(it) }
 
+    @Test
+    fun aWordChangedOnBothAtOnceEndsTheSameOnBothDevices() =
+        assertArrivingAtOnce(SHOPPING, BREAD, EGGS, BREAD, EGGS)
+
+    @Test
+    fun aWordChangedOnBothAtOnceEndsTheSameInTheOtherOrder() =
+        assertArrivingAtOnce(SHOPPING, EGGS, BREAD, EGGS, BREAD)
+
+    @Test
+    fun differentLinesChangedOnBothAtOnceAreMergedOnBothDevices() =
+        assertArrivingAtOnce(LIST, "milk 2l\neggs\nbread", "milk\neggs\nbread, sliced", "milk 2l\neggs\nbread, sliced")
+
+    @Test
+    fun differentLinesChangedOnBothAtOnceAreMergedInTheOtherOrder() =
+        assertArrivingAtOnce(LIST, "milk\neggs\nbread, sliced", "milk 2l\neggs\nbread", "milk 2l\neggs\nbread, sliced")
+
+    @Test
+    fun theStartAndTheEndOfALineChangedOnBothAtOnceAreMergedOnBothDevices() =
+        assertArrivingAtOnce(GREEK, "ALPHA$GREEK_MIDDLE epsilon", "alpha$GREEK_MIDDLE EPSILON", GREEK_BOTH)
+
+    @Test
+    fun theStartAndTheEndOfALineChangedOnBothAtOnceAreMergedInTheOtherOrder() =
+        assertArrivingAtOnce(GREEK, "alpha$GREEK_MIDDLE EPSILON", "ALPHA$GREEK_MIDDLE epsilon", GREEK_BOTH)
+
+    @Test
+    fun theSameEditMadeOnBothAtOnceIsMadeOnce() =
+        assertArrivingAtOnce(SHOPPING, "$SHOPPING\nand jam", "$SHOPPING\nand jam", "$SHOPPING\nand jam")
+
+    @Test
+    fun aClashOnAChangeThatWasSentAndLostLeavesTheNoteSyncing() {
+        val app = deviceWithNote("Shopping\nbuy milk today")
+
+        server.holdsChanges = true
+        app.note(KEY).apply { content = "Shopping\nbuy bread today" }.save()
+        app.waitUntil("the change is sent") { KEY in app.sentChanges("note") }
+        app.receiveEditElsewhere("Shopping\nbuy eggs today")
+        app.waitUntil("the clash is merged") { app.otherNotes().size == 1 }
+        server.loseHeldChanges()
+        app.awaitAgreement()
+        app.note(KEY).apply { content = "Shopping\nbuy eggs today\nand jam" }.save()
+        app.waitUntil("the next edit is stored") { app.content(app.notes, KEY)?.endsWith("jam") == true }
+        app.awaitAgreement()
+
+        app.assertNotes("Shopping\nbuy eggs today\nand jam", "Shopping\nbuy bread today")
+    }
+
+    @Test
+    fun thisDevicesTextIsStoredBeforeTheNoteIsReplacedAlsoWhenThePoolIsBusy() {
+        val app = deviceWithNote("Shopping\nbuy milk today")
+        app.editOffline("Shopping\nbuy bread today")
+        editElsewhere("Shopping\nbuy eggs today")
+        var keptThen: List<String>? = null
+        app.onStoring { key ->
+            val isMergeThread = Thread.currentThread().name.startsWith("simperium.processor")
+            if (key != KEY && !isMergeThread) Thread.sleep(BUSY_POOL_MILLIS)
+            if (key == KEY && isMergeThread && keptThen == null) keptThen = app.otherNotes().map { it.content }
+        }
+
+        app.sync()
+
+        assertEquals(listOf("Shopping\nbuy bread today"), keptThen)
+    }
+
+    @Test
+    fun aLaterChangeInTheSameBatchIsNotUndoneByASlowStoreOfAnEarlierMerge() {
+        val app = deviceWithNote("Title\nbuy milk today")
+        val rewrite = "Title\n" + "Something else altogether. ".repeat(40)
+        app.editOffline("Title\nbuy bread today")
+        editElsewhere(rewrite)
+        editElsewhere("$rewrite\nand jam")
+        app.onStoring { key ->
+            if (key == KEY && !Thread.currentThread().name.startsWith("simperium.processor")) {
+                Thread.sleep(SLOW_STORE_MILLIS)
+            }
+        }
+
+        app.sync()
+        // The slow store has to be over too.
+        Thread.sleep(SLOW_STORE_MILLIS * 2)
+        app.awaitAgreement()
+
+        app.assertNotes("$rewrite\nand jam", "Title\nbuy bread today")
+    }
+
+    @Test
+    fun tagsAddedOnBothAtOnceAllStayOnBothDevices() = assertListsArrivingAtOnce(
+        first = { tags = listOf("work", "home") },
+        second = { tags = listOf("work", "trip") },
+        tags = listOf("work", "home", "trip"),
+    )
+
+    @Test
+    fun aTagRemovedAndOneAddedAtOnceEndTheSameOnBothDevices() = assertListsArrivingAtOnce(
+        first = { tags = listOf("work", "home") },
+        second = { tags = emptyList() },
+        tags = listOf("home"),
+    )
+
+    @Test
+    fun aPinAndAPreviewMadeAtOnceBothStayOnBothDevices() = assertListsArrivingAtOnce(
+        first = { isPinned = true },
+        second = { isPreviewEnabled = true },
+        tags = listOf("work"),
+        systemTags = listOf("pinned", "preview"),
+    )
+
+    /** As [assertArrivingAtOnce], with a change of the lists on each device, that of [first] reaching the server first. */
+    private fun assertListsArrivingAtOnce(
+        first: Note.() -> Unit,
+        second: Note.() -> Unit,
+        tags: List<String>,
+        systemTags: List<String> = emptyList(),
+    ) {
+        server.transformsOldChanges = true
+        server.pushesChanges = true
+        val devices = listOf(deviceWithNote("buy milk today", tags = listOf("work")))
+            .let { it + newApp(SecondDevice(context)).apply { logIn(ACCOUNT) } }
+        devices[1].waitForNote("buy milk today")
+
+        server.holdsChanges = true
+        devices.zip(listOf(first, second)).forEach { (device, change) ->
+            device.note(KEY).apply(change).save()
+            device.waitUntil("the change is sent") { KEY in device.sentChanges("note") }
+        }
+        server.sendHeldChanges()
+        devices.forEach { it.awaitAgreement() }
+        devices[0].awaitAgreement()
+
+        devices.forEach { it.assertLists(tags, systemTags) }
+        val changes = changeCount()
+        devices.forEach { it.awaitSleep("note") }
+        assertEquals(changes, changeCount())
+    }
+
+    /**
+     * Two devices change the note and both changes are on their way at once, that of [earlier] reaching the server
+     * first. Both devices and the server then have [content], and each of [others] in a note of its own.
+     */
+    private fun assertArrivingAtOnce(
+        base: String,
+        earlier: String,
+        later: String,
+        content: String,
+        vararg others: String,
+    ) {
+        server.transformsOldChanges = true
+        server.pushesChanges = true
+        val first = deviceWithNote(base)
+        val second = newApp(SecondDevice(context)).apply {
+            logIn(ACCOUNT)
+            waitForNote(base)
+        }
+        val devices = listOf(first, second)
+
+        server.holdsChanges = true
+        first.saveAndSend(earlier)
+        second.saveAndSend(later)
+        server.sendHeldChanges()
+        devices.forEach { it.awaitAgreement() }
+        // What the second device sends then can reach the first one after that one was found to agree.
+        first.awaitAgreement()
+
+        devices.forEach { it.assertNotes(content, *others) }
+        val changes = changeCount()
+        devices.forEach { it.awaitSleep("note") }
+        assertEquals(changes, changeCount())
+    }
+
+    private fun SyncedApp.saveAndSend(content: String) {
+        note(KEY).apply { this.content = content }.save()
+        waitUntil("the change is sent") { KEY in sentChanges("note") }
+    }
+
+    private fun SyncedApp.receiveEditElsewhere(content: String) {
+        val change = server.await {
+            val data = JSONObject(server.account(ACCOUNT).entitiesOf("note").getValue(KEY).data.toString())
+            server.change(server.account(ACCOUNT), "note", KEY, data.put("content", content))
+        }
+        server.push(server.await { server.account(ACCOUNT) }, "note", change)
+    }
+
     private class ProcessDeath : Error()
 
     /** A second device, with its own database and preferences. */
@@ -488,6 +669,10 @@ class ClosedNoteRemoteChangeTest {
     /** Connects again and waits until the changes have gone both ways. */
     private fun SyncedApp.sync() {
         reconnect()
+        awaitAgreement()
+    }
+
+    private fun SyncedApp.awaitAgreement() {
         waitUntil("the app and the server agree") {
             val latest = server.await { server.account(ACCOUNT).changeVersion("note") }
             val onServer = server.await {
@@ -510,16 +695,21 @@ class ClosedNoteRemoteChangeTest {
     }
 
     private fun SyncedApp.beforeStoringMergedNote(action: () -> Unit) {
-        val store = ReflectionHelpers.getField<Any>(notes, "mStorage")
         var isArmed = true
-        val interfaces = arrayOf<Class<*>>(BucketStore::class.java)
-        val watched = Proxy.newProxyInstance(store.javaClass.classLoader, interfaces) { _, method, args ->
-            val isMergedNote = method.name == "save" && args!![1] == KEY &&
-                Thread.currentThread().name.startsWith("simperium.processor")
-            if (isArmed && isMergedNote) {
+        onStoring { key ->
+            if (isArmed && key == KEY && Thread.currentThread().name.startsWith("simperium.processor")) {
                 isArmed = false
                 action()
             }
+        }
+    }
+
+    /** Runs [action] before the bucket stores a note, but not before the queue stores one by itself. */
+    private fun SyncedApp.onStoring(action: (key: Any?) -> Unit) {
+        val store = ReflectionHelpers.getField<Any>(notes, "mStorage")
+        val interfaces = arrayOf<Class<*>>(BucketStore::class.java)
+        val watched = Proxy.newProxyInstance(store.javaClass.classLoader, interfaces) { _, method, args ->
+            if (method.name == "save") action(args!![1])
             try {
                 method.invoke(store, *args.orEmpty())
             } catch (exception: InvocationTargetException) {
@@ -532,6 +722,17 @@ class ClosedNoteRemoteChangeTest {
     companion object {
         private const val KEY = "synced-note"
         private const val ACCOUNT = "me"
+        private const val SHOPPING = "Shopping\nbuy milk today"
+        private const val BREAD = "Shopping\nbuy bread today"
+        private const val EGGS = "Shopping\nbuy eggs today"
+        private const val LIST = "milk\neggs\nbread"
+        private const val GREEK_MIDDLE = " beta gamma delta"
+        private const val GREEK = "alpha$GREEK_MIDDLE epsilon"
+        private const val GREEK_BOTH = "ALPHA$GREEK_MIDDLE EPSILON"
+
+        // Longer than the five seconds that a note kept from a clash was once waited for.
+        private const val BUSY_POOL_MILLIS = 6_000L
+        private const val SLOW_STORE_MILLIS = 500L
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
 
         @JvmStatic

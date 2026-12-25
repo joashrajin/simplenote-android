@@ -1,0 +1,596 @@
+package com.automattic.simplenote
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.os.Looper
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.preference.PreferenceManager
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.widgets.SimplenoteEditText
+import org.junit.After
+import org.junit.AfterClass
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.BeforeClass
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
+import java.util.Calendar
+
+/**
+ * Whoever types while the screen turns, folds or is split can go on typing. A large screen in landscape shows the
+ * editor as a pane of NotesActivity and any other screen shows it in NoteEditorActivity, so a turn can replace the
+ * editor by another activity's. Neither is rebuilt by a turn that keeps the number of panes, only by a change such as
+ * another density or font size. The production Simplenote application runs, because the editor loads its note from the
+ * application's notes bucket.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = LARGE_LANDSCAPE)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class KeepsTypingAfterRotationTest {
+    private lateinit var application: Simplenote
+    private val controllers = mutableListOf<ActivityController<out AppCompatActivity>>()
+
+    @Before
+    fun storeNotes() {
+        application = ApplicationProvider.getApplicationContext()
+        // The application cancels its sync worker when an activity resumes.
+        WorkManagerTestInitHelper.initializeTestWorkManager(application)
+        PreferenceManager.getDefaultSharedPreferences(application).edit()
+            .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
+            .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, false)
+            .commit()
+        saveNote(FIRST_KEY, "The first note", minutesAgo = 1)
+        saveNote(KEY, CONTENT, minutesAgo = 2)
+        waitUntil("the notes are stored") { application.mBuckets.notes.count() == 2 && storedContent() == CONTENT }
+        RobolectricTestSync.settle()
+    }
+
+    @After
+    fun close() {
+        controllers.asReversed().forEach { runCatching { it.pause().stop().destroy() } }
+    }
+
+    // One pane, rebuilt
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aRebuiltEditorKeepsTheCursorTheSelectionAndTheKeyboard() {
+        val editor = openEditor()
+        type(editor, 6, 11)
+
+        editor.recreate()
+
+        waitForNote(editor)
+        assertTyping(editor, 6, 11)
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aRebuiltEditorKeepsTheCursorBelowAChecklist() {
+        store(CHECKLIST)
+        val editor = openEditor(CHECKLIST_SHOWN)
+        val cursor = CHECKLIST_SHOWN.length - 3
+        type(editor, cursor)
+
+        editor.recreate()
+
+        waitForNote(editor, CHECKLIST_SHOWN)
+        assertTyping(editor, cursor)
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aRebuiltEditorMovesTheCursorWithAChangeMadeMeanwhile() {
+        val editor = openEditor()
+        type(editor, 6, 11)
+        val state = Bundle()
+        editor.pause().saveInstanceState(state).stop().destroy()
+        RobolectricTestSync.settle(Duration.ofSeconds(3))
+        store("Synced " + CONTENT)
+
+        val rebuilt = track(Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent()).setup(state))
+
+        waitForNote(rebuilt, "Synced " + CONTENT)
+        assertSelection(rebuilt, 13, 18)
+        assertTrue(content(rebuilt).hasFocus())
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aRebuiltEditorLeavesTheCursorBeforeAChangeMadeMeanwhile() {
+        val editor = openEditor()
+        type(editor, 6, 11)
+        val state = Bundle()
+        editor.pause().saveInstanceState(state).stop().destroy()
+        RobolectricTestSync.settle(Duration.ofSeconds(3))
+        store(CONTENT + " and more")
+
+        val rebuilt = track(Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent()).setup(state))
+
+        waitForNote(rebuilt, CONTENT + " and more")
+        assertSelection(rebuilt, 6, 11)
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aRebuiltEditorOfARemovedNoteCloses() {
+        val editor = openEditor()
+        type(editor, 6)
+        val state = Bundle()
+        editor.pause().saveInstanceState(state).stop().destroy()
+        RobolectricTestSync.settle(Duration.ofSeconds(3))
+        application.mBuckets.notes.get(KEY).delete()
+        waitUntil("the note is removed") { storedContent() == null }
+
+        val rebuilt = track(Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent()).setup(state))
+
+        waitUntil("the editor closes") { rebuilt.get().isFinishing }
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aRebuiltEditorLeavesAHiddenKeyboardHidden() {
+        val editor = openEditor()
+        type(editor, 6)
+        hideKeyboard(editor)
+
+        editor.recreate()
+
+        waitForNote(editor)
+        assertTrue(content(editor).hasFocus())
+        assertSelection(editor, 6)
+        assertFalse(isKeyboardAskedFor(editor))
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aRebuiltEditorThatWasNotTypedInTakesNoFocus() {
+        val editor = openEditor()
+
+        editor.recreate()
+
+        waitForNote(editor)
+        assertNotTyping(editor)
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aRebuiltEditorLeavesTheFocusInTheTagField() {
+        val editor = openEditor()
+        tagField(editor).requestFocus()
+
+        editor.recreate()
+
+        waitForNote(editor)
+        assertTrue(tagField(editor).hasFocus())
+        assertFalse(content(editor).hasFocus())
+    }
+
+    // Two panes, rebuilt or resized
+
+    @Test
+    fun aRebuiltPaneKeepsTheCursorTheSelectionAndTheKeyboard() {
+        val list = openPane()
+        type(list, 6, 11)
+
+        list.recreate()
+
+        waitForNote(list)
+        assertTyping(list, 6, 11)
+    }
+
+    @Test
+    fun aResizedPaneKeepsTheCursorTheSelectionAndTheKeyboard() {
+        val list = openPane()
+        type(list, 6, 11)
+
+        turn(list, "+w1100dp-h700dp")
+
+        waitForNote(list)
+        assertTyping(list, 6, 11)
+    }
+
+    @Test
+    fun aRebuiltPaneThatWasNotTypedInTakesNoFocus() {
+        val list = openPane()
+
+        list.recreate()
+
+        waitForNote(list)
+        assertNotTyping(list)
+    }
+
+    @Test
+    fun aRebuiltPaneOfARemovedNoteDoesNotCrash() {
+        val list = openPane()
+        type(list, 6)
+        val state = Bundle()
+        list.pause().saveInstanceState(state).stop().destroy()
+        RobolectricTestSync.settle(Duration.ofSeconds(3))
+        application.mBuckets.notes.get(KEY).delete()
+        waitUntil("the note is removed") { storedContent() == null }
+
+        val rebuilt = track(Robolectric.buildActivity(NotesActivity::class.java).setup(state))
+        rebuilt.windowFocusChanged(true)
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+
+        assertNotTyping(rebuilt)
+    }
+
+    /** Android 15 reports a keyboard as tall as the window for a moment while the user switches keyboards. */
+    @Test
+    fun aKeyboardAsTallAsTheWindowLeavesThePaneFocused() {
+        val list = openPane()
+        type(list, 6)
+        val window = list.get().findViewById<View>(android.R.id.content)
+
+        ViewCompat.dispatchApplyWindowInsets(window, keyboardInsets(window.height))
+        idle()
+
+        assertTrue(content(list).hasFocus())
+    }
+
+    // From two panes to one and back
+
+    @Test
+    fun turningToOnePaneKeepsTheCursorTheSelectionAndTheKeyboard() {
+        val list = openPane()
+        type(list, 6, 11)
+
+        val editor = turnToOnePane(list)
+
+        assertTyping(editor, 6, 11)
+    }
+
+    @Test
+    fun turningToOnePaneLeavesAHiddenKeyboardHidden() {
+        val list = openPane()
+        type(list, 6)
+        hideKeyboard(list)
+
+        val editor = turnToOnePane(list)
+
+        assertTrue(content(editor).hasFocus())
+        assertSelection(editor, 6)
+        assertFalse(isKeyboardAskedFor(editor))
+    }
+
+    @Test
+    fun turningToOnePaneWithoutTypingTakesNoFocus() {
+        val list = openPane()
+
+        val editor = turnToOnePane(list)
+
+        assertNotTyping(editor)
+    }
+
+    @Test
+    fun turningToOnePaneFromTheTagFieldTakesNoFocus() {
+        val list = openPane()
+        tagField(list).requestFocus()
+
+        val editor = turnToOnePane(list)
+
+        assertNotTyping(editor)
+    }
+
+    @Test
+    fun turningToOnePaneUnderTheShareSheetTakesNoFocus() {
+        val list = openPane()
+        type(list, 6)
+        editorFragment(list).shareNote()
+        idle()
+        assertNotNull(list.get().supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG))
+
+        val editor = turnToOnePane(list)
+
+        assertNotTyping(editor)
+    }
+
+    @Test
+    fun turningToTwoPanesKeepsTheCursorTheSelectionAndTheKeyboard() {
+        val list = openPane()
+        val editor = turnToOnePane(list)
+        type(editor, 6, 11)
+
+        turnToTwoPanes(list, editor)
+
+        assertTyping(list, 6, 11)
+    }
+
+    @Test
+    fun turningToTwoPanesLeavesAHiddenKeyboardHidden() {
+        val list = openPane()
+        val editor = turnToOnePane(list)
+        type(editor, 6)
+        hideKeyboard(editor)
+
+        turnToTwoPanes(list, editor)
+
+        assertTrue(content(list).hasFocus())
+        assertSelection(list, 6)
+        assertFalse(isKeyboardAskedFor(list))
+    }
+
+    @Test
+    fun turningToTwoPanesWithoutTypingTakesNoFocus() {
+        val list = openPane()
+        val editor = turnToOnePane(list)
+
+        turnToTwoPanes(list, editor)
+
+        assertNotTyping(list)
+    }
+
+    @Test
+    fun turningThereAndBackKeepsTheCursor() {
+        val list = openPane()
+        type(list, 6)
+
+        val editor = turnToOnePane(list)
+        assertTyping(editor, 6)
+        content(editor).text!!.insert(content(editor).selectionStart, "typed ")
+        turnToTwoPanes(list, editor, CONTENT.replaceRange(6, 6, "typed "))
+
+        assertTyping(list, 12)
+    }
+
+    @Test
+    fun anotherNoteOpenedAfterTheTurnTakesNoFocus() {
+        val list = openPane()
+        type(list, 6)
+        turnToOnePane(list)
+
+        list.get().onNoteSelected(FIRST_KEY, null, false, false)
+
+        val next = shadowOf(list.get()).nextStartedActivityForResult.intent
+        val other = track(Robolectric.buildActivity(NoteEditorActivity::class.java, next).setup())
+        waitForNote(other, "The first note")
+        assertNotTyping(other)
+    }
+
+    // An editor that a link or a widget opened has no note list waiting for its result.
+    @Test
+    @Config(qualifiers = PHONE)
+    fun turningALinkedEditorToTwoPanesKeepsTheCursor() {
+        val editor = openEditor()
+        type(editor, 6, 11)
+        turn(editor, LARGE_LANDSCAPE)
+        assertTrue(editor.get().isFinishing)
+
+        val opened = shadowOf(editor.get()).nextStartedActivity
+        assertNotNull(opened)
+        val list = track(Robolectric.buildActivity(NotesActivity::class.java, opened).setup())
+        list.windowFocusChanged(true)
+
+        waitForNote(list)
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+        assertTyping(list, 6, 11)
+    }
+
+    // What must stay as it is
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun openingANoteTakesNoFocusAndANewNoteDoes() {
+        assertNotTyping(openEditor())
+
+        store("")
+        val editor = track(Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent()).setup())
+        editor.windowFocusChanged(true)
+        waitUntil("the new note takes the focus") { content(editor).hasFocus() }
+        val keyboard = application.getSystemService(InputMethodManager::class.java)
+        waitUntil("the keyboard comes up") { shadowOf(keyboard).isSoftInputVisible }
+    }
+
+    private fun openEditor(text: String = CONTENT): ActivityController<NoteEditorActivity> {
+        val editor = track(Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent()).setup())
+        editor.windowFocusChanged(true)
+        waitForNote(editor, text)
+        return editor
+    }
+
+    private fun editorIntent() =
+        Intent(application, NoteEditorActivity::class.java).putExtra(NoteEditorFragment.ARG_ITEM_ID, KEY)
+
+    private fun openPane(): ActivityController<NotesActivity> {
+        val list = track(Robolectric.buildActivity(NotesActivity::class.java).setup())
+        list.windowFocusChanged(true)
+        waitUntil("the pane opens the first note") { shownText(list) == "The first note" }
+        list.get().onNoteSelected(KEY, null, false, false)
+        waitForNote(list)
+        return list
+    }
+
+    private fun turnToOnePane(list: ActivityController<NotesActivity>): ActivityController<NoteEditorActivity> {
+        turn(list, PORTRAIT)
+        val opened = shadowOf(list.get()).nextStartedActivityForResult.intent
+        assertEquals(NoteEditorActivity::class.java.name, opened.component?.className)
+        list.windowFocusChanged(false)
+        list.pause()
+
+        val editor = track(Robolectric.buildActivity(NoteEditorActivity::class.java, opened).setup())
+        editor.windowFocusChanged(true)
+        list.stop()
+        waitForNote(editor)
+        return editor
+    }
+
+    private fun turnToTwoPanes(
+        list: ActivityController<NotesActivity>,
+        editor: ActivityController<NoteEditorActivity>,
+        text: String = CONTENT,
+    ) {
+        turn(editor, LARGE_LANDSCAPE)
+        val result = shadowOf(editor.get())
+        assertTrue(editor.get().isFinishing)
+        assertEquals(Activity.RESULT_OK, result.resultCode)
+        editor.windowFocusChanged(false)
+        editor.pause()
+
+        list.restart()
+        list.configurationChange()
+        list.start()
+        val request = Intent(result.resultIntent)
+        shadowOf(list.get()).receiveResult(startedEditor, Activity.RESULT_OK, request)
+        list.resume()
+        list.windowFocusChanged(true)
+        editor.stop().destroy()
+        waitForNote(list, text)
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+    }
+
+    private fun turn(controller: ActivityController<out AppCompatActivity>, qualifiers: String) {
+        RuntimeEnvironment.setQualifiers(qualifiers)
+        controller.configurationChange()
+        idle()
+        (shadowOf(controller.get()).peekNextStartedActivityForResult())?.let { startedEditor = it.intent }
+    }
+
+    private lateinit var startedEditor: Intent
+
+    private fun type(controller: ActivityController<out AppCompatActivity>, start: Int, end: Int = start) {
+        assertTrue(content(controller).requestFocus())
+        content(controller).setSelection(start, end)
+        ViewCompat.dispatchApplyWindowInsets(editorFragment(controller).requireView(), keyboardInsets(300))
+        idle()
+        assertFalse(editorFragment(controller).isKeyboardDismissed())
+    }
+
+    private fun hideKeyboard(controller: ActivityController<out AppCompatActivity>) {
+        ViewCompat.dispatchApplyWindowInsets(editorFragment(controller).requireView(), keyboardInsets(0))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+        assertTrue(editorFragment(controller).isKeyboardDismissed())
+    }
+
+    private fun keyboardInsets(height: Int): WindowInsetsCompat = WindowInsetsCompat.Builder()
+        .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height))
+        .setVisible(WindowInsetsCompat.Type.ime(), height > 0)
+        .build()
+
+    private fun assertTyping(controller: ActivityController<out AppCompatActivity>, start: Int, end: Int = start) {
+        assertTrue("the note has no focus", content(controller).hasFocus())
+        assertSelection(controller, start, end)
+        assertTrue("the keyboard was not asked for", isKeyboardAskedFor(controller))
+    }
+
+    private fun assertSelection(controller: ActivityController<out AppCompatActivity>, start: Int, end: Int = start) =
+        assertEquals(start to end, content(controller).let { it.selectionStart to it.selectionEnd })
+
+    private fun assertNotTyping(controller: ActivityController<out AppCompatActivity>) {
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+        assertFalse("the note took the focus", content(controller).hasFocus())
+        assertFalse("the keyboard was asked for", isKeyboardAskedFor(controller))
+    }
+
+    // Robolectric has no keyboard, but the window remembers what the app asks for.
+    private fun isKeyboardAskedFor(controller: ActivityController<out AppCompatActivity>): Boolean {
+        val insets = content(controller).windowInsetsController ?: return false
+        val visible: Int = ReflectionHelpers.callInstanceMethod(insets, "getRequestedVisibleTypes")
+        return visible and WindowInsetsCompat.Type.ime() != 0
+    }
+
+    private fun editorFragment(controller: ActivityController<out AppCompatActivity>): NoteEditorFragment =
+        controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>().single()
+
+    private fun content(controller: ActivityController<out AppCompatActivity>): SimplenoteEditText =
+        editorFragment(controller).requireView().findViewById(R.id.note_content)
+
+    private fun tagField(controller: ActivityController<out AppCompatActivity>): EditText =
+        editorFragment(controller).requireView().findViewById(R.id.tag_input)
+
+    private fun shownText(controller: ActivityController<out AppCompatActivity>): String? =
+        controller.get().supportFragmentManager.fragments.filterIsInstance<NoteEditorFragment>()
+            .singleOrNull { it.view != null }
+            ?.takeIf { !ReflectionHelpers.getField<Boolean>(it, "mIsLoadingNote") }
+            ?.requireView()?.findViewById<SimplenoteEditText>(R.id.note_content)?.plainTextContent
+
+    private fun waitForNote(controller: ActivityController<out AppCompatActivity>, text: String = CONTENT) {
+        val plain = if (text == CHECKLIST_SHOWN) CHECKLIST else text
+        waitUntil("the editor shows the note") { shownText(controller) == plain }
+        RobolectricTestSync.settle()
+    }
+
+    private fun <T : AppCompatActivity> track(controller: ActivityController<T>) =
+        controller.also { controllers.add(it) }
+
+    private fun saveNote(key: String, text: String, minutesAgo: Int) {
+        val note: Note = application.mBuckets.notes.newObject(key)
+        note.content = text
+        note.modificationDate = Calendar.getInstance().apply { add(Calendar.MINUTE, -minutesAgo) }
+        note.creationDate = note.modificationDate
+        note.save()
+    }
+
+    private fun store(text: String) {
+        val note: Note = application.mBuckets.notes.get(KEY)
+        note.content = text
+        note.modificationDate = Calendar.getInstance()
+        note.save()
+        waitUntil("the change is stored") { storedContent() == text }
+        RobolectricTestSync.settle()
+    }
+
+    private fun storedContent(): String? = runCatching { application.mBuckets.notes.get(KEY).content }.getOrNull()
+
+    private fun waitUntil(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (true) {
+            idle()
+            if (condition()) return
+            if (System.currentTimeMillis() > deadline) throw AssertionError("Timed out waiting until $what")
+            Thread.sleep(20)
+        }
+    }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+
+    companion object {
+        private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
+        private const val KEY = "typing-test-note"
+        private const val FIRST_KEY = "typing-test-first-note"
+        private const val CONTENT = "Alpha gamma delta\nand a second line"
+        private const val CHECKLIST = "- [ ] milk\n- [x] bread\nlast line"
+
+        // Each checkbox takes one character.
+        private const val CHECKLIST_SHOWN = "# milk\n# bread\nlast line"
+
+        @JvmStatic
+        @BeforeClass
+        fun allowSimperiumTrustStore() {
+            System.setProperty(BKS_V1_PROPERTY, "true")
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun restoreTrustStoreDefault() {
+            System.clearProperty(BKS_V1_PROPERTY)
+        }
+    }
+}
+
+private const val LARGE_LANDSCAPE = "w1000dp-h700dp-large-land"
+private const val PORTRAIT = "w700dp-h1000dp-large-port"
+private const val PHONE = "w400dp-h800dp-normal-port"

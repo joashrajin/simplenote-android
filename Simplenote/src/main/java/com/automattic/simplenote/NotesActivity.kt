@@ -873,6 +873,17 @@ class NotesActivity :
         }
     }
 
+    private val mCloseFindBarOnBack: OnBackPressedCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            mNoteEditorFragment?.closeInNoteFind()
+        }
+    }
+
+    /** For the pane's find bar, see [NoteEditorFragment]. */
+    fun setFindBarClosesOnBack(isClosedByBack: Boolean) {
+        mCloseFindBarOnBack.isEnabled = isClosedByBack
+    }
+
     private val mCloseDrawerOnBack: OnBackPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             mDrawerLayout!!.closeDrawer(GravityCompat.START)
@@ -2282,6 +2293,7 @@ class NotesActivity :
         mCloseDrawerOnBack.isEnabled = mDrawerLayout!!.isDrawerOpen(GravityCompat.START)
         // Registered here, after the fragments are attached, so an open drawer still wins over any
         // back-stack callback they add. The dispatcher gives precedence to whatever is added last.
+        onBackPressedDispatcher.addCallback(this, mCloseFindBarOnBack)
         onBackPressedDispatcher.addCallback(this, mCloseDrawerOnBack)
     }
 

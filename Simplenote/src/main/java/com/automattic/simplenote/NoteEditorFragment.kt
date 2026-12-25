@@ -688,6 +688,7 @@ class NoteEditorFragment :
             val controller = InNoteFindController(findBar)
             controller.editTarget = this
             controller.previewTarget = this
+            controller.onOpenedByUserChanged = { (activity as? NotesActivity)?.setFindBarClosesOnBack(it) }
             controller.restoreState(savedInstanceState)
             mTwoPaneFindController = controller
         }
@@ -1305,6 +1306,7 @@ class NoteEditorFragment :
         removeKeyboardStateFocusListener()
         mTwoPaneFindController?.destroy()
         mTwoPaneFindController = null
+        (activity as? NotesActivity)?.setFindBarClosesOnBack(false)
         mFindHighlights.clear()
         mScrollView = null
     }

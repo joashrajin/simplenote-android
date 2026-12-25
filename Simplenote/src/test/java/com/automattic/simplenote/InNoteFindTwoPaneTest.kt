@@ -235,6 +235,21 @@ class InNoteFindTwoPaneTest {
         assertEquals(emptyList<Int>(), highlightStarts())
     }
 
+    @Test
+    fun backClosesAFindBarTheUserOpenedAndKeepsTheList() {
+        val activity = controller.get()
+        editorFragment().openInNoteFind()
+        val findBar = editorFragment().requireView().findViewById<View>(R.id.search_match_bar)
+        idle()
+
+        activity.onBackPressedDispatcher.onBackPressed()
+        idle()
+
+        assertEquals(View.GONE, findBar.visibility)
+        assertTrue(!activity.isFinishing)
+        assertTrue(!activity.onBackPressedDispatcher.hasEnabledCallbacks())
+    }
+
     private fun highlightStarts(): List<Int> {
         val text = editorFragment().requireView().findViewById<EditText>(R.id.note_content).text
         return text.getSpans(0, text.length, BackgroundColorSpan::class.java).map { text.getSpanStart(it) }.sorted()

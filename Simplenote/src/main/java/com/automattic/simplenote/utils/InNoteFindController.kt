@@ -36,9 +36,24 @@ class InNoteFindController(
     var previewTarget: PreviewFindTarget? = null
 
     private var isOpen = false
+        set(value) {
+            field = value
+            reportOpenedByUser()
+        }
 
     // Not only the bar of a note list search, which goes when its matches do.
     private var isOpenedByUser = false
+        set(value) {
+            field = value
+            reportOpenedByUser()
+        }
+
+    /** Told whether there is a bar that the user opened, which is what Back closes. */
+    var onOpenedByUserChanged: ((Boolean) -> Unit)? = null
+        set(value) {
+            field = value
+            reportOpenedByUser()
+        }
     private var isPreviewMode = false
     private var query = ""
     private var matches: List<IntRange> = emptyList()
@@ -69,6 +84,10 @@ class InNoteFindController(
                 close(returnFocusToEditor = true)
             }
         })
+    }
+
+    private fun reportOpenedByUser() {
+        onOpenedByUserChanged?.invoke(isOpen && isOpenedByUser)
     }
 
     fun isBarOpen(): Boolean = isOpen

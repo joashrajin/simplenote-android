@@ -151,6 +151,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             // Add a custom handler for back button click
             toolbar.setNavigationOnClickListener {
                 AppLog.add(Type.ACTION, "Tapped back button in navigation bar (NoteEditorActivity)")
+                // Up leaves the note also with the find bar open.
+                mCloseFindBarOnBack.isEnabled = false
                 onBackPressedDispatcher.onBackPressed()
             }
         }
@@ -350,6 +352,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
         mReturnToNoteListOnBack.isEnabled = isTaskRoot || isOpenedFromWidget()
         onBackPressedDispatcher.addCallback(this, mReturnToNoteListOnBack)
+
+        // Added after it, so that Back closes the find bar before it leaves the editor.
+        onBackPressedDispatcher.addCallback(this, mCloseFindBarOnBack)
+        mFindController?.onOpenedByUserChanged = { mCloseFindBarOnBack.isEnabled = it }
     }
 
     private fun configureSyncStatusChip() {
@@ -556,6 +562,12 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         mSyncStatusText?.setTextColor(textColor)
         mSyncStatusIcon?.setImageResource(iconRes)
         mSyncStatusIcon?.imageTintList = ColorStateList.valueOf(iconColor)
+    }
+
+    private val mCloseFindBarOnBack: OnBackPressedCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            mFindController?.close(returnFocusToEditor = true)
+        }
     }
 
     // For an editor that goes back to the note list and not to whatever is below it, see close(). Otherwise the default

@@ -143,6 +143,24 @@ class InNoteFindBarIntegrationTest {
     }
 
     @Test
+    fun backClosesTheFindBarAndOnlyThenLeavesTheNote() {
+        val activity = controller.get()
+        activity.openInNoteFind()
+        idle()
+
+        activity.onBackPressedDispatcher.onBackPressed()
+        idle()
+
+        assertEquals(View.GONE, findBar().visibility)
+        assertTrue(!activity.isFinishing)
+
+        activity.onBackPressedDispatcher.onBackPressed()
+        idle()
+
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
     fun movingBetweenMatchesLeavesTheOtherHighlightsInPlace() {
         controller.get().openInNoteFind()
         queryInput().setText("roadmap")

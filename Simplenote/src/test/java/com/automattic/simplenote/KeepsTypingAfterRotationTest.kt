@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.app.Activity
+import android.app.Application
 import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
@@ -17,14 +18,18 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.marginTop
 import androidx.core.widget.NestedScrollView
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.viewpager.widget.ViewPager
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.widgets.SimplenoteEditText
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -156,6 +161,29 @@ class KeepsTypingAfterRotationTest {
 
         waitForNote(editor)
         assertTyping(editor, 6, 11)
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aRebuiltEditorWhoseNoteIsReadAtOnceKeepsTheCursor() {
+        val editor = openEditor()
+        type(editor, 6, 11)
+
+        whileNotesAreReadAtOnce { rebuild(editor) }
+
+        waitForNote(editor)
+        assertTyping(editor, 6, 11)
+    }
+
+    @Test
+    fun aRebuiltPaneWhoseNoteIsReadAtOnceKeepsTheCursor() {
+        val list = openPane()
+        type(list, 6, 11)
+
+        whileNotesAreReadAtOnce { rebuild(list) }
+
+        waitForNote(list)
+        assertTyping(list, 6, 11)
     }
 
     @Test
@@ -930,6 +958,39 @@ class KeepsTypingAfterRotationTest {
         closeKeyboard(controller)
         controller.recreate()
         controller.windowFocusChanged(true)
+    }
+
+    /** Reads notes without suspending, as withContext() does if the read is done before its caller would suspend. */
+    private fun whileNotesAreReadAtOnce(action: () -> Unit) {
+        val readAtOnce = object : FragmentManager.FragmentLifecycleCallbacks() {
+            override fun onFragmentPreCreated(manager: FragmentManager, fragment: Fragment, state: Bundle?) {
+                if (fragment !is NoteEditorFragment) return
+                val repository = fragment.notesRepository
+                fragment.notesRepository = object : NotesRepository by repository {
+                    override suspend fun getNote(key: String): Note? = runBlocking { repository.getNote(key) }
+                }
+            }
+        }
+        val callbacks = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
+                (activity as? AppCompatActivity)?.supportFragmentManager
+                    ?.registerFragmentLifecycleCallbacks(readAtOnce, false)
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        }
+        application.registerActivityLifecycleCallbacks(callbacks)
+        try {
+            action()
+        } finally {
+            application.unregisterActivityLifecycleCallbacks(callbacks)
+        }
     }
 
     private fun openEditor(text: String = CONTENT): ActivityController<NoteEditorActivity> {

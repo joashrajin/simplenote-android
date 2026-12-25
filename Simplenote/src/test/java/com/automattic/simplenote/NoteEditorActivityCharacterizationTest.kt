@@ -202,7 +202,7 @@ class NoteEditorActivityCharacterizationTest {
 
         assertEquals(1, data.size)
         assertEquals(activity.getString(R.string.app_name), data[0].label.toString())
-        assertEquals(6, data[0].items.size)
+        assertEquals(8, data[0].items.size)
     }
 
     @Test

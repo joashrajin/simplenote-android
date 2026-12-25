@@ -5,11 +5,14 @@ import android.os.Bundle
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.Fragment
 import com.automattic.simplenote.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -125,6 +128,142 @@ class SimplenoteProgressDialogFragmentTest {
         assertNotNull(dialogView.findViewById<View>(R.id.message))
         assertNotNull(dialogView.findViewById<View>(android.R.id.progress))
         assertEquals("Loading", dialogView.findViewById<TextView>(R.id.message).text.toString())
+    }
+
+    @Test
+    fun companionShowDisplaysUnstyledDialog() {
+        val controller = launchHost()
+        val fragmentManager = controller.get().supportFragmentManager
+
+        val shown = SimplenoteProgressDialogFragment.show(fragmentManager, "Signing in")
+        fragmentManager.executePendingTransactions()
+
+        assertNotNull(shown)
+        assertEquals(0, shown!!.theme)
+        assertSame(shown, fragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+        assertTrue(shown.dialog!!.isShowing)
+        assertEquals("Signing in", shown.dialog!!.findViewById<TextView>(R.id.message).text.toString())
+    }
+
+    @Test
+    fun companionShowAppliesStyleAndThemeWhenProvided() {
+        val controller = launchHost()
+        val fragmentManager = controller.get().supportFragmentManager
+
+        val shown = SimplenoteProgressDialogFragment.show(
+            fragmentManager = fragmentManager,
+            message = "Signing up",
+            style = DialogFragment.STYLE_NO_TITLE,
+            theme = R.style.Simperium,
+            skipIfShowing = true
+        )
+        fragmentManager.executePendingTransactions()
+
+        assertNotNull(shown)
+        assertEquals(R.style.Simperium, shown!!.theme)
+        assertTrue(shown.dialog!!.isShowing)
+        assertEquals("Signing up", shown.dialog!!.findViewById<TextView>(R.id.message).text.toString())
+    }
+
+    @Test
+    fun companionShowWithSkipIfShowingDoesNotStackDuplicate() {
+        val controller = launchHost()
+        val fragmentManager = controller.get().supportFragmentManager
+
+        val first = SimplenoteProgressDialogFragment.show(
+            fragmentManager = fragmentManager,
+            message = "First",
+            style = DialogFragment.STYLE_NO_TITLE,
+            theme = R.style.Simperium,
+            skipIfShowing = true
+        )
+        fragmentManager.executePendingTransactions()
+
+        val second = SimplenoteProgressDialogFragment.show(
+            fragmentManager = fragmentManager,
+            message = "Second",
+            style = DialogFragment.STYLE_NO_TITLE,
+            theme = R.style.Simperium,
+            skipIfShowing = true
+        )
+        fragmentManager.executePendingTransactions()
+
+        assertSame(first, second)
+        val dialogs = fragmentManager.fragments.filterIsInstance<SimplenoteProgressDialogFragment>()
+        assertEquals(1, dialogs.size)
+        assertEquals("First", dialogs.single().dialog!!.findViewById<TextView>(R.id.message).text.toString())
+    }
+
+    @Test
+    fun companionDismissWhenTagAbsentIsNoOp() {
+        val controller = launchHost()
+        val fragmentManager = controller.get().supportFragmentManager
+
+        SimplenoteProgressDialogFragment.dismiss(fragmentManager)
+        fragmentManager.executePendingTransactions()
+
+        assertNull(fragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+    }
+
+    @Test
+    fun companionDismissWhenDifferentFragmentAtTagDoesNotThrowOrRemoveIt() {
+        val controller = launchHost()
+        val fragmentManager = controller.get().supportFragmentManager
+        val otherFragment = Fragment()
+        fragmentManager.beginTransaction()
+            .add(otherFragment, SimplenoteProgressDialogFragment.TAG)
+            .commitNow()
+
+        SimplenoteProgressDialogFragment.dismiss(fragmentManager)
+        fragmentManager.executePendingTransactions()
+
+        assertSame(otherFragment, fragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+    }
+
+    @Test
+    fun companionDismissImmediatelyAfterShowRemovesPendingDialog() {
+        val controller = launchHost()
+        val fragmentManager = controller.get().supportFragmentManager
+
+        SimplenoteProgressDialogFragment.show(fragmentManager, "Deleting")
+        SimplenoteProgressDialogFragment.dismiss(fragmentManager)
+        fragmentManager.executePendingTransactions()
+
+        assertNull(fragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+    }
+
+    @Test
+    fun companionDismissAfterConfigChangeRemovesRecreatedDialog() {
+        val controller = launchHost()
+        SimplenoteProgressDialogFragment.show(controller.get().supportFragmentManager, "Loading")
+        controller.get().supportFragmentManager.executePendingTransactions()
+
+        controller.recreate()
+
+        val recreatedManager = controller.get().supportFragmentManager
+        recreatedManager.executePendingTransactions()
+        assertNotNull(recreatedManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+
+        SimplenoteProgressDialogFragment.dismiss(recreatedManager)
+        recreatedManager.executePendingTransactions()
+
+        assertNull(recreatedManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+    }
+
+    @Test
+    fun companionDismissAfterStateSaveRemovesDialogWithoutThrowing() {
+        val controller = launchHost()
+        val fragmentManager = controller.get().supportFragmentManager
+        SimplenoteProgressDialogFragment.show(fragmentManager, "Loading")
+        fragmentManager.executePendingTransactions()
+
+        controller.saveInstanceState(Bundle())
+        assertTrue(fragmentManager.isStateSaved)
+
+        SimplenoteProgressDialogFragment.dismiss(fragmentManager)
+        fragmentManager.executePendingTransactions()
+
+        assertNull(fragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
     }
 
     private fun launchHost(savedState: Bundle? = null): ActivityController<AppCompatActivity> {

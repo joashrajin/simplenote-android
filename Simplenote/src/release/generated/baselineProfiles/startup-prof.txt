@@ -4568,8 +4568,6 @@ HSPLcom/automattic/simplenote/models/Note$Schema;-><init>()V
 HSPLcom/automattic/simplenote/models/Note$Schema;->build(Ljava/lang/String;Lorg/json/JSONObject;)Lcom/automattic/simplenote/models/Note;
 HSPLcom/automattic/simplenote/models/Note$Schema;->build(Ljava/lang/String;Lorg/json/JSONObject;)Lcom/simperium/client/Syncable;
 HSPLcom/automattic/simplenote/models/Note$Schema;->getRemoteName()Ljava/lang/String;
-Lcom/automattic/simplenote/models/NoteCountIndexer;
-HSPLcom/automattic/simplenote/models/NoteCountIndexer;-><init>(Lcom/simperium/client/Bucket;)V
 Lcom/automattic/simplenote/models/NoteFullTextIndexer;
 HSPLcom/automattic/simplenote/models/NoteFullTextIndexer;-><clinit>()V
 HSPLcom/automattic/simplenote/models/NoteFullTextIndexer;-><init>()V

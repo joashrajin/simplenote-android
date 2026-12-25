@@ -20,7 +20,6 @@
     <dimen name="padding_list_bottom">88dp</dimen>
     <dimen name="padding_preference_end">@dimen/padding_large</dimen>
     <dimen name="padding_preference_start">72dp</dimen>
-    <dimen name="padding_suggestion">40dp</dimen>
 
     <!-- http://www.google.com/design/spec/layout/metrics-keylines.html#metrics-keylines-keylines-spacing -->
     <dimen name="toolbar_title_keyline">72dp</dimen>
@@ -67,7 +66,6 @@
     <dimen name="logo_empty">96dp</dimen>
     <dimen name="minimum_target">48dp</dimen>
     <dimen name="recent_search_chip_min_width">128dp</dimen>
-    <dimen name="sort_switch_width">40dp</dimen>
     <dimen name="style_stroke">1dp</dimen>
     <dimen name="style_stroke_activated">2dp</dimen>
     <dimen name="tag_input_height">56dp</dimen>
@@ -81,7 +79,6 @@
     <dimen name="text_item">16sp</dimen>
     <dimen name="text_key">14sp</dimen>
     <dimen name="text_tag">14sp</dimen>
-    <dimen name="text_suggestion">16sp</dimen>
     <dimen name="text_fullscreen_subtitle">16sp</dimen>
     <dimen name="text_fullscreen_title">24sp</dimen>
     <dimen name="text_widget">12sp</dimen>

@@ -34,6 +34,7 @@ import androidx.annotation.RequiresApi
 import androidx.annotation.StringRes
 import androidx.appcompat.app.ActionBarDrawerToggle
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.view.menu.MenuBuilder
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.app.ActivityOptionsCompat
@@ -174,6 +175,7 @@ class NotesActivity :
     private var mDrawerToggle: ActionBarDrawerToggle? = null
     private var mTagsAdapter: TagsAdapter? = null
     private var mSelectedTag: TagsAdapter.TagMenuItem? = null
+    private var mRenderedTagSnapshot: List<Pair<String?, String>>? = null
 
     // Not a lambda in configureNavigationDrawer, which would renumber the classes the baseline profile names there.
     private val renamedTag: (String) -> String? = { getTagsUseCase.renamedTo(it) }
@@ -749,16 +751,20 @@ class NotesActivity :
         // The warning waits for the file, so that a logout cannot empty the store while the export reads it.
         mIsExportingUnsyncedNotes = true
         val resolver = contentResolver
+        val notesRepo = notesRepository
+        val cache = cacheDir
         PreferencesStreams.exportNotes(
             lifecycleScope,
-            notesRepository,
-            { notes -> NotesExport.write(resolver, uri, true, notes) },
-            { success ->
+            export = { NotesExport.write(resolver, uri, true, notesRepo, cache) },
+            onToast = { exportResult ->
                 mIsExportingUnsyncedNotes = false
-                val message = if (success) R.string.export_message_success else R.string.export_message_failure
+                val message = when (exportResult) {
+                    is PreferencesStreams.ExportResult.Success -> R.string.export_message_success
+                    PreferencesStreams.ExportResult.Failure -> R.string.export_message_failure
+                }
                 Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
                 onWritten()
-            }
+            },
         )
         return true
     }
@@ -923,6 +929,7 @@ class NotesActivity :
         }
 
         mNavigationMenu = navigationView.menu
+        mRenderedTagSnapshot = null
         mNavigationMenu!!.add(GROUP_PRIMARY, ALL_NOTES_ID, Menu.NONE, getString(R.string.all_notes))
             .setIcon(R.drawable.ic_notes_24dp).setCheckable(true)
         mNavigationMenu!!.add(GROUP_PRIMARY, TRASH_ID, Menu.NONE, getString(R.string.trash))
@@ -1304,41 +1311,56 @@ class NotesActivity :
         }
     }
 
+    @SuppressLint("RestrictedApi")
     private fun updateNavigationDrawerItems(tags: List<Tag>): TagsAdapter.SelectionUpdate {
         mTagsAdapter!!.submitList(tags)
         val selectionUpdate = mTagsAdapter!!.rebindSelection(mSelectedTag)
         mSelectedTag = selectionUpdate.item
-        mNavigationMenu!!.removeGroup(GROUP_SECONDARY)
-        mNavigationMenu!!.removeGroup(GROUP_TERTIARY)
 
-        val emptyTagsDivider = findViewById<View>(R.id.empty_tags_hint_divider)
-        val emptyTagsHint = findViewById<View>(R.id.empty_tags_hint_text)
-
-        val tagsHeader = mNavigationMenu!!.add(GROUP_SECONDARY, TAGS_ID, Menu.NONE, getString(R.string.tags))
-            .setActionView(R.layout.drawer_action_edit).setEnabled(false)
-        tagsHeader.actionView!!.findViewById<View>(R.id.edit).setOnClickListener {
-            startActivity(Intent(this@NotesActivity, TagsActivity::class.java))
+        val tagSnapshot = tags.map { it.simperiumKey to it.name }
+        if (tagSnapshot == mRenderedTagSnapshot) {
+            setSelectedTagActive(rebind = false)
+            return selectionUpdate
         }
 
-        if (mTagsAdapter!!.getCountCustom() > 0) {
-            for (i in 0 until mTagsAdapter!!.getCount()) {
-                val name = mTagsAdapter!!.getItem(i).name
-                val id = mTagsAdapter!!.getItem(i).id.toInt()
+        val menuBuilder = mNavigationMenu as? MenuBuilder
+        menuBuilder?.stopDispatchingItemsChanged()
+        try {
+            mNavigationMenu!!.removeGroup(GROUP_SECONDARY)
+            mNavigationMenu!!.removeGroup(GROUP_TERTIARY)
 
-                if (id >= 0) { // Custom tags have a positive ID.
-                    mNavigationMenu!!.add(GROUP_SECONDARY, id, Menu.NONE, name).setCheckable(true)
-                }
+            val emptyTagsDivider = findViewById<View>(R.id.empty_tags_hint_divider)
+            val emptyTagsHint = findViewById<View>(R.id.empty_tags_hint_text)
+
+            val tagsHeader = mNavigationMenu!!.add(GROUP_SECONDARY, TAGS_ID, Menu.NONE, getString(R.string.tags))
+                .setActionView(R.layout.drawer_action_edit).setEnabled(false)
+            tagsHeader.actionView!!.findViewById<View>(R.id.edit).setOnClickListener {
+                startActivity(Intent(this@NotesActivity, TagsActivity::class.java))
             }
 
-            mNavigationMenu!!.add(GROUP_TERTIARY, UNTAGGED_NOTES_ID, Menu.NONE, getString(R.string.untagged_notes))
-                .setIcon(R.drawable.ic_untagged_24dp).setCheckable(true)
-            emptyTagsDivider.visibility = View.GONE
-            emptyTagsHint.visibility = View.GONE
-        } else {
-            emptyTagsDivider.visibility = View.VISIBLE
-            emptyTagsHint.visibility = View.VISIBLE
+            if (mTagsAdapter!!.getCountCustom() > 0) {
+                for (i in 0 until mTagsAdapter!!.getCount()) {
+                    val item = mTagsAdapter!!.getItem(i)
+                    val id = item.id.toInt()
+
+                    if (id >= 0) { // Custom tags have a positive ID.
+                        mNavigationMenu!!.add(GROUP_SECONDARY, id, Menu.NONE, item.name).setCheckable(true)
+                    }
+                }
+
+                mNavigationMenu!!.add(GROUP_TERTIARY, UNTAGGED_NOTES_ID, Menu.NONE, getString(R.string.untagged_notes))
+                    .setIcon(R.drawable.ic_untagged_24dp).setCheckable(true)
+                emptyTagsDivider.visibility = View.GONE
+                emptyTagsHint.visibility = View.GONE
+            } else {
+                emptyTagsDivider.visibility = View.VISIBLE
+                emptyTagsHint.visibility = View.VISIBLE
+            }
+            setSelectedTagActive(rebind = false)
+            mRenderedTagSnapshot = tagSnapshot
+        } finally {
+            menuBuilder?.startDispatchingItemsChanged()
         }
-        setSelectedTagActive()
         return selectionUpdate
     }
 
@@ -1361,12 +1383,14 @@ class NotesActivity :
 
     private fun isSearchQueryNotNull(): Boolean = mSearchView != null && mSearchView!!.query != null
 
-    private fun setSelectedTagActive() {
+    private fun setSelectedTagActive(rebind: Boolean = true) {
         if (mSelectedTag == null) {
             mSelectedTag = mTagsAdapter!!.getDefaultItem()
         }
 
-        mSelectedTag = mTagsAdapter!!.rebindSelection(mSelectedTag).item
+        if (rebind) {
+            mSelectedTag = mTagsAdapter!!.rebindSelection(mSelectedTag).item
+        }
         val selectedMenuItem = mNavigationMenu!!.findItem(mSelectedTag!!.id.toInt())
 
         if (selectedMenuItem != null) {
@@ -1600,6 +1624,8 @@ class NotesActivity :
             menu.findItem(R.id.menu_search).setVisible(true)
             menu.findItem(R.id.menu_share).setVisible(false)
             menu.findItem(R.id.menu_info).setVisible(false)
+            menu.findItem(R.id.menu_undo).setVisible(false)
+            menu.findItem(R.id.menu_redo).setVisible(false)
             menu.findItem(R.id.menu_checklist).setVisible(false)
             menu.findItem(R.id.menu_markdown_preview).setVisible(false)
             menu.findItem(R.id.menu_collaborators).setVisible(false)
@@ -1621,6 +1647,8 @@ class NotesActivity :
             updateTrashMenuItem(false)
 
             menu.findItem(R.id.menu_search).setVisible(false)
+            menu.findItem(R.id.menu_undo).setVisible(false)
+            menu.findItem(R.id.menu_redo).setVisible(false)
             menu.findItem(R.id.menu_checklist).setVisible(false)
         }
 
@@ -1841,6 +1869,8 @@ class NotesActivity :
     private fun updateActionsForLargeLandscape(menu: Menu) {
         val currentNote = mCurrentNote
         if (currentNote != null) {
+            menu.findItem(R.id.menu_undo).setVisible(!currentNote.isDeleted)
+            menu.findItem(R.id.menu_redo).setVisible(!currentNote.isDeleted)
             menu.findItem(R.id.menu_checklist).setVisible(true)
             menu.findItem(R.id.menu_markdown_preview).setVisible(currentNote.isMarkdownEnabled)
             menu.findItem(R.id.menu_sidebar).setVisible(true)
@@ -1849,6 +1879,8 @@ class NotesActivity :
             menu.setGroupVisible(R.id.group_2, true)
             menu.setGroupVisible(R.id.group_3, true)
         } else {
+            menu.findItem(R.id.menu_undo).setVisible(false)
+            menu.findItem(R.id.menu_redo).setVisible(false)
             menu.findItem(R.id.menu_checklist).setVisible(false)
             menu.findItem(R.id.menu_markdown_preview).setVisible(false)
             menu.findItem(R.id.menu_sidebar).setVisible(false)
@@ -2173,18 +2205,24 @@ class NotesActivity :
     }
 
     override fun onUndo() {
-        if (mUndoBarController == null) return
+        val controller = mUndoBarController ?: return
 
-        val deletedNoteIds = mUndoBarController!!.deletedNoteIds
-        if (deletedNoteIds != null) {
-            // A missing key is skipped and the rest still restore; the legacy loop aborted on
-            // the first missing note, which could strand the remainder in the trash.
-            mNotesActivityStreams!!.restoreNotes(ArrayList(deletedNoteIds)) {
-                val fragment = mNoteListFragment
-                if (fragment != null) {
-                    fragment.getPrefs()
-                    fragment.refreshList()
-                }
+        val noteIds = controller.deletedNoteIds ?: return
+        val refresh = Runnable {
+            val fragment = mNoteListFragment
+            if (fragment != null) {
+                fragment.getPrefs()
+                fragment.refreshList()
+            }
+        }
+        when (controller.undoAction) {
+            UndoBarController.UndoAction.RESTORE_TRASHED -> {
+                // A missing key is skipped and the rest still restore; the legacy loop aborted on
+                // the first missing note, which could strand the remainder in the trash.
+                mNotesActivityStreams!!.restoreNotes(ArrayList(noteIds), refresh)
+            }
+            UndoBarController.UndoAction.TRASH_RESTORED -> {
+                mNotesActivityStreams!!.trashNotes(ArrayList(noteIds), refresh)
             }
         }
     }
@@ -2610,6 +2648,21 @@ class NotesActivity :
                 resources.getQuantityString(R.plurals.trashed_notes, noteIds.size, noteIds.size)
             )
         }
+    }
+
+    fun showRestoreUndoBarWithNoteIds(noteIds: List<String>) {
+        if (mUndoBarController != null) {
+            mUndoBarController!!.deletedNoteIds = noteIds
+            mUndoBarController!!.showUndoBar(
+                getUndoView(),
+                resources.getQuantityString(R.plurals.restored_notes, noteIds.size, noteIds.size),
+                UndoBarController.UndoAction.TRASH_RESTORED,
+            )
+        }
+    }
+
+    override fun onNotesRestored(noteIds: List<String>) {
+        showRestoreUndoBarWithNoteIds(noteIds)
     }
 
     private fun togglePreview(item: MenuItem) {

@@ -4,15 +4,14 @@ import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
+import com.automattic.simplenote.utils.AccountNetworkUtils
 import com.automattic.simplenote.utils.AppLog
 import com.simperium.util.Logger
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /**
  * Holds the sign-up request so its result outlives the fragment that started it. The fragment observes
@@ -23,11 +22,11 @@ class SignupViewModel : ViewModel() {
     private val _signupUiState = MutableLiveData<SignupUiState>(SignupUiState.Waiting)
     val signupUiState: LiveData<SignupUiState> get() = _signupUiState
 
+    // Not saved in the instance state: a request does not survive the process.
+    var isResending = false
+
     fun signup(email: String, request: Request) {
-        OkHttpClient()
-            .newBuilder()
-            .readTimeout(TIMEOUT_SECS, TimeUnit.SECONDS)
-            .build()
+        AccountNetworkUtils.createClient()
             .newCall(request)
             .enqueue(buildCallback(email))
     }
@@ -56,10 +55,6 @@ class SignupViewModel : ViewModel() {
                 }
             }
         }
-    }
-
-    private companion object {
-        const val TIMEOUT_SECS = 30L
     }
 }
 

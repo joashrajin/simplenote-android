@@ -51,11 +51,21 @@ class KeyboardShortcutsTest {
     }
 
     @Test
-    fun editorEditModeProvidesSixEditorShortcuts() {
+    fun editorEditModeProvidesEightEditorShortcuts() {
         val group = ShortcutDialogFragment.buildKeyboardShortcutGroup(phoneContext, true, false)
 
         assertEquals(
             listOf(
+                Triple(
+                    phoneContext.getString(R.string.item_action_undo),
+                    KeyEvent.KEYCODE_Z,
+                    KeyEvent.META_CTRL_ON
+                ),
+                Triple(
+                    phoneContext.getString(R.string.item_action_redo),
+                    KeyEvent.KEYCODE_Z,
+                    KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+                ),
                 Triple(
                     phoneContext.getString(R.string.item_action_toggle_checklist),
                     KeyEvent.KEYCODE_C,
@@ -128,14 +138,16 @@ class KeyboardShortcutsTest {
     }
 
     @Test
-    fun largeScreenLandscapeProvidesAllNineShortcuts() {
+    fun largeScreenLandscapeProvidesAllElevenShortcuts() {
         val group = ShortcutDialogFragment.buildKeyboardShortcutGroup(tabletLandscapeContext, false, false)
 
-        assertEquals(9, group.items.size)
+        assertEquals(11, group.items.size)
         assertEquals(
             listOf(
                 R.string.item_action_note_new,
                 R.string.item_action_open_search,
+                R.string.item_action_undo,
+                R.string.item_action_redo,
                 R.string.item_action_toggle_checklist,
                 R.string.item_action_toggle_preview,
                 R.string.item_action_toggle_list,

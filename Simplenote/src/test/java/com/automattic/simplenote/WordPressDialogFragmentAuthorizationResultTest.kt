@@ -16,12 +16,13 @@ import net.openid.appauth.AuthorizationService
 import net.openid.appauth.AuthorizationServiceConfiguration
 import net.openid.appauth.ResponseTypeValues
 import org.junit.After
-import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.MockedStatic
+import org.mockito.Mockito.CALLS_REAL_METHODS
 import org.mockito.Mockito.mockConstruction
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
@@ -41,7 +42,7 @@ class WordPressDialogFragmentAuthorizationResultTest {
     // Unit-test builds carry no WordPress.com client ID, so the request is built from a test configuration.
     @Before
     fun setUp() {
-        wordPressUtils = mockStatic(WordPressUtils::class.java)
+        wordPressUtils = mockStatic(WordPressUtils::class.java, CALLS_REAL_METHODS)
         wordPressUtils.`when`<Boolean> { WordPressUtils.hasWPToken(any()) }.thenReturn(false)
         wordPressUtils.`when`<AuthorizationRequest.Builder> { WordPressUtils.getWordPressAuthorizationRequestBuilder() }
             .thenAnswer {

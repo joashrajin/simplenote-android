@@ -70,6 +70,16 @@
             android:layout_width="match_parent"
             android:orientation="vertical">
 
+            <ProgressBar
+                android:id="@+id/progress_sending"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginBottom="@dimen/padding_medium"
+                android:indeterminate="true"
+                android:visibility="gone"
+                tools:visibility="visible" />
+
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/button_primary"
                 android:backgroundTint="?attr/colorPrimary"

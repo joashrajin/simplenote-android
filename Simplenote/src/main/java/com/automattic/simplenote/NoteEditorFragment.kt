@@ -2200,8 +2200,9 @@ class NoteEditorFragment :
 
             afterTextChanged(contentEditText.text)
             contentEditText.processChecklistsOutsideUndoHistory()
-            // After the checkboxes are shown, so that both texts have each as one character.
-            if (isNoteUpdate && contentEditText.hasFocus()) {
+            // After the checkboxes are shown, so that both texts have each as one character. Also without the focus,
+            // which the find bar can hold and then give back.
+            if (isNoteUpdate) {
                 val cursor = newCursorLocation(contentEditText.text.toString(), shownBefore, cursorBefore)
                 contentEditText.setSelection(cursor.coerceIn(0, contentEditText.length()))
             }

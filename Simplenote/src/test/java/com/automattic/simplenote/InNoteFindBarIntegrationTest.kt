@@ -123,6 +123,26 @@ class InNoteFindBarIntegrationTest {
     }
 
     @Test
+    fun aRemoteChangeWhileTheFindFieldHasTheFocusKeepsTheCursorInPlace() {
+        val editor = editor()!!
+        editor.requestFocus()
+        val cursor = content.indexOf("Section 3")
+        editor.setSelection(cursor)
+        controller.get().openInNoteFind()
+        idle()
+        assertTrue(queryInput().hasFocus())
+
+        val incoming = application.mBuckets.notes.get(NOTE_KEY) as Note
+        incoming.content = "Added elsewhere\n$content"
+        editorFragment().onNoteModifiedRemotely(incoming)
+        waitUntil("the change is shown") { editorText() == "Added elsewhere\n$content" }
+        findBar().findViewById<View>(R.id.button_close_find).performClick()
+
+        assertTrue(editor.hasFocus())
+        assertEquals(cursor + "Added elsewhere\n".length, editor.selectionEnd)
+    }
+
+    @Test
     fun movingBetweenMatchesLeavesTheOtherHighlightsInPlace() {
         controller.get().openInNoteFind()
         queryInput().setText("roadmap")

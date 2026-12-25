@@ -10,6 +10,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.SeekBar
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -500,6 +501,68 @@ class KeepsTypingAfterRotationTest {
         assertNotTyping(list)
     }
 
+    @Test
+    fun turningANoteFoundInASearchToTwoPanesKeepsTheCursorTheSelectionAndTheKeyboard() {
+        val list = openListWithOnePane()
+        search(list)
+        list.get().onNoteSelected(KEY, null, false, false)
+        val editor = openEditorOf(list)
+        type(editor, 6, 11)
+
+        turnToTwoPanes(list, editor)
+
+        assertTrue(searchItem(list).isActionViewExpanded)
+        assertTyping(list, 6, 11)
+    }
+
+    @Test
+    fun turningANoteFoundInASearchToTwoPanesLeavesAHiddenKeyboardHidden() {
+        val list = openListWithOnePane()
+        search(list)
+        list.get().onNoteSelected(KEY, null, false, false)
+        val editor = openEditorOf(list)
+        type(editor, 6)
+        hideKeyboard(editor)
+
+        turnToTwoPanes(list, editor)
+
+        assertCursorWithoutKeyboard(list, 6)
+    }
+
+    @Test
+    fun aMenuRebuiltDuringASearchKeepsTheCursorTheSelectionAndTheKeyboard() {
+        val list = openPaneFromASearch()
+
+        list.get().invalidateOptionsMenu()
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+
+        assertTrue(searchItem(list).isActionViewExpanded)
+        assertTyping(list, 6, 11)
+    }
+
+    /** A rebuilt list has no search, and its menu none to open again. */
+    @Test
+    fun aPaneRebuiltDuringASearchKeepsTheCursorTheSelectionAndTheKeyboard() {
+        val list = openPaneFromASearch()
+
+        rebuild(list)
+
+        waitForNote(list)
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+        assertFalse(searchItem(list).isActionViewExpanded)
+        assertTyping(list, 6, 11)
+    }
+
+    private fun openPaneFromASearch(): ActivityController<NotesActivity> {
+        val list = openPane()
+        search(list)
+        list.get().onNoteSelected(KEY, null, false, false)
+        waitForNote(list)
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+        type(list, 6, 11)
+        return list
+    }
+
     // The cursor is one in the version that History shows, not in the note.
     @Test
     fun turningToOnePaneUnderHistoryTakesNoFocus() {
@@ -814,6 +877,13 @@ class KeepsTypingAfterRotationTest {
 
     private fun searchItem(list: ActivityController<NotesActivity>): MenuItem =
         list.get().findViewById<Toolbar>(R.id.toolbar).menu.findItem(R.id.menu_search)
+
+    private fun search(list: ActivityController<NotesActivity>) {
+        searchItem(list).expandActionView()
+        (searchItem(list).actionView as SearchView).setQuery("Alpha", false)
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+        assertTrue(list.get().getNoteListFragment().isSearching)
+    }
 
     private fun share(list: ActivityController<NotesActivity>): ActivityController<NoteEditorActivity> {
         val text = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, SHARED)

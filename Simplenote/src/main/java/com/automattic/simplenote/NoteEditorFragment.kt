@@ -1394,6 +1394,24 @@ class NoteEditorFragment :
         mKeyboardState = NoteEditorKeyboardState(typingState.isKeyboardDismissed)
     }
 
+    /** Runs [action], which takes the focus, and gives it back to the note if the user was typing there. */
+    internal fun keepTypingDuring(action: () -> Unit) {
+        val contentEditText = mContentEditText?.takeIf { it.hasFocus() } ?: return action()
+        val start = contentEditText.selectionStart
+        val end = contentEditText.selectionEnd
+        val wantsKeyboard = mKeyboardState.shouldShowKeyboardOnResume(true)
+
+        action()
+
+        if (contentEditText.requestFocus()) {
+            contentEditText.setSelection(start, end)
+            // An editor that isn't resumed yet does this in onResume().
+            if (wantsKeyboard && isResumed) {
+                showSoftKeyboard()
+            }
+        }
+    }
+
     // Needs the text with its checkboxes, as the cursor was saved in that, and fields that can take the focus.
     private fun restoreTyping() {
         // Another note's typing waits, as that note can still be loading.

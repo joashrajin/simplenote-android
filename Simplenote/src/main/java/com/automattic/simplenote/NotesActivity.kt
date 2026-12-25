@@ -1790,11 +1790,15 @@ class NotesActivity :
         if (!list.isSearching || searchMenuItem.isActionViewExpanded) return
 
         val query = mEmptiedSearchQuery ?: list.searchQuery
-        mIsRestoringSearch = true
-        searchMenuItem.expandActionView()
-        mIsRestoringSearch = false
-        mSearchView?.setQuery(query, false)
-        mSearchView?.clearFocus()
+        val openSearch = {
+            mIsRestoringSearch = true
+            searchMenuItem.expandActionView()
+            mIsRestoringSearch = false
+            mSearchView?.setQuery(query, false)
+            mSearchView?.clearFocus()
+            Unit
+        }
+        mNoteEditorFragment?.keepTypingDuring(openSearch) ?: openSearch()
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {

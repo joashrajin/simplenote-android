@@ -938,6 +938,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     fun hasFindMatches(): Boolean = mFindController?.hasTextMatches() == true
 
+    fun showActiveFindMatch() {
+        mFindController?.scrollToActiveMatch()
+    }
+
     fun onEditorContentChangedForFind() {
         mFindController?.onEditorContentChanged()
     }

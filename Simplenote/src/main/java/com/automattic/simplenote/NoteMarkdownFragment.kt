@@ -26,6 +26,7 @@ import com.automattic.simplenote.utils.ContextUtils
 import com.automattic.simplenote.utils.InNoteFindController
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
+import com.automattic.simplenote.utils.PreviewFindViewport
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
@@ -88,6 +89,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
     private var mPreferences: SharedPreferences? = null
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
+    private var mFindViewport: PreviewFindViewport? = null
     private var mIsResumed = false
     private var mRenderJob: Job? = null
     private var mLastRenderedInput: Pair<String, String>? = null
@@ -119,11 +121,14 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
             val markdownBinding = FragmentNoteMarkdownBinding.inflate(inflater, container, false)
             layout = markdownBinding.root
             markdownBinding.root.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                mNote?.let { note ->
-                    mPreferences?.edit()?.putInt(note.simperiumKey, scrollY)?.apply()
+                // While a find scrolls the page itself, this stays at the top.
+                if (mFindViewport?.isOn != true) {
+                    saveScrollPosition(scrollY)
                 }
             }
             mMarkdown = markdownBinding.markdown
+            mFindViewport =
+                PreviewFindViewport(markdownBinding.markdown, markdownBinding.root, ::saveScrollPosition)
 
             val delay = requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
             mMarkdown?.turnOffLocalAccess()
@@ -132,7 +137,8 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
                     super.onPageFinished(view, url)
 
                     Handler(Looper.getMainLooper()).postDelayed({
-                        mNote?.let { note ->
+                        // A find scrolls to its match, which the saved position would undo.
+                        mNote?.takeUnless { mFindViewport?.isOn == true }?.let { note ->
                             note.simperiumKey?.let { key ->
                                 markdownBinding.root.smoothScrollTo(0, mPreferences?.getInt(key, 0) ?: 0)
                             }
@@ -164,7 +170,15 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
         if (::mNoteEditorStreams.isInitialized) {
             mNoteEditorStreams.stopChangeCollection()
         }
+        mFindViewport?.destroy()
+        mFindViewport = null
         mMarkdown = null
+    }
+
+    private fun saveScrollPosition(scrollY: Int) {
+        mNote?.let { note ->
+            mPreferences?.edit()?.putInt(note.simperiumKey, scrollY)?.apply()
+        }
     }
 
     override fun onDestroy() {
@@ -305,6 +319,8 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
                 return@launch
             }
             mLastRenderedInput = input
+            // A new page starts at full height, and the find run on it anew takes it from there.
+            mFindViewport?.exit()
             markdown.loadDataWithBaseURL(null, formattedContent, "text/html", "utf-8", null)
         }
     }
@@ -316,10 +332,11 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
             return
         }
         webView.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
-            if (isDoneCounting) {
+            if (isDoneCounting && mFindViewport?.onFindResult(activeMatchOrdinal, numberOfMatches) != false) {
                 onResults(activeMatchOrdinal, numberOfMatches)
             }
         }
+        mFindViewport?.onSearch()
         webView.findAllAsync(query)
     }
 
@@ -330,5 +347,6 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
     override fun clearPreviewFindMatches() {
         mMarkdown?.setFindListener(null)
         mMarkdown?.clearMatches()
+        mFindViewport?.exit()
     }
 }

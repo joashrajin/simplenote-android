@@ -16,6 +16,8 @@ import com.simperium.client.Change
 import com.simperium.client.Channel
 import com.simperium.client.ChannelProvider
 import com.simperium.client.ClientFactory
+import com.simperium.client.Ghost
+import com.simperium.client.GhostStorageProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -25,6 +27,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.util.ReflectionHelpers
 import java.util.TimerTask
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.ThreadPoolExecutor
 
 /**
  * One process of the app, as far as syncing goes: its buckets and account repository over Simperium's client, with the
@@ -34,7 +38,15 @@ class SyncedApp(
     context: Context,
     private val server: FakeSimperiumServer,
     isGuarded: Boolean = true,
+    poolThreads: Int? = null,
 ) {
+    /** Run on Simperium's threads before a ghost is read, and after one is saved. A test can stop a task there. */
+    @Volatile
+    var beforeGetGhost: (bucket: String, key: String) -> Unit = { _, _ -> }
+
+    @Volatile
+    var afterSaveGhost: (bucket: String, key: String) -> Unit = { _, _ -> }
+
     private val backgroundWrites = BackgroundWrites()
     private val client = if (isGuarded) {
         GuardedAndroidClient(context, backgroundWrites::guardQueue) { backgroundWrites.guardSockets(server) }
@@ -47,9 +59,13 @@ class SyncedApp(
     val noteSyncTimes: SyncTimes<Note>
 
     init {
+        // Otherwise it has a thread less than the machine has cores, and one that a test stops can be its only one.
+        poolThreads?.let { ReflectionHelpers.setField(client, "mExecutor", Executors.newFixedThreadPool(it)) }
         val factory = object : ClientFactory by client {
             override fun buildChannelProvider(appId: String?): ChannelProvider =
                 client.buildChannelProvider(appId).also { sockets = it }
+
+            override fun buildGhostStorageProvider(): GhostStorageProvider = hooked(client.buildGhostStorageProvider())
         }
         val simperium = Simperium.newClient("app", "key", if (isGuarded) backgroundWrites.guard(factory) else factory)
         val appBuckets = SimperiumBuckets(context, simperium, client::restoredKeys)
@@ -67,6 +83,18 @@ class SyncedApp(
             Dispatchers.Unconfined,
             context,
         )
+    }
+
+    private fun hooked(ghosts: GhostStorageProvider) = object : GhostStorageProvider by ghosts {
+        override fun getGhost(bucket: Bucket<*>, key: String): Ghost {
+            beforeGetGhost(bucket.name, key)
+            return ghosts.getGhost(bucket, key)
+        }
+
+        override fun saveGhost(bucket: Bucket<*>, ghost: Ghost) {
+            ghosts.saveGhost(bucket, ghost)
+            afterSaveGhost(bucket.name, ghost.simperiumKey)
+        }
     }
 
     fun logIn(account: String) {
@@ -218,6 +246,12 @@ class SyncedApp(
             assertTrue("Timed out waiting until $what", System.currentTimeMillis() < deadline)
             Thread.sleep(10)
         }
+    }
+
+    /** Until Simperium's pool has done all that it was handed. */
+    fun awaitIdlePool() = waitUntil("the pool is idle") {
+        val pool = ReflectionHelpers.getField<ThreadPoolExecutor>(client, "mExecutor")
+        pool.activeCount == 0 && pool.queue.isEmpty()
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()

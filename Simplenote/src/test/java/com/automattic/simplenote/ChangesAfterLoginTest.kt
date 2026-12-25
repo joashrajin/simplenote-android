@@ -6,12 +6,16 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
+import com.simperium.client.Bucket
+import com.simperium.client.BucketObject
 import com.simperium.client.Change
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
@@ -22,6 +26,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.util.Timer
 import java.util.TimerTask
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
@@ -718,6 +723,282 @@ class ChangesAfterLoginTest {
         assertEquals(List(app.buckets.size) { "arrives" }, app.buckets.values.map { app.content(it, "later") })
     }
 
+    // Simperium writes each downloaded entity twice, in two tasks of its pool, and counts only the first towards the
+    // end of the download. The second can be the later one.
+    @Test
+    fun aNoteDeletedElsewhereDuringTheDownloadStaysDeletedWhenItsSecondWriteIsLate() {
+        val app = newAppWithAPoolLoggedOutAfterASync()
+        val secondWrite = app.holdSecondWrite(LAST_KEY)
+        logInWithoutAReply(app)
+        changeElsewhere(LAST_KEY, null)
+        server.releaseReplies(pauseMillis = 5)
+        awaitVersionStored(app, secondWrite)
+
+        secondWrite.open()
+        app.awaitIdlePool()
+
+        app.assertSyncedWith(OTHER_ACCOUNT)
+    }
+
+    @Test
+    fun aTaskOfTheOldLoginThatFinishesLateDoesNotEndTheNextDownload() {
+        val app = newAppWithAPool()
+        // Holds the last write back until the socket's thread is past it, so that the pool ends the download.
+        val lastWrite = app.holdFirstWrite("$OLD_ACCOUNT-2")
+        app.logIn(OLD_ACCOUNT)
+        lastWrite.await()
+        server.await {}
+        val indexed = app.holdWhenIndexed()
+        lastWrite.open()
+        indexed.await()
+        app.assertSyncedWith(OLD_ACCOUNT)
+        app.logOut()
+        logInWithoutAReply(app)
+
+        indexed.open()
+        app.awaitIdlePool()
+        changeElsewhere("$OTHER_ACCOUNT-1", "there")
+        changeElsewhere(LAST_KEY, null)
+        server.releaseReplies(pauseMillis = 5)
+
+        app.assertSyncedWith(OTHER_ACCOUNT)
+    }
+
+    @Test
+    fun aDownloadEndsWhenItsCountedWriteIsTheLastThingItDoes() {
+        val app = newAppWithAPoolLoggedOutAfterASync()
+        val firstWrite = app.holdFirstWrite(LAST_KEY)
+        logInWithoutAReply(app)
+        changeElsewhere("$OTHER_ACCOUNT-1", "there")
+        server.releaseReplies(pauseMillis = 5)
+        firstWrite.await()
+        Thread.sleep(SETTLE_MILLIS)
+
+        firstWrite.open()
+
+        assertDownloadEnded(app)
+    }
+
+    // The new connection finds that it has the entity, and the task of the old one stores the change version.
+    @Test
+    fun aDownloadWithAWriteStillRunningOnANewConnectionEnds() {
+        val app = newAppWithAPoolLoggedOutAfterASync()
+        val firstWrite = app.holdFirstWrite(LAST_KEY)
+        logInWithoutAReply(app)
+        server.releaseReplies(pauseMillis = 5)
+        firstWrite.await()
+        app.disconnect()
+        server.holdsReplies = true
+        reconnect(app)
+        changeElsewhere("$OTHER_ACCOUNT-1", "there")
+        server.releaseReplies(pauseMillis = 5)
+
+        firstWrite.open()
+
+        assertDownloadEnded(app)
+    }
+
+    // Simperium goes on with the same index, and asks again for the entities that it doesn't have.
+    @Test
+    fun aDownloadThatLosesItsConnectionHalfwayEnds() {
+        val app = newAppWithAPoolLoggedOutAfterASync()
+        logInWithoutAReply(app)
+        downloadFirst(app, "$OTHER_ACCOUNT-0")
+        app.disconnect()
+        server.await { server.loseReplies() }
+        server.holdsReplies = true
+        reconnect(app)
+        changeElsewhere("$OTHER_ACCOUNT-1", "there")
+        server.releaseReplies(pauseMillis = 5)
+
+        assertDownloadEnded(app)
+    }
+
+    @Test
+    fun aNewConnectionBeforeTheEndOfADownloadGoesOnHoldingChanges() {
+        val app = newAppWithAPoolLoggedOutAfterASync()
+        val secondWrite = app.holdSecondWrite(LAST_KEY)
+        logInWithoutAReply(app)
+        changeElsewhere(LAST_KEY, null)
+        server.releaseReplies(pauseMillis = 5)
+        awaitVersionStored(app, secondWrite)
+
+        app.disconnect()
+        reconnect(app)
+        Thread.sleep(SETTLE_MILLIS)
+        secondWrite.open()
+        app.awaitIdlePool()
+
+        app.assertSyncedWith(OTHER_ACCOUNT)
+    }
+
+    // The server doesn't send it again: the download of the second connection is from after it.
+    @Test
+    fun aDeleteFromALostConnectionIsNotForgottenByAnotherNewConnectionBeforeTheEnd() {
+        val app = newAppWithAPoolLoggedOutAfterASync()
+        val secondWrite = app.holdSecondWrite(LAST_KEY)
+        logInWithoutAReply(app)
+        downloadFirst(app, "$OTHER_ACCOUNT-0")
+        server.await { app.buckets.keys.forEach { send(it, change(OTHER_ACCOUNT, it, "$OTHER_ACCOUNT-0", null)) } }
+        app.disconnect()
+        server.await { server.loseReplies() }
+        reconnect(app)
+        server.releaseReplies(pauseMillis = 5)
+        awaitVersionStored(app, secondWrite)
+
+        app.disconnect()
+        reconnect(app)
+        secondWrite.open()
+        app.awaitIdlePool()
+
+        app.assertSyncedWith(OTHER_ACCOUNT)
+    }
+
+    // The server sends both again to the new connection. Behind a delete that went first, the edit would not apply, and
+    // Simperium would then ask the server for the note.
+    @Test
+    fun aNoteEditedAndThenDeletedElsewhereStaysDeletedAcrossANewConnectionBeforeTheEnd() {
+        val app = newAppWithAPoolLoggedOutAfterASync()
+        val secondWrite = app.holdSecondWrite(LAST_KEY)
+        logInWithoutAReply(app)
+        changeElsewhere("$OTHER_ACCOUNT-0", "there")
+        changeElsewhere("$OTHER_ACCOUNT-0", null)
+        server.releaseReplies(pauseMillis = 5)
+        awaitVersionStored(app, secondWrite)
+
+        app.disconnect()
+        reconnect(app)
+        Thread.sleep(SETTLE_MILLIS)
+        secondWrite.open()
+
+        assertDownloadEnded(app)
+        app.awaitIdlePool()
+        app.assertSyncedWith(OTHER_ACCOUNT)
+    }
+
+    @Test
+    fun nothingIsSentWhileAWriteOfTheDownloadIsStillRunning() {
+        val app = newAppWithAPoolLoggedOutAfterASync()
+        val secondWrite = app.holdSecondWrite(LAST_KEY)
+        server.requests.clear()
+        logInWithoutAReply(app)
+        server.releaseReplies(pauseMillis = 5)
+        awaitVersionStored(app, secondWrite)
+
+        // The other buckets are done and send it at once. The reply waits, or write() might not see it wait.
+        server.holdsReplies = true
+        app.write("typed", "new")
+        app.waitUntil("Simperium has taken up typed") { "typed" in app.sentChanges("note") }
+        val change = app.sentChanges("note").getValue("typed")
+        change.timer.run()
+        assertFalse("sent during the download", change.changeId in server.await { sentChangeIds() })
+        server.releaseReplies(pauseMillis = 5)
+        secondWrite.open()
+        app.awaitIdlePool()
+
+        awaitOnServer(app, "typed", "new")
+        app.assertSyncedWith(OTHER_ACCOUNT)
+    }
+
+    @Test
+    fun aTaskThatThrowsDoesNotKeepADownloadFromEnding() {
+        val app = newAppWithAPoolLoggedOutAfterASync()
+        val secondWrite = app.holdSecondWrite(LAST_KEY, failure = IllegalStateException("thrown by the test"))
+        logInWithoutAReply(app)
+        changeElsewhere("$OTHER_ACCOUNT-1", "there")
+        server.releaseReplies(pauseMillis = 5)
+        awaitVersionStored(app, secondWrite)
+
+        secondWrite.open()
+
+        assertDownloadEnded(app)
+        assertEquals(listOf("thrown by the test"), crashes.map { it.message })
+        crashes.clear()
+    }
+
+    @Test
+    fun aTaskOfALoginThatEndedDuringItsDownloadDoesNotHoldBackTheNextOne() {
+        val app = newAppWithAPoolLoggedOutAfterASync()
+        val secondWrite = app.holdSecondWrite("$OTHER_ACCOUNT-0")
+        logInWithoutAReply(app)
+        server.releaseReplies(pauseMillis = 5)
+        secondWrite.await()
+        app.logOut()
+        logInWithoutAReply(app, OLD_ACCOUNT)
+        changeElsewhere("$OLD_ACCOUNT-1", "there", OLD_ACCOUNT)
+        server.releaseReplies(pauseMillis = 5)
+
+        app.assertSyncedWith(OLD_ACCOUNT)
+
+        secondWrite.open()
+        app.awaitIdlePool()
+        app.assertSyncedWith(OLD_ACCOUNT)
+    }
+
+    /** Where a test stops one of Simperium's tasks, until it [open]s this. */
+    private class Gate(private val failure: RuntimeException? = null) {
+        private val reached = CountDownLatch(1)
+        private val opened = CountDownLatch(1)
+
+        fun pass() {
+            reached.countDown()
+            opened.await(GATE_SECONDS, TimeUnit.SECONDS)
+            failure?.let { throw it }
+        }
+
+        fun await() = assertTrue("The task got there", reached.await(GATE_SECONDS, TimeUnit.SECONDS))
+
+        fun open() = opened.countDown()
+    }
+
+    private fun newAppWithAPool() = SyncedApp(context, server, poolThreads = POOL_THREADS).also { apps.add(it) }
+
+    private fun newAppWithAPoolLoggedOutAfterASync() = newAppWithAPool().syncedWith(OLD_ACCOUNT).apply { logOut() }
+
+    /** The task that writes a downloaded [key] of a note and counts towards the end of the download. */
+    private fun SyncedApp.holdFirstWrite(key: String) = Gate().also { gate ->
+        afterSaveGhost = { bucket, saved ->
+            if (bucket == "note" && saved == key && bucketCalls().firstOrNull()?.methodName == "run") gate.pass()
+        }
+    }
+
+    /** The other one, which looks for the note before it writes it. */
+    private fun SyncedApp.holdSecondWrite(key: String, failure: RuntimeException? = null) = Gate(failure).also { gate ->
+        beforeGetGhost = { bucket, read ->
+            val calls = bucketCalls()
+            val isFromATask = calls.firstOrNull()?.methodName == "get" && calls.getOrNull(1)?.methodName == "run"
+            if (bucket == "note" && read == key && isFromATask) gate.pass()
+        }
+    }
+
+    /** The methods of Simperium's buckets on this thread's stack, the innermost first. */
+    private fun bucketCalls() =
+        Thread.currentThread().stackTrace.filter { it.className.startsWith("com.simperium.client.Bucket") }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun SyncedApp.holdWhenIndexed() = Gate().also { gate ->
+        (buckets.getValue("note") as Bucket<BucketObject>).addOnNetworkChangeListener { _, type, _ ->
+            if (type == Bucket.ChangeType.INDEX) gate.pass()
+        }
+    }
+
+    /** And a little longer, so that changes that don't wait for [running] are applied by now. */
+    private fun awaitVersionStored(app: SyncedApp, running: Gate) {
+        running.await()
+        app.waitUntil("the change version is stored") { app.buckets.getValue("note").changeVersion.isNotEmpty() }
+        Thread.sleep(SETTLE_MILLIS)
+    }
+
+    /** What was held is applied, and what is written here is sent. */
+    private fun assertDownloadEnded(app: SyncedApp) {
+        app.assertSyncedWith(OTHER_ACCOUNT)
+        // The reply waits, or write() might not see the change wait for it.
+        server.holdsReplies = true
+        app.write("typed", "new")
+        server.releaseReplies(pauseMillis = 5)
+        awaitOnServer(app, "typed", "new")
+    }
+
     /**
      * Changes entities offline while another device does, and compares what the app then sends with what it does
      * without [BackgroundWrites]: first it asks for the missed changes, and only after those come its own.
@@ -977,6 +1258,12 @@ class ChangesAfterLoginTest {
         private const val OLD_ACCOUNT = "old"
         private const val OTHER_ACCOUNT = "other"
         private const val EMPTY_ACCOUNT = "empty"
+
+        // The last entity that the other account's download brings.
+        private const val LAST_KEY = "$OTHER_ACCOUNT-2"
+        private const val POOL_THREADS = 4
+        private const val GATE_SECONDS = 20L
+        private const val SETTLE_MILLIS = 500L
         private const val LOOKUP_MILLIS = 100L
         private val BUCKETS = listOf("note", "tag", "preferences", "account")
 

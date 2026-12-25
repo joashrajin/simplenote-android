@@ -6,6 +6,7 @@ import androidx.annotation.VisibleForTesting
 import java.text.ParseException
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
@@ -14,6 +15,19 @@ object DateTimeUtils {
 
     // One for each thread, because a SimpleDateFormat can't be shared between them
     private val numericDateFormats = ThreadLocal<NumericDateFormat>()
+
+    private val utcIsoDateFormats = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat =
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+    }
+
+    private val utcIsoDateFormat: SimpleDateFormat
+        get() = checkNotNull(utcIsoDateFormats.get())
+
+    @JvmStatic
+    fun formatUtcIsoDate(milliseconds: Long): String = utcIsoDateFormat.format(Date(milliseconds))
 
     @JvmStatic
     fun getDateTextNumeric(date: Calendar?): String {
@@ -57,11 +71,7 @@ object DateTimeUtils {
             throw ParseException("Date string is null", 0)
         }
 
-        val pattern = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
-        val dateFormat = SimpleDateFormat(pattern, Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        val parsedDate = dateFormat.parse(json)
+        val parsedDate = utcIsoDateFormat.parse(json)
             ?: throw ParseException("Unable to parse date: $json", 0)
 
         return Calendar.getInstance().apply {

@@ -751,11 +751,12 @@ class NotesActivity :
         // The warning waits for the file, so that a logout cannot empty the store while the export reads it.
         mIsExportingUnsyncedNotes = true
         val resolver = contentResolver
+        val notesRepo = notesRepository
+        val cache = cacheDir
         PreferencesStreams.exportNotes(
             lifecycleScope,
-            notesRepository,
-            { notes -> NotesExport.write(resolver, uri, true, notes) },
-            { exportResult ->
+            export = { NotesExport.write(resolver, uri, true, notesRepo, cache) },
+            onToast = { exportResult ->
                 mIsExportingUnsyncedNotes = false
                 val message = when (exportResult) {
                     is PreferencesStreams.ExportResult.Success -> R.string.export_message_success
@@ -763,7 +764,7 @@ class NotesActivity :
                 }
                 Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
                 onWritten()
-            }
+            },
         )
         return true
     }

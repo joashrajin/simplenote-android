@@ -395,10 +395,9 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
 
     private fun showProgressDialogDeleteAccount() {
         val activity = activity ?: return
-
         SimplenoteProgressDialogFragment.show(
-            fragmentManager = activity.supportFragmentManager,
-            message = getString(R.string.requesting_message),
+            activity.supportFragmentManager,
+            getString(R.string.requesting_message),
             skipIfShowing = true
         )
     }
@@ -622,11 +621,11 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         // its message may touch fragment lifecycle, since both still happen when the fragment dies mid-export.
         val appContext = requireContext().applicationContext
         val resolver = appContext.contentResolver
+        val notesRepo = notesRepository
         val fragmentRef = WeakReference(this)
         PreferencesStreams.exportNotes(
             lifecycleScope,
-            notesRepository,
-            { notes -> NotesExport.write(resolver, uri, isUnsyncedNotes, notes) },
+            export = { NotesExport.write(resolver, uri, isUnsyncedNotes, notesRepo, appContext.cacheDir) },
             onToast = {},
             onFinished = { result ->
                 val localizedContext = ContextCompat.getContextForLanguage(appContext)

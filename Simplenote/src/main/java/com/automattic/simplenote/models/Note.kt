@@ -17,10 +17,8 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.math.BigDecimal
 import java.text.ParseException
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
-import java.util.TimeZone
 import java.util.regex.Pattern
 
 class Note : BucketObject {
@@ -363,6 +361,12 @@ class Note : BucketObject {
         return !JSONDiff.equals(JSONObject(diffableValue.toString()), schema.withDefaults(unmodifiedValue))
     }
 
+    /** Gives a note read from the store alone what the bucket's cursor gives one that has no synced copy. */
+    internal fun setWithoutSyncedCopy(bucket: Bucket<Note>) {
+        setBucket(bucket)
+        setGhost(Ghost(simperiumKey, 0, JSONObject()))
+    }
+
     /** A copy whose save the bucket always reports, which it otherwise does only for a modified note. */
     internal fun copyForQueue(): Note {
         val copy = copy()
@@ -614,11 +618,7 @@ class Note : BucketObject {
         @JvmStatic
         fun numberToDateString(number: Number): String {
             val milliseconds = BigDecimal(number.toString()).multiply(BigDecimal(1000)).toLong()
-            val calendar = Calendar.getInstance()
-            calendar.timeInMillis = milliseconds
-            val date = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-            date.timeZone = TimeZone.getTimeZone("UTC")
-            return date.format(calendar.time)
+            return DateTimeUtils.formatUtcIsoDate(milliseconds)
         }
 
         /**

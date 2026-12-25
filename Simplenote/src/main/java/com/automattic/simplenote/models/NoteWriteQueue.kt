@@ -1,12 +1,31 @@
 package com.automattic.simplenote.models
 
+import android.database.CursorIndexOutOfBoundsException
+import android.database.sqlite.SQLiteBlobTooBigException
 import android.database.sqlite.SQLiteException
 import android.util.Log
+import com.automattic.simplenote.utils.StrUtils
+import com.automattic.simplenote.utils.carryEdits
 import com.simperium.client.Bucket
 import com.simperium.client.Bucket.ChangeType
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.Ghost
 import com.simperium.client.Query
+import org.json.JSONObject
+import java.util.Calendar
 import java.util.concurrent.CancellationException
+
+/** Writes of the note bucket that Simperium's change thread makes itself, without the pool of Bucket.sync. */
+interface ChangeThreadWrites {
+    /** Stores [note] before returning. Nothing is sent or reported. */
+    fun store(bucket: Bucket<Note>, note: Note)
+
+    /**
+     * If a change of [key] was sent and isn't answered yet, queues another one. It sends what the stored copy has and
+     * the server's doesn't, once that answer is in.
+     */
+    fun sendAgainIfUnanswered(bucket: Bucket<Note>, key: String)
+}
 
 /**
  * Stores the saves and deletes of each note one at a time and in order. Bucket.sync and Bucket.remove run on a pool
@@ -16,8 +35,13 @@ import java.util.concurrent.CancellationException
  * [Note.save] and [Note.delete] come here for every note of a bucket [attachTo] was called for. The bucket gets a
  * note's next write once it reports the last one; saves made meanwhile become one. [newest] is the saved copy that
  * isn't stored yet. Thread-safe. The bucket is never called with the lock held.
+ *
+ * It also merges a change from another device with the note's unsent text by line, as the editor does for an open note.
  */
-class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
+class NoteWriteQueue private constructor(
+    private val bucket: Bucket<Note>,
+    private val changeThreadWrites: ChangeThreadWrites?,
+) :
     Bucket.OnSaveObjectListener<Note>,
     Bucket.OnDeleteObjectListener<Note>,
     Bucket.OnBeforeUpdateObjectListener<Note>,
@@ -40,6 +64,9 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 
     // Deleted before the bucket downloaded its index, which can store a note again without a report.
     private val keysBeforeIndex = HashSet<String>()
+
+    // The note that a change from another device is being merged into, on the thread that merges it.
+    private val merging = ThreadLocal<Note>()
 
     /** How often the bucket was emptied, which logging out does. */
     @Volatile
@@ -131,6 +158,8 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
      */
     override fun onBeforeUpdateObject(bucket: Bucket<Note>?, note: Note?) {
         val key = note?.simperiumKey ?: return
+        note.mergeBase = note.syncedGhost
+        merging.set(note)
         val handedOver = synchronized(lock) { writes[key]?.newest.takeIf { it === writes[key]?.handedOver } } ?: return
 
         if (handedOver.hasSameProperties(note)) {
@@ -141,6 +170,10 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     }
 
     override fun onNetworkChange(bucket: Bucket<Note>?, type: ChangeType?, key: String?) {
+        if (type == ChangeType.MODIFY) {
+            mergeIfTheBucketCouldNot(key)
+        }
+
         synchronized(lock) {
             when (type) {
                 ChangeType.REMOVE -> writes[key]?.newest = null
@@ -160,6 +193,58 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
                 ChangeType.INDEX -> keysBeforeIndex.addAll(deletedKeys)
                 else -> Unit
             }
+        }
+    }
+
+    /**
+     * The bucket merged a change from another device into [note] and is about to store [properties]. It merges
+     * character by character, which drops one side's word where both changed it and can put words inside other words,
+     * so the text is merged again from both sides.
+     */
+    internal fun mergeByLine(note: Note, properties: JSONObject) {
+        val base = note.takeMergeBase() ?: return
+        val ours = note.content
+        properties.put(Note.CONTENT_PROPERTY, mergedContent(note, base, ours))
+
+        // The server can have this text already, in a change it has yet to answer. It then merges that itself, and the
+        // answer only updates the synced copy here. So the text has to be sent again.
+        if (ours != base.content) {
+            changeThreadWrites?.sendAgainIfUnanswered(bucket, note.simperiumKey)
+        }
+    }
+
+    // A note the bucket can't merge is left as it was, and would be sent over the other device's text.
+    private fun mergeIfTheBucketCouldNot(key: String?) {
+        val note = merging.get()?.takeIf { it.simperiumKey == key } ?: return
+        merging.remove()
+        val base = note.takeMergeBase() ?: return
+        val unstored = newest(note.simperiumKey)
+        val local = unstored ?: note
+        local.content = mergedContent(note, base, local.content)
+
+        if (unstored != null || changeThreadWrites == null) {
+            local.save()
+        } else {
+            // A save's write on the pool could land after the next change of this batch, and undo it.
+            changeThreadWrites.store(bucket, local)
+            changeThreadWrites.sendAgainIfUnanswered(bucket, local.simperiumKey)
+        }
+    }
+
+    // Null if no change was applied to this note, if it is being deleted here, or if the editor's text went into it:
+    // then the editor merges.
+    private fun Note.takeMergeBase(): Ghost? {
+        val base = mergeBase?.takeIf { it !== syncedGhost } ?: return null
+        mergeBase = null
+        return base.takeUnless { isTextFromEditor || hasDeleted(simperiumKey) }
+    }
+
+    /** [ours] and the server's text put together, or the server's if they clash, with [ours] kept in a new note. */
+    private fun mergedContent(note: Note, base: Ghost, ours: String): String {
+        val theirs = note.syncedGhost.content
+        return carryEdits(base.content, ours, theirs) ?: theirs.also {
+            // Stored before the bucket stores the note without this text, so that it isn't lost if the app dies.
+            bucket.saveAsNewNote(note, ours) { changeThreadWrites?.store(bucket, it) }
         }
     }
 
@@ -256,8 +341,8 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
         private const val TAG = "NoteWriteQueue"
 
         /** Sends every later save and delete of [bucket]'s notes through a queue. [schema] must be the bucket's. */
-        fun attachTo(bucket: Bucket<Note>, schema: Note.Schema) {
-            val queue = NoteWriteQueue(bucket)
+        fun attachTo(bucket: Bucket<Note>, schema: Note.Schema, changeThreadWrites: ChangeThreadWrites? = null) {
+            val queue = NoteWriteQueue(bucket, changeThreadWrites)
             bucket.addOnSaveObjectListener(queue)
             bucket.addOnDeleteObjectListener(queue)
             bucket.addOnBeforeUpdateObjectListener(queue)
@@ -267,9 +352,28 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     }
 }
 
+internal val Ghost?.content: String
+    get() = this?.diffableValue?.optString(Note.CONTENT_PROPERTY).orEmpty()
+
+/** Saves [content] as a new note with the tags and Markdown setting of [note], after [beforeSave] of it. */
+fun Bucket<Note>.saveAsNewNote(note: Note, content: String, beforeSave: (Note) -> Unit = {}): Note {
+    val newNote = newObject()
+    newNote.content = content
+    newNote.creationDate = Calendar.getInstance()
+    newNote.modificationDate = newNote.creationDate
+    // A collaborator is an email tag. Keeping it would share the note again after someone deleted it for good.
+    newNote.tags = note.tags.filterNot { StrUtils.isEmail(it) }
+    newNote.isMarkdownEnabled = note.isMarkdownEnabled
+    beforeSave(newNote)
+    newNote.save()
+    return newNote
+}
+
 /** The note's newest saved copy, stored or not. */
 @Throws(BucketObjectMissingException::class)
-fun Bucket<Note>.getNewest(key: String): Note = getUnstored(key) ?: get(key)
+fun Bucket<Note>.getNewest(key: String): Note =
+    // The synced copy of a note can be too long to read too, which the bucket doesn't report as a missing note.
+    getUnstored(key) ?: nullIfTooLong { get(key) } ?: throw BucketObjectMissingException()
 
 /** Whether [isWanted] is true for a note the query finds, or for one since a save that isn't stored yet. */
 fun Bucket<Note>.anyNote(query: Query<Note>, isWanted: (Note) -> Boolean): Boolean {
@@ -342,7 +446,7 @@ private fun Query<Note>.readAll(isWanted: (Note) -> Boolean): List<Note> {
 }
 
 /** Calls [read], which must run its query itself, until no other write fails it: see [isCausedByChangedRows]. */
-internal fun <T> readAgainWhileRowsChange(read: () -> T): T {
+internal fun <T> readAgainWhileRowsChange(retryDelayMillis: Long = READ_RETRY_DELAY_MILLIS, read: () -> T): T {
     var attempt = 1
 
     while (true) {
@@ -352,7 +456,7 @@ internal fun <T> readAgainWhileRowsChange(read: () -> T): T {
             if (!exception.isCausedByChangedRows() || attempt++ == MAX_READ_ATTEMPTS) {
                 throw exception
             }
-            Thread.sleep(READ_RETRY_DELAY_MILLIS)
+            Thread.sleep(retryDelayMillis)
         }
     }
 }
@@ -362,7 +466,26 @@ internal fun <T> readAgainWhileRowsChange(read: () -> T): T {
  * by running the query again, and fails on the rows that no longer exist. A new query works once the writes are done.
  */
 fun RuntimeException.isCausedByChangedRows(): Boolean =
-    this is SQLiteException || this is IllegalStateException && this !is CancellationException
+    this is SQLiteException && this !is SQLiteBlobTooBigException ||
+        this is IllegalStateException && this !is CancellationException
+
+/** What [read], of one note by its key, gives, or null for a note too long to read. */
+internal inline fun <T> nullIfTooLong(read: () -> T): T? = try {
+    read()
+} catch (exception: RuntimeException) {
+    if (!exception.isCausedByTooLongRow()) {
+        throw exception
+    }
+    null
+}
+
+/** Whether reading a single row failed because it is longer than a cursor window. */
+@PublishedApi
+internal fun RuntimeException.isCausedByTooLongRow(): Boolean = this is SQLiteBlobTooBigException ||
+    // Android 8.1 and older leave the window empty instead: reading a column of its row fails, or the cursor doesn't
+    // move to it, which Simperium's read of one note doesn't check.
+    this is IllegalStateException && message?.startsWith("Couldn't read row 0, col ") == true ||
+    this is CursorIndexOutOfBoundsException && message == "Index -1 requested, with a size of 1"
 
 const val READ_RETRY_DELAY_MILLIS = 250L
 

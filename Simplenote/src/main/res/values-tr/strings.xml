@@ -49,7 +49,6 @@ Language: tr
     <string name="shared_with">Şununla paylaşıldı:</string>
     <string name="tag_error_collaborator">Etiketler e-posta olamaz</string>
     <string name="tag_added_as_collaborator">%1$s çalışma arkadaşı olarak eklendi.</string>
-    <string name="invalid_tag">Geçersiz Etiket</string>
     <string name="simperium_okay">Tamam</string>
     <string name="simperium_account_verification_message">Hesabınızda oturum açmadan önce e-postanızı doğrulamanız gerekir.</string>
     <string name="simperium_account_verification">Hesap Doğrulaması Gerekli</string>
@@ -165,13 +164,10 @@ Language: tr
     <string name="item_action_toggle_checklist_error">Kontrol listesini açmak/kapatmak için bir not seçin</string>
     <string name="item_action_toggle_checklist_edit_error">Kontrol listesini açmak/kapatmak için Düzenle sekmesini seçin</string>
     <string name="item_action_show_share_error">Paylaşımı göstermek için bir not seçin</string>
-    <string name="item_action_show_share_edit_error">Paylaşımı göstermek için Düzenle sekmesini seçin</string>
     <string name="item_action_show_share">Paylaşımı Göster</string>
     <string name="item_action_show_information_error">Bilgileri göstermek için bir not seçin</string>
-    <string name="item_action_show_information_edit_error">Bilgileri göstermek için Düzenle sekmesini seçin</string>
     <string name="item_action_show_information">Bilgileri Göster</string>
     <string name="item_action_show_history_error">Geçmişi göstermek için bir not seçin</string>
-    <string name="item_action_show_history_edit_error">Geçmişi göstermek için Düzenle sekmesini seçin</string>
     <string name="item_action_show_history">Geçmişi Göster</string>
     <string name="item_action_open_search">Aramayı Aç</string>
     <string name="action">Eylem</string>

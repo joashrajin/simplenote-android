@@ -24,12 +24,14 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
@@ -37,6 +39,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowToast
 
 /**
  * Picking a note in a configure activity sends the widget's first update. Its body must go through
@@ -53,6 +56,8 @@ class NoteWidgetConfigureContentCapTest {
     private val max = WidgetUtils.MAX_WIDGET_CONTENT_CHARS
     private val body = "First line\n" + "x".repeat(max * 10)
     private val note = Note("huge-note").apply { content = "Huge note\n$body" }
+    // What reading the picked row gives.
+    private var picked: Note? = note
 
     @Before
     fun setUp() {
@@ -60,7 +65,7 @@ class NoteWidgetConfigureContentCapTest {
         ScreenshotDataOverrides.simperium = mock { on { user } doReturn signedInUser }
         ScreenshotDataOverrides.notesRepository = object : NotesRepository by ScreenshotNotesRepository() {
             override suspend fun search(request: NoteSearchRequest): NoteQueryResult =
-                NoteQueryResult.Notes(cursorOf(note), searchSnapshot = null)
+                NoteQueryResult.Notes(cursorOf(), searchSnapshot = null)
         }
     }
 
@@ -78,6 +83,22 @@ class NoteWidgetConfigureContentCapTest {
     @Test
     fun darkConfigureSendsCappedBodyInFirstUpdate() {
         assertFirstUpdateIsCapped(NoteWidgetDarkConfigureActivity::class.java, isLight = false)
+    }
+
+    @Test
+    fun pickingANoteThatCannotBeReadSaysSo() {
+        picked = null
+        val intent = Intent(context, NoteWidgetLightConfigureActivity::class.java)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 7)
+        val activity = Robolectric.buildActivity(NoteWidgetLightConfigureActivity::class.java, intent).create().get()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val list = ShadowDialog.getLatestDialog().findViewById<ListView>(R.id.list)
+        list.adapter.getView(0, null, list).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(context.getString(R.string.open_note_error), ShadowToast.getTextOfLatestToast())
+        assertFalse(activity.isFinishing)
     }
 
     private fun <A : Activity> assertFirstUpdateIsCapped(activityClass: Class<A>, isLight: Boolean) {
@@ -100,10 +121,10 @@ class NoteWidgetConfigureContentCapTest {
         assertEquals(body.substring(0, max), sentBody.toString())
     }
 
-    private fun cursorOf(note: Note): Bucket.ObjectCursor<Note> = mock {
+    private fun cursorOf(): Bucket.ObjectCursor<Note> = mock {
         on { count } doReturn 1
         on { moveToPosition(any()) } doReturn true
         on { getColumnIndexOrThrow(anyOrNull()) } doReturn 0
-        on { getObject() } doReturn note
+        on { getObject() } doAnswer { picked }
     }
 }

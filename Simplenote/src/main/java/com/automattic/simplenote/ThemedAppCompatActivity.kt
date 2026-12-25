@@ -29,12 +29,13 @@ abstract class ThemedAppCompatActivity :
 
     @StyleRes
     private var styleOverlay: Int = 0
-    private var themeChanged: Boolean = false
+    private var nightMode: Int = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         ThemeUtils.setTheme(this)
         super.onCreate(savedInstanceState)
         setTheme(R.style.Theme_Simplestyle)
+        nightMode = ThemeUtils.getNightMode(this)
         styleOverlay = StyleOverlayUtils.getStyleOverlay(this)
         applyStyleOverlay()
         SystemBarUtils.applyEdgeToEdge(this)
@@ -53,21 +54,22 @@ abstract class ThemedAppCompatActivity :
 
     override fun onRestart() {
         super.onRestart()
-        if (themeChanged) {
+        if (isThemeOutdated()) {
             restart()
-            themeChanged = false
         }
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        if (key == PrefUtils.PREF_THEME || key == PrefUtils.PREF_STYLE_INDEX) {
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                restart()
-            } else {
-                themeChanged = true
-            }
+        val isThemeKey = key == PrefUtils.PREF_THEME || key == PrefUtils.PREF_STYLE_INDEX
+        // A screen that is not in front finds out in onRestart.
+        if (isThemeKey && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && isThemeOutdated()) {
+            restart()
         }
     }
+
+    // A preference can be written without changing what shows: the first visit to Settings saves the Theme default.
+    private fun isThemeOutdated() =
+        ThemeUtils.getNightMode(this) != nightMode || StyleOverlayUtils.getStyleOverlay(this) != styleOverlay
 
     /**
      * Rebuilds the screen from a new intent after a theme or style change. This is not [recreate], which AppCompat also

@@ -340,10 +340,7 @@ class NotesActivityTabletSearchTest {
         }
     }
 
-    private fun settle() = repeat(25) {
-        idle()
-        Thread.sleep(20)
-    }
+    private fun settle() = RobolectricTestSync.settle(Duration.ofMillis(2_500))
 
     private fun idle() {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))

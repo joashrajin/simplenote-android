@@ -22,12 +22,14 @@ import androidx.activity.viewModels
 import androidx.appcompat.widget.AppCompatButton
 import androidx.appcompat.widget.Toolbar
 import androidx.core.content.ContextCompat
+import com.automattic.simplenote.AccountStreams
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.R
 import com.automattic.simplenote.ThemedAppCompatActivity
 import com.automattic.simplenote.utils.AccountNetworkUtils
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.HtmlCompat
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.utils.SystemBarUtils
 import com.automattic.simplenote.utils.getColorStr
@@ -37,7 +39,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
 import com.simperium.Simperium
 import com.simperium.SimperiumNotInitializedException
-import com.simperium.android.CredentialsActivity
 import com.simperium.client.AuthException
 import com.simperium.client.AuthException.FailureType
 import com.simperium.client.AuthProvider
@@ -56,7 +57,6 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         const val PASSWORD_LENGTH_MINIMUM: Int = 8
         const val AUTOFILL_HINT_NEW_PASSWORD: String = "newPassword"
     }
-    private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
     private var button: AppCompatButton? = null
     private var simperium: Simperium? = null
     private var missingEmailMessage: TextView? = null
@@ -260,15 +260,20 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             inputMethodManager.hideSoftInputFromWindow(button?.windowToken, 0)
             if (isValidPassword(user.email, user.password) && isValidPasswordLength(false)) {
+                if (RestoredNotes.isKept(this)) {
+                    AccountStreams.prepareSignIn(AccountStreams.accountRepository(this), user.email)
+                }
                 user.status = User.Status.AUTHORIZED
                 user.accessToken = token
                 user.userId = userId
                 provider.saveUser(user)
+                RestoredNotes.forget(this)
                 setResult(-1)
                 finish()
             } else {
                 user.status = User.Status.NOT_AUTHORIZED
-                user.accessToken = ""
+                // An empty token would count as a login that was rejected, which leads to a logout.
+                user.accessToken = if (RestoredNotes.isKept(this)) null else ""
                 user.userId = ""
                 provider.saveUser(user)
                 showDialogErrorLoginReset()
@@ -322,15 +327,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
     }
 
     protected fun hideDialogProgress() {
-        // After a configuration change the field is empty, but the retained dialog is still showing.
-        val dialog = progressDialogFragment
-            ?: supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
-                as? SimplenoteProgressDialogFragment
-            ?: return
-        if (!dialog.isHidden) {
-            dialog.dismiss()
-            this.progressDialogFragment = null
-        }
+        SimplenoteProgressDialogFragment.dismiss(supportFragmentManager)
     }
 
     private fun isValidEmail(text: String): Boolean {
@@ -380,7 +377,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             .setMessage(R.string.simperium_dialog_message_signup_existing)
             .setNegativeButton(R.string.cancel, null as DialogInterface.OnClickListener?)
             .setPositiveButton(R.string.simperium_button_login) { _, _ ->
-                val intent = Intent(this, CredentialsActivity::class.java)
+                val intent = Intent(this, NewCredentialsActivity::class.java)
                 intent.putExtra("EXTRA_IS_LOGIN", true)
                 intent.putExtra(
                     "android.intent.extra.EMAIL",
@@ -450,9 +447,10 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         val email = this.getEditTextString(inputEmail!!)
         val password = this.getEditTextString(inputPassword!!)
         if (this.isValidPasswordLogin()) {
-            this.progressDialogFragment =
-                SimplenoteProgressDialogFragment.newInstance(this.getString(R.string.simperium_dialog_progress_logging_in))
-            progressDialogFragment?.show(this.supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
+            SimplenoteProgressDialogFragment.show(
+                supportFragmentManager,
+                getString(R.string.simperium_dialog_progress_logging_in)
+            )
             simperium?.authorizeUser(email, password, viewModel.authListener)
         } else {
             this.showDialogError(this.getString(R.string.simperium_dialog_message_password_login, PASSWORD_LENGTH_LOGIN))
@@ -463,10 +461,10 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
         val email = this.getEditTextString(inputEmail)
         val password = this.getEditTextString(inputPassword)
         if (this.isValidPassword(email, password)) {
-            this.progressDialogFragment = SimplenoteProgressDialogFragment.newInstance(
-                this.getString(R.string.simperium_dialog_progress_signing_up)
+            SimplenoteProgressDialogFragment.show(
+                supportFragmentManager,
+                getString(R.string.simperium_dialog_progress_signing_up)
             )
-            progressDialogFragment?.show(this.supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
             simperium?.createUser(email, password, viewModel.authListener)
         } else {
             this.showDialogError(this.getString(R.string.simperium_dialog_message_password, PASSWORD_LENGTH_MINIMUM))
@@ -480,10 +478,10 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             showDialogError(getString(R.string.simperium_dialog_message_network))
             return
         }
-        progressDialogFragment = SimplenoteProgressDialogFragment.newInstance(
+        SimplenoteProgressDialogFragment.show(
+            supportFragmentManager,
             getString(R.string.sending_verification_email)
         )
-        progressDialogFragment?.show(supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
         AccountNetworkUtils.makeSendVerificationEmailRequest(getEmail(), viewModel.verificationEmailHandler)
     }
 

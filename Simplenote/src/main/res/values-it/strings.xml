@@ -49,7 +49,6 @@ Language: it
     <string name="shared_with">Condivisa con</string>
     <string name="tag_error_collaborator">I tag non possono essere indirizzi e-mail</string>
     <string name="tag_added_as_collaborator">%1$s aggiunto come collaboratore.</string>
-    <string name="invalid_tag">Tag non valido</string>
     <string name="simperium_okay">Ok</string>
     <string name="simperium_account_verification_message">Devi verificare l\'e-mail prima di accedere al tuo account.</string>
     <string name="simperium_account_verification">Verifica dell\'account richiesta</string>
@@ -165,13 +164,10 @@ Language: it
     <string name="item_action_toggle_checklist_error">Seleziona una nota per attivare/disattivare la checklist</string>
     <string name="item_action_toggle_checklist_edit_error">Seleziona la scheda Modifica per attivare/disattivare la checklist</string>
     <string name="item_action_show_share_error">Seleziona una nota per mostrare la condivisione</string>
-    <string name="item_action_show_share_edit_error">Seleziona la scheda Modifica per mostrare la condivisione</string>
     <string name="item_action_show_share">Mostra condivisione</string>
     <string name="item_action_show_information_error">Seleziona una nota per mostrare le informazioni</string>
-    <string name="item_action_show_information_edit_error">Seleziona la scheda Modifica per mostrare le informazioni</string>
     <string name="item_action_show_information">Mostra informazioni</string>
     <string name="item_action_show_history_error">Seleziona una nota per mostrare la cronologia</string>
-    <string name="item_action_show_history_edit_error">Seleziona la scheda Modifica per mostrare la cronologia</string>
     <string name="item_action_show_history">Mostra cronologia</string>
     <string name="item_action_open_search">Apri ricerca</string>
     <string name="action">Azione</string>

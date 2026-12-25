@@ -146,6 +146,8 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
      */
     private fun assertNothingComesBackAfter(startLogOut: () -> Unit) {
         val notes = application.mBuckets.notes
+        // Simperium misses a change that arrives just as its thread goes to sleep, until the next one comes.
+        waitUntil("Simperium sleeps") { isInProcessor("java.lang.Object", "wait") }
         startLogOut()
         val changes = listOf(remoteChange(OPEN_KEY, 2), remoteChange(OTHER_KEY, 3), remoteNote(ADDED_KEY, 4))
         channel.receiveMessage("c:" + JSONArray(changes))
@@ -255,16 +257,7 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
         runCatching { application.mBuckets.notes.get(key).content }.getOrNull()
 
     // Lets the list query, a selection it triggers, the pane's note load and a pending autosave run.
-    private fun settle() {
-        val deadline = System.currentTimeMillis() + SETTLE_MILLIS
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            Thread.sleep(20)
-        }
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
-        Thread.sleep(200)
-        idle()
-    }
+    private fun settle() = RobolectricTestSync.settle(SETTLE_TIME)
 
     private fun waitUntil(what: String, condition: () -> Boolean) = waitFor(what, ::idle, condition)
 
@@ -281,7 +274,9 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
             Thread.sleep(20)
         }
 
-        throw AssertionError("Timed out waiting until $what")
+        val thread = if (::channel.isInitialized) processor() else null
+        val frames = thread?.stackTrace.orEmpty().take(6).joinToString { "${it.className}.${it.methodName}" }
+        throw AssertionError("Timed out waiting until $what. Simperium's thread: ${thread?.state} in $frames")
     }
 
     private fun idle() {
@@ -289,9 +284,9 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
     }
 
     companion object {
+        private val SETTLE_TIME = Duration.ofMillis(12_500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val PROCESSOR_CLASS = "com.simperium.client.Channel\$ChangeProcessor"
-        private const val SETTLE_MILLIS = 1_500L
         private const val OPEN_KEY = "logout-open-note"
         private const val OTHER_KEY = "logout-other-note"
         private const val ADDED_KEY = "logout-added-note"

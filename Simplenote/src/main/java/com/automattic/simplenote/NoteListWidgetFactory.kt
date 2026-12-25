@@ -11,11 +11,13 @@ import androidx.annotation.LayoutRes
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_LIST_WIDGET_NOTE_TAPPED
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteMarks
+import com.automattic.simplenote.models.READ_RETRY_DELAY_MILLIS
 import com.automattic.simplenote.models.readAgainWhileRowsChange
 import com.automattic.simplenote.models.readOldIndexMarks
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.utils.ChecklistUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.simperium.client.Bucket
@@ -23,6 +25,7 @@ import com.simperium.client.Bucket
 class NoteListWidgetFactory(
     private val context: Context,
     intent: Intent,
+    private val retryDelayMillis: Long = READ_RETRY_DELAY_MILLIS,
 ) : RemoteViewsFactory {
     private var rows: List<Row> = emptyList()
     private val isLight: Boolean = intent.extras?.getBoolean(EXTRA_IS_LIGHT, true) ?: true
@@ -94,11 +97,15 @@ class NoteListWidgetFactory(
      */
     @Synchronized
     override fun onDataSetChanged() {
+        if (RestoredNotes.isAwaitingSignIn(context)) {
+            rows = emptyList()
+            return
+        }
         // RemoteViewsService delivers onDataSetChanged on a binder thread, never Main, which is
         // what lets the blocking bridge stand in for the legacy synchronous query.
         val loaded = try {
             val repository = WidgetStreams.notesRepository(context)
-            readAgainWhileRowsChange {
+            readAgainWhileRowsChange(retryDelayMillis) {
                 val result = WidgetStreams.searchBlocking(repository, WidgetStreams.widgetListRequest(context))
                 (result as? NoteQueryResult.Notes)?.cursor?.use(::readRows)
             }

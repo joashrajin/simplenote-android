@@ -48,6 +48,10 @@ class Note : BucketObject {
     internal val syncedGhost: Ghost?
         get() = ghost
 
+    // Set while a change from another device is merged into this instance: see NoteWriteQueue.mergeByLine.
+    internal var mergeBase: Ghost? = null
+    internal var isTextFromEditor = false
+
     internal var mTitle: String? = null
     internal var mContentPreview: String? = null
 
@@ -153,9 +157,6 @@ class Note : BucketObject {
                 removeSystemTag(PINNED_TAG)
             }
         }
-
-    val isShared: Boolean
-        get() = hasSystemTag(SHARED_TAG)
 
     var isPreviewEnabled: Boolean
         get() = hasSystemTag(PREVIEW_TAG)
@@ -489,7 +490,6 @@ class Note : BucketObject {
         const val BUCKET_NAME = "note"
         const val MARKDOWN_TAG = "markdown"
         const val PINNED_TAG = "pinned"
-        const val SHARED_TAG = "shared"
         const val PREVIEW_TAG = "preview"
         const val PUBLISHED_TAG = "published"
         const val NEW_LINE = "\n"
@@ -698,6 +698,7 @@ class Note : BucketObject {
             JSONObject(properties.toString()).also { updateDefaultValues(it) }
 
         override fun update(note: Note, properties: JSONObject) {
+            writeQueue?.mergeByLine(note, properties)
             note.properties = properties
             note.isMerged = true
             note.mTitle = null

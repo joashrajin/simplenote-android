@@ -9,9 +9,9 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.repositories.RevisionsResult
+import com.simperium.client.Bucket
 import org.junit.After
 import org.junit.AfterClass
-import com.simperium.client.Bucket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Before
@@ -264,8 +264,7 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
 
     // Runs the editor's pending autosave, then lets the bucket's background store finish.
     private fun settledStoredContent(): String {
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
-        Thread.sleep(500)
+        RobolectricTestSync.settle(Duration.ofSeconds(5))
         return storedContent()
     }
 

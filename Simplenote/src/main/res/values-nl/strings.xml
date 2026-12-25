@@ -49,7 +49,6 @@ Language: nl
     <string name="shared_with">Gedeeld met</string>
     <string name="tag_error_collaborator">Tags mogen geen e-mails zijn</string>
     <string name="tag_added_as_collaborator">%1$s toegevoegd als samenwerker.</string>
-    <string name="invalid_tag">Ongeldige tag</string>
     <string name="simperium_okay">Oké</string>
     <string name="simperium_account_verification_message">Je moet je e-mailadres verifiëren voordat je je aanmeldt bij je account.</string>
     <string name="simperium_account_verification">Accountverificatie vereist</string>
@@ -165,13 +164,10 @@ Language: nl
     <string name="item_action_toggle_checklist_error">Selecteer een notitie om checklist in/uit te schakelen</string>
     <string name="item_action_toggle_checklist_edit_error">Selecteer het tabblad Bewerken om checklist in/uit te schakelen</string>
     <string name="item_action_show_share_error">Selecteer een notitie om delen weer te geven</string>
-    <string name="item_action_show_share_edit_error">Selecteer het tabblad Bewerken om delen weer te geven</string>
     <string name="item_action_show_share">Delen weergeven</string>
     <string name="item_action_show_information_error">Selecteer een notitie om informatie weer te geven</string>
-    <string name="item_action_show_information_edit_error">Selecteer het tabblad Bewerken om informatie weer te geven</string>
     <string name="item_action_show_information">Informatie weergeven</string>
     <string name="item_action_show_history_error">Selecteer een notitie om geschiedenis weer te geven</string>
-    <string name="item_action_show_history_edit_error">Selecteer het tabblad Bewerken om geschiedenis weer te geven</string>
     <string name="item_action_show_history">Geschiedenis weergeven</string>
     <string name="item_action_open_search">Zoeken openen</string>
     <string name="action">Actie</string>

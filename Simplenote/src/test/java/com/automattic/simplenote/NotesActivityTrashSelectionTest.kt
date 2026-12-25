@@ -3,8 +3,8 @@ package com.automattic.simplenote
 import android.content.DialogInterface
 import android.content.res.Configuration
 import android.os.Looper
-import android.view.MenuItem
 import android.view.ActionMode
+import android.view.MenuItem
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
@@ -379,14 +379,7 @@ class NotesActivityTrashSelectionTest {
     private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
 
     // Lets the list query, a selection it triggers and the pane's note load run on their background threads.
-    private fun settle() {
-        val deadline = System.currentTimeMillis() + SETTLE_MILLIS
-        while (System.currentTimeMillis() < deadline) {
-            idle()
-            Thread.sleep(20)
-        }
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
-    }
+    private fun settle() = RobolectricTestSync.settle(SETTLE_TIME)
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
@@ -402,8 +395,8 @@ class NotesActivityTrashSelectionTest {
     }
 
     companion object {
+        private val SETTLE_TIME = Duration.ofMillis(10_000)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
-        private const val SETTLE_MILLIS = 1_000L
         private const val FIRST_KEY = "trash-first-note"
         private const val SECOND_KEY = "trash-second-note"
         private const val THIRD_KEY = "trash-third-note"

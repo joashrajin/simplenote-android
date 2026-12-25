@@ -11,7 +11,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.IdRes
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
 import androidx.work.BackoffPolicy
@@ -30,6 +29,7 @@ import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SyncWorker
+import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.crashlogging.CrashLoggingInitializer
 import com.simperium.Simperium
 import com.simperium.android.WebSocketManager
@@ -81,6 +81,9 @@ class Simplenote : Application(), HeartbeatListener {
     override fun onCreate() {
         super.onCreate()
         sInstance = this
+        // Before any screen is attached: a night mode set later, in a screen's onCreate, is only patched into that
+        // screen's resources, and loading the process's first WebView undoes the patch.
+        ThemeUtils.applyNightMode(this)
 
         val appLock = SimplenoteAppLock(this)
         AppLockManager.getInstance().setCurrentAppLock(appLock)
@@ -93,8 +96,6 @@ class Simplenote : Application(), HeartbeatListener {
         // Replaces the AccountVerificationWatcher bucket listener; the collection delivers on
         // the main thread, where the listener's fragment transactions always belonged.
         AccountStreams.watchAccountStatus(AccountStreams.accountRepository(this), VerificationListener())
-
-        AppCompatDelegate.setCompatVectorFromResourcesEnabled(true)
 
         val applicationLifecycleMonitor = ApplicationLifecycleMonitor()
         registerComponentCallbacks(applicationLifecycleMonitor)
@@ -325,8 +326,6 @@ class Simplenote : Application(), HeartbeatListener {
         const val SCROLL_POSITION_PREFERENCES = "scroll_position"
         const val SYNC_TIME_PREFERENCES = "sync_time"
         const val TAG = "Simplenote"
-        const val INTENT_EDIT_NOTE = 2
-        const val INTENT_PREFERENCES = 1
         const val ONE_MINUTE_MILLIS = 60 * 1000
         const val TEN_SECONDS_MILLIS = 10 * 1000
         const val TWENTY_SECONDS_MILLIS = 20 * 1000

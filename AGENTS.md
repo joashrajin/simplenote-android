@@ -137,6 +137,14 @@ bundle exec rubocop --force-exclusion
 - **Ruby lint**: `bundle exec rubocop --force-exclusion` (uses `.rubocop.yml`, matching `Dangerfile`).
 - **Android CI parity**: `.github/workflows/android-ci.yml` runs `:Simplenote:verifyRoborazziDebug` (unit tests and screenshots), `spotlessCheck`, `lintDebug lintRelease`, `assembleDebug :baselineprofile:assemble`, `:Simplenote:minifyReleaseWithR8`, and `:Simplenote:connectedDebugAndroidTest` on an emulator.
 
+### Waiting in Robolectric Tests
+
+- To let background work end, use `RobolectricTestSync` rather than a fixed `Thread.sleep`. `settle(time)` waits until no thread is working and moves the main looper's clock on by `time`; `awaitQuiet(runMainLooper = false)` waits the same way but leaves what was posted to the main thread there.
+- To show that something happened, wait for that state itself (`waitUntil`).
+- It doesn't see plain `Thread`s, `HandlerThread`s or `ForkJoinPool`. Simperium's four reindexer threads report `INDEX` on every bucket about a second after the application starts, so that can arrive after `settle()`.
+- The wait ends after 100 quiet ms, so it can end before a delay that runs in real time, such as a `java.util.Timer` or a coroutine `delay` on `Dispatchers.IO`. A test about such a delay passes `awaitQuiet` a longer quiet time or waits for the result itself.
+- A wait that a test holds with its own `CountDownLatch` doesn't count as work, if it has no time limit and is made in the test class itself.
+
 ### Build Configuration
 
 - Versions defined in root `build.gradle` (Kotlin, AGP, Hilt, Sentry versions) and `version.properties` (app version)
@@ -146,7 +154,7 @@ bundle exec rubocop --force-exclusion
 - Pushes to `trunk` and `release/*` (as well as pull requests) trigger `.github/workflows/android-ci.yml`
 - Buildkite release builds (`.buildkite/release-build.yml`) run `./gradlew --stacktrace --no-build-cache :Simplenote:verifyRoborazziDebug` in parallel with the release APK build and gate Google Play and GitHub Release uploads on both passing
 - Max line length: 120 characters (`.editorconfig`)
-- `spotlessCheck` runs only the ktlint rules enabled in `.editorconfig`, on whole Kotlin files changed since `origin/trunk`; pass `-PspotlessRatchetFrom=<ref>` when `origin` is not the repository you branched from. No detekt
+- `spotlessCheck` runs only the ktlint rules enabled in `.editorconfig`, on whole Kotlin files changed since `origin/trunk`; pass `-PspotlessRatchetFrom=origin/<base-branch>` when checking formatting on `release/*` hotfix branches (or `-PspotlessRatchetFrom=<ref>` when `origin` is not the repository you branched from). No detekt
 - Gradle build cache is enabled globally in `gradle.properties` (`org.gradle.caching=true`); pass `--no-build-cache` to bypass cached outputs for a single invocation
 - A project file that a unit test opens by path must be declared as a test input (`testOptions` in `Simplenote/build.gradle`); otherwise a change to that file reuses the last cached pass
 - Non-release variants (`debug`, `screenshots`) use stable `"dev"` values for `BuildConfig.BUILD` and `BuildConfig.BUILD_HASH` to preserve build-cache hits across commits; pass `-PincludeGitHash=true` to embed the live git commit hash locally (`release` builds always embed live git values)

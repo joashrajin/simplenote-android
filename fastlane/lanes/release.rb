@@ -150,11 +150,7 @@ platform :android do
     # Print computed version and build to let user double-check outcome in logs
     UI.success("Done! New beta version: #{release_version_current}. New build code: #{build_code_current}")
 
-    download_translations(
-      # skip lint in CI as a workaround to the task running in an agent that fails to download the Gradle version this project needs.
-      # The long term fix is to upgrade Gradle here.
-      run_lint: is_ci == false
-    )
+    download_translations
     download_metadata_strings
 
     UI.important('Pushing changes to remote and triggering the beta build...')
@@ -178,11 +174,7 @@ platform :android do
     UI.user_error!("Terminating as requested. Don't forget to run the remainder of this automation manually.") unless skip_confirm || UI.confirm('Do you want to continue?')
 
     check_translation_progress_all unless is_ci
-    download_translations(
-      # skip lint in CI as a workaround to the task running in an agent that fails to download the Gradle version this project needs.
-      # The long term fix is to upgrade Gradle here.
-      run_lint: is_ci == false
-    )
+    download_translations
 
     UI.message 'Bumping final release version and build code...'
     VERSION_FILE.write_version(

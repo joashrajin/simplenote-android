@@ -39,6 +39,7 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import org.wordpress.passcodelock.AppLockManager
 import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
@@ -131,6 +132,11 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
     override fun onResume() {
         super.onResume()
 
+        if (isOpenWithoutPasscode()) {
+            dismissAllowingStateLoss()
+            return
+        }
+
         // Get the alert dialog buttons, so we can set their visibility and titles
         val alertDialog = dialog as AlertDialog?
         if (alertDialog != null) {
@@ -153,6 +159,12 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
 
         loadSites() // Load locally stored sites
         fetchSitesFromAPI() // Fetch any new sites from the API
+    }
+
+    private fun isOpenWithoutPasscode(): Boolean {
+        val appLock = AppLockManager.getInstance().getAppLock() ?: return false
+        val isResumedWithoutPasscode = (activity as? NoteEditorActivity)?.isResumedWithoutPasscode == true
+        return appLock.isPasswordLocked() && (isResumedWithoutPasscode || appLock.isUnlockPending())
     }
 
     private fun loadSites() {

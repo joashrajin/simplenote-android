@@ -2466,6 +2466,10 @@ class NoteEditorFragment :
         }
 
         if (!isAdded) return
+        if (isOpenWithoutPasscode()) {
+            (activity as? NoteEditorActivity)?.askForPasscodeIfResumedWithoutIt()
+            return
+        }
         val manager = parentFragmentManager
 
         val ft = manager.beginTransaction()

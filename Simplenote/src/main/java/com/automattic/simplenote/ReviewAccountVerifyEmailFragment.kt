@@ -1,12 +1,15 @@
 package com.automattic.simplenote
 
 import android.os.Bundle
+import android.os.CountDownTimer
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.StringRes
@@ -23,6 +26,7 @@ import com.automattic.simplenote.utils.AccountVerificationEmailHandler
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.NetworkUtils
+import kotlin.math.ceil
 
 /**
  * A [FullScreenDialogFragment] for reviewing an account and verifying an email address. When
@@ -35,15 +39,18 @@ class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
     private var dialogController: FullScreenDialogController? = null
     private var imageIcon: ImageView? = null
     private var email: String? = null
+    private var progressSending: ProgressBar? = null
     private var textSubtitle: TextView? = null
     private var textTitle: TextView? = null
     private var hasSentEmail: Boolean = false
     private var isSendingEmail: Boolean = false
+    private var resendCooldownTimer: CountDownTimer? = null
+    private var cooldownEndElapsedRealtime: Long = 0L
 
     override fun onConfirmClicked(controller: FullScreenDialogController): Boolean = handleConfirm()
 
     private fun handleConfirm(): Boolean {
-        if (isSendingEmail) {
+        if (isSendingEmail || (hasSentEmail && isCooldownActive())) {
             return false
         }
 
@@ -53,8 +60,7 @@ class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
             return false
         }
 
-        isSendingEmail = true
-        setActionsEnabled(false)
+        setSendingState(true)
         sendVerificationEmail()
         return false
     }
@@ -65,7 +71,12 @@ class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
         savedInstanceState: Bundle?,
     ): View? {
         val layout = inflater.inflate(R.layout.fragment_review_account_verify_email, container, false)
-        hasSentEmail = arguments?.getBoolean(EXTRA_SENT_EMAIL) == true
+        hasSentEmail = if (savedInstanceState != null && savedInstanceState.containsKey(STATE_HAS_SENT_EMAIL)) {
+            savedInstanceState.getBoolean(STATE_HAS_SENT_EMAIL)
+        } else {
+            arguments?.getBoolean(EXTRA_SENT_EMAIL) == true
+        }
+        cooldownEndElapsedRealtime = savedInstanceState?.getLong(STATE_COOLDOWN_END_ELAPSED, 0L) ?: 0L
         email = AccountStreams.accountRepository(requireContext()).userEmail()
 
         imageIcon = layout.findViewById<ImageView>(R.id.image).apply {
@@ -95,6 +106,8 @@ class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
                 HtmlCompat.FROM_HTML_MODE_LEGACY,
             )
         }
+
+        progressSending = layout.findViewById(R.id.progress_sending)
 
         buttonPrimary = layout.findViewById<AppCompatButton>(R.id.button_primary).apply {
             setOnClickListener {
@@ -135,13 +148,29 @@ class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
             )
         }
 
+        if (hasSentEmail) {
+            val remainingCooldownMs = cooldownEndElapsedRealtime - SystemClock.elapsedRealtime()
+            if (remainingCooldownMs > 0L) {
+                startResendCooldown(remainingCooldownMs)
+            }
+        }
+
         return layout
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_HAS_SENT_EMAIL, hasSentEmail)
+        outState.putLong(STATE_COOLDOWN_END_ELAPSED, cooldownEndElapsedRealtime)
+    }
+
     override fun onDestroyView() {
+        resendCooldownTimer?.cancel()
+        resendCooldownTimer = null
         buttonPrimary = null
         buttonSecondary = null
         imageIcon = null
+        progressSending = null
         textSubtitle = null
         textTitle = null
         super.onDestroyView()
@@ -199,13 +228,16 @@ class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
                             return@post
                         }
                         isSendingEmail = false
-                        setActionsEnabled(true)
+                        progressSending?.visibility = View.GONE
+                        buttonPrimary?.isEnabled = true
+                        buttonPrimary?.setText(R.string.fullscreen_review_account_button_primary)
                         if (hasSentEmail) {
                             Toast.makeText(requireContext(), R.string.toast_email_sent, Toast.LENGTH_SHORT).show()
                         } else {
                             hasSentEmail = true
                             showVerifyEmail()
                         }
+                        startResendCooldown(RESEND_COOLDOWN_MS)
                     }
                 }
 
@@ -215,8 +247,7 @@ class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
                         if (!isAdded || view == null) {
                             return@post
                         }
-                        isSendingEmail = false
-                        setActionsEnabled(true)
+                        setSendingState(false)
                         Toast.makeText(
                             requireContext(),
                             R.string.verification_email_send_error,
@@ -228,6 +259,66 @@ class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
         )
     }
 
+    private fun setSendingState(sending: Boolean) {
+        isSendingEmail = sending
+        progressSending?.visibility = if (sending) View.VISIBLE else View.GONE
+        if (sending) {
+            setActionsEnabled(false)
+            if (hasSentEmail) {
+                buttonSecondary?.setText(R.string.verification_email_sending)
+            } else {
+                buttonPrimary?.setText(R.string.verification_email_sending)
+            }
+        } else {
+            buttonPrimary?.isEnabled = true
+            buttonPrimary?.setText(R.string.fullscreen_review_account_button_primary)
+            if (hasSentEmail) {
+                val remainingCooldownMs = cooldownEndElapsedRealtime - SystemClock.elapsedRealtime()
+                if (remainingCooldownMs > 0L) {
+                    buttonSecondary?.isEnabled = false
+                    updateCooldownButtonLabel(remainingCooldownMs)
+                } else {
+                    buttonSecondary?.isEnabled = true
+                    buttonSecondary?.setText(R.string.fullscreen_verify_email_button_secondary)
+                }
+            } else {
+                buttonSecondary?.isEnabled = true
+                buttonSecondary?.setText(R.string.fullscreen_review_account_button_secondary)
+            }
+        }
+    }
+
+    private fun isCooldownActive(): Boolean = cooldownEndElapsedRealtime > SystemClock.elapsedRealtime()
+
+    private fun startResendCooldown(durationMs: Long) {
+        resendCooldownTimer?.cancel()
+        cooldownEndElapsedRealtime = SystemClock.elapsedRealtime() + durationMs
+        buttonSecondary?.isEnabled = false
+        updateCooldownButtonLabel(durationMs)
+        resendCooldownTimer = object : CountDownTimer(durationMs, COUNTDOWN_INTERVAL_MS) {
+            override fun onTick(millisUntilFinished: Long) {
+                updateCooldownButtonLabel(millisUntilFinished)
+            }
+
+            override fun onFinish() {
+                cooldownEndElapsedRealtime = 0L
+                resendCooldownTimer = null
+                if (hasSentEmail && !isSendingEmail) {
+                    buttonSecondary?.isEnabled = true
+                    buttonSecondary?.setText(R.string.fullscreen_verify_email_button_secondary)
+                }
+            }
+        }.start()
+    }
+
+    private fun updateCooldownButtonLabel(millisRemaining: Long) {
+        val secondsRemaining = ceil(millisRemaining / 1_000.0).toInt().coerceAtLeast(1)
+        buttonSecondary?.text = getString(
+            R.string.fullscreen_verify_email_button_secondary_cooldown,
+            secondsRemaining,
+        )
+    }
+
     private fun setActionsEnabled(enabled: Boolean) {
         buttonPrimary?.isEnabled = enabled
         buttonSecondary?.isEnabled = enabled
@@ -235,6 +326,7 @@ class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
 
     private fun showVerifyEmail() {
         imageIcon?.setImageResource(R.drawable.ic_mail_24dp)
+        imageIcon?.contentDescription = getString(R.string.description_mail)
         textTitle?.setText(R.string.fullscreen_verify_email_title)
         textSubtitle?.text = HtmlCompat.fromHtml(
             String.format(resources.getString(R.string.fullscreen_verify_email_subtitle), email),
@@ -246,6 +338,10 @@ class ReviewAccountVerifyEmailFragment : Fragment(), FullScreenDialogContent {
 
     companion object {
         const val EXTRA_SENT_EMAIL = "EXTRA_SENT_EMAIL"
+        private const val STATE_HAS_SENT_EMAIL = "state_has_sent_email"
+        private const val STATE_COOLDOWN_END_ELAPSED = "state_cooldown_end_elapsed"
+        internal const val RESEND_COOLDOWN_MS = 60_000L
+        private const val COUNTDOWN_INTERVAL_MS = 1_000L
 
         private const val URL_SETTINGS_REDIRECT = "https://app.simplenote.com/settings/"
 

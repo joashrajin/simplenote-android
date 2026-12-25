@@ -71,7 +71,7 @@ class MagicLinkableFragmentTest {
     }
 
     @Test
-    fun signUpConfirmationReplacesTheSignUpViewWithoutAddingToBackStack() {
+    fun signUpConfirmationReplacesTheSignUpViewAndKeepsBackNavigation() {
         val fragmentManager = mock<FragmentManager>()
         val transaction = mock<FragmentTransaction>()
         whenever(fragmentManager.beginTransaction()).thenReturn(transaction)
@@ -97,7 +97,7 @@ class MagicLinkableFragmentTest {
         )
         assertTrue(confirmation.firstValue.requireArguments().getBoolean("IS_SIGNUP_KEY"))
         verify(transaction, never()).add(any<Int>(), any<Fragment>(), any<String>())
-        verify(transaction, never()).addToBackStack(anyOrNull())
+        verify(transaction).addToBackStack(null)
         verify(transaction).commit()
     }
 

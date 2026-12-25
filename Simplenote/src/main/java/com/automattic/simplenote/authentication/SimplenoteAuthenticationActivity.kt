@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -261,24 +260,17 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
     }
 
     private fun showLoadingDialog(@StringRes stringRes: Int) {
-        val fragment = supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
-        if (fragment == null) {
-            val progressDialogFragment = SimplenoteProgressDialogFragment.newInstance(getString(stringRes))
-            progressDialogFragment.setStyle(DialogFragment.STYLE_NO_TITLE, R.style.Simperium)
-            progressDialogFragment.show(supportFragmentManager, SimplenoteProgressDialogFragment.TAG)
-        }
+        SimplenoteProgressDialogFragment.show(
+            fragmentManager = supportFragmentManager,
+            message = getString(stringRes),
+            style = DialogFragment.STYLE_NO_TITLE,
+            theme = R.style.Simperium,
+            skipIfShowing = true
+        )
     }
 
     private fun hideDialog() {
-        val fragment = supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG) ?: return
-        try {
-            val progressDialogFragment = fragment as SimplenoteProgressDialogFragment
-            if (!progressDialogFragment.isHidden) {
-                progressDialogFragment.dismiss()
-            }
-        } catch (e: ClassCastException) {
-            Log.e(AuthenticationActivity.TAG, "We have a class other than SimplenoteProgressDialogFragment", e)
-        }
+        SimplenoteProgressDialogFragment.dismiss(supportFragmentManager)
     }
 
     private fun showDialogError(@StringRes message: Int) {

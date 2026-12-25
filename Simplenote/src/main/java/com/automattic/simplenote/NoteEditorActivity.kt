@@ -788,9 +788,11 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 ShortcutDialogFragment.DIALOG_VISIBLE,
                 supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null
             )
+            val typingState = mNoteEditorFragment?.typingState()
+            resultIntent.putExtra(NoteEditorFragment.ARG_TYPING_STATE, typingState)
             setResult(Activity.RESULT_OK, resultIntent)
             if (callingActivity == null) {
-                openInTwoPaneNoteList()
+                openInTwoPaneNoteList(typingState)
             }
             finish()
             ActivityTransitions.overrideClose(this, 0, 0)
@@ -820,9 +822,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     // Nobody receives the result of an editor that a link or a widget opened. The editor a link was followed from can
     // still be below this one, and would hand over its own note next, so the note list has to clear it. A note list at
     // the bottom of the task comes back with its tag and search. A task without one is replaced.
-    private fun openInTwoPaneNoteList() {
+    private fun openInTwoPaneNoteList(typingState: Bundle?) {
         val intent = IntentUtils.maybeAliasedIntent(applicationContext)
         intent.putExtra(NotesActivity.KEY_OPEN_NOTE_ID, mNoteId)
+        intent.putExtra(NoteEditorFragment.ARG_TYPING_STATE, typingState)
         if (isNoteListAtTaskRoot()) {
             intent.putExtra(NotesActivity.KEY_KEEP_NOTE_LIST, true)
             intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -982,6 +985,12 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 intent.getStringExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)
             )
         }
+        arguments.putBundle(
+            NoteEditorFragment.ARG_TYPING_STATE,
+            intent.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE)
+        )
+        // Read once. A theme restart copies the extras into a new intent.
+        intent.removeExtra(NoteEditorFragment.ARG_TYPING_STATE)
         return arguments
     }
 

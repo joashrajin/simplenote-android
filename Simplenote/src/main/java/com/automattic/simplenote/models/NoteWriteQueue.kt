@@ -20,8 +20,11 @@ interface ChangeThreadWrites {
     /** Stores [note] before returning. Nothing is sent or reported. */
     fun store(bucket: Bucket<Note>, note: Note)
 
-    /** Sends what the stored copy of [key] then has and the server's hasn't. */
-    fun queueChange(bucket: Bucket<Note>, key: String)
+    /**
+     * If a change of [key] was sent and isn't answered yet, queues another one. It sends what the stored copy has and
+     * the server's doesn't, once that answer is in.
+     */
+    fun sendAgainIfUnanswered(bucket: Bucket<Note>, key: String)
 }
 
 /**
@@ -206,7 +209,7 @@ class NoteWriteQueue private constructor(
         // The server can have this text already, in a change it has yet to answer. It then merges that itself, and the
         // answer only updates the synced copy here. So the text has to be sent again.
         if (ours != base.content) {
-            changeThreadWrites?.queueChange(bucket, note.simperiumKey)
+            changeThreadWrites?.sendAgainIfUnanswered(bucket, note.simperiumKey)
         }
     }
 
@@ -224,7 +227,7 @@ class NoteWriteQueue private constructor(
         } else {
             // A save's write on the pool could land after the next change of this batch, and undo it.
             changeThreadWrites.store(bucket, local)
-            changeThreadWrites.queueChange(bucket, local.simperiumKey)
+            changeThreadWrites.sendAgainIfUnanswered(bucket, local.simperiumKey)
         }
     }
 

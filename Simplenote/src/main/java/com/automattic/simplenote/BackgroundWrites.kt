@@ -211,8 +211,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         store?.save(note, note.simperiumKey, note.diffableValue.toString(), bucket.schema.indexesFor(note))
     }
 
-    override fun queueChange(bucket: Bucket<Note>, key: String) {
-        channels[CHANGE_THREAD_PREFIX + bucket.name]?.queueLocalChange(key)
+    override fun sendAgainIfUnanswered(bucket: Bucket<Note>, key: String) {
+        // For an earlier login's change thread this would take the place of a change of the current one.
+        if (outdatedChangeThread() != null) return
+
+        if (localChangesOf(bucket.name).any { it.change.key == key && it.login == login && it.isSent }) {
+            channels[CHANGE_THREAD_PREFIX + bucket.name]?.queueLocalChange(key)
+        }
     }
 
     /** [client] with a pool, stores and channels that take part in this. Its sockets and queue have to be too. */
@@ -239,6 +244,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         // After the process was gone. A logout has deleted what was left of its login.
         override fun restore(bucket: Bucket<*>?): Channel.SerializedQueue = queue.restore(bucket).also { restored ->
             (restored.pending.values + restored.queued).forEach { localChanges[it.changeId] = LocalChange(it, login) }
+            restored.pending.values.forEach { localChanges[it.changeId]?.isSent = true }
         }
 
         override fun onQueueChange(change: Change) {

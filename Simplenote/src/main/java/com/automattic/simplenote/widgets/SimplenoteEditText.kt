@@ -15,9 +15,11 @@ import android.text.DynamicLayout
 import android.text.Editable
 import android.text.InputFilter
 import android.text.Layout
+import android.text.NoCopySpan
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.text.style.ImageSpan
 import android.util.AttributeSet
 import android.view.ActionMode
@@ -29,6 +31,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewParent
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.CorrectionInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -84,6 +87,22 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
     private var mTokenizer: LinkTokenizer? = null
     private var mChecklistAccessibilityHelper: ChecklistAccessibilityHelper? = null
+    private var mAccessibilityManager: AccessibilityManager? = null
+    // Whether the change under way takes a checkbox out of the text.
+    private var mIsRemovingCheckbox = false
+    private val mCheckboxRemovalWatcher = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
+            if (count > 0 && mAccessibilityManager?.isEnabled == true && s is Spanned &&
+                s.getSpans(start, start + count, CheckableSpan::class.java).isNotEmpty()
+            ) {
+                mIsRemovingCheckbox = true
+            }
+        }
+
+        override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) = Unit
+
+        override fun afterTextChanged(s: Editable) = Unit
+    }
 
     // Null while the TextView constructor sets the initial text and before Kotlin initializes this property.
     private val mChecklistUndoKeeper: ChecklistUndoKeeper? = ChecklistUndoKeeper()
@@ -107,6 +126,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     private var mChecklistIconWindowUpdateQueued = false
     private val mChecklistIconWindowHandler = Handler(Looper.getMainLooper())
     private var mChecklistIconWindowUpdate: Runnable? = null
+    // Set on the text at the limit of each look at every checklist. The text moves it along with what is typed, so
+    // checklists stay on their side of it.
+    private val mIconLimitMark = object : NoCopySpan {}
+    // True while nothing but typing has happened since then.
+    private var mIsOnlyTypedOver = false
     private val mChecklistScrollListener =
         ViewTreeObserver.OnScrollChangedListener { scheduleChecklistIconWindowUpdate() }
     private val mChecklistViewportListener =
@@ -228,6 +252,8 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         val helper = ChecklistAccessibilityHelper(this)
         mChecklistAccessibilityHelper = helper
         ViewCompat.setAccessibilityDelegate(this, helper)
+        mAccessibilityManager = context.getSystemService(AccessibilityManager::class.java)
+        addTextChangedListener(mCheckboxRemovalWatcher)
         attachChecklistUndoKeeper()
     }
 
@@ -306,6 +332,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
     // Copy, cut, undo and redo come through here from the selection menu and from the keyboard.
     override fun onTextContextMenuItem(id: Int): Boolean {
+        mIsOnlyTypedOver = false
         if ((id == android.R.id.copy || id == android.R.id.cut) && copyOrCutChecklists(id == android.R.id.cut)) {
             return true
         }
@@ -522,9 +549,26 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
 
     override fun onTextChanged(text: CharSequence?, start: Int, lengthBefore: Int, lengthAfter: Int) {
         super.onTextChanged(text, start, lengthBefore, lengthAfter)
+        mIsOnlyTypedOver = mIsOnlyTypedOver && isTypingAwayFromIconLimit(start, lengthBefore, lengthAfter)
         mChecklistIconPinnedLimit = -1
         mKeepScrollPosition = false
-        mChecklistAccessibilityHelper?.invalidateRoot()
+        val isRemovingCheckbox = mIsRemovingCheckbox
+        mIsRemovingCheckbox = false
+        // Without an accessibility service invalidateRoot() does nothing, so no checkbox is looked for either.
+        if (mAccessibilityManager?.isEnabled == true && (isRemovingCheckbox || hasCheckboxFromParagraphOf(start))) {
+            mChecklistAccessibilityHelper?.invalidateRoot()
+        }
+    }
+
+    /**
+     * A change can reach the checkboxes of its own paragraph, whose labels and places it changes, and those after it,
+     * which it moves. Those of earlier paragraphs stay as they were.
+     */
+    private fun hasCheckboxFromParagraphOf(offset: Int): Boolean {
+        val editable = text ?: return false
+        // A watcher heard first may have converted a checklist, which leaves the offset past the end.
+        val paragraph = TextUtils.lastIndexOf(editable, '\n', minOf(offset, editable.length) - 1) + 1
+        return editable.getSpans(paragraph, editable.length, CheckableSpan::class.java).isNotEmpty()
     }
 
     override fun setTextSize(unit: Int, size: Float) {
@@ -568,6 +612,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         mKeepScrollPosition = false
         mCursorScrollOwed = false
         mFollowCursorAtIconUpdate = false
+        mIsOnlyTypedOver = false
         super.onDetachedFromWindow()
     }
 
@@ -897,7 +942,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         val paraEnd = if (nextNewline == -1) editable.length else nextNewline
 
         if (TextUtils.indexOf(editable, '[', paraStart, paraEnd) == -1) {
-            scheduleChecklistIconWindowUpdate()
+            scheduleChecklistIconWindowUpdate(isAfterTyping = true)
             return
         }
 
@@ -928,7 +973,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             discardLayoutIfOutOfSync()
             mChecklistAccessibilityHelper?.invalidateRoot()
         }
-        scheduleChecklistIconWindowUpdate()
+        scheduleChecklistIconWindowUpdate(isAfterTyping = !hasMatches)
     }
 
     /**
@@ -938,8 +983,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
      * <p>The update is posted rather than run inline because [processChecklists] is called from inside a text change,
      * where adding or removing a span re-enters DynamicLayout's span watchers. Posting also coalesces the several
      * updates a single keystroke can request into one.
+     *
+     * <p>Unless [isAfterTyping], the update looks at every checklist again.
      */
-    private fun scheduleChecklistIconWindowUpdate() {
+    private fun scheduleChecklistIconWindowUpdate(isAfterTyping: Boolean = false) {
+        mIsOnlyTypedOver = mIsOnlyTypedOver && isAfterTyping
         if (mChecklistIconWindowUpdateQueued) {
             return
         }
@@ -997,7 +1045,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         if (scrollView != null && isCursorInView(scrollView, scrollView.height)) {
             mFollowingCursor = false
         }
-        val changes = iconWindow.apply(editable, limit, ::checkboxIconDrawable)
+        val changes = if (areIconsInPlace(editable, limit)) 0 else recalculateChecklistIcons(editable, limit)
         // Up to Android 8.1 a reflow of part of the layout drops the line spacing of its last line. Later versions only
         // gain from a fresh layout after a bulk change, such as the note opening: each reflow splits the layout into
         // more blocks, which makes drawing the note while typing slower.
@@ -1011,6 +1059,46 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         if (followCursor && isFocused) {
             bringPointIntoView(selectionEnd)
         }
+    }
+
+    /** Looks at every checklist and gives an icon to those up to [limit] only. Returns how many icons changed. */
+    internal open fun recalculateChecklistIcons(editable: Editable, limit: Int): Int {
+        val changes = ensureChecklistIconWindow().apply(editable, limit, ::checkboxIconDrawable)
+        val mark = limit.coerceIn(0, editable.length)
+        editable.setSpan(mIconLimitMark, mark, mark, Spanned.SPAN_MARK_MARK)
+        mIsOnlyTypedOver = true
+        return changes
+    }
+
+    /**
+     * Whether every checklist still has the icon that [limit] calls for, so that none needs a look: nothing but typing
+     * since the last one, and no checklist between the limit then and now. A held limit always looks.
+     */
+    private fun areIconsInPlace(editable: Editable, limit: Int): Boolean {
+        val mark = editable.getSpanStart(mIconLimitMark)
+        if (!mIsOnlyTypedOver || mChecklistIconPinnedLimit >= 0 || mark < 0) {
+            return false
+        }
+        val from = minOf(mark, limit) + 1
+        val to = maxOf(mark, limit)
+        return from > to || editable.getSpans(from, minOf(to + 1, editable.length), CheckableSpan::class.java)
+            .none { editable.getSpanStart(it) in from..to }
+    }
+
+    /**
+     * Whether a change only moved checklists along with the mark: an insertion, with no line break or checklist in it,
+     * that does not touch the mark, or that ends the text and so has no checklist to push past it. A watcher heard
+     * first may have converted a checklist, which leaves these offsets behind, but that change has ruled out keeping
+     * the icons by now.
+     */
+    private fun isTypingAwayFromIconLimit(start: Int, lengthBefore: Int, lengthAfter: Int): Boolean {
+        val editable = text ?: return false
+        val end = start + lengthAfter
+        return lengthAfter >= lengthBefore && end <= editable.length &&
+            (end == editable.length || editable.getSpanStart(mIconLimitMark) !in start..end) &&
+            TextUtils.indexOf(editable, '\n', start, end) < 0 &&
+            editable.getSpans(start, end, CheckableSpan::class.java)
+                .none { editable.getSpanStart(it) in start until end }
     }
 
     /** Whether the whole of the cursor's line is inside the top [height] pixels of the viewport. */
@@ -1104,6 +1192,7 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
      */
     private fun holdChecklistIcons(limit: Int) {
         mChecklistIconPinnedLimit = limit
+        mIsOnlyTypedOver = false
         // The scroll these icons are for goes somewhere else, which ends any scroll to the cursor.
         mFollowingCursor = false
         // A queued update would run before the layout pass, find no layout and give every checklist its icon back.

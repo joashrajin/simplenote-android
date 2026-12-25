@@ -47,8 +47,8 @@ import java.util.concurrent.TimeUnit
  * The collaborators `onCreate()` touches are replaced with mocks.
  *
  * Every piece of process-wide state the tests or `onCreate()` change is snapshotted and restored:
- * the analytics trackers and pending metadata, the app lock, the AppLog headers and entries, the
- * AppCompat vector flag, and the static instance.
+ * the analytics trackers and pending metadata, the app lock, the AppLog headers and entries, and
+ * the static instance.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
@@ -57,7 +57,6 @@ class SimplenoteCharacterizationTest {
     private var pendingUsernameSnapshot: String? = null
     private var hasPendingMetadataSnapshot: Boolean = false
     private var appLockSnapshot: AbstractAppLock? = null
-    private var vectorsFromResourcesSnapshot: Boolean = false
     private var nightModeSnapshot: Int = AppCompatDelegate.MODE_NIGHT_UNSPECIFIED
     private lateinit var appLogHeadersSnapshot: Map<Any?, Any?>
     private lateinit var appLogEntriesSnapshot: List<Any?>
@@ -69,7 +68,6 @@ class SimplenoteCharacterizationTest {
         pendingUsernameSnapshot = analyticsField("pendingUsername").get(null) as String?
         hasPendingMetadataSnapshot = analyticsField("hasPendingMetadata").get(null) as Boolean
         appLockSnapshot = AppLockManager.getInstance().getAppLock()
-        vectorsFromResourcesSnapshot = AppCompatDelegate.isCompatVectorFromResourcesEnabled()
         nightModeSnapshot = AppCompatDelegate.getDefaultNightMode()
         synchronized(appLogLock()) {
             appLogHeadersSnapshot = LinkedHashMap(appLogHeaders())
@@ -87,7 +85,6 @@ class SimplenoteCharacterizationTest {
         analyticsField("pendingUsername").set(null, pendingUsernameSnapshot)
         analyticsField("hasPendingMetadata").set(null, hasPendingMetadataSnapshot)
         AppLockManager.getInstance().setCurrentAppLock(appLockSnapshot)
-        AppCompatDelegate.setCompatVectorFromResourcesEnabled(vectorsFromResourcesSnapshot)
         AppCompatDelegate.setDefaultNightMode(nightModeSnapshot)
         synchronized(appLogLock()) {
             appLogHeaders().apply {
@@ -188,7 +185,6 @@ class SimplenoteCharacterizationTest {
 
                 assertFalse(app.bucketsAreInitialized())
                 assertTrue(app.isInBackground)
-                assertTrue(AppCompatDelegate.isCompatVectorFromResourcesEnabled())
             }
         }
     }

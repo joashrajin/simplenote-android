@@ -279,7 +279,7 @@ class SimperiumTagsRepository @Inject constructor(
             return@withContext emptyList()
         }
 
-        val noteCounts = countNotesByTag(names.toSet())
+        val noteCounts = countNotesByTag(names.toSet(), includeTrashed = false)
         names.sortedByDescending { name -> noteCounts[name] ?: 0 }
     }
 
@@ -306,20 +306,23 @@ class SimperiumTagsRepository @Inject constructor(
         for (tag in tags) {
             targetTagNames.add(tag.name)
         }
-        val noteCounts = countNotesByTag(targetTagNames)
+        val noteCounts = countNotesByTag(targetTagNames, includeTrashed = true)
         return tags.map { tag -> TagItem(tag, noteCounts[tag.name] ?: 0) }
     }
 
     // The walk reads again from the start, with new counts, if notes are deleted meanwhile.
-    private fun countNotesByTag(targetTagNames: Set<String>): Map<String, Int> = readAgainWhileRowsChange {
+    private fun countNotesByTag(
+        targetTagNames: Set<String>,
+        includeTrashed: Boolean,
+    ): Map<String, Int> = readAgainWhileRowsChange {
         val counts = HashMap<String, Int>(targetTagNames.size)
         notesBucket.query().execute().use { notesCursor ->
             val database = notesCursor.database()
 
             if (database != null) {
-                countFromIndex(database, targetTagNames, counts)
+                countFromIndex(database, targetTagNames, includeTrashed, counts)
             } else {
-                countFromNotes(notesCursor, targetTagNames, counts)
+                countFromNotes(notesCursor, targetTagNames, includeTrashed, counts)
             }
         }
         counts
@@ -329,13 +332,18 @@ class SimperiumTagsRepository @Inject constructor(
     private fun countFromIndex(
         database: SQLiteDatabase,
         targetTagNames: Set<String>,
+        includeTrashed: Boolean,
         counts: HashMap<String, Int>,
     ) {
+        // A note with no row for the property was never trashed.
+        val notTrashed = if (includeTrashed) "" else
+            "AND key NOT IN (SELECT key FROM indexes WHERE bucket = ? AND name = ? AND value = 1) "
+        val notTrashedArgs = if (includeTrashed) emptyArray() else arrayOf(Note.BUCKET_NAME, Note.DELETED_PROPERTY)
         database.rawQuery(
             // The reindex can write a note's rows again just after the note was deleted for good.
             "SELECT value, COUNT(DISTINCT key) FROM indexes WHERE bucket = ? AND name = ? " +
-                "AND key IN (SELECT key FROM objects WHERE bucket = ?) GROUP BY value",
-            arrayOf(Note.BUCKET_NAME, Note.TAGS_PROPERTY, Note.BUCKET_NAME),
+                "AND key IN (SELECT key FROM objects WHERE bucket = ?) ${notTrashed}GROUP BY value",
+            arrayOf(Note.BUCKET_NAME, Note.TAGS_PROPERTY, Note.BUCKET_NAME, *notTrashedArgs),
         ).use { rows ->
             while (rows.moveToNext()) {
                 val tagName = rows.getString(0)
@@ -349,10 +357,13 @@ class SimperiumTagsRepository @Inject constructor(
     private fun countFromNotes(
         notesCursor: Bucket.ObjectCursor<Note>,
         targetTagNames: Set<String>,
+        includeTrashed: Boolean,
         counts: HashMap<String, Int>,
     ) {
         while (notesCursor.moveToNext()) {
-            for (tagName in notesCursor.`object`.tags.toSet()) {
+            val note = notesCursor.`object`
+            if (!includeTrashed && note.isDeleted) continue
+            for (tagName in note.tags.toSet()) {
                 if (tagName in targetTagNames) {
                     counts[tagName] = (counts[tagName] ?: 0) + 1
                 }

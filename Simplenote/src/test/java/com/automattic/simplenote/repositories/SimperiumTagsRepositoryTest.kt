@@ -129,6 +129,28 @@ class SimperiumTagsRepositoryTest {
     }
 
     @Test
+    fun suggestTagsDoesNotCountTrashedNotesWhenWalkingTheNotes() = runTest {
+        indexedCursorReturns("trashed" to "trashed", "used" to "used")
+        stubNotesForCounts(
+            listOf(
+                Note("n1").apply { tags = listOf("used") },
+                Note("n2").apply {
+                    tags = listOf("trashed")
+                    isDeleted = true
+                },
+                Note("n3").apply {
+                    tags = listOf("trashed")
+                    isDeleted = true
+                },
+            ),
+        )
+
+        val names = repository.suggestTags("tag:")
+
+        assertEquals(listOf("used", "trashed"), names)
+    }
+
+    @Test
     fun suggestTagsFallsBackToSimperiumKeyWhenIndexedNameIsNull() = runTest {
         indexedCursorReturns("work" to null)
         val notesCursor = stubNotesForCounts(emptyList())

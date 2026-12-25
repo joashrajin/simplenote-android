@@ -85,6 +85,24 @@ class TagCountIndexTest {
         assertEquals("notes read in full", 0, notesRead)
     }
 
+    @Test
+    fun suggestTagsDoesNotCountTrashedNotes() = runBlocking {
+        saveTag("trashed", "Trashed")
+        saveTag("used", "Used")
+        saveNote("live", listOf("Used"))
+        saveNote("restored", listOf("Used"), isDeleted = false)
+        saveNote("trashed-1", listOf("Trashed"), isDeleted = true)
+        saveNote("trashed-2", listOf("Trashed"), isDeleted = true)
+        saveNote("trashed-3", listOf("Trashed"), isDeleted = true)
+        waitForIndexedNotes(5)
+
+        val suggestions = SimperiumTagsRepository(tagsBucket, countingNotesBucket(), Dispatchers.Unconfined)
+            .suggestTags(SearchQueryBuilder.TAG_PREFIX)
+
+        assertEquals(listOf("Used", "Trashed"), suggestions)
+        assertEquals("notes read in full", 0, notesRead)
+    }
+
     private fun walkCount(name: String): Int = notesBucket.query().execute().use { notes ->
         var count = 0
         while (notes.moveToNext()) {

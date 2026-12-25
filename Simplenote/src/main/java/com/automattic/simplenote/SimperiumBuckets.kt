@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.content.Context
 import androidx.core.content.edit
 import com.automattic.simplenote.models.Account
+import com.automattic.simplenote.models.ChangeThreadWrites
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteCountIndexer
 import com.automattic.simplenote.models.NoteTagger
@@ -26,6 +27,7 @@ class SimperiumBuckets(
     context: Context,
     simperium: Simperium,
     restoredKeys: (bucketName: String) -> Set<String> = { emptySet() },
+    changeThreadWrites: ChangeThreadWrites? = null,
 ) {
     val noteSyncTimes: SyncTimes<Note>
     val notes: Bucket<Note>
@@ -40,7 +42,7 @@ class SimperiumBuckets(
         try {
             val noteSchema = Note.Schema()
             notes = simperium.bucket(noteSchema)
-            NoteWriteQueue.attachTo(notes, noteSchema)
+            NoteWriteQueue.attachTo(notes, noteSchema, changeThreadWrites)
             notes.addListener(noteSyncTimes.bucketListener)
             // Simperium restores its queue while it builds the bucket, before anything listens to it.
             val unsent = restoredKeys(Note.BUCKET_NAME)

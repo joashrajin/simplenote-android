@@ -67,10 +67,12 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNP
 import com.automattic.simplenote.di.DefaultDispatcher
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.models.content
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
+import com.automattic.simplenote.models.saveAsNewNote
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
@@ -90,7 +92,6 @@ import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.automattic.simplenote.utils.SimplenoteMovementMethod
 import com.automattic.simplenote.utils.SpaceTokenizer
-import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView.OnTagAddedListener
 import com.automattic.simplenote.utils.TextHighlighter
@@ -1987,7 +1988,7 @@ class NoteEditorFragment :
             if (areEditsKeptElsewhere()) {
                 storeKeptEdits(note, content, mIsMarkdownEnabled)
             } else {
-                saveAsNewNote(note, content)
+                mNotesBucket.saveAsNewNote(note, content)
             }
             R.string.note_deleted_elsewhere_edits_saved_as_new_note
         } else {
@@ -2003,17 +2004,6 @@ class NoteEditorFragment :
         mTagInput?.clearFocus()
         DisplayUtils.hideKeyboard(mContentEditText)
         Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
-    }
-
-    private fun saveAsNewNote(deletedNote: Note, content: String) {
-        val newNote = mNotesBucket.newObject()
-        newNote.content = content
-        newNote.creationDate = Calendar.getInstance()
-        newNote.modificationDate = newNote.creationDate
-        // A collaborator is an email tag. Keeping it would share the note again after someone deleted it for good.
-        newNote.tags = deletedNote.tags.filterNot { StrUtils.isEmail(it) }
-        newNote.isMarkdownEnabled = deletedNote.isMarkdownEnabled
-        newNote.save()
     }
 
     /**
@@ -3276,6 +3266,7 @@ class NoteEditorFragment :
                         null
                     }
                     mMerge = addEditorTextTo(note)?.let {
+                        note.isTextFromEditor = true
                         Merge(note, it, note.content, storedProperties, unstored, ghost)
                     }
                 }
@@ -3396,7 +3387,7 @@ class NoteEditorFragment :
         val kept = if (content == null) textForNewNote(merge, typed, note) else typed
         if (!isOpen) {
             if (content == null) {
-                saveAsNewNote(note, kept)
+                mNotesBucket.saveAsNewNote(note, kept)
             }
             return
         }
@@ -3415,13 +3406,10 @@ class NoteEditorFragment :
     private fun textForNewNote(merge: Merge, typed: String, note: Note): String {
         val own = carryEdits(merge.editorContent, typed, merge.content)
         if (own == null && merge.content != note.content) {
-            saveAsNewNote(note, merge.content)
+            mNotesBucket.saveAsNewNote(note, merge.content)
         }
         return own ?: typed
     }
-
-    private val Ghost?.content: String
-        get() = this?.diffableValue?.optString(Note.CONTENT_PROPERTY).orEmpty()
 
     // The bucket couldn't merge and left the note without the change. Saving it as it is would undo the change on
     // every device, so the note takes what the change did.

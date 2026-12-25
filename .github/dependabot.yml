@@ -29,3 +29,57 @@ updates:
           - "major"
     cooldown:
       default-days: 7
+
+  - package-ecosystem: "gradle"
+    # The root reaches Simplenote and baselineprofile through settings.gradle. Listed on their own, they can't
+    # resolve the version variables declared in the root build.gradle.
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      kotlin-and-build-plugins:
+        patterns:
+          - "org.jetbrains.kotlin:*"
+          - "org.jetbrains.kotlinx:*"
+          - "com.android.tools.build:*"
+          - "com.google.devtools.ksp:*"
+          - "com.google.dagger:*"
+          - "androidx.benchmark:*"
+          - "com.diffplug.spotless:*"
+          - "io.sentry:*"
+      testing:
+        patterns:
+          - "junit:*"
+          - "org.mockito:*"
+          - "org.mockito.kotlin:*"
+          - "org.objenesis:*"
+          - "org.robolectric:*"
+          - "io.github.takahirom.roborazzi:*"
+          - "org.json:json"
+          - "androidx.test:*"
+          - "androidx.test.*:*"
+          - "androidx.arch.core:core-testing"
+          - "tools.fastlane:screengrab"
+      androidx-and-compose:
+        patterns:
+          - "androidx.*"
+          - "com.google.android.material:*"
+        exclude-patterns:
+          - "androidx.benchmark:*"
+          - "androidx.test:*"
+          - "androidx.test.*:*"
+          - "androidx.arch.core:core-testing"
+      gradle-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      - dependency-name: "org.robolectric:robolectric"
+        versions:
+          - ">= 4.18.0"
+    cooldown:
+      default-days: 7

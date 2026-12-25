@@ -1,23 +1,45 @@
 package com.automattic.simplenote
 
+import android.app.Dialog
 import android.content.Intent
 import android.os.Looper
+import android.view.View
 import android.widget.CursorAdapter
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
+import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
+import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
+import com.automattic.simplenote.utils.WordPressUtils
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mockStatic
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -59,6 +81,9 @@ class SharedNoteSuggestionsTest {
     @After
     fun closeEditor() {
         runCatching { controller.pause().stop().destroy() }
+        PreferenceManager.getDefaultSharedPreferences(application).edit()
+            .remove(PrefUtils.PREF_WORDPRESS_SITES)
+            .commit()
         AppLockManager.getInstance().setCurrentAppLock(previousLock)
     }
 
@@ -179,6 +204,171 @@ class SharedNoteSuggestionsTest {
 
         assertEquals(listOf(NoteEditorActivity::class.java.name), startedScreens())
         assertFalse(lock().isUnlockPending())
+    }
+
+    @Test
+    fun publishToWordPressAsksForPasscodeFromSharedNote() {
+        openFromShare(hasPasscode = true)
+        cacheWordPressSite()
+
+        mockStatic(WordPressUtils::class.java).use { wordPressUtils ->
+            wordPressUtils.`when`<Boolean> { WordPressUtils.hasWPToken(anyOrNull()) }.thenReturn(true)
+
+            clickPublishToWordPress()
+
+            assertEquals(listOf(PasscodeUnlockActivity::class.java.name), startedScreens())
+            assertNull(controller.get().supportFragmentManager.findFragmentByTag(WordPressDialogFragment.DIALOG_TAG))
+            wordPressUtils.verify({ WordPressUtils.getSites(anyOrNull(), any()) }, never())
+
+            // Back in the shared note after an unlock, publishing to WordPress opens normally.
+            (lock() as DefaultAppLock).unlockWithBiometric()
+            controller.pause()
+            controller.resume()
+            idle()
+
+            clickPublishToWordPress()
+
+            assertNotNull(controller.get().supportFragmentManager.findFragmentByTag(WordPressDialogFragment.DIALOG_TAG))
+        }
+    }
+
+    @Test
+    fun publishToWordPressOpensAsUsualFromUnlockedEditor() {
+        openFromShare(hasPasscode = true, isExempt = false)
+        cacheWordPressSite()
+
+        mockStatic(WordPressUtils::class.java).use { wordPressUtils ->
+            wordPressUtils.`when`<Boolean> { WordPressUtils.hasWPToken(anyOrNull()) }.thenReturn(true)
+
+            clickPublishToWordPress()
+
+            assertNull(shadowOf(controller.get()).nextStartedActivity)
+            assertNotNull(controller.get().supportFragmentManager.findFragmentByTag(WordPressDialogFragment.DIALOG_TAG))
+        }
+    }
+
+    @Test
+    fun theWordPressDialogStaysThroughAnUnlockWhilePublishing() {
+        openFromShare(hasPasscode = true, isExempt = false)
+        cacheWordPressSite()
+
+        mockStatic(AnalyticsTracker::class.java).use {
+            mockStatic(WordPressUtils::class.java).use { wordPressUtils ->
+                wordPressUtils.`when`<Boolean> { WordPressUtils.hasWPToken(anyOrNull()) }.thenReturn(true)
+                clickPublishToWordPress()
+                wordPressDialog().getButton(Dialog.BUTTON_POSITIVE).performClick()
+                idle()
+                val callback = argumentCaptor<Callback>()
+                wordPressUtils.verify {
+                    WordPressUtils.publishPost(anyOrNull(), any(), any(), any(), any(), callback.capture())
+                }
+
+                // Away long enough to be locked, and back.
+                controller.pause().stop()
+                lock().forcePasswordLock()
+                controller.restart().start().resume()
+                idle()
+                assertEquals(View.VISIBLE, publishingSection().visibility)
+
+                (lock() as DefaultAppLock).unlockWithBiometric()
+                controller.pause().resume()
+                idle()
+                callback.firstValue.onResponse(mock<Call>(), publishedResponse())
+                idle()
+
+                assertEquals(
+                    View.VISIBLE,
+                    wordPressDialog().findViewById<View>(R.id.wp_dialog_section_success)!!.visibility,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun nothingIsPublishedWhileAnUnlockIsPending() {
+        openFromShare(hasPasscode = true, isExempt = false)
+        cacheWordPressSite()
+
+        mockStatic(WordPressUtils::class.java).use { wordPressUtils ->
+            wordPressUtils.`when`<Boolean> { WordPressUtils.hasWPToken(anyOrNull()) }.thenReturn(true)
+            clickPublishToWordPress()
+
+            // The unlock screen can be called for in another window, without a resume here.
+            lock().forcePasswordLock()
+            wordPressDialog().getButton(Dialog.BUTTON_POSITIVE).performClick()
+            idle()
+
+            wordPressUtils.verify(
+                { WordPressUtils.publishPost(anyOrNull(), any(), any(), any(), any(), any()) },
+                never(),
+            )
+        }
+    }
+
+    @Test
+    fun aWordPressDialogRestoredInAnEditorOpenWithoutThePasscodeCloses() {
+        openFromShare(hasPasscode = true)
+        cacheWordPressSite()
+
+        assertWordPressDialogCloses(controller.get())
+    }
+
+    @Test
+    fun aWordPressDialogClosesInAnyScreenOpenWithoutThePasscode() {
+        openFromShare(hasPasscode = true)
+        cacheWordPressSite()
+        // As a share leaves the note list, which shows the editor beside it in two panes.
+        lock().setExemptActivities(arrayOf(AppCompatActivity::class.java.name))
+        val screen = Robolectric.buildActivity(AppCompatActivity::class.java)
+        screen.get().setTheme(R.style.Theme_Simplestyle)
+        screen.setup()
+
+        assertWordPressDialogCloses(screen.get())
+
+        screen.pause().stop().destroy()
+    }
+
+    private fun assertWordPressDialogCloses(activity: AppCompatActivity) {
+        mockStatic(WordPressUtils::class.java).use { wordPressUtils ->
+            wordPressUtils.`when`<Boolean> { WordPressUtils.hasWPToken(anyOrNull()) }.thenReturn(true)
+
+            WordPressDialogFragment().show(activity.supportFragmentManager, WordPressDialogFragment.DIALOG_TAG)
+            idle()
+
+            assertNull(activity.supportFragmentManager.findFragmentByTag(WordPressDialogFragment.DIALOG_TAG))
+            wordPressUtils.verify({ WordPressUtils.getSites(anyOrNull(), any()) }, never())
+        }
+    }
+
+    private fun wordPressDialog(): AlertDialog {
+        val fragment = controller.get().supportFragmentManager
+            .findFragmentByTag(WordPressDialogFragment.DIALOG_TAG) as WordPressDialogFragment
+        return fragment.dialog as AlertDialog
+    }
+
+    private fun publishingSection(): View = wordPressDialog().findViewById(R.id.wp_dialog_section_posting)!!
+
+    private fun publishedResponse(): Response = Response.Builder()
+        .request(Request.Builder().url("https://public-api.wordpress.com/").build())
+        .protocol(Protocol.HTTP_1_1)
+        .code(200)
+        .message("OK")
+        .body("""{"URL":"https://a.example.com/post-1"}""".toResponseBody("application/json".toMediaType()))
+        .build()
+
+    private fun cacheWordPressSite() {
+        PreferenceManager.getDefaultSharedPreferences(application).edit()
+            .putString(PrefUtils.PREF_WORDPRESS_SITES, """[{"name":"Blog A","URL":"a.example.com"}]""")
+            .commit()
+    }
+
+    private fun clickPublishToWordPress() {
+        editor().shareNote()
+        idle()
+        val shareSheet = controller.get().supportFragmentManager
+            .findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
+        shareSheet.dialog!!.findViewById<View>(R.id.share_wp_post).performClick()
+        idle()
     }
 
     // The note loads in the background. Waits for a screen, then takes any that follow it.

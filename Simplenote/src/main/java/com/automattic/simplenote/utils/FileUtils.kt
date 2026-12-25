@@ -12,6 +12,8 @@ import java.util.Locale
 
 object FileUtils {
 
+    private val IMPORTABLE_EXTENSIONS = setOf("json", "md", "markdown", "txt")
+
     @JvmStatic
     @Throws(IOException::class)
     fun readFile(context: Context, uri: Uri): String = buildString {
@@ -26,11 +28,24 @@ object FileUtils {
         }
     }
 
+    /**
+     * The type to import [uri] as. A file name only counts when it ends in a type that can be imported, and never
+     * against a provider that calls the file JSON or Markdown: `Meeting v1.2` served as text stays a text file.
+     */
     @JvmStatic
     fun getFileExtension(context: Context, uri: Uri): String? {
-        getDisplayNameExtension(context, uri)?.let { return it }
-        extractExtension(uri.lastPathSegment ?: uri.path)?.let { return it }
+        val providerType = getProviderExtension(context, uri)
+        if (providerType == "json" || providerType == "md" || providerType == "markdown") {
+            return providerType
+        }
+        return getDisplayNameExtension(context, uri)?.takeIf { it in IMPORTABLE_EXTENSIONS }
+            ?: extractExtension(uri.lastPathSegment ?: uri.path)?.takeIf { it in IMPORTABLE_EXTENSIONS }
+            ?: providerType
+    }
 
+    /** The type the provider's MIME type stands for, whatever the file is called. */
+    @JvmStatic
+    fun getProviderExtension(context: Context, uri: Uri): String? {
         val mimeType = context.contentResolver.getType(uri) ?: return null
         return MimeTypeMap.getSingleton()
             .getExtensionFromMimeType(mimeType)

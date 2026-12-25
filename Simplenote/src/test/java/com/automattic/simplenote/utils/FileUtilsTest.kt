@@ -123,8 +123,14 @@ class FileUtilsTest {
             )
         ).thenReturn(cursor)
         whenever(contentResolver.getType(uri)).thenReturn("text/plain")
+        val mimeTypeMap = mock<MimeTypeMap>()
 
-        assertEquals("markdown", FileUtils.getFileExtension(context, uri))
+        Mockito.mockStatic(MimeTypeMap::class.java).use { mimeTypeMapStatic ->
+            mimeTypeMapStatic.`when`<MimeTypeMap> { MimeTypeMap.getSingleton() }.thenReturn(mimeTypeMap)
+            whenever(mimeTypeMap.getExtensionFromMimeType("text/plain")).thenReturn("txt")
+
+            assertEquals("markdown", FileUtils.getFileExtension(context, uri))
+        }
         verify(cursor).close()
     }
 
@@ -159,14 +165,14 @@ class FileUtilsTest {
             )
         ).thenReturn(cursor)
         whenever(uri.lastPathSegment).thenReturn("document-123")
-        whenever(contentResolver.getType(uri)).thenReturn("text/markdown")
+        whenever(contentResolver.getType(uri)).thenReturn("text/plain")
         val mimeTypeMap = mock<MimeTypeMap>()
 
         Mockito.mockStatic(MimeTypeMap::class.java).use { mimeTypeMapStatic ->
             mimeTypeMapStatic.`when`<MimeTypeMap> { MimeTypeMap.getSingleton() }.thenReturn(mimeTypeMap)
-            whenever(mimeTypeMap.getExtensionFromMimeType("text/markdown")).thenReturn("MD")
+            whenever(mimeTypeMap.getExtensionFromMimeType("text/plain")).thenReturn("TXT")
 
-            assertEquals("md", FileUtils.getFileExtension(context, uri))
+            assertEquals("txt", FileUtils.getFileExtension(context, uri))
         }
         verify(cursor).close()
     }

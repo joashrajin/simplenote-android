@@ -122,11 +122,21 @@ class Importer(
             tagsRepository: TagsRepository,
         ): Int {
             try {
-                val fileType = FileUtils.getFileExtension(context, uri)?.lowercase(Locale.ROOT)
-                val importedCount = Importer(notesRepository, tagsRepository).dispatchFileImport(
-                    fileType,
-                    FileUtils.readFile(context, uri),
-                )
+                var fileType = FileUtils.getFileExtension(context, uri)?.lowercase(Locale.ROOT)
+                val content = FileUtils.readFile(context, uri)
+                val importer = Importer(notesRepository, tagsRepository)
+                val importedCount = try {
+                    importer.dispatchFileImport(fileType, content)
+                } catch (e: ImportException) {
+                    // Only the name calls it JSON: a text file that is no export still imports as the text it is.
+                    if (e.reason != FailureReason.ParseError ||
+                        FileUtils.getProviderExtension(context, uri) != "txt"
+                    ) {
+                        throw e
+                    }
+                    fileType = "txt"
+                    importer.dispatchFileImport(fileType, content)
+                }
 
                 AnalyticsTracker.track(
                     AnalyticsTracker.Stat.SETTINGS_IMPORT_NOTES,

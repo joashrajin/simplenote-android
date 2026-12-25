@@ -9,7 +9,6 @@ import android.net.NetworkRequest
 import android.os.Build
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.SyncTimes
-import com.automattic.simplenote.di.ThreadModule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
@@ -17,6 +16,7 @@ import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -60,7 +60,7 @@ class SimperiumSyncStatusRepository internal constructor(
     ) : this(
         context = context,
         noteSyncTimes = noteSyncTimes,
-        scope = CoroutineScope(SupervisorJob() + ThreadModule.provideDefaultDispatcher()),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     )
 
     internal constructor(

@@ -22,6 +22,7 @@ import com.simperium.client.RemoteChange
 import com.simperium.util.JSONDiff
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
 import org.json.JSONArray
 import org.json.JSONObject
@@ -626,7 +627,7 @@ class NotesActivityTabletPaneAutosaveTest {
         private var isHolding = true
 
         override fun dispatch(context: CoroutineContext, block: Runnable) {
-            if (isHolding) held.add(block) else RobolectricTestSync.ioDispatcher.dispatch(context, block)
+            if (isHolding) held.add(block) else Dispatchers.IO.dispatch(context, block)
         }
 
         /** Runs the save held longest, in the background, and returns once it is done. The main thread does nothing. */

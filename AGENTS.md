@@ -139,11 +139,11 @@ bundle exec rubocop --force-exclusion
 
 ### Waiting in Robolectric Tests
 
-- To let background work end, use `RobolectricTestSync` rather than a fixed `Thread.sleep`. `settle(time)` drains tracked background work, advances the main looper's clock by `time` in scheduled-task steps, and drains any work those tasks start; `awaitIdle(runMainLooper = false)` waits for tracked work without draining tasks posted to the main thread.
-- `RobolectricTestSync` is installed automatically before every Robolectric test via `ClearMocksBetweenTests` and tracks `@IoDispatcher` / `@DefaultDispatcher` (`ThreadModule` overrides via `CountingCoroutineDispatcher`), Simperium `Bucket` and `WebSocketManager` executors, `Channel$ChangeProcessor` threads, and any custom `Trackable` / `Executor` registered with `track()` / `trackExecutor()` / `trackBucket()`.
+- To let background work end, use `RobolectricTestSync` rather than a fixed `Thread.sleep`. `settle(time)` waits until no thread is working and moves the main looper's clock on by `time`; `awaitQuiet(runMainLooper = false)` waits the same way but leaves what was posted to the main thread there.
 - To show that something happened, wait for that state itself (`waitUntil`).
-- Uninstrumented plain `Thread`s, `HandlerThread`s, `ForkJoinPool`, and real-time timers (`java.util.Timer` or real-time coroutine `delay`) are not tracked automatically; Simperium's reindexer threads can still deliver `INDEX` after `settle()`. For tests that genuinely wait on a real-time timer, pass a positive `Duration` to `awaitQuiet(quiet)` or wait on the observable result.
-- A wait that a test holds with its own `CountDownLatch` (without a timeout, called from a `*Test` class) does not count as active work.
+- It doesn't see plain `Thread`s, `HandlerThread`s or `ForkJoinPool`. Simperium's four reindexer threads report `INDEX` on every bucket about a second after the application starts, so that can arrive after `settle()`.
+- The wait ends after 100 quiet ms, so it can end before a delay that runs in real time, such as a `java.util.Timer` or a coroutine `delay` on `Dispatchers.IO`. A test about such a delay passes `awaitQuiet` a longer quiet time or waits for the result itself.
+- A wait that a test holds with its own `CountDownLatch` doesn't count as work, if it has no time limit and is made in the test class itself.
 
 ### Build Configuration
 

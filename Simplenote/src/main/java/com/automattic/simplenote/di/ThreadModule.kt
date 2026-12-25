@@ -1,6 +1,5 @@
 package com.automattic.simplenote.di
 
-import androidx.annotation.VisibleForTesting
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -24,17 +23,9 @@ annotation class DefaultDispatcher
 @Module
 @InstallIn(SingletonComponent::class)
 object ThreadModule {
-    @Volatile
-    @VisibleForTesting
-    internal var ioDispatcherOverride: CoroutineDispatcher? = null
-
-    @Volatile
-    @VisibleForTesting
-    internal var defaultDispatcherOverride: CoroutineDispatcher? = null
-
     @Provides
     @IoDispatcher
-    fun provideIoDispatcher(): CoroutineDispatcher = ioDispatcherOverride ?: Dispatchers.IO
+    fun provideIoDispatcher(): CoroutineDispatcher = Dispatchers.IO
 
     // Main.immediate, not Main: seams entered on the main thread (the synchronous logout and
     // login bridges in AccountStreams) must run inline to completion instead of posting to the
@@ -45,5 +36,5 @@ object ThreadModule {
 
     @Provides
     @DefaultDispatcher
-    fun provideDefaultDispatcher(): CoroutineDispatcher = defaultDispatcherOverride ?: Dispatchers.Default
+    fun provideDefaultDispatcher(): CoroutineDispatcher = Dispatchers.Default
 }

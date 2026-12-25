@@ -6,7 +6,6 @@ import androidx.annotation.VisibleForTesting
 import androidx.core.util.Consumer
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import com.automattic.simplenote.di.ThreadModule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
@@ -42,7 +41,7 @@ object WidgetStreams {
      */
     @JvmStatic
     fun runAsync(pendingResult: BroadcastReceiver.PendingResult, update: Runnable) {
-        CoroutineScope(ThreadModule.provideIoDispatcher()).launch {
+        CoroutineScope(Dispatchers.IO).launch {
             try {
                 update.run()
             } finally {

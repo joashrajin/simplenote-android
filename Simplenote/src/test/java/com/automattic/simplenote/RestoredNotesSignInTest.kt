@@ -130,12 +130,13 @@ class RestoredNotesSignInTest {
         server.requests.clear()
         val restored = newApp().apply { start() }
 
-        // Fire any scheduled retry timers immediately rather than sleeping past the 5s retry interval.
-        restored.buckets.keys.flatMap { restored.sentChanges(it).values }.forEach { change ->
-            runCatching { change.timer }.getOrNull()?.run()
-        }
+        RobolectricTestSync.awaitQuiet()
+        // Sends what waits now, instead of sleeping past the five seconds.
+        val waiting = restored.buckets.keys.flatMap { restored.sentChanges(it).values }
+        assertTrue("No change waits to be sent again", waiting.isNotEmpty())
+        waiting.forEach { it.timer.run() }
+        RobolectricTestSync.awaitQuiet()
         server.await {}
-        RobolectricTestSync.awaitIdle()
         val beforeSignIn = server.requests.filter { NOTE in it }
         restored.logIn(OWNER)
         restored.assertSyncedWith(OWNER)

@@ -65,7 +65,6 @@ import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_EDI
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_PUBLISHED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.EDITOR_NOTE_UNPUBLISHED
 import com.automattic.simplenote.di.DefaultDispatcher
-import com.automattic.simplenote.di.ThreadModule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.getNewest
@@ -291,7 +290,7 @@ class NoteEditorFragment :
     private var mHasActiveView = false
 
     @VisibleForTesting
-    internal var mLinkifyDispatcher: CoroutineDispatcher = ThreadModule.provideDefaultDispatcher()
+    internal var mLinkifyDispatcher: CoroutineDispatcher = Dispatchers.Default
 
     // Hides the history bottom sheet if no revisions are loaded
     private val mHistoryTimeoutRunnable = Runnable {

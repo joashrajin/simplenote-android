@@ -430,14 +430,14 @@ class NotesActivityTabletPickedListTest {
         ReflectionHelpers.getField<NoteListViewModel>(list(), "mViewModel"), "refreshSequence",
     )
 
-    private fun settle() = RobolectricTestSync.settle(Duration.ofSeconds(4))
+    private fun settle() = repeat(40) { idle(); Thread.sleep(20) }
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
         while (!condition()) {
             assertTrue("Timed out waiting until $what", System.currentTimeMillis() < deadline)
             idle()
-            Thread.sleep(2)
+            Thread.sleep(20)
         }
     }
 

@@ -973,7 +973,11 @@ class PreferencesFragmentTest {
     }
 
     private fun awaitExports() {
-        RobolectricTestSync.awaitIdle()
+        repeat(500) {
+            idle()
+            if (!PreferencesStreams.isExportRunning) return
+            Thread.sleep(10)
+        }
         assertFalse(PreferencesStreams.isExportRunning)
     }
 
@@ -1252,7 +1256,11 @@ class PreferencesFragmentTest {
     // The import's job completes on the main looper, which clears isImportRunning for the tests that follow.
     private fun finishImport(blocked: BlockedImport) {
         blocked.finish()
-        RobolectricTestSync.awaitIdle()
+        repeat(500) {
+            idle()
+            if (!PreferencesStreams.isImportRunning) return
+            Thread.sleep(10)
+        }
         assertFalse(PreferencesStreams.isImportRunning)
     }
 
@@ -1332,7 +1340,11 @@ class PreferencesFragmentTest {
 
     // The export write runs on Dispatchers.IO and posts its toast back to the main looper.
     private fun awaitToast() {
-        RobolectricTestSync.awaitIdle()
+        repeat(200) {
+            idle()
+            if (ShadowToast.getLatestToast() != null) return
+            Thread.sleep(10)
+        }
     }
 
     private companion object {

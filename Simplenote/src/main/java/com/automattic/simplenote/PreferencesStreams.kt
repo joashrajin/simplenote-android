@@ -2,12 +2,12 @@ package com.automattic.simplenote
 
 import androidx.arch.core.util.Function
 import androidx.core.util.Consumer
-import com.automattic.simplenote.di.ThreadModule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
@@ -87,7 +87,7 @@ object PreferencesStreams {
         repository: NotesRepository,
         write: Function<List<Note>, Boolean>,
         onToast: Consumer<Boolean>,
-        ioDispatcher: CoroutineDispatcher = ThreadModule.provideIoDispatcher(),
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         onFinished: Consumer<Boolean> = Consumer {},
     ) {
         scope.launch {
@@ -125,7 +125,7 @@ object PreferencesStreams {
         inFlight: Job?,
         import: suspend () -> Unit,
         onResult: Consumer<ImportResult>,
-        ioDispatcher: CoroutineDispatcher = ThreadModule.provideIoDispatcher(),
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         onFinished: Consumer<ImportResult> = Consumer {},
     ): Job? {
         if (inFlight?.isActive == true) {

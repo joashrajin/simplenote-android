@@ -106,28 +106,49 @@ class PasscodeAccessibilityAndStateTest {
         appLock.setPassword("1234")
         val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
         val pinField = activity.findViewById<EditText>(R.id.pin_field)
-        val announcements = captureAnnouncements(pinField)
+        val events = captureContentDescriptionEvents(pinField)
 
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, pinField.accessibilityLiveRegion)
         assertEquals("0 of 4 digits entered", pinField.contentDescription)
 
         activity.findViewById<View>(R.id.button7).performClick()
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, pinField.accessibilityLiveRegion)
         assertEquals("1 of 4 digits entered", pinField.contentDescription)
-        assertEquals("1 of 4 digits entered", announcements.last())
+        assertEquals(
+            ContentDescriptionEvent("1 of 4 digits entered", View.ACCESSIBILITY_LIVE_REGION_POLITE),
+            events.last(),
+        )
 
         activity.findViewById<View>(R.id.button9).performClick()
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, pinField.accessibilityLiveRegion)
         assertEquals("2 of 4 digits entered", pinField.contentDescription)
-        assertEquals("2 of 4 digits entered", announcements.last())
+        assertEquals(
+            ContentDescriptionEvent("2 of 4 digits entered", View.ACCESSIBILITY_LIVE_REGION_POLITE),
+            events.last(),
+        )
 
         activity.findViewById<View>(R.id.button_erase).performClick()
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, pinField.accessibilityLiveRegion)
         assertEquals("1 of 4 digits entered", pinField.contentDescription)
-        assertEquals("1 of 4 digits entered", announcements.last())
+        assertEquals(
+            ContentDescriptionEvent("1 of 4 digits entered", View.ACCESSIBILITY_LIVE_REGION_POLITE),
+            events.last(),
+        )
 
         activity.findViewById<View>(R.id.button_erase).performClick()
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, pinField.accessibilityLiveRegion)
         assertEquals("0 of 4 digits entered", pinField.contentDescription)
-        assertEquals("0 of 4 digits entered", announcements.last())
+        assertEquals(
+            ContentDescriptionEvent("0 of 4 digits entered", View.ACCESSIBILITY_LIVE_REGION_POLITE),
+            events.last(),
+        )
 
-        // None of the announcements should ever leak raw PIN digits ("7" or "9").
-        assertTrue(announcements.none { it.contains("7") || it.contains("9") })
+        val countBeforeEmptyErase = events.size
+        activity.findViewById<View>(R.id.button_erase).performClick()
+        assertEquals(countBeforeEmptyErase, events.size)
+
+        // None of the events should ever leak raw PIN digits ("7" or "9").
+        assertTrue(events.none { it.contentDescription.contains("7") || it.contentDescription.contains("9") })
     }
 
     @Test
@@ -138,11 +159,12 @@ class PasscodeAccessibilityAndStateTest {
         val activity = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup().get()
         val prompt = activity.findViewById<TextView>(R.id.passcodelock_prompt)
         val pinField = activity.findViewById<EditText>(R.id.pin_field)
-        val announcements = captureAnnouncements(pinField)
+        val events = captureContentDescriptionEvents(pinField)
 
         // First entry: 1234
         enterDigits(activity, R.id.button1, R.id.button2, R.id.button3, R.id.button4)
         assertEquals(activity.getString(R.string.passcode_re_enter_passcode), prompt.text.toString())
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, pinField.accessibilityLiveRegion)
         assertEquals("0 of 4 digits entered", pinField.contentDescription)
 
         // Mismatched confirmation: 5678
@@ -152,9 +174,14 @@ class PasscodeAccessibilityAndStateTest {
         val expectedMismatch = activity.getString(R.string.passcode_mismatch)
         assertEquals(expectedMismatch, ShadowToast.getTextOfLatestToast())
         assertEquals(activity.getString(R.string.passcodelock_prompt_message), prompt.text.toString())
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, pinField.accessibilityLiveRegion)
         assertEquals("0 of 4 digits entered", pinField.contentDescription)
+        val spokenDescriptions = events
+            .filter { it.liveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE }
+            .map { it.contentDescription }
         // TalkBack reads the toast, so a second announcement would say the error twice.
-        assertFalse("Got: $announcements", announcements.contains(expectedMismatch))
+        assertFalse("Got: $spokenDescriptions", spokenDescriptions.contains(expectedMismatch))
+        assertFalse("Got: $spokenDescriptions", spokenDescriptions.contains("0 of 4 digits entered"))
         assertFalse(appLock.isPasswordLocked())
     }
 
@@ -277,14 +304,43 @@ class PasscodeAccessibilityAndStateTest {
         enableAccessibility()
         appLock.setPassword("1234")
         val activity = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup().get()
-        val announcements = captureAnnouncements(activity.findViewById(R.id.pin_field))
+        val pinField = activity.findViewById<EditText>(R.id.pin_field)
+        val events = captureContentDescriptionEvents(pinField)
 
         enterDigits(activity, R.id.button5, R.id.button6, R.id.button7, R.id.button8)
         shadowOf(Looper.getMainLooper()).idle()
 
         val error = activity.getString(R.string.passcode_wrong_passcode)
         assertEquals(error, ShadowToast.getTextOfLatestToast())
-        assertFalse("Got: $announcements", announcements.contains(error))
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, pinField.accessibilityLiveRegion)
+        assertEquals("0 of 4 digits entered", pinField.contentDescription)
+        val spokenDescriptions = events
+            .filter { it.liveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE }
+            .map { it.contentDescription }
+        assertFalse("Got: $spokenDescriptions", spokenDescriptions.contains(error))
+        assertFalse("Got: $spokenDescriptions", spokenDescriptions.contains("0 of 4 digits entered"))
+    }
+
+    @Test
+    fun restoringInstanceStateUpdatesPinProgressSilently() {
+        enableAccessibility()
+        val controller = Robolectric.buildActivity(PasscodeUnlockActivity::class.java).setup()
+        enterDigits(controller.get(), R.id.button1, R.id.button2)
+
+        val savedState = Bundle()
+        controller.saveInstanceState(savedState).pause().stop().destroy()
+
+        val restoredController = Robolectric.buildActivity(PasscodeUnlockActivity::class.java)
+            .create(savedState)
+            .start()
+        val restoredPinField = restoredController.get().findViewById<EditText>(R.id.pin_field)
+        val events = captureContentDescriptionEvents(restoredPinField)
+
+        restoredController.restoreInstanceState(savedState).resume()
+
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, restoredPinField.accessibilityLiveRegion)
+        assertEquals("2 of 4 digits entered", restoredPinField.contentDescription)
+        assertTrue(events.none { it.liveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE })
     }
 
     @Test
@@ -347,6 +403,7 @@ class PasscodeAccessibilityAndStateTest {
         assertFalse(pinField.isFocusable)
         assertFalse(pinField.showSoftInputOnFocus)
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, pinField.importantForAccessibility)
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, pinField.accessibilityLiveRegion)
         assertTrue(ViewCompat.isScreenReaderFocusable(pinField))
         assertEquals("0 of 4 digits entered", pinField.contentDescription)
     }
@@ -356,8 +413,13 @@ class PasscodeAccessibilityAndStateTest {
         shadowOf(accessibilityManager).setEnabled(true)
     }
 
-    private fun captureAnnouncements(view: View): MutableList<String> {
-        val announcements = mutableListOf<String>()
+    private data class ContentDescriptionEvent(
+        val contentDescription: String,
+        val liveRegion: Int,
+    )
+
+    private fun captureContentDescriptionEvents(view: View): MutableList<ContentDescriptionEvent> {
+        val events = mutableListOf<ContentDescriptionEvent>()
         val parent = view.parent as ViewGroup
         parent.accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onRequestSendAccessibilityEvent(
@@ -365,13 +427,22 @@ class PasscodeAccessibilityAndStateTest {
                 child: View,
                 event: AccessibilityEvent,
             ): Boolean {
-                if (event.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT) {
-                    event.text.forEach { text -> announcements.add(text.toString()) }
+                if (
+                    child === view &&
+                    event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+                    (event.contentChangeTypes and AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION) != 0
+                ) {
+                    events.add(
+                        ContentDescriptionEvent(
+                            contentDescription = child.contentDescription?.toString().orEmpty(),
+                            liveRegion = child.accessibilityLiveRegion,
+                        ),
+                    )
                 }
                 return super.onRequestSendAccessibilityEvent(host, child, event)
             }
         }
-        return announcements
+        return events
     }
 
     private fun enterDigits(activity: Activity, vararg buttonIds: Int) {

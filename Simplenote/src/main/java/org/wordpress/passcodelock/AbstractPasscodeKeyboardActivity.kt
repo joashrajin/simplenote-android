@@ -137,6 +137,7 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
                 if (button.isHapticFeedbackEnabled) {
                     button.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 }
+                pinCodeField.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
                 pinCodeField.append(digit)
                 pinCodeField.setSelection(pinCodeField.length())
                 updatePinProgressAccessibility(announce = true)
@@ -152,6 +153,7 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
             }
             val currentText = pinCodeField.text.toString()
             if (currentText.isNotEmpty()) {
+                pinCodeField.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
                 pinCodeField.setText(currentText.substring(0, currentText.length - 1))
                 pinCodeField.setSelection(pinCodeField.length())
                 updatePinProgressAccessibility(announce = true)
@@ -234,21 +236,19 @@ abstract class AbstractPasscodeKeyboardActivity : FragmentActivity() {
     }
 
     protected fun clearPinCodeField(announce: Boolean = false) {
+        pinCodeField.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
         pinCodeField.setText("")
         updatePinProgressAccessibility(announce = announce)
     }
 
     protected fun updatePinProgressAccessibility(announce: Boolean) {
         val description = getString(R.string.passcode_pin_progress, pinCodeField.length(), PIN_LENGTH)
-        pinCodeField.contentDescription = description
-        if (announce) {
-            announceAccessibilityMessage(description)
+        pinCodeField.accessibilityLiveRegion = if (announce) {
+            View.ACCESSIBILITY_LIVE_REGION_POLITE
+        } else {
+            View.ACCESSIBILITY_LIVE_REGION_NONE
         }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun announceAccessibilityMessage(message: CharSequence) {
-        pinCodeField.announceForAccessibility(message)
+        pinCodeField.contentDescription = description
     }
 
     protected fun authenticationSucceeded() {

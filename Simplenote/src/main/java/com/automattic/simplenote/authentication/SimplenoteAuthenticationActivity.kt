@@ -28,18 +28,15 @@ import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
-import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.SystemBarUtils
+import com.automattic.simplenote.utils.WordPressOAuthResult
 import com.automattic.simplenote.utils.WordPressUtils
 import com.automattic.simplenote.viewmodels.CompleteMagicLinkViewModel
 import com.automattic.simplenote.viewmodels.MagicLinkUiState
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.simperium.android.AuthenticationActivity
 import dagger.hilt.android.AndroidEntryPoint
-import net.openid.appauth.AuthorizationException
-import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationService
-import java.util.UUID
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -174,33 +171,19 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
-        if (requestCode != WordPressUtils.OAUTH_ACTIVITY_CODE || data == null) {
+        if (requestCode != WordPressUtils.OAUTH_ACTIVITY_CODE) {
             return
         }
 
-        val authorizationResponse = AuthorizationResponse.fromIntent(data)
-        val authorizationException = AuthorizationException.fromIntent(data)
-
-        if (authorizationException != null) {
-            val dataUri = data.data ?: return
-
-            if (StrUtils.isSameStr(dataUri.getQueryParameter("code"), "1")) {
-                showDialogError(R.string.wpcom_log_in_error_unverified)
-            } else {
-                showDialogError(R.string.wpcom_log_in_error_generic)
-            }
-        } else if (authorizationResponse != null) {
-            // Save token and finish activity.
-            val authSuccess = WordPressUtils.processAuthResponse(
-                application as Simplenote,
-                authorizationResponse,
+        when (
+            val authResult = WordPressUtils.handleAuthResult(
+                application as? Simplenote,
+                data,
                 authState,
                 true
             )
-
-            if (!authSuccess) {
-                showDialogError(R.string.wpcom_log_in_error_generic)
-            } else {
+        ) {
+            WordPressOAuthResult.Success -> {
                 AnalyticsTracker.track(
                     AnalyticsTracker.Stat.WPCC_LOGIN_SUCCEEDED,
                     AnalyticsTracker.CATEGORY_USER,
@@ -209,6 +192,8 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
 
                 finish()
             }
+            is WordPressOAuthResult.Error -> showDialogError(authResult.messageRes)
+            WordPressOAuthResult.Ignored -> Unit
         }
     }
 
@@ -228,16 +213,11 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
     }
 
     override fun onLoginSheetOtherClicked() {
-        val authRequestBuilder = WordPressUtils.getWordPressAuthorizationRequestBuilder()
+        val oauthRequest = WordPressUtils.createAuthorizationRequest()
+        authState = oauthRequest.state
 
-        // Set unique state value.
-        val state = "app-${UUID.randomUUID()}"
-        authState = state
-        authRequestBuilder.setState(state)
-
-        val request = authRequestBuilder.build()
         val authService = AuthorizationService(this)
-        val authIntent = authService.getAuthorizationRequestIntent(request)
+        val authIntent = authService.getAuthorizationRequestIntent(oauthRequest.request)
         startActivityForResult(authIntent, WordPressUtils.OAUTH_ACTIVITY_CODE)
 
         AnalyticsTracker.track(

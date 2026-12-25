@@ -252,6 +252,7 @@ class NoteEditorFragment :
 
     // Changes with each save of the editor, so a read can tell whether one happened meanwhile. Needs mSaveLock.
     private var mSaveCount = 0
+    private var mWidgetSaveCount = 0
 
     // The version of the newest SaveCopy. Anything that makes a copy older than the editor raises it, and a save of
     // an older copy stores nothing. Only the main thread changes it.
@@ -898,6 +899,7 @@ class NoteEditorFragment :
         if (mContentEditText?.plainTextContent != mSyncedEditorContent) {
             saveNote()
         }
+        updateWidgetsAfterSaves()
 
         // A change merged without this editor would be lost under a save that isn't stored yet, so until then
         // onNoteSaved() is left to end it.
@@ -1219,6 +1221,16 @@ class NoteEditorFragment :
         mHighlighter!!.stop()
         saveNote()
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)")
+    }
+
+    // The widgets last read the note when the editor opened, a new one while it was empty. Not on each save, which
+    // typing makes often.
+    private fun updateWidgetsAfterSaves() {
+        val saveCount = synchronized(mSaveLock) { mSaveCount }
+        if (saveCount != mWidgetSaveCount) {
+            mWidgetSaveCount = saveCount
+            WidgetUtils.updateNoteWidgets(requireContext().applicationContext)
+        }
     }
 
     override fun onDestroyView() {

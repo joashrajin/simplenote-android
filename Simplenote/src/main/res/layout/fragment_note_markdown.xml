@@ -9,11 +9,18 @@
     android:scrollbars="vertical"
     android:scrollbarStyle="outsideOverlay">
 
-    <WebView
-        android:id="@+id/markdown"
+    <!-- A scroll view measures its own child to any height. A find gives the WebView a height, which holds here. -->
+    <FrameLayout
         android:layout_height="wrap_content"
-        android:layout_width="match_parent"
-        android:scrollbars="none">
-    </WebView>
+        android:layout_width="match_parent">
+
+        <WebView
+            android:id="@+id/markdown"
+            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:scrollbars="none">
+        </WebView>
+
+    </FrameLayout>
 
 </androidx.core.widget.NestedScrollView>

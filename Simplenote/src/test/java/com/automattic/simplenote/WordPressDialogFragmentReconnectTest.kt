@@ -39,6 +39,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.MockedConstruction
 import org.mockito.MockedStatic
+import org.mockito.Mockito.CALLS_REAL_METHODS
 import org.mockito.Mockito.mockConstruction
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
@@ -70,8 +71,12 @@ class WordPressDialogFragmentReconnectTest {
 
     @Before
     fun setUp() {
-        wordPressUtils = mockStatic(WordPressUtils::class.java)
+        wordPressUtils = mockStatic(WordPressUtils::class.java, CALLS_REAL_METHODS)
         wordPressUtils.`when`<Boolean> { WordPressUtils.hasWPToken(any()) }.thenReturn(true)
+        wordPressUtils.`when`<Call?> { WordPressUtils.getSites(anyOrNull(), any()) }.thenReturn(null)
+        wordPressUtils.`when`<Call?> {
+            WordPressUtils.publishPost(anyOrNull(), any(), any(), any(), any(), any())
+        }.thenReturn(null)
         wordPressUtils.`when`<Boolean> {
             WordPressUtils.processAuthResponse(anyOrNull(), any(), anyOrNull(), any())
         }.thenReturn(true)

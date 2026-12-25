@@ -9,6 +9,7 @@ import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONException
@@ -81,34 +82,45 @@ object AccountNetworkUtils {
     }
 
     private fun buildDeleteAccountRequest(email: String?, token: String?): Request {
-        val json = JSONObject()
-        try {
-            json.put("username", email)
-            json.put("token", token)
-        } catch (e: JSONException) {
-            throw IllegalArgumentException("Cannot construct json with supplied email and token: $email, $token")
+        val body = buildJsonRequestBody(
+            mapOf("username" to email, "token" to token)
+        ) {
+            "Cannot construct json with supplied email and token: $email, $token"
         }
-        val body = json.toString().toRequestBody(jsonMediaType)
-
-        return Request.Builder()
-            .url(buildUrl(SIMPLENOTE_DELETE_ACCOUNT))
-            .post(body)
-            .header(ACCEPT_LANGUAGE, getLanguage())
-            .build()
+        return buildPostRequest(SIMPLENOTE_DELETE_ACCOUNT, body)
     }
 
-    private fun buildUrl(endpoint: String): HttpUrl = HttpUrl.Builder()
+    internal fun buildJsonRequestBody(
+        fields: Map<String, Any?>,
+        errorMessage: () -> String = { "Cannot construct json with supplied map: $fields" }
+    ): RequestBody {
+        val json = JSONObject()
+        try {
+            fields.forEach { (key, value) -> json.put(key, value) }
+        } catch (e: JSONException) {
+            throw IllegalArgumentException(errorMessage(), e)
+        }
+        return json.toString().toRequestBody(jsonMediaType)
+    }
+
+    internal fun buildPostRequest(endpoint: String, body: RequestBody): Request = Request.Builder()
+        .url(buildUrl(endpoint))
+        .post(body)
+        .header(ACCEPT_LANGUAGE, getLanguage())
+        .build()
+
+    internal fun buildUrl(endpoint: String): HttpUrl = HttpUrl.Builder()
         .scheme(HTTP_SCHEME)
         .host(HTTP_HOST)
         .addPathSegments(endpoint)
         .build()
 
-    private fun createClient(): OkHttpClient = OkHttpClient()
+    internal fun createClient(): OkHttpClient = OkHttpClient()
         .newBuilder()
         .readTimeout(TIMEOUT_SECS.toLong(), TimeUnit.SECONDS)
         .build()
 
-    private fun getLanguage(): String {
+    internal fun getLanguage(): String {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             LocaleList.getDefault().toLanguageTags()
         } else {

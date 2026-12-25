@@ -44,7 +44,7 @@ bundle exec rubocop --force-exclusion
 # Unit tests and screenshot verification
 ./gradlew --stacktrace :Simplenote:verifyRoborazziDebug
 
-# Kotlin formatting
+# Kotlin formatting (on release/* hotfix branches, pass -PspotlessRatchetFrom=origin/<base-branch>)
 ./gradlew --stacktrace spotlessCheck
 
 # Android Lint

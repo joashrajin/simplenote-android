@@ -49,7 +49,6 @@ Language: ar
     <string name="shared_with">تمت المشاركة مع</string>
     <string name="tag_error_collaborator">يتعذر إرسال العلامات عبر البريد الإلكتروني</string>
     <string name="tag_added_as_collaborator">تمت إضافة ⁦%1$s⁩ كمتعاون.</string>
-    <string name="invalid_tag">وسم غير صالح</string>
     <string name="simperium_okay">حسنًا</string>
     <string name="simperium_account_verification_message">يجب أن تتحقَّق من بريدك الإلكتروني قبل تسجيل الدخول إلى حسابك.</string>
     <string name="simperium_account_verification">يلزم التحقُّق من الحساب</string>
@@ -165,13 +164,10 @@ Language: ar
     <string name="item_action_toggle_checklist_error">تحديد ملحوظة لتبديل قائمة الاختيار</string>
     <string name="item_action_toggle_checklist_edit_error">تحديد علامة تبويب \"التحرير\" لتبديل قائمة الاختيار</string>
     <string name="item_action_show_share_error">تحديد ملحوظة لعرض المشاركة</string>
-    <string name="item_action_show_share_edit_error">تحديد علامة تبويب \"التحرير\" لعرض المشاركة</string>
     <string name="item_action_show_share">عرض المشاركة</string>
     <string name="item_action_show_information_error">تحديد ملحوظة لعرض المعلومات</string>
-    <string name="item_action_show_information_edit_error">تحديد علامة تبويب \"التحرير\" لعرض المعلومات</string>
     <string name="item_action_show_information">عرض المعلومات</string>
     <string name="item_action_show_history_error">تحديد ملحوظة لعرض المحفوظات</string>
-    <string name="item_action_show_history_edit_error">تحديد علامة تبويب \"التحرير\" لعرض المحفوظات</string>
     <string name="item_action_show_history">عرض المحفوظات</string>
     <string name="item_action_open_search">فتح البحث</string>
     <string name="action">الإجراء</string>

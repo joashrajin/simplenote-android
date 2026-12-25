@@ -29,12 +29,11 @@ import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.MissingWordPressTokenException
 import com.automattic.simplenote.utils.PrefUtils
-import com.automattic.simplenote.utils.StrUtils
+import com.automattic.simplenote.utils.WordPressOAuthResult
 import com.automattic.simplenote.utils.WordPressUtils
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dagger.hilt.android.EntryPointAccessors
-import net.openid.appauth.AuthorizationException
 import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationService
 import okhttp3.Call
@@ -47,7 +46,6 @@ import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.Locale
-import java.util.UUID
 
 class WordPressDialogFragment : AppCompatDialogFragment() {
     companion object {
@@ -506,33 +504,17 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
 
     // Like the request-code switch it replaces, this ignores the result code: AppAuth reports both outcomes in data.
     private fun onAuthorizationResult(result: ActivityResult) {
-        val data = result.data
-        val currentActivity = activity
-        if (data == null || currentActivity == null) {
-            return
-        }
+        val currentActivity = activity ?: return
 
-        val authResponse = AuthorizationResponse.fromIntent(data)
-        val authException = AuthorizationException.fromIntent(data)
-        if (authException != null) {
-            // Error encountered
-            val dataUri = data.data ?: return
-
-            if (StrUtils.isSameStr(dataUri.getQueryParameter("code"), "1")) {
-                Toast.makeText(currentActivity, getString(R.string.wpcom_log_in_error_unverified), Toast.LENGTH_SHORT)
-                    .show()
-            } else {
-                Toast.makeText(currentActivity, getString(R.string.wpcom_log_in_error_generic), Toast.LENGTH_SHORT)
-                    .show()
-            }
-        } else if (authResponse != null) {
-            // Save token and transition to site selection
-            val app = currentActivity.application as? Simplenote
-            val authSuccess = WordPressUtils.processAuthResponse(app, authResponse, mAuthState, false)
-            if (!authSuccess) {
-                Toast.makeText(currentActivity, getString(R.string.wpcom_log_in_error_generic), Toast.LENGTH_SHORT)
-                    .show()
-            } else {
+        when (
+            val authResult = WordPressUtils.handleAuthResult(
+                currentActivity.application as? Simplenote,
+                result.data,
+                mAuthState,
+                false
+            )
+        ) {
+            WordPressOAuthResult.Success -> {
                 AnalyticsTracker.track(
                     AnalyticsTracker.Stat.WPCC_LOGIN_SUCCEEDED,
                     AnalyticsTracker.CATEGORY_USER,
@@ -540,7 +522,8 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                 )
 
                 // Signing in also succeeds without a WordPress.com token, which leaves the rejected one stored
-                if (mIsTokenRejected && authResponse.additionalParameters["wp_token"] == null) {
+                val authResponse = result.data?.let(AuthorizationResponse::fromIntent)
+                if (mIsTokenRejected && authResponse?.additionalParameters?.get("wp_token") == null) {
                     return
                 }
                 mIsTokenRejected = false
@@ -552,6 +535,10 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                 updateSitesUi()
                 fetchSitesFromAPI()
             }
+            is WordPressOAuthResult.Error -> {
+                Toast.makeText(currentActivity, getString(authResult.messageRes), Toast.LENGTH_SHORT).show()
+            }
+            WordPressOAuthResult.Ignored -> Unit
         }
     }
 
@@ -568,14 +555,11 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
             } else if (mConnectSection.visibility == View.VISIBLE) {
                 val currentActivity = activity ?: return
 
-                val authBuilder = WordPressUtils.getWordPressAuthorizationRequestBuilder()
-                // Set a unique state value
-                mAuthState = "app-${UUID.randomUUID()}"
-                authBuilder.setState(mAuthState)
+                val oauthRequest = WordPressUtils.createAuthorizationRequest()
+                mAuthState = oauthRequest.state
 
-                val request = authBuilder.build()
                 val authService = AuthorizationService(currentActivity)
-                val authIntent = authService.getAuthorizationRequestIntent(request)
+                val authIntent = authService.getAuthorizationRequestIntent(oauthRequest.request)
                 authorizationLauncher.launch(authIntent)
                 return
             }

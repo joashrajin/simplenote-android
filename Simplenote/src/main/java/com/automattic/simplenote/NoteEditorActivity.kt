@@ -413,7 +413,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             mUnconfirmedChipJob?.cancel()
             mWasNotSynced = false
             mIsAwaitingServer = false
-            chip.visibility = View.GONE
+            setSyncStatusChipVisibility(View.GONE)
             return
         }
         if (!state.isSynced) {
@@ -437,7 +437,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                     textColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineOnSurfaceColor),
                     iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineIconColor),
                 )
-                chip.visibility = View.VISIBLE
+                setSyncStatusChipVisibility(View.VISIBLE)
             }
             isHeld -> {
                 mHideSyncedChipJob?.cancel()
@@ -446,7 +446,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 mIsAwaitingServer = false
                 when {
                     !state.isSynced -> showPendingChip()
-                    mNoteId == null -> chip.visibility = View.GONE
+                    mNoteId == null -> setSyncStatusChipVisibility(View.GONE)
                     // A change refused before the login was is not queued, and only the stored note tells.
                     else -> mUnconfirmedChipJob = lifecycleScope.launch { settleUnqueued(state.noteKey, 0L) }
                 }
@@ -461,7 +461,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                     textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurface),
                     iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSecondaryContainer),
                 )
-                chip.visibility = View.VISIBLE
+                setSyncStatusChipVisibility(View.VISIBLE)
             }
             !state.isSynced -> {
                 // Just edited: leave the chip as it is until the change has waited a while.
@@ -494,7 +494,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             note == null -> {
                 mWasNotSynced = false
                 mIsAwaitingServer = false
-                mSyncStatusChip?.visibility = View.GONE
+                setSyncStatusChipVisibility(View.GONE)
             }
             note.differsFromServer() -> showPendingChip()
             else -> {
@@ -508,7 +508,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         when {
             mWasNotSynced -> showSyncedChip()
             // Leave the "Synced" chip up while its auto-hide timer runs.
-            mHideSyncedChipJob?.isActive != true -> mSyncStatusChip?.visibility = View.GONE
+            mHideSyncedChipJob?.isActive != true -> setSyncStatusChipVisibility(View.GONE)
         }
     }
 
@@ -522,10 +522,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
             iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
         )
-        mSyncStatusChip?.visibility = View.VISIBLE
+        setSyncStatusChipVisibility(View.VISIBLE)
         mHideSyncedChipJob = lifecycleScope.launch {
             delay(SYNCED_CHIP_DISPLAY_MILLIS)
-            mSyncStatusChip?.visibility = View.GONE
+            setSyncStatusChipVisibility(View.GONE)
         }
     }
 
@@ -538,7 +538,15 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurface),
             iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
         )
-        mSyncStatusChip?.visibility = View.VISIBLE
+        setSyncStatusChipVisibility(View.VISIBLE)
+    }
+
+    private fun setSyncStatusChipVisibility(visibility: Int) {
+        val chip = mSyncStatusChip ?: return
+        if (chip.visibility != visibility) {
+            chip.visibility = visibility
+            invalidateOptionsMenu()
+        }
     }
 
     private fun applyChipStyle(
@@ -784,7 +792,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         val isPreview = isPreviewTabSelected() || (isMarkdownEnabled && mViewPager?.currentItem == INDEX_TAB_PREVIEW)
-        mNoteEditorFragment?.prepareEditorMenu(menu, isPreview, this)
+        val isSyncChipVisible = mSyncStatusChip?.visibility == View.VISIBLE
+        mNoteEditorFragment?.prepareEditorMenu(menu, isPreview, this, isSyncChipVisible)
         return super.onPrepareOptionsMenu(menu)
     }
 

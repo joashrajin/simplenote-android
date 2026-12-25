@@ -137,6 +137,7 @@
 
     <!-- Undo -->
     <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
     <string name="note_deleted">Note trashed.</string>
     <string name="notes_trashed">Notes trashed.</string>
 
@@ -417,6 +418,8 @@
     <string name="item_action_toggle_preview">Toggle Preview</string>
     <string name="item_action_toggle_preview_enable_error">Enable markdown to toggle preview</string>
     <string name="item_action_toggle_preview_error">Select a note to toggle preview</string>
+    <string name="item_action_undo" translatable="false">@string/undo</string>
+    <string name="item_action_redo" translatable="false">@string/redo</string>
     <string name="key_multiple_ctrl" translatable="false">Ctrl</string>
     <string name="key_multiple_shift" translatable="false">Shift</string>
     <string name="key_single_c" translatable="false">C</string>
@@ -425,6 +428,7 @@
     <string name="key_single_l" translatable="false">L</string>
     <string name="key_single_p" translatable="false">P</string>
     <string name="key_single_s" translatable="false">S</string>
+    <string name="key_single_z" translatable="false">Z</string>
 
     <!-- SIMPERIUM -->
     <!-- simperium_title, simperium_subtitle and simperium_button_login_email override the Simperium library's strings,

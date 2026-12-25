@@ -66,6 +66,16 @@ class NoteEditorActivitySearchMatchesClearedTest {
         runCatching { controller.pause().stop().destroy() }
     }
 
+    // An editor made in a window with room for two panes, e.g. rebuilt after a foldable was opened, stays.
+    @Test
+    @Config(qualifiers = "w673dp-h841dp")
+    fun typingHidesTheMatchBarAlsoInAWindowWithRoomForTwoPanes() {
+        editor()!!.text.insert(0, TYPED)
+        idle()
+
+        assertNotEquals(View.VISIBLE, searchMatchBar().visibility)
+    }
+
     @Test
     fun matchesClearedByTypingStayHiddenAfterProcessDeath() {
         editor()!!.text.insert(0, TYPED)

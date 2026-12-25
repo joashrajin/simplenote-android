@@ -952,9 +952,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
      * The bar has no matches left to step through, so it hides and stays hidden when the activity is restored.
      */
     fun onSearchMatchesCleared() {
-        if (!DisplayUtils.isTwoPane(this)) {
-            mFindController?.onStaticMatchesCleared()
-        }
+        mFindController?.onStaticMatchesCleared()
     }
 
     fun setSearchMatchBarVisible(isVisible: Boolean) {

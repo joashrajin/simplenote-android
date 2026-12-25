@@ -52,6 +52,8 @@ class InNoteFindBarView @JvmOverloads constructor(
         nextButton = findViewById(R.id.button_next)
         closeButton = findViewById(R.id.button_close_find)
 
+        // The controller restores the query. The view restoring it too would start the search over.
+        queryInput.isSaveEnabled = false
         queryInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
 

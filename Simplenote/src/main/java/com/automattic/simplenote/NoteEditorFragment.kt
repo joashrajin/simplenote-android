@@ -81,6 +81,7 @@ import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.ContextUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DrawableUtils
+import com.automattic.simplenote.utils.FindHighlights
 import com.automattic.simplenote.utils.HapticFeedbackUtils
 import com.automattic.simplenote.utils.InNoteFindController
 import com.automattic.simplenote.utils.MatchOffsetHighlighter
@@ -213,7 +214,7 @@ class NoteEditorFragment :
     private var mShareIcon: Drawable? = null
     private var mMatchHighlighter: MatchOffsetHighlighter.SpanFactory? = null
     private var mActiveMatchHighlighter: TextHighlighter? = null
-    private val mInteractiveFindSpans = ArrayList<Any>()
+    private val mFindHighlights = FindHighlights()
     private var mScrollView: NestedScrollView? = null
     private var mTwoPaneFindController: InNoteFindController? = null
     private var mMatchOffsets: String? = null
@@ -1262,7 +1263,7 @@ class NoteEditorFragment :
         removeKeyboardStateFocusListener()
         mTwoPaneFindController?.destroy()
         mTwoPaneFindController = null
-        mInteractiveFindSpans.clear()
+        mFindHighlights.clear()
         mScrollView = null
     }
 
@@ -3790,33 +3791,12 @@ class NoteEditorFragment :
 
     override fun applyInteractiveFindHighlights(matches: List<IntRange>, activeIndex: Int) {
         val editable = mContentEditText?.text ?: return
-        clearInteractiveFindHighlights()
-        val secondaryFactory = mMatchHighlighter ?: return
-        val activeFactory = mActiveMatchHighlighter ?: secondaryFactory
-        val textLength = editable.length
-        for ((index, range) in matches.withIndex()) {
-            val start = range.first.coerceIn(0, textLength)
-            val end = (range.last + 1).coerceIn(0, textLength)
-            if (start >= end) {
-                continue
-            }
-            val factory = if (index == activeIndex) activeFactory else secondaryFactory
-            val spans = factory.buildSpans()
-            for (span in spans) {
-                editable.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                mInteractiveFindSpans.add(span)
-            }
-        }
+        val matchFactory = mMatchHighlighter ?: return
+        mFindHighlights.show(editable, matches, activeIndex, matchFactory, mActiveMatchHighlighter ?: matchFactory)
     }
 
     override fun clearInteractiveFindHighlights() {
-        val editable = mContentEditText?.text
-        if (editable != null) {
-            for (span in mInteractiveFindSpans) {
-                editable.removeSpan(span)
-            }
-        }
-        mInteractiveFindSpans.clear()
+        mFindHighlights.clear()
     }
 
     override fun scrollToCharacterOffset(offset: Int) {

@@ -7,7 +7,6 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.Looper
 import android.view.Menu
-import android.view.MenuItem
 import android.view.View
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
@@ -115,7 +114,7 @@ class NoteMarkdownFragmentMenuTest {
         setEditorNote(activity, note)
 
         val menu = createAndPrepareMenu(activity)
-        assertEquals("All note_editor items should be inflated", 12, menu.size())
+        assertEquals("All note_editor items should be inflated", 13, menu.size())
 
         val info = menu.findItem(R.id.menu_info)!!
         assertTrue("Info is visible in Preview", info.isVisible)

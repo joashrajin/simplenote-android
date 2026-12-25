@@ -8,11 +8,13 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_COUNT
 import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_START
 import com.automattic.simplenote.widgets.InNoteFindBarView
+import java.util.concurrent.Executor
 
 class InNoteFindController(
     private val findBar: InNoteFindBarView,
     private val debounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS,
-    private val handler: Handler = Handler(Looper.getMainLooper())
+    private val handler: Handler = Handler(Looper.getMainLooper()),
+    private val searchExecutor: Executor = Executor { Thread(it).start() }
 ) {
     interface EditFindTarget {
         fun getEditableText(): CharSequence?
@@ -44,6 +46,7 @@ class InNoteFindController(
     private var staticMatchIndex = 0
     private var staticMatchesCleared = false
     private var pendingSearchRunnable: Runnable? = null
+    private var searchGeneration = 0
 
     init {
         findBar.setListener(object : InNoteFindBarView.Listener {
@@ -364,6 +367,7 @@ class InNoteFindController(
     private fun cancelPendingSearch() {
         pendingSearchRunnable?.let { handler.removeCallbacks(it) }
         pendingSearchRunnable = null
+        searchGeneration++
     }
 
     private fun executeSearch(scrollToActive: Boolean, preserveIndex: Boolean) {
@@ -387,30 +391,58 @@ class InNoteFindController(
                 findBar.updateMatchStatus(if (total > 0) previewActiveIndex + 1 else 0, total)
             }
         } else {
-            val text = editTarget?.getEditableText() ?: ""
-            val found = findMatches(text, query)
-            matches = found
-            if (found.isEmpty()) {
-                activeIndex = 0
-                editTarget?.clearInteractiveFindHighlights()
-                findBar.updateMatchStatus(0, 0)
-            } else {
-                activeIndex = if (preserveIndex) {
-                    activeIndex.coerceIn(0, found.lastIndex)
-                } else {
-                    0
+            searchText(scrollToActive, preserveIndex)
+        }
+    }
+
+    private fun searchText(scrollToActive: Boolean, preserveIndex: Boolean) {
+        val generation = ++searchGeneration
+        val text = editTarget?.getEditableText() ?: ""
+        if (text.length <= MAX_CHARS_SEARCHED_AT_ONCE) {
+            showMatches(findMatches(text, query), scrollToActive, preserveIndex)
+            return
+        }
+
+        val snapshot = text.toString()
+        val searched = query
+        searchExecutor.execute {
+            val found = findMatches(snapshot, searched)
+            handler.post {
+                if (generation == searchGeneration) {
+                    showMatches(found, scrollToActive, preserveIndex)
                 }
-                editTarget?.applyInteractiveFindHighlights(found, activeIndex)
-                if (scrollToActive) {
-                    editTarget?.scrollToCharacterOffset(found[activeIndex].first)
-                }
-                findBar.updateMatchStatus(activeIndex + 1, found.size)
             }
+        }
+    }
+
+    private fun showMatches(found: List<IntRange>, scrollToActive: Boolean, preserveIndex: Boolean) {
+        matches = found
+        if (found.isEmpty()) {
+            activeIndex = 0
+            editTarget?.clearInteractiveFindHighlights()
+            findBar.updateMatchStatus(0, 0)
+        } else {
+            activeIndex = if (preserveIndex) {
+                activeIndex.coerceIn(0, found.lastIndex)
+            } else {
+                0
+            }
+            editTarget?.applyInteractiveFindHighlights(found, activeIndex)
+            if (scrollToActive) {
+                editTarget?.scrollToCharacterOffset(found[activeIndex].first)
+            }
+            findBar.updateMatchStatus(activeIndex + 1, found.size)
         }
     }
 
     companion object {
         const val DEFAULT_DEBOUNCE_MILLIS = 150L
+
+        // About as many as the note list's search can return.
+        private const val MAX_MATCHES = 8_000
+
+        // A longer note is searched off the main thread.
+        private const val MAX_CHARS_SEARCHED_AT_ONCE = 20_000
         private const val STATE_FIND_OPEN = "IN_NOTE_FIND_OPEN"
         private const val STATE_FIND_QUERY = "IN_NOTE_FIND_QUERY"
         private const val STATE_FIND_ACTIVE_INDEX = "IN_NOTE_FIND_ACTIVE_INDEX"
@@ -425,7 +457,7 @@ class InNoteFindController(
             }
             val result = ArrayList<IntRange>()
             var searchStart = 0
-            while (searchStart <= text.length - query.length) {
+            while (result.size < MAX_MATCHES && searchStart <= text.length - query.length) {
                 val found = text.indexOf(query, startIndex = searchStart, ignoreCase = true)
                 if (found < 0) {
                     break

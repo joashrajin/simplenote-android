@@ -18,6 +18,7 @@ import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -120,6 +121,41 @@ class InNoteFindBarIntegrationTest {
         finishScroll(scrollView)
         assertEquals("3 of 3", matchCount().text.toString())
     }
+
+    @Test
+    fun movingBetweenMatchesLeavesTheOtherHighlightsInPlace() {
+        controller.get().openInNoteFind()
+        queryInput().setText("roadmap")
+        advanceDebounce()
+        val thirdMatch = content.lastIndexOf("ROADMAP")
+        fun highlightOfTheThirdMatch() =
+            editor()!!.text.getSpans(thirdMatch, thirdMatch + 1, BackgroundColorSpan::class.java).single()
+        val before = highlightOfTheThirdMatch()
+
+        controller.get().findViewById<View>(R.id.button_next).performClick()
+
+        assertEquals("2 of 3", matchCount().text.toString())
+        assertSame(before, highlightOfTheThirdMatch())
+    }
+
+    @Test
+    fun everyMatchIsHighlightedWhenThereAreMoreThanOneBatchAndClosingRemovesThem() {
+        editor()!!.text.insert(0, "zq ".repeat(1_000))
+        controller.get().openInNoteFind()
+
+        queryInput().setText("zq")
+        advanceDebounce()
+
+        assertEquals("1 of 1000", matchCount().text.toString())
+        assertEquals(1_000, highlightCount())
+
+        controller.get().findViewById<View>(R.id.button_close_find).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, highlightCount())
+    }
+
+    private fun highlightCount() =
+        editor()!!.text.getSpans(0, editor()!!.text.length, BackgroundColorSpan::class.java).size
 
     @Test
     fun typingAndCheckboxTogglePreserveInteractiveFindAndRematch() {

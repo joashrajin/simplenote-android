@@ -4,6 +4,8 @@ import android.app.Application
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Parcelable
+import android.util.SparseArray
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.widget.EditText
@@ -216,6 +218,89 @@ class InNoteFindControllerTest {
         assertEquals("alpha", restored.getQuery())
         assertEquals(1, restored.getActiveIndex())
         assertEquals("2 of 3", restoredBar.findViewById<TextView>(R.id.find_match_count).text.toString())
+    }
+
+    @Test
+    fun findMatchesStopsWhereTheNoteListSearchStops() {
+        assertEquals(8_000, InNoteFindController.findMatches("e".repeat(10_000), "e").size)
+    }
+
+    @Test
+    fun aLongNoteIsSearchedOffTheMainThread() {
+        val searches = mutableListOf<Runnable>()
+        val longNoteController = controllerWithQueuedSearches(searches)
+        editTarget.text = "a".repeat(30_000) + " alpha"
+
+        longNoteController.open(focusInput = false)
+        queryInput().setText("alpha")
+        advanceDebounce()
+
+        assertEquals("0 of 0", matchCount().text.toString())
+        searches.removeAt(0).run()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("1 of 1", matchCount().text.toString())
+    }
+
+    @Test
+    fun aSearchThatEndsAfterTheBarIsClosedIsDropped() {
+        val searches = mutableListOf<Runnable>()
+        val longNoteController = controllerWithQueuedSearches(searches)
+        editTarget.text = "a".repeat(30_000) + " alpha"
+        longNoteController.open(focusInput = false)
+        queryInput().setText("alpha")
+        advanceDebounce()
+
+        longNoteController.close()
+        searches.removeAt(0).run()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("0 of 0", matchCount().text.toString())
+        assertTrue(editTarget.lastMatches.isEmpty())
+    }
+
+    private fun controllerWithQueuedSearches(searches: MutableList<Runnable>) =
+        InNoteFindController(findBar, searchExecutor = { searches.add(it) }).apply {
+            editTarget = this@InNoteFindControllerTest.editTarget
+        }
+
+    @Test
+    fun restoredViewStateDoesNotRestartTheSearchAtTheFirstMatch() {
+        controller.open(focusInput = false)
+        queryInput().setText("alpha")
+        advanceDebounce()
+        nextButton().performClick()
+
+        val restoredBar = restoreAsAfterARebuild()
+
+        assertEquals("2 of 3", restoredBar.findViewById<TextView>(R.id.find_match_count).text.toString())
+    }
+
+    @Test
+    fun restoredViewStateKeepsTheCountOfTheNoteListSearch() {
+        controller.setStaticMatchOffsets("0 0 0 5 0 0 11 5")
+        nextButton().performClick()
+
+        val restoredBar = restoreAsAfterARebuild()
+
+        assertEquals("2 of 2", restoredBar.findViewById<TextView>(R.id.find_match_count).text.toString())
+    }
+
+    // As an activity does it: its own state first in onCreate, then the views' state.
+    private fun restoreAsAfterARebuild(): InNoteFindBarView {
+        val outState = Bundle()
+        controller.saveState(outState)
+        val viewState = SparseArray<Parcelable>()
+        findBar.saveHierarchyState(viewState)
+
+        val restoredBar = InNoteFindBarView(findBar.context).apply { visibility = View.GONE }
+        InNoteFindController(restoredBar).apply {
+            editTarget = FakeEditTarget(this@InNoteFindControllerTest.editTarget.text)
+            restoreState(outState)
+            onNoteLoaded()
+        }
+        restoredBar.restoreHierarchyState(viewState)
+        advanceDebounce()
+        return restoredBar
     }
 
     private fun advanceDebounce() {

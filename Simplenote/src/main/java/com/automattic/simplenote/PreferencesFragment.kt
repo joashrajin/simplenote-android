@@ -80,6 +80,9 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     // A transfer holds this only weakly, so it has to live as long as the fragment.
     private val transferScreen = SettingsTransfers.Screen(::showTransferMessage)
 
+    // Nothing else holds a Snackbar that waits for another one to go, and a collected one is never shown.
+    private var transferSnackbar: Snackbar? = null
+
     // Registered as properties so they exist before the fragment is STARTED. The document intents are built by
     // hand rather than through OpenDocument/CreateDocument, which would drop CATEGORY_OPENABLE.
     private val loginLauncher = registerForActivityResult(StartActivityForResult()) { }
@@ -342,6 +345,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         deleteAccountDialog?.dismiss()
         deleteAccountDialog = null
         renderedDeleteAccountState = null
+        transferSnackbar = null
         super.onDestroyView()
     }
 
@@ -617,6 +621,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         if (retry != null) {
             snackbar.setAction(R.string.try_again) { launchPicker(retry) }
         }
+        transferSnackbar = snackbar
         snackbar.show()
         return true
     }

@@ -81,7 +81,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -988,6 +990,25 @@ class PreferencesFragmentTest {
     }
 
     @Test
+    fun aMessageThatWaitsForAnotherOneIsStillShownAfterACollection() {
+        launch()
+        val fragment = activity.supportFragmentManager.fragments.filterIsInstance<PreferencesFragment>().single()
+        showTransferMessage(fragment, "first")
+        idle()
+        assertEquals("first", settings.snackbarText())
+
+        showTransferMessage(fragment, "second")
+        // Messages in the main thread's queue hold it at first, and nothing does while the first one slides away.
+        val looper = shadowOf(Looper.getMainLooper())
+        while (!looper.isIdle) {
+            looper.runOneTask()
+            collectGarbage()
+        }
+
+        assertEquals("second", settings.snackbarText())
+    }
+
+    @Test
     fun importResultReportsEachImportFailure() {
         launch()
         val failures = listOf(
@@ -1667,6 +1688,25 @@ class PreferencesFragmentTest {
         on { isDeleted } doReturn deleted
         on { this.isNew } doReturn isNew
         on { isModified } doReturn modified
+    }
+
+    private fun showTransferMessage(fragment: PreferencesFragment, text: String) {
+        ReflectionHelpers.callInstanceMethod<Boolean>(
+            fragment,
+            "showTransferMessage",
+            ReflectionHelpers.ClassParameter.from(
+                SettingsTransfers.Message::class.java,
+                SettingsTransfers.Message(text),
+            ),
+        )
+    }
+
+    private fun collectGarbage() {
+        val collected = WeakReference(Any())
+        while (collected.get() != null) {
+            System.gc()
+            Thread.sleep(10)
+        }
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()

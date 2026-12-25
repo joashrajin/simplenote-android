@@ -47,6 +47,9 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
     companion object {
         const val ARG_ITEM_ID = "item_id"
 
+        private const val WARM_UP_DELAY_MILLIS = 500L
+        private var sIsPreviewWarm = false
+
         private const val CONTENT_SECURITY_POLICY = "<meta http-equiv=\"Content-Security-Policy\" content=\"" +
                 "default-src 'none'; img-src http: https: data:; style-src 'unsafe-inline'; " +
                 "form-action 'none'; base-uri 'none'\">\n"
@@ -92,6 +95,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
     private var mLastRenderedInput: Pair<String, String>? = null
     private var mInFlightInput: Pair<String, String>? = null
     private var mIsPreviewDirty = false
+    private var mIsWarmUpPage = false
     private var mPendingMarkdownText: String? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
@@ -108,6 +112,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                 mNoteEditorStreams.loadNote(key) { note ->
                     mNote = note
                     activity?.invalidateMenu()
+                    note?.let { warmUpPreview(it) }
                 }
             }
         }
@@ -129,6 +134,11 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
             mMarkdown?.webViewClient = object : PreviewWebViewClient(requireActivity()) {
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
+                    // The warm-up page has no saved place to go back to. A WebView reports it like any other page.
+                    if (mIsWarmUpPage) {
+                        mIsWarmUpPage = false
+                        return
+                    }
 
                     Handler(Looper.getMainLooper()).postDelayed({
                         mNote?.let { note ->
@@ -159,6 +169,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         mRenderJob = null
         mInFlightInput = null
         mLastRenderedInput = null
+        mIsWarmUpPage = false
         if (::mNoteEditorStreams.isInitialized) {
             mNoteEditorStreams.stopChangeCollection()
         }
@@ -232,6 +243,25 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         )
     }
 
+    // The first page a WebView loads in a process is much slower than later ones, so an opened Markdown note pays
+    // for that with an empty page before Preview is asked for.
+    private fun warmUpPreview(note: Note) {
+        val markdown = mMarkdown ?: return
+        // Styled like a real page, so a dark theme has no white page to show before the first one.
+        val page = "<html><head>${mCss ?: return}</head><body></body></html>"
+        if (sIsPreviewWarm || !note.isMarkdownEnabled) return
+        markdown.postDelayed({
+            Looper.myQueue().addIdleHandler {
+                if (!sIsPreviewWarm && mMarkdown === markdown && mLastRenderedInput == null && mRenderJob == null) {
+                    sIsPreviewWarm = true
+                    mIsWarmUpPage = true
+                    markdown.loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
+                }
+                false
+            }
+        }, WARM_UP_DELAY_MILLIS)
+    }
+
     private fun checkWebView() {
         // When a WebView is installed and mMarkdown is null, a WebView was not installed when the
         // fragment was created.  So, open the note again to show the markdown preview.
@@ -303,6 +333,7 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                 return@launch
             }
             mLastRenderedInput = input
+            mIsWarmUpPage = false
             markdown.loadDataWithBaseURL(null, formattedContent, "text/html", "utf-8", null)
         }
     }

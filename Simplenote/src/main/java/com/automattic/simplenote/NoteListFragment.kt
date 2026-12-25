@@ -87,6 +87,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     internal lateinit var mNotesAdapter: NoteListAdapter
     private var actionMode: ActionMode? = null
+    private var isDetachingActionModeForDestroyView = false
     var rootView: View? = null
         private set
     private var emptyView: LinearLayout? = null
@@ -142,7 +143,9 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private var renamedTag: NoteFilter? = null
     private var renamedFrom: NoteFilter? = null
     private var markedNoteKeys: Set<String> = emptySet()
-    private val selectedKeys = linkedSetOf<String>()
+
+    // The ViewModel's own set, so it changes with every change made there.
+    private var selectedKeys: Set<String> = emptySet()
 
     /**
      * The search string the delivered snapshot was built against, never the live query text.
@@ -189,11 +192,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
 
         if (actionMode == null) {
-            selectedKeys.clear()
-            selectedKeys.add(item.simperiumKey)
+            mViewModel.startSelection(item.simperiumKey)
             actionMode = requireActivity().startActionMode(this)
             if (actionMode == null) {
-                selectedKeys.clear()
+                mViewModel.clearSelection()
                 return false
             }
             updateActionModeTitle()
@@ -210,10 +212,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     private fun toggleNoteSelection(simperiumKey: String) {
-        if (!selectedKeys.remove(simperiumKey)) {
-            selectedKeys.add(simperiumKey)
-        }
-
+        mViewModel.toggleSelection(simperiumKey)
         if (selectedKeys.isEmpty()) {
             actionMode?.finish()
             return
@@ -267,8 +266,13 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     private fun configureBulkEditMenu(menu: Menu) {
         val restores = isRestoreOffered()
         val holdsTrashed = restores || currentItems.any { it.simperiumKey in selectedKeys && it.isDeleted }
+        val allPinned = isWholeSelectionPinned()
         menu.findItem(R.id.menu_link)?.isVisible = !holdsTrashed
-        menu.findItem(R.id.menu_pin)?.isVisible = !holdsTrashed
+        menu.findItem(R.id.menu_pin)?.apply {
+            isVisible = !holdsTrashed
+            setTitle(if (allPinned) R.string.unpin_from_top else R.string.pin_to_top)
+            setIcon(if (allPinned) R.drawable.ic_unpin_24dp else R.drawable.ic_pinned_24dp)
+        }
         menu.findItem(R.id.menu_trash)?.apply {
             isVisible = true
             setTitle(if (restores) R.string.restore else R.string.trash)
@@ -276,6 +280,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         }
         menu.findItem(R.id.menu_delete)?.isVisible = isWholeSelectionTrashed()
         DrawableUtils.tintMenuWithAttribute(requireActivity(), menu, R.attr.colorPrimary)
+    }
+
+    private fun isWholeSelectionPinned(): Boolean {
+        val selected = currentItems.filter { it.simperiumKey in selectedKeys }
+        return selected.isNotEmpty() && selected.all { it.isPinned }
     }
 
     private fun isWholeSelectionTrashed(): Boolean {
@@ -318,14 +327,15 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     private fun pinSelectedNotes() {
+        val allPinned = isWholeSelectionPinned()
         val notesToPin = mutableListOf<String>()
         val notesToUnpin = mutableListOf<String>()
 
         for (note in currentItems) {
             if (selectedKeys.contains(note.simperiumKey)) {
-                if (note.isPinned) {
+                if (allPinned) {
                     notesToUnpin.add(note.simperiumKey)
-                } else {
+                } else if (!note.isPinned) {
                     notesToPin.add(note.simperiumKey)
                 }
             }
@@ -359,6 +369,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             val activity = getActivity()
             if (activity is NotesActivity && notesToTrash.isNotEmpty()) {
                 activity.showUndoBarWithNoteIds(notesToTrash)
+            } else if (notesToRestore.isNotEmpty()) {
+                callbacks.onNotesRestored(notesToRestore)
             }
 
             if (!isDetached && isAdded) {
@@ -634,8 +646,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     override fun onDestroyActionMode(mode: ActionMode) {
         callbacks.onActionModeDestroyed()
         actionMode = null
-        selectedKeys.clear()
         val activity = getActivity()
+        if (isDetachingActionModeForDestroyView || activity?.isChangingConfigurations == true) {
+            return
+        }
+        mViewModel.clearSelection()
         if (activity != null) {
             setActivateOnItemClick(DisplayUtils.isLargeScreenLandscape(activity))
             if (pendingSelectedNoteId == null && activity is NotesActivity) {
@@ -651,6 +666,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(requireContext()))
         AppLog.add(Type.SCREEN, "Created (NoteListFragment)")
         mViewModel = ViewModelProvider(this)[NoteListViewModel::class.java]
+        selectedKeys = mViewModel.currentSelectedKeys
 
         if (savedInstanceState != null) {
             mViewModel.stopSearching()
@@ -733,7 +749,10 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             override fun supportsPredictiveItemAnimations() = false
         }
         mNotesAdapter = NoteListAdapter(activity, this)
-        recyclerView.adapter = mNotesAdapter
+        // After a restore the adapter waits for the rows, as a layout without them drops the saved place.
+        if (savedInstanceState == null) {
+            recyclerView.adapter = mNotesAdapter
+        }
 
         if (DisplayUtils.isLargeScreenLandscape(activity)) {
             setActivateOnItemClick(true)
@@ -770,7 +789,16 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     override fun onDestroyView() {
-        actionMode?.finish()
+        val activeMode = actionMode
+        if (activeMode != null) {
+            isDetachingActionModeForDestroyView = true
+            try {
+                activeMode.finish()
+            } finally {
+                isDetachingActionModeForDestroyView = false
+                actionMode = null
+            }
+        }
         loadingView?.removeCallbacks(showLoading)
         loadingView = null
         super.onDestroyView()
@@ -997,6 +1025,12 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         if (isShownAnew && (hasGivenWay || maxOf(mNotesAdapter.itemCount, currentItems.size) > LONG_LIST_ROWS)) {
             swapOutRows()
         }
+        // All of them: a place further down than the first rows of a list would be lost too.
+        if (list?.adapter == null && currentItems.isNotEmpty() && !update.isPartial) {
+            // First rows it still holds would be what is laid out, until the comparison with all of them ends.
+            mNotesAdapter.submitList(null)
+            list?.adapter = mNotesAdapter
+        }
         submitAdapterRows()
         returnFocus()
     }
@@ -1021,11 +1055,18 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         for (item in currentItems) {
             validKeys.add(item.simperiumKey)
         }
-        selectedKeys.retainAll(validKeys)
+        mViewModel.pruneSelection(validKeys)
 
         if (actionMode != null) {
             if (selectedKeys.isEmpty()) {
                 actionMode?.finish()
+            } else {
+                updateActionModeTitle()
+            }
+        } else if (selectedKeys.isNotEmpty() && isAdded) {
+            actionMode = requireActivity().startActionMode(this)
+            if (actionMode == null) {
+                mViewModel.clearSelection()
             } else {
                 updateActionModeTitle()
             }
@@ -1523,6 +1564,8 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             isMarkdownEnabled: Boolean,
             isPreviewEnabled: Boolean,
         )
+
+        fun onNotesRestored(noteIds: List<String>) {}
     }
 
     private fun showPopupMenuAtPosition(view: View, noteItem: NoteListItem) {

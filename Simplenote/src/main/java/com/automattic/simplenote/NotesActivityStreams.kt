@@ -298,6 +298,18 @@ class NotesActivityStreams(
         }
     }
 
+    /** The undo-bar re-trash: every key rides one setTrashed pass with per-key-skip semantics. */
+    fun trashNotes(keys: List<String>, onComplete: Runnable) {
+        scope.launch {
+            withContext(NonCancellable) {
+                notesRepository.setTrashed(keys, true)
+            }
+            if (isActive) {
+                onComplete.run()
+            }
+        }
+    }
+
     /** Complete each accepted preview repository handoff in order after the owning activity is destroyed. */
     fun setPreviewEnabled(key: String, enabled: Boolean) {
         scope.launch {

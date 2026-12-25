@@ -121,11 +121,12 @@ class WidgetRefreshBenchmarkTest {
 
         // Execute bounded NoteListWidgetFactory.onDataSetChanged() against the real 1,000-note SQLite DB.
         var actualCopiedRows = 0
-        val boundedRequest = WidgetStreams.widgetListRequest(baseContext, NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES)
+        val boundedRequest =
+            WidgetStreams.widgetListRequest(baseContext, limit = NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES)
         mockStatic(WidgetStreams::class.java).use { streams ->
             streams.`when`<NotesRepository> { WidgetStreams.notesRepository(baseContext) }.thenReturn(realRepo)
             streams.`when`<NoteSearchRequest> {
-                WidgetStreams.widgetListRequest(baseContext, NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES)
+                WidgetStreams.widgetListRequest(baseContext, limit = NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES)
             }.thenReturn(boundedRequest)
             streams.`when`<NoteQueryResult> { WidgetStreams.searchBlocking(anyOrNull(), anyOrNull()) }
                 .thenAnswer { call -> runBlocking { realRepo.search(call.getArgument(1)) } }

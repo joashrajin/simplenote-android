@@ -41,6 +41,13 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
         }
     }
 
+    private fun notifyQueueUpdate(changedEntityIds: Set<String?>) {
+        if (changedEntityIds.isEmpty()) return
+        for (listener in listeners) {
+            listener.onQueueUpdate(changedEntityIds, this)
+        }
+    }
+
     private fun notifyRemove(entityId: String?) {
         for (listener in listeners) {
             listener.onRemove(entityId)
@@ -86,9 +93,9 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
                 unsyncedKeys.addAll(queued)
             }
 
-            for (entityId in changed) {
-                Log.d(TAG, "updateIsSynced: $entityId (${isSynced(entityId)})")
-                notifyUpdate(entityId)
+            if (changed.isNotEmpty()) {
+                Log.d(TAG, "updateIsSynced: ${changed.size} keys changed")
+                notifyQueueUpdate(changed)
             }
         }
 
@@ -138,6 +145,11 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
     interface SyncTimeListener {
         fun onRemove(entityId: String?)
         fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean)
+        fun onQueueUpdate(changedEntityIds: Set<String?>, syncTimes: SyncTimes<*>) {
+            for (entityId in changedEntityIds) {
+                onUpdate(entityId, syncTimes.getLastSyncTime(entityId), syncTimes.isSynced(entityId))
+            }
+        }
     }
 
     companion object {

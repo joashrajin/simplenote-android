@@ -54,7 +54,7 @@ class NoteListWidgetFactoryBulkChangeTest {
         streams = mockStatic(WidgetStreams::class.java)
         streams.`when`<NotesRepository> { WidgetStreams.notesRepository(context) }.thenReturn(repository)
         streams.`when`<NoteSearchRequest> {
-            WidgetStreams.widgetListRequest(context, NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES)
+            WidgetStreams.widgetListRequest(context, limit = NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES)
         }.thenReturn(request)
         streams.`when`<NoteQueryResult> { WidgetStreams.searchBlocking(anyOrNull(), anyOrNull()) }.thenAnswer { call ->
             when (val result = runBlocking { repository.search(call.getArgument(1)) }) {

@@ -184,12 +184,13 @@ class NoteListWidgetFactoryRemoteViewsTest {
         val repository = mock<NotesRepository>()
         val requestCaptor = argumentCaptor<NoteSearchRequest>()
         val factory = NoteListWidgetFactory(context, Intent())
-        val boundedRequest = WidgetStreams.widgetListRequest(context, NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES)
+        val boundedRequest =
+            WidgetStreams.widgetListRequest(context, limit = NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES)
 
         mockStatic(WidgetStreams::class.java).use { streams ->
             streams.`when`<NotesRepository> { WidgetStreams.notesRepository(context) }.doReturn(repository)
             streams.`when`<NoteSearchRequest> {
-                WidgetStreams.widgetListRequest(context, NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES)
+                WidgetStreams.widgetListRequest(context, limit = NoteListWidgetFactory.MAX_LIST_WIDGET_NOTES)
             }.doReturn(boundedRequest)
             streams.`when`<NoteQueryResult> { WidgetStreams.searchBlocking(anyOrNull(), anyOrNull()) }
                 .doReturn(NoteQueryResult.Notes(cursor, null))

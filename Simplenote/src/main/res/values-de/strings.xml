@@ -49,7 +49,6 @@ Language: de
     <string name="shared_with">Geteilt mit</string>
     <string name="tag_error_collaborator">Schlagwörter können keine E-Mails sein</string>
     <string name="tag_added_as_collaborator">%1$s wurde zur Zusammenarbeit hinzugefügt.</string>
-    <string name="invalid_tag">Ungültiges Schlagwort</string>
     <string name="simperium_okay">Gut</string>
     <string name="simperium_account_verification_message">Du musst deine E-Mail-Adresse bestätigen, bevor du dich bei deinem Konto anmeldest.</string>
     <string name="simperium_account_verification">Kontobestätigung erforderlich</string>
@@ -165,13 +164,10 @@ Language: de
     <string name="item_action_toggle_checklist_error">Wähle eine Notiz aus, um die Checkliste umzuschalten.</string>
     <string name="item_action_toggle_checklist_edit_error">Wähle den Tab „Bearbeiten“ aus, um die Checkliste umzuschalten.</string>
     <string name="item_action_show_share_error">Wähle eine Notiz aus, um die Teilen-Funktion anzuzeigen.</string>
-    <string name="item_action_show_share_edit_error">Wähle den Tab „Bearbeiten“ aus, um die Teilen-Funktion anzuzeigen.</string>
     <string name="item_action_show_share">Teilen-Funktion anzeigen</string>
     <string name="item_action_show_information_error">Wähle eine Notiz aus, um Informationen anzuzeigen.</string>
-    <string name="item_action_show_information_edit_error">Wähle den Tab „Bearbeiten“ aus, um Informationen anzuzeigen.</string>
     <string name="item_action_show_information">Informationen anzeigen</string>
     <string name="item_action_show_history_error">Wähle eine Notiz aus, um den Verlauf anzuzeigen.</string>
-    <string name="item_action_show_history_edit_error">Wähle den Tab „Bearbeiten“ aus, um den Verlauf anzuzeigen.</string>
     <string name="item_action_show_history">Verlauf anzeigen</string>
     <string name="item_action_open_search">Suche öffnen</string>
     <string name="action">Aktion</string>

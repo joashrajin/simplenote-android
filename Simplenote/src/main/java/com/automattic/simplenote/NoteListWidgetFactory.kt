@@ -109,7 +109,7 @@ class NoteListWidgetFactory(
         // what lets the blocking bridge stand in for the legacy synchronous query.
         val loaded = try {
             val repository = WidgetStreams.notesRepository(context)
-            val request = WidgetStreams.widgetListRequest(context, MAX_LIST_WIDGET_NOTES)
+            val request = WidgetStreams.widgetListRequest(context, limit = MAX_LIST_WIDGET_NOTES)
             val limit = request?.limit
             readAgainWhileRowsChange(retryDelayMillis) {
                 val result = WidgetStreams.searchBlocking(repository, request)

@@ -16,6 +16,7 @@ import com.automattic.simplenote.utils.PrefUtils
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
@@ -74,10 +75,8 @@ object WidgetStreams {
         repository: NotesRepository,
         request: NoteSearchRequest,
         onResult: Consumer<NoteQueryResult>,
-    ) {
-        owner.lifecycleScope.launch {
-            onResult.accept(repository.search(request))
-        }
+    ): Job = owner.lifecycleScope.launch {
+        onResult.accept(repository.search(request))
     }
 
     /**
@@ -88,15 +87,26 @@ object WidgetStreams {
      */
     @JvmStatic
     @JvmOverloads
-    fun widgetListRequest(context: Context, limit: Int? = null): NoteSearchRequest =
-        widgetListRequest(PrefUtils.getIntPref(context, PrefUtils.PREF_SORT_ORDER), limit)
+    fun widgetListRequest(
+        context: Context,
+        rawSearch: String? = null,
+        limit: Int? = null,
+    ): NoteSearchRequest = widgetListRequest(
+        PrefUtils.getIntPref(context, PrefUtils.PREF_SORT_ORDER),
+        rawSearch,
+        limit,
+    )
 
     @JvmStatic
     @JvmOverloads
     @VisibleForTesting
-    fun widgetListRequest(sortPreference: Int, limit: Int? = null): NoteSearchRequest = NoteSearchRequest(
+    fun widgetListRequest(
+        sortPreference: Int,
+        rawSearch: String? = null,
+        limit: Int? = null,
+    ): NoteSearchRequest = NoteSearchRequest(
         filter = NoteFilter.AllNotes,
-        rawSearch = null,
+        rawSearch = rawSearch,
         sort = SortOrder.fromPreference(sortPreference),
         pinnedFirst = true,
         limit = limit,

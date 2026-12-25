@@ -49,7 +49,6 @@ Language: ru
     <string name="shared_with">Соавторы:</string>
     <string name="tag_error_collaborator">Тег не может быть адресом электронной почты</string>
     <string name="tag_added_as_collaborator">Пользователь %1$s добавлен как соавтор.</string>
-    <string name="invalid_tag">Недопустимый тег</string>
     <string name="simperium_okay">ОК</string>
     <string name="simperium_account_verification_message">Подтвердите свой адрес электронной почты перед входом в учётную запись.</string>
     <string name="simperium_account_verification">Требуется подтверждение учётной записи</string>
@@ -165,13 +164,10 @@ Language: ru
     <string name="item_action_toggle_checklist_error">Выберите заметку, чтобы включить контрольный список</string>
     <string name="item_action_toggle_checklist_edit_error">Выберите вкладку «Правка», чтобы включить контрольный список</string>
     <string name="item_action_show_share_error">Выберите заметку, чтобы показать список отправки</string>
-    <string name="item_action_show_share_edit_error">Выберите вкладку «Правка», чтобы показать список отправки</string>
     <string name="item_action_show_share">Показать список отправки</string>
     <string name="item_action_show_information_error">Выберите заметку, чтобы показать сведения</string>
-    <string name="item_action_show_information_edit_error">Выберите вкладку «Правка» , чтобы показать сведения</string>
     <string name="item_action_show_information">Показать сведения</string>
     <string name="item_action_show_history_error">Выберите заметку, чтобы показать историю</string>
-    <string name="item_action_show_history_edit_error">Выберите вкладку «Правка», чтобы показать историю</string>
     <string name="item_action_show_history">Показать историю</string>
     <string name="item_action_open_search">Открыть поиск</string>
     <string name="action">Действие</string>

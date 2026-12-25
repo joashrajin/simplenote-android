@@ -63,7 +63,6 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     internal lateinit var tagsRepository: TagsRepository
 
     private lateinit var analyticsSwitch: SwitchPreferenceCompat
-    private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
     private var unsyncedNotesCheck: Job? = null
     private var importNotesJob: Job? = null
 
@@ -287,18 +286,16 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     private fun showProgressDialogDeleteAccount() {
         val activity = activity ?: return
 
-        progressDialogFragment = SimplenoteProgressDialogFragment.newInstance(getString(R.string.requesting_message))
-            .also { it.show(activity.supportFragmentManager, SimplenoteProgressDialogFragment.TAG) }
+        SimplenoteProgressDialogFragment.show(
+            activity.supportFragmentManager,
+            getString(R.string.requesting_message)
+        )
     }
 
     private fun closeProgressDialogDeleteAccount() {
-        val dialog = progressDialogFragment
-            ?: activity?.supportFragmentManager?.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
-                as? SimplenoteProgressDialogFragment
-        if (dialog != null && !dialog.isHidden) {
-            dialog.dismiss()
-        }
-        progressDialogFragment = null
+        val activity = activity ?: return
+
+        SimplenoteProgressDialogFragment.dismiss(activity.supportFragmentManager)
     }
 
     private fun showDeleteAccountDialog() {

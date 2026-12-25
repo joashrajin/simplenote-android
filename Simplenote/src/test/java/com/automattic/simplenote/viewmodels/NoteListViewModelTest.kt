@@ -1,6 +1,7 @@
 package com.automattic.simplenote.viewmodels
 
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -1293,6 +1294,46 @@ class NoteListViewModelTest {
         whenever(cursor.getString(3)).thenAnswer { rows[index].matchedTitle }
         whenever(cursor.getString(4)).thenAnswer { rows[index].matchedContent }
         return cursor
+    }
+
+    @Test
+    fun selectionPersistsInSavedStateHandleAndRestoresInNewViewModel() {
+        val handle = SavedStateHandle()
+        val firstVm = NoteListViewModel(
+            notesRepository,
+            preferencesRepository,
+            tagsRepository,
+            coroutinesTestRule.testDispatcher,
+            handle,
+        )
+
+        firstVm.startSelection("note-1")
+        firstVm.toggleSelection("note-2")
+        assertEquals(setOf("note-1", "note-2"), firstVm.currentSelectedKeys)
+        assertEquals(
+            arrayListOf("note-1", "note-2"),
+            handle.get<ArrayList<String>>(NoteListViewModel.STATE_SELECTED_NOTE_KEYS),
+        )
+
+        val restoredVm = NoteListViewModel(
+            notesRepository,
+            preferencesRepository,
+            tagsRepository,
+            coroutinesTestRule.testDispatcher,
+            handle,
+        )
+        assertEquals(setOf("note-1", "note-2"), restoredVm.currentSelectedKeys)
+
+        restoredVm.pruneSelection(setOf("note-2", "note-3"))
+        assertEquals(setOf("note-2"), restoredVm.currentSelectedKeys)
+        assertEquals(
+            arrayListOf("note-2"),
+            handle.get<ArrayList<String>>(NoteListViewModel.STATE_SELECTED_NOTE_KEYS),
+        )
+
+        restoredVm.clearSelection()
+        assertTrue(restoredVm.currentSelectedKeys.isEmpty())
+        assertFalse(handle.contains(NoteListViewModel.STATE_SELECTED_NOTE_KEYS))
     }
 
     private class FakeNotesRepository : NotesRepository {

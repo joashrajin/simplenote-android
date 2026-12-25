@@ -2,6 +2,7 @@ package com.automattic.simplenote.viewmodels
 
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.automattic.simplenote.di.IoDispatcher
@@ -53,6 +54,7 @@ class NoteListViewModel @Inject constructor(
     private val preferencesRepository: PreferencesRepository,
     private val tagsRepository: TagsRepository,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
 
     private val _noteList = MutableLiveData<NoteListUpdate>()
@@ -63,6 +65,13 @@ class NoteListViewModel @Inject constructor(
 
     private val _searchScope = MutableLiveData<NoteFilter>(NoteFilter.AllNotes)
     val searchScope: LiveData<NoteFilter> = _searchScope
+
+    // Changed in place: the list holds this set.
+    private val selection = LinkedHashSet(
+        savedStateHandle.get<ArrayList<String>>(STATE_SELECTED_NOTE_KEYS).orEmpty(),
+    )
+    val currentSelectedKeys: Set<String>
+        get() = selection
 
     var filter: NoteFilter = NoteFilter.AllNotes
         private set
@@ -493,6 +502,38 @@ class NoteListViewModel @Inject constructor(
         }
     }
 
+    fun startSelection(key: String) {
+        selection.clear()
+        selection.add(key)
+        saveSelection()
+    }
+
+    fun toggleSelection(key: String) {
+        if (!selection.remove(key)) {
+            selection.add(key)
+        }
+        saveSelection()
+    }
+
+    fun clearSelection() {
+        selection.clear()
+        saveSelection()
+    }
+
+    fun pruneSelection(validKeys: Set<String>) {
+        if (selection.retainAll(validKeys)) {
+            saveSelection()
+        }
+    }
+
+    private fun saveSelection() {
+        if (selection.isEmpty()) {
+            savedStateHandle.remove<ArrayList<String>>(STATE_SELECTED_NOTE_KEYS)
+        } else {
+            savedStateHandle[STATE_SELECTED_NOTE_KEYS] = ArrayList(selection)
+        }
+    }
+
     fun pinNotes(notesToPin: List<String>, notesToUnpin: List<String>, onComplete: Runnable) {
         viewModelScope.launch {
             withContext(NonCancellable) {
@@ -530,6 +571,7 @@ class NoteListViewModel @Inject constructor(
     }
 
     companion object {
+        const val STATE_SELECTED_NOTE_KEYS = "selected_note_keys"
         const val MATCH_OFFSETS_COLUMN = "match_offsets"
         const val SEARCH_DEBOUNCE_MS = 150L
         // More than a screen holds.

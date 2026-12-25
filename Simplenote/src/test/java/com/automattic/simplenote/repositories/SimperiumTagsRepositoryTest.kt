@@ -5,7 +5,6 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.simperium.client.Bucket
 import com.simperium.client.Query
-import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -31,6 +30,7 @@ import org.mockito.kotlin.same
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Characterization tests pinning [SimperiumTagsRepository.suggestTags] to the exact query
@@ -272,7 +272,13 @@ class SimperiumTagsRepositoryTest {
 
     @Test
     fun navigationTagsRefreshesForEveryBucketChangeAndRemovesTheExactListeners() = runTest {
-        whenever(cursor.moveToNext()).thenReturn(false)
+        val cursors = arrayOf(
+            mockTagsCursor(),
+            mockTagsCursor(Tag("saved")),
+            mockTagsCursor(),
+            mockTagsCursor(Tag("remote")),
+        )
+        whenever(tagsBucket.searchObjects(any())).thenReturn(cursors[0], *cursors.drop(1).toTypedArray())
         val snapshots = mutableListOf<List<Tag>>()
         val job = backgroundScope.launch {
             repository.navigationTags(sortAlphabetically = false).take(4).toList(snapshots)
@@ -311,7 +317,9 @@ class SimperiumTagsRepositoryTest {
         val ioDispatcher = QueueingDispatcher()
         val queuedRepository = SimperiumTagsRepository(tagsBucket, notesBucket, ioDispatcher)
         clearInvocations(tagsBucket)
-        whenever(cursor.moveToNext()).thenReturn(false)
+        val initialCursor = mockTagsCursor()
+        val laterCursor = mockTagsCursor(Tag("later"))
+        whenever(tagsBucket.searchObjects(any())).thenReturn(initialCursor, laterCursor)
         val snapshots = mutableListOf<List<Tag>>()
         val job = backgroundScope.launch {
             queuedRepository.navigationTags(sortAlphabetically = false).take(2).toList(snapshots)
@@ -354,6 +362,71 @@ class SimperiumTagsRepositoryTest {
         job.join()
         assertEquals(2, snapshots.size)
         verify(tagsBucket, times(2)).searchObjects(any())
+    }
+
+    @Test
+    fun navigationTagsDeduplicatesConsecutiveIdenticalSnapshots() = runTest {
+        val cursors = arrayOf(
+            mockTagsCursor(Tag("work").apply { name = "work" }, Tag("zoo").apply { name = "zoo" }),
+            mockTagsCursor(Tag("work").apply { name = "work" }, Tag("zoo").apply { name = "zoo" }),
+            mockTagsCursor(Tag("work").apply { name = "work" }, Tag("zoo").apply { name = "zoo" }),
+            mockTagsCursor(Tag("work").apply { name = "Work" }, Tag("zoo").apply { name = "zoo" }),
+        )
+        whenever(tagsBucket.searchObjects(any())).thenReturn(cursors[0], *cursors.drop(1).toTypedArray())
+        val snapshots = mutableListOf<List<Tag>>()
+        val job = backgroundScope.launch {
+            repository.navigationTags(sortAlphabetically = false).take(2).toList(snapshots)
+        }
+        runCurrent()
+
+        val saveListener = argumentCaptor<Bucket.OnSaveObjectListener<Tag>>().run {
+            verify(tagsBucket).addOnSaveObjectListener(capture())
+            firstValue
+        }
+        val networkListener = argumentCaptor<Bucket.OnNetworkChangeListener<Tag>>().run {
+            verify(tagsBucket).addOnNetworkChangeListener(capture())
+            firstValue
+        }
+
+        // Two no-op bucket events return fresh Tag instances with identical (simperiumKey, name).
+        saveListener.onSaveObject(tagsBucket, Tag("work"))
+        runCurrent()
+        networkListener.onNetworkChange(tagsBucket, Bucket.ChangeType.MODIFY, "work")
+        runCurrent()
+        assertEquals(1, snapshots.size)
+
+        // A case-only rename with the same simperiumKey emits a new snapshot.
+        saveListener.onSaveObject(tagsBucket, Tag("work").apply { name = "Work" })
+        runCurrent()
+
+        job.join()
+        assertEquals(2, snapshots.size)
+        assertEquals(listOf("work", "zoo"), snapshots[0].map { it.name })
+        assertEquals(listOf("Work", "zoo"), snapshots[1].map { it.name })
+    }
+
+    @Test
+    fun navigationTagsEmitsWhenTagOrderChanges() = runTest {
+        val firstOrder = mockTagsCursor(Tag("alpha"), Tag("beta"))
+        val secondOrder = mockTagsCursor(Tag("beta"), Tag("alpha"))
+        whenever(tagsBucket.searchObjects(any())).thenReturn(firstOrder, secondOrder)
+        val snapshots = mutableListOf<List<Tag>>()
+        val job = backgroundScope.launch {
+            repository.navigationTags(sortAlphabetically = false).take(2).toList(snapshots)
+        }
+        runCurrent()
+
+        val saveListener = argumentCaptor<Bucket.OnSaveObjectListener<Tag>>().run {
+            verify(tagsBucket).addOnSaveObjectListener(capture())
+            firstValue
+        }
+        saveListener.onSaveObject(tagsBucket, Tag("beta"))
+        runCurrent()
+
+        job.join()
+        assertEquals(2, snapshots.size)
+        assertEquals(listOf("alpha", "beta"), snapshots[0].map { it.name })
+        assertEquals(listOf("beta", "alpha"), snapshots[1].map { it.name })
     }
 
     @Test
@@ -535,6 +608,17 @@ class SimperiumTagsRepositoryTest {
         assertEquals(listOf(2), items.map { it.noteCount })
         verify(interrupted).close()
         verify(complete).close()
+    }
+
+    private fun mockTagsCursor(vararg tags: Tag): Bucket.ObjectCursor<Tag> {
+        val tagsCursor = mock<Bucket.ObjectCursor<Tag>>()
+        var index = -1
+        whenever(tagsCursor.moveToNext()).thenAnswer {
+            index++
+            index < tags.size
+        }
+        whenever(tagsCursor.getObject()).thenAnswer { tags[index] }
+        return tagsCursor
     }
 
     private fun mockNotesCursor(notes: List<Note>): Bucket.ObjectCursor<Note> {

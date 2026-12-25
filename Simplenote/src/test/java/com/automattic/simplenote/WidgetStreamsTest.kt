@@ -36,4 +36,14 @@ class WidgetStreamsTest {
         assertEquals(SortOrder.CONTENT_ASC, WidgetStreams.widgetListRequest(PrefUtils.ALPHABETICAL_ASCENDING).sort)
         assertEquals(SortOrder.CONTENT_DESC, WidgetStreams.widgetListRequest(PrefUtils.ALPHABETICAL_DESCENDING).sort)
     }
+
+    @Test
+    fun widgetListRequestIncludesRawSearchWhenProvided() {
+        val request = WidgetStreams.widgetListRequest(PrefUtils.DATE_MODIFIED_DESCENDING, "groceries")
+
+        assertEquals(NoteFilter.AllNotes, request.filter)
+        assertEquals("groceries", request.rawSearch)
+        assertEquals(SortOrder.MODIFIED_DESC, request.sort)
+        assertTrue(request.pinnedFirst)
+    }
 }

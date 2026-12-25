@@ -90,7 +90,10 @@ class InNoteFindController(
         else -> staticMatchOffsets?.size ?: 0
     }
 
-    fun getCurrentStaticMatchByteOffset(): Int = staticMatchOffsets?.getOrNull(staticMatchIndex) ?: 0
+    fun getCurrentStaticMatchByteOffset(): Int = findCurrentStaticMatchByteOffset() ?: 0
+
+    /** Null without matches of a note list search. */
+    fun findCurrentStaticMatchByteOffset(): Int? = staticMatchOffsets?.getOrNull(staticMatchIndex)
 
     fun resetStaticMatchOffsets(matchOffsets: String?, scrollToCurrent: Boolean = true): Boolean {
         staticMatchesCleared = false

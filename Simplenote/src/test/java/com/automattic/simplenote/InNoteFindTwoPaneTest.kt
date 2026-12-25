@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
@@ -161,6 +162,25 @@ class InNoteFindTwoPaneTest {
 
         assertEquals("1 of 2", findBar.findViewById<TextView>(R.id.find_match_count).text.toString())
         assertEquals(lineTop(other.indexOf("milestone")), scrollView().scrollY)
+    }
+
+    @Test
+    fun aConfigurationChangeKeepsTheViewAtTheCurrentSearchMatch() {
+        val other = storeLongNote()
+        val matches = "1 0 ${other.indexOf("milestone")} 9 1 0 ${other.lastIndexOf("milestone")} 9"
+        editorFragment().setNote(LONG_NOTE_KEY, matches)
+        waitUntil("the pane shows the long note") { editorText() == other }
+        finishScroll()
+        editorFragment().requireView().findViewById<View>(R.id.button_next).performClick()
+        finishScroll()
+        val atSecondMatch = scrollView().scrollY
+
+        editorFragment().onConfigurationChanged(Configuration(application.resources.configuration))
+        editorFragment().requireView().viewTreeObserver.dispatchOnPreDraw()
+        finishScroll()
+
+        assertTrue(atSecondMatch > lineTop(other.indexOf("milestone")))
+        assertEquals(atSecondMatch, scrollView().scrollY)
     }
 
     private fun storeLongNote(): String {

@@ -817,7 +817,9 @@ class NoteEditorFragment :
             return getSearchMatchCharacterLocation(byteLocation)
         }
 
-        val byteLocation = MatchOffsetHighlighter.getFirstMatchByteLocation(mMatchOffsets)
+        // The pane's find bar can be past the first match, e.g. when the device turns.
+        val byteLocation = mTwoPaneFindController?.findCurrentStaticMatchByteOffset()
+            ?: MatchOffsetHighlighter.getFirstMatchByteLocation(mMatchOffsets)
         return getSearchMatchCharacterLocation(byteLocation)
     }
 

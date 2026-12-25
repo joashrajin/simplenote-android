@@ -33,12 +33,13 @@ import androidx.compose.ui.text.withStyle
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SettingsPrefsStore
+import com.automattic.simplenote.viewmodels.DeleteAccountUiState
 import com.automattic.simplenote.viewmodels.SettingsEvent
 import com.automattic.simplenote.viewmodels.SettingsPasscodeState
 import com.automattic.simplenote.viewmodels.SettingsUiState
 import org.wordpress.passcodelock.PasscodeSettingsController.FingerprintRow
 
-/** Rows that open something. The screen only sends these; whoever hosts it acts on them. */
+/** Taps that open something or answer a dialog. The screen only sends these; whoever hosts it acts on them. */
 sealed interface SettingsAction {
     data object SortOrderClicked : SettingsAction
 
@@ -78,6 +79,19 @@ sealed interface SettingsAction {
     data object SendLogsClicked : SettingsAction
 
     data object WebsiteClicked : SettingsAction
+
+    /** A list or unsynced-notes dialog closed, by a choice, a button or back. */
+    data object DialogDismissed : SettingsAction
+
+    data object LogOutAnywayClicked : SettingsAction
+
+    data object ExportUnsyncedNotesClicked : SettingsAction
+
+    data object DeleteAccountConfirmed : SettingsAction
+
+    data object DeleteAccountRetryClicked : SettingsAction
+
+    data object DeleteAccountDismissed : SettingsAction
 }
 
 /** Test tags, named after the preferences.xml keys the rows replace. */
@@ -139,7 +153,8 @@ internal val FontSizeChoices = listOf(
  * Compose port of the settings screen: the Notes, Tags, Appearance, Editor, Passcode Lock, Account,
  * Privacy and More sections in preferences.xml order. It is stateless: it draws [uiState], sends value
  * changes as [SettingsEvent]s and row clicks as [SettingsAction]s. [appLanguage] is the App language
- * summary (AppLanguage.currentLanguageName), passed in because it lives in AppCompatDelegate.
+ * summary (AppLanguage.currentLanguageName), passed in because it lives in AppCompatDelegate, and
+ * [deleteAccount] is DeleteAccountViewModel's state. [SettingsDialogs] draws the open dialog.
  *
  * Every row is composed, also the ones off screen. On large screens the rows keep to the content column.
  *
@@ -154,7 +169,9 @@ internal fun SettingsScreen(
     onAction: (SettingsAction) -> Unit,
     onNavigateUp: () -> Unit,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+    deleteAccount: DeleteAccountUiState = DeleteAccountUiState.Idle,
 ) {
+    SettingsDialogs(uiState, deleteAccount, onEvent, onAction)
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         // Every app style pins colorSurface to the window background the preference list showed.

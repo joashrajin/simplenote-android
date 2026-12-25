@@ -9,16 +9,25 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
@@ -30,8 +39,8 @@ import com.automattic.simplenote.R
  * Shared rows for the Compose settings screen, one per androidx.preference row type it replaces:
  * PreferenceCategory -> [SettingsCategoryHeader], Preference -> [SettingsActionRow],
  * ListPreference -> [SettingsValueRow], SwitchPreferenceCompat -> [SettingsSwitchRow], the red delete-account
- * Preference -> [SettingsDestructiveRow] and a running import or export -> [SettingsProgressRow].
- * Rows hold no state and open nothing: the screen owns the values.
+ * Preference -> [SettingsDestructiveRow], a running import or export -> [SettingsProgressRow] and a
+ * ListPreference's dialog -> [SettingsChoiceDialog]. None of them holds state: the screen owns the values.
  *
  * Every row expects to be composed inside [SimplenoteTheme].
  */
@@ -141,6 +150,57 @@ fun SettingsProgressRow(title: String, summary: String, modifier: Modifier = Mod
                 modifier = Modifier.size(24.dp).clearAndSetSemantics {},
                 strokeWidth = 2.dp,
             )
+        },
+    )
+}
+
+/** One of [options], by radio button. Tapping a row chooses it; the only button is Cancel. */
+@Composable
+internal fun SettingsChoiceDialog(
+    title: String,
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .testTag(SettingsDialogTags.TEXT)
+                    .selectableGroup()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                options.forEachIndexed { index, option ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(
+                                selected = index == selectedIndex,
+                                role = Role.RadioButton,
+                                onClick = { onSelect(index) },
+                            )
+                            .heightIn(min = 48.dp)
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = index == selectedIndex, onClick = null)
+                        Spacer(modifier = Modifier.width(RowHorizontalPadding))
+                        Text(
+                            text = option,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.cancel))
+            }
         },
     )
 }

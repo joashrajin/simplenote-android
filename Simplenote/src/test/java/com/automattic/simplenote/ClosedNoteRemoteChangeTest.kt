@@ -138,6 +138,20 @@ class ClosedNoteRemoteChangeTest {
     }
 
     @Test
+    fun aNoteDeletedForGoodElsewhereStaysDeleted() {
+        val app = deviceWithNote("Shopping\nbuy milk today")
+
+        app.editOffline("Shopping\nbuy bread today")
+        server.await { server.change(server.account(ACCOUNT), "note", KEY, null) }
+        app.reconnect()
+        app.waitUntil("the removal is received") { app.content(app.notes, KEY) == null }
+        app.awaitSleep("note")
+
+        // The merge has no part in a removal, and must not bring the note back.
+        assertEquals(null, app.content(app.notes, KEY))
+    }
+
+    @Test
     fun theNewNoteKeepsTheTagsAndMarkdownOfTheOldOne() {
         val app = deviceWithNote("buy milk today", tags = listOf("home", "friend@example.com"), isMarkdown = true)
 
@@ -166,7 +180,20 @@ class ClosedNoteRemoteChangeTest {
     }
 
     @Test
-    fun theOtherVersionIsStoredBeforeItReplacesThisOne() {
+    fun aSecondChangeInTheSameBatchKeepsAClashThatSimperiumCannotMerge() {
+        val app = deviceWithNote("Title\nbuy milk today")
+        val rewrite = "Title\n" + "Something else altogether. ".repeat(40)
+
+        app.editOffline("Title\nbuy bread today")
+        editElsewhere(rewrite)
+        editElsewhere("$rewrite\nand jam")
+        app.sync()
+
+        app.assertNotes("$rewrite\nand jam", "Title\nbuy bread today")
+    }
+
+    @Test
+    fun thisDevicesTextIsStoredInItsNewNoteBeforeTheNoteIsReplaced() {
         val app = deviceWithNote("Shopping\nbuy milk today")
         app.editOffline("Shopping\nbuy bread today")
         editElsewhere("Shopping\nbuy eggs today")
@@ -184,13 +211,12 @@ class ClosedNoteRemoteChangeTest {
         app.kill()
         assertEquals(listOf("Shopping\nbuy bread today"), keptThen)
 
+        // What the note then shows depends on what Simperium does first: it has stored the server's copy already.
         val restarted = newApp(context)
         restarted.start()
         restarted.sync()
 
-        val texts = listOf(restarted.note(KEY).content) + restarted.otherNotes().map { it.content }
-        assertTrue("$texts", "Shopping\nbuy eggs today" in texts)
-        assertTrue("$texts", "Shopping\nbuy bread today" in texts)
+        assertEquals(listOf("Shopping\nbuy bread today"), restarted.otherNotes().map { it.content })
     }
 
     @Test

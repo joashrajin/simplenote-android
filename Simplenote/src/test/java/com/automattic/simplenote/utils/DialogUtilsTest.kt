@@ -136,6 +136,50 @@ class DialogUtilsTest {
         assertEquals(expectedHex, messageView(dialog).text.toString())
     }
 
+    @Test
+    fun showsRetryAndCancelButtonsWithSupportLinkWhenRetryProvided() {
+        var retried = 0
+        var cancelled = 0
+
+        val dialog = DialogUtils.showDialogWithEmail(
+            context = activity,
+            message = activity.getString(R.string.error_ocurred_message),
+            onRetry = { retried++ },
+            onCancel = { cancelled++ },
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(dialog.isShowing)
+        val positive = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+        val negative = dialog.getButton(DialogInterface.BUTTON_NEGATIVE)
+        assertEquals(View.VISIBLE, positive.visibility)
+        assertEquals(View.VISIBLE, negative.visibility)
+        assertEquals(activity.getString(R.string.retry), positive.text.toString())
+        assertEquals(activity.getString(R.string.cancel), negative.text.toString())
+        assertEquals(LinkMovementMethod::class.java, messageView(dialog).movementMethod.javaClass)
+
+        val text = messageView(dialog).text as Spanned
+        val links = text.getSpans(0, text.length, URLSpan::class.java)
+        assertEquals(1, links.size)
+        assertEquals("mailto:support@simplenote.com", links[0].url)
+
+        positive.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, retried)
+        assertEquals(0, cancelled)
+
+        val secondDialog = DialogUtils.showDialogWithEmail(
+            context = activity,
+            message = activity.getString(R.string.error_ocurred_message),
+            onRetry = { retried++ },
+            onCancel = { cancelled++ },
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+        secondDialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, cancelled)
+    }
+
     private fun show(message: String): AlertDialog {
         DialogUtils.showDialogWithEmail(activity, message)
         shadowOf(Looper.getMainLooper()).idle()

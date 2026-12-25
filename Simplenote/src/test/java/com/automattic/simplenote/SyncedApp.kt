@@ -53,7 +53,8 @@ class SyncedApp(
                 client.buildChannelProvider(appId).also { sockets = it }
         }
         val simperium = Simperium.newClient("app", "key", if (isGuarded) backgroundWrites.guard(factory) else factory)
-        appBuckets = SimperiumBuckets(context, simperium, client::restoredKeys)
+        val writes = backgroundWrites.takeIf { isGuarded }
+        appBuckets = SimperiumBuckets(context, simperium, client::restoredKeys, writes)
         noteSyncTimes = appBuckets.noteSyncTimes
         buckets = listOf(appBuckets.notes, appBuckets.tags, appBuckets.preferences, appBuckets.account)
             .associateBy { it.name }

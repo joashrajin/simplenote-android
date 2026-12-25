@@ -762,12 +762,25 @@ class ChangesAfterLoginTest {
 
             app.assertSyncedWith(account)
             val requests = server.await { server.requestsByBucket().filterKeys { it in app.buckets } }
+                .mapValues { (_, sent) -> sent.map(::withoutWhatDiffersByRun) }
             // Simperium reads the changes from its database in no particular order.
             if (isRestarted) requests.mapValues { (_, sent) -> sent.take(1) + sent.drop(1).sorted() } else requests
         }
 
         assertEquals("buckets", 4, expected.size)
         assertEquals(expected, actual)
+    }
+
+    // A note made here, which keeps one side of a clash, has a random key and the time it was made.
+    private fun withoutWhatDiffersByRun(request: String): String {
+        if (!NEW_NOTE_CHANGE.containsMatchIn(request)) return request
+
+        val change = JSONObject(request.removePrefix("c:")).put("id", "new note")
+        change.getJSONObject("v").apply {
+            remove("creationDate")
+            remove("modificationDate")
+        }
+        return "c:$change"
     }
 
     /** Types on without a connection, after a second login that has sent "typed" and downloaded everything. */
@@ -973,6 +986,7 @@ class ChangesAfterLoginTest {
     }
 
     companion object {
+        val NEW_NOTE_CHANGE = Regex("^c:.*\"id\":\"[0-9a-f]{32}\"")
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val OLD_ACCOUNT = "old"
         private const val OTHER_ACCOUNT = "other"

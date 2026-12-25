@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.annotation.SuppressLint
 import android.content.Context
 import com.automattic.simplenote.models.Account
+import com.automattic.simplenote.models.ChangeThreadWrites
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteCountIndexer
 import com.automattic.simplenote.models.NoteTagger
@@ -32,6 +33,7 @@ class SimperiumBuckets internal constructor(
     context: Context,
     simperium: Simperium,
     restoredKeys: (bucketName: String) -> Set<String>,
+    changeThreadWrites: ChangeThreadWrites? = null,
     private val persistenceExecutor: ScheduledExecutorService,
     private val ownsExecutor: Boolean,
     debounceMillis: Long,
@@ -41,10 +43,12 @@ class SimperiumBuckets internal constructor(
         context: Context,
         simperium: Simperium,
         restoredKeys: (bucketName: String) -> Set<String> = { emptySet() },
+        changeThreadWrites: ChangeThreadWrites? = null,
     ) : this(
         context = context,
         simperium = simperium,
         restoredKeys = restoredKeys,
+        changeThreadWrites = changeThreadWrites,
         persistenceExecutor = defaultPersistenceExecutor(),
         ownsExecutor = true,
         debounceMillis = DEFAULT_FLUSH_DEBOUNCE_MILLIS,
@@ -72,7 +76,7 @@ class SimperiumBuckets internal constructor(
         try {
             val noteSchema = Note.Schema()
             notes = simperium.bucket(noteSchema)
-            NoteWriteQueue.attachTo(notes, noteSchema)
+            NoteWriteQueue.attachTo(notes, noteSchema, changeThreadWrites)
             notes.addListener(noteSyncTimes.bucketListener)
             // Simperium restores its queue while it builds the bucket, before anything listens to it.
             val unsent = restoredKeys(Note.BUCKET_NAME)

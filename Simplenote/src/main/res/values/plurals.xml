@@ -12,6 +12,11 @@
         <item quantity="other">@string/notes_trashed</item>
     </plurals>
 
+    <plurals name="restored_notes">
+        <item quantity="one">@string/note_restored</item>
+        <item quantity="other">@string/notes_restored</item>
+    </plurals>
+
     <plurals name="references_count">
         <item quantity="one">@string/references_one</item>
         <item quantity="other">@string/references_other</item>

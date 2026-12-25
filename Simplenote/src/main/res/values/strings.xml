@@ -138,6 +138,8 @@
     <string name="undo">Undo</string>
     <string name="note_deleted">Note trashed.</string>
     <string name="notes_trashed">Notes trashed.</string>
+    <string name="note_restored">%d note restored</string>
+    <string name="notes_restored">%d notes restored</string>
 
     <!-- welcome note for new users -->
     <string name="welcome_note">Welcome to Simplenote Android!\nOpen this note for instructions.\n\nTo create a new note, tap the \"New Note\" button with the plus icon.\n\nTo search your notes, tap the \"Search\" button with the magnifying glass icon and enter any text. Simplenote will show you recent searches initially and suggested searches while entering text. Notes matching the entered text will be shown once the search is submitted.\n\nGot a really important note? Pin it to the top of the note list. You can pin a note in two ways. Long-press the note in the list and tap the \"Pin to top\" button with the pin icon. Tap the \"More Options\" button with the three vertical dots icon while viewing a note and check the \"Pin\" box.\n\nUse tags to help organize your notes. Create a tag in either the \"Edit Tags\" screen using the \"Add Tag\" button or the \"Add tag&#8230;\" field at the bottom of a note. You can also add an email address as a tag to share a note with someone.\n\nEasily share notes with other Android apps by tapping \"Share\" in the \"More Options\" menu while viewing a note.\n\nDeleted notes go in the trash. You can restore them if you want, or empty the trash to get rid of them forever.\n\nYou can access your notes on the web and your other devices. Go to http://simplenote.com to get started.\n\nWe hope you enjoy using Simplenote!</string>
@@ -252,7 +254,16 @@
     <string name="loading_notes">Loading notes&#8230;</string>
     <string name="loading_tags">Loading tags&#8230;</string>
     <string name="note_not_found">Note not found</string>
+    <string name="note_widget_in_trash">Note in Trash</string>
+    <string name="note_widget_tap_to_select">Tap to select a note</string>
     <string name="select_note">Select Note</string>
+    <string name="note_widget_sign_in_title">Sign in</string>
+    <string name="note_widget_sign_in_action">Sign in</string>
+    <string name="note_widget_search_hint">Search notes</string>
+    <string name="note_widget_clear_search">Clear search</string>
+    <string name="note_widget_empty_no_matches">No matching notes found</string>
+    <string name="note_widget_load_error">Couldn\'t load notes. Please try again.</string>
+    <string name="note_widget_new_note">New note</string>
     <string name="log_in_add_widget">Log in to add this widget</string>
     <string name="log_in_use_widget">Log in to use widget</string>
     <string name="restored_notes_notice">Some notes here haven\'t synced. Log in as %1$s to keep them. Logging in with another account removes them.</string>
@@ -293,6 +304,9 @@
     <string name="wordpress_post_link">Share WordPress Post</string>
     <string name="could_not_access_site_data">Could not access site data.</string>
     <string name="empty_note_post">Can\'t post an empty note.</string>
+    <string name="wordpress_loading_sites">Loading sites…</string>
+    <string name="wordpress_no_sites">No WordPress sites found for this account.</string>
+    <string name="wordpress_publish_interrupted">Publishing was interrupted. Check your site before posting again, as the post may already be there.</string>
     <string name="sort_tags_alphabetically">Sort alphabetically</string>
     <string name="appearance">Appearance</string>
     <string name="all_notes">All Notes</string>

@@ -21,12 +21,12 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDialogFragment
 import androidx.appcompat.widget.AppCompatCheckedTextView
 import androidx.core.content.edit
+import androidx.core.text.HtmlCompat
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.di.AppEntryPoint
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.DrawableUtils
-import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.MissingWordPressTokenException
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.WordPressOAuthResult
@@ -435,7 +435,8 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                         "%s<br/><small><span style=\"color:#$colorHex\">%s</span></small>",
                         site.getString(API_FIELD_NAME),
                         site.getString(API_FIELD_URL)
-                    )
+                    ),
+                    HtmlCompat.FROM_HTML_MODE_LEGACY
                 )
                 holder.titleTextView.text = rowText
             } catch (e: JSONException) {

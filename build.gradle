@@ -82,7 +82,7 @@ ext {
     screengrabVersion = '2.1.1'
 
     // Screenshot-test harness (JVM screenshot tests under Simplenote/src/test)
-    // 4.18 drops SDK 23, which HtmlCompatTest runs on to cover minSdk's pre-N Html.fromHtml path.
+    // 4.18 drops SDK 23, which unit tests still run on to cover minSdk 23 behavior.
     robolectricVersion = '4.17'
     roborazziVersion = '1.79.0'
 }

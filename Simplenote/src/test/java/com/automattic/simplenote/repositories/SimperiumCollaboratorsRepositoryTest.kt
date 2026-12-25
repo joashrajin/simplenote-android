@@ -8,7 +8,9 @@ import com.simperium.client.BucketObjectMissingException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -108,6 +110,27 @@ class SimperiumCollaboratorsRepositoryTest {
         val newCollaborators = listOf("test@email.com", "name@example.co.jp", collaborator)
         val expected = CollaboratorsActionResult.CollaboratorsList(newCollaborators)
         assertEquals(expected, result)
+    }
+
+    @Test
+    fun addCollaboratorWithSurroundingSpacesShouldTrimSavedTag() = runTest {
+        val result = collaboratorsRepository.addCollaborator(noteId, "  alex@example.com  ")
+
+        val expected = CollaboratorsActionResult.CollaboratorsList(
+            listOf("test@email.com", "name@example.co.jp", "alex@example.com")
+        )
+        assertEquals(expected, result)
+        assertTrue(note.tags.contains("alex@example.com"))
+    }
+
+    @Test
+    fun addExistingCollaboratorShouldReturnAlreadyExistsWithoutModifyingTags() = runTest {
+        val originalTags = note.tags.toList()
+
+        val result = collaboratorsRepository.addCollaborator(noteId, "  TEST@EMAIL.COM  ")
+
+        assertEquals(CollaboratorsActionResult.CollaboratorAlreadyExists, result)
+        assertEquals(originalTags, note.tags)
     }
 
     @Test

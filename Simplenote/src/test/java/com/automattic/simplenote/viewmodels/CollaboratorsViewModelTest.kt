@@ -1,6 +1,7 @@
 package com.automattic.simplenote.viewmodels
 
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import androidx.lifecycle.SavedStateHandle
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.repositories.CollaboratorsActionResult
 import com.automattic.simplenote.repositories.CollaboratorsRepository
@@ -394,5 +395,34 @@ class CollaboratorsViewModelTest {
         firstResult.complete(CollaboratorsActionResult.CollaboratorsList(listOf(collaboratorFoo)))
 
         assertEquals(UiState.CollaboratorsList(listOf(collaboratorBar), true, "bar"), vm.uiState.value)
+    }
+
+    @Test
+    fun collaboratorToRemoveSurvivesSavedStateHandleRestoration() = runTest {
+        val savedStateHandle = SavedStateHandle()
+        val firstViewModel = CollaboratorsViewModel(mockCollaboratorsRepository, savedStateHandle)
+
+        firstViewModel.clickRemoveCollaborator(collaboratorFoo)
+
+        val restoredViewModel = CollaboratorsViewModel(mockCollaboratorsRepository, savedStateHandle)
+        assertEquals(collaboratorFoo, restoredViewModel.collaboratorToRemove.value)
+
+        restoredViewModel.dismissRemoveCollaboratorDialog()
+        assertEquals(null, restoredViewModel.collaboratorToRemove.value)
+    }
+
+    @Test
+    fun confirmRemoveCollaboratorClearsDialogStateAndRemovesCollaborator() = runTest {
+        viewModel.loadCollaborators(noteId)
+        whenever(mockCollaboratorsRepository.removeCollaborator(noteId, collaboratorFoo))
+            .thenReturn(CollaboratorsActionResult.CollaboratorsList(listOf(collaboratorBar)))
+
+        viewModel.clickRemoveCollaborator(collaboratorFoo)
+        assertEquals(collaboratorFoo, viewModel.collaboratorToRemove.value)
+
+        viewModel.confirmRemoveCollaborator()
+
+        assertEquals(null, viewModel.collaboratorToRemove.value)
+        assertEquals(UiState.CollaboratorsList(listOf(collaboratorBar)), viewModel.uiState.value)
     }
 }

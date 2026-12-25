@@ -83,6 +83,27 @@ class CollaboratorsComposablesTest {
     }
 
     @Test
+    fun addDialogAddsTypedTextAtTheEndOfARestoredDraft() {
+        var collaborator by mutableStateOf("ada@example.co")
+        composeRule.setContent {
+            SimplenoteTheme {
+                AddCollaboratorDialog(
+                    collaborator = collaborator,
+                    errorRes = null,
+                    onTextChanged = { collaborator = it },
+                    onAddCollaborator = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNode(hasSetTextAction()).performTextInput("m")
+        composeRule.waitForIdle()
+
+        assertEquals("ada@example.com", collaborator)
+    }
+
+    @Test
     fun addDialogImeDoneSubmitsCurrentInput() {
         var collaborator by mutableStateOf("")
         var added: String? = null

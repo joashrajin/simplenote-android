@@ -43,6 +43,7 @@ import androidx.core.os.BundleCompat
 import androidx.core.view.GravityCompat
 import androidx.core.view.MenuCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
@@ -276,6 +277,7 @@ class NotesActivity :
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NotesActivity))
         AppLog.add(Type.SCREEN, "Created (NotesActivity)")
         setContentView(R.layout.activity_notes)
+        tellPaneAboutKeyboard()
         // A rebuilt screen starts out visible. Only here: hiding on a resume would take the focus from a field being
         // typed in.
         if (isUnlockPending()) {
@@ -867,6 +869,14 @@ class NotesActivity :
             clearShareLockExemption()
         }
         super.onStop()
+    }
+
+    // Above the drawer, which consumes the insets. They go on as they would without a listener.
+    private fun tellPaneAboutKeyboard() {
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, windowInsets ->
+            mNoteEditorFragment?.onKeyboardVisibilityReported(windowInsets.isVisible(WindowInsetsCompat.Type.ime()))
+            ViewCompat.onApplyWindowInsets(view, windowInsets)
+        }
     }
 
     override fun onDestroy() {

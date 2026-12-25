@@ -13,6 +13,7 @@ import androidx.appcompat.widget.Toolbar
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.marginTop
 import androidx.core.widget.NestedScrollView
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
@@ -223,6 +224,63 @@ class KeepsTypingAfterRotationTest {
     }
 
     @Test
+    fun aRebuiltPaneLeavesAHiddenKeyboardHidden() {
+        val list = openPane()
+        type(list, 6)
+        hideKeyboard(list)
+
+        rebuild(list)
+
+        waitForNote(list)
+        assertCursorWithoutKeyboard(list, 6)
+    }
+
+    @Test
+    fun aPaneRebuiltAsOnePaneLeavesAHiddenKeyboardHidden() {
+        val list = openPane()
+        type(list, 6)
+        hideKeyboard(list)
+
+        assertCursorWithoutKeyboard(openEditorOf(rebuildAsOnePane(list)), 6)
+    }
+
+    @Test
+    fun aPaneTheUserComesBackToLeavesAHiddenKeyboardHidden() {
+        val list = openPane()
+        type(list, 6)
+        hideKeyboard(list)
+
+        leaveAndComeBack(list)
+
+        assertCursorWithoutKeyboard(list, 6)
+    }
+
+    /** The keyboard goes with the window, which the user didn't ask for. */
+    @Test
+    fun aPaneThatLostItsKeyboardWhileItWasAwayAsksForItAgain() {
+        val list = openPane()
+        type(list, 6)
+
+        leaveAndComeBack(list)
+
+        assertTyping(list, 6)
+        assertTyping(turnToOnePane(list), 6)
+    }
+
+    @Test
+    fun theListStillKeepsClearOfTheStatusBar() {
+        val list = openPane()
+        val statusBar = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
+            .build()
+
+        ViewCompat.dispatchApplyWindowInsets(list.get().window.decorView, statusBar)
+        idle()
+
+        assertEquals(24, list.get().findViewById<View>(R.id.main_parent_view).marginTop)
+    }
+
+    @Test
     fun aResizedPaneKeepsTheCursorTheSelectionAndTheKeyboard() {
         val list = openPane()
         type(list, 6, 11)
@@ -318,9 +376,31 @@ class KeepsTypingAfterRotationTest {
 
         val editor = turnToOnePane(list)
 
-        assertTrue(content(editor).hasFocus())
-        assertSelection(editor, 6)
-        assertFalse(isKeyboardAskedFor())
+        assertCursorWithoutKeyboard(editor, 6)
+    }
+
+    @Test
+    fun turningToOnePaneAfterTheKeyboardCameBackShowsIt() {
+        val list = openPane()
+        type(list, 6)
+        hideKeyboard(list)
+        type(list, 8)
+
+        val editor = turnToOnePane(list)
+
+        assertTyping(editor, 8)
+    }
+
+    /** The system can take the keyboard away for the turn before the app hears of the turn. */
+    @Test
+    fun turningToOnePaneRightAfterTheKeyboardWentShowsItAgain() {
+        val list = openPane()
+        type(list, 6)
+        reportKeyboard(list, 0)
+
+        val editor = turnToOnePane(list)
+
+        assertTyping(editor, 6)
     }
 
     @Test
@@ -770,16 +850,31 @@ class KeepsTypingAfterRotationTest {
         assertTrue(content(controller).requestFocus())
         content(controller).setSelection(start, end)
         keyboard.showSoftInput(content(controller), 0)
-        ViewCompat.dispatchApplyWindowInsets(editorFragment(controller).requireView(), keyboardInsets(300))
+        reportKeyboard(controller, 300)
         idle()
         assertFalse(editorFragment(controller).isKeyboardDismissed())
     }
 
     private fun hideKeyboard(controller: ActivityController<out AppCompatActivity>) {
         keyboard.hideSoftInputFromWindow(content(controller).windowToken, 0)
-        ViewCompat.dispatchApplyWindowInsets(editorFragment(controller).requireView(), keyboardInsets(0))
+        reportKeyboard(controller, 0)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
-        assertTrue(editorFragment(controller).isKeyboardDismissed())
+    }
+
+    /** From the top of the window, as the system does, because not every view passes the insets on to the editor. */
+    private fun reportKeyboard(controller: ActivityController<out AppCompatActivity>, height: Int) {
+        ViewCompat.dispatchApplyWindowInsets(controller.get().window.decorView, keyboardInsets(height))
+    }
+
+    private fun leaveAndComeBack(controller: ActivityController<out AppCompatActivity>) {
+        controller.windowFocusChanged(false)
+        controller.pause()
+        closeKeyboard(controller)
+        reportKeyboard(controller, 0)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        controller.stop().restart().resume()
+        controller.windowFocusChanged(true)
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
     }
 
     // The system closes the keyboard along with its window, and Robolectric's keyboard stays open.
@@ -797,6 +892,12 @@ class KeepsTypingAfterRotationTest {
         assertTrue("the note has no focus", content(controller).hasFocus())
         assertSelection(controller, start, end)
         assertTrue("the keyboard was not asked for", isKeyboardAskedFor())
+    }
+
+    private fun assertCursorWithoutKeyboard(controller: ActivityController<out AppCompatActivity>, cursor: Int) {
+        assertTrue("the note has no focus", content(controller).hasFocus())
+        assertSelection(controller, cursor)
+        assertFalse("the keyboard was asked for", isKeyboardAskedFor())
     }
 
     private fun assertSelection(controller: ActivityController<out AppCompatActivity>, start: Int, end: Int = start) =

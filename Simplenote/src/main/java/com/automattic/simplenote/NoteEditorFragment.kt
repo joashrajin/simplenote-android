@@ -2541,26 +2541,25 @@ class NoteEditorFragment :
         registerKeyboardStateFocusListener()
 
         ViewCompat.setOnApplyWindowInsetsListener(mRootView!!) { _, windowInsets ->
-            val isKeyboardVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
-
-            if (isKeyboardVisible != mIsKeyboardVisible) {
-                mIsKeyboardVisible = isKeyboardVisible
-                mKeyboardState.onKeyboardVisibilityChanged(
-                    isKeyboardVisible,
-                    isResumed,
-                    mContentEditText!!.hasWindowFocus()
-                )
-                if (!isKeyboardVisible && isResumed && mContentEditText!!.hasWindowFocus()) {
-                    mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
-                    mKeyboardCommitHandler.postDelayed(mKeyboardCommitRunnable, 300)
-                } else {
-                    mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
-                }
-                hideToolbarForLandscapeEditing()
-            }
-
+            onKeyboardVisibilityReported(windowInsets.isVisible(WindowInsetsCompat.Type.ime()))
             windowInsets
         }
+    }
+
+    /** The insets tell the editor itself, except as a pane: NotesActivity's drawer keeps them from its content. */
+    internal fun onKeyboardVisibilityReported(isKeyboardVisible: Boolean) {
+        val contentEditText = mContentEditText ?: return
+        if (isKeyboardVisible == mIsKeyboardVisible) {
+            return
+        }
+
+        mIsKeyboardVisible = isKeyboardVisible
+        mKeyboardState.onKeyboardVisibilityChanged(isKeyboardVisible, isResumed, contentEditText.hasWindowFocus())
+        mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
+        if (mKeyboardState.hasPendingDismissal) {
+            mKeyboardCommitHandler.postDelayed(mKeyboardCommitRunnable, 300)
+        }
+        hideToolbarForLandscapeEditing()
     }
 
     @VisibleForTesting

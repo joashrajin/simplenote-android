@@ -2,8 +2,10 @@ package com.automattic.simplenote
 
 import android.view.KeyEvent
 import org.junit.After
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -56,7 +58,20 @@ class ShortcutsInTrashTest {
         app.screen.onKeyUp(keyCode, KeyEvent(0L, 0L, KeyEvent.ACTION_UP, keyCode, 0, meta))
     }
 
-    private companion object {
-        const val CONTENT = "Trashed note"
+    companion object {
+        private const val CONTENT = "Trashed note"
+
+        // Simperium's client loads a key store of a version that Robolectric's Bouncy Castle refuses by default.
+        @JvmStatic
+        @BeforeClass
+        fun allowSimperiumTrustStore() {
+            System.setProperty("org.bouncycastle.bks.enable_v1", "true")
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun resetTrustStore() {
+            System.clearProperty("org.bouncycastle.bks.enable_v1")
+        }
     }
 }

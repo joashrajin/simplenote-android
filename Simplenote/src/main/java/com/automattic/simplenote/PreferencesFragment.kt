@@ -68,7 +68,6 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     private val deleteAccountViewModel: DeleteAccountViewModel by viewModels()
 
     private lateinit var analyticsSwitch: SwitchPreferenceCompat
-    private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
     private var deleteAccountDialog: AlertDialog? = null
     private var renderedDeleteAccountState: DeleteAccountUiState? = null
     private var unsyncedNotesCheck: Job? = null
@@ -330,25 +329,18 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
 
     private fun showProgressDialogDeleteAccount() {
         val activity = activity ?: return
-        val existing = activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
-            as? SimplenoteProgressDialogFragment
-        if (existing != null) {
-            progressDialogFragment = existing
-            return
-        }
 
-        progressDialogFragment = SimplenoteProgressDialogFragment.newInstance(getString(R.string.requesting_message))
-            .also { it.show(activity.supportFragmentManager, SimplenoteProgressDialogFragment.TAG) }
+        SimplenoteProgressDialogFragment.show(
+            fragmentManager = activity.supportFragmentManager,
+            message = getString(R.string.requesting_message),
+            skipIfShowing = true
+        )
     }
 
     private fun closeProgressDialogDeleteAccount() {
-        val dialog = progressDialogFragment
-            ?: activity?.supportFragmentManager?.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
-                as? SimplenoteProgressDialogFragment
-        if (dialog != null && !dialog.isHidden) {
-            dialog.dismiss()
-        }
-        progressDialogFragment = null
+        val activity = activity ?: return
+
+        SimplenoteProgressDialogFragment.dismiss(activity.supportFragmentManager)
     }
 
     private fun showDeleteAccountDialog(userEmail: String): AlertDialog? {

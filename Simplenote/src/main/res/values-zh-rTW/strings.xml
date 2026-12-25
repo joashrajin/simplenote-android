@@ -49,7 +49,6 @@ Language: zh_TW
     <string name="shared_with">與以下對象共用：</string>
     <string name="tag_error_collaborator">標籤不能是電子郵件地址</string>
     <string name="tag_added_as_collaborator">已將 %1$s 新增為共同作業者。</string>
-    <string name="invalid_tag">無效的標籤</string>
     <string name="simperium_okay">確定</string>
     <string name="simperium_account_verification_message">你必須驗證電子郵件地址才能登入你的帳號。</string>
     <string name="simperium_account_verification">需要驗證帳號</string>
@@ -165,13 +164,10 @@ Language: zh_TW
     <string name="item_action_toggle_checklist_error">選擇筆記以切換檢查清單</string>
     <string name="item_action_toggle_checklist_edit_error">選擇「編輯」頁籤以切換檢查清單</string>
     <string name="item_action_show_share_error">選擇筆記以顯示分享</string>
-    <string name="item_action_show_share_edit_error">選擇「編輯」頁籤以顯示分享</string>
     <string name="item_action_show_share">顯示分享</string>
     <string name="item_action_show_information_error">選擇筆記以顯示資訊</string>
-    <string name="item_action_show_information_edit_error">選擇「編輯」頁籤以顯示資訊</string>
     <string name="item_action_show_information">顯示資訊</string>
     <string name="item_action_show_history_error">選擇筆記以顯示記錄</string>
-    <string name="item_action_show_history_edit_error">選擇「編輯」頁籤以顯示記錄</string>
     <string name="item_action_show_history">顯示記錄</string>
     <string name="item_action_open_search">開啟搜尋</string>
     <string name="action">動作</string>

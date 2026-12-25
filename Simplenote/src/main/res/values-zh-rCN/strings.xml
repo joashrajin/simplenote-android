@@ -49,7 +49,6 @@ Language: zh_CN
     <string name="shared_with">共享范围</string>
     <string name="tag_error_collaborator">标签不能为电子邮件</string>
     <string name="tag_added_as_collaborator">%1$s 已添加为协作者。</string>
-    <string name="invalid_tag">无效的标签</string>
     <string name="simperium_okay">是</string>
     <string name="simperium_account_verification_message">您必须验证您的电子邮件地址，才能登录您的账户。</string>
     <string name="simperium_account_verification">需要验证账户</string>
@@ -165,13 +164,10 @@ Language: zh_CN
     <string name="item_action_toggle_checklist_error">选择一个笔记以切换清单</string>
     <string name="item_action_toggle_checklist_edit_error">选择“编辑”选项卡以切换清单</string>
     <string name="item_action_show_share_error">选择一个笔记以显示共享</string>
-    <string name="item_action_show_share_edit_error">选择“编辑”选项卡以显示共享</string>
     <string name="item_action_show_share">显示共享</string>
     <string name="item_action_show_information_error">选择一个笔记以显示信息</string>
-    <string name="item_action_show_information_edit_error">选择“编辑”选项卡以显示信息</string>
     <string name="item_action_show_information">显示信息</string>
     <string name="item_action_show_history_error">选择一个笔记以显示历史记录</string>
-    <string name="item_action_show_history_edit_error">选择“编辑”选项卡以显示历史纪录</string>
     <string name="item_action_show_history">显示历史记录</string>
     <string name="item_action_open_search">打开“搜索”</string>
     <string name="action">操作</string>

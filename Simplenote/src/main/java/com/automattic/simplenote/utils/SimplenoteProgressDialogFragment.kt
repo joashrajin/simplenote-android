@@ -2,7 +2,10 @@ package com.automattic.simplenote.utils
 
 import android.app.Dialog
 import android.os.Bundle
+import androidx.annotation.StyleRes
 import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.automattic.simplenote.databinding.ProgressbarDialogBinding
@@ -64,6 +67,49 @@ class SimplenoteProgressDialogFragment : DialogFragment() {
             bundle.putString(KEY_MESSAGE, message)
             fragment.arguments = bundle
             return fragment
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun show(
+            fragmentManager: FragmentManager,
+            message: String,
+            style: Int? = null,
+            @StyleRes theme: Int = 0,
+            skipIfShowing: Boolean = false
+        ): SimplenoteProgressDialogFragment? {
+            if (skipIfShowing) {
+                findFragmentByTag(fragmentManager)?.let {
+                    return it as? SimplenoteProgressDialogFragment
+                }
+            }
+
+            return newInstance(message).also { dialog ->
+                if (style != null) {
+                    dialog.setStyle(style, theme)
+                }
+                dialog.show(fragmentManager, TAG)
+            }
+        }
+
+        @JvmStatic
+        fun dismiss(fragmentManager: FragmentManager) {
+            val dialog = findFragmentByTag(fragmentManager) as? SimplenoteProgressDialogFragment ?: return
+            if (!dialog.isHidden) {
+                dialog.dismiss()
+            }
+        }
+
+        private fun findFragmentByTag(fragmentManager: FragmentManager): Fragment? {
+            fragmentManager.findFragmentByTag(TAG)?.let { return it }
+            if (!fragmentManager.isDestroyed) {
+                try {
+                    fragmentManager.executePendingTransactions()
+                } catch (_: IllegalStateException) {
+                    return null
+                }
+            }
+            return fragmentManager.findFragmentByTag(TAG)
         }
     }
 }

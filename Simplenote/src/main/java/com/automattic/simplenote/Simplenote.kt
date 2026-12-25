@@ -329,8 +329,6 @@ class Simplenote : Application(), HeartbeatListener {
         const val SCROLL_POSITION_PREFERENCES = "scroll_position"
         const val SYNC_TIME_PREFERENCES = "sync_time"
         const val TAG = "Simplenote"
-        const val INTENT_EDIT_NOTE = 2
-        const val INTENT_PREFERENCES = 1
         const val ONE_MINUTE_MILLIS = 60 * 1000
         const val TEN_SECONDS_MILLIS = 10 * 1000
         const val TWENTY_SECONDS_MILLIS = 20 * 1000

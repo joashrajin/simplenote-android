@@ -6,11 +6,11 @@ import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.View
 import android.widget.ImageButton
-import android.widget.RelativeLayout
+import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.widgets.InNoteFindBarView
 import com.automattic.simplenote.widgets.NoteEditorViewPager
-import com.automattic.simplenote.widgets.RobotoMediumTextView
 import com.google.android.material.tabs.TabLayout
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -48,18 +48,17 @@ class NoteEditorActivityCharacterizationTest {
     fun searchMatchBarStaysHiddenWithoutMatchOffsets() {
         val activity = launch()
 
-        assertEquals(View.GONE, activity.findViewById<RelativeLayout>(R.id.search_match_bar).visibility)
+        assertEquals(View.GONE, activity.findViewById<InNoteFindBarView>(R.id.search_match_bar).visibility)
     }
 
     @Test
     fun searchMatchBarShowsParsedMatchesFromLaunchIntent() {
         val activity = launch(matchOffsets = "1 3 3 7 2 4 10 14")
 
-        assertEquals(View.VISIBLE, activity.findViewById<RelativeLayout>(R.id.search_match_bar).visibility)
+        assertEquals(View.VISIBLE, activity.findViewById<InNoteFindBarView>(R.id.search_match_bar).visibility)
         assertEquals(3, activity.getCurrentSearchMatchIndexLocation())
-        assertEquals("1", positionText(activity))
-        assertEquals("2", totalText(activity))
-        assertFalse(activity.findViewById<ImageButton>(R.id.button_previous).isEnabled)
+        assertEquals("1 of 2", matchCountText(activity))
+        assertTrue(activity.findViewById<ImageButton>(R.id.button_previous).isEnabled)
         assertTrue(activity.findViewById<ImageButton>(R.id.button_next).isEnabled)
     }
 
@@ -67,35 +66,39 @@ class NoteEditorActivityCharacterizationTest {
     fun duplicateMatchOffsetsCollapseToASingleMatch() {
         val activity = launch(matchOffsets = "1 3 3 7 1 3 3 7")
 
-        assertEquals("1", totalText(activity))
+        assertEquals("1 of 1", matchCountText(activity))
+        assertFalse(activity.findViewById<ImageButton>(R.id.button_previous).isEnabled)
         assertFalse(activity.findViewById<ImageButton>(R.id.button_next).isEnabled)
     }
 
     @Test
-    fun nextAndPreviousButtonsNavigateWithinMatchBounds() {
+    fun nextAndPreviousButtonsNavigateWithWrapAround() {
         val activity = launch(matchOffsets = "1 3 3 7 2 4 10 14")
         val previous = activity.findViewById<ImageButton>(R.id.button_previous)
         val next = activity.findViewById<ImageButton>(R.id.button_next)
 
         next.performClick()
         runDelayedSearchBarUpdates()
-        assertEquals("2", positionText(activity))
+        assertEquals("2 of 2", matchCountText(activity))
         assertTrue(previous.isEnabled)
-        assertFalse(next.isEnabled)
+        assertTrue(next.isEnabled)
         assertEquals(10, activity.getCurrentSearchMatchIndexLocation())
+
+        next.performClick()
+        runDelayedSearchBarUpdates()
+        assertEquals("1 of 2", matchCountText(activity))
+        assertEquals(3, activity.getCurrentSearchMatchIndexLocation())
 
         previous.performClick()
         runDelayedSearchBarUpdates()
-        assertEquals("1", positionText(activity))
-        assertFalse(previous.isEnabled)
-        assertTrue(next.isEnabled)
-        assertEquals(3, activity.getCurrentSearchMatchIndexLocation())
+        assertEquals("2 of 2", matchCountText(activity))
+        assertEquals(10, activity.getCurrentSearchMatchIndexLocation())
     }
 
     @Test
     fun searchMatchButtonsLaidOutPreviousBeforeNext() {
         val activity = launch(matchOffsets = "1 3 3 7 2 4 10 14")
-        val bar = activity.findViewById<RelativeLayout>(R.id.search_match_bar)
+        val bar = activity.findViewById<InNoteFindBarView>(R.id.search_match_bar)
         bar.measure(
             View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
@@ -199,7 +202,7 @@ class NoteEditorActivityCharacterizationTest {
 
         assertEquals(1, data.size)
         assertEquals(activity.getString(R.string.app_name), data[0].label.toString())
-        assertEquals(7, data[0].items.size)
+        assertEquals(8, data[0].items.size)
     }
 
     @Test
@@ -212,7 +215,7 @@ class NoteEditorActivityCharacterizationTest {
         activity.onProvideKeyboardShortcuts(data, null, 0)
 
         assertEquals(1, data.size)
-        assertEquals(4, data[0].items.size)
+        assertEquals(5, data[0].items.size)
     }
 
     private fun launch(
@@ -239,11 +242,8 @@ class NoteEditorActivityCharacterizationTest {
         field.set(activity, note)
     }
 
-    private fun positionText(activity: NoteEditorActivity): String =
-        activity.findViewById<RobotoMediumTextView>(R.id.text_position).text.toString()
-
-    private fun totalText(activity: NoteEditorActivity): String =
-        activity.findViewById<RobotoMediumTextView>(R.id.text_total).text.toString()
+    private fun matchCountText(activity: NoteEditorActivity): String =
+        activity.findViewById<TextView>(R.id.find_match_count).text.toString()
 
     private fun runDelayedSearchBarUpdates() {
         shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)

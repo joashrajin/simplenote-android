@@ -140,18 +140,21 @@ fun WebView.configureMarkdownPreview(
     noteKeyProvider: () -> String?,
     shouldRestoreScroll: () -> Boolean = { true },
     onRestoreScroll: (Int) -> Unit,
+    onPageLoaded: () -> Unit = {},
 ) {
     turnOffLocalAccess()
     webViewClient = object : PreviewWebViewClient(activity) {
         override fun onPageFinished(view: WebView, url: String) {
             super.onPageFinished(view, url)
-            scheduleMarkdownScrollRestore(
-                context = activity,
-                preferences = preferences,
-                noteKeyProvider = noteKeyProvider,
-                shouldRestore = shouldRestoreScroll,
-                onRestoreScroll = onRestoreScroll,
-            )
+            if (shouldRestoreScroll()) {
+                scheduleMarkdownScrollRestore(
+                    context = activity,
+                    preferences = preferences,
+                    noteKeyProvider = noteKeyProvider,
+                    onRestoreScroll = onRestoreScroll,
+                )
+                onPageLoaded()
+            }
         }
     }
 }

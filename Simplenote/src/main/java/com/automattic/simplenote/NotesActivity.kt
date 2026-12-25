@@ -751,16 +751,20 @@ class NotesActivity :
         // The warning waits for the file, so that a logout cannot empty the store while the export reads it.
         mIsExportingUnsyncedNotes = true
         val resolver = contentResolver
+        val notesRepo = notesRepository
+        val cache = cacheDir
         PreferencesStreams.exportNotes(
             lifecycleScope,
-            notesRepository,
-            { notes -> NotesExport.write(resolver, uri, true, notes) },
-            { success ->
+            export = { NotesExport.write(resolver, uri, true, notesRepo, cache) },
+            onToast = { exportResult ->
                 mIsExportingUnsyncedNotes = false
-                val message = if (success) R.string.export_message_success else R.string.export_message_failure
+                val message = when (exportResult) {
+                    is PreferencesStreams.ExportResult.Success -> R.string.export_message_success
+                    PreferencesStreams.ExportResult.Failure -> R.string.export_message_failure
+                }
                 Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
                 onWritten()
-            }
+            },
         )
         return true
     }
@@ -1620,6 +1624,8 @@ class NotesActivity :
             menu.findItem(R.id.menu_search).setVisible(true)
             menu.findItem(R.id.menu_share).setVisible(false)
             menu.findItem(R.id.menu_info).setVisible(false)
+            menu.findItem(R.id.menu_undo).setVisible(false)
+            menu.findItem(R.id.menu_redo).setVisible(false)
             menu.findItem(R.id.menu_checklist).setVisible(false)
             menu.findItem(R.id.menu_markdown_preview).setVisible(false)
             menu.findItem(R.id.menu_collaborators).setVisible(false)
@@ -1641,6 +1647,8 @@ class NotesActivity :
             updateTrashMenuItem(false)
 
             menu.findItem(R.id.menu_search).setVisible(false)
+            menu.findItem(R.id.menu_undo).setVisible(false)
+            menu.findItem(R.id.menu_redo).setVisible(false)
             menu.findItem(R.id.menu_checklist).setVisible(false)
         }
 
@@ -1861,6 +1869,8 @@ class NotesActivity :
     private fun updateActionsForLargeLandscape(menu: Menu) {
         val currentNote = mCurrentNote
         if (currentNote != null) {
+            menu.findItem(R.id.menu_undo).setVisible(!currentNote.isDeleted)
+            menu.findItem(R.id.menu_redo).setVisible(!currentNote.isDeleted)
             menu.findItem(R.id.menu_checklist).setVisible(true)
             menu.findItem(R.id.menu_markdown_preview).setVisible(currentNote.isMarkdownEnabled)
             menu.findItem(R.id.menu_sidebar).setVisible(true)
@@ -1869,6 +1879,8 @@ class NotesActivity :
             menu.setGroupVisible(R.id.group_2, true)
             menu.setGroupVisible(R.id.group_3, true)
         } else {
+            menu.findItem(R.id.menu_undo).setVisible(false)
+            menu.findItem(R.id.menu_redo).setVisible(false)
             menu.findItem(R.id.menu_checklist).setVisible(false)
             menu.findItem(R.id.menu_markdown_preview).setVisible(false)
             menu.findItem(R.id.menu_sidebar).setVisible(false)

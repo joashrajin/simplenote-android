@@ -8,14 +8,22 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.util.TypedValue
 import android.view.View
 import android.widget.Toast
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.annotation.StringRes
+import androidx.appcompat.app.AlertDialog
 import androidx.core.app.ShareCompat
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
@@ -26,18 +34,18 @@ import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.TagsRepository
-import com.automattic.simplenote.utils.AccountNetworkUtils
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.BrowserUtils
-import com.automattic.simplenote.utils.DeleteAccountRequestHandler
 import com.automattic.simplenote.utils.DialogUtils
 import com.automattic.simplenote.utils.HtmlCompat
-import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.utils.locale.AppLanguage
+import com.automattic.simplenote.viewmodels.DeleteAccountUiState
+import com.automattic.simplenote.viewmodels.DeleteAccountViewModel
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.snackbar.Snackbar
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
@@ -45,6 +53,7 @@ import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 import javax.inject.Inject
 
@@ -62,7 +71,11 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     @Inject
     internal lateinit var tagsRepository: TagsRepository
 
+    private val deleteAccountViewModel: DeleteAccountViewModel by viewModels()
+
     private lateinit var analyticsSwitch: SwitchPreferenceCompat
+    private var deleteAccountDialog: AlertDialog? = null
+    private var renderedDeleteAccountState: DeleteAccountUiState? = null
     private var unsyncedNotesCheck: Job? = null
     private var importNotesJob: Job? = null
 
@@ -70,13 +83,46 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     // hand rather than through OpenDocument/CreateDocument, which would drop CATEGORY_OPENABLE.
     private val loginLauncher = registerForActivityResult(StartActivityForResult()) { }
     private val importLauncher = registerForActivityResult(StartActivityForResult()) { result ->
-        onDocumentResult(result) { uri -> importData(uri) }
+        onDocumentResult(
+            result,
+            onMissingUri = {
+                deliverTransferFeedback(
+                    fragmentRef = WeakReference(this),
+                    appContext = requireContext().applicationContext,
+                    message = getString(R.string.import_error_file),
+                    retryAction = ::launchImportPicker,
+                )
+            },
+            onDocument = ::importData,
+        )
     }
     private val exportLauncher = registerForActivityResult(StartActivityForResult()) { result ->
-        onDocumentResult(result) { uri -> exportData(uri, isUnsyncedNotes = false) }
+        onDocumentResult(
+            result,
+            onMissingUri = {
+                deliverTransferFeedback(
+                    fragmentRef = WeakReference(this),
+                    appContext = requireContext().applicationContext,
+                    message = getString(R.string.export_message_failure),
+                    retryAction = ::launchExportPicker,
+                )
+            },
+            onDocument = { uri -> exportData(uri, isUnsyncedNotes = false) },
+        )
     }
     private val exportUnsyncedLauncher = registerForActivityResult(StartActivityForResult()) { result ->
-        onDocumentResult(result) { uri -> exportData(uri, isUnsyncedNotes = true) }
+        onDocumentResult(
+            result,
+            onMissingUri = {
+                deliverTransferFeedback(
+                    fragmentRef = WeakReference(this),
+                    appContext = requireContext().applicationContext,
+                    message = getString(R.string.export_message_failure),
+                    retryAction = ::launchExportUnsyncedPicker,
+                )
+            },
+            onDocument = { uri -> exportData(uri, isUnsyncedNotes = true) },
+        )
     }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
@@ -113,15 +159,17 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             true
         }
 
-        requirePreference<Preference>("pref_key_delete_account").setOnPreferenceClickListener {
-            AnalyticsTracker.track(
-                AnalyticsTracker.Stat.USER_ACCOUNT_DELETE_REQUESTED,
-                AnalyticsTracker.CATEGORY_USER,
-                "preferences_delete_account_button"
-            )
-
-            showDeleteAccountDialog()
+        val deleteAccountPreference = requirePreference<Preference>("pref_key_delete_account")
+        deleteAccountPreference.isVisible = !mSimperium.needsAuthorization()
+        deleteAccountPreference.setOnPreferenceClickListener {
+            deleteAccountViewModel.requestConfirmation(mSimperium.user.email.orEmpty())
             true
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                deleteAccountViewModel.uiState.collect(::renderDeleteAccountState)
+            }
         }
 
         requirePreference<Preference>("pref_key_help").setOnPreferenceClickListener {
@@ -139,7 +187,8 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             true
         }
 
-        requirePreference<Preference>("pref_key_import").setOnPreferenceClickListener {
+        val importPreference = requirePreference<Preference>("pref_key_import")
+        importPreference.setOnPreferenceClickListener {
             AnalyticsTracker.track(
                 AnalyticsTracker.Stat.SETTINGS_IMPORT_NOTES,
                 AnalyticsTracker.CATEGORY_NOTE,
@@ -151,17 +200,43 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
                 return@setOnPreferenceClickListener true
             }
 
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("*/*")
-                .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/json"))
-            importLauncher.launch(intent)
+            launchImportPicker()
             true
         }
 
-        requirePreference<Preference>("pref_key_export").setOnPreferenceClickListener {
-            exportLauncher.launch(NotesExport.createDocumentIntent(requireContext()))
+        val exportPreference = requirePreference<Preference>("pref_key_export")
+        exportPreference.setOnPreferenceClickListener {
+            if (PreferencesStreams.isExportRunning) {
+                return@setOnPreferenceClickListener true
+            }
+
+            launchExportPicker()
             true
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    PreferencesStreams.importState.collect { state ->
+                        updateTransferPreference(
+                            preference = importPreference,
+                            state = state,
+                            idleSummaryRes = R.string.import_setting_summary,
+                            runningSummaryRes = R.string.import_in_progress_summary,
+                        )
+                    }
+                }
+                launch {
+                    PreferencesStreams.exportState.collect { state ->
+                        updateTransferPreference(
+                            preference = exportPreference,
+                            state = state,
+                            idleSummaryRes = R.string.export_setting_summary,
+                            runningSummaryRes = R.string.export_in_progress_summary,
+                        )
+                    }
+                }
+            }
         }
 
         requirePreference<ListPreference>(PrefUtils.PREF_THEME).setOnPreferenceChangeListener { _, _ ->
@@ -283,12 +358,47 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         )
     }
 
+    override fun onDestroyView() {
+        deleteAccountDialog?.dismiss()
+        deleteAccountDialog = null
+        renderedDeleteAccountState = null
+        super.onDestroyView()
+    }
+
+    private fun renderDeleteAccountState(state: DeleteAccountUiState) {
+        if (
+            state == renderedDeleteAccountState &&
+            (state == DeleteAccountUiState.Idle || deleteAccountDialog?.isShowing == true)
+        ) {
+            return
+        }
+        renderedDeleteAccountState = state
+
+        if (state == DeleteAccountUiState.Submitting) {
+            deleteAccountDialog?.dismiss()
+            deleteAccountDialog = null
+            showProgressDialogDeleteAccount()
+            return
+        }
+
+        closeProgressDialogDeleteAccount()
+        deleteAccountDialog?.dismiss()
+        deleteAccountDialog = when (state) {
+            DeleteAccountUiState.Idle -> null
+            is DeleteAccountUiState.Confirming -> showDeleteAccountDialog(state.email)
+            is DeleteAccountUiState.Success -> showDeleteAccountConfirmationDialog(state.email)
+            is DeleteAccountUiState.Offline -> showDialogDeleteAccountNoConnectivity()
+            is DeleteAccountUiState.Error -> showDialogDeleteAccountError()
+            DeleteAccountUiState.Submitting -> null
+        }
+    }
+
     private fun showProgressDialogDeleteAccount() {
         val activity = activity ?: return
-
         SimplenoteProgressDialogFragment.show(
             activity.supportFragmentManager,
-            getString(R.string.requesting_message)
+            getString(R.string.requesting_message),
+            skipIfShowing = true
         )
     }
 
@@ -298,81 +408,130 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         SimplenoteProgressDialogFragment.dismiss(activity.supportFragmentManager)
     }
 
-    private fun showDeleteAccountDialog() {
-        val context = context ?: return
+    private fun showDeleteAccountDialog(userEmail: String): AlertDialog? {
+        val context = context ?: return null
 
-        val deleteAccountHandler: DeleteAccountRequestHandler = DeleteAccountRequestHandlerImpl(this)
-
-        val userEmail = mSimperium.user.email
-        MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
+        return MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.delete_account)
             .setMessage(getString(R.string.delete_account_email_message, userEmail))
             .setPositiveButton(R.string.delete_account) { _, _ ->
                 if (activity == null) {
                     return@setPositiveButton
                 }
-
-                showProgressDialogDeleteAccount()
-
-                // makeDeleteAccountRequest can throw an exception when it cannot build
-                // the JSON object. In those cases, we show the error dialog since
-                // it can be related to memory constraints or something else that is
-                // just a transient fault
-                try {
-                    if (NetworkUtils.isNetworkAvailable(requireContext())) {
-                        AppLog.add(AppLog.Type.ACCOUNT, "Making request to delete account")
-                        val userToken = mSimperium.user.accessToken
-                        AccountNetworkUtils.makeDeleteAccountRequest(userEmail, userToken, deleteAccountHandler)
-                    } else {
-                        AppLog.add(AppLog.Type.ACCOUNT, "No connectivity to make request to delete account")
-                        closeProgressDialogDeleteAccount()
-                        showDialogDeleteAccountNoConnectivity()
-                    }
-                } catch (exception: IllegalArgumentException) {
-                    AppLog.add(
-                        AppLog.Type.ACCOUNT,
-                        "Error trying to make request to delete account. Error: " + exception.message
-                    )
-                    closeProgressDialogDeleteAccount()
-                    showDialogDeleteAccountError()
-                }
+                deleteAccountViewModel.submitDeleteRequest(mSimperium.user.email, mSimperium.user.accessToken)
             }
-            .setNegativeButton(R.string.cancel, null)
+            .setNegativeButton(R.string.cancel) { _, _ -> deleteAccountViewModel.dismiss() }
+            .setOnCancelListener { deleteAccountViewModel.dismiss() }
             .create()
-            .show()
+            .also { it.show() }
     }
 
-    private fun showDialogDeleteAccountNoConnectivity() {
-        val activity = activity ?: return
+    private fun showDialogDeleteAccountNoConnectivity(): AlertDialog? {
+        val activity = activity ?: return null
 
-        MaterialAlertDialogBuilder(activity)
+        return MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.error)
             .setMessage(R.string.simperium_dialog_message_network)
-            .setPositiveButton(android.R.string.ok) { dialogInterface, _ -> dialogInterface.dismiss() }
+            .setPositiveButton(R.string.retry) { _, _ -> deleteAccountViewModel.retry() }
+            .setNegativeButton(R.string.cancel) { _, _ -> deleteAccountViewModel.dismiss() }
+            .setOnCancelListener { deleteAccountViewModel.dismiss() }
             .create()
-            .show()
+            .also { it.show() }
     }
 
-    private fun showDialogDeleteAccountError() {
-        val context = context ?: return
+    private fun showDialogDeleteAccountError(): AlertDialog? {
+        val context = context ?: return null
 
-        DialogUtils.showDialogWithEmail(context, getString(R.string.error_ocurred_message))
+        return DialogUtils.showDialogWithEmail(
+            context = context,
+            message = getString(R.string.error_ocurred_message),
+            onRetry = { deleteAccountViewModel.retry() },
+            onCancel = { deleteAccountViewModel.dismiss() },
+        )
     }
 
-    private fun showDeleteAccountConfirmationDialog() {
-        val activity = activity ?: return
+    private fun showDeleteAccountConfirmationDialog(userEmail: String): AlertDialog? {
+        val activity = activity ?: return null
 
-        val userEmail = mSimperium.user.email
-
-        MaterialAlertDialogBuilder(activity)
+        return MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.request_received)
             .setMessage(getString(R.string.account_deletion_message, userEmail))
-            .setPositiveButton(android.R.string.ok) { dialogInterface, _ -> dialogInterface.dismiss() }
+            .setPositiveButton(android.R.string.ok) { _, _ -> deleteAccountViewModel.dismiss() }
+            .setOnCancelListener { deleteAccountViewModel.dismiss() }
             .create()
-            .show()
+            .also { it.show() }
     }
 
-    private fun onDocumentResult(result: ActivityResult, onDocument: (Uri) -> Unit) {
+    private fun launchImportPicker() {
+        if (!isAdded || PreferencesStreams.isImportRunning) {
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/json"))
+        importLauncher.launch(intent)
+    }
+
+    private fun launchExportPicker() {
+        if (!isAdded || PreferencesStreams.isExportRunning) {
+            return
+        }
+        exportLauncher.launch(NotesExport.createDocumentIntent(requireContext()))
+    }
+
+    private fun launchExportUnsyncedPicker() {
+        if (!isAdded || PreferencesStreams.isExportRunning) {
+            return
+        }
+        exportUnsyncedLauncher.launch(NotesExport.createDocumentIntent(requireContext()))
+    }
+
+    private fun updateTransferPreference(
+        preference: Preference,
+        state: PreferencesStreams.TransferState,
+        @StringRes idleSummaryRes: Int,
+        @StringRes runningSummaryRes: Int,
+    ) {
+        when (state) {
+            PreferencesStreams.TransferState.Idle -> {
+                preference.isEnabled = true
+                preference.setSummary(idleSummaryRes)
+                preference.widgetLayoutResource = 0
+            }
+            PreferencesStreams.TransferState.Running -> {
+                preference.isEnabled = false
+                preference.summary = styledRunningSummary(runningSummaryRes)
+                preference.widgetLayoutResource = R.layout.preference_progress_widget
+            }
+        }
+    }
+
+    private fun styledRunningSummary(@StringRes summaryRes: Int): CharSequence {
+        val text = getString(summaryRes)
+        val context = context ?: return text
+        val typedValue = TypedValue()
+        if (!context.theme.resolveAttribute(R.attr.colorAccent, typedValue, true)) {
+            return text
+        }
+        val color = if (typedValue.resourceId != 0) {
+            ContextCompat.getColor(context, typedValue.resourceId)
+        } else {
+            typedValue.data
+        }
+        return SpannableString(text).apply {
+            setSpan(ForegroundColorSpan(color), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    private fun isSettingsVisible(): Boolean =
+        isAdded && view != null && viewLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+    private fun onDocumentResult(
+        result: ActivityResult,
+        onMissingUri: () -> Unit,
+        onDocument: (Uri) -> Unit,
+    ) {
         val resultData = result.data
         if (result.resultCode != RESULT_OK || resultData == null) {
             return
@@ -380,7 +539,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
 
         val uri = resultData.data
         if (uri == null) {
-            toast(R.string.export_message_failure)
+            onMissingUri()
             return
         }
 
@@ -436,6 +595,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             // User signed in
             requireActivity().runOnUiThread {
                 requirePreference<Preference>("pref_key_authenticate").setTitle(R.string.log_out)
+                requirePreference<Preference>("pref_key_delete_account").isVisible = true
             }
 
             AnalyticsTracker.refreshMetadata(mSimperium.user.email)
@@ -461,14 +621,40 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         // its message may touch fragment lifecycle, since both still happen when the fragment dies mid-export.
         val appContext = requireContext().applicationContext
         val resolver = appContext.contentResolver
+        val notesRepo = notesRepository
+        val fragmentRef = WeakReference(this)
         PreferencesStreams.exportNotes(
             lifecycleScope,
-            notesRepository,
-            { notes -> NotesExport.write(resolver, uri, isUnsyncedNotes, notes) },
+            export = { NotesExport.write(resolver, uri, isUnsyncedNotes, notesRepo, appContext.cacheDir) },
             onToast = {},
-            onFinished = { success ->
-                val message = if (success) R.string.export_message_success else R.string.export_message_failure
-                toast(message, context = appContext)
+            onFinished = { result ->
+                val localizedContext = ContextCompat.getContextForLanguage(appContext)
+                when (result) {
+                    is PreferencesStreams.ExportResult.Success -> {
+                        val message = localizedContext.resources.getQuantityString(
+                            R.plurals.export_message_success_count,
+                            result.noteCount,
+                            result.noteCount,
+                        )
+                        deliverTransferFeedback(fragmentRef, appContext, message)
+                    }
+                    PreferencesStreams.ExportResult.Failure -> {
+                        val message = localizedContext.getString(R.string.export_message_failure)
+                        deliverTransferFeedback(
+                            fragmentRef = fragmentRef,
+                            appContext = appContext,
+                            message = message,
+                            retryAction = {
+                                val fragment = fragmentRef.get() ?: return@deliverTransferFeedback
+                                if (isUnsyncedNotes) {
+                                    fragment.launchExportUnsyncedPicker()
+                                } else {
+                                    fragment.launchExportPicker()
+                                }
+                            },
+                        )
+                    }
+                }
             },
         )
     }
@@ -486,12 +672,13 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         val appContext = requireContext().applicationContext
         val notesRepo = notesRepository
         val tagsRepo = tagsRepository
+        val fragmentRef = WeakReference(this)
 
         val job = PreferencesStreams.importNotes(
             lifecycleScope,
             importNotesJob,
             { Importer.fromUri(appContext, uri, notesRepo, tagsRepo) },
-            { onImportResult(appContext, it) },
+            { onImportResult(fragmentRef, appContext, it) },
             onFinished = { logImportResult(it) },
         )
         if (job == null) {
@@ -502,16 +689,36 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         importNotesJob = job
     }
 
-    private fun onImportResult(appContext: Context, result: PreferencesStreams.ImportResult) {
-        val message = when (result) {
-            PreferencesStreams.ImportResult.Success -> R.string.import_message_success
-            is PreferencesStreams.ImportResult.Failure -> when (result.reason) {
-                Importer.FailureReason.FileError -> R.string.import_error_file
-                Importer.FailureReason.ParseError -> R.string.import_error_parse
-                Importer.FailureReason.UnknownExportType -> R.string.import_unknown
+    private fun onImportResult(
+        fragmentRef: WeakReference<PreferencesFragment>,
+        appContext: Context,
+        result: PreferencesStreams.ImportResult,
+    ) {
+        val localizedContext = ContextCompat.getContextForLanguage(appContext)
+        when (result) {
+            is PreferencesStreams.ImportResult.Success -> {
+                val message = localizedContext.resources.getQuantityString(
+                    R.plurals.import_message_success_count,
+                    result.noteCount,
+                    result.noteCount,
+                )
+                deliverTransferFeedback(fragmentRef, appContext, message)
+            }
+            is PreferencesStreams.ImportResult.Failure -> {
+                val messageRes = when (result.reason) {
+                    Importer.FailureReason.FileError -> R.string.import_error_file
+                    Importer.FailureReason.ParseError -> R.string.import_error_parse
+                    Importer.FailureReason.UnknownExportType -> R.string.import_unknown
+                }
+                val message = localizedContext.getString(messageRes)
+                deliverTransferFeedback(
+                    fragmentRef = fragmentRef,
+                    appContext = appContext,
+                    message = message,
+                    retryAction = { fragmentRef.get()?.launchImportPicker() },
+                )
             }
         }
-        toast(message, context = appContext)
     }
 
     private fun sortOrderLabel(index: Int): String? = when (index) {
@@ -557,49 +764,31 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         Toast.makeText(context, text, length).show()
     }
 
-    internal class DeleteAccountRequestHandlerImpl(fragment: PreferencesFragment) : DeleteAccountRequestHandler {
-        private val preferencesFragment = WeakReference(fragment)
-
-        override fun onSuccess() {
-            val fragment = preferencesFragment.get() ?: return
-            val activity = fragment.activity ?: return
-
-            AppLog.add(AppLog.Type.ACCOUNT, "Request to delete account was successful")
-            AnalyticsTracker.track(
-                AnalyticsTracker.Stat.USER_ACCOUNT_DELETE_REQUESTED,
-                AnalyticsTracker.CATEGORY_USER,
-                "delete_account_request_success"
-            )
-
-            activity.runOnUiThread {
-                fragment.closeProgressDialogDeleteAccount()
-                fragment.showDeleteAccountConfirmationDialog()
-            }
-        }
-
-        override fun onFailure() {
-            val fragment = preferencesFragment.get() ?: return
-            val activity = fragment.activity ?: return
-
-            AppLog.add(AppLog.Type.ACCOUNT, "Failure while calling server to delete account")
-            AnalyticsTracker.track(
-                AnalyticsTracker.Stat.USER_ACCOUNT_DELETE_REQUESTED,
-                AnalyticsTracker.CATEGORY_USER,
-                "delete_account_request_failure"
-            )
-
-            activity.runOnUiThread {
-                fragment.closeProgressDialogDeleteAccount()
-                fragment.showDialogDeleteAccountError()
-            }
-        }
-    }
-
     companion object {
+        private fun deliverTransferFeedback(
+            fragmentRef: WeakReference<PreferencesFragment>,
+            appContext: Context,
+            message: String,
+            retryAction: (() -> Unit)? = null,
+        ) {
+            val fragment = fragmentRef.get()
+            val anchorView = fragment?.takeIf { it.isSettingsVisible() }?.view
+            if (anchorView != null) {
+                val duration = if (retryAction != null) Snackbar.LENGTH_LONG else Snackbar.LENGTH_SHORT
+                val snackbar = Snackbar.make(anchorView, message, duration)
+                if (retryAction != null) {
+                    snackbar.setAction(R.string.try_again) { retryAction() }
+                }
+                snackbar.show()
+            } else {
+                Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+            }
+        }
+
         // Runs for every import, also when Settings closed before it ended, so it must not touch the fragment.
         private fun logImportResult(result: PreferencesStreams.ImportResult) {
             val message = when (result) {
-                PreferencesStreams.ImportResult.Success -> "Notes imported correctly!"
+                is PreferencesStreams.ImportResult.Success -> "Notes imported correctly!"
                 is PreferencesStreams.ImportResult.Failure -> when (result.reason) {
                     Importer.FailureReason.FileError ->
                         "File error while importing note. Exception: " + result.message

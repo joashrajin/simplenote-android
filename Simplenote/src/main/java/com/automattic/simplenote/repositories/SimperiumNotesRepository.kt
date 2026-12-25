@@ -12,10 +12,12 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.models.getAllUnstored
 import com.automattic.simplenote.models.getUnstored
+import com.automattic.simplenote.models.getUnstoredKeys
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.hasUnstoredChanges
 import com.automattic.simplenote.models.nullIfTooLong
 import com.automattic.simplenote.models.readAgainWhileRowsChange
+import com.automattic.simplenote.models.resetCount
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SortOrder
@@ -289,6 +291,43 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
+    override suspend fun openNotesForExport(): NotesExportSource? = withContext(ioDispatcher) {
+        val statements = searchDatabase.statements() ?: return@withContext null
+        val resetCount = notesBucket.resetCount
+        // Asked first, so that a save stored meanwhile is in one of the two.
+        val unstored = notesBucket.getUnstoredKeys()
+        val keys = LinkedHashSet<String>()
+        var page = statements.keys(after = null, EXPORT_KEYS_PAGE)
+
+        while (page.isNotEmpty()) {
+            keys.addAll(page)
+            page = statements.keys(after = page.last(), EXPORT_KEYS_PAGE)
+        }
+
+        keys.addAll(unstored)
+
+        object : NotesExportSource {
+            override val keys: Collection<String> = keys
+
+            override suspend fun note(key: String): Note? = withContext(ioDispatcher) {
+                val note = notesBucket.getUnstored(key) ?: readForExport(statements, key)
+                check(notesBucket.resetCount == resetCount) { "Logged out during the export" }
+                note
+            }
+        }
+    }
+
+    // Not getStoredOrSkip: a note that can't be read fails the export instead of being left out of it.
+    private fun readForExport(statements: SearchStatements<Note>, key: String): Note? {
+        val note = try {
+            notesBucket.get(key)
+        } catch (_: BucketObjectMissingException) {
+            // The bucket doesn't give a note that has no synced copy.
+            statements.storedNote(key)?.also { it.setWithoutSyncedCopy(notesBucket) }
+        }
+        return note?.takeUnless { notesBucket.hasDeleted(key) }
+    }
+
     override suspend fun createNote(content: String, key: String?): Note = withContext(ioDispatcher) {
         val note = if (key == null) notesBucket.newObject() else notesBucket.newObject(key)
         note.creationDate = Calendar.getInstance()
@@ -481,6 +520,7 @@ class SimperiumNotesRepository @Inject constructor(
 }
 
 private const val KEY_COLUMN = "object_key"
+private const val EXPORT_KEYS_PAGE = 1_000
 
 /** Rows without the notes' data, which is read for the one note asked for. */
 private class NoteRows(

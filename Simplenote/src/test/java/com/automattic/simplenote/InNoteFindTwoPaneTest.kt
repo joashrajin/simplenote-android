@@ -18,6 +18,7 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.InNoteFindController
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.PreviewFindViewport
+import com.automattic.simplenote.widgets.SimplenoteEditText
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -284,7 +285,7 @@ class InNoteFindTwoPaneTest {
     }
 
     @Test
-    fun aPositionPastTheTextsEndIsNotChasedOrGoneBackToOnAnUpdate() {
+    fun aPositionPastTheTextsEndIsNotChasedInAShorterWindow() {
         val other = storeLongNote()
         val scrollPositions = application.getSharedPreferences(
             Simplenote.SCROLL_POSITION_PREFERENCES,
@@ -302,21 +303,89 @@ class InNoteFindTwoPaneTest {
         view.viewTreeObserver.dispatchOnPreDraw()
         finishScroll()
         assertEquals(atEnd, view.scrollY)
+    }
+
+    @Test
+    fun anUpdateLeavesTheTextWhereItWasNotWhereThePreferenceSays() {
+        showLongNote()
+        scrollView().scrollTo(0, 100)
+        // As after a clamp that was not saved, or a scroll of the Preview tab.
+        scrollPositions().edit().putInt(LONG_NOTE_KEY, 3000).commit()
+
+        updateNote()
+
+        assertEquals(100, scrollView().scrollY)
+    }
+
+    @Test
+    fun anUpdateLeavesALongChecklistNearItsEndWhereItWas() {
+        showLongNote((1..600).joinToString("\n") { "- [ ] item $it" })
+        scrollView().scrollTo(0, 1_000_000)
+        finishScroll()
+        val atEnd = scrollView().scrollY
+
+        updateNote()
+
+        assertTrue(atEnd > 1000)
+        assertEquals(atEnd, scrollView().scrollY)
+    }
+
+    @Test
+    fun aNoteOpenedFromASearchSavesWhereItIsScrolledTo() {
+        val other = storeLongNote()
+        editorFragment().removeScrollListener()
+        editorFragment().setNote(LONG_NOTE_KEY, "1 0 ${other.indexOf("milestone")} 9")
+        waitUntil("the pane shows the long note") { editorText() == other }
+        finishScroll()
+
+        scrollView().scrollTo(0, 500)
+
+        assertEquals(500, scrollPositions().getInt(LONG_NOTE_KEY, 0))
+    }
+
+    @Test
+    fun aRunningFlingEndsWhenThePaneLeavesTheNote() {
+        showLongNote()
+        scrollView().fling(20_000)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+        scrollView().computeScroll()
 
         editorFragment().removeScrollListener()
-        view.scrollTo(0, 100)
+        val left = scrollView().scrollY
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        scrollView().computeScroll()
+
+        assertEquals(left, scrollView().scrollY)
+    }
+
+    private fun showLongNote(text: String? = null) {
+        val other = storeLongNote(text)
+        editorFragment().setNote(LONG_NOTE_KEY, null)
+        waitUntil("the pane shows the long note") { editorPlainText() == other }
+        finishScroll()
+    }
+
+    private fun updateNote() {
         ReflectionHelpers.callInstanceMethod<Unit>(
             editorFragment(),
-            "setScroll",
+            "refreshContent",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true),
             ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false)
         )
         finishScroll()
-        assertEquals(100, view.scrollY)
     }
 
-    private fun storeLongNote(): String {
+    private fun scrollPositions() = application.getSharedPreferences(
+        Simplenote.SCROLL_POSITION_PREFERENCES,
+        Context.MODE_PRIVATE
+    )
 
-        val text = (1..400).joinToString("\n") { if (it == 150 || it == 250) "milestone $it" else "Line $it" }
+    private fun editorPlainText(): String? = editorFragment().view
+        ?.findViewById<SimplenoteEditText>(R.id.note_content)?.plainTextContent
+
+    private fun storeLongNote(given: String? = null): String {
+        val text = given
+            ?: (1..400).joinToString("\n") { if (it == 150 || it == 250) "milestone $it" else "Line $it" }
         val note: Note = application.mBuckets.notes.newObject(LONG_NOTE_KEY)
         note.content = text
         note.creationDate = Calendar.getInstance()

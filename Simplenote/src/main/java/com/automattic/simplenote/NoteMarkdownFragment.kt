@@ -173,10 +173,11 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
 
-        // A shorter window, or wider lines, can have clamped the view short of the saved position.
-        val key = mNote?.simperiumKey ?: return
+        // A shorter window, or wider lines, can have clamped the view short of where it was. The saved position
+        // can since have been written by the Edit tab.
+        val position = mScrollKeeper?.lastPosition ?: return
         if (mFindViewport?.isOn != true) {
-            mScrollKeeper?.restore(mPreferences?.getInt(key, 0) ?: 0, waitsForContent = true)
+            mScrollKeeper?.restore(position, waitsForContent = true)
         }
     }
 

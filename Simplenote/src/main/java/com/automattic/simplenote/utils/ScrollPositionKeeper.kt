@@ -19,6 +19,10 @@ class ScrollPositionKeeper(
     private var observer: ViewTreeObserver? = null
     private val giveUp = Runnable { cancel() }
 
+    /** Where the view was last scrolled or restored to: a saved value can since have come from another view. */
+    var lastPosition: Int? = null
+        private set
+
     /** Starts saving. */
     fun listen() {
         viewport.setOnScrollChangeListener(
@@ -33,6 +37,7 @@ class ScrollPositionKeeper(
     fun restore(scrollY: Int, waitsForContent: Boolean) {
         cancel()
         pending = scrollY
+        lastPosition = scrollY
         triedHeight = contentHeight()
         if (waitsForContent) {
             observer = viewport.viewTreeObserver.also { it.addOnPreDrawListener(this) }
@@ -40,8 +45,6 @@ class ScrollPositionKeeper(
         viewport.postDelayed(giveUp, GIVE_UP_MILLIS)
         scroll(scrollY)
     }
-
-    fun canReach(scrollY: Int): Boolean = scrollY <= range()
 
     fun cancel() {
         pending = null
@@ -54,6 +57,8 @@ class ScrollPositionKeeper(
     fun stop() {
         viewport.setOnScrollChangeListener(null as NestedScrollView.OnScrollChangeListener?)
         cancel()
+        // Ends a running fling, which would go on in the next note.
+        viewport.fling(0)
     }
 
     override fun onPreDraw(): Boolean {
@@ -80,6 +85,7 @@ class ScrollPositionKeeper(
         }
         cancel()
         if (!viewport.isInLayout && !isTakenOver()) {
+            lastPosition = scrollY
             save(scrollY)
         }
     }

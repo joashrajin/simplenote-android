@@ -76,6 +76,9 @@ class NoteMarkdownPositionTest {
             preferences.getInt(NOTE_KEY, 0) == POSITION
         }
 
+        // The Edit tab writes the same preference.
+        preferences.edit().putInt(NOTE_KEY, 0).commit()
+
         setHeight(content, SHORT)
         preview()!!.onConfigurationChanged(Configuration(application.resources.configuration))
         idle()
@@ -83,7 +86,6 @@ class NoteMarkdownPositionTest {
         setHeight(content, TALL)
 
         assertEquals(POSITION, viewport.scrollY)
-        assertEquals(POSITION, preferences.getInt(NOTE_KEY, 0))
     }
 
     private fun preview() = controller.get().supportFragmentManager.fragments

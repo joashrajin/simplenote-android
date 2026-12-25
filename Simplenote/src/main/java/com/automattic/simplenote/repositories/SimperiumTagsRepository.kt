@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -238,6 +239,8 @@ class SimperiumTagsRepository @Inject constructor(
                 }
             }
         }
+    }.distinctUntilChangedBy { tags ->
+        tags.map { tag -> tag.simperiumKey to tag.name }
     }
 
     override suspend fun allTags(): List<TagItem> = withContext(ioDispatcher) {

@@ -193,6 +193,9 @@ class NotesActivity :
     // read from the intent again, as the system restores the activity with the intent it was first started with.
     private var mLinkedNoteId: String? = null
 
+    // The pane's note of a screen rebuilt in a window with one pane, until it is opened again.
+    private var mPaneNoteToReopen: String? = null
+
     // Set when the editor that asks for that note was above this activity, whose tag and search then stay.
     private var mKeepsNoteList = false
 
@@ -295,6 +298,8 @@ class NotesActivity :
         // Read once. A theme restart copies the extras into a new intent, which would open the note again.
         intent.removeExtra(KEY_OPEN_NOTE_ID)
         mKeepsNoteList = savedInstanceState?.getBoolean(STATE_KEEP_NOTE_LIST) ?: false
+        mPaneNoteToReopen = savedInstanceState?.getString(STATE_PANE_NOTE_ID)
+            ?.takeUnless { DisplayUtils.isTwoPane(this) }
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
             lifecycleScope
@@ -595,6 +600,15 @@ class NotesActivity :
             mIsFirstNotePending = false
             SimplenoteLinkify.openNote(this, linkedNoteId, mKeepsNoteList)
         }
+
+        // Waits for the passcode like any note selected with one pane. A note from a link goes first.
+        val paneNoteId = mPaneNoteToReopen
+        if (paneNoteId != null && !isUnlockPending() && !userAuthenticationIsInvalid()) {
+            mPaneNoteToReopen = null
+            if (linkedNoteId == null) {
+                SimplenoteLinkify.openNote(this, paneNoteId, true)
+            }
+        }
     }
 
     private fun showAlreadyLoggedInDialog() {
@@ -864,6 +878,10 @@ class NotesActivity :
         outState.putBoolean(STATE_LOGIN_SCREEN_OPEN, mIsLoginScreenOpen)
         outState.putString(STATE_LINKED_NOTE_ID, mLinkedNoteId)
         outState.putBoolean(STATE_KEEP_NOTE_LIST, mKeepsNoteList)
+        outState.putString(
+            STATE_PANE_NOTE_ID,
+            mPaneNoteToReopen ?: mCurrentNote?.simperiumKey?.takeIf { mIsTwoPane }
+        )
         super.onSaveInstanceState(outState)
     }
 
@@ -2713,6 +2731,7 @@ class NotesActivity :
         private const val STATE_FIRST_NOTE_PENDING = "STATE_FIRST_NOTE_PENDING"
         private const val STATE_LINKED_NOTE_ID = "STATE_LINKED_NOTE_ID"
         private const val STATE_KEEP_NOTE_LIST = "STATE_KEEP_NOTE_LIST"
+        private const val STATE_PANE_NOTE_ID = "STATE_PANE_NOTE_ID"
         private const val STATE_LOGIN_SCREEN_OPEN = "STATE_LOGIN_SCREEN_OPEN"
 
         // Menu drawer

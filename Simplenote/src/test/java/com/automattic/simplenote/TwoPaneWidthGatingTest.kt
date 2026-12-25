@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -32,6 +33,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.wordpress.passcodelock.AppLockManager
+import org.wordpress.passcodelock.DefaultAppLock
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
@@ -230,6 +233,67 @@ class TwoPaneWidthGatingTest {
         activity.onConfigurationChanged(Configuration(activity.resources.configuration))
 
         assertFalse(activity.isFinishing)
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h900dp-port")
+    fun thePaneNoteIsOpenedAgainAfterARebuildInANarrowWindow() {
+        val activity = rebuildNarrowWithANoteInThePane()
+
+        waitUntil("the note is opened") { shadowOf(activity).peekNextStartedActivity() != null }
+
+        val started = shadowOf(activity).nextStartedActivity
+        assertEquals(NoteEditorActivity::class.java.name, started.component?.className)
+        assertEquals(NOTE_KEY, started.getStringExtra(NoteEditorFragment.ARG_ITEM_ID))
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h900dp-port")
+    fun thePaneNoteWaitsForThePasscodeAfterARebuildInANarrowWindow() {
+        val previousLock = AppLockManager.getInstance().getAppLock()
+        val lock = PendingAppLock()
+        try {
+            val activity = rebuildNarrowWithANoteInThePane { AppLockManager.getInstance().setCurrentAppLock(lock) }
+            idle()
+
+            assertNull(shadowOf(activity).peekNextStartedActivity())
+
+            lock.isPending = false
+            notesController!!.pause().resume()
+            waitUntil("the note is opened") { shadowOf(activity).peekNextStartedActivity() != null }
+
+            val started = shadowOf(activity).nextStartedActivity
+            assertEquals(NOTE_KEY, started.getStringExtra(NoteEditorFragment.ARG_ITEM_ID))
+        } finally {
+            AppLockManager.getInstance().setCurrentAppLock(previousLock)
+        }
+    }
+
+    private fun rebuildNarrowWithANoteInThePane(beforeRebuild: () -> Unit = {}): NotesActivity {
+        val wide = launchNotesActivity()
+        val note = application.mBuckets.notes.get(NOTE_KEY)
+        wide.onNoteSelected(note.simperiumKey, null, false, false)
+        val pane = wide.supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_EDITOR) as NoteEditorFragment
+        waitUntil("the pane shows the note") {
+            pane.requireView().findViewById<EditText>(R.id.note_content).text.toString() == INITIAL_CONTENT
+        }
+        val state = Bundle()
+        notesController!!.pause().stop().saveInstanceState(state).destroy()
+
+        beforeRebuild()
+        RuntimeEnvironment.setQualifiers("w360dp-h780dp-normal-port")
+        val rebuilt = Robolectric.buildActivity(NotesActivity::class.java).setup(state)
+        notesController = rebuilt
+        return rebuilt.get()
+    }
+
+    /** A passcode that is being asked for. The real one needs a Keystore key. */
+    private class PendingAppLock : DefaultAppLock(ApplicationProvider.getApplicationContext()) {
+        var isPending = true
+
+        override fun isPasswordLocked(): Boolean = true
+
+        override fun isUnlockPending(): Boolean = isPending
     }
 
     private fun launchNotesActivity(): NotesActivity {

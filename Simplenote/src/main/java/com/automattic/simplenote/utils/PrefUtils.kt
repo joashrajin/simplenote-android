@@ -33,7 +33,7 @@ object PrefUtils {
     const val PREF_SORT_TAGS_ALPHA = "pref_key_sort_tags_alpha"
 
     // int, preferred font size
-    private const val PREF_FONT_SIZE = "pref_key_font_size"
+    internal const val PREF_FONT_SIZE = "pref_key_font_size"
 
     // boolean, determines linkifying content in the editor
     const val PREF_DETECT_LINKS = "pref_key_detect_links"

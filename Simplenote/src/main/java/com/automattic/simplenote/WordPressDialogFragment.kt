@@ -42,6 +42,7 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import org.wordpress.passcodelock.AppLockManager
 import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
@@ -245,6 +246,11 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
     override fun onResume() {
         super.onResume()
 
+        if (isOpenWithoutPasscode()) {
+            dismissAllowingStateLoss()
+            return
+        }
+
         // Get the alert dialog buttons, so we can set their visibility and titles
         val alertDialog = dialog as AlertDialog?
         if (alertDialog != null) {
@@ -287,6 +293,18 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         mActiveSitesCall?.cancel()
         mActiveSitesCall = null
         super.onDestroy()
+    }
+
+    // A screen a share opened skips the lock. Any other keeps the dialog behind the unlock screen until answered.
+    private fun isOpenWithoutPasscode(): Boolean {
+        val appLock = AppLockManager.getInstance().getAppLock() ?: return false
+        val host = activity ?: return false
+        return appLock.isPasswordLocked() && appLock.isExempt(host)
+    }
+
+    private fun isUnlockPending(): Boolean {
+        val appLock = AppLockManager.getInstance().getAppLock() ?: return false
+        return appLock.isPasswordLocked() && appLock.isUnlockPending()
     }
 
     private fun resolveNote(): Note? {
@@ -544,7 +562,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
 
     private val onPostClickListener = object : View.OnClickListener {
         override fun onClick(view: View) {
-            if (!isAdded) {
+            if (!isAdded || isUnlockPending()) {
                 return
             }
 

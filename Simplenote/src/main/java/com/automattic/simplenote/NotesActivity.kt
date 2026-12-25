@@ -300,13 +300,16 @@ class NotesActivity :
         }
         // Read once. A theme restart copies the extras into a new intent, which would open the note again.
         intent.removeExtra(KEY_OPEN_NOTE_ID)
-        if (savedInstanceState == null) {
-            mTypingState = intent.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE)
-        }
-        intent.removeExtra(NoteEditorFragment.ARG_TYPING_STATE)
         mKeepsNoteList = savedInstanceState?.getBoolean(STATE_KEEP_NOTE_LIST) ?: false
         mPaneNoteToReopen = savedInstanceState?.getString(STATE_PANE_NOTE_ID)
             ?.takeUnless { DisplayUtils.isTwoPane(this) }
+        // A pane that is still there restores its own.
+        mTypingState = if (savedInstanceState == null) {
+            intent.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE)
+        } else {
+            savedInstanceState.getBundle(STATE_TYPING_STATE)?.takeIf { mPaneNoteToReopen != null }
+        }
+        intent.removeExtra(NoteEditorFragment.ARG_TYPING_STATE)
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
             lifecycleScope
@@ -889,6 +892,10 @@ class NotesActivity :
         outState.putString(
             STATE_PANE_NOTE_ID,
             mPaneNoteToReopen ?: mCurrentNote?.simperiumKey?.takeIf { mIsTwoPane }
+        )
+        outState.putBundle(
+            STATE_TYPING_STATE,
+            if (mPaneNoteToReopen != null) mTypingState else mNoteEditorFragment?.typingState()
         )
         super.onSaveInstanceState(outState)
     }
@@ -2332,8 +2339,6 @@ class NotesActivity :
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         mDrawerToggle!!.onConfigurationChanged(newConfig)
-        // Before the pane goes or loads its note again. Without one, keep what an editor above handed over.
-        mNoteEditorFragment?.let { mTypingState = it.typingState() }
 
         // Relaunch shortcut dialog when window is maximized or restored (Chrome OS).
         if (supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null) {
@@ -2347,6 +2352,8 @@ class NotesActivity :
         }
         mIsTwoPane = isTwoPane
         mIsShowingMarkdown = false
+        // Before the pane goes. Without one, keep what an editor above handed over.
+        mNoteEditorFragment?.let { mTypingState = it.typingState() }
 
         if (isTwoPane) {
             // Entering two-pane mode: attach the editor pane alongside the list.
@@ -2748,6 +2755,7 @@ class NotesActivity :
         private const val STATE_LINKED_NOTE_ID = "STATE_LINKED_NOTE_ID"
         private const val STATE_KEEP_NOTE_LIST = "STATE_KEEP_NOTE_LIST"
         private const val STATE_PANE_NOTE_ID = "STATE_PANE_NOTE_ID"
+        private const val STATE_TYPING_STATE = "STATE_TYPING_STATE"
         private const val STATE_LOGIN_SCREEN_OPEN = "STATE_LOGIN_SCREEN_OPEN"
 
         // Menu drawer

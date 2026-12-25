@@ -26,6 +26,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -228,6 +229,30 @@ class KeepsTypingAfterRotationTest {
 
         waitForNote(list)
         assertTyping(list, 6, 11)
+    }
+
+    @Test
+    fun aPaneTurnedToPortraitWithTwoPanesKeepsTheCursorTheSelectionAndTheKeyboard() {
+        val list = openPane()
+        type(list, 6, 11)
+
+        turn(list, "w600dp-h900dp-port")
+
+        assertNull(shadowOf(list.get()).peekNextStartedActivityForResult())
+        assertTyping(list, 6, 11)
+    }
+
+    @Test
+    fun aPaneRebuiltAsOnePaneKeepsTheCursorTheSelectionAndTheKeyboard() {
+        val list = openPane()
+        type(list, 6, 11)
+
+        assertTyping(openEditorOf(rebuildAsOnePane(list)), 6, 11)
+    }
+
+    @Test
+    fun aPaneRebuiltAsOnePaneWithoutTypingTakesNoFocus() {
+        assertNotTyping(openEditorOf(rebuildAsOnePane(openPane())))
     }
 
     @Test
@@ -626,6 +651,21 @@ class KeepsTypingAfterRotationTest {
 
     private fun turnToOnePane(list: ActivityController<NotesActivity>): ActivityController<NoteEditorActivity> {
         turn(list, PORTRAIT)
+        return openEditorOf(list)
+    }
+
+    private fun rebuildAsOnePane(list: ActivityController<NotesActivity>): ActivityController<NotesActivity> {
+        val state = Bundle()
+        closeKeyboard(list)
+        list.pause().saveInstanceState(state).stop().destroy()
+        RuntimeEnvironment.setQualifiers(PORTRAIT)
+        val rebuilt = track(Robolectric.buildActivity(NotesActivity::class.java).setup(state))
+        rebuilt.windowFocusChanged(true)
+        waitUntil("the note opens again") { shadowOf(rebuilt.get()).peekNextStartedActivityForResult() != null }
+        return rebuilt
+    }
+
+    private fun openEditorOf(list: ActivityController<NotesActivity>): ActivityController<NoteEditorActivity> {
         val opened = shadowOf(list.get()).nextStartedActivityForResult.intent
         assertEquals(NoteEditorActivity::class.java.name, opened.component?.className)
         startedEditor = opened

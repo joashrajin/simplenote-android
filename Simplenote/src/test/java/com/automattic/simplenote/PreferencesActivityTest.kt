@@ -3,12 +3,12 @@ package com.automattic.simplenote
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.ActivityInfo
-import android.os.Looper
 import android.view.View
 import android.view.ViewGroup.MarginLayoutParams
 import android.view.WindowManager
 import androidx.appcompat.app.ActionBar
 import androidx.appcompat.widget.Toolbar
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -41,7 +41,6 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.wordpress.passcodelock.AbstractAppLock
@@ -53,17 +52,21 @@ import org.wordpress.passcodelock.PasscodePreferenceFragmentCompat
  * titled Settings, one transaction adding the settings fragment then the non-inflating passcode fragment into the
  * preferences container under fixed tags, and the edge-to-edge insets wiring of root, toolbar and container.
  *
- * onStart and onResume run with the fragment's injected Simperium, bucket and repositories swapped for mocks before
- * the fragment's onActivityCreated reads them, as in PreferencesFragmentTest, and with a mocked app lock: onStart hands
+ * onStart and onResume run with mocked Simperium, bucket and repositories, provided by [SettingsRobot] as in
+ * PreferencesFragmentTest, and with a mocked app lock: onStart hands
  * the settings screen's passcode rows to the passcode fragment, and onResume sets FLAG_SECURE from the passcode lock.
  * The saved-state path is not driven.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
-@Config(application = HiltTestApplication::class, sdk = [35])
+@Config(application = HiltTestApplication::class, sdk = [35], qualifiers = SETTINGS_TALL)
 class PreferencesActivityTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
+
+    // Unused by the View screen. A Compose one needs it, and having it now keeps the tests the same for both.
+    @get:Rule
+    val compose = createEmptyComposeRule()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -80,10 +83,10 @@ class PreferencesActivityTest {
         AppLockManager.getInstance().setCurrentAppLock(appLock)
     }
 
-    // AppLockManager is a process-wide singleton; clear the mock so it can't leak into later tests.
+    // AppLockManager is a process-wide singleton; reset() clears the mock so it can't leak into later tests.
     @After
     fun tearDown() {
-        AppLockManager.getInstance().setCurrentAppLock(null)
+        SettingsRobot.reset()
     }
 
     @Test
@@ -185,17 +188,9 @@ class PreferencesActivityTest {
         Robolectric.buildActivity(PreferencesActivity::class.java).create().get()
 
     private fun launch(): ActivityController<PreferencesActivity> {
-        val controller = Robolectric.buildActivity(PreferencesActivity::class.java).create()
-        val activity = controller.get()
-        activity.supportFragmentManager.executePendingTransactions()
-        val fragment = activity.supportFragmentManager.findFragmentByTag("tag_preferences") as PreferencesFragment
-        fragment.mSimperium = simperium
-        fragment.mPreferencesBucket = preferencesBucket
-        fragment.notesRepository = mock<NotesRepository>()
-        fragment.tagsRepository = mock<TagsRepository>()
-        controller.start().resume().visible()
-        shadowOf(Looper.getMainLooper()).idle()
-        return controller
+        val settings = SettingsRobot(simperium, preferencesBucket, mock<NotesRepository>(), mock<TagsRepository>())
+        settings.launch()
+        return settings.controller
     }
 
     private fun PreferencesActivity.isSecure(): Boolean =

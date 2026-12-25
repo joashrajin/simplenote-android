@@ -17,6 +17,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 /** A change from another device that arrives while an editor built from its saved state reads its note. */
 @RunWith(RobolectricTestRunner::class)
@@ -102,17 +103,21 @@ class EditorRebuiltDuringAChangeTest {
         app.settle()
     }
 
-    /** An editor built from [bundle] that has read its note, which has yet to reach the main thread. */
+    /**
+     * An editor built from [bundle] that has read its note, which has yet to reach the main thread. The read is held
+     * until the editor is started: one that ends before the main thread has suspended for it is shown right there.
+     */
     private fun createAndStartWithTheReadOnItsWay(bundle: Bundle): ActivityController<NoteEditorActivity> {
         val reads = AtomicInteger()
         watchReads { reads.incrementAndGet() }
         val editor = Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent())
         app.controller = editor
+        app.changesToEditor.isHolding = true
         editor.create(bundle).start()
-        waitWithoutMain("the note is read") { reads.get() > 0 }
-        Thread.sleep(500)
-        val shown = ReflectionHelpers.getField<Any?>(app.pane(), "mNote")
-        check(shown == null) { "the read has reached the editor already" }
+        // On another thread, so that what was read is posted to the main thread and waits there.
+        thread { app.changesToEditor.runHeld() }.join()
+        app.changesToEditor.release()
+        check(reads.get() > 0) { "the note is not read" }
         return editor
     }
 

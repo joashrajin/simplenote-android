@@ -99,6 +99,13 @@ class SyncedEditor {
         waitUntilShown()
     }
 
+    /** The note list with the note first, and [others] below it. */
+    fun openList(content: String, vararg others: Pair<String, String>) {
+        download(content, others = others.toList())
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        waitUntilSynced()
+    }
+
     private fun waitUntilShown() {
         waitUntil("the editor shows the note") {
             editor().text.toString().isNotEmpty() && !ReflectionHelpers.getField<Boolean>(pane(), "mIsLoadingNote")

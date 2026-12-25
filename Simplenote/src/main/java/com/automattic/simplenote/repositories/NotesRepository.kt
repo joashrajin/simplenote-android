@@ -57,11 +57,8 @@ interface NotesRepository {
     suspend fun hasUnsyncedNotes(): Boolean
     suspend fun allNotesForExport(): List<Note>
 
-    /**
-     * Returns a streaming source that visits notes for export one at a time without materializing
-     * a [List], or null when this implementation only supports [allNotesForExport].
-     */
-    fun openNotesForExport(): NotesExportSource? = null
+    /** The notes for an export, read one at a time, or null when only [allNotesForExport] can give them. */
+    suspend fun openNotesForExport(): NotesExportSource? = null
 
     // A non-null key can throw BucketObjectNameInvalid; the caller owns key validity.
     suspend fun createNote(content: String = "", key: String? = null): Note
@@ -130,10 +127,10 @@ data class NoteReference(
     val count: Int,
 )
 
-fun interface NotesExportSource {
-    suspend fun forEachNote(
-        isUnsyncedNotes: Boolean,
-        trashed: Boolean?,
-        action: (Note) -> Unit,
-    )
+interface NotesExportSource {
+    /** Every note there is when the source is opened. */
+    val keys: Collection<String>
+
+    /** The newest copy of the note, or null once it is deleted. Fails after a logout, which takes the others too. */
+    suspend fun note(key: String): Note?
 }

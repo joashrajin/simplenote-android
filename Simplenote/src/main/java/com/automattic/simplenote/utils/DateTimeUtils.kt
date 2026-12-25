@@ -11,38 +11,23 @@ import java.util.Locale
 import java.util.TimeZone
 
 object DateTimeUtils {
-    private const val UTC_ISO_DATE_PATTERN = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
-
     private class NumericDateFormat(val locale: Locale, val zoneId: String, val format: SimpleDateFormat)
 
     // One for each thread, because a SimpleDateFormat can't be shared between them
     private val numericDateFormats = ThreadLocal<NumericDateFormat>()
 
-    private val utcIsoDateFormat = object : ThreadLocal<SimpleDateFormat>() {
+    private val utcIsoDateFormats = object : ThreadLocal<SimpleDateFormat>() {
         override fun initialValue(): SimpleDateFormat =
-            SimpleDateFormat(UTC_ISO_DATE_PATTERN, Locale.US).apply {
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("UTC")
             }
     }
 
-    @VisibleForTesting
-    internal fun getUtcIsoDateFormat(): SimpleDateFormat = utcIsoDateFormat.get()!!
+    private val utcIsoDateFormat: SimpleDateFormat
+        get() = checkNotNull(utcIsoDateFormats.get())
 
     @JvmStatic
-    fun formatUtcIsoDate(milliseconds: Long): String = getUtcIsoDateFormat().format(Date(milliseconds))
-
-    @JvmStatic
-    @Throws(ParseException::class)
-    fun parseUtcIsoDateMillis(json: String?): Long {
-        if (json == null) {
-            throw ParseException("Date string is null", 0)
-        }
-
-        val parsedDate = getUtcIsoDateFormat().parse(json)
-            ?: throw ParseException("Unable to parse date: $json", 0)
-
-        return parsedDate.time
-    }
+    fun formatUtcIsoDate(milliseconds: Long): String = utcIsoDateFormat.format(Date(milliseconds))
 
     @JvmStatic
     fun getDateTextNumeric(date: Calendar?): String {
@@ -82,9 +67,15 @@ object DateTimeUtils {
     @JvmStatic
     @Throws(ParseException::class)
     fun getDateCalendar(json: String?): Calendar {
-        val parsedMillis = parseUtcIsoDateMillis(json)
+        if (json == null) {
+            throw ParseException("Date string is null", 0)
+        }
+
+        val parsedDate = utcIsoDateFormat.parse(json)
+            ?: throw ParseException("Unable to parse date: $json", 0)
+
         return Calendar.getInstance().apply {
-            timeInMillis = parsedMillis
+            time = parsedDate
         }
     }
 }

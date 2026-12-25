@@ -8,15 +8,19 @@ import android.os.ParcelFileDescriptor
 import android.util.JsonWriter
 import androidx.annotation.VisibleForTesting
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NotesExportSource
 import com.automattic.simplenote.repositories.NotesRepository
 import kotlinx.coroutines.CancellationException
-import java.io.BufferedWriter
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
-import java.io.OutputStreamWriter
 
 /** The notes export file, written the same way from Settings and from the note list. */
 object NotesExport {
+    private const val TEMP_PREFIX = "notes-export-"
+
     @JvmStatic
     fun createDocumentIntent(context: Context): Intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
         .addCategory(Intent.CATEGORY_OPENABLE)
@@ -24,95 +28,67 @@ object NotesExport {
         .putExtra(Intent.EXTRA_TITLE, context.getString(R.string.export_file))
 
     /**
-     * Streams notes from [repository] directly to [uri] in two filtered passes (`activeNotes` then `trashedNotes`),
-     * writing only unsynced notes when [isUnsyncedNotes] is true. Runs off Main; returns write success.
+     * Writes the notes of [repository] to [uri], reading one at a time, or only those that have not synced when
+     * [isUnsyncedNotes] is true. The export is built in a file in [cacheDir] first, so that [uri] is only opened
+     * once every note has been read. Runs off Main; returns write success.
      */
     suspend fun write(
         resolver: ContentResolver,
         uri: Uri,
         isUnsyncedNotes: Boolean,
         repository: NotesRepository,
+        cacheDir: File,
     ): Boolean {
-        val source = repository.openNotesForExport()
-            ?: return write(resolver, uri, isUnsyncedNotes, repository.allNotesForExport())
-
+        var built: File? = null
         return try {
-            openForOverwrite(resolver, uri)?.use { parcelFileDescriptor ->
-                JsonWriter(
-                    BufferedWriter(
-                        OutputStreamWriter(
-                            FileOutputStream(parcelFileDescriptor.fileDescriptor),
-                            Charsets.UTF_8,
-                        )
-                    )
-                ).use { writer ->
-                    writer.setIndent("  ")
-                    writer.beginObject()
-                    writer.name("activeNotes")
-                    writer.beginArray()
-                    source.forEachNote(isUnsyncedNotes, false) { note ->
-                        writeNote(writer, note)
-                    }
-                    writer.endArray()
-                    writer.name("trashedNotes")
-                    writer.beginArray()
-                    source.forEachNote(isUnsyncedNotes, true) { note ->
-                        writeNote(writer, note)
-                    }
-                    writer.endArray()
-                    writer.endObject()
-                    writer.flush()
-                }
-                true
-            } ?: false
+            val source = repository.openNotesForExport()
+            if (source == null) {
+                write(resolver, uri, isUnsyncedNotes, repository.allNotesForExport())
+            } else {
+                val file = File.createTempFile(TEMP_PREFIX, null, cacheDir).also { built = it }
+                build(file, source, isUnsyncedNotes)
+                openForOverwrite(resolver, uri)?.use { parcelFileDescriptor ->
+                    file.inputStream().use { it.copyTo(FileOutputStream(parcelFileDescriptor.fileDescriptor)) }
+                    true
+                } ?: false
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             false
+        } finally {
+            built?.delete()
         }
     }
 
-    /**
-     * Writes [notes] to [uri], or only the notes that have not synced when [isUnsyncedNotes] is true. Runs off Main;
-     * returns write success.
-     */
-    @JvmStatic
-    fun write(resolver: ContentResolver, uri: Uri, isUnsyncedNotes: Boolean, notes: List<Note>): Boolean {
-        return try {
-            openForOverwrite(resolver, uri)?.use { parcelFileDescriptor ->
-                JsonWriter(
-                    BufferedWriter(
-                        OutputStreamWriter(
-                            FileOutputStream(parcelFileDescriptor.fileDescriptor),
-                            Charsets.UTF_8,
-                        )
-                    )
-                ).use { writer ->
-                    writer.setIndent("  ")
-                    writer.beginObject()
-                    writer.name("activeNotes")
-                    writer.beginArray()
-                    for (note in notes) {
-                        if (!note.isDeleted && (!isUnsyncedNotes || note.isNew || note.isModified)) {
-                            writeNote(writer, note)
-                        }
-                    }
-                    writer.endArray()
-                    writer.name("trashedNotes")
-                    writer.beginArray()
-                    for (note in notes) {
-                        if (note.isDeleted && (!isUnsyncedNotes || note.isNew || note.isModified)) {
-                            writeNote(writer, note)
-                        }
-                    }
-                    writer.endArray()
-                    writer.endObject()
-                    writer.flush()
-                }
-                true
-            } ?: false
-        } catch (e: Exception) {
-            false
+    /** Deletes what a process killed during an export left in [cacheDir], which holds note text. */
+    fun deleteLeftovers(cacheDir: File) {
+        cacheDir.listFiles { file -> file.name.startsWith(TEMP_PREFIX) }?.forEach { it.delete() }
+    }
+
+    // The same format as the other write, one note at a time.
+    private suspend fun build(file: File, source: NotesExportSource, isUnsyncedNotes: Boolean) {
+        JsonWriter(file.bufferedWriter()).use { writer ->
+            val trashed = ArrayList<String>()
+            writer.setIndent("  ")
+            writer.beginObject()
+
+            writer.name("activeNotes").beginArray()
+            for (key in source.keys) {
+                val note = source.note(key) ?: continue
+                if (isUnsyncedNotes && !note.isNew && !note.isModified) continue
+                if (note.isDeleted) trashed.add(key) else writeNote(writer, note)
+            }
+            writer.endArray()
+
+            writer.name("trashedNotes").beginArray()
+            // Also those restored since, which would otherwise be in neither list.
+            for (key in trashed) {
+                source.note(key)?.let { writeNote(writer, it) }
+            }
+            writer.endArray()
+
+            writer.endObject()
         }
     }
 
@@ -123,30 +99,78 @@ object NotesExport {
         writer.name("creationDate").value(note.creationDateString)
         writer.name("lastModified").value(note.modificationDateString)
 
-        if (note.isPinned) {
-            writer.name("pinned").value(true)
-        }
-
-        if (note.isMarkdownEnabled) {
-            writer.name("markdown").value(true)
-        }
+        if (note.isPinned) writer.name("pinned").value(true)
+        if (note.isMarkdownEnabled) writer.name("markdown").value(true)
 
         val tags = note.tags
         if (tags.isNotEmpty()) {
-            writer.name("tags")
-            writer.beginArray()
-            for (tag in tags.sortedWith(String.CASE_INSENSITIVE_ORDER)) {
-                writer.value(tag)
-            }
+            writer.name("tags").beginArray()
+            tags.sortedWith(String.CASE_INSENSITIVE_ORDER).forEach { writer.value(it) }
             writer.endArray()
         }
 
-        val publishedUrl = note.publishedUrl
-        if (publishedUrl.isNotEmpty()) {
-            writer.name("publicURL").value(publishedUrl)
-        }
+        if (note.publishedUrl.isNotEmpty()) writer.name("publicURL").value(note.publishedUrl)
 
         writer.endObject()
+    }
+
+    /**
+     * Writes [notes] to [uri], or only the notes that have not synced when [isUnsyncedNotes] is true. Runs off Main;
+     * returns write success.
+     */
+    @JvmStatic
+    fun write(resolver: ContentResolver, uri: Uri, isUnsyncedNotes: Boolean, notes: List<Note>): Boolean {
+        return try {
+            val activeNotes = JSONArray()
+            val trashedNotes = JSONArray()
+
+            for (note in notes) {
+                if (isUnsyncedNotes && !note.isNew && !note.isModified) {
+                    continue
+                }
+
+                val noteJson = JSONObject()
+                noteJson.put("id", note.simperiumKey)
+                noteJson.put("content", note.content)
+                noteJson.put("creationDate", note.creationDateString)
+                noteJson.put("lastModified", note.modificationDateString)
+
+                if (note.isPinned) {
+                    noteJson.put("pinned", true)
+                }
+
+                if (note.isMarkdownEnabled) {
+                    noteJson.put("markdown", true)
+                }
+
+                val tags = note.tags
+                if (tags.isNotEmpty()) {
+                    noteJson.put("tags", JSONArray(tags.sortedWith(String.CASE_INSENSITIVE_ORDER)))
+                }
+
+                if (note.publishedUrl.isNotEmpty()) {
+                    noteJson.put("publicURL", note.publishedUrl)
+                }
+
+                if (note.isDeleted) {
+                    trashedNotes.put(noteJson)
+                } else {
+                    activeNotes.put(noteJson)
+                }
+            }
+
+            val account = JSONObject()
+            account.put("activeNotes", activeNotes)
+            account.put("trashedNotes", trashedNotes)
+
+            openForOverwrite(resolver, uri)?.use { parcelFileDescriptor ->
+                FileOutputStream(parcelFileDescriptor.fileDescriptor)
+                    .write(account.toString(2).replace("\\/", "/").toByteArray())
+                true
+            } ?: false
+        } catch (e: Exception) {
+            false
+        }
     }
 
     // "wt" truncates a larger existing file; some providers reject it, and "w" is still better than failing.

@@ -467,7 +467,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         val notesRepo = notesRepository
         PreferencesStreams.exportNotes(
             lifecycleScope,
-            export = { NotesExport.write(resolver, uri, isUnsyncedNotes, notesRepo) },
+            export = { NotesExport.write(resolver, uri, isUnsyncedNotes, notesRepo, appContext.cacheDir) },
             onToast = {},
             onFinished = { success ->
                 val message = if (success) R.string.export_message_success else R.string.export_message_failure

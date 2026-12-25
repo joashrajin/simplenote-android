@@ -55,6 +55,10 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     internal fun allNewest(): List<Note> =
         synchronized(lock) { writes.values.mapNotNull { it.newest } }.map { it.copy() }
 
+    /** The keys of the notes [allNewest] gives. */
+    internal fun newestKeys(): List<String> =
+        synchronized(lock) { writes.filterValues { it.newest != null }.keys.toList() }
+
     /** Whether a change to a note isn't stored yet, so that the bucket can't tell it has to be synced. */
     internal fun hasUnstoredChanges(): Boolean = synchronized(lock) {
         writes.values.any { it.isDeletePending || it.newest?.isSaveWithNothingToSync == false }
@@ -397,6 +401,10 @@ fun Bucket<Note>.hasDeleted(key: String): Boolean = (schema as? Note.Schema)?.wr
 
 /** Copies of the saves that aren't stored yet, the newest of each note. */
 internal fun Bucket<Note>.getAllUnstored(): List<Note> = (schema as? Note.Schema)?.writeQueue?.allNewest().orEmpty()
+
+/** The keys of the notes that have a save which isn't stored yet. */
+internal fun Bucket<Note>.getUnstoredKeys(): List<String> =
+    (schema as? Note.Schema)?.writeQueue?.newestKeys().orEmpty()
 
 /** Whether a save or delete of a note isn't stored yet. */
 fun Bucket<Note>.hasUnstoredChanges(): Boolean = (schema as? Note.Schema)?.writeQueue?.hasUnstoredChanges() == true

@@ -750,9 +750,10 @@ class NotesActivity :
         mIsExportingUnsyncedNotes = true
         val resolver = contentResolver
         val notesRepo = notesRepository
+        val cache = cacheDir
         PreferencesStreams.exportNotes(
             lifecycleScope,
-            export = { NotesExport.write(resolver, uri, true, notesRepo) },
+            export = { NotesExport.write(resolver, uri, true, notesRepo, cache) },
             onToast = { success ->
                 mIsExportingUnsyncedNotes = false
                 val message = if (success) R.string.export_message_success else R.string.export_message_failure

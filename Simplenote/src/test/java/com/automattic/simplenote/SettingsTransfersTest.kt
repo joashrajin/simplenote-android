@@ -149,12 +149,14 @@ class SettingsTransfersTest {
             }
         }
 
-        val screen = startExport()
-        idle()
-        assertCollected(screen)
-
-        read.complete(Unit)
-        await { ShadowToast.getLatestToast() != null }
+        try {
+            val screen = startExport()
+            idle()
+            assertCollected(screen)
+        } finally {
+            read.complete(Unit)
+            await { ShadowToast.getLatestToast() != null }
+        }
         assertEquals(exported(0), ShadowToast.getTextOfLatestToast())
     }
 
@@ -167,13 +169,17 @@ class SettingsTransfersTest {
             release.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
         }
 
-        val screen = startImport()
-        idle()
-        assertTrue(saving.await(TIMEOUT_SECONDS, TimeUnit.SECONDS))
-        assertCollected(screen)
-
-        release.countDown()
-        await { ShadowToast.getLatestToast() != null && !PreferencesStreams.isImportRunning }
+        // An import that is left running would stop every later test from starting one.
+        try {
+            val screen = startImport()
+            idle()
+            assertTrue(saving.await(TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            assertCollected(screen)
+        } finally {
+            release.countDown()
+            await { !PreferencesStreams.isImportRunning }
+        }
+        await { ShadowToast.getLatestToast() != null }
         assertEquals(imported(1), ShadowToast.getTextOfLatestToast())
     }
 

@@ -31,12 +31,10 @@ class ConfirmationFragment : Fragment() {
     private var changeEmailButton: Button? = null
     private var resendCooldownTimer: CountDownTimer? = null
     private var cooldownEndElapsedRealtime: Long = 0L
-    private var isResending: Boolean = false
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         val view = inflater.inflate(R.layout.fragment_confirmation, container, false)
         cooldownEndElapsedRealtime = savedInstanceState?.getLong(STATE_COOLDOWN_END_ELAPSED, 0L) ?: 0L
-        isResending = savedInstanceState?.getBoolean(STATE_IS_RESENDING, false) ?: false
         initUi(view)
         viewModel.signupUiState.observe(viewLifecycleOwner, ::handleResendState)
         return view
@@ -45,7 +43,6 @@ class ConfirmationFragment : Fragment() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putLong(STATE_COOLDOWN_END_ELAPSED, cooldownEndElapsedRealtime)
-        outState.putBoolean(STATE_IS_RESENDING, isResending)
     }
 
     override fun onDestroyView() {
@@ -80,12 +77,12 @@ class ConfirmationFragment : Fragment() {
         resendEmailButton = view.findViewById(R.id.resend_email_button)
         changeEmailButton = view.findViewById(R.id.change_email_button)
 
-        if (isResending) {
+        if (viewModel.isResending) {
             resendEmailButton?.isEnabled = false
         }
 
         resendEmailButton?.setOnClickListener {
-            if (isResending || isCooldownActive()) {
+            if (viewModel.isResending || isCooldownActive()) {
                 return@setOnClickListener
             }
             val email = arguments?.getString(CONFIRMATION_EMAIL_KEY)
@@ -93,7 +90,7 @@ class ConfirmationFragment : Fragment() {
                 return@setOnClickListener
             }
             if (NetworkUtils.isNetworkAvailable(view.context)) {
-                isResending = true
+                viewModel.isResending = true
                 resendEmailButton?.isEnabled = false
                 showProgressDialog(getString(R.string.simperium_dialog_progress_signing_up))
                 LoginLinkRequests.record(requireContext(), email)
@@ -125,7 +122,7 @@ class ConfirmationFragment : Fragment() {
         when (state) {
             is SignupUiState.Success -> {
                 viewModel.resetState()
-                isResending = false
+                viewModel.isResending = false
                 hideDialogProgress()
                 Toast.makeText(
                     context,
@@ -136,7 +133,7 @@ class ConfirmationFragment : Fragment() {
             }
             is SignupUiState.Error -> {
                 viewModel.resetState()
-                isResending = false
+                viewModel.isResending = false
                 hideDialogProgress()
                 if (!isCooldownActive()) {
                     resendEmailButton?.isEnabled = true
@@ -166,7 +163,7 @@ class ConfirmationFragment : Fragment() {
             override fun onFinish() {
                 cooldownEndElapsedRealtime = 0L
                 resendCooldownTimer = null
-                resendEmailButton?.isEnabled = !isResending
+                resendEmailButton?.isEnabled = !viewModel.isResending
                 resendEmailButton?.setText(R.string.confirmation_resend_email)
             }
         }.start()
@@ -203,7 +200,6 @@ class ConfirmationFragment : Fragment() {
         private const val CONFIRMATION_EMAIL_KEY = "CONFIRMATION_EMAIL_KEY"
         private const val IS_SIGNUP_KEY = "IS_SIGNUP_KEY"
         private const val STATE_COOLDOWN_END_ELAPSED = "state_cooldown_end_elapsed"
-        private const val STATE_IS_RESENDING = "state_is_resending"
         internal const val RESEND_COOLDOWN_MS = 60_000L
         private const val COUNTDOWN_INTERVAL_MS = 1_000L
 

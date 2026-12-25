@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Bundle
 import android.os.Looper
 import android.text.Spanned
 import android.text.method.LinkMovementMethod
@@ -42,6 +43,14 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowToast
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.ServerSocket
+import java.net.SocketAddress
+import java.net.URI
 import java.util.concurrent.TimeUnit
 
 @HiltAndroidTest
@@ -277,6 +286,71 @@ class ConfirmationFragmentTest {
             }
         } finally {
             scenario.close()
+        }
+    }
+
+    @Test
+    fun resendStaysDisabledThroughRecreationUntilTheResult() = withStalledNetwork {
+        val scenario = launchInScenario()
+        try {
+            scenario.onActivity {
+                setNetworkAvailable(it, true)
+                resendButtonOf(it).performClick()
+                assertFalse(resendButtonOf(it).isEnabled)
+            }
+
+            scenario.recreate()
+            ScreenshotHarness.settle()
+
+            scenario.onActivity { assertFalse(resendButtonOf(it).isEnabled) }
+
+            setSignupState(scenario, SignupUiState.Error)
+
+            scenario.onActivity { assertTrue(resendButtonOf(it).isEnabled) }
+        } finally {
+            scenario.close()
+        }
+    }
+
+    @Test
+    fun resendIsEnabledAfterTheProcessDiesDuringTheRequest() = withStalledNetwork {
+        val first = Robolectric.buildActivity(HiltTestActivity::class.java).setup()
+        first.get().supportFragmentManager.beginTransaction()
+            .add(android.R.id.content, ConfirmationFragment.newInstance(EMAIL, true), FRAGMENT_TAG)
+            .commitNow()
+        setNetworkAvailable(first.get(), true)
+        resendButtonOf(first.get()).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(resendButtonOf(first.get()).isEnabled)
+        val state = Bundle()
+        first.saveInstanceState(state)
+
+        // A new activity given only the saved state has no ViewModel left, as after process death.
+        val restored = Robolectric.buildActivity(HiltTestActivity::class.java).setup(state)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(resendButtonOf(restored.get()).isEnabled)
+    }
+
+    private fun resendButtonOf(activity: AppCompatActivity): Button =
+        activity.supportFragmentManager.findFragmentByTag(FRAGMENT_TAG)!!
+            .requireView()
+            .findViewById(R.id.resend_email_button)
+
+    // Requests go to a local proxy that never answers, so none leaves the machine or finishes.
+    private fun withStalledNetwork(block: () -> Unit) {
+        val previous = ProxySelector.getDefault()
+        ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { server ->
+            val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress(server.inetAddress, server.localPort))
+            ProxySelector.setDefault(object : ProxySelector() {
+                override fun select(uri: URI) = listOf(proxy)
+                override fun connectFailed(uri: URI, address: SocketAddress, e: IOException) = Unit
+            })
+            try {
+                block()
+            } finally {
+                ProxySelector.setDefault(previous)
+            }
         }
     }
 

@@ -73,6 +73,7 @@ import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.resetCount
 import com.automattic.simplenote.models.saveAsNewNote
+import com.automattic.simplenote.models.whenAllStored
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
@@ -254,6 +255,7 @@ class NoteEditorFragment :
 
     // Changes with each save of the editor, so a read can tell whether one happened meanwhile. Needs mSaveLock.
     private var mSaveCount = 0
+    private var mWidgetSaveCount = 0
 
     // The version of the newest SaveCopy. Anything that makes a copy older than the editor raises it, and a save of
     // an older copy stores nothing. Only the main thread changes it.
@@ -923,6 +925,7 @@ class NoteEditorFragment :
         if (mContentEditText?.plainTextContent != mSyncedEditorContent) {
             saveNote()
         }
+        updateWidgetsAfterSaves()
 
         // A change merged without this editor would be lost under a save that isn't stored yet, so until then
         // onNoteSaved() is left to end it.
@@ -1244,6 +1247,18 @@ class NoteEditorFragment :
         mHighlighter!!.stop()
         saveNote()
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)")
+    }
+
+    // The widgets last read the note when the editor opened, a new one while it was empty. Not on each save, which
+    // typing makes often.
+    private fun updateWidgetsAfterSaves() {
+        val saveCount = synchronized(mSaveLock) { mSaveCount }
+        if (saveCount != mWidgetSaveCount) {
+            mWidgetSaveCount = saveCount
+            // A save is stored in the background, maybe after this editor is destroyed.
+            val context = requireContext().applicationContext
+            mNotesBucket.whenAllStored { WidgetUtils.updateNoteWidgets(context) }
+        }
     }
 
     override fun onDestroyView() {

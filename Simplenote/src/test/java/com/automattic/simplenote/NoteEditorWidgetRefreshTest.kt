@@ -30,6 +30,10 @@ class NoteEditorWidgetRefreshTest {
         val widgetManager = shadowOf(AppWidgetManager.getInstance(application))
         widgetManager.setAllowedToBindAppWidgets(true)
         AppWidgetManager.getInstance(application).bindAppWidgetIdIfAllowed(42, widget)
+        // The update broadcasts are only counted. Delivered, the provider would run on another thread, where
+        // Robolectric fails to show its views, and the exception would fail a later test. Opening the editor can
+        // send one too.
+        shadowOf(application).clearRegisteredReceivers()
         editor.open("Note")
         shadowOf(application).clearBroadcastIntents()
     }

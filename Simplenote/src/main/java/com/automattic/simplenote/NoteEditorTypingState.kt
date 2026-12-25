@@ -44,7 +44,7 @@ internal class NoteEditorTypingState(
             val (_, length, hashBefore, hashAfter) = values
             val moved = offset + text.length - length
             return when {
-                offset <= text.length && text.hash(0, offset) == hashBefore -> offset
+                offset in 0..text.length && text.hash(0, offset) == hashBefore -> offset
                 moved in 0..text.length && text.hash(moved, text.length) == hashAfter -> moved
                 else -> offset.coerceIn(0, text.length)
             }

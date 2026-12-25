@@ -24,6 +24,7 @@ import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -223,7 +224,7 @@ class KeepsTypingAfterRotationTest {
         val list = openPane()
         type(list, 6, 11)
 
-        turn(list, "+w1100dp-h700dp")
+        turn(list, WIDER)
 
         waitForNote(list)
         assertTyping(list, 6, 11)
@@ -465,7 +466,7 @@ class KeepsTypingAfterRotationTest {
         type(list, 6)
         val search = searchField(list)
 
-        turn(list, "+w1100dp-h700dp")
+        turn(list, WIDER)
         RobolectricTestSync.settle(Duration.ofSeconds(1))
 
         assertTrue(search.hasFocus())
@@ -489,10 +490,26 @@ class KeepsTypingAfterRotationTest {
     }
 
     @Test
+    fun pickingTheNoteAgainAfterMoreTypingDoesNotGoBackToTheCursorOfTheResize() {
+        val list = openPane()
+        type(list, 6)
+        turn(list, WIDER)
+        waitForNote(list)
+        content(list).append(" typed")
+        content(list).setSelection(15)
+        idle()
+
+        list.get().onNoteSelected(KEY, null, false, false)
+
+        waitForNote(list, CONTENT + " typed")
+        assertNotEquals(6, content(list).selectionStart)
+    }
+
+    @Test
     fun pickingTheNoteAgainAfterAResizeTakesNoFocus() {
         val list = openPane()
         type(list, 6)
-        turn(list, "+w1100dp-h700dp")
+        turn(list, WIDER)
         waitForNote(list)
         content(list).clearFocus()
         closeKeyboard(list)
@@ -779,6 +796,9 @@ class KeepsTypingAfterRotationTest {
     }
 }
 
-private const val LARGE_LANDSCAPE = "w1000dp-h700dp-large-land"
-private const val PORTRAIT = "w700dp-h1000dp-large-port"
+private const val LARGE_LANDSCAPE = "w853dp-h533dp-large-land"
+private const val WIDER = "+w1000dp-h533dp"
+
+// Below 600dp, from where a portrait window may have two panes as well.
+private const val PORTRAIT = "w533dp-h853dp-large-port"
 private const val PHONE = "w400dp-h800dp-normal-port"

@@ -51,6 +51,17 @@ class NoteEditorTypingStateTest {
     }
 
     @Test
+    fun anOffsetBeforeTheTextIsMovedToItsStart() {
+        val state = Bundle().apply {
+            putInt("state_cursor_position", 0)
+            putIntArray("state_selection_start", intArrayOf(-1, 3, 0, 1))
+            putIntArray("state_selection_end", intArrayOf(-1, 3, 0, 1))
+        }
+
+        assertEquals(0 to 0, NoteEditorTypingState.from(state)!!.selectionIn("one"))
+    }
+
+    @Test
     fun aStateWithoutACursorIsNone() = assertNull(NoteEditorTypingState.from(Bundle()))
 
     private fun assertSelection(changedText: String, expected: Pair<Int, Int>) {

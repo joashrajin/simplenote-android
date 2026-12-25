@@ -16,6 +16,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.NoteListItem
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.utils.UndoBarController
 import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import dagger.hilt.android.internal.managers.ActivityComponentManager
@@ -24,7 +25,6 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.internal.GeneratedComponentManager
 import dagger.hilt.internal.GeneratedComponentManagerHolder
-import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,6 +41,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
+import java.util.concurrent.Executor
 
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -108,20 +109,6 @@ class NoteListFragmentSelectionTest {
     }
 
     @Test
-    fun trashListIsNotLongClickableAndNeverStartsActionMode() {
-        val (activity, fragment) = launchFragment()
-        val trashed = NoteListItem(simperiumKey = "t1", title = "Trashed", contentPreview = "", isDeleted = true)
-        deliverNotes(fragment, listOf(trashed))
-        fragment.setLongClickable(false)
-
-        assertFalse(fragment.onNoteLongClick(trashed, 0))
-        assertFalse(fragment.isInActionMode)
-        assertNull(activity.activeActionMode)
-        assertEquals(0, activity.actionModeCreatedCount)
-        assertFalse(fragment.mNotesAdapter.currentList.single().isActivated)
-    }
-
-    @Test
     fun actionModeSelectionIsKeyedBySimperiumKeyAcrossListReordersAndFinishesWhenEmpty() {
         val (activity, fragment) = launchFragment()
         val a = NoteListItem(simperiumKey = "key-a", title = "Alpha", contentPreview = "")
@@ -164,6 +151,31 @@ class NoteListFragmentSelectionTest {
         assertEquals(1, activity.actionModeDestroyedCount)
         assertTrue(fragment.selectedNoteKeys.isEmpty())
         assertEquals(listOf(false, false, false), fragment.mNotesAdapter.currentList.map { it.isActivated })
+    }
+
+    @Test
+    fun eachSelectionTapComparesTheRowsOnce() {
+        var comparisons = 0
+        NoteListAdapter.setDiffExecutorForTesting(
+            Executor { comparison ->
+                comparisons++
+                comparison.run()
+            }
+        )
+        val (_, fragment) = launchFragment()
+        val a = NoteListItem(simperiumKey = "a", title = "Alpha", contentPreview = "")
+        val b = NoteListItem(simperiumKey = "b", title = "Beta", contentPreview = "")
+        deliverNotes(fragment, listOf(a, b))
+
+        comparisons = 0
+        assertTrue(fragment.onNoteLongClick(a, 0))
+        idle()
+        assertEquals(1, comparisons)
+
+        comparisons = 0
+        fragment.onNoteClick(b, 1)
+        idle()
+        assertEquals(1, comparisons)
     }
 
     @Test
@@ -238,6 +250,177 @@ class NoteListFragmentSelectionTest {
         idle()
 
         assertEquals(listOf(listOf("k1") to true, emptyList<String>() to false), calls)
+    }
+
+    @Test
+    fun mixedPinSelectionShowsPinToTopAndPinsOnlyUnpinnedNotes() {
+        val (activity, fragment) = launchFragment()
+        val pinned = NoteListItem(simperiumKey = "p1", title = "Pinned", contentPreview = "", isPinned = true)
+        val unpinned1 = NoteListItem(simperiumKey = "u1", title = "Unpinned 1", contentPreview = "", isPinned = false)
+        val unpinned2 = NoteListItem(simperiumKey = "u2", title = "Unpinned 2", contentPreview = "", isPinned = false)
+        deliverNotes(fragment, listOf(pinned, unpinned1, unpinned2))
+
+        assertTrue(fragment.onNoteLongClick(pinned, 0))
+        fragment.onNoteClick(unpinned1, 1)
+        fragment.onNoteClick(unpinned2, 2)
+        idle()
+
+        val actionMode = requireNotNull(activity.activeActionMode)
+        val pinItem = requireNotNull(actionMode.menu.findItem(R.id.menu_pin))
+        assertTrue(pinItem.isVisible)
+        assertEquals(activity.getString(R.string.pin_to_top), pinItem.title)
+        assertNotNull(pinItem.icon)
+
+        val calls = recordPinCalls(fragment)
+        assertTrue(fragment.onActionItemClicked(actionMode, pinItem))
+        idle()
+
+        assertEquals(listOf(listOf("u1", "u2") to true, emptyList<String>() to false), calls)
+        assertFalse(fragment.isInActionMode)
+    }
+
+    @Test
+    fun allPinnedSelectionShowsUnpinFromTopAndUnpinsAllSelectedNotes() {
+        val (activity, fragment) = launchFragment()
+        val pinned1 = NoteListItem(simperiumKey = "p1", title = "Pinned 1", contentPreview = "", isPinned = true)
+        val pinned2 = NoteListItem(simperiumKey = "p2", title = "Pinned 2", contentPreview = "", isPinned = true)
+        val unpinned = NoteListItem(simperiumKey = "u1", title = "Unpinned", contentPreview = "", isPinned = false)
+        deliverNotes(fragment, listOf(pinned1, pinned2, unpinned))
+
+        assertTrue(fragment.onNoteLongClick(pinned1, 0))
+        fragment.onNoteClick(pinned2, 1)
+        idle()
+
+        val actionMode = requireNotNull(activity.activeActionMode)
+        val pinItem = requireNotNull(actionMode.menu.findItem(R.id.menu_pin))
+        assertTrue(pinItem.isVisible)
+        assertEquals(activity.getString(R.string.unpin_from_top), pinItem.title)
+        assertNotNull(pinItem.icon)
+
+        val calls = recordPinCalls(fragment)
+        assertTrue(fragment.onActionItemClicked(actionMode, pinItem))
+        idle()
+
+        assertEquals(listOf(emptyList<String>() to true, listOf("p1", "p2") to false), calls)
+        assertFalse(fragment.isInActionMode)
+    }
+
+    @Test
+    fun actionModeRestoresSurvivingSelectionAfterViewRecreation() {
+        val (activity, fragment) = launchFragment()
+        val a = NoteListItem(simperiumKey = "a", title = "Alpha", contentPreview = "")
+        val b = NoteListItem(simperiumKey = "b", title = "Beta", contentPreview = "")
+        val c = NoteListItem(simperiumKey = "c", title = "Gamma", contentPreview = "")
+        deliverNotes(fragment, listOf(a, b, c))
+
+        assertTrue(fragment.onNoteLongClick(a, 0))
+        fragment.onNoteClick(b, 1)
+        fragment.onNoteClick(c, 2)
+        idle()
+        assertEquals(setOf("a", "b", "c"), fragment.selectedNoteKeys)
+
+        // Detach and reattach destroys and recreates the Fragment view while keeping the ViewModel.
+        activity.supportFragmentManager.beginTransaction().detach(fragment).commitNow()
+        idle()
+        assertFalse(fragment.isInActionMode)
+        assertEquals(setOf("a", "b", "c"), fragment.selectedNoteKeys)
+
+        activity.supportFragmentManager.beginTransaction().attach(fragment).commitNow()
+        idle()
+        // Deliver an updated list where note "b" is no longer present.
+        deliverNotes(fragment, listOf(a, c))
+
+        assertTrue(fragment.isInActionMode)
+        assertEquals(setOf("a", "c"), fragment.selectedNoteKeys)
+        assertEquals(listOf(true, true), fragment.mNotesAdapter.currentList.map { it.isActivated })
+        val restoredMode = requireNotNull(activity.activeActionMode)
+        assertEquals(
+            activity.resources.getQuantityString(R.plurals.selected_notes, 2, 2),
+            restoredMode.title.toString(),
+        )
+    }
+
+    @Test
+    fun actionModeSurvivesActivityRecreationWithSavedState() {
+        val controller = Robolectric.buildActivity(TestNoteListHostActivity::class.java).setup()
+        val activity = controller.get()
+        val fragment = NoteListFragment()
+        activity.supportFragmentManager.beginTransaction()
+            .add(android.R.id.content, fragment, "note_list")
+            .commitNow()
+        idle()
+
+        val a = NoteListItem(simperiumKey = "a", title = "Alpha", contentPreview = "")
+        val b = NoteListItem(simperiumKey = "b", title = "Beta", contentPreview = "")
+        deliverNotes(fragment, listOf(a, b))
+        assertTrue(fragment.onNoteLongClick(a, 0))
+        fragment.onNoteClick(b, 1)
+        idle()
+
+        controller.recreate()
+        idle()
+
+        val recreatedActivity = controller.get()
+        val recreatedFragment = recreatedActivity.supportFragmentManager
+            .findFragmentByTag("note_list") as NoteListFragment
+        deliverNotes(recreatedFragment, listOf(a, b))
+
+        assertTrue(recreatedFragment.isInActionMode)
+        assertEquals(setOf("a", "b"), recreatedFragment.selectedNoteKeys)
+        assertEquals(listOf(true, true), recreatedFragment.mNotesAdapter.currentList.map { it.isActivated })
+        val restoredMode = requireNotNull(recreatedActivity.activeActionMode)
+        assertEquals(
+            recreatedActivity.resources.getQuantityString(R.plurals.selected_notes, 2, 2),
+            restoredMode.title.toString(),
+        )
+    }
+
+    @Test
+    fun bulkRestoreFromTrashTriggersUndoFeedbackWithPluralizedCopy() {
+        val (activity, fragment) = launchFragment()
+        val t1 = NoteListItem(simperiumKey = "t1", title = "Trashed 1", contentPreview = "", isDeleted = true)
+        val t2 = NoteListItem(simperiumKey = "t2", title = "Trashed 2", contentPreview = "", isDeleted = true)
+        val t3 = NoteListItem(simperiumKey = "t3", title = "Trashed 3", contentPreview = "", isDeleted = true)
+        deliverNotes(fragment, listOf(t1, t2, t3))
+
+        assertTrue(fragment.onNoteLongClick(t1, 0))
+        fragment.onNoteClick(t2, 1)
+        fragment.onNoteClick(t3, 2)
+        idle()
+
+        val calls = recordTrashCalls(fragment)
+        val actionMode = requireNotNull(activity.activeActionMode)
+        val restoreItem = requireNotNull(actionMode.menu.findItem(R.id.menu_trash))
+        assertEquals(activity.getString(R.string.restore), restoreItem.title)
+        assertTrue(fragment.onActionItemClicked(actionMode, restoreItem))
+        idle()
+
+        assertEquals(listOf(emptyList<String>() to true, listOf("t1", "t2", "t3") to false), calls)
+        assertEquals(listOf(listOf("t1", "t2", "t3")), activity.restoredNoteBatches)
+        assertEquals(
+            "1 note restored",
+            activity.resources.getQuantityString(R.plurals.restored_notes, 1, 1),
+        )
+        assertEquals(
+            "3 notes restored",
+            activity.resources.getQuantityString(R.plurals.restored_notes, 3, 3),
+        )
+        assertEquals(UndoBarController.UndoAction.TRASH_RESTORED, activity.lastUndoAction)
+        assertFalse(fragment.isInActionMode)
+    }
+
+    private fun recordPinCalls(fragment: NoteListFragment): List<Pair<List<String>, Boolean>> {
+        val viewModel: NoteListViewModel = ReflectionHelpers.getField(fragment, "mViewModel")
+        val real: NotesRepository = ReflectionHelpers.getField(viewModel, "notesRepository")
+        val calls = mutableListOf<Pair<List<String>, Boolean>>()
+        val recording = object : NotesRepository by real {
+            override suspend fun setPinned(keys: List<String>, pinned: Boolean): List<Note> {
+                calls.add(keys.toList() to pinned)
+                return emptyList()
+            }
+        }
+        ReflectionHelpers.setField(viewModel, "notesRepository", recording)
+        return calls
     }
 
     private fun recordTrashCalls(fragment: NoteListFragment): List<Pair<List<String>, Boolean>> {
@@ -411,6 +594,8 @@ class NoteListFragmentSelectionTest {
 
         private val componentManager by lazy { ActivityComponentManager(this) }
         val selectedNotes = mutableListOf<NoteSelectionEvent>()
+        val restoredNoteBatches = mutableListOf<List<String>>()
+        var lastUndoAction: UndoBarController.UndoAction? = null
         var actionModeCreatedCount = 0
         var actionModeDestroyedCount = 0
         var activeActionMode: FakeActionMode? = null
@@ -453,6 +638,18 @@ class NoteListFragmentSelectionTest {
             isPreviewEnabled: Boolean,
         ) {
             selectedNotes.add(NoteSelectionEvent(noteID, matchOffsets, isMarkdownEnabled, isPreviewEnabled))
+        }
+
+        override fun onNotesRestored(noteIds: List<String>) {
+            restoredNoteBatches.add(noteIds)
+            val undoController = UndoBarController(null)
+            undoController.deletedNoteIds = noteIds
+            undoController.showUndoBar(
+                findViewById(android.R.id.content),
+                resources.getQuantityString(R.plurals.restored_notes, noteIds.size, noteIds.size),
+                UndoBarController.UndoAction.TRASH_RESTORED,
+            )
+            lastUndoAction = undoController.undoAction
         }
     }
 

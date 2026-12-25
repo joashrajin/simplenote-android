@@ -7,18 +7,23 @@ import android.content.Context
 import android.content.Intent
 import android.database.Cursor
 import android.os.Bundle
+import android.text.Editable
 import android.text.SpannableStringBuilder
+import android.text.TextWatcher
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CursorAdapter
+import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ListView
 import android.widget.RemoteViews
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.ColorRes
 import androidx.annotation.VisibleForTesting
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.edit
 import androidx.core.os.BundleCompat
@@ -27,18 +32,22 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_NOTE_TAPPED
+import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_SIGN_IN_TAPPED
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteQueryResult
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.utils.ChecklistUtils
+import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.simperium.Simperium
 import com.simperium.client.Bucket.ObjectCursor
 import com.simperium.client.User
+import kotlinx.coroutines.Job
 import javax.inject.Inject
 
 abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
@@ -52,6 +61,15 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
     private var mDialogCursor: ObjectCursor<Note>? = null
     private var mRemoteViews: RemoteViews? = null
     private var mAppWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+    private var mDialog: AlertDialog? = null
+    private var mSearchJob: Job? = null
+    private var mCurrentQuery: String = ""
+    private var mSearchInput: EditText? = null
+    private var mListView: ListView? = null
+    private var mEmptyState: View? = null
+    private var mEmptyMessage: TextView? = null
+    private var mEmptyActionButton: MaterialButton? = null
+    private var mErrorState: View? = null
 
     @Inject
     lateinit var notesRepository: NotesRepository
@@ -73,12 +91,7 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
         val user = simperium.user
 
         if (user.status == User.Status.NOT_AUTHORIZED) {
-            Toast.makeText(
-                this@BaseNoteWidgetConfigureActivity,
-                R.string.log_in_add_widget,
-                Toast.LENGTH_LONG
-            ).show()
-            finish()
+            showSignInDialog()
             return
         }
 
@@ -103,7 +116,7 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
             return
         }
 
-        showDialog()
+        showPickerDialog()
 
         if (intent.hasExtra(KEY_WIDGET_CLICK) && extras != null &&
             BundleCompat.getSerializable(extras, KEY_WIDGET_CLICK, AnalyticsTracker.Stat::class.java) ==
@@ -120,25 +133,48 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
 
+        mSearchJob?.cancel()
+        mSearchJob = null
+        mDialog?.setOnDismissListener(null)
+        mDialog?.dismiss()
+        mDialog = null
+
         // The dialog's CursorAdapter never closes its cursor, which leaked on every configure
         // pass; the activity owns the cursor from delivery until here.
+        mNotesAdapter?.swapCursor(null)
         mDialogCursor?.close()
         mDialogCursor = null
     }
 
-    private fun showDialog() {
-        WidgetStreams.search(this, notesRepository, WidgetStreams.widgetListRequest(this)) { result ->
-            if (result is NoteQueryResult.Notes) {
-                showDialog(result.cursor)
-            } else {
-                finish()
-            }
-        }
+    private fun showSignInDialog() {
+        val context = ContextThemeWrapper(
+            this@BaseNoteWidgetConfigureActivity,
+            PrefUtils.getStyleWidgetDialog(this@BaseNoteWidgetConfigureActivity)
+        )
+        mDialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.note_widget_sign_in_title)
+            .setMessage(R.string.log_in_add_widget)
+            .setPositiveButton(R.string.note_widget_sign_in_action) { _, _ -> openAppToSignIn() }
+            .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
+            .setOnDismissListener { finish() }
+            .show()
     }
 
-    private fun showDialog(cursor: ObjectCursor<Note>) {
-        mDialogCursor = cursor
+    // Not the login screen directly: after a rejected login the app first warns about unsynced notes and logs out.
+    private fun openAppToSignIn() {
+        val appIntent = IntentUtils.maybeAliasedIntent(this).apply {
+            putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_SIGN_IN_TAPPED)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        startActivity(appIntent)
+        finish()
+    }
 
+    // Leaving to write a note cancels the configuration, and a widget still being placed is then removed.
+    private val canCreateNote: Boolean
+        get() = intent.hasExtra(KEY_WIDGET_CLICK)
+
+    private fun showPickerDialog() {
         val context = ContextThemeWrapper(
             this@BaseNoteWidgetConfigureActivity,
             PrefUtils.getStyleWidgetDialog(this@BaseNoteWidgetConfigureActivity)
@@ -146,21 +182,131 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
         val builder = MaterialAlertDialogBuilder(context)
         @SuppressLint("InflateParams")
         val layout = LayoutInflater.from(context).inflate(R.layout.note_widget_configure_list, null)
+        val searchInput = layout.findViewById<EditText>(R.id.search_input)
+        val searchClear = layout.findViewById<ImageButton>(R.id.search_clear)
         val list = layout.findViewById<ListView>(R.id.list)
-        mNotesAdapter = NotesCursorAdapter(this@BaseNoteWidgetConfigureActivity, cursor)
+        val emptyState = layout.findViewById<View>(R.id.empty_state)
+        val emptyMessage = layout.findViewById<TextView>(R.id.empty_message)
+        val emptyActionButton = layout.findViewById<MaterialButton>(R.id.empty_action_button)
+        val errorState = layout.findViewById<View>(R.id.error_state)
+        val retryButton = layout.findViewById<MaterialButton>(R.id.retry_button)
+
+        mSearchInput = searchInput
+        mListView = list
+        mEmptyState = emptyState
+        mEmptyMessage = emptyMessage
+        mEmptyActionButton = emptyActionButton
+        mErrorState = errorState
+
+        mNotesAdapter = NotesCursorAdapter(this@BaseNoteWidgetConfigureActivity, null)
         list.adapter = mNotesAdapter
+
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val query = s?.toString().orEmpty()
+                searchClear.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
+                if (query != mCurrentQuery) {
+                    mCurrentQuery = query
+                    loadNotes(query)
+                }
+            }
+        })
+
+        searchClear.setOnClickListener {
+            searchInput.setText("")
+        }
+
+        retryButton.setOnClickListener {
+            loadNotes(mCurrentQuery)
+        }
 
         builder.setView(layout)
             .setTitle(R.string.select_note)
-            .setOnDismissListener { finish() }
             .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
-            .show()
+            .setOnDismissListener { finish() }
+        if (canCreateNote) {
+            builder.setNeutralButton(R.string.note_widget_new_note) { _, _ -> launchCreateNewNote() }
+        }
+        mDialog = builder.show()
+
+        loadNotes("")
+    }
+
+    private fun loadNotes(query: String) {
+        mSearchJob?.cancel()
+        val rawSearch = query.trim().takeIf { it.isNotEmpty() }
+        mSearchJob = WidgetStreams.search(
+            this,
+            notesRepository,
+            WidgetStreams.widgetListRequest(this, rawSearch)
+        ) { result ->
+            if (isFinishing || isDestroyed) {
+                if (result is NoteQueryResult.Notes) {
+                    result.cursor.close()
+                }
+                return@search
+            }
+
+            if (result is NoteQueryResult.Notes) {
+                val previousCursor = mNotesAdapter?.swapCursor(result.cursor)
+                if (previousCursor != null && previousCursor !== result.cursor) {
+                    previousCursor.close()
+                }
+                mDialogCursor = result.cursor
+
+                if (result.cursor.count == 0) {
+                    showEmptyState(isSearchActive = rawSearch != null)
+                } else {
+                    mListView?.visibility = View.VISIBLE
+                    mEmptyState?.visibility = View.GONE
+                    mErrorState?.visibility = View.GONE
+                }
+            } else {
+                val previousCursor = mNotesAdapter?.swapCursor(null)
+                previousCursor?.close()
+                mDialogCursor = null
+                mListView?.visibility = View.GONE
+                mEmptyState?.visibility = View.GONE
+                mErrorState?.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun showEmptyState(isSearchActive: Boolean) {
+        mListView?.visibility = View.GONE
+        mErrorState?.visibility = View.GONE
+        mEmptyState?.visibility = View.VISIBLE
+        mEmptyActionButton?.visibility = if (isSearchActive || canCreateNote) View.VISIBLE else View.GONE
+        if (isSearchActive) {
+            mEmptyMessage?.setText(R.string.note_widget_empty_no_matches)
+            mEmptyActionButton?.setText(R.string.note_widget_clear_search)
+            mEmptyActionButton?.setOnClickListener {
+                mSearchInput?.setText("")
+            }
+        } else {
+            mEmptyMessage?.setText(R.string.empty_notes_widget)
+            mEmptyActionButton?.setText(R.string.empty_notes_search_button_default)
+            mEmptyActionButton?.setOnClickListener {
+                launchCreateNewNote()
+            }
+        }
+    }
+
+    private fun launchCreateNewNote() {
+        val newNoteIntent = IntentUtils.maybeAliasedIntent(this).apply {
+            action = NoteListFragment.ACTION_NEW_NOTE
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        startActivity(newNoteIntent)
+        finish()
     }
 
     private inner class NotesCursorAdapter(
         context: Context,
-        private val mCursor: ObjectCursor<Note>
-    ) : CursorAdapter(context, mCursor, 0) {
+        cursor: ObjectCursor<Note>?
+    ) : CursorAdapter(context, cursor, 0) {
 
         override fun newView(context: Context, cursor: Cursor, parent: ViewGroup): View {
             return LayoutInflater.from(context).inflate(
@@ -170,9 +316,10 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
             )
         }
 
-        override fun getItem(position: Int): Note {
-            mCursor.moveToPosition(position)
-            return mCursor.getObject()
+        override fun getItem(position: Int): Note? {
+            @Suppress("UNCHECKED_CAST")
+            val objectCursor = cursor as? ObjectCursor<Note> ?: return null
+            return if (objectCursor.moveToPosition(position)) objectCursor.getObject() else null
         }
 
         override fun bindView(view: View, context: Context, cursor: Cursor) {
@@ -204,8 +351,14 @@ abstract class BaseNoteWidgetConfigureActivity : AppCompatActivity() {
 
             view.setOnClickListener { v ->
                 // Get the selected note
-                val note = mNotesAdapter?.getItem(v.tag as Int) ?: return@setOnClickListener
-                showNoteOnWidget(note)
+                val note = mNotesAdapter?.getItem(v.tag as Int)
+                // Too long to read, or gone since the list was read.
+                if (note == null) {
+                    Toast.makeText(this@BaseNoteWidgetConfigureActivity, R.string.open_note_error, Toast.LENGTH_SHORT)
+                        .show()
+                } else {
+                    showNoteOnWidget(note)
+                }
             }
         }
     }

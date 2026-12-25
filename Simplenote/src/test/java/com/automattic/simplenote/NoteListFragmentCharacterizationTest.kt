@@ -18,7 +18,6 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import dagger.hilt.internal.GeneratedComponentManager
 import dagger.hilt.internal.GeneratedComponentManagerHolder
-import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import java.util.concurrent.Executor
 
 /**
  * Characterization tests pinning NoteListFragment behavior that no existing unit test covers:
@@ -61,21 +61,6 @@ class NoteListFragmentCharacterizationTest {
         NoteListAdapter.setDiffExecutorForTesting(null)
         activityControllers.asReversed().forEach { it.destroy() }
         activityControllers.clear()
-    }
-
-    @Test
-    fun isLongClickableDefaultsToTrueAndToggles() {
-        val (_, fragment) = launchFragment()
-        assertTrue(fragment.isLongClickable())
-
-        fragment.setLongClickable(false)
-        assertFalse(fragment.isLongClickable())
-
-        val item = NoteListItem(simperiumKey = "n1", title = "Note", contentPreview = "")
-        assertFalse(fragment.onNoteLongClick(item, 0))
-
-        fragment.setLongClickable(true)
-        assertTrue(fragment.isLongClickable())
     }
 
     @Test

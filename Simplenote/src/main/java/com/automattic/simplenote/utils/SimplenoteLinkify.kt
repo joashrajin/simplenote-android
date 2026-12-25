@@ -19,10 +19,11 @@ import com.automattic.simplenote.NotesActivity
 import com.automattic.simplenote.R
 import com.automattic.simplenote.di.AppEntryPoint
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.nullIfTooLong
 import com.simperium.client.BucketObjectMissingException
 import dagger.hilt.android.EntryPointAccessors
-import java.util.regex.Pattern
 import kotlinx.coroutines.CancellationException
+import java.util.regex.Pattern
 
 object SimplenoteLinkify {
     data class LinkMatch(val start: Int, val end: Int, val url: String)
@@ -30,6 +31,13 @@ object SimplenoteLinkify {
     const val SIMPLENOTE_SCHEME = "simplenote://"
     const val SIMPLENOTE_LINK_PREFIX = "${SIMPLENOTE_SCHEME}note/"
     const val SIMPLENOTE_LINK_ID = "([a-zA-Z0-9_\\.\\-%@]{1,256})"
+
+    private const val PART_LENGTH = 500
+    private const val PART_LONG = 4_000
+    private const val PART_MAX = 8_000
+
+    // More than an address can have: Android stops after 14 words of at most 25 characters.
+    private const val ADDRESS_MAX = 500
 
     @JvmField
     val SIMPLENOTE_LINK_PATTERN: Pattern = Pattern.compile(SIMPLENOTE_LINK_PREFIX + SIMPLENOTE_LINK_ID)
@@ -66,39 +74,125 @@ object SimplenoteLinkify {
         }
 
         val text = snapshot.toString()
-        var spannable = SpannableString(text)
-        try {
-            Linkify.addLinks(spannable, mask)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: RuntimeException) {
-            val fallbackMask = mask and Linkify.MAP_ADDRESSES.inv()
-            if (fallbackMask == mask) {
+        val matches = ArrayList<LinkMatch>()
+        for (kind in listOf(Linkify.WEB_URLS, Linkify.EMAIL_ADDRESSES)) {
+            if (mask and kind != 0) {
+                matches.addAll(linksOfKind(text, kind))
+            }
+        }
+        if (mask and Linkify.PHONE_NUMBERS != 0) {
+            matches.addAll(phoneLinks(text))
+        }
+        if (mask and Linkify.MAP_ADDRESSES != 0) {
+            try {
+                matches.addAll(addressLinks(text))
+            } catch (e: CancellationException) {
                 throw e
-            }
-            spannable = SpannableString(text)
-            if (fallbackMask != 0) {
-                Linkify.addLinks(spannable, fallbackMask)
+            } catch (e: RuntimeException) {
+                Log.w("SimplenoteLinkify", "Addresses are not linked", e)
             }
         }
-        Linkify.addLinks(spannable, SIMPLENOTE_LINK_PATTERN, SIMPLENOTE_SCHEME)
+        pruneOverlaps(matches)
 
+        val noteLinks = SpannableString(text)
+        Linkify.addLinks(noteLinks, SIMPLENOTE_LINK_PATTERN, SIMPLENOTE_SCHEME)
+        matches.addAll(linksIn(noteLinks))
+        matches.sortWith(compareBy<LinkMatch>({ it.start }, { it.end }, { it.url }))
+        return matches
+    }
+
+    private fun linksOfKind(text: String, kind: Int, offset: Int = 0): List<LinkMatch> {
+        val spannable = SpannableString(text)
+        Linkify.addLinks(spannable, kind)
+        return linksIn(spannable, offset)
+    }
+
+    private fun linksIn(spannable: Spannable, offset: Int = 0): ArrayList<LinkMatch> {
         val spans = spannable.getSpans(0, spannable.length, URLSpan::class.java)
-        if (spans.isEmpty()) {
-            return emptyList()
-        }
-
         val matches = ArrayList<LinkMatch>(spans.size)
         for (span in spans) {
             val start = spannable.getSpanStart(span)
             val end = spannable.getSpanEnd(span)
             val url = span.url ?: continue
             if (start >= 0 && end > start) {
-                matches.add(LinkMatch(start, end, url))
+                matches.add(LinkMatch(offset + start, offset + end, url))
             }
         }
-        matches.sortWith(compareBy<LinkMatch>({ it.start }, { it.end }, { it.url }))
         return matches
+    }
+
+    /**
+     * Android copies all the text it is given for every number that could start a phone number or an address. For a
+     * long note with many numbers that takes minutes, and can use up the memory of an older device, which ends the app.
+     * In parts, it copies only the part.
+     */
+    private fun phoneLinks(text: String): List<LinkMatch> {
+        val matches = ArrayList<LinkMatch>()
+        var start = 0
+        while (start < text.length) {
+            val end = partEnd(text, start)
+            val part = text.substring(start, end)
+            if (part.any(Char::isDigit)) {
+                matches.addAll(linksOfKind(part, Linkify.PHONE_NUMBERS, start))
+            }
+            start = end
+        }
+        return matches
+    }
+
+    /**
+     * An address can go on after the end of a part, so each part is read with what follows it. It is also read with the
+     * part before, back to the last address: which of several numbers Android takes for the start of an address depends
+     * on what it has read since then.
+     */
+    private fun addressLinks(text: String): List<LinkMatch> {
+        val matches = ArrayList<LinkMatch>()
+        var readFrom = 0
+        var start = 0
+        while (start < text.length) {
+            val end = partEnd(text, start)
+            val read = text.substring(readFrom, minOf(end + ADDRESS_MAX, text.length))
+            val found = linksOfKind(read, Linkify.MAP_ADDRESSES, readFrom).filter { it.start < end }
+            matches.addAll(found)
+            val lastAddressEnd = found.maxOfOrNull { it.end } ?: 0
+            readFrom = maxOf(start, lastAddressEnd)
+            start = maxOf(end, lastAddressEnd)
+        }
+        return matches
+    }
+
+    /** Ends a part where no phone number can go on: after a line, or between two words that both are letters there. */
+    internal fun partEnd(text: String, start: Int): Int {
+        for (end in start + PART_LENGTH until text.length) {
+            val last = text[end - 1]
+            val length = end - start
+            if (last == '\n' ||
+                last == ' ' && text[end - 2].isLetter() && text[end].isLetter() ||
+                length >= PART_LONG && last.isWhitespace() ||
+                length >= PART_MAX && !last.isHighSurrogate()
+            ) {
+                return end
+            }
+        }
+        return text.length
+    }
+
+    /** As [Linkify] does for the kinds of links it finds in one go: of two that overlap, the longer one stays. */
+    private fun pruneOverlaps(matches: ArrayList<LinkMatch>) {
+        matches.sortWith(compareBy<LinkMatch> { it.start }.thenByDescending { it.end })
+        var i = 0
+        while (i < matches.size - 1) {
+            val first = matches[i]
+            val second = matches[i + 1]
+            val firstLength = first.end - first.start
+            val secondLength = second.end - second.start
+            when {
+                first.end <= second.start -> i++
+                second.end <= first.end || firstLength > secondLength -> matches.removeAt(i + 1)
+                firstLength < secondLength -> matches.removeAt(i)
+                else -> i++
+            }
+        }
     }
 
     @JvmStatic
@@ -176,7 +270,7 @@ object SimplenoteLinkify {
         ).notesBucket()
 
         try {
-            openLoadedNote(activity, bucket.get(id), keepsNoteList)
+            openLoadedNote(activity, nullIfTooLong { bucket.get(id) }, keepsNoteList)
         } catch (_: BucketObjectMissingException) {
             openLoadedNote(activity, null, keepsNoteList)
         }

@@ -17,10 +17,8 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.math.BigDecimal
 import java.text.ParseException
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
-import java.util.TimeZone
 import java.util.regex.Pattern
 
 class Note : BucketObject {
@@ -47,6 +45,10 @@ class Note : BucketObject {
     /** The server's copy that the bucket last gave this instance. */
     internal val syncedGhost: Ghost?
         get() = ghost
+
+    // Set while a change from another device is merged into this instance: see NoteWriteQueue.mergeByLine.
+    internal var mergeBase: Ghost? = null
+    internal var isTextFromEditor = false
 
     internal var mTitle: String? = null
     internal var mContentPreview: String? = null
@@ -154,9 +156,6 @@ class Note : BucketObject {
                 removeSystemTag(PINNED_TAG)
             }
         }
-
-    val isShared: Boolean
-        get() = hasSystemTag(SHARED_TAG)
 
     var isPreviewEnabled: Boolean
         get() = hasSystemTag(PREVIEW_TAG)
@@ -374,6 +373,12 @@ class Note : BucketObject {
         return !JSONDiff.equals(JSONObject(diffableValue.toString()), schema.withDefaults(unmodifiedValue))
     }
 
+    /** Gives a note read from the store alone what the bucket's cursor gives one that has no synced copy. */
+    internal fun setWithoutSyncedCopy(bucket: Bucket<Note>) {
+        setBucket(bucket)
+        setGhost(Ghost(simperiumKey, 0, JSONObject()))
+    }
+
     /** A copy whose save the bucket always reports, which it otherwise does only for a modified note. */
     internal fun copyForQueue(): Note {
         val copy = copy()
@@ -498,7 +503,6 @@ class Note : BucketObject {
         const val BUCKET_NAME = "note"
         const val MARKDOWN_TAG = "markdown"
         const val PINNED_TAG = "pinned"
-        const val SHARED_TAG = "shared"
         const val PREVIEW_TAG = "preview"
         const val PUBLISHED_TAG = "published"
         const val NEW_LINE = "\n"
@@ -627,11 +631,7 @@ class Note : BucketObject {
         @JvmStatic
         fun numberToDateString(number: Number): String {
             val milliseconds = BigDecimal(number.toString()).multiply(BigDecimal(1000)).toLong()
-            val calendar = Calendar.getInstance()
-            calendar.timeInMillis = milliseconds
-            val date = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-            date.timeZone = TimeZone.getTimeZone("UTC")
-            return date.format(calendar.time)
+            return DateTimeUtils.formatUtcIsoDate(milliseconds)
         }
 
         /**
@@ -708,6 +708,7 @@ class Note : BucketObject {
             JSONObject(properties.toString()).also { updateDefaultValues(it) }
 
         override fun update(note: Note, properties: JSONObject) {
+            writeQueue?.mergeByLine(note, properties)
             note.properties = properties
             note.isMerged = true
             note.mTitle = null

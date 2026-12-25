@@ -18,13 +18,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.PrefUtils
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.json.JSONObject
 import org.mockito.kotlin.mock
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner

@@ -15,6 +15,108 @@
         android:orientation="vertical"
         android:visibility="gone">
 
+        <TextView
+            android:id="@+id/wp_dialog_publish_interrupted"
+            android:background="@drawable/bg_wordpress_error_banner"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="@dimen/padding_extra_extra_large"
+            android:layout_marginStart="@dimen/padding_extra_extra_large"
+            android:layout_marginTop="@dimen/padding_medium"
+            android:layout_width="match_parent"
+            android:padding="@dimen/padding_medium"
+            android:text="@string/wordpress_publish_interrupted"
+            android:textColor="?attr/colorOnErrorContainer"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/wp_dialog_sites_error_banner"
+            android:background="@drawable/bg_wordpress_error_banner"
+            android:gravity="center_vertical"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="@dimen/padding_extra_extra_large"
+            android:layout_marginStart="@dimen/padding_extra_extra_large"
+            android:layout_marginTop="@dimen/padding_medium"
+            android:layout_width="match_parent"
+            android:orientation="horizontal"
+            android:paddingBottom="10dp"
+            android:paddingEnd="@dimen/padding_small"
+            android:paddingStart="@dimen/padding_medium"
+            android:paddingTop="10dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:contentDescription="@null"
+                android:layout_height="18dp"
+                android:layout_marginEnd="@dimen/padding_small"
+                android:layout_width="18dp"
+                android:src="@drawable/ic_warning_24dp"
+                app:tint="?attr/colorError" />
+
+            <TextView
+                android:id="@+id/wp_dialog_sites_error_text"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_width="0dp"
+                android:text="@string/network_error_message"
+                android:textColor="?attr/colorOnErrorContainer"
+                android:textSize="12sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/wp_dialog_sites_retry_button"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/padding_extra_small"
+                android:layout_width="wrap_content"
+                android:minHeight="36dp"
+                android:minWidth="0dp"
+                android:paddingEnd="@dimen/padding_small"
+                android:paddingStart="@dimen/padding_small"
+                android:text="@string/retry"
+                android:textColor="?attr/colorPrimary"
+                style="@style/Widget.Material3.Button.TextButton" />
+
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/wp_dialog_sites_loading"
+            android:gravity="center_vertical"
+            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:orientation="horizontal"
+            android:paddingBottom="@dimen/padding_large"
+            android:paddingEnd="@dimen/padding_extra_extra_large"
+            android:paddingStart="@dimen/padding_extra_extra_large"
+            android:paddingTop="@dimen/padding_large"
+            android:visibility="gone">
+
+            <ProgressBar
+                android:indeterminate="true"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="@dimen/padding_extra_extra_large"
+                android:layout_width="wrap_content" />
+
+            <TextView
+                android:ellipsize="end"
+                android:layout_height="wrap_content"
+                android:layout_width="match_parent"
+                android:text="@string/wordpress_loading_sites"
+                android:textColor="?attr/colorOnSurface" />
+
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/wp_dialog_sites_empty"
+            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:paddingBottom="@dimen/padding_large"
+            android:paddingEnd="@dimen/padding_extra_extra_large"
+            android:paddingStart="@dimen/padding_extra_extra_large"
+            android:paddingTop="@dimen/padding_large"
+            android:text="@string/wordpress_no_sites"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
         <ListView
             android:id="@+id/wp_dialog_list_view"
             android:choiceMode="singleChoice"
@@ -30,6 +132,7 @@
         </ListView>
 
         <LinearLayout
+            android:id="@+id/wp_dialog_draft_container"
             android:layout_height="wrap_content"
             android:layout_width="match_parent"
             android:orientation="horizontal"

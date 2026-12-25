@@ -1,6 +1,10 @@
 package com.automattic.simplenote.repositories
 
+import android.database.Cursor
+import android.database.CursorWrapper
 import android.database.sqlite.SQLiteException
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
@@ -8,19 +12,26 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.changeNotes
 import com.automattic.simplenote.models.getAllUnstored
 import com.automattic.simplenote.models.getUnstored
+import com.automattic.simplenote.models.getUnstoredKeys
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.hasUnstoredChanges
+import com.automattic.simplenote.models.nullIfTooLong
 import com.automattic.simplenote.models.readAgainWhileRowsChange
+import com.automattic.simplenote.models.resetCount
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SortOrder
+import com.automattic.simplenote.utils.JoinedRows
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
+import com.simperium.android.SearchStatements
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -36,24 +47,25 @@ import org.json.JSONObject
 import java.text.ParseException
 import java.util.Calendar
 import javax.inject.Inject
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 
 class SimperiumNotesRepository @Inject constructor(
     private val notesBucket: Bucket<Note>,
     private val searchQueryBuilder: SearchQueryBuilder,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    private val searchDatabase: NoteSearchDatabase = NoteSearchDatabase { null },
 ) : NotesRepository {
     private val previewWrites = Mutex()
 
     override suspend fun search(request: NoteSearchRequest): NoteQueryResult {
         var cursor: Bucket.ObjectCursor<Note>? = null
         return try {
-            val result = withContext(ioDispatcher) {
-                val queryCursor = searchQueryBuilder.build(notesBucket, request).execute()
+            val result = cancellingQuery { signal ->
+                val queryCursor = execute(request, signal)
                 cursor = queryCursor
                 // The cursor fills lazily, so an invalid Query.FullTextMatch term surfaces on the first count.
                 queryCursor.count
-                ensureActive()
                 NoteQueryResult.Notes(queryCursor, request.rawSearch)
             }
             cursor = null
@@ -69,6 +81,98 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
+    private fun execute(request: NoteSearchRequest, signal: CancellationSignal): Bucket.ObjectCursor<Note> =
+        execute(searchQueryBuilder.build(notesBucket, request), signal)
+
+    private fun execute(query: Query<Note>, signal: CancellationSignal): Bucket.ObjectCursor<Note> {
+        val statements = searchDatabase.statements()
+        return if (statements == null) {
+            query.execute()
+        } else {
+            NoteRows(statements.allRows(query, signal), notesBucket, statements)
+        }
+    }
+
+    private fun Query<Note>.hasWords() = conditions.any { it.comparisonType == Query.ComparisonType.MATCH }
+
+    override suspend fun openTextSearch(request: NoteSearchRequest): TextSearch? = try {
+        cancellingQuery { signal ->
+            val order = searchQueryBuilder.buildOrder(notesBucket, request)
+            val statements = if (order.hasWords()) searchDatabase.statements() else null
+            statements?.order(order, signal)?.use { cursor ->
+                val docids = LinkedHashMap<String, Long>()
+                while (cursor.moveToNext()) {
+                    docids.getOrPut(cursor.getString(1)) { cursor.getLong(0) }
+                }
+                SimperiumTextSearch(statements, searchQueryBuilder.build(notesBucket, request), docids)
+            }
+        }
+    } catch (exception: SQLiteException) {
+        // search() reads it then, and says what is wrong with it.
+        Log.e(Simplenote.TAG, "Unable to read the search in parts", exception)
+        null
+    }
+
+    private inner class SimperiumTextSearch(
+        private val statements: SearchStatements<Note>,
+        private val query: Query<Note>,
+        private val docids: Map<String, Long>,
+    ) : TextSearch {
+        override val keys: List<String> = docids.keys.toList()
+
+        override suspend fun rows(keys: List<String>): Bucket.ObjectCursor<Note> {
+            // Held here too, for a caller that is cancelled just as the rows are ready and never gets them.
+            var rows: Bucket.ObjectCursor<Note>? = null
+            return try {
+                cancellingQuery { signal -> readRows(keys, signal).also { rows = it } }
+            } catch (exception: Throwable) {
+                closeCursorAfterFailure(rows, exception)
+                throw exception
+            }
+        }
+
+        private fun readRows(keys: List<String>, signal: CancellationSignal): Bucket.ObjectCursor<Note> {
+            var cursor: Cursor = statements.rowsOfDocids(query, keys.mapNotNull(docids::get), signal)
+            try {
+                // A save gives a note's text a new docid. Such a note is looked up by its key, which reads much more.
+                val missing = keys.toHashSet()
+                val keyColumn = cursor.getColumnIndexOrThrow(KEY_COLUMN)
+                while (cursor.moveToNext()) {
+                    missing.remove(cursor.getString(keyColumn))
+                }
+                cursor.moveToPosition(-1)
+                if (missing.isNotEmpty()) {
+                    cursor = JoinedRows(cursor, statements.rowsOfKeys(query, missing.toList(), signal))
+                }
+                // Read while cancelling can still stop it.
+                cursor.count
+                return NoteRows(cursor, notesBucket, statements)
+            } catch (exception: Throwable) {
+                cursor.close()
+                throw exception
+            }
+        }
+    }
+
+    // Cancelling stops the statement inside the database, so that the next search doesn't wait for this one.
+    private suspend fun <T> cancellingQuery(block: (CancellationSignal) -> T): T = coroutineScope {
+        val signal = CancellationSignal()
+        val result = async(ioDispatcher) {
+            try {
+                block(signal)
+            } catch (exception: OperationCanceledException) {
+                throw CancellationException("The query was cancelled").apply { initCause(exception) }
+            }
+        }
+        try {
+            result.await()
+        } finally {
+            if (!result.isCompleted) {
+                signal.cancel()
+            }
+        }
+    }
+
     override suspend fun getNote(key: String): Note? = withContext(ioDispatcher) {
         getOrSkip(key)
     }
@@ -77,9 +181,19 @@ class SimperiumNotesRepository @Inject constructor(
         getStoredOrSkip(key)
     }
 
+    override suspend fun isStored(key: String): Boolean = withContext(ioDispatcher) {
+        try {
+            notesBucket.getUnstored(key) != null ||
+                searchDatabase.statements()?.isStored(key) ?: (getStoredOrSkip(key) != null)
+        } catch (_: RuntimeException) {
+            // As from a database that is busy or closing, which must not pass for a deleted note.
+            true
+        }
+    }
+
     override suspend fun lookUpNote(key: String): Note? = withContext(ioDispatcher) {
         notesBucket.getUnstored(key) ?: try {
-            notesBucket.get(key)
+            nullIfTooLong { notesBucket.get(key) }
         } catch (exception: BucketObjectMissingException) {
             null
         }
@@ -113,7 +227,8 @@ class SimperiumNotesRepository @Inject constructor(
                 query.where(Note.TITLE_INDEX_NAME, Query.ComparisonType.LIKE, "%$titleFilter%")
                 query.order(Note.PINNED_INDEX_NAME, Query.SortType.DESCENDING)
                 applySortOrder(query, sort)
-                val queryCursor = query.execute()
+                query.limit(INTERLINK_SUGGESTIONS_LIMIT)
+                val queryCursor = execute(query, CancellationSignal())
                 cursor = queryCursor
                 // Fill on the IO dispatcher, matching the legacy background filter thread.
                 queryCursor.count
@@ -173,6 +288,43 @@ class SimperiumNotesRepository @Inject constructor(
             }
             notes + unstored.values
         }
+    }
+
+    override suspend fun openNotesForExport(): NotesExportSource? = withContext(ioDispatcher) {
+        val statements = searchDatabase.statements() ?: return@withContext null
+        val resetCount = notesBucket.resetCount
+        // Asked first, so that a save stored meanwhile is in one of the two.
+        val unstored = notesBucket.getUnstoredKeys()
+        val keys = LinkedHashSet<String>()
+        var page = statements.keys(after = null, EXPORT_KEYS_PAGE)
+
+        while (page.isNotEmpty()) {
+            keys.addAll(page)
+            page = statements.keys(after = page.last(), EXPORT_KEYS_PAGE)
+        }
+
+        keys.addAll(unstored)
+
+        object : NotesExportSource {
+            override val keys: Collection<String> = keys
+
+            override suspend fun note(key: String): Note? = withContext(ioDispatcher) {
+                val note = notesBucket.getUnstored(key) ?: readForExport(statements, key)
+                check(notesBucket.resetCount == resetCount) { "Logged out during the export" }
+                note
+            }
+        }
+    }
+
+    // Not getStoredOrSkip: a note that can't be read fails the export instead of being left out of it.
+    private fun readForExport(statements: SearchStatements<Note>, key: String): Note? {
+        val note = try {
+            notesBucket.get(key)
+        } catch (_: BucketObjectMissingException) {
+            // The bucket doesn't give a note that has no synced copy.
+            statements.storedNote(key)?.also { it.setWithoutSyncedCopy(notesBucket) }
+        }
+        return note?.takeUnless { notesBucket.hasDeleted(key) }
     }
 
     override suspend fun createNote(content: String, key: String?): Note = withContext(ioDispatcher) {
@@ -248,8 +400,9 @@ class SimperiumNotesRepository @Inject constructor(
 
     override suspend fun permanentlyDelete(key: String) {
         withContext(ioDispatcher) {
-            // A key absent from the bucket and the object store is already the sought outcome.
-            getOrSkip(key)?.delete()
+            // Only from the trash: another device can have restored the note since "Delete" was offered. A key absent
+            // from the bucket and the object store is already the sought outcome.
+            getOrSkip(key)?.takeIf { it.isDeleted }?.delete()
         }
     }
 
@@ -325,10 +478,12 @@ class SimperiumNotesRepository @Inject constructor(
     // Writes get the same missing-ghost fallback as reads: the legacy callers mutated held
     // instances, which worked without a ghost entry, so a note the editor can open must also
     // accept its pin/trash/preview/delete writes.
-    private fun getStoredOrSkip(key: String): Note? = try {
-        notesBucket.get(key)
-    } catch (exception: BucketObjectMissingException) {
-        if (notesBucket.hasDeleted(key)) null else scanObjectStore(key)
+    private fun getStoredOrSkip(key: String): Note? = nullIfTooLong {
+        try {
+            notesBucket.get(key)
+        } catch (exception: BucketObjectMissingException) {
+            if (notesBucket.hasDeleted(key)) null else scanObjectStore(key)
+        }
     }
 
     private fun applySortOrder(query: Query<Note>, sort: SortOrder) {
@@ -354,4 +509,31 @@ class SimperiumNotesRepository @Inject constructor(
 
     private fun referenceCount(key: String, content: String): Int =
         Regex(SIMPLENOTE_LINK_PREFIX + key).findAll(content).count()
+
+    companion object {
+        internal const val INTERLINK_SUGGESTIONS_LIMIT = 50
+    }
+}
+
+private const val KEY_COLUMN = "object_key"
+private const val EXPORT_KEYS_PAGE = 1_000
+
+/** Rows without the notes' data, which is read for the one note asked for. */
+private class NoteRows(
+    cursor: Cursor,
+    private val bucket: Bucket<Note>,
+    private val statements: SearchStatements<Note>,
+) : CursorWrapper(cursor), Bucket.ObjectCursor<Note> {
+    private val keyColumn = cursor.getColumnIndexOrThrow(KEY_COLUMN)
+
+    override fun getSimperiumKey(): String = getString(keyColumn)
+
+    override fun getObject(): Note? = nullIfTooLong {
+        try {
+            bucket.get(simperiumKey)
+        } catch (_: BucketObjectMissingException) {
+            // A query also finds a note that has no synced copy, which the bucket doesn't give.
+            statements.storedNote(simperiumKey)
+        }
+    }
 }

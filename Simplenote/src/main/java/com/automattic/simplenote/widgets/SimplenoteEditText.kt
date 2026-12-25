@@ -4,12 +4,14 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.DynamicLayout
 import android.text.Editable
 import android.text.InputFilter
 import android.text.Layout
@@ -197,6 +199,10 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         fun onChecklistError(error: Throwable)
     }
 
+    fun interface OnUndoRedoStateChangedListener {
+        fun onUndoRedoStateChanged(canUndo: Boolean, canRedo: Boolean)
+    }
+
     constructor(context: Context) : super(context) {
         listeners = ArrayList()
         setLinkTokenizer()
@@ -337,6 +343,22 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
     val isUndoingOrRedoing: Boolean
         get() = mIsUndoingOrRedoing
 
+    open val canUndo: Boolean
+        get() = mChecklistUndoKeeper?.canUndo == true
+
+    open val canRedo: Boolean
+        get() = mChecklistUndoKeeper?.canRedo == true
+
+    open fun setOnUndoRedoStateChangedListener(listener: OnUndoRedoStateChangedListener?) {
+        mChecklistUndoKeeper?.setOnUndoRedoStateChangedListener(
+            listener?.let {
+                ChecklistUndoKeeper.OnUndoRedoStateChangedListener { canUndo, canRedo ->
+                    it.onUndoRedoStateChanged(canUndo, canRedo)
+                }
+            }
+        )
+    }
+
     /**
      * Converts the checklists of a note just put in the editor. TextView forgets its undo history when its text is
      * set, so the conversion is kept out of it too: undone, the watcher would convert the checklist again without
@@ -449,6 +471,11 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             stopFollowingCursor()
         }
+        // The layout can be discarded, as fixLineSpacing() does, with a tap already waiting to be handled: without one
+        // TextView neither moves the cursor nor opens the keyboard. Reading this padding builds it now.
+        if (layout == null && isLaidOut) {
+            getExtendedPaddingTop()
+        }
         return super.dispatchTouchEvent(event)
     }
 
@@ -474,6 +501,28 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         val scrolled = super.bringPointIntoView(offset)
         mFollowingCursor = mFollowingCursor or scrolled
         return scrolled
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.O || Build.VERSION.SDK_INT == Build.VERSION_CODES.O_MR1) {
+            dropBlocksThatAreGone()
+        }
+        super.onDraw(canvas)
+    }
+
+    /**
+     * Android 8 keeps a list of the text blocks to draw every time, and renumbers it wrongly when blocks are removed.
+     * A number left there for a block that is gone makes drawing throw. Only those are taken out.
+     */
+    private fun dropBlocksThatAreGone() {
+        val dynamicLayout = layout as? DynamicLayout ?: return
+        try {
+            val count = DynamicLayout::class.java.getMethod("getNumberOfBlocks").invoke(dynamicLayout) as Int
+            val listed = DynamicLayout::class.java.getMethod("getBlocksAlwaysNeedToBeRedrawn").invoke(dynamicLayout)
+            (listed as? MutableCollection<*>)?.removeAll { it !is Int || it !in 0 until count }
+        } catch (_: ReflectiveOperationException) {
+            // Without these methods there is nothing to mend.
+        }
     }
 
     override fun onPreDraw(): Boolean {
@@ -569,7 +618,8 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
             null
         }
         Handler(Looper.getMainLooper()).post {
-            if (newImageSpan != null) {
+            // The text can have become shorter than the checkbox's place since the tap.
+            if (newImageSpan != null && checkboxEnd <= editable.length) {
                 // ImageSpans are static, so we need to remove the old one and replace :|
                 editable.setSpan(newImageSpan, checkboxStart, checkboxEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 editable.removeSpan(imageSpans[0])

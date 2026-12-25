@@ -218,7 +218,7 @@ class NotesActivityLoginLinkLogoutTest {
     private fun startImport(): CompletableDeferred<Unit> {
         val gate = CompletableDeferred<Unit>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        PreferencesStreams.importNotes(scope, null, { gate.await() }, { })
+        PreferencesStreams.importNotes(scope, null, { gate.await(); 1 }, { })
         assertTrue(PreferencesStreams.isImportRunning)
         return gate
     }

@@ -14,15 +14,15 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectNameInvalid
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -453,6 +453,18 @@ class NotesActivityStreamsTest {
         advanceTimeBy(NotesActivityStreams.DEFAULT_REFRESH_DEBOUNCE_MS)
         runCurrent()
         assertEquals(listOf("changed"), recorded)
+    }
+
+    @Test
+    fun trashNotesCallsSetTrashedTrueAndRunsOnComplete() = runTest {
+        val streams = NotesActivityStreams(repository, backgroundScope)
+        var completed = false
+
+        streams.trashNotes(listOf("n1", "n2")) { completed = true }
+        runCurrent()
+
+        assertEquals(listOf("setTrashed([n1, n2], true)"), repository.operations)
+        assertTrue(completed)
     }
 
     private class FakeNotesRepository : NotesRepository {

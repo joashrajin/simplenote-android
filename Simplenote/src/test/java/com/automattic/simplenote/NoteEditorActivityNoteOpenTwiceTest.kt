@@ -345,6 +345,11 @@ class NoteEditorActivityNoteOpenTwiceTest {
     @Test
     fun deletingForGoodANoteOpenedFromAWidgetShowsTheNoteList() {
         val editor = storeAndOpenFromWidget(KEY_LIST_WIDGET_CLICK, root = NotesActivity::class.java)
+        storedNote().apply {
+            isDeleted = true
+            save()
+        }
+        waitUntil("the note is in the trash") { storedNote().isDeleted }
 
         NoteUtils.showDialogDeletePermanently(editor.get(), storedNote())
         idle()

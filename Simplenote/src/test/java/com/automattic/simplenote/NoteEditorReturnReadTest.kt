@@ -137,6 +137,52 @@ class NoteEditorReturnReadTest {
         assertEquals(emptyList<String>(), allContents())
     }
 
+    @Test
+    fun typingIntoAPausedEditorThatDroppedItsReadKeepsBothTexts() {
+        pauseBeforeTheReadAnswers()
+
+        // As in multi-window, where a paused editor can still be typed in.
+        editText().append(" typed")
+        controller.stop()
+        settle()
+
+        assertEquals(listOf("Changed elsewhere", "$TEXT typed"), allContents().sorted())
+    }
+
+    @Test
+    fun aReadDroppedWhilePausedIsShownOnTheNextReturnWithoutACopy() {
+        pauseBeforeTheReadAnswers()
+
+        controller.resume()
+        settle()
+
+        assertEquals("Changed elsewhere", editText().text.toString())
+        assertEquals(listOf("Changed elsewhere"), allContents())
+    }
+
+    @Test
+    fun typingAfterTheNextReturnIsSavedToTheSameNote() {
+        pauseBeforeTheReadAnswers()
+        controller.resume()
+        settle()
+
+        editText().append(" typed")
+        editorFragment().saveNoteNow()
+        settle()
+
+        assertEquals(listOf("Changed elsewhere typed"), allContents())
+    }
+
+    /** The editor is paused again before its read on return answers, and so does not show it. */
+    private fun pauseBeforeTheReadAnswers() {
+        leaveAndChange { it.content = "Changed elsewhere" }
+        comeBack()
+        controller.pause()
+        reads.answer()
+        settle()
+        assertEquals("the read is dropped", TEXT, editText().text.toString())
+    }
+
     /**
      * Leaves the editor and changes the note. From the first time on, the editor's reads wait to be answered, and it
      * hears of no changes, as if it had been away while they were made.

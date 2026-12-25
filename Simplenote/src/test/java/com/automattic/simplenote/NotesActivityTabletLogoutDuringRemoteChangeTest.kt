@@ -102,14 +102,13 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
         controller.pause()
         val settings = Robolectric.buildActivity(PreferencesActivity::class.java).setup()
         settingsController = settings
-        val fragment = settings.get().supportFragmentManager.fragments.filterIsInstance<PreferencesFragment>().single()
-        ReflectionHelpers.callInstanceMethod<Unit>(
-            fragment,
-            "onUnsyncedNotesChecked",
-            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true),
-        )
+        SettingsRobot.answerUnsyncedNotesCheck(settings.get(), hasUnsyncedNotes = true)
 
-        assertNothingComesBackAfter { tapLogOutAnyway() }
+        assertNothingComesBackAfter {
+            val dialog = SettingsRobot.latestDialog()
+            assertEquals(application.getString(R.string.log_out_anyway), dialog.label(DialogButton.POSITIVE))
+            dialog.tap(DialogButton.POSITIVE)
+        }
         assertTrue(settings.get().isFinishing)
     }
 
@@ -146,6 +145,8 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
      */
     private fun assertNothingComesBackAfter(startLogOut: () -> Unit) {
         val notes = application.mBuckets.notes
+        // Simperium misses a change that arrives just as its thread goes to sleep, until the next one comes.
+        waitUntil("Simperium sleeps") { isInProcessor("java.lang.Object", "wait") }
         startLogOut()
         val changes = listOf(remoteChange(OPEN_KEY, 2), remoteChange(OTHER_KEY, 3), remoteNote(ADDED_KEY, 4))
         channel.receiveMessage("c:" + JSONArray(changes))
@@ -272,7 +273,9 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
             Thread.sleep(20)
         }
 
-        throw AssertionError("Timed out waiting until $what")
+        val thread = if (::channel.isInitialized) processor() else null
+        val frames = thread?.stackTrace.orEmpty().take(6).joinToString { "${it.className}.${it.methodName}" }
+        throw AssertionError("Timed out waiting until $what. Simperium's thread: ${thread?.state} in $frames")
     }
 
     private fun idle() {

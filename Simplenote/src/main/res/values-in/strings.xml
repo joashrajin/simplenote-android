@@ -49,7 +49,6 @@ Language: id
     <string name="shared_with">Dibagikan Dengan</string>
     <string name="tag_error_collaborator">Tag tidak boleh berisi email</string>
     <string name="tag_added_as_collaborator">%1$s ditambahkan sebagai kolaborator.</string>
-    <string name="invalid_tag">Tag Tidak Valid</string>
     <string name="simperium_okay">Baik</string>
     <string name="simperium_account_verification_message">Anda harus memverifikasi email Anda sebelum dapat login ke akun.</string>
     <string name="simperium_account_verification">Dibutuhkan Verifikasi Akun</string>
@@ -165,13 +164,10 @@ Language: id
     <string name="item_action_toggle_checklist_error">Pilih catatan untuk mengalihkan daftar periksa</string>
     <string name="item_action_toggle_checklist_edit_error">Pilih tab Edit untuk mengalihkan daftar periksa</string>
     <string name="item_action_show_share_error">Pilih catatan untuk menampilkan yang dibagikan</string>
-    <string name="item_action_show_share_edit_error">Pilih tab Edit untuk menampilkan yang dibagikan</string>
     <string name="item_action_show_share">Tampilkan Yang Dibagikan</string>
     <string name="item_action_show_information_error">Pilih catatan untuk menampilkan informasi</string>
-    <string name="item_action_show_information_edit_error">Pilih tab Edit untuk menampilkan informasi</string>
     <string name="item_action_show_information">Tampilkan Informasi</string>
     <string name="item_action_show_history_error">Pilih catatan untuk menampilkan riwayat</string>
-    <string name="item_action_show_history_edit_error">Pilih tab Edit untuk menampilkan riwayat</string>
     <string name="item_action_show_history">Tampilkan Riwayat</string>
     <string name="item_action_open_search">Buka Pencarian</string>
     <string name="action">Tindakan</string>

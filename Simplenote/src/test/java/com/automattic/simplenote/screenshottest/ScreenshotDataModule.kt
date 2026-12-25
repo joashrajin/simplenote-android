@@ -33,7 +33,8 @@ import org.mockito.kotlin.mock
 @TestInstallIn(components = [SingletonComponent::class], replaces = [DataModule::class])
 object ScreenshotDataModule {
     @Provides
-    fun providesTagsRepository(): TagsRepository = ScreenshotTagsRepository()
+    fun providesTagsRepository(): TagsRepository =
+        ScreenshotDataOverrides.tagsRepository ?: ScreenshotTagsRepository()
 
     @Provides
     fun providesCollaboratorsRepository(): CollaboratorsRepository = ScreenshotCollaboratorsRepository()
@@ -62,7 +63,8 @@ object ScreenshotDataModule {
     fun providesNotesBucket(): Bucket<Note> = mock()
 
     @Provides
-    fun providesPreferencesBucket(): Bucket<Preferences> = mock()
+    fun providesPreferencesBucket(): Bucket<Preferences> =
+        ScreenshotDataOverrides.preferencesBucket ?: mock()
 
     @Provides
     fun providesAccountBucket(): Bucket<Account> = mock()
@@ -101,6 +103,12 @@ object ScreenshotDataOverrides {
 
     @Volatile
     var notesRepository: NotesRepository? = null
+
+    @Volatile
+    var tagsRepository: TagsRepository? = null
+
+    @Volatile
+    var preferencesBucket: Bucket<Preferences>? = null
 
     @Volatile
     var preferencesRepository: PreferencesRepository? = null

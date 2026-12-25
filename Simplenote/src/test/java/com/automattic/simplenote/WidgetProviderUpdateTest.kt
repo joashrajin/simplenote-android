@@ -29,6 +29,7 @@ import com.simperium.client.User
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -113,10 +114,46 @@ class WidgetProviderUpdateTest {
     }
 
     @Test
-    fun darkWidgetWithNoChosenNote() = assertNoChosenNote(NoteWidgetDark(), R.color.text_title_dark)
+    fun darkWidgetWithATrashedNoteOpensTheDarkPicker() = assertTrashedNote(
+        NoteWidgetDark(),
+        NoteWidgetDarkConfigureActivity::class.java,
+        R.color.text_title_dark,
+    )
 
     @Test
-    fun lightWidgetWithNoChosenNote() = assertNoChosenNote(NoteWidgetLight(), R.color.text_title_light)
+    fun lightWidgetWithATrashedNoteOpensTheLightPicker() = assertTrashedNote(
+        NoteWidgetLight(),
+        NoteWidgetLightConfigureActivity::class.java,
+        R.color.text_title_light,
+    )
+
+    @Test
+    fun darkWidgetWithNoChosenNoteOpensTheDarkPicker() = assertNoChosenNote(
+        NoteWidgetDark(),
+        NoteWidgetDarkConfigureActivity::class.java,
+        R.color.text_title_dark,
+    )
+
+    @Test
+    fun lightWidgetWithNoChosenNoteOpensTheLightPicker() = assertNoChosenNote(
+        NoteWidgetLight(),
+        NoteWidgetLightConfigureActivity::class.java,
+        R.color.text_title_light,
+    )
+
+    @Test
+    fun deletingWidgetRemovesOnlyItsNotePreference() {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(app)
+        prefs.edit()
+            .putString(PrefUtils.PREF_NOTE_WIDGET_NOTE + WIDGET_ID, "deleted-key")
+            .putString(PrefUtils.PREF_NOTE_WIDGET_NOTE + 99, "kept-key")
+            .commit()
+
+        NoteWidgetDark().onDeleted(app, intArrayOf(WIDGET_ID))
+
+        assertFalse(prefs.contains(PrefUtils.PREF_NOTE_WIDGET_NOTE + WIDGET_ID))
+        assertEquals("kept-key", prefs.getString(PrefUtils.PREF_NOTE_WIDGET_NOTE + 99, null))
+    }
 
     @Test
     fun darkWidgetUpdatesOnItsOwnIdsBroadcast() =
@@ -141,6 +178,21 @@ class WidgetProviderUpdateTest {
         isLight = true,
         titleColor = R.color.text_title_light,
     )
+
+    // The provider asks the database for a note, which can wait for a list being read.
+    @Test
+    fun aListWidgetIsUpdatedOffTheMainThread() {
+        val (spied, pendingResult) = spyWithPendingResult(NoteListWidgetDark())
+        val threads = mutableListOf<Thread>()
+        doAnswer { threads.add(Thread.currentThread()) }.whenever(appWidgetManager)
+            .updateAppWidget(eq(WIDGET_ID), any<RemoteViews>())
+
+        spied.onUpdate(app, appWidgetManager, intArrayOf(WIDGET_ID))
+
+        verify(pendingResult, timeout(TIMEOUT_MS)).finish()
+        assertEquals(1, threads.size)
+        assertNotEquals(Thread.currentThread(), threads.single())
+    }
 
     @Test
     fun darkListWidgetUpdatesOnItsOwnIdsBroadcast() =
@@ -195,11 +247,36 @@ class WidgetProviderUpdateTest {
         assertEquals(Stat.NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED, click.extras!!.get(KEY_WIDGET_CLICK))
     }
 
-    private fun assertNoChosenNote(provider: AppWidgetProvider, titleColor: Int) {
+    private fun assertTrashedNote(provider: AppWidgetProvider, picker: Class<*>, titleColor: Int) {
+        chooseNote("trashed-key")
+        val trashedNote: Note = mock {
+            on { simperiumKey } doReturn "trashed-key"
+            on { title } doReturn "Secret"
+            on { contentAfterTitleLine } doReturn "\nBody"
+            on { isDeleted } doReturn true
+        }
+        wheneverBlocking { app.notesRepository.lookUpNote("trashed-key") }.thenReturn(trashedNote)
+        val wideOptions = Bundle().apply { putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 300) }
+        whenever(appWidgetManager.getAppWidgetOptions(WIDGET_ID)).thenReturn(wideOptions)
+
+        val root = update(provider)
+
+        assertTitle(root, app.getString(R.string.note_widget_in_trash), titleColor)
+        val subtitle = root.findViewById<TextView>(R.id.widget_text_content)
+        assertEquals(View.VISIBLE, subtitle.visibility)
+        assertEquals(app.getString(R.string.note_widget_tap_to_select), subtitle.text.toString())
+        val click = activityIntent(Intent(app, picker))
+        assertEquals(WIDGET_ID, click.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0))
+        assertEquals(Stat.NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED, click.extras!!.get(KEY_WIDGET_CLICK))
+    }
+
+    private fun assertNoChosenNote(provider: AppWidgetProvider, picker: Class<*>, titleColor: Int) {
         val root = update(provider)
 
         assertTitle(root, app.getString(R.string.note_not_found), titleColor)
-        assertFalse(root.findViewById<View>(R.id.widget_layout).hasOnClickListeners())
+        val click = activityIntent(Intent(app, picker))
+        assertEquals(WIDGET_ID, click.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0))
+        assertEquals(Stat.NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED, click.extras!!.get(KEY_WIDGET_CLICK))
     }
 
     private fun assertUpdatesOnIdsBroadcast(provider: AppWidgetProvider, extraKey: String) {

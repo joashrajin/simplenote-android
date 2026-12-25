@@ -100,14 +100,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
-    viewBinding {
-        enabled = true
-    }
     buildFeatures {
         buildConfig = true
         // The Compose compiler version comes from the Kotlin-bundled plugin; no composeOptions
         // block on Kotlin 2.x.
         compose = true
+        viewBinding = true
     }
 }
 

@@ -121,7 +121,7 @@ class ShortcutDialogFragment : AppCompatDialogFragment() {
         @JvmStatic
         internal fun resolveMode(context: Context, isEditor: Boolean, isPreview: Boolean): Mode =
             when {
-                DisplayUtils.isLargeScreenLandscape(context) -> Mode.ALL
+                DisplayUtils.isTwoPane(context) -> Mode.ALL
                 !isEditor -> Mode.LIST
                 isPreview -> Mode.EDITOR_PREVIEW
                 else -> Mode.EDITOR_EDIT

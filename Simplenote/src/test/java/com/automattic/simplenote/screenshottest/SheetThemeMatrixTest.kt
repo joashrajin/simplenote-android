@@ -108,7 +108,7 @@ class SheetThemeMatrixTest {
 
     @Test
     @Config(qualifiers = "w800dp-h1280dp-large-xhdpi")
-    fun largePortraitWidthClamp() = assertSheetMaxWidth(360)
+    fun largePortraitWidthClamp() = assertSheetMaxWidth(600)
 
     @Test
     @Config(qualifiers = "w1280dp-h800dp-large-land-xhdpi")

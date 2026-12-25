@@ -5,7 +5,6 @@ import android.app.Dialog
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
-import android.content.res.Configuration
 import android.net.Uri
 import android.os.Looper
 import android.widget.TextView
@@ -51,6 +50,7 @@ import org.mockito.kotlin.reset
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
@@ -309,7 +309,7 @@ class NotesActivityRejectedLoginTest {
     }
 
     @Test
-    @Config(qualifiers = "xlarge-port")
+    @Config(qualifiers = "w480dp-h800dp-port")
     fun theLargeScreenPaneIsSavedBeforeTheCheckAndClearedBeforeLogout() {
         userStatus = User.Status.AUTHORIZED
         val activity = launch().get()
@@ -439,11 +439,8 @@ class NotesActivityRejectedLoginTest {
         NotesActivity::class.java.getDeclaredField("mNoteEditorFragment")
             .apply { isAccessible = true }
             .set(activity, editorPane)
-        val landscape = Configuration(activity.resources.configuration)
-        landscape.orientation = Configuration.ORIENTATION_LANDSCAPE
-        @Suppress("DEPRECATION")
-        activity.resources.updateConfiguration(landscape, activity.resources.displayMetrics)
-        assertTrue(DisplayUtils.isLargeScreenLandscape(activity))
+        RuntimeEnvironment.setQualifiers("w800dp-h600dp-land")
+        assertTrue(DisplayUtils.isTwoPane(activity))
     }
 
     // An import started from Settings that is still saving notes; complete the result to end it.

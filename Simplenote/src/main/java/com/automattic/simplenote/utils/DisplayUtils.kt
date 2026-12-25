@@ -2,6 +2,7 @@ package com.automattic.simplenote.utils
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.graphics.Point
 import android.os.Build
@@ -10,10 +11,12 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import androidx.window.layout.WindowMetricsCalculator
 import com.automattic.simplenote.R
 import org.wordpress.passcodelock.AppLockManager
 
 object DisplayUtils {
+    const val TWO_PANE_MIN_WIDTH_DP = 600
     @JvmStatic
     fun isLandscape(context: Context?): Boolean {
         return context != null && context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -86,8 +89,22 @@ object DisplayUtils {
     }
 
     @JvmStatic
-    fun isLargeScreenLandscape(context: Context): Boolean {
-        return isLargeScreen(context) && isLandscape(context)
+    fun isTwoPane(context: Context): Boolean {
+        val activity = context.findActivity()
+        if (activity != null) {
+            val metrics = WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(activity)
+            val density = activity.resources.displayMetrics.density
+            if (density > 0f) {
+                return metrics.bounds.width() / density >= TWO_PANE_MIN_WIDTH_DP
+            }
+        }
+        return context.resources.configuration.screenWidthDp >= TWO_PANE_MIN_WIDTH_DP
+    }
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
     }
 
     /**
@@ -117,7 +134,7 @@ object DisplayUtils {
      * @param context   {@link Context} from which to determine size of font plus checkbox extra.
      * @param isList    {@link Boolean} if checkbox is in list to determine size.
      *
-     * @return          {@link Integer} value of checkbox in pixels.
+     * @return {@link Integer} value of checkbox in pixels.
      */
     @JvmStatic
     fun getChecklistIconSize(context: Context, isList: Boolean): Int {

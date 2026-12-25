@@ -649,7 +649,7 @@ class NoteEditorFragment :
         mPlaceholderView = rootView.findViewById(R.id.placeholder)
         trackKeyboardVisibility()
 
-        if (DisplayUtils.isLargeScreenLandscape(requireActivity()) && mNote == null) {
+        if (DisplayUtils.isTwoPane(requireActivity()) && mNote == null) {
             showPlaceholderView(true)
             requireActivity().invalidateOptionsMenu()
 
@@ -704,7 +704,7 @@ class NoteEditorFragment :
             }
 
             loadNote(key)
-        } else if (DisplayUtils.isLargeScreenLandscape(requireActivity()) && savedInstanceState != null) {
+        } else if (DisplayUtils.isTwoPane(requireActivity()) && savedInstanceState != null) {
             // Restore selected note when in dual pane mode
             val noteId = savedInstanceState.getString(STATE_NOTE_ID)
 
@@ -1128,7 +1128,7 @@ class NoteEditorFragment :
         // was not installed when the fragment was created.  So, recreate the activity to refresh
         // the editor view.
         if (BrowserUtils.isWebViewInstalled(requireContext()) && mMarkdown == null &&
-            DisplayUtils.isLargeScreenLandscape(requireContext())
+            DisplayUtils.isTwoPane(requireContext())
         ) {
             requireActivity().recreate()
         }
@@ -1254,7 +1254,7 @@ class NoteEditorFragment :
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
 
-        if (DisplayUtils.isLargeScreenLandscape(requireActivity()) && mNote != null) {
+        if (DisplayUtils.isTwoPane(requireActivity()) && mNote != null) {
             outState.putString(STATE_NOTE_ID, mNote!!.simperiumKey)
         }
 
@@ -1291,7 +1291,7 @@ class NoteEditorFragment :
 
             // NotesActivity's two-pane menu already holds the editor items. NoteEditorActivity owns the unified
             // menu itself so Edit and Preview share a single menu.
-            if (!mIsFromWidget && activity is NotesActivity && DisplayUtils.isLargeScreenLandscape(requireActivity()) &&
+            if (!mIsFromWidget && activity is NotesActivity && DisplayUtils.isTwoPane(requireActivity()) &&
                 mNoteMarkdownFragment == null
             ) {
                 return
@@ -2054,7 +2054,7 @@ class NoteEditorFragment :
 
                 // Update current note object on large screen devices in landscape orientation. A NoteEditorActivity
                 // opened in a large landscape window (from a widget or an internote link) has no current note to set.
-                if (DisplayUtils.isLargeScreenLandscape(requireContext())) {
+                if (DisplayUtils.isTwoPane(requireContext())) {
                     (activity as? NotesActivity)?.setCurrentNote(mNote)
                 }
 

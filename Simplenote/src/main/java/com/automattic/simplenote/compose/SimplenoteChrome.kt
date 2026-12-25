@@ -218,7 +218,7 @@ internal fun SimplenoteEmptyView(
     LocalConfiguration.current
     val hideImage = hideImageInSmallLandscape &&
         DisplayUtils.isLandscape(context) &&
-        !DisplayUtils.isLargeScreen(context)
+        !DisplayUtils.isTwoPane(context)
     Column(
         modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,

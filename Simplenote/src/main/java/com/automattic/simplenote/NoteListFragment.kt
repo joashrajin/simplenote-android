@@ -414,7 +414,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     // Into the two-pane editor again, which ending the selection emptied.
     private fun openKeptNote(note: Note) {
         val activity = getActivity()
-        if (activity != null && DisplayUtils.isLargeScreenLandscape(activity)) {
+        if (activity != null && DisplayUtils.isTwoPane(activity)) {
             callbacks.onNoteSelected(note.simperiumKey, null, note.isMarkdownEnabled, note.isPreviewEnabled)
             keepSelection(note.simperiumKey)
         }
@@ -489,7 +489,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
     fun updateSelectionAfterTrashAction(trashedNoteIds: Collection<String>) {
         val activity = getActivity()
-        if (activity == null || !DisplayUtils.isLargeScreenLandscape(activity)) {
+        if (activity == null || !DisplayUtils.isTwoPane(activity)) {
             return
         }
 
@@ -564,7 +564,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     // After [beginLocalRemoval]: opens the note it returned if the list still has it, else the placeholder.
     fun finishLocalRemoval(noteToOpen: String?) {
         val activity = getActivity()
-        if (activity == null || !DisplayUtils.isLargeScreenLandscape(activity)) {
+        if (activity == null || !DisplayUtils.isTwoPane(activity)) {
             return
         }
 
@@ -638,7 +638,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         selectedKeys.clear()
         val activity = getActivity()
         if (activity != null) {
-            setActivateOnItemClick(DisplayUtils.isLargeScreenLandscape(activity))
+            setActivateOnItemClick(DisplayUtils.isTwoPane(activity))
             if (pendingSelectedNoteId == null && activity is NotesActivity) {
                 activity.showDetailPlaceholder()
             }
@@ -739,7 +739,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             recyclerView.adapter = mNotesAdapter
         }
 
-        if (DisplayUtils.isLargeScreenLandscape(activity)) {
+        if (DisplayUtils.isTwoPane(activity)) {
             setActivateOnItemClick(true)
             divider.visibility = View.VISIBLE
         }
@@ -977,7 +977,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             val isPick = update.isFromNavSelect && mViewModel.takePick()
             val isPickEnded = update.isFromNavSelect && !isPick
 
-            if ((isPick || isFirstNotePending) && DisplayUtils.isLargeScreenLandscape(activity)) {
+            if ((isPick || isFirstNotePending) && DisplayUtils.isTwoPane(activity)) {
                 if (currentItems.isEmpty()) {
                     pendingSelectFirstNote = false
                     if (activity is NotesActivity) {
@@ -986,7 +986,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
                 } else {
                     pendingSelectFirstNote = true
                 }
-            } else if (!update.isPartial && !isPickEnded && DisplayUtils.isLargeScreenLandscape(activity)) {
+            } else if (!update.isPartial && !isPickEnded && DisplayUtils.isTwoPane(activity)) {
                 moveSelectionOffRemovedNote(previousItems)
             }
 
@@ -1436,7 +1436,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         // The new note opens a moment later, and the list must not open another one before that.
         notesActivity.endListPick()
 
-        if (!DisplayUtils.isLargeScreenLandscape(notesActivity)) {
+        if (!DisplayUtils.isTwoPane(notesActivity)) {
             notesActivity.muteNoteChanges()
         }
 
@@ -1462,7 +1462,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
 
         note.save()
 
-        if (DisplayUtils.isLargeScreenLandscape(notesActivity)) {
+        if (DisplayUtils.isTwoPane(notesActivity)) {
             Handler(Looper.getMainLooper()).postDelayed({
                 callbacks.onNoteSelected(
                     note.simperiumKey,

@@ -11,7 +11,6 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowMetrics
 import androidx.test.core.app.ApplicationProvider
-import com.automattic.simplenote.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -22,6 +21,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -104,7 +104,68 @@ class DisplayUtilsTest {
         val isLargeScreen = DisplayUtils.isLargeScreen(context)
 
         assertEquals(isLarge || isXLarge, isLargeScreen)
-        assertFalse(DisplayUtils.isLargeScreenLandscape(context))
+        assertFalse(DisplayUtils.isTwoPane(context))
+    }
+
+    @Test
+    fun isTwoPaneReturnsFalseAt599dpInPortrait() {
+        RuntimeEnvironment.setQualifiers("w599dp-h900dp-port")
+        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+        assertFalse(DisplayUtils.isTwoPane(activity))
+    }
+
+    @Test
+    fun isTwoPaneReturnsFalseAt599dpInLandscape() {
+        RuntimeEnvironment.setQualifiers("w599dp-h400dp-land")
+        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+        assertFalse(DisplayUtils.isTwoPane(activity))
+    }
+
+    @Test
+    fun isTwoPaneReturnsTrueAt600dpInPortrait() {
+        RuntimeEnvironment.setQualifiers("w600dp-h900dp-port")
+        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+        assertTrue(DisplayUtils.isTwoPane(activity))
+    }
+
+    @Test
+    fun isTwoPaneReturnsTrueAt600dpInLandscape() {
+        RuntimeEnvironment.setQualifiers("w600dp-h400dp-land")
+        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+        assertTrue(DisplayUtils.isTwoPane(activity))
+    }
+
+    @Test
+    fun isTwoPaneEvaluatesNonActivityContextUsingScreenWidthDp() {
+        val narrowPortrait = context.createConfigurationContext(
+            Configuration(context.resources.configuration).apply {
+                screenWidthDp = 599
+                orientation = Configuration.ORIENTATION_PORTRAIT
+            }
+        )
+        val narrowLandscape = context.createConfigurationContext(
+            Configuration(context.resources.configuration).apply {
+                screenWidthDp = 599
+                orientation = Configuration.ORIENTATION_LANDSCAPE
+            }
+        )
+        val widePortrait = context.createConfigurationContext(
+            Configuration(context.resources.configuration).apply {
+                screenWidthDp = 600
+                orientation = Configuration.ORIENTATION_PORTRAIT
+            }
+        )
+        val wideLandscape = context.createConfigurationContext(
+            Configuration(context.resources.configuration).apply {
+                screenWidthDp = 600
+                orientation = Configuration.ORIENTATION_LANDSCAPE
+            }
+        )
+
+        assertFalse(DisplayUtils.isTwoPane(narrowPortrait))
+        assertFalse(DisplayUtils.isTwoPane(narrowLandscape))
+        assertTrue(DisplayUtils.isTwoPane(widePortrait))
+        assertTrue(DisplayUtils.isTwoPane(wideLandscape))
     }
 
     @Test

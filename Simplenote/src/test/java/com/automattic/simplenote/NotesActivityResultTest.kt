@@ -28,8 +28,6 @@ import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import java.time.Duration
-import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,10 +47,13 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowActivity.IntentForResult
+import java.time.Duration
+import java.util.concurrent.Executor
 
 /**
  * Pins what NotesActivity launches for a result and what it does when each result comes back:
@@ -191,7 +192,7 @@ class NotesActivityResultTest {
 
     // The editor hands the note back when a large screen is rotated to landscape while it is open.
     @Test
-    @Config(qualifiers = "xlarge-port")
+    @Config(qualifiers = "w480dp-h800dp-port")
     fun editorResultWithSelectedNoteInLargeLandscapeSelectsItInThePaneAndReopensShortcuts() {
         val activity = launchActivity()
         val request = openEditor(activity)
@@ -207,7 +208,7 @@ class NotesActivityResultTest {
     }
 
     @Test
-    @Config(qualifiers = "xlarge-port")
+    @Config(qualifiers = "w480dp-h800dp-port")
     fun editorResultWithSelectedNoteInLargeLandscapeLeavesShortcutsClosedUnlessTheyWereOpen() {
         val activity = launchActivity()
         val request = openEditor(activity)
@@ -222,7 +223,7 @@ class NotesActivityResultTest {
     }
 
     @Test
-    @Config(qualifiers = "xlarge-port")
+    @Config(qualifiers = "w480dp-h800dp-port")
     fun editorResultWithDeletedNoteWinsOverSelectedNoteInLargeLandscape() {
         val activity = launchActivity()
         val request = openEditor(activity)
@@ -237,9 +238,9 @@ class NotesActivityResultTest {
         assertNull(activity.supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG))
     }
 
-    // Rotating a large screen back to portrait reopens the current note in the editor, without a transition.
+    // Shrinking below two-pane width reopens the current note in the editor, without a transition.
     @Test
-    @Config(qualifiers = "xlarge-port")
+    @Config(qualifiers = "w480dp-h800dp-port")
     fun rotatingALargeScreenToPortraitReopensTheCurrentNoteForAResultWithoutATransition() {
         val activity = launchActivity()
         val note = mock<Note> {
@@ -247,6 +248,9 @@ class NotesActivityResultTest {
             on { isMarkdownEnabled } doReturn true
             on { isPreviewEnabled } doReturn false
         }
+        NotesActivity::class.java.getDeclaredField("mIsTwoPane")
+            .apply { isAccessible = true }
+            .set(activity, true)
         activity.setCurrentNote(note)
 
         activity.onConfigurationChanged(Configuration(activity.resources.configuration))
@@ -481,11 +485,8 @@ class NotesActivityResultTest {
         NotesActivity::class.java.getDeclaredField("mNoteEditorFragment")
             .apply { isAccessible = true }
             .set(activity, editor)
-        val landscape = Configuration(activity.resources.configuration)
-        landscape.orientation = Configuration.ORIENTATION_LANDSCAPE
-        @Suppress("DEPRECATION")
-        activity.resources.updateConfiguration(landscape, activity.resources.displayMetrics)
-        assertTrue(DisplayUtils.isLargeScreenLandscape(activity))
+        RuntimeEnvironment.setQualifiers("w800dp-h600dp-land")
+        assertTrue(DisplayUtils.isTwoPane(activity))
         return editor
     }
 

@@ -754,11 +754,9 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             ShortcutDialogFragment.showShortcuts(this@NoteEditorActivity, isPreviewTabSelected())
         }
 
-        // If changing to large screen landscape, we finish the activity to go back to
+        // If changing to two-pane width, we finish the activity to go back to
         // NotesActivity with the note selected in the multipane layout.
-        if (DisplayUtils.isLargeScreen(this) &&
-            newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE && mNoteId != null
-        ) {
+        if (DisplayUtils.isTwoPane(this) && mNoteId != null) {
             val resultIntent = Intent()
             resultIntent.putExtra(Simplenote.SELECTED_NOTE_ID, mNoteId)
             resultIntent.putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, isPreviewEnabled)
@@ -961,7 +959,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     fun onSearchMatchesCleared() {
         mSearchMatchesCleared = true
 
-        if (!DisplayUtils.isLargeScreenLandscape(this)) {
+        if (!DisplayUtils.isTwoPane(this)) {
             setSearchMatchBarVisible(false)
         }
     }

@@ -40,7 +40,9 @@ steps:
           context: Danger - PR Check
 
   - label: ":microscope: Lint"
-    command: ./gradlew --stacktrace lintDebug lintRelease
+    commands:
+      - .buildkite/commands/spotless-check.sh
+      - ./gradlew --stacktrace lintDebug lintRelease
     plugins: [$CI_TOOLKIT_PLUGIN]
     notify:
       - github_commit_status:

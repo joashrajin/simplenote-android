@@ -101,6 +101,7 @@ import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.carryEdits
 import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
 import com.automattic.simplenote.utils.markdown.turnOffLocalAccess
+import com.automattic.simplenote.utils.withEntryChanges
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel
 import com.automattic.simplenote.viewmodels.NoteEditorViewModel.NoteEditorEvent
@@ -3520,15 +3521,6 @@ class NoteEditorFragment :
             properties.put(name, if (isList) withEntryChanges(current, old, new) else new)
         }
         mNotesBucket.schema.update(note, properties)
-    }
-
-    private fun withEntryChanges(current: JSONArray, before: JSONArray, after: JSONArray): JSONArray {
-        fun entries(array: JSONArray) = List(array.length()) { array.getString(it) }
-
-        val old = entries(before)
-        val new = entries(after)
-        val kept = entries(current).filterNot { it in old && it !in new }
-        return JSONArray(kept + new.filterNot { it in old || it in kept })
     }
 
     // Returns the editor's text if it went into [note].

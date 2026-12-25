@@ -19,18 +19,17 @@ class SimplenoteSignupActivity : ThemedAppCompatActivity() {
 
     private val backStackListener = FragmentManager.OnBackStackChangedListener {
         val fragment = supportFragmentManager.findFragmentByTag(SIGNUP_FRAGMENT_TAG)
-        when {
-            fragment is SignInFragment -> toolbar.setTitle(R.string.login_screen_title)
-            fragment is SignupFragment -> toolbar.setTitle(R.string.simperium_button_signup)
-            fragment is MagicLinkConfirmationFragment -> toolbar.setTitle(R.string.magic_link_enter_code_title)
+        when (fragment) {
+            is SignInFragment -> toolbar.setTitle(R.string.login_screen_title)
+            is SignupFragment, is ConfirmationFragment -> toolbar.setTitle(R.string.simperium_button_signup)
+            is MagicLinkConfirmationFragment -> toolbar.setTitle(R.string.magic_link_enter_code_title)
         }
     }
 
     private val returnToAuthOnBack = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
             val fragment = supportFragmentManager.findFragmentByTag(SIGNUP_FRAGMENT_TAG)
-            if (fragment is MagicLinkConfirmationFragment) {
-                // Old logic doesn't expect a backstack of fragments. This is to fit magic links only.
+            if (fragment is MagicLinkConfirmationFragment || fragment is ConfirmationFragment) {
                 isEnabled = false
                 onBackPressedDispatcher.onBackPressed()
                 isEnabled = true

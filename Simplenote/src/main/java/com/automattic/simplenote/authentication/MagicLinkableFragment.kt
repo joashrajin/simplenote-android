@@ -86,6 +86,7 @@ abstract class MagicLinkableFragment : Fragment() {
             val confirmationFragment = ConfirmationFragment.newInstance(email, isSignUp)
             parentFragmentManager.beginTransaction()
                 .replace(R.id.fragment_container, confirmationFragment, SimplenoteSignupActivity.SIGNUP_FRAGMENT_TAG)
+                .addToBackStack(null)
                 .commit()
         } else {
             val magicLinkConfirmationFrag = MagicLinkConfirmationFragment.newInstance(email)

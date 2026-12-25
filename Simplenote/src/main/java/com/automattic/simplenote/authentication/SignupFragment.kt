@@ -71,42 +71,14 @@ class SignupFragment : MagicLinkableFragment() {
     }
 
     private fun signupUser(email: String) {
-        viewModel.signup(email, buildCall(email))
+        viewModel.signup(email, buildSignupRequest(email))
     }
 
-    private fun buildCall(email: String): Request {
-        return Request.Builder()
-            .url(buildUrl())
-            .post(buildJsonBody(email))
-            .header(ACCEPT_LANGUAGE, getLanguage())
-            .build()
-    }
+    private fun buildJsonBody(email: String): RequestBody = Companion.buildJsonBody(email)
 
-    private fun buildJsonBody(email: String): RequestBody {
-        val json = JSONObject()
-        try {
-            json.put("username", email)
-        } catch (e: JSONException) {
-            throw IllegalArgumentException("Cannot construct json with supplied email: $email")
-        }
-        return json.toString().toRequestBody(JSON_MEDIA_TYPE)
-    }
+    private fun buildUrl(): HttpUrl = Companion.buildUrl()
 
-    private fun buildUrl(): HttpUrl {
-        return HttpUrl.Builder()
-            .scheme(HTTP_SCHEME)
-            .host(HTTP_HOST)
-            .addPathSegments(SIMPLENOTE_SIGNUP_PATH)
-            .build()
-    }
-
-    private fun getLanguage(): String {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            LocaleList.getDefault().toLanguageTags()
-        } else {
-            Locale.getDefault().language
-        }
-    }
+    private fun getLanguage(): String = Companion.getLanguage()
 
     private fun initFooter(footer: TextView) {
         val colorLink = Integer.toHexString(
@@ -133,5 +105,39 @@ class SignupFragment : MagicLinkableFragment() {
         private const val SIMPLENOTE_SIGNUP_PATH = "account/request-signup"
         private const val ACCEPT_LANGUAGE = "Accept-Language"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaTypeOrNull()
+
+        internal fun buildSignupRequest(email: String): Request {
+            return Request.Builder()
+                .url(buildUrl())
+                .post(buildJsonBody(email))
+                .header(ACCEPT_LANGUAGE, getLanguage())
+                .build()
+        }
+
+        private fun buildJsonBody(email: String): RequestBody {
+            val json = JSONObject()
+            try {
+                json.put("username", email)
+            } catch (e: JSONException) {
+                throw IllegalArgumentException("Cannot construct json with supplied email: $email")
+            }
+            return json.toString().toRequestBody(JSON_MEDIA_TYPE)
+        }
+
+        private fun buildUrl(): HttpUrl {
+            return HttpUrl.Builder()
+                .scheme(HTTP_SCHEME)
+                .host(HTTP_HOST)
+                .addPathSegments(SIMPLENOTE_SIGNUP_PATH)
+                .build()
+        }
+
+        private fun getLanguage(): String {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                LocaleList.getDefault().toLanguageTags()
+            } else {
+                Locale.getDefault().language
+            }
+        }
     }
 }

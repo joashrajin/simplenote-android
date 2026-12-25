@@ -11,6 +11,9 @@ import android.text.SpannableStringBuilder
 import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.ColorRes
+import androidx.annotation.StringRes
+import androidx.core.content.edit
+import androidx.preference.PreferenceManager
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.CATEGORY_WIDGET
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat.NOTE_WIDGET_DELETED
@@ -73,6 +76,13 @@ abstract class BaseNoteWidget : AppWidgetProvider() {
     }
 
     override fun onDeleted(context: Context?, appWidgetIds: IntArray?) {
+        if (context != null && appWidgetIds != null && appWidgetIds.isNotEmpty()) {
+            PreferenceManager.getDefaultSharedPreferences(context).edit {
+                for (appWidgetId in appWidgetIds) {
+                    remove(PrefUtils.PREF_NOTE_WIDGET_NOTE + appWidgetId)
+                }
+            }
+        }
         AnalyticsTracker.track(
             NOTE_WIDGET_DELETED,
             CATEGORY_WIDGET,
@@ -139,7 +149,7 @@ abstract class BaseNoteWidget : AppWidgetProvider() {
                 val repository = WidgetStreams.notesRepository(context)
                 val updatedNote = WidgetStreams.getNoteBlocking(repository, key)
 
-                if (updatedNote != null) {
+                if (updatedNote != null && !updatedNote.isDeleted) {
                     // Prepare bundle for NoteEditorActivity
                     val arguments = Bundle().apply {
                         putBoolean(NoteEditorFragment.ARG_IS_FROM_WIDGET, true)
@@ -180,37 +190,68 @@ abstract class BaseNoteWidget : AppWidgetProvider() {
                         ChecklistUtils.CHECKLIST_REGEX
                     ) as SpannableStringBuilder
                     views.setTextViewText(R.id.widget_text_content, contentSpan)
-                } else {
-                    // Create intent to navigate to widget configure activity on widget click
-                    val intent = Intent(context, configureActivityClass).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED)
-                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-                    }
-                    val pendingIntent = PendingIntent.getActivity(
-                        context,
-                        appWidgetId,
-                        intent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                } else if (updatedNote != null && updatedNote.isDeleted) {
+                    bindUnavailableState(
+                        context = context,
+                        views = views,
+                        appWidgetId = appWidgetId,
+                        titleRes = R.string.note_widget_in_trash,
+                        subtitleRes = R.string.note_widget_tap_to_select
                     )
-
-                    views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
-                    views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.note_not_found))
-                    views.setTextColor(R.id.widget_text, context.resources.getColor(titleColorRes, context.theme))
-                    views.setTextViewText(R.id.widget_text_title, context.resources.getString(R.string.note_not_found))
-                    views.setTextColor(R.id.widget_text_title, context.resources.getColor(titleColorRes, context.theme))
-                    views.setViewVisibility(R.id.widget_text_content, View.GONE)
+                } else {
+                    bindUnavailableState(
+                        context = context,
+                        views = views,
+                        appWidgetId = appWidgetId,
+                        titleRes = R.string.note_not_found,
+                        subtitleRes = null
+                    )
                 }
             } else {
-                views.setOnClickPendingIntent(R.id.widget_layout, null)
-                views.setTextViewText(R.id.widget_text, context.resources.getString(R.string.note_not_found))
-                views.setTextColor(R.id.widget_text, context.resources.getColor(titleColorRes, context.theme))
-                views.setTextViewText(R.id.widget_text_title, context.resources.getString(R.string.note_not_found))
-                views.setTextColor(R.id.widget_text_title, context.resources.getColor(titleColorRes, context.theme))
-                views.setViewVisibility(R.id.widget_text_content, View.GONE)
+                bindUnavailableState(
+                    context = context,
+                    views = views,
+                    appWidgetId = appWidgetId,
+                    titleRes = R.string.note_not_found,
+                    subtitleRes = null
+                )
             }
         }
 
         appWidgetManager.updateAppWidget(appWidgetId, views)
+    }
+
+    private fun bindUnavailableState(
+        context: Context,
+        views: RemoteViews,
+        appWidgetId: Int,
+        @StringRes titleRes: Int,
+        @StringRes subtitleRes: Int?
+    ) {
+        // Create intent to navigate to widget configure activity on widget click
+        val intent = Intent(context, configureActivityClass).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(KEY_WIDGET_CLICK, NOTE_WIDGET_NOTE_NOT_FOUND_TAPPED)
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            appWidgetId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val title = context.resources.getString(titleRes)
+        val titleColor = context.resources.getColor(titleColorRes, context.theme)
+        views.setOnClickPendingIntent(R.id.widget_layout, pendingIntent)
+        views.setTextViewText(R.id.widget_text, title)
+        views.setTextColor(R.id.widget_text, titleColor)
+        views.setTextViewText(R.id.widget_text_title, title)
+        views.setTextColor(R.id.widget_text_title, titleColor)
+        if (subtitleRes != null) {
+            views.setTextViewText(R.id.widget_text_content, context.resources.getString(subtitleRes))
+        } else {
+            views.setViewVisibility(R.id.widget_text_content, View.GONE)
+        }
     }
 }

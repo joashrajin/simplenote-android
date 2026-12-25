@@ -32,6 +32,7 @@ import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.screenshottest.AppStyle
+import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.utils.AccountNetworkUtils
 import com.automattic.simplenote.utils.AppLog
@@ -40,6 +41,7 @@ import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DeleteAccountRequestHandler
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
@@ -140,25 +142,29 @@ class PreferencesFragmentTest {
 
     @After
     fun tearDown() {
+        ScreenshotDataOverrides.simperium = null
+        ScreenshotDataOverrides.preferencesBucket = null
         analytics.close()
     }
 
     // Account state
 
     @Test
-    fun signedInAccountShowsTheEmailAndLogOut() {
+    fun signedInAccountShowsTheEmailLogOutAndDeleteAccount() {
         launch(needsAuthorization = false)
 
         val authenticate = preference<Preference>("pref_key_authenticate")
         assertEquals(EMAIL, authenticate.summary)
         assertEquals(activity.getString(R.string.log_out), authenticate.title)
+        assertTrue(preference<Preference>("pref_key_delete_account").isVisible)
     }
 
     @Test
-    fun signedOutAccountShowsLogIn() {
+    fun signedOutAccountShowsLogInAndHidesDeleteAccount() {
         launch(needsAuthorization = true)
 
         assertEquals(activity.getString(R.string.log_in), preference<Preference>("pref_key_authenticate").title)
+        assertFalse(preference<Preference>("pref_key_delete_account").isVisible)
     }
 
     @Test
@@ -177,6 +183,7 @@ class PreferencesFragmentTest {
         idle()
 
         assertEquals(activity.getString(R.string.log_out), preference<Preference>("pref_key_authenticate").title)
+        assertTrue(preference<Preference>("pref_key_delete_account").isVisible)
         analytics.verify { AnalyticsTracker.refreshMetadata(EMAIL) }
         analytics.verify {
             AnalyticsTracker.track(
@@ -515,20 +522,163 @@ class PreferencesFragmentTest {
     }
 
     @Test
-    fun confirmedDeleteAccountOfflineShowsTheNetworkError() {
+    fun confirmedDeleteAccountOfflineShowsRetryAndCancelAndRetriesRequest() {
         mockStatic(NetworkUtils::class.java).use { network ->
             mockStatic(AccountNetworkUtils::class.java).use { accountNetwork ->
                 network.`when`<Boolean> { NetworkUtils.isNetworkAvailable(any()) }.thenReturn(false)
                 launch()
 
                 click("pref_key_delete_account")
+                idle()
                 latestAlertDialog().button(AlertDialog.BUTTON_POSITIVE).performClick()
                 idle()
 
                 accountNetwork.verify({ AccountNetworkUtils.makeDeleteAccountRequest(any(), any(), any()) }, never())
+                val offlineDialog = latestAlertDialog()
+                assertEquals(activity.getString(R.string.simperium_dialog_message_network), offlineDialog.message())
+                assertEquals(activity.getString(R.string.retry), offlineDialog.button(AlertDialog.BUTTON_POSITIVE).text)
+                assertEquals(activity.getString(R.string.cancel), offlineDialog.button(AlertDialog.BUTTON_NEGATIVE).text)
+
+                // Reconnect and tap Retry: request is submitted without restarting the flow.
+                network.`when`<Boolean> { NetworkUtils.isNetworkAvailable(any()) }.thenReturn(true)
+                offlineDialog.button(AlertDialog.BUTTON_POSITIVE).performClick()
+                idle()
+
+                val handler = argumentCaptor<DeleteAccountRequestHandler>()
+                accountNetwork.verify {
+                    AccountNetworkUtils.makeDeleteAccountRequest(eq(EMAIL), eq(TOKEN), handler.capture())
+                }
+                assertTrue(
+                    activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
+                        is SimplenoteProgressDialogFragment
+                )
+
+                handler.firstValue.onSuccess()
+                idle()
+                assertNull(activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+                assertEquals(activity.getString(R.string.account_deletion_message, EMAIL), latestAlertDialog().message())
             }
         }
-        assertEquals(activity.getString(R.string.simperium_dialog_message_network), latestAlertDialog().message())
+    }
+
+    @Test
+    fun confirmedDeleteAccountErrorOffersRetryAndCancel() {
+        mockStatic(NetworkUtils::class.java).use { network ->
+            mockStatic(AccountNetworkUtils::class.java).use { accountNetwork ->
+                network.`when`<Boolean> { NetworkUtils.isNetworkAvailable(any()) }.thenReturn(true)
+                launch()
+
+                click("pref_key_delete_account")
+                idle()
+                latestAlertDialog().button(AlertDialog.BUTTON_POSITIVE).performClick()
+                idle()
+
+                val handler = argumentCaptor<DeleteAccountRequestHandler>()
+                accountNetwork.verify {
+                    AccountNetworkUtils.makeDeleteAccountRequest(eq(EMAIL), eq(TOKEN), handler.capture())
+                }
+
+                handler.firstValue.onFailure()
+                idle()
+
+                val errorDialog = latestAlertDialog()
+                assertEquals(activity.getString(R.string.retry), errorDialog.button(AlertDialog.BUTTON_POSITIVE).text)
+                assertEquals(activity.getString(R.string.cancel), errorDialog.button(AlertDialog.BUTTON_NEGATIVE).text)
+
+                // Tap Retry -> resubmits request.
+                errorDialog.button(AlertDialog.BUTTON_POSITIVE).performClick()
+                idle()
+
+                accountNetwork.verify(
+                    { AccountNetworkUtils.makeDeleteAccountRequest(eq(EMAIL), eq(TOKEN), handler.capture()) },
+                    times(2),
+                )
+
+                // Fail again and tap Cancel -> returns to Idle with no dialog showing.
+                handler.lastValue.onFailure()
+                idle()
+                val secondErrorDialog = latestAlertDialog()
+                secondErrorDialog.button(AlertDialog.BUTTON_NEGATIVE).performClick()
+                idle()
+                assertFalse(secondErrorDialog.isShowing)
+            }
+        }
+    }
+
+    @Test
+    fun configChangeDuringDeleteAccountRequestDismissesProgressAndShowsOutcomeAfterRecreation() {
+        mockStatic(NetworkUtils::class.java).use { network ->
+            mockStatic(AccountNetworkUtils::class.java).use { accountNetwork ->
+                network.`when`<Boolean> { NetworkUtils.isNetworkAvailable(any()) }.thenReturn(true)
+                launch()
+
+                click("pref_key_delete_account")
+                idle()
+                latestAlertDialog().button(AlertDialog.BUTTON_POSITIVE).performClick()
+                idle()
+
+                val handler = argumentCaptor<DeleteAccountRequestHandler>()
+                accountNetwork.verify {
+                    AccountNetworkUtils.makeDeleteAccountRequest(eq(EMAIL), eq(TOKEN), handler.capture())
+                }
+
+                // Recreate activity while the delete request is still in flight.
+                ScreenshotDataOverrides.simperium = simperium
+                ScreenshotDataOverrides.preferencesBucket = preferencesBucket
+                controller.recreate()
+                activity = controller.get()
+                activity.supportFragmentManager.executePendingTransactions()
+                idle()
+
+                val recreatedProgress = activity.supportFragmentManager
+                    .findFragmentByTag(SimplenoteProgressDialogFragment.TAG) as? SimplenoteProgressDialogFragment
+                assertTrue(recreatedProgress != null && recreatedProgress.dialog?.isShowing == true)
+
+                // Callback completes after recreation -> progress dialog dismisses and confirmation dialog appears.
+                handler.firstValue.onSuccess()
+                idle()
+                activity.supportFragmentManager.executePendingTransactions()
+
+                assertNull(activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+                assertEquals(activity.getString(R.string.account_deletion_message, EMAIL), latestAlertDialog().message())
+            }
+        }
+    }
+
+    @Test
+    fun configChangeDuringDeleteAccountRequestShowsErrorDialogWithRetryAfterFailure() {
+        mockStatic(NetworkUtils::class.java).use { network ->
+            mockStatic(AccountNetworkUtils::class.java).use { accountNetwork ->
+                network.`when`<Boolean> { NetworkUtils.isNetworkAvailable(any()) }.thenReturn(true)
+                launch()
+
+                click("pref_key_delete_account")
+                idle()
+                latestAlertDialog().button(AlertDialog.BUTTON_POSITIVE).performClick()
+                idle()
+
+                val handler = argumentCaptor<DeleteAccountRequestHandler>()
+                accountNetwork.verify {
+                    AccountNetworkUtils.makeDeleteAccountRequest(eq(EMAIL), eq(TOKEN), handler.capture())
+                }
+
+                ScreenshotDataOverrides.simperium = simperium
+                ScreenshotDataOverrides.preferencesBucket = preferencesBucket
+                controller.recreate()
+                activity = controller.get()
+                activity.supportFragmentManager.executePendingTransactions()
+                idle()
+
+                handler.firstValue.onFailure()
+                idle()
+                activity.supportFragmentManager.executePendingTransactions()
+
+                assertNull(activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+                val errorDialog = latestAlertDialog()
+                assertEquals(activity.getString(R.string.retry), errorDialog.button(AlertDialog.BUTTON_POSITIVE).text)
+                assertEquals(activity.getString(R.string.cancel), errorDialog.button(AlertDialog.BUTTON_NEGATIVE).text)
+            }
+        }
     }
 
     @Test

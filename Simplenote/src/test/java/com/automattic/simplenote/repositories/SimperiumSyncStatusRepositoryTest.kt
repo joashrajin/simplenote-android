@@ -4,6 +4,12 @@ import com.automattic.simplenote.SyncTimes
 import com.automattic.simplenote.models.Note
 import com.simperium.client.Bucket
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -18,6 +24,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.kotlin.mock
+import java.util.Calendar
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SimperiumSyncStatusRepositoryTest {
@@ -33,6 +40,7 @@ class SimperiumSyncStatusRepositoryTest {
             registerNetworkCallback = null,
             scope = repoScope,
             debounceMillis = 2_000L,
+            clockMillis = repoScope.testScheduler::currentTime,
         )
 
         repoScope.runCurrent()
@@ -55,6 +63,7 @@ class SimperiumSyncStatusRepositoryTest {
             registerNetworkCallback = { callback -> onNetworkChanged = callback },
             scope = repoScope,
             debounceMillis = 2_000L,
+            clockMillis = repoScope.testScheduler::currentTime,
         )
         repoScope.runCurrent()
 
@@ -86,6 +95,7 @@ class SimperiumSyncStatusRepositoryTest {
             registerNetworkCallback = { callback -> onNetworkChanged = callback },
             scope = repoScope,
             debounceMillis = 2_000L,
+            clockMillis = repoScope.testScheduler::currentTime,
         )
         repoScope.runCurrent()
 
@@ -112,7 +122,13 @@ class SimperiumSyncStatusRepositoryTest {
     fun aSaveThatReachesTheServerQuicklyShowsNothing() = runTest {
         val syncTimes = SyncTimes<Note>(emptyMap())
         val repoScope = TestScope(StandardTestDispatcher(testScheduler))
-        val repository = SimperiumSyncStatusRepository(syncTimes, true, null, repoScope)
+        val repository = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = null,
+            scope = repoScope,
+            clockMillis = repoScope.testScheduler::currentTime,
+        )
         val states = mutableListOf<NoteSyncState>()
         val collectJob = launch { repository.observeNoteSyncState("note-1").collect { states += it } }
         repoScope.runCurrent()
@@ -138,7 +154,13 @@ class SimperiumSyncStatusRepositoryTest {
     fun aChangeThatWaitsIsCalledSyncing() = runTest {
         val syncTimes = SyncTimes<Note>(emptyMap())
         val repoScope = TestScope(StandardTestDispatcher(testScheduler))
-        val repository = SimperiumSyncStatusRepository(syncTimes, true, null, repoScope)
+        val repository = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = null,
+            scope = repoScope,
+            clockMillis = repoScope.testScheduler::currentTime,
+        )
         val states = mutableListOf<NoteSyncState>()
         val collectJob = launch { repository.observeNoteSyncState("note-1").collect { states += it } }
         repoScope.runCurrent()
@@ -163,6 +185,7 @@ class SimperiumSyncStatusRepositoryTest {
             registerNetworkCallback = null,
             scope = repoScope,
             debounceMillis = 2_000L,
+            clockMillis = repoScope.testScheduler::currentTime,
         )
         repoScope.runCurrent()
 
@@ -199,6 +222,7 @@ class SimperiumSyncStatusRepositoryTest {
             registerNetworkCallback = null,
             scope = repoScope,
             debounceMillis = 2_000L,
+            clockMillis = repoScope.testScheduler::currentTime,
         )
         repoScope.runCurrent()
 
@@ -234,7 +258,13 @@ class SimperiumSyncStatusRepositoryTest {
     fun aRemovalFromElsewhereStopsCountingTheDroppedChange() = runTest {
         val syncTimes = SyncTimes<Note>(emptyMap())
         val repoScope = TestScope(StandardTestDispatcher(testScheduler))
-        val repository = SimperiumSyncStatusRepository(syncTimes, true, null, repoScope)
+        val repository = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = null,
+            scope = repoScope,
+            clockMillis = repoScope.testScheduler::currentTime,
+        )
         syncTimes.bucketListener.onLocalQueueChange(bucket, setOf("n1"))
         repoScope.runCurrent()
 
@@ -250,7 +280,13 @@ class SimperiumSyncStatusRepositoryTest {
         val syncTimes = SyncTimes<Note>(emptyMap())
         var onNetworkChanged: ((Boolean) -> Unit)? = null
         val repoScope = TestScope(StandardTestDispatcher(testScheduler))
-        val repository = SimperiumSyncStatusRepository(syncTimes, true, { onNetworkChanged = it }, repoScope)
+        val repository = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = { onNetworkChanged = it },
+            scope = repoScope,
+            clockMillis = repoScope.testScheduler::currentTime,
+        )
         fun marked() = repository.syncState.value.markedNoteKeys
         fun pass(millis: Long) {
             repoScope.advanceTimeBy(millis)
@@ -283,7 +319,253 @@ class SimperiumSyncStatusRepositoryTest {
         queue("slow", "quick", "new")
         assertEquals(setOf("slow", "quick", "new"), marked())
 
-        val restarted = SimperiumSyncStatusRepository(syncTimes, false, null, repoScope)
+        val restarted = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = false,
+            registerNetworkCallback = null,
+            scope = repoScope,
+            clockMillis = repoScope.testScheduler::currentTime,
+        )
         assertEquals(setOf("slow", "quick", "new"), restarted.syncState.value.markedNoteKeys)
+    }
+
+    @Test
+    fun batchOfOneThousandUnsyncedKeysMarksAllInOneCoalescedTransitionAndReadsOnce() = runTest {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        val repoScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = null,
+            scope = repoScope,
+            clockMillis = repoScope.testScheduler::currentTime,
+        )
+        val states = mutableListOf<SyncStatusState>()
+        val collectJob = launch { repository.syncState.collect { states += it } }
+        repoScope.runCurrent()
+        runCurrent()
+
+        val keys = (1..1_000).map { "note-$it" }.toSet()
+        syncTimes.bucketListener.onLocalQueueChange(bucket, keys)
+        repoScope.runCurrent()
+        runCurrent()
+
+        assertEquals(1L, repository.syncTimeReadCount)
+        assertEquals(emptySet<String>(), repository.syncState.value.markedNoteKeys)
+
+        val emissionsBeforeDelay = states.size
+        repoScope.advanceTimeBy(SimperiumSyncStatusRepository.SYNCING_DELAY_MILLIS - 1L)
+        repoScope.runCurrent()
+        runCurrent()
+        assertEquals(emptySet<String>(), repository.syncState.value.markedNoteKeys)
+        assertEquals(emissionsBeforeDelay, states.size)
+
+        repoScope.advanceTimeBy(1L)
+        repoScope.runCurrent()
+        runCurrent()
+
+        val finalState = repository.syncState.value
+        assertEquals(SyncConnectionState.SYNCING, finalState.connectionState)
+        assertEquals(keys, finalState.markedNoteKeys)
+        assertEquals(1, states.size - emissionsBeforeDelay)
+
+        // Clearing all 1,000 keys in one batch also triggers a single readSyncTimes() call.
+        syncTimes.bucketListener.onLocalQueueChange(bucket, emptySet())
+        repoScope.runCurrent()
+        runCurrent()
+        assertEquals(2L, repository.syncTimeReadCount)
+        assertEquals(emptySet<String>(), repository.syncState.value.markedNoteKeys)
+
+        collectJob.cancel()
+        repository.close()
+    }
+
+    @Test
+    fun staggeredArrivalsMarkEachGroupAtExactDeadlineAndRemovedKeysResetTimer() = runTest {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        val repoScope = TestScope(StandardTestDispatcher(testScheduler))
+        val repository = SimperiumSyncStatusRepository(
+            noteSyncTimes = syncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = null,
+            scope = repoScope,
+            clockMillis = repoScope.testScheduler::currentTime,
+        )
+        fun marked() = repository.syncState.value.markedNoteKeys
+        fun pass(millis: Long) {
+            repoScope.advanceTimeBy(millis)
+            repoScope.runCurrent()
+        }
+        fun queue(keys: Set<String>) {
+            syncTimes.bucketListener.onLocalQueueChange(bucket, keys)
+            repoScope.runCurrent()
+        }
+        repoScope.runCurrent()
+
+        val group1 = setOf("g1-a", "g1-b")
+        val group2 = setOf("g2-a", "g2-b")
+        val group3 = setOf("g3-a", "g3-b")
+
+        // t = 0 ms: enqueue group 1
+        queue(group1)
+        assertEquals(emptySet<String>(), marked())
+
+        // t = 500 ms: enqueue group 2 alongside group 1
+        pass(500L)
+        queue(group1 + group2)
+        assertEquals(emptySet<String>(), marked())
+
+        // t = 1,000 ms: enqueue group 3 alongside groups 1 and 2
+        pass(500L)
+        queue(group1 + group2 + group3)
+        assertEquals(emptySet<String>(), marked())
+
+        // t = 1,499 ms: nothing marked yet
+        pass(499L)
+        assertEquals(emptySet<String>(), marked())
+
+        // t = 1,500 ms: group 1 marked
+        pass(1L)
+        assertEquals(group1, marked())
+
+        // Remove g2-b before its 2,000 ms deadline and remove g1-b after it was marked
+        queue(setOf("g1-a", "g2-a") + group3)
+        assertEquals(setOf("g1-a"), marked())
+
+        // t = 1,999 ms: group 2 not marked yet
+        pass(499L)
+        assertEquals(setOf("g1-a"), marked())
+
+        // t = 2,000 ms: remaining group 2 key (g2-a) marked; re-queue g2-b and g1-b for a fresh 1,500 ms wait
+        pass(1L)
+        assertEquals(setOf("g1-a", "g2-a"), marked())
+        queue(setOf("g1-a", "g2-a", "g2-b", "g1-b") + group3)
+        assertEquals(setOf("g1-a", "g2-a"), marked())
+
+        // t = 2,500 ms: group 3 marked, but re-queued g1-b and g2-b must still wait until 3,500 ms
+        pass(500L)
+        assertEquals(setOf("g1-a", "g2-a") + group3, marked())
+
+        // t = 3,499 ms: re-queued keys still not marked
+        pass(999L)
+        assertEquals(setOf("g1-a", "g2-a") + group3, marked())
+
+        // t = 3,500 ms: re-queued g1-b and g2-b marked together
+        pass(1L)
+        assertEquals(group1 + group2 + group3, marked())
+
+        repository.close()
+    }
+
+    @Test
+    fun thousandKeyBurstReducesEmissionsReadCallsAndRuntimeComparedToBaseline() = runTest {
+        val batchSize = 100
+        val batchCount = 10
+        val allKeys = (1..(batchSize * batchCount)).map { "note-$it" }
+
+        // Baseline: per-key Job map + per-key onUpdate fanout
+        var baselineEmissions = 0
+        var baselineReadCalls = 0
+        var baselineJobsSpawned = 0
+        val baselineStartNanos = System.nanoTime()
+        run {
+            val baselineSyncTimes = SyncTimes<Note>(emptyMap())
+            val baselineUnsynced = MutableStateFlow<Set<String>>(emptySet())
+            baselineSyncTimes.addListener(
+                object : SyncTimes.SyncTimeListener {
+                    override fun onRemove(entityId: String?) {
+                        baselineReadCalls++
+                        baselineUnsynced.value = baselineSyncTimes.getUnsyncedKeys()
+                    }
+
+                    override fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean) {
+                        baselineReadCalls++
+                        baselineUnsynced.value = baselineSyncTimes.getUnsyncedKeys()
+                    }
+                },
+            )
+            val baselineScope = TestScope(StandardTestDispatcher())
+            val baselineSlowKeys: Flow<Set<String>> = channelFlow {
+                val waits = LinkedHashMap<String, Job>()
+                baselineUnsynced.collectLatest { currentKeys ->
+                    waits.keys.retainAll(currentKeys)
+                    currentKeys.forEach { key ->
+                        waits.getOrPut(key) {
+                            baselineJobsSpawned++
+                            launch { delay(SimperiumSyncStatusRepository.SYNCING_DELAY_MILLIS) }
+                        }
+                    }
+                    do {
+                        val next = waits.values.firstOrNull { !it.isCompleted }
+                        send(waits.filterValues { it.isCompleted }.keys.toSet())
+                        next?.join()
+                    } while (next != null)
+                }
+            }
+            val collectJob = baselineScope.launch { baselineSlowKeys.collect { baselineEmissions++ } }
+            baselineScope.runCurrent()
+
+            val accumulated = LinkedHashSet<String>()
+            repeat(batchCount) { batchIndex ->
+                val start = batchIndex * batchSize
+                accumulated.addAll(allKeys.subList(start, start + batchSize))
+                baselineSyncTimes.bucketListener.onLocalQueueChange(bucket, accumulated.toSet())
+                baselineScope.runCurrent()
+                baselineScope.advanceTimeBy(10L)
+                baselineScope.runCurrent()
+            }
+            baselineScope.advanceTimeBy(SimperiumSyncStatusRepository.SYNCING_DELAY_MILLIS)
+            baselineScope.runCurrent()
+
+            collectJob.cancel()
+        }
+        val baselineElapsedNanos = System.nanoTime() - baselineStartNanos
+
+        // Patched: single-coroutine deadline loop + batched onQueueUpdate
+        var patchedEmissions = 0
+        val patchedSyncTimes = SyncTimes<Note>(emptyMap())
+        val patchedScope = TestScope(StandardTestDispatcher())
+        val patchedStartNanos = System.nanoTime()
+        val patchedRepo = SimperiumSyncStatusRepository(
+            noteSyncTimes = patchedSyncTimes,
+            initialNetworkAvailable = true,
+            registerNetworkCallback = null,
+            scope = patchedScope,
+            clockMillis = patchedScope.testScheduler::currentTime,
+        )
+        val collectJob = patchedScope.launch { patchedRepo.slowNoteKeys.collect { patchedEmissions++ } }
+        patchedScope.runCurrent()
+
+        val accumulated = LinkedHashSet<String>()
+        repeat(batchCount) { batchIndex ->
+            val start = batchIndex * batchSize
+            accumulated.addAll(allKeys.subList(start, start + batchSize))
+            patchedSyncTimes.bucketListener.onLocalQueueChange(bucket, accumulated.toSet())
+            patchedScope.runCurrent()
+            patchedScope.advanceTimeBy(10L)
+            patchedScope.runCurrent()
+        }
+        patchedScope.advanceTimeBy(SimperiumSyncStatusRepository.SYNCING_DELAY_MILLIS)
+        patchedScope.runCurrent()
+
+        val patchedReadCalls = patchedRepo.syncTimeReadCount
+        val patchedElapsedNanos = System.nanoTime() - patchedStartNanos
+        assertEquals(allKeys.toSet(), patchedRepo.syncState.value.markedNoteKeys)
+
+        collectJob.cancel()
+        patchedRepo.close()
+
+        assertEquals(1_000, baselineJobsSpawned)
+        assertEquals(1_000, baselineReadCalls)
+        assertEquals(batchCount.toLong(), patchedReadCalls)
+        assertEquals(batchCount + 1, patchedEmissions)
+        assertTrue(
+            "Expected patched slowNoteKeys emissions ($patchedEmissions) to be fewer than baseline ($baselineEmissions)",
+            patchedEmissions < baselineEmissions,
+        )
+        assertTrue(
+            "Expected patched runtime (${patchedElapsedNanos}ns) to be faster than baseline (${baselineElapsedNanos}ns)",
+            patchedElapsedNanos < baselineElapsedNanos,
+        )
     }
 }

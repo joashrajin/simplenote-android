@@ -570,18 +570,16 @@ class Note : BucketObject {
         fun fromExportedJson(notesBucket: Bucket<Note>, noteJson: JSONObject): Note {
             val note = notesBucket.newObject()
             note.content = noteJson.optString("content", "")
-            val creationMillis = if (noteJson.has("creationDate")) {
-                DateTimeUtils.parseUtcIsoDateMillis(noteJson.getString("creationDate"))
+            note.creationDate = if (noteJson.has("creationDate")) {
+                DateTimeUtils.getDateCalendar(noteJson.getString("creationDate"))
             } else {
-                System.currentTimeMillis()
+                Calendar.getInstance()
             }
-            note.setProperty(CREATION_DATE_PROPERTY, creationMillis / 1000)
-            val modificationMillis = if (noteJson.has("lastModified")) {
-                DateTimeUtils.parseUtcIsoDateMillis(noteJson.getString("lastModified"))
+            note.modificationDate = if (noteJson.has("lastModified")) {
+                DateTimeUtils.getDateCalendar(noteJson.getString("lastModified"))
             } else {
-                System.currentTimeMillis()
+                Calendar.getInstance()
             }
-            note.setProperty(MODIFICATION_DATE_PROPERTY, modificationMillis / 1000)
             note.setTags(if (noteJson.has("tags")) noteJson.getJSONArray("tags") else JSONArray())
             note.isPinned = noteJson.optBoolean("pinned", false)
             note.isMarkdownEnabled = noteJson.optBoolean("markdown", false)

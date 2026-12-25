@@ -3,6 +3,7 @@ package com.automattic.simplenote.screenshottest
 import androidx.lifecycle.ViewModelProvider
 import com.automattic.simplenote.TagsActivity
 import com.automattic.simplenote.viewmodels.TagsViewModel
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -21,6 +22,7 @@ import org.robolectric.annotation.GraphicsMode
  * the real TagsActivity -> TagsViewModel event path and captured with the dialog window on top of
  * the activity. Proof matrix for the harness: {light, dark} x {Default, Black}.
  */
+@OptIn(ExperimentalRoborazziApi::class)
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

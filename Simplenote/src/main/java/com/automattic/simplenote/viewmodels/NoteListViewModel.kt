@@ -18,6 +18,7 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.repositories.TextSearch
+import com.automattic.simplenote.repositories.permanentlyDeleteUnlessRestored
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
@@ -83,6 +84,10 @@ class NoteListViewModel @Inject constructor(
     private var queriedList: List<Any>? = null
     private var queriedSort: SortOrder? = null
     private var isQueryDropped = false
+    // The list picked in the drawer, until it comes. Its first note opens with it, whichever refresh brings it.
+    private var pickedList: List<Any>? = null
+    // Set once that list has opened its first note, or a note was opened or typed into instead.
+    private var isPickEnded = false
     private val loadMutex = Mutex()
     private var suggestionsJob: Job? = null
     private val recentSearchMutex = Mutex()
@@ -142,6 +147,8 @@ class NoteListViewModel @Inject constructor(
         val list = listKey(filter, pinnedFirst)
         val sequence = ++refreshSequence
         dropSuperseded(list)
+        pickedList = list.takeIf { fromNavSelect || it == pickedList }
+        if (fromNavSelect) isPickEnded = false
         refreshJob = viewModelScope.launch {
             if (debounceMs > 0L) {
                 delay(debounceMs)
@@ -157,7 +164,9 @@ class NoteListViewModel @Inject constructor(
                     queryJob = coroutineContext.job
                     queriedList = list
                     queriedSort = sort
-                    val update = loadListRetrying(request, fromNavSelect)
+                    val isPicked = list == pickedList
+                    val update = loadListRetrying(request, isPicked)
+                    if (isPicked) pickedList = null
                     queryJob = null
                     isQueryDropped = false
                     _noteList.value = update
@@ -165,6 +174,13 @@ class NoteListViewModel @Inject constructor(
             }
         }
     }
+
+    fun endPick() {
+        isPickEnded = true
+    }
+
+    // Whether the picked list, which has now come, may still open its first note. Asked once.
+    fun takePick(): Boolean = (!isPickEnded).also { isPickEnded = true }
 
     // A search is another list even over the same notes, or a drawer pick could finish into it and open a note.
     private fun listKey(filter: NoteFilter, pinnedFirst: Boolean) =
@@ -501,18 +517,14 @@ class NoteListViewModel @Inject constructor(
         }
     }
 
-    fun permanentlyDeleteNotes(noteIds: List<String>, onComplete: Runnable) {
+    // The confirmation can sit open while another device restores a note, which is kept and handed to [onComplete].
+    fun permanentlyDeleteNotes(noteIds: List<String>, onComplete: (List<Note>) -> Unit) {
         viewModelScope.launch {
-            withContext(NonCancellable) {
-                for (noteId in noteIds) {
-                    // The confirmation can sit open while another device restores a note, which is then kept.
-                    if (notesRepository.getNote(noteId)?.isDeleted == true) {
-                        notesRepository.permanentlyDelete(noteId)
-                    }
-                }
+            val kept = withContext(NonCancellable) {
+                noteIds.mapNotNull { notesRepository.permanentlyDeleteUnlessRestored(it) }
             }
             if (isActive) {
-                onComplete.run()
+                onComplete(kept)
             }
         }
     }

@@ -936,8 +936,8 @@ class NotesActivityTabletResumeSelectionTest {
         // Away for a while: whatever the pause stored lands before the activity starts again.
         settle()
         controller.restart().resume()
-        // The list's own resume refresh and the one the tags stream's first emission asks for.
-        waitUntil("the list refreshed for the resume and the tags") { refreshSequence() >= refreshesBefore + 2 }
+        // The tags stream's first emission then asks for the same list, which isn't read again.
+        waitUntil("the list refreshed for the resume") { refreshSequence() > refreshesBefore }
         settle()
     }
 

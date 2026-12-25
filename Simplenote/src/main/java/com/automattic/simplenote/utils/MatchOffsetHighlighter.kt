@@ -7,6 +7,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
 import com.automattic.simplenote.widgets.SimplenoteEditText
+import com.simperium.android.SearchStatements
 import java.nio.charset.StandardCharsets
 import java.util.Collections
 import java.util.regex.Pattern
@@ -56,6 +57,8 @@ class MatchOffsetHighlighter(
             if (TextUtils.isEmpty(matches)) return
 
             val reader = IntTokenReader(matches!!)
+            // A search cuts very long offsets, which can leave the last number of all a shorter one.
+            val isCut = matches.length >= SearchStatements.MAX_MATCH_CHARS
             var checklistIndex: ChecklistIndex? = null
             var utf8Index: Utf8OffsetIndex? = null
 
@@ -68,6 +71,7 @@ class MatchOffsetHighlighter(
                 reader.nextIntOrNull() ?: return
                 val start = reader.nextIntOrNull() ?: return
                 val length = reader.nextIntOrNull() ?: return
+                if (isCut && !reader.hasMoreTokens()) return
 
                 if (column != columnIndex) {
                     continue

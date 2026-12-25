@@ -61,6 +61,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         private const val STATE_IS_DRAFT_CHECKED = "state_is_draft_checked"
         private const val STATE_SITES_ERROR_MESSAGE = "state_sites_error_message"
         private const val STATE_PUBLISH_INTERRUPTED = "state_publish_interrupted"
+        private const val STATE_TOKEN_REJECTED = "state_token_rejected"
         private const val API_FIELD_URL = "URL"
         private const val API_FIELD_NAME = "name"
         private const val API_FIELD_SITES = "sites"
@@ -104,6 +105,9 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
     private var mActiveSitesCall: Call? = null
     private var mPublishInterrupted: Boolean = false
 
+    // The rejected token stays stored, so having one doesn't mean the account is connected
+    private var mIsTokenRejected: Boolean = false
+
     // Registered as a property so it exists before the dialog is STARTED.
     private val authorizationLauncher = registerForActivityResult(StartActivityForResult(), ::onAuthorizationResult)
 
@@ -129,6 +133,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                 DialogStatus.entries.firstOrNull { it.name == name }
             }
             mPublishInterrupted = savedInstanceState.getBoolean(STATE_PUBLISH_INTERRUPTED, false)
+            mIsTokenRejected = savedInstanceState.getBoolean(STATE_TOKEN_REJECTED, false)
             // No new instance hears from the request the spinner waited for, and the post may already exist.
             if (mDialogStatus == DialogStatus.POSTING) {
                 mDialogStatus = DialogStatus.FIELDS
@@ -161,6 +166,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         outState.putBoolean(STATE_IS_DRAFT_CHECKED, mIsDraftChecked)
         outState.putString(STATE_SITES_ERROR_MESSAGE, mSitesErrorMessage)
         outState.putBoolean(STATE_PUBLISH_INTERRUPTED, mPublishInterrupted)
+        outState.putBoolean(STATE_TOKEN_REJECTED, mIsTokenRejected)
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -252,7 +258,8 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         val hasToken = WordPressUtils.hasWPToken(activity)
         val targetStatus = when (val currentStatus = mDialogStatus) {
             null -> if (hasToken) DialogStatus.FIELDS else DialogStatus.CONNECT
-            DialogStatus.CONNECT -> if (hasToken) DialogStatus.FIELDS else DialogStatus.CONNECT
+            DialogStatus.CONNECT ->
+                if (hasToken && !mIsTokenRejected) DialogStatus.FIELDS else DialogStatus.CONNECT
             else -> currentStatus
         }
 
@@ -465,7 +472,9 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         mNote = note
     }
 
-    private fun setDialogStatus(status: DialogStatus) {
+    private fun setDialogStatus(requested: DialogStatus) {
+        // A publish can still fail after the token was rejected, and there is no form to go back to then
+        val status = if (requested == DialogStatus.FIELDS && mIsTokenRejected) DialogStatus.CONNECT else requested
         mDialogStatus = status
 
         if (::mConnectSection.isInitialized) {
@@ -530,6 +539,11 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                     "wpcc_login_succeeded_post_fragment"
                 )
 
+                // Signing in also succeeds without a WordPress.com token, which leaves the rejected one stored
+                if (mIsTokenRejected && authResponse.additionalParameters["wp_token"] == null) {
+                    return
+                }
+                mIsTokenRejected = false
                 mSitesErrorMessage = null
                 mHasRequestedSites = false
                 setDialogStatus(DialogStatus.FIELDS)
@@ -701,6 +715,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                                         R.string.reconnect_to_wordpress,
                                         Toast.LENGTH_SHORT
                                     ).show()
+                                    mIsTokenRejected = true
                                     setDialogStatus(DialogStatus.CONNECT)
                                 } else {
                                     Toast.makeText(
@@ -787,6 +802,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                         mSitesArray = JSONArray()
                         clearSavedSites(currentActivity)
                         mSitesErrorMessage = null
+                        mIsTokenRejected = true
                         setDialogStatus(DialogStatus.CONNECT)
                     }
                     return

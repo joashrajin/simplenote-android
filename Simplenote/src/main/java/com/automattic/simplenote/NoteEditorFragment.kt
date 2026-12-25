@@ -630,11 +630,7 @@ class NoteEditorFragment :
         contentEditText.setOnChecklistErrorListener { error ->
             mCrashLogging.sendReport(error, emptyMap(), null)
         }
-        contentEditText.setOnUndoRedoStateChangedListener { _, _ ->
-            if (isAdded) {
-                activity?.invalidateOptionsMenu()
-            }
-        }
+        contentEditText.setOnUndoRedoStateChangedListener { _, _ -> activity?.prepareToolbarMenuAgain() }
         contentEditText.movementMethod = SimplenoteMovementMethod.getInstance()
         contentEditText.onFocusChangeListener = this
         contentEditText.setTextSize(TypedValue.COMPLEX_UNIT_SP, PrefUtils.getFontSize(requireContext()).toFloat())

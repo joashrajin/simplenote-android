@@ -545,7 +545,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         val chip = mSyncStatusChip ?: return
         if (chip.visibility != visibility) {
             chip.visibility = visibility
-            invalidateOptionsMenu()
+            prepareToolbarMenuAgain()
         }
     }
 

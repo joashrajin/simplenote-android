@@ -16,6 +16,9 @@ internal class NoteEditorTypingState(
     /** The selection's start and end in [text], which can have changed since. */
     fun selectionIn(text: String): Pair<Int, Int> = start.findIn(text) to end.findIn(text)
 
+    /** Without a key it was saved before its note was shown, or by an older version of the app. */
+    fun isFor(noteID: String?) = noteKey == null || noteKey == noteID
+
     fun writeTo(state: Bundle) {
         state.putString(STATE_CURSOR_NOTE_ID, noteKey)
         state.putInt(STATE_CURSOR_POSITION, start.offset)

@@ -1396,12 +1396,9 @@ class NoteEditorFragment :
 
     // Needs the text with its checkboxes, as the cursor was saved in that, and fields that can take the focus.
     private fun restoreTyping() {
-        val typingState = mTypingState ?: return
+        // Another note's typing waits, as that note can still be loading.
+        val typingState = mTypingState?.takeIf { it.isFor(mNote?.simperiumKey) } ?: return
         mTypingState = null
-
-        if (typingState.noteKey != null && typingState.noteKey != mNote?.simperiumKey) {
-            return
-        }
 
         val contentEditText = mContentEditText!!
         // The user may have gone on to another field while the note loaded.
@@ -1973,6 +1970,7 @@ class NoteEditorFragment :
             saveNote()
         }
         setMatchOffsets(matchOffsets)
+        mTypingState = mTypingState?.takeIf { it.isFor(noteID) }
         if (mNote != null && mNote?.simperiumKey != noteID) {
             mTwoPaneFindController?.onNoteLeft()
         }
@@ -2488,6 +2486,7 @@ class NoteEditorFragment :
                 saveNote()
             }
             mNote = null
+            mTypingState = null
             mContentEditText!!.setText("")
             cancelLinkifyJob()
             mTwoPaneFindController?.close(returnFocusToEditor = false)
@@ -3708,6 +3707,10 @@ class NoteEditorFragment :
         val hostActivity = activity
         if (hostActivity == null || hostActivity.isFinishing) {
             return
+        }
+
+        if (note == null) {
+            mTypingState = null
         }
 
         if (note != null) {

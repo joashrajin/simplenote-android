@@ -1367,6 +1367,8 @@ class NotesActivity :
                 }
             } else {
                 mIsShareLockExemptionPending = false
+                // Its editor has the note now. Here it would be the pane's note as soon as there is a pane.
+                mCurrentNote = null
             }
         }
     }

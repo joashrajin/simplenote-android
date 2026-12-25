@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
+import android.view.MenuItem
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -43,6 +44,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.time.Duration
 import java.util.Calendar
 
@@ -435,6 +437,69 @@ class KeepsTypingAfterRotationTest {
         assertNotTyping(editor)
     }
 
+    @Test
+    fun turningASharedNoteToTwoPanesKeepsTheCursorTheSelectionAndTheKeyboard() {
+        val list = openListWithOnePane()
+        val editor = share(list)
+        type(editor, 6, 11)
+
+        turnToTwoPanes(list, editor, SHARED)
+
+        assertTyping(list, 6, 11)
+    }
+
+    @Test
+    fun turningANoteOpenedAfterAShareToTwoPanesKeepsTheCursorTheSelectionAndTheKeyboard() {
+        val list = openListWithOnePane()
+        goBack(list, share(list))
+        list.get().onNoteSelected(KEY, null, false, false)
+        val editor = openEditorOf(list)
+        type(editor, 6, 11)
+
+        turnToTwoPanes(list, editor)
+
+        assertTyping(list, 6, 11)
+    }
+
+    @Test
+    fun aNoteThatLoadsLateLeavesTheTypingToTheNoteItIsFor() {
+        val list = openPane()
+        val state = typeAndLeave(list)
+        val pane = editorFragment(list)
+
+        pane.takeOverTyping(KEY, state)
+        pane.setNote(KEY, null)
+        reportLoaded(pane, application.mBuckets.notes.get(FIRST_KEY))
+
+        waitForNote(list)
+        assertTyping(list, 6)
+    }
+
+    @Test
+    fun typingInANoteThatNeverLoadedEndsWithAnotherNote() = assertTypingEnds { list, _ ->
+        list.get().onNoteSelected(FIRST_KEY, null, false, false)
+        waitForNote(list, "The first note")
+    }
+
+    @Test
+    fun typingInANoteThatNeverLoadedEndsWithoutANote() =
+        assertTypingEnds { _, pane -> pane.setPlaceholderVisible(true) }
+
+    @Test
+    fun typingInANoteThatIsGoneEnds() = assertTypingEnds { _, pane -> reportLoaded(pane, null) }
+
+    private fun assertTypingEnds(end: (ActivityController<NotesActivity>, NoteEditorFragment) -> Unit) {
+        val list = openPane()
+        val pane = editorFragment(list)
+        pane.takeOverTyping(KEY, typeAndLeave(list))
+
+        end(list, pane)
+        list.get().onNoteSelected(KEY, null, false, false)
+
+        waitForNote(list)
+        assertNotTyping(list)
+    }
+
     // The cursor is one in the version that History shows, not in the note.
     @Test
     fun turningToOnePaneUnderHistoryTakesNoFocus() {
@@ -747,8 +812,42 @@ class KeepsTypingAfterRotationTest {
         assertTrue(editor.get().isEditorBehindPreview())
     }
 
+    private fun searchItem(list: ActivityController<NotesActivity>): MenuItem =
+        list.get().findViewById<Toolbar>(R.id.toolbar).menu.findItem(R.id.menu_search)
+
+    private fun share(list: ActivityController<NotesActivity>): ActivityController<NoteEditorActivity> {
+        val text = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, SHARED)
+        list.newIntent(text)
+        waitUntil("the shared note opens") { shadowOf(list.get()).peekNextStartedActivityForResult() != null }
+        return openEditorOf(list, SHARED)
+    }
+
+    private fun goBack(list: ActivityController<NotesActivity>, editor: ActivityController<NoteEditorActivity>) {
+        closeKeyboard(editor)
+        editor.windowFocusChanged(false)
+        editor.get().finish()
+        editor.pause()
+        list.restart().resume()
+        list.windowFocusChanged(true)
+        editor.stop().destroy()
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+    }
+
+    private fun typeAndLeave(list: ActivityController<NotesActivity>): Bundle? {
+        type(list, 6)
+        val state = editorFragment(list).typingState()
+        assertNotNull(state)
+        content(list).clearFocus()
+        closeKeyboard(list)
+        return state
+    }
+
+    private fun reportLoaded(editor: NoteEditorFragment, note: Note?) {
+        ReflectionHelpers.callInstanceMethod<Unit>(editor, "onNoteLoaded", ClassParameter.from(Note::class.java, note))
+    }
+
     private fun searchField(list: ActivityController<NotesActivity>): View {
-        val item = list.get().findViewById<Toolbar>(R.id.toolbar).menu.findItem(R.id.menu_search)
+        val item = searchItem(list)
         item.expandActionView()
         idle()
         val field = item.actionView!!.findViewById<View>(androidx.appcompat.R.id.search_src_text)
@@ -772,6 +871,14 @@ class KeepsTypingAfterRotationTest {
 
     private fun editorIntent() =
         Intent(application, NoteEditorActivity::class.java).putExtra(NoteEditorFragment.ARG_ITEM_ID, KEY)
+
+    private fun openListWithOnePane(): ActivityController<NotesActivity> {
+        RuntimeEnvironment.setQualifiers(PORTRAIT)
+        val list = track(Robolectric.buildActivity(NotesActivity::class.java).setup())
+        list.windowFocusChanged(true)
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+        return list
+    }
 
     private fun openPane(): ActivityController<NotesActivity> {
         val list = track(Robolectric.buildActivity(NotesActivity::class.java).setup())
@@ -798,7 +905,10 @@ class KeepsTypingAfterRotationTest {
         return rebuilt
     }
 
-    private fun openEditorOf(list: ActivityController<NotesActivity>): ActivityController<NoteEditorActivity> {
+    private fun openEditorOf(
+        list: ActivityController<NotesActivity>,
+        text: String = CONTENT,
+    ): ActivityController<NoteEditorActivity> {
         val opened = shadowOf(list.get()).nextStartedActivityForResult.intent
         assertEquals(NoteEditorActivity::class.java.name, opened.component?.className)
         startedEditor = opened
@@ -811,7 +921,7 @@ class KeepsTypingAfterRotationTest {
         shadowOf(editor.get()).setCallingActivity(list.get().componentName)
         editor.windowFocusChanged(true)
         list.stop()
-        waitForNote(editor)
+        waitForNote(editor, text)
         return editor
     }
 
@@ -970,6 +1080,7 @@ class KeepsTypingAfterRotationTest {
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
         private const val KEY = "typing-test-note"
         private const val FIRST_KEY = "typing-test-first-note"
+        private const val SHARED = "Alpha shared text"
         private const val CONTENT = "Alpha gamma delta\nand a second line"
         private const val CHECKLIST = "- [ ] milk\n- [x] bread\nlast line"
 

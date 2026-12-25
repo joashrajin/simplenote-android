@@ -19,12 +19,26 @@ object DialogUtils {
      */
     @JvmStatic
     fun showDialogWithEmail(context: Context, message: String) {
+        showDialogWithEmail(context, message, onRetry = null, onCancel = null)
+    }
+
+    /**
+     * Show an alert dialog with a link to the support@simplenote.com email address and optional
+     * Retry/Cancel actions.
+     */
+    @JvmStatic
+    fun showDialogWithEmail(
+        context: Context,
+        message: String,
+        onRetry: (() -> Unit)?,
+        onCancel: (() -> Unit)? = null,
+    ): AlertDialog {
         val accentHex = String.format(
             Locale.US,
             "%06x",
             ThemeUtils.getColorFromAttribute(context, R.attr.colorAccent) and 0xffffff
         )
-        val dialog: AlertDialog = MaterialAlertDialogBuilder(context)
+        val builder = MaterialAlertDialogBuilder(context)
             .setTitle(R.string.error)
             .setMessage(
                 HtmlCompat.fromHtml(
@@ -39,9 +53,19 @@ object DialogUtils {
                     HtmlCompat.FROM_HTML_MODE_LEGACY
                 )
             )
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
+        if (onRetry != null) {
+            builder
+                .setPositiveButton(R.string.retry) { _, _ -> onRetry() }
+                .setNegativeButton(R.string.cancel) { _, _ -> onCancel?.invoke() }
+        } else {
+            builder.setPositiveButton(android.R.string.ok, null)
+        }
+        if (onCancel != null) {
+            builder.setOnCancelListener { onCancel() }
+        }
+        val dialog: AlertDialog = builder.show()
         dialog.findViewById<TextView>(android.R.id.message)?.movementMethod =
             LinkMovementMethod.getInstance()
+        return dialog
     }
 }

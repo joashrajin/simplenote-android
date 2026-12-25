@@ -27,11 +27,9 @@ import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.DrawableUtils
 import com.automattic.simplenote.utils.PrefUtils
-import com.automattic.simplenote.utils.StrUtils
+import com.automattic.simplenote.utils.WordPressOAuthResult
 import com.automattic.simplenote.utils.WordPressUtils
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import net.openid.appauth.AuthorizationException
-import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationService
 import okhttp3.Call
 import okhttp3.Callback
@@ -39,11 +37,11 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import org.wordpress.passcodelock.AppLockManager
 import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.Locale
-import java.util.UUID
 
 class WordPressDialogFragment : AppCompatDialogFragment() {
     companion object {
@@ -131,6 +129,11 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
     override fun onResume() {
         super.onResume()
 
+        if (isOpenWithoutPasscode()) {
+            dismissAllowingStateLoss()
+            return
+        }
+
         // Get the alert dialog buttons, so we can set their visibility and titles
         val alertDialog = dialog as AlertDialog?
         if (alertDialog != null) {
@@ -153,6 +156,18 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
 
         loadSites() // Load locally stored sites
         fetchSitesFromAPI() // Fetch any new sites from the API
+    }
+
+    // A screen a share opened skips the lock. Any other keeps the dialog behind the unlock screen until answered.
+    private fun isOpenWithoutPasscode(): Boolean {
+        val appLock = AppLockManager.getInstance().getAppLock() ?: return false
+        val host = activity ?: return false
+        return appLock.isPasswordLocked() && appLock.isExempt(host)
+    }
+
+    private fun isUnlockPending(): Boolean {
+        val appLock = AppLockManager.getInstance().getAppLock() ?: return false
+        return appLock.isPasswordLocked() && appLock.isUnlockPending()
     }
 
     private fun loadSites() {
@@ -263,30 +278,17 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
 
     // Like the request-code switch it replaces, this ignores the result code: AppAuth reports both outcomes in data.
     private fun onAuthorizationResult(result: ActivityResult) {
-        val data = result.data
-        val currentActivity = activity
-        if (data == null || currentActivity == null) {
-            return
-        }
+        val currentActivity = activity ?: return
 
-        val authResponse = AuthorizationResponse.fromIntent(data)
-        val authException = AuthorizationException.fromIntent(data)
-        if (authException != null) {
-            // Error encountered
-            val dataUri = data.data ?: return
-
-            if (StrUtils.isSameStr(dataUri.getQueryParameter("code"), "1")) {
-                Toast.makeText(currentActivity, getString(R.string.wpcom_log_in_error_unverified), Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(currentActivity, getString(R.string.wpcom_log_in_error_generic), Toast.LENGTH_SHORT).show()
-            }
-        } else if (authResponse != null) {
-            // Save token and finish activity
-            val app = currentActivity.application as Simplenote
-            val authSuccess = WordPressUtils.processAuthResponse(app, authResponse, mAuthState, false)
-            if (!authSuccess) {
-                Toast.makeText(currentActivity, getString(R.string.wpcom_log_in_error_generic), Toast.LENGTH_SHORT).show()
-            } else {
+        when (
+            val authResult = WordPressUtils.handleAuthResult(
+                currentActivity.application as? Simplenote,
+                result.data,
+                mAuthState,
+                false
+            )
+        ) {
+            WordPressOAuthResult.Success -> {
                 AnalyticsTracker.track(
                     AnalyticsTracker.Stat.WPCC_LOGIN_SUCCEEDED,
                     AnalyticsTracker.CATEGORY_USER,
@@ -296,13 +298,17 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                 loadSites()
                 setDialogStatus(DialogStatus.FIELDS)
             }
+            is WordPressOAuthResult.Error -> {
+                Toast.makeText(currentActivity, getString(authResult.messageRes), Toast.LENGTH_SHORT).show()
+            }
+            WordPressOAuthResult.Ignored -> Unit
         }
     }
 
     private val onPostClickListener = object : View.OnClickListener {
         override fun onClick(view: View) {
             val note = mNote
-            if (note == null || !isAdded) {
+            if (note == null || !isAdded || isUnlockPending()) {
                 return
             }
 
@@ -313,14 +319,11 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
             } else if (mConnectSection.visibility == View.VISIBLE) {
                 val currentActivity = activity ?: return
 
-                val authBuilder = WordPressUtils.getWordPressAuthorizationRequestBuilder()
-                // Set a unique state value
-                mAuthState = "app-${UUID.randomUUID()}"
-                authBuilder.setState(mAuthState)
+                val oauthRequest = WordPressUtils.createAuthorizationRequest()
+                mAuthState = oauthRequest.state
 
-                val request = authBuilder.build()
                 val authService = AuthorizationService(currentActivity)
-                val authIntent = authService.getAuthorizationRequestIntent(request)
+                val authIntent = authService.getAuthorizationRequestIntent(oauthRequest.request)
                 authorizationLauncher.launch(authIntent)
                 return
             }

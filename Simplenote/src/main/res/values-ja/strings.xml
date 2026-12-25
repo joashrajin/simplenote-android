@@ -49,7 +49,6 @@ Language: ja_JP
     <string name="shared_with">共有した相手</string>
     <string name="tag_error_collaborator">タグはメールにはできません</string>
     <string name="tag_added_as_collaborator">%1$s さんを共同編集者として追加しました。</string>
-    <string name="invalid_tag">無効なタグ</string>
     <string name="simperium_okay">OK</string>
     <string name="simperium_account_verification_message">アカウントにログインする前にメールアドレスを認証する必要があります。</string>
     <string name="simperium_account_verification">アカウント認証が必要</string>
@@ -165,13 +164,10 @@ Language: ja_JP
     <string name="item_action_toggle_checklist_error">チェックリストを切り替えるメモを選択します</string>
     <string name="item_action_toggle_checklist_edit_error">チェックリストを切り替える編集タブを選択します</string>
     <string name="item_action_show_share_error">共有を表示するメモを選択します</string>
-    <string name="item_action_show_share_edit_error">共有を表示する編集タブを選択します</string>
     <string name="item_action_show_share">共有を表示</string>
     <string name="item_action_show_information_error">情報を表示するメモを選択します</string>
-    <string name="item_action_show_information_edit_error">情報を表示する編集タブを選択します</string>
     <string name="item_action_show_information">情報を表示</string>
     <string name="item_action_show_history_error">履歴を表示するメモを選択します</string>
-    <string name="item_action_show_history_edit_error">履歴を表示する編集タブを選択します</string>
     <string name="item_action_show_history">履歴を表示</string>
     <string name="item_action_open_search">検索を開く</string>
     <string name="action">操作</string>

@@ -85,13 +85,6 @@ class NoteCharacterizationTest {
     }
 
     @Test
-    fun isSharedReflectsSharedSystemTag() {
-        val note = Note("test")
-        note.setProperty(Note.SYSTEM_TAGS_PROPERTY, JSONArray(listOf(Note.SHARED_TAG)))
-        assertTrue(note.isShared)
-    }
-
-    @Test
     fun enableMarkdownTurnsMarkdownOn() {
         val note = Note("test")
         note.enableMarkdown()

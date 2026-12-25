@@ -38,8 +38,6 @@ class MagicLinkConfirmationFragment : Fragment() {
 
     @Inject lateinit var accountRepository: AccountRepository
 
-    private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
-
     private var codeInputLayout: TextInputLayout? = null
     private var codeEditText: EditText? = null
     private var actionCodeButton: Button? = null
@@ -247,29 +245,16 @@ class MagicLinkConfirmationFragment : Fragment() {
     }
 
     private fun showProgressDialog(label: String) {
-        findProgressDialog()?.let {
-            progressDialogFragment = it
-            return
-        }
-
-        progressDialogFragment =
-            SimplenoteProgressDialogFragment.newInstance(label)
-        progressDialogFragment?.setStyle(DialogFragment.STYLE_NO_TITLE, R.style.Simperium)
-        progressDialogFragment?.show(parentFragmentManager, SimplenoteProgressDialogFragment.TAG)
+        SimplenoteProgressDialogFragment.show(
+            fragmentManager = parentFragmentManager,
+            message = label,
+            style = DialogFragment.STYLE_NO_TITLE,
+            theme = R.style.Simperium,
+            skipIfShowing = true
+        )
     }
 
     private fun hideDialogProgress() {
-        findProgressDialog()?.let {
-            if (!it.isHidden) {
-                it.dismiss()
-            }
-        }
-        progressDialogFragment = null
+        SimplenoteProgressDialogFragment.dismiss(parentFragmentManager)
     }
-
-    // A progress dialog retained across a configuration change outlives this fragment's field.
-    private fun findProgressDialog(): SimplenoteProgressDialogFragment? =
-        progressDialogFragment
-            ?: parentFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
-                as? SimplenoteProgressDialogFragment
 }

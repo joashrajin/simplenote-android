@@ -2,11 +2,15 @@
 package com.automattic.simplenote.utils
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.text.TextUtils
+import androidx.annotation.StringRes
 import com.automattic.simplenote.AccountStreams
 import com.automattic.simplenote.BuildConfig
+import com.automattic.simplenote.R
 import com.automattic.simplenote.Simplenote
+import net.openid.appauth.AuthorizationException
 import net.openid.appauth.AuthorizationRequest
 import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationServiceConfiguration
@@ -16,7 +20,19 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
+
+data class WordPressOAuthRequest(
+    val state: String,
+    val request: AuthorizationRequest,
+)
+
+sealed class WordPressOAuthResult {
+    data object Success : WordPressOAuthResult()
+    data class Error(@StringRes val messageRes: Int) : WordPressOAuthResult()
+    data object Ignored : WordPressOAuthResult()
+}
 
 object WordPressUtils {
     const val OAUTH_ACTIVITY_CODE = 1001
@@ -100,6 +116,55 @@ object WordPressUtils {
             ResponseTypeValues.CODE,
             redirectUri,
         )
+    }
+
+    @JvmStatic
+    fun createAuthorizationRequest(): WordPressOAuthRequest {
+        val state = "app-${UUID.randomUUID()}"
+        val request = getWordPressAuthorizationRequestBuilder()
+            .setState(state)
+            .build()
+        return WordPressOAuthRequest(state, request)
+    }
+
+    @JvmStatic
+    fun handleAuthResult(
+        app: Simplenote?,
+        data: Intent?,
+        authState: String?,
+        shouldAuthSimperiumUser: Boolean,
+    ): WordPressOAuthResult {
+        if (data == null) {
+            return WordPressOAuthResult.Ignored
+        }
+
+        val authorizationResponse = AuthorizationResponse.fromIntent(data)
+        val authorizationException = AuthorizationException.fromIntent(data)
+
+        return when {
+            authorizationException != null -> {
+                val dataUri = data.data ?: return WordPressOAuthResult.Ignored
+                if (StrUtils.isSameStr(dataUri.getQueryParameter("code"), "1")) {
+                    WordPressOAuthResult.Error(R.string.wpcom_log_in_error_unverified)
+                } else {
+                    WordPressOAuthResult.Error(R.string.wpcom_log_in_error_generic)
+                }
+            }
+            authorizationResponse != null -> {
+                val authSuccess = processAuthResponse(
+                    app,
+                    authorizationResponse,
+                    authState,
+                    shouldAuthSimperiumUser,
+                )
+                if (authSuccess) {
+                    WordPressOAuthResult.Success
+                } else {
+                    WordPressOAuthResult.Error(R.string.wpcom_log_in_error_generic)
+                }
+            }
+            else -> WordPressOAuthResult.Ignored
+        }
     }
 
     // Process an authorization response from WordPress.com OAuth.

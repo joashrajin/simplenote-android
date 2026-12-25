@@ -135,7 +135,6 @@ open class Tag : BucketObject {
 
     companion object {
         private const val BUCKET_NAME = "tag"
-        const val NOTE_COUNT_INDEX_NAME = "note_count"
         const val NAME_PROPERTY = "name"
         private const val INDEX_PROPERTY = "index"
         private const val ASCII_MAX = 0x7F

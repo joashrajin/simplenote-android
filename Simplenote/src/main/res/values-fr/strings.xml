@@ -49,7 +49,6 @@ Language: fr
     <string name="shared_with">Partagée avec</string>
     <string name="tag_error_collaborator">Les étiquettes ne peuvent pas être des adresses e-mail.</string>
     <string name="tag_added_as_collaborator">%1$s a été ajouté comme collaborateur.</string>
-    <string name="invalid_tag">Étiquette non valide</string>
     <string name="simperium_okay">D’accord</string>
     <string name="simperium_account_verification_message">Vous devez vérifier votre adresse e-mail avant de vous connecter à votre compte.</string>
     <string name="simperium_account_verification">Vérification de compte requise</string>
@@ -165,13 +164,10 @@ Language: fr
     <string name="item_action_toggle_checklist_error">Sélectionner une note pour ouvrir/fermer la liste de contrôle</string>
     <string name="item_action_toggle_checklist_edit_error">Sélectionner l’onglet Modifier pour ouvrir/fermer la liste de contrôle</string>
     <string name="item_action_show_share_error">Sélectionner une note pour afficher le partage</string>
-    <string name="item_action_show_share_edit_error">Sélectionner l’onglet Modifier pour afficher le partage</string>
     <string name="item_action_show_share">Afficher le partage</string>
     <string name="item_action_show_information_error">Sélectionner une note pour afficher les informations</string>
-    <string name="item_action_show_information_edit_error">Sélectionner l’onglet Modifier pour afficher les informations</string>
     <string name="item_action_show_information">Afficher les informations</string>
     <string name="item_action_show_history_error">Sélectionner une note pour afficher l’historique</string>
-    <string name="item_action_show_history_edit_error">Sélectionner l’onglet Modifier pour afficher l’historique</string>
     <string name="item_action_show_history">Afficher l’historique</string>
     <string name="item_action_open_search">Ouvrir la recherche</string>
     <string name="action">Action</string>

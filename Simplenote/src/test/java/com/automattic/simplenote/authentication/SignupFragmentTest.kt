@@ -1,8 +1,6 @@
 package com.automattic.simplenote.authentication
 
 import android.app.Application
-import okhttp3.HttpUrl
-import okhttp3.RequestBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,23 +16,21 @@ import java.util.Locale
 @Config(application = Application::class, sdk = [35])
 class SignupFragmentTest {
     @Test
-    fun buildUrlPointsAtTheSignupEndpoint() {
+    fun buildCallPostsToTheSignupEndpoint() {
         val fragment = SignupFragment()
-        val url = ReflectionHelpers.callInstanceMethod<HttpUrl>(fragment, "buildUrl")
+        val request = fragment.buildCall("ada@example.com")
 
-        assertEquals("https", url.scheme)
-        assertEquals("app.simplenote.com", url.host)
-        assertEquals("/account/request-signup", url.encodedPath)
+        assertEquals("POST", request.method)
+        assertEquals("https", request.url.scheme)
+        assertEquals("app.simplenote.com", request.url.host)
+        assertEquals("/account/request-signup", request.url.encodedPath)
     }
 
     @Test
-    fun buildJsonBodySendsTheEmailAsUsernameJson() {
+    fun buildCallSendsTheEmailAsUsernameJson() {
         val fragment = SignupFragment()
-        val body = ReflectionHelpers.callInstanceMethod<RequestBody>(
-            fragment,
-            "buildJsonBody",
-            ReflectionHelpers.ClassParameter.from(String::class.java, "ada@example.com")
-        )
+        val request = fragment.buildCall("ada@example.com")
+        val body = requireNotNull(request.body)
         val buffer = Buffer()
         body.writeTo(buffer)
 
@@ -58,14 +54,14 @@ class SignupFragmentTest {
     }
 
     @Test
-    fun getLanguageReturnsTheDefaultLocaleLanguageTags() {
+    fun buildCallSetsAcceptLanguageToTheDefaultLocaleLanguageTags() {
         val previousLocale = Locale.getDefault()
         try {
             Locale.setDefault(Locale.FRANCE)
             val fragment = SignupFragment()
-            val language = ReflectionHelpers.callInstanceMethod<String>(fragment, "getLanguage")
+            val request = fragment.buildCall("ada@example.com")
 
-            assertEquals(Locale.FRANCE.toLanguageTag(), language)
+            assertEquals(Locale.FRANCE.toLanguageTag(), request.header("Accept-Language"))
         } finally {
             Locale.setDefault(previousLocale)
         }

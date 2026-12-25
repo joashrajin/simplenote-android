@@ -5,7 +5,6 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
 import com.simperium.client.Bucket
 import com.simperium.client.Query
-import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -31,13 +30,13 @@ import org.mockito.kotlin.same
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import kotlin.coroutines.CoroutineContext
 
 /**
- * Characterization tests pinning [SimperiumTagsRepository.suggestTags] to the exact query
- * NoteListFragment.getTagSuggestions used to run inline: every tag ordered by note count
- * descending, the raw query contains-matched against tag names with LIKE, and a query ending
- * in the literal tag: prefix listing every tag unfiltered. Deliberately not searchTags — that
- * orders byKey for the tags screen.
+ * Characterization tests pinning [SimperiumTagsRepository.suggestTags] to its query and sorting
+ * contract: matching tag names read from the indexed `name` column, ordered by live note counts
+ * descending from `countNotesByTag`, the raw query contains-matched against tag names with LIKE,
+ * and a query ending in the literal `tag:` prefix listing every tag unfiltered.
  */
 @ExperimentalCoroutinesApi
 class SimperiumTagsRepositoryTest {
@@ -71,6 +70,26 @@ class SimperiumTagsRepositoryTest {
         }
     }
 
+    private fun indexedCursorReturns(vararg entries: Pair<String, String?>) {
+        val moveResults = entries.map { true } + false
+        whenever(cursor.moveToNext())
+            .thenReturn(moveResults.first(), *moveResults.drop(1).toTypedArray())
+        whenever(cursor.getColumnIndex(Tag.NAME_PROPERTY)).thenReturn(0)
+        if (entries.isNotEmpty()) {
+            val keys = entries.map { it.first }
+            val names = entries.map { it.second }
+            whenever(cursor.simperiumKey).thenReturn(keys.first(), *keys.drop(1).toTypedArray())
+            whenever(cursor.getString(0)).thenReturn(names.first(), *names.drop(1).toTypedArray())
+        }
+    }
+
+    private fun stubNotesForCounts(notes: List<Note>): Bucket.ObjectCursor<Note> {
+        whenever(notesBucket.query()).thenAnswer { Query<Note>(notesBucket) }
+        val notesCursor = mockNotesCursor(notes)
+        whenever(notesBucket.searchObjects(any())).thenReturn(notesCursor)
+        return notesCursor
+    }
+
     private fun executedQuery(): Query<Tag> = argumentCaptor<Query<Tag>>().run {
         verify(tagsBucket, atLeastOnce()).searchObjects(capture())
         lastValue
@@ -86,53 +105,121 @@ class SimperiumTagsRepositoryTest {
         query.sorters.map { sorter -> "${sorter.key} ${sorter.type.name}" }
 
     @Test
-    fun suggestTagsMatchesTheRawQueryAnywhereInTheNameOrderedByUse() = runTest {
-        cursorReturns("grocery", "groceries")
+    fun suggestTagsMatchesTheRawQueryAnywhereInTheNameOrderedByLiveCount() = runTest {
+        indexedCursorReturns("grocery" to "grocery", "groceries" to "groceries")
+        val notesCursor = stubNotesForCounts(
+            listOf(
+                Note("n1").apply { tags = listOf("groceries") },
+                Note("n2").apply { tags = listOf("groceries", "grocery") },
+            ),
+        )
 
         val names = repository.suggestTags("gro")
 
-        assertEquals(listOf("grocery", "groceries"), names)
+        assertEquals(listOf("groceries", "grocery"), names)
         val query = executedQuery()
         assertEquals(listOf("name LIKE %gro%"), conditionsOf(query))
-        assertEquals(listOf("note_count DESCENDING"), sortersOf(query))
+        assertEquals(emptyList<String>(), sortersOf(query))
+        assertEquals(listOf(Tag.NAME_PROPERTY), includesOf(query))
+        verify(cursor, never()).getObject()
+        verify(notesBucket, times(1)).searchObjects(any())
+        verify(notesBucket, never()).count(any<Query<Note>>())
+        verify(cursor).close()
+        verify(notesCursor).close()
     }
 
     @Test
-    fun suggestTagsWithATrailingTagPrefixListsEveryTag() = runTest {
-        cursorReturns("kitchen", "work")
+    fun suggestTagsDoesNotCountTrashedNotesWhenWalkingTheNotes() = runTest {
+        indexedCursorReturns("trashed" to "trashed", "used" to "used")
+        stubNotesForCounts(
+            listOf(
+                Note("n1").apply { tags = listOf("used") },
+                Note("n2").apply {
+                    tags = listOf("trashed")
+                    isDeleted = true
+                },
+                Note("n3").apply {
+                    tags = listOf("trashed")
+                    isDeleted = true
+                },
+            ),
+        )
 
         val names = repository.suggestTags("tag:")
 
-        assertEquals(listOf("kitchen", "work"), names)
-        assertEquals(emptyList<String>(), conditionsOf(executedQuery()))
+        assertEquals(listOf("used", "trashed"), names)
     }
 
     @Test
-    fun suggestTagsTreatsAnyQueryEndingInTheTagPrefixAsUnfiltered() = runTest {
+    fun suggestTagsFallsBackToSimperiumKeyWhenIndexedNameIsNull() = runTest {
+        indexedCursorReturns("work" to null)
+        val notesCursor = stubNotesForCounts(emptyList())
+
+        val names = repository.suggestTags("wor")
+
+        assertEquals(listOf("work"), names)
+        verify(cursor, never()).getObject()
+        verify(cursor).close()
+        verify(notesCursor).close()
+    }
+
+    @Test
+    fun suggestTagsWithATrailingTagPrefixListsEveryTagOrderedByLiveCount() = runTest {
+        indexedCursorReturns("kitchen" to "kitchen", "work" to "work")
+        val notesCursor = stubNotesForCounts(
+            listOf(
+                Note("n1").apply { tags = listOf("work") },
+            ),
+        )
+
+        val names = repository.suggestTags("tag:")
+
+        assertEquals(listOf("work", "kitchen"), names)
+        val query = executedQuery()
+        assertEquals(emptyList<String>(), conditionsOf(query))
+        assertEquals(emptyList<String>(), sortersOf(query))
+        assertEquals(listOf(Tag.NAME_PROPERTY), includesOf(query))
+        verify(cursor, never()).getObject()
+        verify(notesBucket, times(1)).searchObjects(any())
+        verify(cursor).close()
+        verify(notesCursor).close()
+    }
+
+    @Test
+    fun suggestTagsTreatsAnyQueryEndingInTheTagPrefixAsUnfilteredAndSkipsNoteCountsWhenEmpty() = runTest {
         cursorReturns()
 
-        repository.suggestTags("grocery tag:")
+        val names = repository.suggestTags("grocery tag:")
 
+        assertEquals(emptyList<String>(), names)
         assertEquals(emptyList<String>(), conditionsOf(executedQuery()))
+        verify(notesBucket, never()).searchObjects(any())
+        verify(notesBucket, never()).count(any<Query<Note>>())
+        verify(cursor).close()
     }
 
     @Test
     fun suggestTagsFiltersOnTheRawQueryTextIncludingAnEmbeddedTagPrefix() = runTest {
         cursorReturns()
 
-        repository.suggestTags("tag:g")
+        val names = repository.suggestTags("tag:g")
 
+        assertEquals(emptyList<String>(), names)
         // The legacy query never stripped the prefix: the raw text is LIKE-matched as-is.
         assertEquals(listOf("name LIKE %tag:g%"), conditionsOf(executedQuery()))
+        verify(notesBucket, never()).searchObjects(any())
+        verify(cursor).close()
     }
 
     @Test
-    fun suggestTagsClosesItsCursor() = runTest {
-        cursorReturns("kitchen")
+    fun suggestTagsClosesItsCursors() = runTest {
+        indexedCursorReturns("kitchen" to "kitchen")
+        val notesCursor = stubNotesForCounts(emptyList())
 
         repository.suggestTags("kit")
 
         verify(cursor).close()
+        verify(notesCursor).close()
     }
 
     @Test
@@ -272,7 +359,13 @@ class SimperiumTagsRepositoryTest {
 
     @Test
     fun navigationTagsRefreshesForEveryBucketChangeAndRemovesTheExactListeners() = runTest {
-        whenever(cursor.moveToNext()).thenReturn(false)
+        val cursors = arrayOf(
+            mockTagsCursor(),
+            mockTagsCursor(Tag("saved")),
+            mockTagsCursor(),
+            mockTagsCursor(Tag("remote")),
+        )
+        whenever(tagsBucket.searchObjects(any())).thenReturn(cursors[0], *cursors.drop(1).toTypedArray())
         val snapshots = mutableListOf<List<Tag>>()
         val job = backgroundScope.launch {
             repository.navigationTags(sortAlphabetically = false).take(4).toList(snapshots)
@@ -311,7 +404,9 @@ class SimperiumTagsRepositoryTest {
         val ioDispatcher = QueueingDispatcher()
         val queuedRepository = SimperiumTagsRepository(tagsBucket, notesBucket, ioDispatcher)
         clearInvocations(tagsBucket)
-        whenever(cursor.moveToNext()).thenReturn(false)
+        val initialCursor = mockTagsCursor()
+        val laterCursor = mockTagsCursor(Tag("later"))
+        whenever(tagsBucket.searchObjects(any())).thenReturn(initialCursor, laterCursor)
         val snapshots = mutableListOf<List<Tag>>()
         val job = backgroundScope.launch {
             queuedRepository.navigationTags(sortAlphabetically = false).take(2).toList(snapshots)
@@ -354,6 +449,71 @@ class SimperiumTagsRepositoryTest {
         job.join()
         assertEquals(2, snapshots.size)
         verify(tagsBucket, times(2)).searchObjects(any())
+    }
+
+    @Test
+    fun navigationTagsDeduplicatesConsecutiveIdenticalSnapshots() = runTest {
+        val cursors = arrayOf(
+            mockTagsCursor(Tag("work").apply { name = "work" }, Tag("zoo").apply { name = "zoo" }),
+            mockTagsCursor(Tag("work").apply { name = "work" }, Tag("zoo").apply { name = "zoo" }),
+            mockTagsCursor(Tag("work").apply { name = "work" }, Tag("zoo").apply { name = "zoo" }),
+            mockTagsCursor(Tag("work").apply { name = "Work" }, Tag("zoo").apply { name = "zoo" }),
+        )
+        whenever(tagsBucket.searchObjects(any())).thenReturn(cursors[0], *cursors.drop(1).toTypedArray())
+        val snapshots = mutableListOf<List<Tag>>()
+        val job = backgroundScope.launch {
+            repository.navigationTags(sortAlphabetically = false).take(2).toList(snapshots)
+        }
+        runCurrent()
+
+        val saveListener = argumentCaptor<Bucket.OnSaveObjectListener<Tag>>().run {
+            verify(tagsBucket).addOnSaveObjectListener(capture())
+            firstValue
+        }
+        val networkListener = argumentCaptor<Bucket.OnNetworkChangeListener<Tag>>().run {
+            verify(tagsBucket).addOnNetworkChangeListener(capture())
+            firstValue
+        }
+
+        // Two no-op bucket events return fresh Tag instances with identical (simperiumKey, name).
+        saveListener.onSaveObject(tagsBucket, Tag("work"))
+        runCurrent()
+        networkListener.onNetworkChange(tagsBucket, Bucket.ChangeType.MODIFY, "work")
+        runCurrent()
+        assertEquals(1, snapshots.size)
+
+        // A case-only rename with the same simperiumKey emits a new snapshot.
+        saveListener.onSaveObject(tagsBucket, Tag("work").apply { name = "Work" })
+        runCurrent()
+
+        job.join()
+        assertEquals(2, snapshots.size)
+        assertEquals(listOf("work", "zoo"), snapshots[0].map { it.name })
+        assertEquals(listOf("Work", "zoo"), snapshots[1].map { it.name })
+    }
+
+    @Test
+    fun navigationTagsEmitsWhenTagOrderChanges() = runTest {
+        val firstOrder = mockTagsCursor(Tag("alpha"), Tag("beta"))
+        val secondOrder = mockTagsCursor(Tag("beta"), Tag("alpha"))
+        whenever(tagsBucket.searchObjects(any())).thenReturn(firstOrder, secondOrder)
+        val snapshots = mutableListOf<List<Tag>>()
+        val job = backgroundScope.launch {
+            repository.navigationTags(sortAlphabetically = false).take(2).toList(snapshots)
+        }
+        runCurrent()
+
+        val saveListener = argumentCaptor<Bucket.OnSaveObjectListener<Tag>>().run {
+            verify(tagsBucket).addOnSaveObjectListener(capture())
+            firstValue
+        }
+        saveListener.onSaveObject(tagsBucket, Tag("beta"))
+        runCurrent()
+
+        job.join()
+        assertEquals(2, snapshots.size)
+        assertEquals(listOf("alpha", "beta"), snapshots[0].map { it.name })
+        assertEquals(listOf("beta", "alpha"), snapshots[1].map { it.name })
     }
 
     @Test
@@ -535,6 +695,17 @@ class SimperiumTagsRepositoryTest {
         assertEquals(listOf(2), items.map { it.noteCount })
         verify(interrupted).close()
         verify(complete).close()
+    }
+
+    private fun mockTagsCursor(vararg tags: Tag): Bucket.ObjectCursor<Tag> {
+        val tagsCursor = mock<Bucket.ObjectCursor<Tag>>()
+        var index = -1
+        whenever(tagsCursor.moveToNext()).thenAnswer {
+            index++
+            index < tags.size
+        }
+        whenever(tagsCursor.getObject()).thenAnswer { tags[index] }
+        return tagsCursor
     }
 
     private fun mockNotesCursor(notes: List<Note>): Bucket.ObjectCursor<Note> {

@@ -7,12 +7,12 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.text.HtmlCompat
 import androidx.fragment.app.viewModels
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.AccountNetworkUtils
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DisplayUtils
-import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.viewmodels.SignupUiState
@@ -66,14 +66,7 @@ class SignupFragment : MagicLinkableFragment() {
         viewModel.signup(email, buildCall(email))
     }
 
-    internal fun buildCall(email: String): Request {
-        val body = AccountNetworkUtils.buildJsonRequestBody(
-            mapOf("username" to email)
-        ) {
-            "Cannot construct json with supplied email: $email"
-        }
-        return AccountNetworkUtils.buildPostRequest(SIMPLENOTE_SIGNUP_PATH, body)
-    }
+    internal fun buildCall(email: String): Request = buildSignupRequest(email)
 
     private fun initFooter(footer: TextView) {
         val colorLink = Integer.toHexString(
@@ -86,7 +79,8 @@ class SignupFragment : MagicLinkableFragment() {
                 colorLink,
                 "\">",
                 "</span>"
-            )
+            ),
+            HtmlCompat.FROM_HTML_MODE_LEGACY
         )
         footer.setOnClickListener {
             val url = getString(com.simperium.R.string.simperium_footer_signup_url)
@@ -96,5 +90,14 @@ class SignupFragment : MagicLinkableFragment() {
 
     companion object {
         private const val SIMPLENOTE_SIGNUP_PATH = "account/request-signup"
+
+        internal fun buildSignupRequest(email: String): Request {
+            val body = AccountNetworkUtils.buildJsonRequestBody(
+                mapOf("username" to email)
+            ) {
+                "Cannot construct json with supplied email: $email"
+            }
+            return AccountNetworkUtils.buildPostRequest(SIMPLENOTE_SIGNUP_PATH, body)
+        }
     }
 }

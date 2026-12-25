@@ -13,12 +13,12 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.text.HtmlCompat
 import androidx.fragment.app.viewModels
 import com.automattic.simplenote.R
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
-import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.RestoredNotes
@@ -107,7 +107,8 @@ class SignInFragment : MagicLinkableFragment() {
                 String.format(
                     getString(R.string.signin_login_with_email_manually),
                     "<span style=\"color:#", colorLink, "\">", "</span>"
-                )
+                ),
+                HtmlCompat.FROM_HTML_MODE_LEGACY
             )
         }
         manualLoginTextView.setOnClickListener {

@@ -99,6 +99,13 @@ class SyncedEditor {
         waitUntilShown()
     }
 
+    /** The note list with the note first, and [others] below it. */
+    fun openList(content: String, vararg others: Pair<String, String>) {
+        download(content, others = others.toList())
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        waitUntilSynced()
+    }
+
     private fun waitUntilShown() {
         waitUntil("the editor shows the note") {
             editor().text.toString().isNotEmpty() && !ReflectionHelpers.getField<Boolean>(pane(), "mIsLoadingNote")
@@ -271,6 +278,22 @@ class SyncedEditor {
     fun deleteElsewhere() = server.onThread {
         val change = server.change(server.account(ACCOUNT), "note", KEY, null)
         server.socket.receive("note", "c:" + JSONArray(listOf(change)))
+    }
+
+    /** Drops the connection until [reconnect]. Simperium itself would try again after three seconds. */
+    fun disconnect() = server.await {
+        server.socket.disconnect()
+        ReflectionHelpers.callInstanceMethod<Unit>(sockets, "cancelReconnect")
+    }
+
+    fun reconnect() = sockets.connect()
+
+    /** Another device changes the note; the app gets the change once it connects again. */
+    fun changeWhileDisconnected(change: (JSONObject) -> Unit) = server.await {
+        val account = server.account(ACCOUNT)
+        val data = JSONObject(account.entitiesOf("note")[KEY]!!.data.toString())
+        change(data)
+        server.change(account, "note", KEY, data)
     }
 
     /** Until the client has merged every change that the server has. */

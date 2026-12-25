@@ -129,12 +129,14 @@
 
         <Preference
             android:key="pref_key_import"
-            android:title="@string/import_setting">
+            android:title="@string/import_setting"
+            android:summary="@string/import_setting_summary">
         </Preference>
 
         <Preference
             android:key="pref_key_export"
-            android:title="@string/export_setting">
+            android:title="@string/export_setting"
+            android:summary="@string/export_setting_summary">
         </Preference>
 
         <Preference
@@ -145,7 +147,7 @@
     </PreferenceCategory>
 
     <PreferenceCategory
-        android:title="Privacy">
+        android:title="@string/privacy">
 
         <SwitchPreferenceCompat
             android:key="pref_key_analytics_switch"

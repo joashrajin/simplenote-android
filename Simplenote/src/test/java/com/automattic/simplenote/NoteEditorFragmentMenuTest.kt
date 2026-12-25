@@ -2,17 +2,21 @@ package com.automattic.simplenote
 
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.Looper
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.Window
+import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.Toolbar
+import androidx.core.view.MenuItemCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.preference.PreferenceManager
@@ -27,6 +31,7 @@ import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.widgets.SimplenoteEditText
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.json.JSONObject
@@ -86,12 +91,29 @@ class NoteEditorFragmentMenuTest {
         repository.notes["note1"] = note
 
         val (activity, containerId) = setupHost()
-        addFragment(activity, containerId, "note1")
+        val fragment = addFragment(activity, containerId, "note1")
 
         val menu = menuOf(activity)
-        assertEquals("All note_editor items should be inflated", 12, menu.size())
+        assertEquals("All note_editor items should be inflated", 15, menu.size())
+
+        val undo = item(activity, R.id.menu_undo)!!
+        val redo = item(activity, R.id.menu_redo)!!
+        assertEquals("Undo sits first in the toolbar", R.id.menu_undo, menu.getItem(0).itemId)
+        assertEquals("Redo sits second in the toolbar", R.id.menu_redo, menu.getItem(1).itemId)
+        assertEquals("Checklist follows undo and redo", R.id.menu_checklist, menu.getItem(2).itemId)
+        assertEquals("Info follows checklist", R.id.menu_info, menu.getItem(3).itemId)
+        assertEquals(activity.getString(R.string.undo), MenuItemCompat.getContentDescription(undo)?.toString())
+        assertEquals(activity.getString(R.string.redo), MenuItemCompat.getContentDescription(redo)?.toString())
+        assertFalse("Undo starts disabled with no history", undo.isEnabled)
+        assertFalse("Redo starts disabled with no history", redo.isEnabled)
+        assertNotNull("Undo has an icon", undo.icon)
+        assertNotNull("Redo has an icon", redo.icon)
+        attachObservableUndoRedoIcons(fragment, activity)
+        assertEquals("Undo starts at 30% opacity", expectedDimmedAlpha(), undo.icon!!.alpha)
+        assertEquals("Redo starts at 30% opacity", expectedDimmedAlpha(), redo.icon!!.alpha)
 
         assertTrue("Info action is visible once a note is loaded", item(activity, R.id.menu_info)!!.isVisible)
+        assertTrue("Find in note is enabled for an active note", item(activity, R.id.menu_find_in_note)!!.isEnabled)
 
         val trash = item(activity, R.id.menu_trash)!!
         assertEquals("Trash", activity.getString(R.string.trash), trash.title?.toString())
@@ -146,7 +168,7 @@ class NoteEditorFragmentMenuTest {
         repository.notes["note1"] = note
 
         val (activity, containerId) = setupHost()
-        addFragment(activity, containerId, "note1")
+        val fragment = addFragment(activity, containerId, "note1")
 
         assertEquals(
             "Restore",
@@ -163,6 +185,85 @@ class NoteEditorFragmentMenuTest {
         assertFalse("Copy Link is disabled for a trashed note", item(activity, R.id.menu_copy)!!.isEnabled)
         assertFalse("Markdown is disabled for a trashed note", item(activity, R.id.menu_markdown)!!.isEnabled)
         assertFalse("Checklist is disabled for a trashed note", item(activity, R.id.menu_checklist)!!.isEnabled)
+        assertFalse("Undo is disabled for a trashed note", item(activity, R.id.menu_undo)!!.isEnabled)
+        assertFalse("Redo is disabled for a trashed note", item(activity, R.id.menu_redo)!!.isEnabled)
+        attachObservableUndoRedoIcons(fragment, activity)
+        assertEquals("Undo is dimmed in Trash", expectedDimmedAlpha(), item(activity, R.id.menu_undo)!!.icon!!.alpha)
+        assertEquals("Redo is dimmed in Trash", expectedDimmedAlpha(), item(activity, R.id.menu_redo)!!.icon!!.alpha)
+    }
+
+    @Test
+    fun `toolbar undo and redo update states and preserve checklists`() {
+        val note = Note("note1").apply {
+            content = "- [ ] milk\n- [x] eggs"
+            tags = emptyList()
+        }
+        repository.notes["note1"] = note
+
+        val (activity, containerId) = setupHost()
+        val fragment = addFragment(activity, containerId, "note1")
+
+        val editText = activity.findViewById<SimplenoteEditText>(R.id.note_content)
+        attachObservableUndoRedoIcons(fragment, activity)
+        assertFalse(item(activity, R.id.menu_undo)!!.isEnabled)
+        assertFalse(item(activity, R.id.menu_redo)!!.isEnabled)
+
+        editText.setSelection(editText.length())
+        editText.onCreateInputConnection(EditorInfo())!!.commitText("\n", 1)
+        idle()
+
+        assertEquals("- [ ] milk\n- [x] eggs\n- [ ] ", editText.plainTextContent)
+        assertTrue("Undo enables after typing", item(activity, R.id.menu_undo)!!.isEnabled)
+        attachObservableUndoRedoIcons(fragment, activity)
+        assertEquals(255, item(activity, R.id.menu_undo)!!.icon!!.alpha)
+        assertFalse("Redo stays disabled after typing", item(activity, R.id.menu_redo)!!.isEnabled)
+        assertEquals(expectedDimmedAlpha(), item(activity, R.id.menu_redo)!!.icon!!.alpha)
+
+        assertTrue(activity.onMenuItemSelected(0, item(activity, R.id.menu_undo)!!))
+        idle()
+
+        assertEquals("- [ ] milk\n- [x] eggs", editText.plainTextContent)
+        assertFalse("Undo disables once history is exhausted", item(activity, R.id.menu_undo)!!.isEnabled)
+        assertTrue("Redo enables after undo", item(activity, R.id.menu_redo)!!.isEnabled)
+        attachObservableUndoRedoIcons(fragment, activity)
+        assertEquals(255, item(activity, R.id.menu_redo)!!.icon!!.alpha)
+        assertEquals(expectedDimmedAlpha(), item(activity, R.id.menu_undo)!!.icon!!.alpha)
+
+        assertTrue(activity.onMenuItemSelected(0, item(activity, R.id.menu_redo)!!))
+        idle()
+
+        assertEquals("- [ ] milk\n- [x] eggs\n- [ ] ", editText.plainTextContent)
+        assertTrue("Undo re-enables after redo", item(activity, R.id.menu_undo)!!.isEnabled)
+        assertFalse("Redo disables after redoing last step", item(activity, R.id.menu_redo)!!.isEnabled)
+    }
+
+    @Test
+    fun `narrow toolbar hides undo and redo when sync status chip is visible and history is empty`() {
+        val note = Note("note1").apply {
+            content = "hello"
+            tags = emptyList()
+        }
+        repository.notes["note1"] = note
+
+        val (activity, containerId) = setupHost()
+        val fragment = addFragment(activity, containerId, "note1")
+        val menu = menuOf(activity)
+
+        fragment.prepareEditorMenu(menu, isPreviewMode = false, context = activity, isSyncStatusChipVisible = true)
+        assertFalse("Undo is hidden on narrow screens while sync chip is visible with no history", item(activity, R.id.menu_undo)!!.isVisible)
+        assertFalse("Redo is hidden on narrow screens while sync chip is visible with no history", item(activity, R.id.menu_redo)!!.isVisible)
+
+        val editText = activity.findViewById<SimplenoteEditText>(R.id.note_content)
+        editText.setSelection(editText.length())
+        editText.onCreateInputConnection(EditorInfo())!!.commitText("!", 1)
+        idle()
+
+        item(activity, R.id.menu_undo)!!.isVisible = true
+        item(activity, R.id.menu_redo)!!.isVisible = true
+        fragment.prepareEditorMenu(menu, isPreviewMode = false, context = activity, isSyncStatusChipVisible = true)
+        assertTrue("Undo is visible once edits exist", item(activity, R.id.menu_undo)!!.isVisible)
+        assertTrue("Undo is enabled once edits exist", item(activity, R.id.menu_undo)!!.isEnabled)
+        assertTrue("Redo is visible once edits exist", item(activity, R.id.menu_redo)!!.isVisible)
     }
 
     @Test
@@ -269,10 +370,16 @@ class NoteEditorFragmentMenuTest {
         assertTrue("NoteEditorFragment should be resumed in NotesActivity", editorFragment.isResumed)
 
         val menu = activity.findViewById<Toolbar>(R.id.toolbar).menu
+        val undoCount = (0 until menu.size()).count { menu.getItem(it).itemId == R.id.menu_undo }
+        val redoCount = (0 until menu.size()).count { menu.getItem(it).itemId == R.id.menu_redo }
         val checklistCount = (0 until menu.size()).count { menu.getItem(it).itemId == R.id.menu_checklist }
         val infoCount = (0 until menu.size()).count { menu.getItem(it).itemId == R.id.menu_info }
+        assertEquals("NotesActivity should have a single undo item", 1, undoCount)
+        assertEquals("NotesActivity should have a single redo item", 1, redoCount)
         assertEquals("NotesActivity should have a single checklist item", 1, checklistCount)
         assertEquals("NotesActivity should have a single info item", 1, infoCount)
+        assertFalse("Undo is hidden when no note is selected", menu.findItem(R.id.menu_undo)!!.isVisible)
+        assertFalse("Redo is hidden when no note is selected", menu.findItem(R.id.menu_redo)!!.isVisible)
     }
 
     private fun setupHost(): Pair<HiltTestActivity, Int> {
@@ -325,6 +432,18 @@ class NoteEditorFragmentMenuTest {
         activity.findViewById<Toolbar>(R.id.toolbar).menu
 
     private fun item(activity: AppCompatActivity, id: Int): MenuItem? = menuOf(activity).findItem(id)
+
+    private fun expectedDimmedAlpha(): Int =
+        ColorDrawable(Color.BLACK).apply { alpha = (0.3 * 255).toInt() }.alpha
+
+    private fun attachObservableUndoRedoIcons(fragment: NoteEditorFragment, activity: AppCompatActivity) {
+        // VectorDrawable.getAlpha() returns 0 under Robolectric; attach ColorDrawables
+        // before prepareEditorMenu so DrawableUtils.setMenuItemAlpha() is directly observable.
+        val menu = menuOf(activity)
+        menu.findItem(R.id.menu_undo)!!.icon = ColorDrawable(Color.BLACK)
+        menu.findItem(R.id.menu_redo)!!.icon = ColorDrawable(Color.BLACK)
+        fragment.prepareEditorMenu(menu, isPreviewMode = false, context = activity)
+    }
 
     private fun menuItemFor(activity: AppCompatActivity, id: Int): MenuItem =
         PopupMenu(activity, activity.window.decorView).menu.add(Menu.NONE, id, Menu.NONE, "")

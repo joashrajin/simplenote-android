@@ -67,6 +67,65 @@ class SyncTimesTest {
     }
 
     @Test
+    fun aKeyQueuedBeforeALogoutIsNotCountedWhenTheQueueReportsItAgain() {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+        syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.RESET, null)
+
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY, OTHER_KEY))
+
+        assertEquals(setOf(OTHER_KEY), syncTimes.getUnsyncedKeys())
+    }
+
+    @Test
+    fun aSecondResetKeepsTheKeysOfTheFirstLeftOut() {
+        val syncTimes = SyncTimes<Note>(emptyMap())
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+        syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.RESET, null)
+        syncTimes.bucketListener.onNetworkChange(bucket, Bucket.ChangeType.RESET, null)
+
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+
+        assertTrue(syncTimes.isSynced(KEY))
+    }
+
+    @Test
+    fun savingAKeyQueuedBeforeALogoutCountsItAgain() {
+        val syncTimes = syncTimesAfterALogoutWithAQueuedKey()
+        // The queue is reported before the save is.
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+        val listener = RecordingListener()
+        syncTimes.addListener(listener)
+
+        syncTimes.bucketListener.onSaveObject(bucket, Note(KEY))
+
+        assertEquals(setOf(KEY), syncTimes.getUnsyncedKeys())
+        assertEquals(listOf("update $KEY null false"), listener.events)
+    }
+
+    @Test
+    fun deletingAKeyQueuedBeforeALogoutCountsItsUnsentDelete() {
+        val syncTimes = syncTimesAfterALogoutWithAQueuedKey()
+        syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+
+        syncTimes.bucketListener.onDeleteObject(bucket, Note(KEY))
+
+        assertFalse(syncTimes.isSynced(KEY))
+    }
+
+    @Test
+    fun aKeyThatArrivesAgainAfterALogoutIsCounted() {
+        listOf(Bucket.ChangeType.INSERT, Bucket.ChangeType.MODIFY).forEach { type ->
+            val syncTimes = syncTimesAfterALogoutWithAQueuedKey()
+
+            syncTimes.bucketListener.onNetworkChange(bucket, type, KEY)
+            syncTimes.bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+
+            assertFalse("$type", syncTimes.isSynced(KEY))
+        }
+    }
+
+    @Test
     fun syncObjectStampsTheCurrentTimeAndNotifiesAnUpdate() {
         val syncTimes = SyncTimes<Note>(emptyMap())
         val listener = RecordingListener()
@@ -359,6 +418,11 @@ class SyncTimesTest {
             batches,
         )
         assertEquals(0, perKeyUpdates)
+    }
+
+    private fun syncTimesAfterALogoutWithAQueuedKey() = SyncTimes<Note>(emptyMap()).apply {
+        bucketListener.onLocalQueueChange(bucket, setOf(KEY))
+        bucketListener.onNetworkChange(bucket, Bucket.ChangeType.RESET, null)
     }
 
     private class RecordingListener : SyncTimes.SyncTimeListener {

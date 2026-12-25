@@ -263,7 +263,7 @@ class DeepLinkActivity : AppCompatActivity() {
                 return@launch
             }
 
-            if (DisplayUtils.isLargeScreenLandscape(this@DeepLinkActivity)) {
+            if (DisplayUtils.isTwoPane(this@DeepLinkActivity)) {
                 val notesIntent = IntentUtils.maybeAliasedIntent(applicationContext).apply {
                     putExtra(NotesActivity.KEY_OPEN_NOTE_ID, note.simperiumKey)
                 }

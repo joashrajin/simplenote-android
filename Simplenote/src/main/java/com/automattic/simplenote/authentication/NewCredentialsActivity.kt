@@ -22,13 +22,13 @@ import androidx.activity.viewModels
 import androidx.appcompat.widget.AppCompatButton
 import androidx.appcompat.widget.Toolbar
 import androidx.core.content.ContextCompat
+import androidx.core.text.HtmlCompat
 import com.automattic.simplenote.AccountStreams
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.R
 import com.automattic.simplenote.ThemedAppCompatActivity
 import com.automattic.simplenote.utils.AccountNetworkUtils
 import com.automattic.simplenote.utils.BrowserUtils
-import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.utils.SystemBarUtils
@@ -139,7 +139,8 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                     String.format(
                         getString(R.string.login_with_password_message),
                         boldEmail
-                    )
+                    ),
+                    HtmlCompat.FROM_HTML_MODE_LEGACY
                 )
             }
         }
@@ -198,7 +199,8 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 if (this.isLogin) this.resources.getString(R.string.simperium_footer_login) else this.resources.getString(
                     R.string.simperium_footer_signup
                 ), "<span style=\"color:#", colorLink, "\">", "</span>"
-            )
+            ),
+            HtmlCompat.FROM_HTML_MODE_LEGACY
         )
         footer.setOnClickListener {
             inputEmail?.let {

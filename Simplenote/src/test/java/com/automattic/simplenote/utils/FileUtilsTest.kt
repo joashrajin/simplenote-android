@@ -2,7 +2,9 @@ package com.automattic.simplenote.utils
 
 import android.content.ContentResolver
 import android.content.Context
+import android.database.Cursor
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -11,7 +13,11 @@ import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -102,6 +108,96 @@ class FileUtilsTest {
 
             assertNull(FileUtils.getFileExtension(context, uri))
         }
+    }
+
+    @Test
+    fun getFileExtensionPrefersDisplayNameOverMimeTypeAndNormalizesUppercase() {
+        val cursor = mockDisplayNameCursor("My Notes.MARKDOWN")
+        whenever(
+            contentResolver.query(
+                eq(uri),
+                eq(arrayOf(OpenableColumns.DISPLAY_NAME)),
+                anyOrNull(),
+                anyOrNull(),
+                anyOrNull(),
+            )
+        ).thenReturn(cursor)
+        whenever(contentResolver.getType(uri)).thenReturn("text/plain")
+        val mimeTypeMap = mock<MimeTypeMap>()
+
+        Mockito.mockStatic(MimeTypeMap::class.java).use { mimeTypeMapStatic ->
+            mimeTypeMapStatic.`when`<MimeTypeMap> { MimeTypeMap.getSingleton() }.thenReturn(mimeTypeMap)
+            whenever(mimeTypeMap.getExtensionFromMimeType("text/plain")).thenReturn("txt")
+
+            assertEquals("markdown", FileUtils.getFileExtension(context, uri))
+        }
+        verify(cursor).close()
+    }
+
+    @Test
+    fun getFileExtensionFallsBackToUriPathWhenDisplayNameHasNoExtension() {
+        val cursor = mockDisplayNameCursor("backup")
+        whenever(
+            contentResolver.query(
+                eq(uri),
+                eq(arrayOf(OpenableColumns.DISPLAY_NAME)),
+                anyOrNull(),
+                anyOrNull(),
+                anyOrNull(),
+            )
+        ).thenReturn(cursor)
+        whenever(uri.lastPathSegment).thenReturn("primary:Documents/Export.JSON")
+
+        assertEquals("json", FileUtils.getFileExtension(context, uri))
+        verify(cursor).close()
+    }
+
+    @Test
+    fun getFileExtensionFallsBackToMimeTypeWhenDisplayNameAndUriPathLackExtension() {
+        val cursor = mockDisplayNameCursor("notes")
+        whenever(
+            contentResolver.query(
+                eq(uri),
+                eq(arrayOf(OpenableColumns.DISPLAY_NAME)),
+                anyOrNull(),
+                anyOrNull(),
+                anyOrNull(),
+            )
+        ).thenReturn(cursor)
+        whenever(uri.lastPathSegment).thenReturn("document-123")
+        whenever(contentResolver.getType(uri)).thenReturn("text/plain")
+        val mimeTypeMap = mock<MimeTypeMap>()
+
+        Mockito.mockStatic(MimeTypeMap::class.java).use { mimeTypeMapStatic ->
+            mimeTypeMapStatic.`when`<MimeTypeMap> { MimeTypeMap.getSingleton() }.thenReturn(mimeTypeMap)
+            whenever(mimeTypeMap.getExtensionFromMimeType("text/plain")).thenReturn("TXT")
+
+            assertEquals("txt", FileUtils.getFileExtension(context, uri))
+        }
+        verify(cursor).close()
+    }
+
+    @Test
+    fun getFileExtensionIgnoresDotfilesAndFallsBackToUriPath() {
+        whenever(
+            contentResolver.query(
+                eq(uri),
+                any(),
+                anyOrNull(),
+                anyOrNull(),
+                anyOrNull(),
+            )
+        ).thenThrow(SecurityException("denied"))
+        whenever(uri.lastPathSegment).thenReturn("folder/note.MD")
+
+        assertEquals("md", FileUtils.getFileExtension(context, uri))
+    }
+
+    private fun mockDisplayNameCursor(displayName: String): Cursor = mock {
+        whenever(it.moveToFirst()).thenReturn(true)
+        whenever(it.getColumnIndex(OpenableColumns.DISPLAY_NAME)).thenReturn(0)
+        whenever(it.isNull(0)).thenReturn(false)
+        whenever(it.getString(0)).thenReturn(displayName)
     }
 
     private class TrackingInputStream(

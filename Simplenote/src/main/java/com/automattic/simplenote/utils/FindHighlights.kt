@@ -7,14 +7,18 @@ import android.text.Spanned
 
 /**
  * The colour spans of the find bar. A long note can have thousands of matches, so only those whose look changes are
- * touched, and new ones are added a batch at a time.
+ * touched, and they are added and removed a batch at a time.
  */
 class FindHighlights(private val handler: Handler = Handler(Looper.getMainLooper())) {
-    private class Highlight(val spans: Array<Any>, val isActive: Boolean)
+    private class Highlight(val editable: Editable, val spans: Array<Any>, val isActive: Boolean)
 
     private val highlights = ArrayList<Highlight>()
+
+    // No longer wanted but still in the text, in the order of the text.
+    private val leaving = ArrayList<Highlight>()
     private var text: Editable? = null
     private var pendingBatch: Runnable? = null
+    private var pendingRemoval: Runnable? = null
 
     fun show(
         editable: Editable,
@@ -30,21 +34,20 @@ class FindHighlights(private val handler: Handler = Handler(Looper.getMainLooper
         }
 
         val isShown = BooleanArray(matches.size)
-        val iterator = highlights.iterator()
-        while (iterator.hasNext()) {
-            val highlight = iterator.next()
+        val (kept, stale) = highlights.partition { highlight ->
             // Spans move with the text, so their position now says which match they still mark.
             val start = editable.getSpanStart(highlight.spans.first())
             val index = matches.binarySearch { it.first.compareTo(start) }
-            if (index >= 0 && !isShown[index] && highlight.isActive == (index == activeIndex) &&
+            val isStillWanted = index >= 0 && !isShown[index] && highlight.isActive == (index == activeIndex) &&
                 editable.getSpanEnd(highlight.spans.first()) == matches[index].last + 1
-            ) {
+            if (isStillWanted) {
                 isShown[index] = true
-            } else {
-                highlight.spans.forEach(editable::removeSpan)
-                iterator.remove()
             }
+            isStillWanted
         }
+        highlights.clear()
+        highlights.addAll(kept)
+        remove(stale)
 
         if (activeIndex in matches.indices && !isShown[activeIndex]) {
             add(editable, matches[activeIndex], activeFactory, isActive = true)
@@ -55,9 +58,34 @@ class FindHighlights(private val handler: Handler = Handler(Looper.getMainLooper
 
     fun clear() {
         stopAdding()
-        text?.let { editable -> highlights.forEach { it.spans.forEach(editable::removeSpan) } }
+        val stale = highlights.toList()
         highlights.clear()
         text = null
+        remove(stale)
+    }
+
+    private fun remove(stale: List<Highlight>) {
+        if (stale.isEmpty()) {
+            return
+        }
+        leaving.addAll(stale)
+        leaving.sortBy { it.editable.getSpanStart(it.spans.first()) }
+        pendingRemoval?.let(handler::removeCallbacks)
+        removeBatch()
+    }
+
+    // From the end of the text backwards, so that SpannableStringBuilder has no later spans to renumber.
+    private fun removeBatch() {
+        pendingRemoval = null
+        repeat(minOf(MatchOffsetHighlighter.SPAN_BATCH_SIZE, leaving.size)) {
+            val highlight = leaving.removeAt(leaving.lastIndex)
+            highlight.spans.forEach(highlight.editable::removeSpan)
+        }
+        if (leaving.isNotEmpty()) {
+            val next = Runnable { removeBatch() }
+            pendingRemoval = next
+            handler.post(next)
+        }
     }
 
     private fun addBatch(
@@ -85,7 +113,7 @@ class FindHighlights(private val handler: Handler = Handler(Looper.getMainLooper
         }
         val spans = factory.buildSpans()
         spans.forEach { editable.setSpan(it, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
-        highlights.add(Highlight(spans, isActive))
+        highlights.add(Highlight(editable, spans, isActive))
     }
 
     private fun stopAdding() {

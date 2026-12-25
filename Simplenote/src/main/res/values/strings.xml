@@ -348,10 +348,12 @@
     <string name="collaborators">Collaborators</string>
     <string name="remove">Remove</string>
     <string name="remove_collaborator_message">Are you sure you want to remove this collaborator?</string>
+    <string name="remove_collaborator_message_with_email">Are you sure you want to remove %1$s as a collaborator?</string>
     <string name="email_address">Email Address</string>
     <string name="accept">Accept</string>
     <string name="invalid_collaborator">Please enter a valid email address</string>
     <string name="collaborator_is_current_user">You cannot add yourself as a collaborator</string>
+    <string name="collaborator_already_exists">This email is already a collaborator</string>
     <string name="collaborators_note_deleted">Note was deleted. You cannot edit collaborators on a note that was deleted.</string>
     <string name="collaborators_note_trashed">Note was trashed. You cannot edit collaborators on a note that is in the trash.</string>
     <string name="no_collaborators">No Collaborators</string>

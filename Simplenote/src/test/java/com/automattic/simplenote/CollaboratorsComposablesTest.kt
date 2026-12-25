@@ -3,16 +3,20 @@ package com.automattic.simplenote
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.annotation.StringRes
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.compose.AddCollaboratorDialog
@@ -51,13 +55,18 @@ class CollaboratorsComposablesTest {
 
     @Test
     fun addDialogShowsTheEmailFieldFocusedAndReportsTypingAndAccept() {
+        var collaborator by mutableStateOf("")
         var textChanges = 0
         var added: String? = null
         composeRule.setContent {
             SimplenoteTheme {
                 AddCollaboratorDialog(
+                    collaborator = collaborator,
                     errorRes = null,
-                    onTextChanged = { textChanges++ },
+                    onTextChanged = {
+                        collaborator = it
+                        textChanges++
+                    },
                     onAddCollaborator = { added = it },
                     onDismiss = {},
                 )
@@ -74,11 +83,34 @@ class CollaboratorsComposablesTest {
     }
 
     @Test
+    fun addDialogImeDoneSubmitsCurrentInput() {
+        var collaborator by mutableStateOf("")
+        var added: String? = null
+        composeRule.setContent {
+            SimplenoteTheme {
+                AddCollaboratorDialog(
+                    collaborator = collaborator,
+                    errorRes = null,
+                    onTextChanged = { collaborator = it },
+                    onAddCollaborator = { added = it },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNode(hasSetTextAction()).performTextInput("  alex@example.com  ")
+        composeRule.onNode(hasSetTextAction()).performImeAction()
+
+        assertEquals("  alex@example.com  ", added)
+    }
+
+    @Test
     fun addDialogShowsTheErrorAndCancelDismisses() {
         var dismissed = false
         composeRule.setContent {
             SimplenoteTheme {
                 AddCollaboratorDialog(
+                    collaborator = "ada@example.com",
                     errorRes = R.string.invalid_collaborator,
                     onTextChanged = {},
                     onAddCollaborator = {},
@@ -96,17 +128,24 @@ class CollaboratorsComposablesTest {
     // RemoveCollaboratorDialog
 
     @Test
-    fun removeDialogConfirmsOrDismisses() {
+    fun removeDialogShowsCollaboratorEmailAndConfirmsOrDismisses() {
         var confirmed = 0
         var dismissed = 0
+        val email = "ada@example.com"
         composeRule.setContent {
             SimplenoteTheme {
-                RemoveCollaboratorDialog(onConfirm = { confirmed++ }, onDismiss = { dismissed++ })
+                RemoveCollaboratorDialog(
+                    collaborator = email,
+                    onConfirm = { confirmed++ },
+                    onDismiss = { dismissed++ },
+                )
             }
         }
 
         node(R.string.remove_collaborator).assertIsDisplayed()
-        node(R.string.remove_collaborator_message).assertIsDisplayed()
+        composeRule.onNodeWithText(
+            context.getString(R.string.remove_collaborator_message_with_email, email)
+        ).assertIsDisplayed()
         node(R.string.remove).performClick()
         node(R.string.cancel).performClick()
 

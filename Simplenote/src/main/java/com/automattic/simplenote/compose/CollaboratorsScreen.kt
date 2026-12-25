@@ -97,17 +97,18 @@ fun CollaboratorsScreen(viewModel: CollaboratorsViewModel) {
 }
 
 /**
- * Remove-collaborator confirmation, previously an AlertDialog.Builder block in the activity.
- * Strings are unchanged: title Remove Collaborator, message, Cancel / Remove buttons.
+ * Remove-collaborator confirmation, naming the selected collaborator email so the user can verify
+ * which address is being removed before confirming.
  */
 @Composable
 fun RemoveCollaboratorDialog(
+    collaborator: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     SimplenoteConfirmDialog(
         titleRes = R.string.remove_collaborator,
-        messageRes = R.string.remove_collaborator_message,
+        message = stringResource(R.string.remove_collaborator_message_with_email, collaborator),
         confirmRes = R.string.remove,
         dismissRes = R.string.cancel,
         onConfirm = onConfirm,

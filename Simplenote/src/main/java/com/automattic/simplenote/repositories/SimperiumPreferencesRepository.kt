@@ -2,6 +2,7 @@ package com.automattic.simplenote.repositories
 
 import android.content.SharedPreferences
 import android.util.Log
+import androidx.core.content.edit
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.Preferences
@@ -30,21 +31,22 @@ class SimperiumPreferencesRepository @Inject constructor(
 ) : PreferencesRepository {
 
     // Scoped as a singleton in DataModule: the snapshot is initialized once at construction with a
-    // guarded bucket read (falling back to the pre-init default of enabled analytics on failure)
-    // and kept fresh by a process-lifetime bucket listener across local saves, deletions, remote
-    // sync changes, and logout resets.
-    private val analyticsSnapshot = AtomicBoolean(readAnalyticsEnabledOrDefault())
+    // guarded bucket read (falling back to the choice kept on the device) and kept fresh by a
+    // process-lifetime bucket listener across local saves, deletions, remote sync changes, and
+    // logout resets.
+    private val analyticsSnapshot = AtomicBoolean(readAnalyticsEnabledOrKept())
 
     private val analyticsBucketListener = object : Bucket.Listener<Preferences> {
         override fun onSaveObject(bucket: Bucket<Preferences>?, preferences: Preferences?) {
             if (preferences?.simperiumKey == PREFERENCES_OBJECT_KEY) {
-                analyticsSnapshot.set(preferences.analyticsEnabled)
+                analyticsSnapshot.set(choiceIn(preferences))
+                keep(preferences)
             }
         }
 
         override fun onDeleteObject(bucket: Bucket<Preferences>?, preferences: Preferences?) {
             if (preferences?.simperiumKey == PREFERENCES_OBJECT_KEY) {
-                analyticsSnapshot.set(DEFAULT_ANALYTICS_ENABLED)
+                analyticsSnapshot.set(keptChoice())
             }
         }
 
@@ -54,17 +56,17 @@ class SimperiumPreferencesRepository @Inject constructor(
             key: String?,
         ) {
             when (changeType) {
-                Bucket.ChangeType.RESET -> analyticsSnapshot.set(DEFAULT_ANALYTICS_ENABLED)
+                Bucket.ChangeType.RESET -> analyticsSnapshot.set(keptChoice())
                 Bucket.ChangeType.REMOVE -> {
                     if (key == PREFERENCES_OBJECT_KEY) {
-                        analyticsSnapshot.set(DEFAULT_ANALYTICS_ENABLED)
+                        analyticsSnapshot.set(keptChoice())
                     }
                 }
-                Bucket.ChangeType.INDEX -> analyticsSnapshot.set(readAnalyticsEnabledOrDefault())
+                Bucket.ChangeType.INDEX -> refreshSnapshot()
                 Bucket.ChangeType.INSERT,
                 Bucket.ChangeType.MODIFY -> {
                     if (key == PREFERENCES_OBJECT_KEY) {
-                        analyticsSnapshot.set(readAnalyticsEnabledOrDefault())
+                        refreshSnapshot()
                     }
                 }
                 else -> Unit
@@ -78,25 +80,65 @@ class SimperiumPreferencesRepository @Inject constructor(
         override fun onSyncObject(bucket: Bucket<Preferences>?, key: String?) = Unit
     }
 
+    // Settings can change the kept choice with no synced object to save, so no bucket event follows. A field,
+    // because SharedPreferences holds its listeners weakly.
+    private val keptChoiceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == PrefUtils.PREF_ANALYTICS) {
+            // The object, if there is one, still wins
+            try {
+                analyticsSnapshot.set(choiceIn(preferencesBucket.get(PREFERENCES_OBJECT_KEY)))
+            } catch (e: BucketObjectMissingException) {
+                analyticsSnapshot.set(keptChoice())
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
     init {
         preferencesBucket.addListener(analyticsBucketListener)
+        sharedPreferences.registerOnSharedPreferenceChangeListener(keptChoiceListener)
     }
 
     override suspend fun isAnalyticsEnabled(): Boolean = withContext(ioDispatcher) {
         readAnalyticsEnabled().also(analyticsSnapshot::set)
     }
 
-    override suspend fun setAnalyticsEnabled(enabled: Boolean) = withContext(ioDispatcher) {
-        val preferences = getOrCreatePreferences() ?: return@withContext
+    override fun setAnalyticsEnabled(enabled: Boolean) {
+        val preferences = getOrCreatePreferences() ?: return
         preferences.analyticsEnabled = enabled
         preferences.save()
+        keep(preferences)
+        // Set here: Simperium reports no save for a value that is back to what the server last acknowledged
         analyticsSnapshot.set(enabled)
+    }
+
+    override fun openAnalyticsChoice(): Boolean {
+        val preferences = storedPreferences()
+        val choice = when {
+            preferences == null -> keptChoice().also { kept ->
+                newPreferences()?.run {
+                    analyticsEnabled = kept
+                    save()
+                }
+            }
+            // Only "off" is written: "on" reads the same unsaid
+            preferences.lacksAnalyticsChoice -> keptChoice().also { kept ->
+                if (!kept) {
+                    preferences.analyticsEnabled = false
+                    preferences.save()
+                }
+            }
+            else -> preferences.analyticsEnabled.also { keep(preferences) }
+        }
+        analyticsSnapshot.set(choice)
+        return choice
     }
 
     override fun analyticsEnabledSnapshot(): Boolean = analyticsSnapshot.get()
 
     override suspend fun recentSearches(): List<String> = withContext(ioDispatcher) {
-        getOrCreatePreferences()?.nonBlankRecentSearches() ?: emptyList()
+        storedPreferences()?.nonBlankRecentSearches() ?: emptyList()
     }
 
     override suspend fun addRecentSearch(query: String, index: Int) = withContext(ioDispatcher) {
@@ -110,7 +152,7 @@ class SimperiumPreferencesRepository @Inject constructor(
     }
 
     override suspend fun removeRecentSearch(query: String): Int = withContext(ioDispatcher) {
-        val preferences = getOrCreatePreferences() ?: return@withContext -1
+        val preferences = storedPreferences() ?: return@withContext -1
         val recents = preferences.nonBlankRecentSearches()
         val removedIndex = recents.indexOf(query)
         recents.remove(query)
@@ -143,34 +185,66 @@ class SimperiumPreferencesRepository @Inject constructor(
     }
 
     private fun readAnalyticsEnabled(): Boolean = try {
-        preferencesBucket.get(PREFERENCES_OBJECT_KEY).analyticsEnabled
+        choiceIn(preferencesBucket.get(PREFERENCES_OBJECT_KEY).also(::keep))
     } catch (exception: BucketObjectMissingException) {
-        DEFAULT_ANALYTICS_ENABLED
+        keptChoice()
     }
 
-    private fun readAnalyticsEnabledOrDefault(): Boolean = try {
+    private fun readAnalyticsEnabledOrKept(): Boolean = try {
         readAnalyticsEnabled()
     } catch (exception: RuntimeException) {
-        Log.w(Simplenote.TAG, "Unable to read the analytics preference; defaulting to enabled", exception)
-        DEFAULT_ANALYTICS_ENABLED
+        Log.w(Simplenote.TAG, "Unable to read the analytics preference; using the kept choice", exception)
+        keptChoice()
+    }
+
+    // A failed read keeps what was last known
+    private fun refreshSnapshot() {
+        try {
+            analyticsSnapshot.set(readAnalyticsEnabled())
+        } catch (exception: RuntimeException) {
+            Log.w(Simplenote.TAG, "Unable to read the analytics preference", exception)
+        }
+    }
+
+    private fun keptChoice(): Boolean = PrefUtils.keptAnalyticsChoice(sharedPreferences)
+
+    private fun choiceIn(preferences: Preferences): Boolean =
+        if (preferences.lacksAnalyticsChoice) keptChoice() else preferences.analyticsEnabled
+
+    // What the synced object says is remembered, so that losing the object does not bring back an older choice
+    private fun keep(preferences: Preferences) {
+        if (preferences.lacksAnalyticsChoice) return
+        val choice = preferences.analyticsEnabled
+        if (choice != keptChoice()) {
+            sharedPreferences.edit { putBoolean(PrefUtils.PREF_ANALYTICS, choice) }
+        }
     }
 
     private fun Preferences.nonBlankRecentSearches() =
         recentSearches.filterNotTo(mutableListOf()) { it.isBlank() }
 
-    private fun getOrCreatePreferences(): Preferences? = try {
+    private fun storedPreferences(): Preferences? = try {
         preferencesBucket.get(PREFERENCES_OBJECT_KEY)
     } catch (exception: BucketObjectMissingException) {
-        try {
-            preferencesBucket.newObject(PREFERENCES_OBJECT_KEY).also(Preferences::save)
-        } catch (invalid: BucketObjectNameInvalid) {
-            Log.e(Simplenote.TAG, "Could not create preferences entity", invalid)
-            null
-        }
+        null
     }
 
+    private fun newPreferences(): Preferences? = try {
+        preferencesBucket.newObject(PREFERENCES_OBJECT_KEY)
+    } catch (invalid: BucketObjectNameInvalid) {
+        Log.e(Simplenote.TAG, "Could not create preferences entity", invalid)
+        null
+    }
+
+    // The caller saves. Saving here too would be two saves of one new object, and the second could be lost
+    private fun getOrCreatePreferences(): Preferences? = storedPreferences()
+        ?: newPreferences()?.also { created ->
+            // "On" is left unsaid: it reads the same, and saying it could overwrite a synced "off"
+            // that has not been downloaded yet
+            if (!keptChoice()) created.analyticsEnabled = false
+        }
+
     companion object {
-        private const val DEFAULT_ANALYTICS_ENABLED = true
         private const val DEFAULT_SORT_ORDER = "0"
     }
 }

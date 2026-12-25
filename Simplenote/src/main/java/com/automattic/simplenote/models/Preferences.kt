@@ -25,6 +25,10 @@ class Preferences private constructor(key: String?, properties: JSONObject?) : B
             }
         }
 
+    /** True in an object nobody has chosen in, such as one made for recent searches. [analyticsEnabled] says on. */
+    val lacksAnalyticsChoice: Boolean
+        get() = getProperty(ANALYTICS_ENABLED_KEY) == null
+
     val recentSearches: ArrayList<String>
         get() {
             val value = getProperty(RECENT_SEARCHES_KEY)

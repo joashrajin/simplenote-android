@@ -211,6 +211,7 @@ class NoteEditorFragment :
     private var mMatchOffsets: String? = null
     private var mSearchMatchIndexedContent: String? = null
     private val mSearchMatchCharacterLocations = SparseIntArray()
+    internal var mSearchMatchLocationIndex: MatchOffsetHighlighter.LocationIndex? = null
     private var mChecklistTyping: ChecklistTyping? = null
 
     // A remote update of the open note arrived while the history sheet was showing a revision in the editor.
@@ -287,6 +288,7 @@ class NoteEditorFragment :
     private var mNoteEditorStreams: NoteEditorStreams? = null
     private var mTextVersion: Long = 0L
     private var mLinksDirty = false
+    @Volatile
     private var mHasActiveView = false
 
     @VisibleForTesting
@@ -568,23 +570,31 @@ class NoteEditorFragment :
                     return null
                 }
 
+                val currentContext = context ?: return null
                 val sortOrder = SortOrder.fromPreference(
-                    PrefUtils.getIntPref(requireContext(), PrefUtils.PREF_SORT_ORDER)
+                    PrefUtils.getIntPref(currentContext, PrefUtils.PREF_SORT_ORDER)
                 )
-                val result = mNoteEditorStreams!!.interlinkSuggestions(filter.toString(), sortOrder)
+                val result = mNoteEditorStreams?.interlinkSuggestions(filter.toString(), sortOrder)
 
                 if (result !is NoteQueryResult.Notes) {
                     return null
                 }
 
                 val cursor: Cursor = result.cursor
+                val viewContext = context
+                if (viewContext == null || !mHasActiveView) {
+                    cursor.close()
+                    return null
+                }
 
-                val heightAutocomplete = DisplayUtils.dpToPx(requireContext(), cursor.count * 48)
-                val heightDisplay = DisplayUtils.getDisplayPixelSize(requireContext()).y
+                val heightAutocomplete = DisplayUtils.dpToPx(viewContext, cursor.count * 48)
+                val heightDisplay = DisplayUtils.getDisplayPixelSize(viewContext).y
                 val heightDropdown = minOf(heightDisplay / 4, heightAutocomplete)
 
                 mActivity.runOnUiThread {
-                    mContentEditText!!.dropDownHeight = heightDropdown
+                    if (mHasActiveView) {
+                        mContentEditText?.dropDownHeight = heightDropdown
+                    }
                 }
                 return cursor
             }
@@ -772,29 +782,36 @@ class NoteEditorFragment :
             return getSearchMatchCharacterLocation(byteLocation)
         }
 
-        val defaultFirstLocation = MatchOffsetHighlighter.getFirstMatchLocation(
-            mContentEditText!!.text,
-            mMatchOffsets,
-            getSearchMatchIndexedContent()
-        )
-
-        return defaultFirstLocation
+        val byteLocation = MatchOffsetHighlighter.getFirstMatchByteLocation(mMatchOffsets)
+        return getSearchMatchCharacterLocation(byteLocation)
     }
 
     private fun getSearchMatchCharacterLocation(byteLocation: Int): Int {
-        val indexedContent = getSearchMatchIndexedContent()
         val cachedIndex = mSearchMatchCharacterLocations.indexOfKey(byteLocation)
         if (cachedIndex >= 0) {
             return mSearchMatchCharacterLocations.valueAt(cachedIndex)
         }
 
-        val characterLocation = MatchOffsetHighlighter.getCharacterLocation(
-            mContentEditText!!.text,
-            indexedContent,
-            byteLocation
-        )
+        val locationIndex = getSearchMatchLocationIndex()
+        val characterLocation = locationIndex?.getCharacterLocation(byteLocation) ?: 0
         mSearchMatchCharacterLocations.put(byteLocation, characterLocation)
         return characterLocation
+    }
+
+    private fun getSearchMatchLocationIndex(): MatchOffsetHighlighter.LocationIndex? {
+        mSearchMatchLocationIndex?.let { return it }
+
+        val content = mContentEditText?.text ?: return null
+        val indexedContent = getSearchMatchIndexedContent() ?: return null
+
+        val highlighterIndex = mHighlighter?.locationIndex
+        val locationIndex = if (highlighterIndex != null && highlighterIndex.matchesContentLength(content.length)) {
+            highlighterIndex
+        } else {
+            MatchOffsetHighlighter.LocationIndex.build(content, indexedContent)
+        }
+        mSearchMatchLocationIndex = locationIndex
+        return locationIndex
     }
 
     private fun getSearchMatchIndexedContent(): String? {
@@ -810,8 +827,14 @@ class NoteEditorFragment :
 
     private fun setMatchOffsets(matchOffsets: String?) {
         mMatchOffsets = matchOffsets
+        clearSearchMatchLocationCache()
+    }
+
+    private fun clearSearchMatchLocationCache() {
         mSearchMatchIndexedContent = null
         mSearchMatchCharacterLocations.clear()
+        mSearchMatchLocationIndex = null
+        mHighlighter?.clearLocationIndex()
     }
 
     private fun setScroll() {
@@ -1229,6 +1252,7 @@ class NoteEditorFragment :
         mLastRenderedMarkdownInput = null
         mIsMarkdownDirty = true
         mHasActiveView = false
+        clearSearchMatchLocationCache()
         cancelLinkifyJob()
         // The link's action bar belongs to the activity, which can stay when this editor goes.
         mActionMode?.finish()
@@ -1519,7 +1543,15 @@ class NoteEditorFragment :
             }
         }
     }
+    // Keyboard shortcuts call this, shareNote() and showHistory() past the menu, so each refuses what its item does.
+    private val isNoteTrashed: Boolean
+        get() = mNote?.isDeleted == true
+
     fun insertChecklist() {
+        if (isNoteTrashed || mMarkdown?.visibility == View.VISIBLE) {
+            return
+        }
+
         DrawableUtils.startAnimatedVectorDrawable(mChecklistMenuItem?.icon)
 
         try {
@@ -1609,7 +1641,7 @@ class NoteEditorFragment :
     }
 
     fun shareNote() {
-        if (mNote != null) {
+        if (mNote != null && !isNoteTrashed) {
             mContentEditText?.clearFocus()
             showShareSheet()
             AnalyticsTracker.track(
@@ -1622,7 +1654,7 @@ class NoteEditorFragment :
 
     fun showHistory() {
         // Until the load ends, mNote is still the note the pane is leaving.
-        if (mIsLoadingNote) {
+        if (mIsLoadingNote || isNoteTrashed) {
             return
         }
 
@@ -2024,6 +2056,7 @@ class NoteEditorFragment :
             } else {
                 mNote!!.content
             }
+            clearSearchMatchLocationCache()
             contentEditText.setText(displayContent)
             markLinksDirty()
             // Set the scroll position after the note's content has been rendered
@@ -2182,6 +2215,8 @@ class NoteEditorFragment :
             activity?.let { currentActivity ->
                 currentActivity.intent.removeExtra(ARG_MATCH_OFFSETS)
             }
+        } else {
+            clearSearchMatchLocationCache()
         }
 
         (activity as? NoteEditorActivity)?.onSearchMatchesCleared()
@@ -2466,6 +2501,10 @@ class NoteEditorFragment :
         }
 
         if (!isAdded) return
+        if (isOpenWithoutPasscode()) {
+            (activity as? NoteEditorActivity)?.askForPasscodeIfResumedWithoutIt()
+            return
+        }
         val manager = parentFragmentManager
 
         val ft = manager.beginTransaction()

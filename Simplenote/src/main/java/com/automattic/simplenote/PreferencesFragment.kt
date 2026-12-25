@@ -17,8 +17,10 @@ import android.widget.Toast
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.annotation.StringRes
+import androidx.appcompat.app.AlertDialog
 import androidx.core.app.ShareCompat
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -32,17 +34,16 @@ import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
 import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.TagsRepository
-import com.automattic.simplenote.utils.AccountNetworkUtils
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.BrowserUtils
-import com.automattic.simplenote.utils.DeleteAccountRequestHandler
 import com.automattic.simplenote.utils.DialogUtils
 import com.automattic.simplenote.utils.HtmlCompat
-import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.utils.locale.AppLanguage
+import com.automattic.simplenote.viewmodels.DeleteAccountUiState
+import com.automattic.simplenote.viewmodels.DeleteAccountViewModel
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.simperium.Simperium
@@ -70,8 +71,11 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     @Inject
     internal lateinit var tagsRepository: TagsRepository
 
+    private val deleteAccountViewModel: DeleteAccountViewModel by viewModels()
+
     private lateinit var analyticsSwitch: SwitchPreferenceCompat
-    private var progressDialogFragment: SimplenoteProgressDialogFragment? = null
+    private var deleteAccountDialog: AlertDialog? = null
+    private var renderedDeleteAccountState: DeleteAccountUiState? = null
     private var unsyncedNotesCheck: Job? = null
     private var importNotesJob: Job? = null
 
@@ -155,15 +159,17 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             true
         }
 
-        requirePreference<Preference>("pref_key_delete_account").setOnPreferenceClickListener {
-            AnalyticsTracker.track(
-                AnalyticsTracker.Stat.USER_ACCOUNT_DELETE_REQUESTED,
-                AnalyticsTracker.CATEGORY_USER,
-                "preferences_delete_account_button"
-            )
-
-            showDeleteAccountDialog()
+        val deleteAccountPreference = requirePreference<Preference>("pref_key_delete_account")
+        deleteAccountPreference.isVisible = !mSimperium.needsAuthorization()
+        deleteAccountPreference.setOnPreferenceClickListener {
+            deleteAccountViewModel.requestConfirmation(mSimperium.user.email.orEmpty())
             true
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                deleteAccountViewModel.uiState.collect(::renderDeleteAccountState)
+            }
         }
 
         requirePreference<Preference>("pref_key_help").setOnPreferenceClickListener {
@@ -352,95 +358,109 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         )
     }
 
+    override fun onDestroyView() {
+        deleteAccountDialog?.dismiss()
+        deleteAccountDialog = null
+        renderedDeleteAccountState = null
+        super.onDestroyView()
+    }
+
+    private fun renderDeleteAccountState(state: DeleteAccountUiState) {
+        if (
+            state == renderedDeleteAccountState &&
+            (state == DeleteAccountUiState.Idle || deleteAccountDialog?.isShowing == true)
+        ) {
+            return
+        }
+        renderedDeleteAccountState = state
+
+        if (state == DeleteAccountUiState.Submitting) {
+            deleteAccountDialog?.dismiss()
+            deleteAccountDialog = null
+            showProgressDialogDeleteAccount()
+            return
+        }
+
+        closeProgressDialogDeleteAccount()
+        deleteAccountDialog?.dismiss()
+        deleteAccountDialog = when (state) {
+            DeleteAccountUiState.Idle -> null
+            is DeleteAccountUiState.Confirming -> showDeleteAccountDialog(state.email)
+            is DeleteAccountUiState.Success -> showDeleteAccountConfirmationDialog(state.email)
+            is DeleteAccountUiState.Offline -> showDialogDeleteAccountNoConnectivity()
+            is DeleteAccountUiState.Error -> showDialogDeleteAccountError()
+            DeleteAccountUiState.Submitting -> null
+        }
+    }
+
     private fun showProgressDialogDeleteAccount() {
         val activity = activity ?: return
 
-        progressDialogFragment = SimplenoteProgressDialogFragment.newInstance(getString(R.string.requesting_message))
-            .also { it.show(activity.supportFragmentManager, SimplenoteProgressDialogFragment.TAG) }
+        SimplenoteProgressDialogFragment.show(
+            fragmentManager = activity.supportFragmentManager,
+            message = getString(R.string.requesting_message),
+            skipIfShowing = true
+        )
     }
 
     private fun closeProgressDialogDeleteAccount() {
-        val dialog = progressDialogFragment
-            ?: activity?.supportFragmentManager?.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
-                as? SimplenoteProgressDialogFragment
-        if (dialog != null && !dialog.isHidden) {
-            dialog.dismiss()
-        }
-        progressDialogFragment = null
+        val activity = activity ?: return
+
+        SimplenoteProgressDialogFragment.dismiss(activity.supportFragmentManager)
     }
 
-    private fun showDeleteAccountDialog() {
-        val context = context ?: return
+    private fun showDeleteAccountDialog(userEmail: String): AlertDialog? {
+        val context = context ?: return null
 
-        val deleteAccountHandler: DeleteAccountRequestHandler = DeleteAccountRequestHandlerImpl(this)
-
-        val userEmail = mSimperium.user.email
-        MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
+        return MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_Simplestyle_Dialog_Destructive)
             .setTitle(R.string.delete_account)
             .setMessage(getString(R.string.delete_account_email_message, userEmail))
             .setPositiveButton(R.string.delete_account) { _, _ ->
                 if (activity == null) {
                     return@setPositiveButton
                 }
-
-                showProgressDialogDeleteAccount()
-
-                // makeDeleteAccountRequest can throw an exception when it cannot build
-                // the JSON object. In those cases, we show the error dialog since
-                // it can be related to memory constraints or something else that is
-                // just a transient fault
-                try {
-                    if (NetworkUtils.isNetworkAvailable(requireContext())) {
-                        AppLog.add(AppLog.Type.ACCOUNT, "Making request to delete account")
-                        val userToken = mSimperium.user.accessToken
-                        AccountNetworkUtils.makeDeleteAccountRequest(userEmail, userToken, deleteAccountHandler)
-                    } else {
-                        AppLog.add(AppLog.Type.ACCOUNT, "No connectivity to make request to delete account")
-                        closeProgressDialogDeleteAccount()
-                        showDialogDeleteAccountNoConnectivity()
-                    }
-                } catch (exception: IllegalArgumentException) {
-                    AppLog.add(
-                        AppLog.Type.ACCOUNT,
-                        "Error trying to make request to delete account. Error: " + exception.message
-                    )
-                    closeProgressDialogDeleteAccount()
-                    showDialogDeleteAccountError()
-                }
+                deleteAccountViewModel.submitDeleteRequest(mSimperium.user.email, mSimperium.user.accessToken)
             }
-            .setNegativeButton(R.string.cancel, null)
+            .setNegativeButton(R.string.cancel) { _, _ -> deleteAccountViewModel.dismiss() }
+            .setOnCancelListener { deleteAccountViewModel.dismiss() }
             .create()
-            .show()
+            .also { it.show() }
     }
 
-    private fun showDialogDeleteAccountNoConnectivity() {
-        val activity = activity ?: return
+    private fun showDialogDeleteAccountNoConnectivity(): AlertDialog? {
+        val activity = activity ?: return null
 
-        MaterialAlertDialogBuilder(activity)
+        return MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.error)
             .setMessage(R.string.simperium_dialog_message_network)
-            .setPositiveButton(android.R.string.ok) { dialogInterface, _ -> dialogInterface.dismiss() }
+            .setPositiveButton(R.string.retry) { _, _ -> deleteAccountViewModel.retry() }
+            .setNegativeButton(R.string.cancel) { _, _ -> deleteAccountViewModel.dismiss() }
+            .setOnCancelListener { deleteAccountViewModel.dismiss() }
             .create()
-            .show()
+            .also { it.show() }
     }
 
-    private fun showDialogDeleteAccountError() {
-        val context = context ?: return
+    private fun showDialogDeleteAccountError(): AlertDialog? {
+        val context = context ?: return null
 
-        DialogUtils.showDialogWithEmail(context, getString(R.string.error_ocurred_message))
+        return DialogUtils.showDialogWithEmail(
+            context = context,
+            message = getString(R.string.error_ocurred_message),
+            onRetry = { deleteAccountViewModel.retry() },
+            onCancel = { deleteAccountViewModel.dismiss() },
+        )
     }
 
-    private fun showDeleteAccountConfirmationDialog() {
-        val activity = activity ?: return
+    private fun showDeleteAccountConfirmationDialog(userEmail: String): AlertDialog? {
+        val activity = activity ?: return null
 
-        val userEmail = mSimperium.user.email
-
-        MaterialAlertDialogBuilder(activity)
+        return MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.request_received)
             .setMessage(getString(R.string.account_deletion_message, userEmail))
-            .setPositiveButton(android.R.string.ok) { dialogInterface, _ -> dialogInterface.dismiss() }
+            .setPositiveButton(android.R.string.ok) { _, _ -> deleteAccountViewModel.dismiss() }
+            .setOnCancelListener { deleteAccountViewModel.dismiss() }
             .create()
-            .show()
+            .also { it.show() }
     }
 
     private fun launchImportPicker() {
@@ -576,6 +596,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             // User signed in
             requireActivity().runOnUiThread {
                 requirePreference<Preference>("pref_key_authenticate").setTitle(R.string.log_out)
+                requirePreference<Preference>("pref_key_delete_account").isVisible = true
             }
 
             AnalyticsTracker.refreshMetadata(mSimperium.user.email)
@@ -742,44 +763,6 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         // Before Android 13 the app language reaches screens, not the application context some of these are read with
         val text = ContextCompat.getContextForLanguage(context).getString(stringId)
         Toast.makeText(context, text, length).show()
-    }
-
-    internal class DeleteAccountRequestHandlerImpl(fragment: PreferencesFragment) : DeleteAccountRequestHandler {
-        private val preferencesFragment = WeakReference(fragment)
-
-        override fun onSuccess() {
-            val fragment = preferencesFragment.get() ?: return
-            val activity = fragment.activity ?: return
-
-            AppLog.add(AppLog.Type.ACCOUNT, "Request to delete account was successful")
-            AnalyticsTracker.track(
-                AnalyticsTracker.Stat.USER_ACCOUNT_DELETE_REQUESTED,
-                AnalyticsTracker.CATEGORY_USER,
-                "delete_account_request_success"
-            )
-
-            activity.runOnUiThread {
-                fragment.closeProgressDialogDeleteAccount()
-                fragment.showDeleteAccountConfirmationDialog()
-            }
-        }
-
-        override fun onFailure() {
-            val fragment = preferencesFragment.get() ?: return
-            val activity = fragment.activity ?: return
-
-            AppLog.add(AppLog.Type.ACCOUNT, "Failure while calling server to delete account")
-            AnalyticsTracker.track(
-                AnalyticsTracker.Stat.USER_ACCOUNT_DELETE_REQUESTED,
-                AnalyticsTracker.CATEGORY_USER,
-                "delete_account_request_failure"
-            )
-
-            activity.runOnUiThread {
-                fragment.closeProgressDialogDeleteAccount()
-                fragment.showDialogDeleteAccountError()
-            }
-        }
     }
 
     companion object {

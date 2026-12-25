@@ -26,7 +26,19 @@ class SearchStatements<T : Syncable>(
     /** The rows of [query] in its order. */
     fun allRows(query: Query<T>, signal: CancellationSignal): Cursor {
         val builder = PersistentStore.QueryBuilder(store, query)
-        return database.rawQuery(columns(builder) + builder.mStatement, builder.mArgs, signal)
+        val limit = if (query.hasLimit()) {
+            buildString {
+                append(" LIMIT ")
+                append(query.limit)
+                if (query.hasOffset()) {
+                    append(", ")
+                    append(query.offset)
+                }
+            }
+        } else {
+            ""
+        }
+        return database.rawQuery(columns(builder) + builder.mStatement + limit, builder.mArgs, signal)
     }
 
     /** Whether a note is stored, without reading its data, which can be too long to read. */

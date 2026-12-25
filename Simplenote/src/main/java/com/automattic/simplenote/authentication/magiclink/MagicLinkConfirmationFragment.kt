@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.text.HtmlCompat
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
@@ -20,7 +21,6 @@ import com.automattic.simplenote.AccountStreams
 import com.automattic.simplenote.R
 import com.automattic.simplenote.authentication.SignInFragment
 import com.automattic.simplenote.repositories.AccountRepository
-import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
@@ -153,7 +153,8 @@ class MagicLinkConfirmationFragment : Fragment() {
                 String.format(
                     getString(R.string.magic_link_confirm_code_message),
                     bolded
-                )
+                ),
+                HtmlCompat.FROM_HTML_MODE_LEGACY
             )
         }
         codeInputLayout = view.findViewById(R.id.confirmation_code_input_layout)

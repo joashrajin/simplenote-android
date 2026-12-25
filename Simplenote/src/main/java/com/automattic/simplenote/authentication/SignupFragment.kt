@@ -9,11 +9,11 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.text.HtmlCompat
 import androidx.fragment.app.viewModels
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DisplayUtils
-import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.viewmodels.SignupUiState
@@ -119,7 +119,8 @@ class SignupFragment : MagicLinkableFragment() {
                 colorLink,
                 "\">",
                 "</span>"
-            )
+            ),
+            HtmlCompat.FROM_HTML_MODE_LEGACY
         )
         footer.setOnClickListener {
             val url = getString(com.simperium.R.string.simperium_footer_signup_url)

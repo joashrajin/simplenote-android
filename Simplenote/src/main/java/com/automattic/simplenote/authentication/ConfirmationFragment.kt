@@ -7,10 +7,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.annotation.StringRes
+import androidx.core.text.HtmlCompat
 import androidx.core.text.htmlEncode
 import androidx.fragment.app.Fragment
 import com.automattic.simplenote.R
-import com.automattic.simplenote.utils.HtmlCompat
 
 class ConfirmationFragment : Fragment() {
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
@@ -34,14 +34,20 @@ class ConfirmationFragment : Fragment() {
         } else {
             R.string.magic_link_request_login_dialog
         }
-        val emailConfirmationText = HtmlCompat.fromHtml(String.format(getString(stringRes), boldEmail))
+        val emailConfirmationText = HtmlCompat.fromHtml(
+            String.format(getString(stringRes), boldEmail),
+            HtmlCompat.FROM_HTML_MODE_LEGACY
+        )
         emailConfirmation.text = emailConfirmationText
     }
 
     private fun initSupport(support: TextView) {
         val supportEmail = getString(R.string.support_email)
         val link = "<a href='mailto:$supportEmail'>$supportEmail</a>"
-        val supportText = HtmlCompat.fromHtml(String.format(getString(R.string.support_text), link))
+        val supportText = HtmlCompat.fromHtml(
+            String.format(getString(R.string.support_text), link),
+            HtmlCompat.FROM_HTML_MODE_LEGACY
+        )
         support.text = supportText
         support.movementMethod = LinkMovementMethod.getInstance()
     }

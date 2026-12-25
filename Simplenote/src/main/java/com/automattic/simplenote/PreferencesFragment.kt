@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts.StartActivityFo
 import androidx.annotation.StringRes
 import androidx.core.app.ShareCompat
 import androidx.core.content.ContextCompat
+import androidx.core.text.HtmlCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.ListPreference
 import androidx.preference.Preference
@@ -32,7 +33,6 @@ import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DeleteAccountRequestHandler
 import com.automattic.simplenote.utils.DialogUtils
-import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
@@ -227,7 +227,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             "</a>"
         )
         requirePreference<Preference>("pref_key_analytics_enabled_summary").summary =
-            HtmlCompat.fromHtml(formattedSummary)
+            HtmlCompat.fromHtml(formattedSummary, HtmlCompat.FROM_HTML_MODE_LEGACY)
 
         analyticsSwitch = requirePreference("pref_key_analytics_switch")
         analyticsSwitch.setOnPreferenceChangeListener { _, newValue ->

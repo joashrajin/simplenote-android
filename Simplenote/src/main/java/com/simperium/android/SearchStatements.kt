@@ -46,6 +46,22 @@ class SearchStatements<T : Syncable>(
         database.rawQuery("SELECT 1 FROM objects WHERE bucket = ? AND key = ?", arrayOf(bucketName, key))
             .use { it.moveToFirst() }
 
+    /**
+     * Up to [count] stored keys after [after], or from the start, in key order. Unlike a cursor over all of them,
+     * which is read in parts, this skips no note when others are saved or deleted between two pages.
+     */
+    fun keys(after: String?, count: Int): List<String> {
+        val args = listOfNotNull(bucketName, after)
+        val following = if (after == null) "" else " AND key > ?"
+        val select = "SELECT key FROM objects WHERE bucket = ?$following ORDER BY key LIMIT $count"
+        return database.rawQuery(select, args.toTypedArray()).use { cursor ->
+            List(cursor.count) {
+                cursor.moveToPosition(it)
+                cursor.getString(0)
+            }
+        }
+    }
+
     /** The note as Simperium's own cursor would give it, or null if it isn't stored. */
     fun storedNote(key: String): T? = try {
         store.get(key)

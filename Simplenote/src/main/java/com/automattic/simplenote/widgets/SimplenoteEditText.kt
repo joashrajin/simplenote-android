@@ -199,6 +199,10 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
         fun onChecklistError(error: Throwable)
     }
 
+    fun interface OnUndoRedoStateChangedListener {
+        fun onUndoRedoStateChanged(canUndo: Boolean, canRedo: Boolean)
+    }
+
     constructor(context: Context) : super(context) {
         listeners = ArrayList()
         setLinkTokenizer()
@@ -338,6 +342,22 @@ open class SimplenoteEditText : AppCompatMultiAutoCompleteTextView, AdapterView.
      */
     val isUndoingOrRedoing: Boolean
         get() = mIsUndoingOrRedoing
+
+    open val canUndo: Boolean
+        get() = mChecklistUndoKeeper?.canUndo == true
+
+    open val canRedo: Boolean
+        get() = mChecklistUndoKeeper?.canRedo == true
+
+    open fun setOnUndoRedoStateChangedListener(listener: OnUndoRedoStateChangedListener?) {
+        mChecklistUndoKeeper?.setOnUndoRedoStateChangedListener(
+            listener?.let {
+                ChecklistUndoKeeper.OnUndoRedoStateChangedListener { canUndo, canRedo ->
+                    it.onUndoRedoStateChanged(canUndo, canRedo)
+                }
+            }
+        )
+    }
 
     /**
      * Converts the checklists of a note just put in the editor. TextView forgets its undo history when its text is

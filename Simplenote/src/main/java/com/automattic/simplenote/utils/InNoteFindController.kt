@@ -186,29 +186,35 @@ class InNoteFindController(
     }
 
     fun close(returnFocusToEditor: Boolean = true) {
-        cancelPendingSearch()
+        dropQuery()
         val hadStaticMatches = staticMatchOffsets != null
         isOpen = false
+        staticMatchOffsets = null
+        staticMatchIndex = 0
+        if (hadStaticMatches) {
+            staticMatchesCleared = true
+        }
+        // The text can still show matches of a note list search that the bar no longer has.
+        editTarget?.clearStaticSearchMatches()
+        findBar.updateMatchStatus(0, 0)
+        findBar.visibility = View.GONE
+        if (returnFocusToEditor && !isPreviewMode) {
+            editTarget?.focusEditorContent()
+        }
+    }
+
+    /** Forgets the query and its highlights, and leaves the bar as it is. */
+    fun dropQuery() {
+        cancelPendingSearch()
         isOpenedByUser = false
         query = ""
         matches = emptyList()
         activeIndex = 0
         previewTotalMatches = 0
         previewActiveIndex = 0
-        staticMatchOffsets = null
-        staticMatchIndex = 0
-        if (hadStaticMatches) {
-            staticMatchesCleared = true
-            editTarget?.clearStaticSearchMatches()
-        }
         editTarget?.clearInteractiveFindHighlights()
         previewTarget?.clearPreviewFindMatches()
         findBar.setQuerySilently("")
-        findBar.updateMatchStatus(0, 0)
-        findBar.visibility = View.GONE
-        if (returnFocusToEditor && !isPreviewMode) {
-            editTarget?.focusEditorContent()
-        }
     }
 
     fun setPreviewMode(preview: Boolean) {

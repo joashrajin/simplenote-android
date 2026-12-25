@@ -1902,6 +1902,10 @@ class NoteEditorFragment :
         if (mNote != null && mNote?.simperiumKey != noteID) {
             mTwoPaneFindController?.onNoteLeft()
         }
+        // A note opened from a note list search shows that search's matches, not those of a query left open.
+        if (!matchOffsets.isNullOrBlank()) {
+            mTwoPaneFindController?.dropQuery()
+        }
         if (mTwoPaneFindController?.isInteractiveQueryActive() != true) {
             if (matchOffsets != null) {
                 mTwoPaneFindController?.resetStaticMatchOffsets(matchOffsets, scrollToCurrent = false)

@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Looper
+import android.text.style.BackgroundColorSpan
 import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
@@ -208,6 +209,35 @@ class InNoteFindTwoPaneTest {
         main.idleFor(Duration.ofSeconds(1))
         scrollView().computeScroll()
         main.idleFor(Duration.ofSeconds(1))
+    }
+
+    @Test
+    fun aNoteListSearchReplacesAnOpenQueryAndCloseRemovesAllHighlights() {
+        editorFragment().openInNoteFind()
+        val findBar = editorFragment().requireView().findViewById<View>(R.id.search_match_bar)
+        val queryInput = findBar.findViewById<EditText>(R.id.find_query_input)
+        queryInput.setText("milestone")
+        finishScroll()
+
+        editorFragment().setNote(NOTE_KEY, "1 0 ${content.indexOf("item")} 4 1 0 ${content.lastIndexOf("item")} 4")
+        waitUntil("the pane has loaded the note") {
+            !ReflectionHelpers.getField<Boolean>(editorFragment(), "mIsLoadingNote")
+        }
+        finishScroll()
+
+        assertEquals("", queryInput.text.toString())
+        assertEquals("1 of 2", findBar.findViewById<TextView>(R.id.find_match_count).text.toString())
+        assertEquals(listOf(content.indexOf("item"), content.lastIndexOf("item")), highlightStarts())
+
+        findBar.findViewById<View>(R.id.button_close_find).performClick()
+        finishScroll()
+
+        assertEquals(emptyList<Int>(), highlightStarts())
+    }
+
+    private fun highlightStarts(): List<Int> {
+        val text = editorFragment().requireView().findViewById<EditText>(R.id.note_content).text
+        return text.getSpans(0, text.length, BackgroundColorSpan::class.java).map { text.getSpanStart(it) }.sorted()
     }
 
     private fun editorFragment(): NoteEditorFragment =

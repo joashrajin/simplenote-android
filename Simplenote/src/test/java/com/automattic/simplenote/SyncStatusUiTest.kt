@@ -37,8 +37,11 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -78,6 +81,7 @@ class SyncStatusUiTest {
     private var storedNote: Note? = null
     private var hasToken = true
     private var realRepository: SimperiumSyncStatusRepository? = null
+    private var testScope: TestScope? = null
 
     @Before
     fun setUp() {
@@ -106,6 +110,7 @@ class SyncStatusUiTest {
         ScreenshotDataOverrides.notesRepository = null
         NoteListAdapter.setDiffExecutorForTesting(null)
         realRepository?.close()
+        testScope = null
     }
 
     @Test
@@ -597,6 +602,7 @@ class SyncStatusUiTest {
                 assertEquals(View.GONE, banner.visibility)
 
                 signIn()
+                pastTheSyncingDelay()
 
                 waitFor("the banner") { banner.visibility == View.VISIBLE }
                 waitFor("the row icon") { fragment.marked() == listOf("n1") }
@@ -613,7 +619,10 @@ class SyncStatusUiTest {
         PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext()).edit()
             .putBoolean(PrefUtils.PREF_FIRST_LAUNCH, false)
             .commit()
-        realRepository = SimperiumSyncStatusRepository(ApplicationProvider.getApplicationContext(), syncTimes)
+        val scope = TestScope(StandardTestDispatcher())
+        testScope = scope
+        realRepository = SimperiumSyncStatusRepository(ApplicationProvider.getApplicationContext(), syncTimes, scope)
+        scope.testScheduler.runCurrent()
         ScreenshotDataOverrides.syncStatusRepository = realRepository
     }
 
@@ -629,22 +638,24 @@ class SyncStatusUiTest {
         shadowOf(context.getSystemService(ConnectivityManager::class.java)).setActiveNetworkInfo(null)
     }
 
-    // The real repository waits on a background thread's clock.
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun pastTheSyncingDelay() {
-        val deadline = System.nanoTime() +
-            TimeUnit.MILLISECONDS.toNanos(SimperiumSyncStatusRepository.SYNCING_DELAY_MILLIS + 500)
-        while (System.nanoTime() < deadline) {
-            Thread.sleep(50)
-            idle()
+        testScope?.let {
+            it.testScheduler.advanceTimeBy(SimperiumSyncStatusRepository.SYNCING_DELAY_MILLIS + 1)
+            it.testScheduler.runCurrent()
         }
+        idle()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun waitFor(what: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         while (!condition()) {
             assertTrue("Never saw $what", System.nanoTime() < deadline)
-            Thread.sleep(50)
+            testScope?.testScheduler?.runCurrent()
             idle()
+            if (condition()) return
+            Thread.sleep(2)
         }
     }
 

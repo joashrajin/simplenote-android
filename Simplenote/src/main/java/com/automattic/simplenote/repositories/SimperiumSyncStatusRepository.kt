@@ -58,10 +58,20 @@ class SimperiumSyncStatusRepository internal constructor(
         @ApplicationContext context: Context,
         noteSyncTimes: SyncTimes<Note>,
     ) : this(
+        context = context,
+        noteSyncTimes = noteSyncTimes,
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    )
+
+    internal constructor(
+        context: Context,
+        noteSyncTimes: SyncTimes<Note>,
+        scope: CoroutineScope,
+    ) : this(
         noteSyncTimes = noteSyncTimes,
         initialNetworkAvailable = NetworkUtils.isNetworkAvailable(context),
         registerNetworkCallback = null,
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        scope = scope,
         debounceMillis = DEBOUNCE_MILLIS,
         initialHasAccount = hasAccount(context),
         clockMillis = SystemClock::elapsedRealtime,

@@ -60,6 +60,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         private const val STATE_SELECTED_SITE_POSITION = "state_selected_site_position"
         private const val STATE_IS_DRAFT_CHECKED = "state_is_draft_checked"
         private const val STATE_SITES_ERROR_MESSAGE = "state_sites_error_message"
+        private const val STATE_PUBLISH_INTERRUPTED = "state_publish_interrupted"
         private const val API_FIELD_URL = "URL"
         private const val API_FIELD_NAME = "name"
         private const val API_FIELD_SITES = "sites"
@@ -82,6 +83,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
     private lateinit var mSitesLoadingView: View
     private lateinit var mSitesEmptyView: TextView
     private lateinit var mDraftContainer: View
+    private lateinit var mPublishInterruptedView: View
     private lateinit var mListView: ListView
     private lateinit var mDraftCheckbox: CheckBox
     private lateinit var mPostSuccessTextView: TextView
@@ -100,7 +102,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
     private var mIsFetchingSites: Boolean = false
     private var mHasRequestedSites: Boolean = false
     private var mActiveSitesCall: Call? = null
-    private var mActivePublishCall: Call? = null
+    private var mPublishInterrupted: Boolean = false
 
     // Registered as a property so it exists before the dialog is STARTED.
     private val authorizationLauncher = registerForActivityResult(StartActivityForResult(), ::onAuthorizationResult)
@@ -125,6 +127,12 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
             val savedStatus = savedInstanceState.getString(STATE_DIALOG_STATUS)
             mDialogStatus = savedStatus?.let { name ->
                 DialogStatus.entries.firstOrNull { it.name == name }
+            }
+            mPublishInterrupted = savedInstanceState.getBoolean(STATE_PUBLISH_INTERRUPTED, false)
+            // No new instance hears from the request the spinner waited for, and the post may already exist.
+            if (mDialogStatus == DialogStatus.POSTING) {
+                mDialogStatus = DialogStatus.FIELDS
+                mPublishInterrupted = true
             }
         }
 
@@ -152,6 +160,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         outState.putInt(STATE_SELECTED_SITE_POSITION, mSelectedSitePosition)
         outState.putBoolean(STATE_IS_DRAFT_CHECKED, mIsDraftChecked)
         outState.putString(STATE_SITES_ERROR_MESSAGE, mSitesErrorMessage)
+        outState.putBoolean(STATE_PUBLISH_INTERRUPTED, mPublishInterrupted)
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -166,6 +175,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
         mSitesLoadingView = view.findViewById(R.id.wp_dialog_sites_loading)
         mSitesEmptyView = view.findViewById(R.id.wp_dialog_sites_empty)
         mDraftContainer = view.findViewById(R.id.wp_dialog_draft_container)
+        mPublishInterruptedView = view.findViewById(R.id.wp_dialog_publish_interrupted)
 
         mListView = view.findViewById(R.id.wp_dialog_list_view)
         mDraftCheckbox = view.findViewById(R.id.wp_dialog_draft_checkbox)
@@ -237,7 +247,6 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
             mPostButton = alertDialog.getButton(Dialog.BUTTON_POSITIVE)
             mPostButton.setOnClickListener(onPostClickListener)
             mCancelButton = alertDialog.getButton(Dialog.BUTTON_NEGATIVE)
-            mCancelButton.setOnClickListener(onCancelClickListener)
         }
 
         val hasToken = WordPressUtils.hasWPToken(activity)
@@ -260,25 +269,18 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                     fetchSitesFromAPI()
                 }
             }
-            DialogStatus.POSTING -> {
-                if (mSitesArray.length() == 0) {
-                    loadSitesFromPreferences()
-                }
-            }
             DialogStatus.SUCCESS -> {
                 if (!mPostUrl.isNullOrEmpty() && ::mPostSuccessTextView.isInitialized) {
                     mPostSuccessTextView.text = getString(R.string.success, mPostUrl)
                 }
             }
-            DialogStatus.CONNECT -> Unit
+            DialogStatus.POSTING, DialogStatus.CONNECT -> Unit
         }
     }
 
     override fun onDestroy() {
         mActiveSitesCall?.cancel()
         mActiveSitesCall = null
-        mActivePublishCall?.cancel()
-        mActivePublishCall = null
         super.onDestroy()
     }
 
@@ -473,13 +475,13 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
             mSuccessSection.visibility = if (status == DialogStatus.SUCCESS) View.VISIBLE else View.GONE
         }
 
+        if (::mPublishInterruptedView.isInitialized) {
+            mPublishInterruptedView.visibility = if (mPublishInterrupted) View.VISIBLE else View.GONE
+        }
+
         if (::mCancelButton.isInitialized) {
             mCancelButton.visibility =
-                if (status == DialogStatus.FIELDS || status == DialogStatus.CONNECT || status == DialogStatus.POSTING) {
-                    View.VISIBLE
-                } else {
-                    View.GONE
-                }
+                if (status == DialogStatus.FIELDS || status == DialogStatus.CONNECT) View.VISIBLE else View.GONE
         }
 
         if (::mPostButton.isInitialized) {
@@ -490,18 +492,6 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                 else -> mPostButton.setText(R.string.send_post)
             }
             updatePostButtonState()
-        }
-    }
-
-    private val onCancelClickListener = View.OnClickListener {
-        if (mDialogStatus == DialogStatus.POSTING) {
-            mActivePublishCall?.cancel()
-            mActivePublishCall = null
-            setDialogStatus(DialogStatus.FIELDS)
-            bindSitesAdapter()
-            updateSitesUi()
-        } else {
-            dismiss()
         }
     }
 
@@ -620,8 +610,9 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                 }
             }
 
+            mPublishInterrupted = false
             setDialogStatus(DialogStatus.POSTING)
-            mActivePublishCall = WordPressUtils.publishPost(
+            WordPressUtils.publishPost(
                 context,
                 site.optString(API_FIELD_URL, ""),
                 title,
@@ -632,10 +623,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                         val currentActivity = activity ?: return
 
                         currentActivity.runOnUiThread {
-                            if (mActivePublishCall === call) {
-                                mActivePublishCall = null
-                            }
-                            if (!isAdded || call.isCanceled()) {
+                            if (!isAdded) {
                                 return@runOnUiThread
                             }
                             val errorMessageRes = if (e is MissingWordPressTokenException) {
@@ -672,10 +660,7 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
                         val currentActivity = activity ?: return
 
                         currentActivity.runOnUiThread {
-                            if (mActivePublishCall === call) {
-                                mActivePublishCall = null
-                            }
-                            if (!isAdded || call.isCanceled()) {
+                            if (!isAdded) {
                                 return@runOnUiThread
                             }
                             if (readError != null) {
@@ -789,7 +774,8 @@ class WordPressDialogFragment : AppCompatDialogFragment() {
 
                 val currentActivity = activity ?: return
 
-                if (responseCode == 401 || responseCode == 403) {
+                // A revoked token is answered with 400 invalid_token
+                if (responseCode == 400 || responseCode == 401 || responseCode == 403) {
                     currentActivity.runOnUiThread {
                         if (mActiveSitesCall === call) {
                             mActiveSitesCall = null

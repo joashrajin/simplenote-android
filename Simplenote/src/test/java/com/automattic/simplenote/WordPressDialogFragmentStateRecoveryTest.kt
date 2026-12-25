@@ -52,6 +52,7 @@ import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -61,7 +62,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
-import org.robolectric.util.ReflectionHelpers
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
@@ -267,63 +268,83 @@ class WordPressDialogFragmentStateRecoveryTest {
     }
 
     @Test
-    fun recreatingInPostingAndSuccessStatesPreservesStepAndPostUrl() {
+    fun recreatingWhilePostingReturnsToTheFormAndAsksToCheckTheSite() {
         saveSites("""[{"name":"Blog A","URL":"a.example.com"}]""")
         val activityController = buildActivity()
-        val fragment = WordPressDialogFragment().apply {
-            setNote(Note("n").apply { content = "Title\nBody" })
-        }
-        fragment.show(activityController.get().supportFragmentManager, WordPressDialogFragment.DIALOG_TAG)
-        activityController.get().supportFragmentManager.executePendingTransactions()
-        idle()
-
-        val publishCallback = argumentCaptor<Callback>()
+        val fragment = showWithNote(activityController)
         (fragment.dialog as AlertDialog).getButton(Dialog.BUTTON_POSITIVE).performClick()
         idle()
-        wordPressUtils.verify {
-            WordPressUtils.publishPost(anyOrNull(), any(), any(), any(), any(), publishCallback.capture())
+
+        val recreated = recreateActivity(activityController)
+        val dialog = restoredDialog(recreated)
+
+        assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.wp_dialog_section_fields)!!.visibility)
+        assertEquals(View.GONE, dialog.findViewById<View>(R.id.wp_dialog_section_posting)!!.visibility)
+        assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.wp_dialog_publish_interrupted)!!.visibility)
+        assertTrue(dialog.getButton(Dialog.BUTTON_POSITIVE).isEnabled)
+
+        val again = restoredDialog(recreateActivity(recreated))
+        assertEquals(View.VISIBLE, again.findViewById<View>(R.id.wp_dialog_publish_interrupted)!!.visibility)
+    }
+
+    @Test
+    fun postingAgainRemovesTheInterruptedMessage() {
+        saveSites("""[{"name":"Blog A","URL":"a.example.com"}]""")
+        val bucket = mock<Bucket<Note>>()
+        whenever(bucket.get("n")).thenReturn(Note("n").apply { content = "Title\nBody" })
+        val entryPoint = mock<AppEntryPoint>()
+        whenever(entryPoint.notesBucket()).thenReturn(bucket)
+
+        mockStatic(EntryPointAccessors::class.java).use { accessors ->
+            accessors.`when`<AppEntryPoint> {
+                EntryPointAccessors.fromApplication(any(), eq(AppEntryPoint::class.java))
+            }.thenReturn(entryPoint)
+            val activityController = buildActivity()
+            val fragment = WordPressDialogFragment.newInstance("n")
+            fragment.show(activityController.get().supportFragmentManager, WordPressDialogFragment.DIALOG_TAG)
+            activityController.get().supportFragmentManager.executePendingTransactions()
+            idle()
+            (fragment.dialog as AlertDialog).getButton(Dialog.BUTTON_POSITIVE).performClick()
+            idle()
+            val dialog = restoredDialog(recreateActivity(activityController))
+
+            dialog.getButton(Dialog.BUTTON_POSITIVE).performClick()
+            idle()
+            val callback = argumentCaptor<Callback>()
+            wordPressUtils.verify(
+                { WordPressUtils.publishPost(anyOrNull(), any(), any(), any(), any(), callback.capture()) },
+                times(2),
+            )
+            callback.lastValue.onFailure(mock<Call>(), IOException("offline"))
+            idle()
+
+            assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.wp_dialog_section_fields)!!.visibility)
+            assertEquals(View.GONE, dialog.findViewById<View>(R.id.wp_dialog_publish_interrupted)!!.visibility)
         }
+    }
 
-        // Recreate while in POSTING state
-        val recreatedPosting = recreateActivity(activityController)
-        val postingFragment = recreatedPosting.get().supportFragmentManager
-            .findFragmentByTag(WordPressDialogFragment.DIALOG_TAG) as WordPressDialogFragment
-        val postingDialog = postingFragment.dialog as AlertDialog
-        assertEquals(View.VISIBLE, postingDialog.findViewById<View>(R.id.wp_dialog_section_posting)!!.visibility)
-        assertEquals(View.VISIBLE, postingDialog.getButton(Dialog.BUTTON_NEGATIVE).visibility)
-        assertEquals(View.GONE, postingDialog.getButton(Dialog.BUTTON_POSITIVE).visibility)
-
-        // Transition to SUCCESS and recreate again
-        val state = Bundle()
-        postingFragment.setNote(Note("n").apply { content = "Title\nBody" })
-        postingDialog.getButton(Dialog.BUTTON_NEGATIVE).performClick()
+    @Test
+    fun recreatingInSuccessStatePreservesThePostUrl() {
+        saveSites("""[{"name":"Blog A","URL":"a.example.com"}]""")
+        val activityController = buildActivity()
+        val fragment = showWithNote(activityController)
+        (fragment.dialog as AlertDialog).getButton(Dialog.BUTTON_POSITIVE).performClick()
         idle()
-        assertEquals(View.VISIBLE, postingDialog.findViewById<View>(R.id.wp_dialog_section_fields)!!.visibility)
-
-        postingDialog.getButton(Dialog.BUTTON_POSITIVE).performClick()
-        idle()
-        val secondCallback = argumentCaptor<Callback>()
-        wordPressUtils.verify(
-            { WordPressUtils.publishPost(anyOrNull(), any(), any(), any(), any(), secondCallback.capture()) },
-            times(2),
-        )
-        secondCallback.lastValue.onResponse(
-            mock<Call>(),
-            response(200, """{"URL":"https://a.example.com/post-1"}"""),
-        )
+        val callback = argumentCaptor<Callback>()
+        wordPressUtils.verify {
+            WordPressUtils.publishPost(anyOrNull(), any(), any(), any(), any(), callback.capture())
+        }
+        callback.lastValue.onResponse(mock<Call>(), response(200, """{"URL":"https://a.example.com/post-1"}"""))
         idle()
 
-        val recreatedSuccess = recreateActivity(recreatedPosting, state)
-        val successFragment = recreatedSuccess.get().supportFragmentManager
-            .findFragmentByTag(WordPressDialogFragment.DIALOG_TAG) as WordPressDialogFragment
-        val successDialog = successFragment.dialog as AlertDialog
+        val dialog = restoredDialog(recreateActivity(activityController))
 
-        assertEquals(View.VISIBLE, successDialog.findViewById<View>(R.id.wp_dialog_section_success)!!.visibility)
+        assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.wp_dialog_section_success)!!.visibility)
         assertEquals(
             context.getString(R.string.success, "https://a.example.com/post-1"),
-            successDialog.findViewById<TextView>(R.id.wp_dialog_success_summary)!!.text.toString(),
+            dialog.findViewById<TextView>(R.id.wp_dialog_success_summary)!!.text.toString(),
         )
-        assertEquals(context.getString(R.string.done), successDialog.getButton(Dialog.BUTTON_POSITIVE).text)
+        assertEquals(context.getString(R.string.done), dialog.getButton(Dialog.BUTTON_POSITIVE).text)
     }
 
     @Test
@@ -357,34 +378,34 @@ class WordPressDialogFragmentStateRecoveryTest {
             idle()
         }
         assertNotNull(capturedState[0])
+        val launched = shadowOf(activityController.get()).nextStartedActivityForResult
 
         val recreated = recreateActivity(activityController)
         val restored = recreated.get().supportFragmentManager
             .findFragmentByTag(WordPressDialogFragment.DIALOG_TAG) as WordPressDialogFragment
-        val restoredAuthState = ReflectionHelpers.getField<String?>(restored, "mAuthState")
-        assertEquals(capturedState[0], restoredAuthState)
 
         val authRequest = AuthorizationRequest.Builder(
             serviceConfig,
             "client",
             ResponseTypeValues.CODE,
             Uri.parse("simplenote://auth"),
-        ).setState(restoredAuthState).build()
+        ).setState(capturedState[0]).build()
         val authResponse = AuthorizationResponse.Builder(authRequest)
-            .setState(restoredAuthState)
+            .setState(capturedState[0])
             .setAdditionalParameters(mapOf("user" to "u@example.com", "token" to "sp-tok", "wp_token" to "wp-tok"))
             .build()
 
         wordPressUtils.`when`<Boolean> {
-            WordPressUtils.processAuthResponse(anyOrNull(), any(), eq(restoredAuthState), eq(false))
+            WordPressUtils.processAuthResponse(anyOrNull(), any(), eq(capturedState[0]), eq(false))
         }.thenReturn(true)
         wordPressUtils.`when`<Boolean> { WordPressUtils.hasWPToken(any()) }.thenReturn(true)
 
-        val activityResult = androidx.activity.result.ActivityResult(Activity.RESULT_OK, authResponse.toIntent())
-        ReflectionHelpers.callInstanceMethod<Unit>(
-            restored,
-            "onAuthorizationResult",
-            ReflectionHelpers.ClassParameter.from(androidx.activity.result.ActivityResult::class.java, activityResult),
+        assertTrue(
+            recreated.get().activityResultRegistry.dispatchResult(
+                launched.requestCode,
+                Activity.RESULT_OK,
+                authResponse.toIntent(),
+            )
         )
         idle()
 
@@ -394,34 +415,22 @@ class WordPressDialogFragmentStateRecoveryTest {
     }
 
     @Test
-    fun cancelDuringPostingCancelsActiveCallAndReturnsToFields() {
+    fun closingTheDialogWhilePostingLeavesTheRequestRunning() {
         saveSites("""[{"name":"Blog A","URL":"a.example.com"}]""")
         val activeCall = mock<Call>()
         wordPressUtils.`when`<Call?> {
             WordPressUtils.publishPost(anyOrNull(), any(), any(), any(), any(), any())
         }.thenReturn(activeCall)
-
         val activityController = buildActivity()
-        val fragment = WordPressDialogFragment().apply {
-            setNote(Note("n").apply { content = "Title\nBody" })
-        }
-        fragment.show(activityController.get().supportFragmentManager, WordPressDialogFragment.DIALOG_TAG)
+        val fragment = showWithNote(activityController)
+        (fragment.dialog as AlertDialog).getButton(Dialog.BUTTON_POSITIVE).performClick()
+        idle()
+
+        fragment.dismiss()
         activityController.get().supportFragmentManager.executePendingTransactions()
         idle()
 
-        val dialog = fragment.dialog as AlertDialog
-        dialog.getButton(Dialog.BUTTON_POSITIVE).performClick()
-        idle()
-
-        assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.wp_dialog_section_posting)!!.visibility)
-        assertEquals(View.VISIBLE, dialog.getButton(Dialog.BUTTON_NEGATIVE).visibility)
-
-        dialog.getButton(Dialog.BUTTON_NEGATIVE).performClick()
-        idle()
-
-        verify(activeCall).cancel()
-        assertTrue(dialog.isShowing)
-        assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.wp_dialog_section_fields)!!.visibility)
+        verify(activeCall, never()).cancel()
     }
 
     @Test
@@ -476,6 +485,22 @@ class WordPressDialogFragmentStateRecoveryTest {
         assertEquals(context.getString(R.string.reconnect_to_wordpress), ShadowToast.getTextOfLatestToast())
     }
 
+    private fun showWithNote(current: ActivityController<AppCompatActivity>): WordPressDialogFragment {
+        val fragment = WordPressDialogFragment().apply {
+            setNote(Note("n").apply { content = "Title\nBody" })
+        }
+        fragment.show(current.get().supportFragmentManager, WordPressDialogFragment.DIALOG_TAG)
+        current.get().supportFragmentManager.executePendingTransactions()
+        idle()
+        return fragment
+    }
+
+    private fun restoredDialog(current: ActivityController<AppCompatActivity>): AlertDialog {
+        val fragment = current.get().supportFragmentManager
+            .findFragmentByTag(WordPressDialogFragment.DIALOG_TAG) as WordPressDialogFragment
+        return fragment.dialog as AlertDialog
+    }
+
     private fun buildActivity(): ActivityController<AppCompatActivity> {
         controller?.let { if (!it.get().isDestroyed) it.pause().stop().destroy() }
         val activityController = Robolectric.buildActivity(AppCompatActivity::class.java)
@@ -487,8 +512,8 @@ class WordPressDialogFragmentStateRecoveryTest {
 
     private fun recreateActivity(
         current: ActivityController<AppCompatActivity>,
-        savedState: Bundle = Bundle(),
     ): ActivityController<AppCompatActivity> {
+        val savedState = Bundle()
         current.saveInstanceState(savedState).pause().stop().destroy()
         val next = Robolectric.buildActivity(AppCompatActivity::class.java)
         next.get().setTheme(R.style.Theme_Simplestyle)

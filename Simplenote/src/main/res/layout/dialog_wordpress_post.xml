@@ -15,6 +15,20 @@
         android:orientation="vertical"
         android:visibility="gone">
 
+        <TextView
+            android:id="@+id/wp_dialog_publish_interrupted"
+            android:background="@drawable/bg_wordpress_error_banner"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="@dimen/padding_extra_extra_large"
+            android:layout_marginStart="@dimen/padding_extra_extra_large"
+            android:layout_marginTop="@dimen/padding_medium"
+            android:layout_width="match_parent"
+            android:padding="@dimen/padding_medium"
+            android:text="@string/wordpress_publish_interrupted"
+            android:textColor="?attr/colorOnErrorContainer"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
         <LinearLayout
             android:id="@+id/wp_dialog_sites_error_banner"
             android:background="@drawable/bg_wordpress_error_banner"

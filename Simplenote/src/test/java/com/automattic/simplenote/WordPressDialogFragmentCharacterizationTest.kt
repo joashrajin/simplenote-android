@@ -133,7 +133,7 @@ class WordPressDialogFragmentCharacterizationTest {
     }
 
     @Test
-    fun postingStatusKeepsCancelVisibleHidesPostAndShowsPostingSection() {
+    fun postingStatusHidesBothButtonsAndShowsPostingSection() {
         val fixture = DialogStatusFixture()
 
         fixture.applyStatus("POSTING")
@@ -142,7 +142,7 @@ class WordPressDialogFragmentCharacterizationTest {
         assertEquals(View.GONE, fixture.fieldsSection.visibility)
         assertEquals(View.VISIBLE, fixture.postingSection.visibility)
         assertEquals(View.GONE, fixture.successSection.visibility)
-        assertEquals(View.VISIBLE, fixture.cancelButton.visibility)
+        assertEquals(View.GONE, fixture.cancelButton.visibility)
         assertEquals(View.GONE, fixture.postButton.visibility)
     }
 

@@ -126,13 +126,13 @@ class WordPressDialogFragmentPostingTest {
     }
 
     @Test
-    fun anUnauthorizedSitesFetchForgetsTheSitesAndAsksToReconnect() {
+    fun aRejectedSitesFetchForgetsTheSitesAndAsksToReconnect() {
         val callback = argumentCaptor<Callback>()
         show()
         wordPressUtils.verify({ WordPressUtils.getSites(any(), callback.capture()) }, atLeastOnce())
         saveSites("""[{"name":"Stale","URL":"stale.example.com"}]""")
 
-        callback.lastValue.onResponse(mock<Call>(), response(401, "{}"))
+        callback.lastValue.onResponse(mock<Call>(), response(400, "{}"))
         idle()
 
         assertEquals(View.VISIBLE, section(R.id.wp_dialog_section_connect).visibility)

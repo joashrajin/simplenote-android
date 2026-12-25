@@ -36,6 +36,9 @@ class InNoteFindController(
     var previewTarget: PreviewFindTarget? = null
 
     private var isOpen = false
+
+    // Not only the bar of a note list search, which goes when its matches do.
+    private var isOpenedByUser = false
     private var isPreviewMode = false
     private var query = ""
     private var matches: List<IntRange> = emptyList()
@@ -136,14 +139,27 @@ class InNoteFindController(
         staticMatchOffsets = null
         staticMatchIndex = 0
         if (query.isEmpty()) {
-            isOpen = false
-            findBar.visibility = View.GONE
+            if (!isOpenedByUser) {
+                isOpen = false
+                findBar.visibility = View.GONE
+            }
             findBar.updateMatchStatus(0, 0)
         }
     }
 
+    /** A bar without a query doesn't follow to another note. */
+    fun onNoteLeft() {
+        if (query.isNotEmpty()) {
+            return
+        }
+        isOpenedByUser = false
+        isOpen = false
+        findBar.visibility = View.GONE
+    }
+
     fun open(focusInput: Boolean = true) {
         isOpen = true
+        isOpenedByUser = true
         findBar.visibility = View.VISIBLE
         if (query.isNotEmpty()) {
             findBar.setQuerySilently(query)
@@ -163,6 +179,7 @@ class InNoteFindController(
         cancelPendingSearch()
         val hadStaticMatches = staticMatchOffsets != null
         isOpen = false
+        isOpenedByUser = false
         query = ""
         matches = emptyList()
         activeIndex = 0
@@ -278,6 +295,7 @@ class InNoteFindController(
 
     fun saveState(outState: Bundle) {
         outState.putBoolean(STATE_FIND_OPEN, isOpen)
+        outState.putBoolean(STATE_FIND_OPENED_BY_USER, isOpenedByUser)
         outState.putString(STATE_FIND_QUERY, query)
         outState.putInt(STATE_FIND_ACTIVE_INDEX, activeIndex)
         outState.putInt(STATE_MATCHES_INDEX, staticMatchIndex)
@@ -290,6 +308,7 @@ class InNoteFindController(
             return
         }
         isOpen = savedInstanceState.getBoolean(STATE_FIND_OPEN, false)
+        isOpenedByUser = savedInstanceState.getBoolean(STATE_FIND_OPENED_BY_USER, false)
         query = savedInstanceState.getString(STATE_FIND_QUERY, "")
         activeIndex = savedInstanceState.getInt(STATE_FIND_ACTIVE_INDEX, 0)
         staticMatchIndex = savedInstanceState.getInt(STATE_MATCHES_INDEX, 0)
@@ -314,6 +333,7 @@ class InNoteFindController(
     }
 
     private fun onQueryChanged(newQuery: String) {
+        isOpenedByUser = true
         if (newQuery.isNotEmpty() && staticMatchOffsets != null) {
             staticMatchOffsets = null
             staticMatchIndex = 0
@@ -444,6 +464,7 @@ class InNoteFindController(
         // A longer note is searched off the main thread.
         private const val MAX_CHARS_SEARCHED_AT_ONCE = 20_000
         private const val STATE_FIND_OPEN = "IN_NOTE_FIND_OPEN"
+        private const val STATE_FIND_OPENED_BY_USER = "IN_NOTE_FIND_OPENED_BY_USER"
         private const val STATE_FIND_QUERY = "IN_NOTE_FIND_QUERY"
         private const val STATE_FIND_ACTIVE_INDEX = "IN_NOTE_FIND_ACTIVE_INDEX"
         private const val STATE_MATCHES_INDEX = "MATCHES_INDEX"

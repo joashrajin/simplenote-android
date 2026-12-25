@@ -226,6 +226,30 @@ class InNoteFindControllerTest {
     }
 
     @Test
+    fun aBarTheUserOpenedStaysOpenAfterARebuildWhenTheEditorClearsItsMatches() {
+        controller.open(focusInput = false)
+        val outState = Bundle()
+        controller.saveState(outState)
+        val restoredBar = InNoteFindBarView(findBar.context)
+        val restored = InNoteFindController(restoredBar).apply { restoreState(outState) }
+
+        restored.onStaticMatchesCleared()
+
+        assertTrue(restored.isBarOpen())
+        assertEquals(View.VISIBLE, restoredBar.visibility)
+    }
+
+    @Test
+    fun theBarOfANoteListSearchGoesWithItsMatches() {
+        controller.setStaticMatchOffsets("0 0 0 5")
+
+        controller.onStaticMatchesCleared()
+
+        assertFalse(controller.isBarOpen())
+        assertEquals(View.GONE, findBar.visibility)
+    }
+
+    @Test
     fun aLongNoteIsSearchedOffTheMainThread() {
         val searches = mutableListOf<Runnable>()
         val longNoteController = controllerWithQueuedSearches(searches)

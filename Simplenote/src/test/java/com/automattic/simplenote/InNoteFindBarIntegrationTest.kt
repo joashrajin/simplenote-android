@@ -178,6 +178,33 @@ class InNoteFindBarIntegrationTest {
     }
 
     @Test
+    fun aBarOpenedBeforeTheTypedTextIsSavedStaysOpenWithNoQuery() {
+        editor()!!.text.insert(0, "a")
+        controller.get().openInNoteFind()
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+        waitUntil("the typed text is stored") { storedContent() == "a$content" }
+        RobolectricTestSync.settle(Duration.ofSeconds(1))
+
+        assertEquals(View.VISIBLE, findBar().visibility)
+    }
+
+    @Test
+    fun aRemoteChangeLeavesABarWithAnErasedQueryOpen() {
+        controller.get().openInNoteFind()
+        queryInput().setText("roadmap")
+        advanceDebounce()
+        queryInput().setText("")
+        val incoming: Note = application.mBuckets.notes.get(NOTE_KEY)
+        incoming.content = "Changed elsewhere"
+
+        editorFragment().onNoteModifiedRemotely(incoming)
+        waitUntil("the editor shows the change") { editorText() == "Changed elsewhere" }
+
+        assertEquals(View.VISIBLE, findBar().visibility)
+    }
+
+    @Test
     fun escapeAndCloseButtonClearHighlightsAndReturnFocus() {
         val activity = controller.get()
         activity.openInNoteFind()

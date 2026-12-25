@@ -95,6 +95,28 @@ class InNoteFindTwoPaneTest {
         assertEquals(View.GONE, findBar.visibility)
     }
 
+    @Test
+    fun aBarWithNoQueryClosesWhenThePaneShowsAnotherNote() {
+        val other: Note = application.mBuckets.notes.newObject("another-note")
+        other.content = "Another note"
+        other.creationDate = Calendar.getInstance()
+        other.modificationDate = other.creationDate
+        other.save()
+        waitUntil("the other note is stored") {
+            runCatching { application.mBuckets.notes.get("another-note") }.isSuccess
+        }
+        editorFragment().setNote(NOTE_KEY, null)
+        waitUntil("the pane shows the first note") { editorText() == content }
+        editorFragment().openInNoteFind()
+        val findBar = editorFragment().requireView().findViewById<View>(R.id.search_match_bar)
+        assertEquals(View.VISIBLE, findBar.visibility)
+
+        editorFragment().setNote("another-note", null)
+        waitUntil("the pane shows the other note") { editorText() == "Another note" }
+
+        assertEquals(View.GONE, findBar.visibility)
+    }
+
     private fun editorFragment(): NoteEditorFragment =
         controller.get().supportFragmentManager.findFragmentByTag(NotesActivity.TAG_NOTE_EDITOR) as NoteEditorFragment
 

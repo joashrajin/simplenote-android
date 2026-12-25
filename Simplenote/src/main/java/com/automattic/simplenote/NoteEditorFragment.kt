@@ -1797,6 +1797,9 @@ class NoteEditorFragment :
             saveNote()
         }
         setMatchOffsets(matchOffsets)
+        if (mNote != null && mNote?.simperiumKey != noteID) {
+            mTwoPaneFindController?.onNoteLeft()
+        }
         if (mTwoPaneFindController?.isInteractiveQueryActive() != true) {
             if (matchOffsets != null) {
                 mTwoPaneFindController?.resetStaticMatchOffsets(matchOffsets, scrollToCurrent = false)

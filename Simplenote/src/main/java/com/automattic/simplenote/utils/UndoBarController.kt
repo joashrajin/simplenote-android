@@ -21,18 +21,32 @@ import com.automattic.simplenote.R
 import com.google.android.material.snackbar.Snackbar
 
 class UndoBarController(private val undoListener: UndoListener?) {
-    var deletedNoteIds: List<String>? = null
+    enum class UndoAction {
+        RESTORE_TRASHED,
+        TRASH_RESTORED,
+    }
 
-    fun showUndoBar(view: View?, message: CharSequence) {
+    var deletedNoteIds: List<String>? = null
+    var undoAction: UndoAction = UndoAction.RESTORE_TRASHED
+
+    @JvmOverloads
+    fun showUndoBar(
+        view: View?,
+        message: CharSequence,
+        action: UndoAction = UndoAction.RESTORE_TRASHED,
+    ) {
         if (view == null) return
 
+        undoAction = action
         val snapshotIds = deletedNoteIds?.toList()
+        val snapshotAction = action
 
         Snackbar
             .make(view, message, Snackbar.LENGTH_LONG)
             .setAction(R.string.undo) {
                 if (undoListener != null) {
                     deletedNoteIds = snapshotIds
+                    undoAction = snapshotAction
                     undoListener.onUndo()
                 }
             }

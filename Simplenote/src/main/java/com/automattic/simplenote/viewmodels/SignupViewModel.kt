@@ -22,6 +22,9 @@ class SignupViewModel : ViewModel() {
     private val _signupUiState = MutableLiveData<SignupUiState>(SignupUiState.Waiting)
     val signupUiState: LiveData<SignupUiState> get() = _signupUiState
 
+    // Not saved in the instance state: a request does not survive the process.
+    var isResending = false
+
     fun signup(email: String, request: Request) {
         AccountNetworkUtils.createClient()
             .newCall(request)

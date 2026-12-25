@@ -5,7 +5,6 @@ import android.content.Context
 import com.automattic.simplenote.models.Account
 import com.automattic.simplenote.models.ChangeThreadWrites
 import com.automattic.simplenote.models.Note
-import com.automattic.simplenote.models.NoteCountIndexer
 import com.automattic.simplenote.models.NoteTagger
 import com.automattic.simplenote.models.NoteWriteQueue
 import com.automattic.simplenote.models.Preferences
@@ -23,11 +22,11 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Owns the Simperium bucket graph. One constructor reproduces the wiring order the buckets had in
- * [Simplenote.onCreate], which the cross-bucket listeners make order-sensitive — the notes bucket
- * must exist before the tag schema indexes it, and the NoteTagger can only be registered once the
- * tags bucket exists — so the bidirectional notes/tags wiring can never be split across providers.
- * Construction must happen on the main thread before any activity, worker, or widget code runs;
- * Hilt guarantees this by injecting the holder into [Simplenote] at the top of its onCreate.
+ * [Simplenote.onCreate], which the cross-bucket listener makes order-sensitive — [NoteTagger] can
+ * only be registered on the notes bucket once the tags bucket exists — so the notes/tags wiring
+ * cannot be split across providers. Construction must happen on the main thread before any
+ * activity, worker, or widget code runs; Hilt guarantees this by injecting the holder into
+ * [Simplenote] at the top of its onCreate.
  */
 class SimperiumBuckets internal constructor(
     context: Context,
@@ -84,12 +83,9 @@ class SimperiumBuckets internal constructor(
             // After the restored keys, which change no sync time, so that nothing is written for them.
             noteSyncTimes.setPersistence(syncTimePersister)
             loadFuture = syncTimePersister.loadAsync(noteSyncTimes::mergeLoadedSyncTimes)
-            val tagSchema = Tag.Schema()
-            tagSchema.addIndex(NoteCountIndexer(notes))
-            tags = simperium.bucket(tagSchema)
+            tags = simperium.bucket(Tag.Schema())
             preferences = simperium.bucket(Preferences.Schema())
             account = simperium.bucket(Account.Schema())
-            // Every time a note changes or is deleted we need to reindex the tag counts
             notes.addListener(NoteTagger(tags))
         } catch (e: BucketNameInvalid) {
             if (ownsExecutor) {

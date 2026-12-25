@@ -7,9 +7,8 @@ import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.annotation.StringRes
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.automattic.simplenote.compose.AddCollaboratorDialog
 import com.automattic.simplenote.compose.CollaboratorsScreen
 import com.automattic.simplenote.compose.RemoveCollaboratorDialog
@@ -24,11 +23,11 @@ import com.automattic.simplenote.viewmodels.CollaboratorsViewModel.UiState
 import dagger.hilt.android.AndroidEntryPoint
 
 /**
- * First Compose screen conversion: the window is a single ComposeView hosting
- * [CollaboratorsScreen] under [SimplenoteTheme]. The frozen ViewModels are untouched — uiState
- * renders through observeAsState() inside the screen, while both SingleLiveEvent streams stay
- * observed here, exactly as the View world did: toasts, finish/navigate, and the visibility of
- * the two dialogs (add + remove-confirm), which compose over the screen from activity-held state.
+ * Compose screen hosting [CollaboratorsScreen] under [SimplenoteTheme].
+ *
+ * Dialog state for both add and remove confirmation lives in [AddCollaboratorViewModel] and
+ * [CollaboratorsViewModel] (backed by SavedStateHandle) so open dialogs survive configuration
+ * changes. SingleLiveEvent streams are observed here for haptics, toasts, and finish/navigate.
  *
  * Edge to edge is unchanged: ThemedAppCompatActivity.onCreate applies
  * SystemBarUtils.applyEdgeToEdge, and the Scaffold inside [CollaboratorsScreen] consumes
@@ -38,24 +37,6 @@ import dagger.hilt.android.AndroidEntryPoint
 class CollaboratorsActivity : ThemedAppCompatActivity() {
     private val viewModel: CollaboratorsViewModel by viewModels()
     private val addCollaboratorViewModel: AddCollaboratorViewModel by viewModels()
-
-    // The AddCollaboratorFragment used to be scoped to its own show; its replacement dialog's
-    // visibility and inline error live here so the SingleLiveEvent streams (whose observers
-    // cannot be unregistered per-dialog) are observed exactly once, for the activity's lifetime.
-    private var addCollaboratorDialog by mutableStateOf<AddCollaboratorDialogState?>(null)
-    private var collaboratorToRemove by mutableStateOf<String?>(null)
-
-    private data class AddCollaboratorDialogState(
-        val noteId: String,
-        @StringRes val errorRes: Int? = null,
-        /**
-         * True from Accept until the ViewModel answers. The valid path suspends on IO, so a late
-         * CollaboratorAdded/Close/NoteDeleted/NoteInTrash could otherwise dismiss a fresh dialog
-         * the user reopened after cancelling; a reopened dialog starts false, so stale
-         * dismiss-class events are ignored.
-         */
-        val submitting: Boolean = false,
-    )
 
     companion object {
         const val NOTE_ID_ARG = "note_id"
@@ -75,28 +56,29 @@ class CollaboratorsActivity : ThemedAppCompatActivity() {
 
         setContent {
             SimplenoteTheme {
+                val addCollaboratorDialog by addCollaboratorViewModel.dialogState.collectAsState()
+                val collaboratorToRemove by viewModel.collaboratorToRemove.collectAsState()
+
                 CollaboratorsScreen(viewModel)
 
                 addCollaboratorDialog?.let { dialog ->
                     AddCollaboratorDialog(
+                        collaborator = dialog.email,
                         errorRes = dialog.errorRes,
-                        onTextChanged = { clearAddCollaboratorError() },
-                        onAddCollaborator = { collaborator ->
-                            addCollaboratorDialog = addCollaboratorDialog?.copy(submitting = true)
-                            addCollaboratorViewModel.addCollaborator(dialog.noteId, collaborator)
-                        },
-                        onDismiss = { addCollaboratorDialog = null },
+                        onTextChanged = addCollaboratorViewModel::onEmailChanged,
+                        onAddCollaborator = { addCollaboratorViewModel.submit() },
+                        onDismiss = addCollaboratorViewModel::dismissDialog,
                     )
                 }
 
                 collaboratorToRemove?.let { collaborator ->
                     RemoveCollaboratorDialog(
+                        collaborator = collaborator,
                         onConfirm = {
                             HapticFeedbackUtils.performConfirm(window.decorView)
-                            collaboratorToRemove = null
-                            viewModel.removeCollaborator(collaborator)
+                            viewModel.confirmRemoveCollaborator()
                         },
-                        onDismiss = { collaboratorToRemove = null },
+                        onDismiss = viewModel::dismissRemoveCollaboratorDialog,
                     )
                 }
             }
@@ -133,47 +115,31 @@ class CollaboratorsActivity : ThemedAppCompatActivity() {
 
         viewModel.event.observe(this) { event ->
             when (event) {
-                is Event.AddCollaboratorEvent ->
-                    addCollaboratorDialog = AddCollaboratorDialogState(event.noteId)
+                is Event.AddCollaboratorEvent -> addCollaboratorViewModel.openDialog(event.noteId)
                 is Event.LongAddCollaboratorEvent -> showLongPressToast(R.string.add_collaborator)
                 is Event.LongRemoveCollaboratorEvent -> showLongPressToast(R.string.remove_collaborator)
-                is Event.RemoveCollaboratorEvent -> collaboratorToRemove = event.collaborator
+                is Event.RemoveCollaboratorEvent -> Unit
                 Event.CloseCollaboratorsEvent -> finish()
             }
         }
 
         addCollaboratorViewModel.event.observe(this) { event ->
             when (event) {
-                AddCollaboratorViewModel.Event.CollaboratorAdded -> {
-                    if (addCollaboratorDialog?.submitting == true) {
-                        HapticFeedbackUtils.performConfirm(window.decorView)
-                        addCollaboratorDialog = null
-                    }
+                is AddCollaboratorViewModel.Event.CollaboratorAdded -> {
+                    HapticFeedbackUtils.performConfirm(window.decorView)
+                    val toastMessage = getString(R.string.tag_added_as_collaborator, event.collaborator)
+                    Toast.makeText(this, toastMessage, Toast.LENGTH_LONG).show()
                 }
                 AddCollaboratorViewModel.Event.Close,
                 AddCollaboratorViewModel.Event.NoteDeleted, // The uiState observer handles the note.
-                AddCollaboratorViewModel.Event.NoteInTrash -> {
-                    // Only a dialog with a submission in flight dismisses: a stale event arriving
-                    // after cancel-and-reopen (submitting == false) must not close the new dialog.
-                    if (addCollaboratorDialog?.submitting == true) {
-                        addCollaboratorDialog = null
-                    }
+                AddCollaboratorViewModel.Event.NoteInTrash -> Unit
+                AddCollaboratorViewModel.Event.InvalidCollaborator,
+                AddCollaboratorViewModel.Event.CollaboratorCurrentUser,
+                AddCollaboratorViewModel.Event.CollaboratorAlreadyExists -> {
+                    HapticFeedbackUtils.performReject(window.decorView)
                 }
-                AddCollaboratorViewModel.Event.InvalidCollaborator ->
-                    setAddCollaboratorError(R.string.invalid_collaborator)
-                AddCollaboratorViewModel.Event.CollaboratorCurrentUser ->
-                    setAddCollaboratorError(R.string.collaborator_is_current_user)
             }
         }
-    }
-
-    private fun setAddCollaboratorError(@StringRes errorRes: Int) {
-        HapticFeedbackUtils.performReject(window.decorView)
-        addCollaboratorDialog = addCollaboratorDialog?.copy(errorRes = errorRes, submitting = false)
-    }
-
-    private fun clearAddCollaboratorError() {
-        addCollaboratorDialog = addCollaboratorDialog?.copy(errorRes = null)
     }
 
     private fun showLongPressToast(@StringRes message: Int) {

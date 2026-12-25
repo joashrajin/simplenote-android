@@ -18,6 +18,8 @@ class SyncTimes<T : Syncable> private constructor(
     private val unsyncedKeys = HashSet<String?>()
     // Removed elsewhere. Simperium keeps a sent change of one and reports it with its queue. Guarded by unsyncedKeys.
     private val removedKeys = HashSet<String?>()
+    // Queued before a logout. Simperium's reset keeps them in memory and reports them again. Guarded by unsyncedKeys.
+    private val leftoverKeys = HashSet<String?>()
     private var reportedKeys: Set<String?> = emptySet()
     private val listeners = CopyOnWriteArraySet<SyncTimeListener>()
 
@@ -147,6 +149,11 @@ class SyncTimes<T : Syncable> private constructor(
         }
 
         override fun onDeleteObject(bucket: Bucket<T>?, syncable: T) {
+            // Its deletion is queued, and reported, just before this.
+            val isBack = synchronized(unsyncedKeys) {
+                leftoverKeys.remove(syncable.simperiumKey) && count(syncable.simperiumKey)
+            }
+            if (isBack) notifyUpdate(syncable.simperiumKey)
             removeSyncTime(syncable.simperiumKey)
             notifyRemove(syncable.simperiumKey)
         }
@@ -156,7 +163,7 @@ class SyncTimes<T : Syncable> private constructor(
 
             synchronized(unsyncedKeys) {
                 reportedKeys = entityIds.toHashSet()
-                val queued = entityIds - removedKeys
+                val queued = entityIds - removedKeys - leftoverKeys
                 for (entityId in unsyncedKeys) {
                     if (!queued.contains(entityId)) {
                         changed.add(entityId)
@@ -183,7 +190,10 @@ class SyncTimes<T : Syncable> private constructor(
             // A logout empties the bucket and its queue.
             if (type == Bucket.ChangeType.RESET) {
                 resetSyncTimes()
-                synchronized(unsyncedKeys) { removedKeys.clear() }
+                synchronized(unsyncedKeys) {
+                    leftoverKeys.addAll(reportedKeys)
+                    removedKeys.clear()
+                }
                 onLocalQueueChange(bucket, emptySet())
                 return
             }
@@ -201,7 +211,10 @@ class SyncTimes<T : Syncable> private constructor(
                 }
                 notifyRemove(entityId)
             } else {
-                synchronized(unsyncedKeys) { removedKeys.remove(entityId) }
+                synchronized(unsyncedKeys) {
+                    removedKeys.remove(entityId)
+                    leftoverKeys.remove(entityId)
+                }
                 updateSyncTime(entityId)
                 notifyUpdate(entityId)
             }
@@ -209,9 +222,11 @@ class SyncTimes<T : Syncable> private constructor(
 
         override fun onSaveObject(bucket: Bucket<T>?, syncable: T?) {
             val key = syncable?.simperiumKey ?: return
-            // Saved here again after its removal. The queue was reported just before, and may have dropped it since.
+            // Saved here again after its removal or a logout.
             val isBack = synchronized(unsyncedKeys) {
-                removedKeys.remove(key) && key in reportedKeys && unsyncedKeys.add(key)
+                val wasRemoved = removedKeys.remove(key)
+                val wasLeftover = leftoverKeys.remove(key)
+                (wasRemoved || wasLeftover) && count(key)
             }
             if (isBack) notifyUpdate(key)
         }
@@ -222,6 +237,9 @@ class SyncTimes<T : Syncable> private constructor(
             notifyUpdate(noteId)
         }
     }
+
+    // The queue was reported just before the callback, and may have dropped the key since. Holds unsyncedKeys' lock.
+    private fun count(key: String?): Boolean = key in reportedKeys && unsyncedKeys.add(key)
 
     interface SyncTimeListener {
         fun onRemove(entityId: String?)

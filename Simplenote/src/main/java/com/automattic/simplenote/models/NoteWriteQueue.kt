@@ -6,11 +6,13 @@ import android.database.sqlite.SQLiteException
 import android.util.Log
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.carryEdits
+import com.automattic.simplenote.utils.withEntryChanges
 import com.simperium.client.Bucket
 import com.simperium.client.Bucket.ChangeType
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Ghost
 import com.simperium.client.Query
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.concurrent.CancellationException
@@ -36,7 +38,8 @@ interface ChangeThreadWrites {
  * note's next write once it reports the last one; saves made meanwhile become one. [newest] is the saved copy that
  * isn't stored yet. Thread-safe. The bucket is never called with the lock held.
  *
- * It also merges a change from another device with the note's unsent text by line, as the editor does for an open note.
+ * It also merges a change from another device with the note's unsent text by line, as the editor does for an open note,
+ * and with its unsent tags and system tags entry by entry.
  */
 class NoteWriteQueue private constructor(
     private val bucket: Bucket<Note>,
@@ -62,6 +65,8 @@ class NoteWriteQueue private constructor(
     private val writes = HashMap<String, Writes>()
     private val deletedKeys = HashSet<String>()
 
+    private val storedActions = ArrayList<() -> Unit>()
+
     // Deleted before the bucket downloaded its index, which can store a note again without a report.
     private val keysBeforeIndex = HashSet<String>()
 
@@ -80,9 +85,28 @@ class NoteWriteQueue private constructor(
     internal fun allNewest(): List<Note> =
         synchronized(lock) { writes.values.mapNotNull { it.newest } }.map { it.copy() }
 
+    /** The keys of the notes [allNewest] gives. */
+    internal fun newestKeys(): List<String> =
+        synchronized(lock) { writes.filterValues { it.newest != null }.keys.toList() }
+
     /** Whether a change to a note isn't stored yet, so that the bucket can't tell it has to be synced. */
     internal fun hasUnstoredChanges(): Boolean = synchronized(lock) {
         writes.values.any { it.isDeletePending || it.newest?.isSaveWithNothingToSync == false }
+    }
+
+    /**
+     * Runs [action] once no save is waiting to be stored: now, or on the bucket's thread that stores the last one.
+     * A logout drops it.
+     */
+    internal fun whenAllStored(action: () -> Unit) {
+        synchronized(lock) {
+            if (writes.values.any { it.newest != null }) {
+                storedActions.add(action)
+                return
+            }
+        }
+
+        action()
     }
 
     /** Whether [key] was deleted here and can't have come back. False when that isn't certain. */
@@ -187,6 +211,7 @@ class NoteWriteQueue private constructor(
                     // Logging out: these belong to the account that is gone, and the bucket won't report the ones it
                     // has, which BackgroundWrites discards.
                     writes.clear()
+                    storedActions.clear()
                     deletedKeys.clear()
                     keysBeforeIndex.clear()
                 }
@@ -199,16 +224,23 @@ class NoteWriteQueue private constructor(
     /**
      * The bucket merged a change from another device into [note] and is about to store [properties]. It merges
      * character by character, which drops one side's word where both changed it and can put words inside other words,
-     * so the text is merged again from both sides.
+     * so the text is merged again from both sides, unless the editor's went into it: then the editor does that.
+     * It also takes a list from one side whole, so the lists are merged again entry by entry.
      */
     internal fun mergeByLine(note: Note, properties: JSONObject) {
         val base = note.takeMergeBase() ?: return
-        val ours = note.content
-        properties.put(Note.CONTENT_PROPERTY, mergedContent(note, base, ours))
+        val areListsEdited = mergeEntries(base, note, properties)
+        var isTextEdited = false
 
-        // The server can have this text already, in a change it has yet to answer. It then merges that itself, and the
-        // answer only updates the synced copy here. So the text has to be sent again.
-        if (ours != base.content) {
+        if (!note.isTextFromEditor) {
+            val ours = note.content
+            properties.put(Note.CONTENT_PROPERTY, mergedContent(note, base, ours))
+            isTextEdited = ours != base.content
+        }
+
+        // The server can have these edits already, in a change it has yet to answer. It then merges that itself, and
+        // the answer only updates the synced copy here. So the note has to be sent again.
+        if (areListsEdited || isTextEdited) {
             changeThreadWrites?.sendAgainIfUnanswered(bucket, note.simperiumKey)
         }
     }
@@ -217,10 +249,11 @@ class NoteWriteQueue private constructor(
     private fun mergeIfTheBucketCouldNot(key: String?) {
         val note = merging.get()?.takeIf { it.simperiumKey == key } ?: return
         merging.remove()
-        val base = note.takeMergeBase() ?: return
+        val base = note.takeMergeBase()?.takeUnless { note.isTextFromEditor } ?: return
         val unstored = newest(note.simperiumKey)
         val local = unstored ?: note
         local.content = mergedContent(note, base, local.content)
+        mergeEntries(base, local, local.diffableValue, note.syncedGhost)
 
         if (unstored != null || changeThreadWrites == null) {
             local.save()
@@ -231,12 +264,33 @@ class NoteWriteQueue private constructor(
         }
     }
 
-    // Null if no change was applied to this note, if it is being deleted here, or if the editor's text went into it:
-    // then the editor merges.
+    /**
+     * Puts into [into] the lists of [theirs] with what was added to and removed from them in [note] since [base].
+     * Returns whether anything was.
+     */
+    private fun mergeEntries(base: Ghost, note: Note, into: JSONObject, theirs: Ghost? = note.syncedGhost): Boolean {
+        val remote = theirs?.diffableValue ?: return false
+        var isEdited = false
+
+        for (name in listOf(Note.TAGS_PROPERTY, Note.SYSTEM_TAGS_PROPERTY)) {
+            val ours = note.diffableValue.optJSONArray(name) ?: continue
+            val before = base.diffableValue.optJSONArray(name) ?: JSONArray()
+            val entries = withEntryChanges(remote.optJSONArray(name) ?: JSONArray(), before, ours)
+            isEdited = isEdited || ours.toString() != before.toString()
+            // A list that the server's copy lacks is not added empty, which would be sent.
+            if (remote.has(name) || entries.length() > 0) {
+                into.put(name, entries)
+            }
+        }
+
+        return isEdited
+    }
+
+    // Null if no change was applied to this note, or if it is being deleted here.
     private fun Note.takeMergeBase(): Ghost? {
         val base = mergeBase?.takeIf { it !== syncedGhost } ?: return null
         mergeBase = null
-        return base.takeUnless { isTextFromEditor || hasDeleted(simperiumKey) }
+        return base.takeUnless { hasDeleted(simperiumKey) }
     }
 
     /** [ours] and the server's text put together, or the server's if they clash, with [ours] kept in a new note. */
@@ -271,6 +325,16 @@ class NoteWriteQueue private constructor(
 
         if (next != null) {
             handOver(next.handedOver, next.isDelete)
+        }
+
+        takeStoredActions().forEach { it() }
+    }
+
+    private fun takeStoredActions(): List<() -> Unit> = synchronized(lock) {
+        if (writes.values.any { it.newest != null }) {
+            emptyList()
+        } else {
+            storedActions.toList().also { storedActions.clear() }
         }
     }
 
@@ -350,6 +414,11 @@ class NoteWriteQueue private constructor(
             schema.writeQueue = queue
         }
     }
+}
+
+/** See [NoteWriteQueue.whenAllStored]. */
+fun Bucket<Note>.whenAllStored(action: () -> Unit) {
+    (schema as? Note.Schema)?.writeQueue?.whenAllStored(action) ?: action()
 }
 
 internal val Ghost?.content: String
@@ -497,6 +566,10 @@ fun Bucket<Note>.hasDeleted(key: String): Boolean = (schema as? Note.Schema)?.wr
 
 /** Copies of the saves that aren't stored yet, the newest of each note. */
 internal fun Bucket<Note>.getAllUnstored(): List<Note> = (schema as? Note.Schema)?.writeQueue?.allNewest().orEmpty()
+
+/** The keys of the notes that have a save which isn't stored yet. */
+internal fun Bucket<Note>.getUnstoredKeys(): List<String> =
+    (schema as? Note.Schema)?.writeQueue?.newestKeys().orEmpty()
 
 /** Whether a save or delete of a note isn't stored yet. */
 fun Bucket<Note>.hasUnstoredChanges(): Boolean = (schema as? Note.Schema)?.writeQueue?.hasUnstoredChanges() == true

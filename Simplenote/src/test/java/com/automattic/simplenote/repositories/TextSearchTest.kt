@@ -302,6 +302,94 @@ class TextSearchTest {
         assertTrue(stopped.await(0, TimeUnit.SECONDS))
     }
 
+    @Test
+    fun interlinkSuggestionsStripsNoteDataLimitsRowsAndPreservesPinnedFirstOrder() = runBlocking {
+        val result = repository.interlinkSuggestions("Title", SortOrder.MODIFIED_DESC) as NoteQueryResult.Notes
+
+        val suggestions = result.cursor.use { cursor ->
+            assertEquals(SimperiumNotesRepository.INTERLINK_SUGGESTIONS_LIMIT, cursor.count)
+            val titleColumn = cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME)
+            val keyColumn = cursor.getColumnIndexOrThrow(Note.KEY_PROPERTY)
+            buildList {
+                while (cursor.moveToNext()) {
+                    add(cursor.getString(keyColumn).replace("note", "") to cursor.getString(titleColumn))
+                }
+            }
+        }
+
+        val interlinkSql = statements.last { "LIKE" in it }
+        assertFalse("Expected objects.data to be stripped: $interlinkSql", "object_data" in interlinkSql)
+        assertFalse("Expected objects.data to be stripped: $interlinkSql", "objects.data" in interlinkSql)
+        assertTrue(
+            "Expected LIMIT ${SimperiumNotesRepository.INTERLINK_SUGGESTIONS_LIMIT}: $interlinkSql",
+            "LIMIT ${SimperiumNotesRepository.INTERLINK_SUGGESTIONS_LIMIT}" in interlinkSql
+        )
+
+        val expectedQuery = bucket.query()
+        expectedQuery.include(Note.PINNED_INDEX_NAME)
+        expectedQuery.include(Note.TITLE_INDEX_NAME)
+        expectedQuery.where(Note.DELETED_PROPERTY, com.simperium.client.Query.ComparisonType.NOT_EQUAL_TO, true)
+        expectedQuery.where(Note.TITLE_INDEX_NAME, com.simperium.client.Query.ComparisonType.LIKE, "%Title%")
+        expectedQuery.order(Note.PINNED_INDEX_NAME, com.simperium.client.Query.SortType.DESCENDING)
+        expectedQuery.order(Note.MODIFIED_INDEX_NAME, com.simperium.client.Query.SortType.DESCENDING)
+        val expected = expectedQuery.execute().use { cursor ->
+            val titleColumn = cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME)
+            val keyColumn = cursor.getColumnIndexOrThrow(Note.KEY_PROPERTY)
+            buildList {
+                while (cursor.moveToNext() && size < SimperiumNotesRepository.INTERLINK_SUGGESTIONS_LIMIT) {
+                    add(cursor.getString(keyColumn).replace("note", "") to cursor.getString(titleColumn))
+                }
+            }
+        }
+
+        assertEquals(expected, suggestions)
+    }
+
+    @Test
+    fun interlinkSuggestionsReadsTitleAndKeyOnLongNotesWithoutCursorWindowFailure() = runBlocking {
+        val note = bucket.newObject("long-interlink")
+        note.content = "Long interlink target\n" + "a very long tail ".repeat(200_000)
+        note.save()
+        waitUntil("the long note is stored") { bucket.count() == NOTES + 2 }
+
+        val result = repository.interlinkSuggestions("Long interlink target", SortOrder.MODIFIED_DESC)
+            as NoteQueryResult.Notes
+
+        result.cursor.use { cursor ->
+            assertEquals(1, cursor.count)
+            assertTrue(cursor.moveToFirst())
+            assertEquals(
+                "Long interlink target",
+                cursor.getString(cursor.getColumnIndexOrThrow(Note.TITLE_INDEX_NAME))
+            )
+            assertEquals(
+                "long-interlink",
+                cursor.getString(cursor.getColumnIndexOrThrow(Note.KEY_PROPERTY)).replace("note", "")
+            )
+        }
+    }
+
+    @Test
+    fun interlinkSuggestionsCancelledAsRowsArriveClosesCursor() {
+        val caller = QueuedDispatcher()
+        val io = QueuedDispatcher()
+        val queued = repositoryOver(io) { SearchStatements(database, Note.BUCKET_NAME, Note.Schema()) }
+        cursors.clear()
+        var isReceived = false
+        val read = CoroutineScope(caller).launch {
+            queued.interlinkSuggestions("Title", SortOrder.MODIFIED_DESC)
+            isReceived = true
+        }
+        caller.runAll()
+        io.runAll()
+        read.cancel()
+        caller.runAll()
+
+        assertFalse(isReceived)
+        assertTrue(cursors.isNotEmpty())
+        assertTrue(cursors.all { it.isClosed })
+    }
+
     private fun forgetSyncedCopy(key: String) =
         ReflectionHelpers.getField<GhostStorageProvider>(bucket, "mGhostStore").deleteGhost(bucket, key)
 

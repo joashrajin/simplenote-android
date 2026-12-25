@@ -287,6 +287,7 @@ class NoteEditorFragment :
     private var mNoteEditorStreams: NoteEditorStreams? = null
     private var mTextVersion: Long = 0L
     private var mLinksDirty = false
+    @Volatile
     private var mHasActiveView = false
 
     @VisibleForTesting
@@ -568,23 +569,31 @@ class NoteEditorFragment :
                     return null
                 }
 
+                val currentContext = context ?: return null
                 val sortOrder = SortOrder.fromPreference(
-                    PrefUtils.getIntPref(requireContext(), PrefUtils.PREF_SORT_ORDER)
+                    PrefUtils.getIntPref(currentContext, PrefUtils.PREF_SORT_ORDER)
                 )
-                val result = mNoteEditorStreams!!.interlinkSuggestions(filter.toString(), sortOrder)
+                val result = mNoteEditorStreams?.interlinkSuggestions(filter.toString(), sortOrder)
 
                 if (result !is NoteQueryResult.Notes) {
                     return null
                 }
 
                 val cursor: Cursor = result.cursor
+                val viewContext = context
+                if (viewContext == null || !mHasActiveView) {
+                    cursor.close()
+                    return null
+                }
 
-                val heightAutocomplete = DisplayUtils.dpToPx(requireContext(), cursor.count * 48)
-                val heightDisplay = DisplayUtils.getDisplayPixelSize(requireContext()).y
+                val heightAutocomplete = DisplayUtils.dpToPx(viewContext, cursor.count * 48)
+                val heightDisplay = DisplayUtils.getDisplayPixelSize(viewContext).y
                 val heightDropdown = minOf(heightDisplay / 4, heightAutocomplete)
 
                 mActivity.runOnUiThread {
-                    mContentEditText!!.dropDownHeight = heightDropdown
+                    if (mHasActiveView) {
+                        mContentEditText?.dropDownHeight = heightDropdown
+                    }
                 }
                 return cursor
             }

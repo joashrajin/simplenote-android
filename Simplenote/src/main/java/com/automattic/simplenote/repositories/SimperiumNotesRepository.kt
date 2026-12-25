@@ -79,8 +79,10 @@ class SimperiumNotesRepository @Inject constructor(
         }
     }
 
-    private fun execute(request: NoteSearchRequest, signal: CancellationSignal): Bucket.ObjectCursor<Note> {
-        val query = searchQueryBuilder.build(notesBucket, request)
+    private fun execute(request: NoteSearchRequest, signal: CancellationSignal): Bucket.ObjectCursor<Note> =
+        execute(searchQueryBuilder.build(notesBucket, request), signal)
+
+    private fun execute(query: Query<Note>, signal: CancellationSignal): Bucket.ObjectCursor<Note> {
         val statements = searchDatabase.statements()
         return if (statements == null) {
             query.execute()
@@ -223,7 +225,8 @@ class SimperiumNotesRepository @Inject constructor(
                 query.where(Note.TITLE_INDEX_NAME, Query.ComparisonType.LIKE, "%$titleFilter%")
                 query.order(Note.PINNED_INDEX_NAME, Query.SortType.DESCENDING)
                 applySortOrder(query, sort)
-                val queryCursor = query.execute()
+                query.limit(INTERLINK_SUGGESTIONS_LIMIT)
+                val queryCursor = execute(query, CancellationSignal())
                 cursor = queryCursor
                 // Fill on the IO dispatcher, matching the legacy background filter thread.
                 queryCursor.count
@@ -467,6 +470,10 @@ class SimperiumNotesRepository @Inject constructor(
 
     private fun referenceCount(key: String, content: String): Int =
         Regex(SIMPLENOTE_LINK_PREFIX + key).findAll(content).count()
+
+    companion object {
+        internal const val INTERLINK_SUGGESTIONS_LIMIT = 50
+    }
 }
 
 private const val KEY_COLUMN = "object_key"

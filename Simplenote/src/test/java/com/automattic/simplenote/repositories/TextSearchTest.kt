@@ -370,31 +370,6 @@ class TextSearchTest {
     }
 
     @Test
-    fun cancellingInterlinkSuggestionsStopsItsStatement() = runBlocking {
-        val asked = CountDownLatch(1)
-        val stopped = CountDownLatch(1)
-        val mockStatements = mock<SearchStatements<Note>> {
-            on { allRows(any(), any()) } doAnswer { invocation ->
-                val signal = invocation.getArgument<CancellationSignal>(1)
-                asked.countDown()
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                while (!signal.isCanceled && System.nanoTime() < deadline) Thread.sleep(10)
-                if (signal.isCanceled) stopped.countDown()
-                throw OperationCanceledException()
-            }
-        }
-        val reading = launch(Dispatchers.Default) {
-            repositoryOver { mockStatements }.interlinkSuggestions("Title", SortOrder.MODIFIED_DESC)
-        }
-        assertTrue(asked.await(10, TimeUnit.SECONDS))
-
-        reading.cancel()
-        reading.join()
-
-        assertTrue(stopped.await(0, TimeUnit.SECONDS))
-    }
-
-    @Test
     fun interlinkSuggestionsCancelledAsRowsArriveClosesCursor() {
         val caller = QueuedDispatcher()
         val io = QueuedDispatcher()

@@ -1239,7 +1239,6 @@ class NoteEditorFragment :
         mIsMarkdownDirty = true
         mHasActiveView = false
         cancelLinkifyJob()
-        mNoteEditorStreams?.cancelInterlinkSuggestions()
         // The link's action bar belongs to the activity, which can stay when this editor goes.
         mActionMode?.finish()
         mKeyboardCommitHandler.removeCallbacks(mKeyboardCommitRunnable)
@@ -2166,7 +2165,6 @@ class NoteEditorFragment :
     }
 
     override fun onTextChanged(charSequence: CharSequence, start: Int, before: Int, count: Int) {
-        mNoteEditorStreams?.cancelInterlinkSuggestions()
         mIsMarkdownDirty = true
         mHasTypedSinceShown = true
         markLinksDirty()

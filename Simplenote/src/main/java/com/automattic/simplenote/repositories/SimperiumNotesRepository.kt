@@ -26,19 +26,16 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,7 +44,6 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.text.ParseException
 import java.util.Calendar
-import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
@@ -157,32 +153,21 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     // Cancelling stops the statement inside the database, so that the next search doesn't wait for this one.
-    private suspend fun <T> cancellingQuery(block: (CancellationSignal) -> T): T {
+    private suspend fun <T> cancellingQuery(block: (CancellationSignal) -> T): T = coroutineScope {
         val signal = CancellationSignal()
-        val finished = AtomicBoolean(false)
-        val cancelWatcher = CoroutineScope(currentCoroutineContext() + Dispatchers.Unconfined)
-            .launch(start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    awaitCancellation()
-                } finally {
-                    if (!finished.get()) {
-                        signal.cancel()
-                    }
-                }
+        val result = async(ioDispatcher) {
+            try {
+                block(signal)
+            } catch (exception: OperationCanceledException) {
+                throw CancellationException("The query was cancelled").apply { initCause(exception) }
             }
-        return try {
-            withContext(ioDispatcher) {
-                try {
-                    block(signal)
-                } catch (exception: OperationCanceledException) {
-                    throw CancellationException("The query was cancelled").apply { initCause(exception) }
-                } finally {
-                    finished.set(true)
-                }
-            }
+        }
+        try {
+            result.await()
         } finally {
-            finished.set(true)
-            cancelWatcher.cancel()
+            if (!result.isCompleted) {
+                signal.cancel()
+            }
         }
     }
 
@@ -232,7 +217,7 @@ class SimperiumNotesRepository @Inject constructor(
     override suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult {
         var cursor: Bucket.ObjectCursor<Note>? = null
         return try {
-            val result = cancellingQuery { signal ->
+            val result = withContext(ioDispatcher) {
                 val query = notesBucket.query()
                 query.include(Note.PINNED_INDEX_NAME)
                 query.include(Note.TITLE_INDEX_NAME)
@@ -241,10 +226,11 @@ class SimperiumNotesRepository @Inject constructor(
                 query.order(Note.PINNED_INDEX_NAME, Query.SortType.DESCENDING)
                 applySortOrder(query, sort)
                 query.limit(INTERLINK_SUGGESTIONS_LIMIT)
-                val queryCursor = execute(query, signal)
+                val queryCursor = execute(query, CancellationSignal())
                 cursor = queryCursor
                 // Fill on the IO dispatcher, matching the legacy background filter thread.
                 queryCursor.count
+                ensureActive()
                 NoteQueryResult.Notes(queryCursor, null)
             }
             cursor = null

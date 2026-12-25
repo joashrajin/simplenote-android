@@ -20,18 +20,15 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The coroutine seam between the Java editor classes — NoteEditorFragment, NoteEditorActivity,
@@ -55,7 +52,6 @@ class NoteEditorStreams @JvmOverloads constructor(
     @Volatile
     private var changeCollection: Job? = null
     private var linkifyJob: Job? = null
-    private val interlinkJob = AtomicReference<Job?>(null)
 
     fun loadNote(key: String, onLoaded: Consumer<Note?>) {
         scope.launch {
@@ -159,26 +155,9 @@ class NoteEditorStreams @JvmOverloads constructor(
      * Blocking bridge for the editor's link-autocomplete CursorAdapter, whose
      * runQueryOnBackgroundThread contract is a synchronous return on the filter's background
      * thread — the one caller that cannot take a Main callback. Never call on Main.
-     *
-     * Returns null if cancelled by [cancelInterlinkSuggestions], a newer call, or [scope] teardown.
      */
-    fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult? {
-        val job = SupervisorJob(scope.coroutineContext[Job])
-        interlinkJob.getAndSet(job)?.cancel()
-        return try {
-            runBlocking(job) {
-                notesRepository.interlinkSuggestions(titleFilter, sort)
-            }
-        } catch (_: CancellationException) {
-            null
-        } finally {
-            interlinkJob.compareAndSet(job, null)
-            job.complete()
-        }
-    }
-
-    fun cancelInterlinkSuggestions() {
-        interlinkJob.getAndSet(null)?.cancel()
+    fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult = runBlocking {
+        notesRepository.interlinkSuggestions(titleFilter, sort)
     }
 
     /**

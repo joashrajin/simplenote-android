@@ -10,7 +10,8 @@ import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.simperium.client.Bucket
-import kotlinx.coroutines.CancellationException
+import java.util.Calendar
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -27,18 +28,10 @@ import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.kotlin.mock
-import java.util.Calendar
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.concurrent.thread
-import kotlin.coroutines.CoroutineContext
 
 /**
  * The AsyncTask-replacement semantics NoteEditorStreams carries for the editor: loads deliver on
@@ -263,105 +256,6 @@ class NoteEditorStreamsTest {
         val streams = NoteEditorStreams(repository, CoroutineScope(SupervisorJob()))
 
         assertSame(NoteQueryResult.InvalidQuery, streams.interlinkSuggestions("%", SortOrder.CONTENT_ASC))
-    }
-
-    @Test
-    fun cancelInterlinkSuggestionsCancelsInFlightQueryAndReturnsNull() {
-        val started = CountDownLatch(1)
-        val cancelled = AtomicBoolean(false)
-        repository.onInterlinkStarted = { started.countDown() }
-        repository.onInterlinkCancelled = { cancelled.set(true) }
-        repository.interlinkGate = CompletableDeferred()
-        val streams = NoteEditorStreams(repository, CoroutineScope(SupervisorJob()))
-        val result = AtomicReference<NoteQueryResult?>(NoteQueryResult.InvalidQuery)
-
-        val worker = thread {
-            result.set(streams.interlinkSuggestions("groc", SortOrder.MODIFIED_DESC))
-        }
-        assertTrue(started.await(5, TimeUnit.SECONDS))
-
-        streams.cancelInterlinkSuggestions()
-        worker.join(5_000)
-
-        assertFalse(worker.isAlive)
-        assertTrue(cancelled.get())
-        assertNull(result.get())
-    }
-
-    @Test
-    fun cancellingScopeCancelsInFlightInterlinkSuggestionsAndReturnsNull() {
-        val started = CountDownLatch(1)
-        val cancelled = AtomicBoolean(false)
-        repository.onInterlinkStarted = { started.countDown() }
-        repository.onInterlinkCancelled = { cancelled.set(true) }
-        repository.interlinkGate = CompletableDeferred()
-        val scope = CoroutineScope(SupervisorJob())
-        val streams = NoteEditorStreams(repository, scope)
-        val result = AtomicReference<NoteQueryResult?>(NoteQueryResult.InvalidQuery)
-
-        val worker = thread {
-            result.set(streams.interlinkSuggestions("groc", SortOrder.MODIFIED_DESC))
-        }
-        assertTrue(started.await(5, TimeUnit.SECONDS))
-
-        scope.cancel()
-        worker.join(5_000)
-
-        assertFalse(worker.isAlive)
-        assertTrue(cancelled.get())
-        assertNull(result.get())
-    }
-
-    @Test
-    fun interlinkSuggestionsCancelsSupersededInFlightQuery() {
-        val firstStarted = CountDownLatch(1)
-        val firstCancelled = AtomicBoolean(false)
-        val firstGate = CompletableDeferred<Unit>()
-        val secondResult = NoteQueryResult.Notes(mock(), null)
-        var calls = 0
-        repository.interlinkHandler = { filter, _ ->
-            calls++
-            if (filter == "first") {
-                firstStarted.countDown()
-                try {
-                    firstGate.await()
-                } catch (e: CancellationException) {
-                    firstCancelled.set(true)
-                    throw e
-                }
-                NoteQueryResult.InvalidQuery
-            } else {
-                secondResult
-            }
-        }
-        val streams = NoteEditorStreams(repository, CoroutineScope(SupervisorJob()))
-        val firstResult = AtomicReference<NoteQueryResult?>(NoteQueryResult.InvalidQuery)
-
-        val firstWorker = thread {
-            firstResult.set(streams.interlinkSuggestions("first", SortOrder.MODIFIED_DESC))
-        }
-        assertTrue(firstStarted.await(5, TimeUnit.SECONDS))
-
-        val second = streams.interlinkSuggestions("second", SortOrder.MODIFIED_DESC)
-        firstWorker.join(5_000)
-
-        assertFalse(firstWorker.isAlive)
-        assertTrue(firstCancelled.get())
-        assertNull(firstResult.get())
-        assertSame(secondResult, second)
-        assertEquals(2, calls)
-    }
-
-    @Test
-    fun interlinkSuggestionsReturnsNullImmediatelyWhenScopeAlreadyCancelled() {
-        val scope = CoroutineScope(SupervisorJob())
-        scope.cancel()
-        val streams = NoteEditorStreams(repository, scope)
-
-        val result = streams.interlinkSuggestions("groc", SortOrder.MODIFIED_DESC)
-
-        assertNull(result)
-        assertTrue(repository.operations.isEmpty())
     }
 
     @Test
@@ -711,10 +605,6 @@ class NoteEditorStreamsTest {
         var revisionsResult: RevisionsResult = RevisionsResult.Failure
         var references: List<NoteReference> = emptyList()
         var interlinkResult: NoteQueryResult = NoteQueryResult.InvalidQuery
-        var interlinkGate: CompletableDeferred<Unit>? = null
-        var onInterlinkStarted: () -> Unit = {}
-        var onInterlinkCancelled: () -> Unit = {}
-        var interlinkHandler: (suspend (String, SortOrder) -> NoteQueryResult)? = null
 
         private fun record(operation: String) {
             operations.add(operation)
@@ -763,14 +653,6 @@ class NoteEditorStreamsTest {
 
         override suspend fun interlinkSuggestions(titleFilter: String, sort: SortOrder): NoteQueryResult {
             record("interlinkSuggestions($titleFilter, $sort)")
-            interlinkHandler?.let { return it(titleFilter, sort) }
-            onInterlinkStarted()
-            try {
-                interlinkGate?.await()
-            } catch (e: CancellationException) {
-                onInterlinkCancelled()
-                throw e
-            }
             return interlinkResult
         }
 

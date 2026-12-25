@@ -1543,7 +1543,15 @@ class NoteEditorFragment :
             }
         }
     }
+    // Keyboard shortcuts call this, shareNote() and showHistory() past the menu, so each refuses what its item does.
+    private val isNoteTrashed: Boolean
+        get() = mNote?.isDeleted == true
+
     fun insertChecklist() {
+        if (isNoteTrashed || mMarkdown?.visibility == View.VISIBLE) {
+            return
+        }
+
         DrawableUtils.startAnimatedVectorDrawable(mChecklistMenuItem?.icon)
 
         try {
@@ -1633,7 +1641,7 @@ class NoteEditorFragment :
     }
 
     fun shareNote() {
-        if (mNote != null) {
+        if (mNote != null && !isNoteTrashed) {
             mContentEditText?.clearFocus()
             showShareSheet()
             AnalyticsTracker.track(
@@ -1646,7 +1654,7 @@ class NoteEditorFragment :
 
     fun showHistory() {
         // Until the load ends, mNote is still the note the pane is leaving.
-        if (mIsLoadingNote) {
+        if (mIsLoadingNote || isNoteTrashed) {
             return
         }
 

@@ -31,6 +31,10 @@ import com.automattic.simplenote.utils.ChecklistUtils.CHAR_NO_BREAK_SPACE
  * or redo. Once one has landed, the characters its own changes removed are dropped: walks back step over it.
  */
 internal class ChecklistUndoKeeper : TextWatcher, NoCopySpan {
+    fun interface OnUndoRedoStateChangedListener {
+        fun onUndoRedoStateChanged(canUndo: Boolean, canRedo: Boolean)
+    }
+
     private class Change(val start: Int, var removedText: String?, val insertedLength: Int, val isUndoOrRedo: Boolean) {
         val removedLength = removedText?.length ?: 0
 
@@ -78,8 +82,35 @@ internal class ChecklistUndoKeeper : TextWatcher, NoCopySpan {
     private var undoStart = -1L
     private var depth = 0
     private var isRecording = true
+    private var undoCount = 0
+    private var redoCount = 0
+    private var lastNotifiedCanUndo = false
+    private var lastNotifiedCanRedo = false
+    private var onUndoRedoStateChangedListener: OnUndoRedoStateChangedListener? = null
+
+    val canUndo: Boolean
+        get() = undoCount > 0
+
+    val canRedo: Boolean
+        get() = redoCount > 0
 
     private val now get() = firstMoment + changes.size
+
+    fun setOnUndoRedoStateChangedListener(listener: OnUndoRedoStateChangedListener?) {
+        onUndoRedoStateChangedListener = listener
+        lastNotifiedCanUndo = canUndo
+        lastNotifiedCanRedo = canRedo
+    }
+
+    private fun notifyUndoRedoStateChanged() {
+        val currentCanUndo = canUndo
+        val currentCanRedo = canRedo
+        if (currentCanUndo != lastNotifiedCanUndo || currentCanRedo != lastNotifiedCanRedo) {
+            lastNotifiedCanUndo = currentCanUndo
+            lastNotifiedCanRedo = currentCanRedo
+            onUndoRedoStateChangedListener?.onUndoRedoStateChanged(currentCanUndo, currentCanRedo)
+        }
+    }
 
     override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
         val removedText = if (count > 0) TextUtils.substring(s, start, start + count) else ""
@@ -158,8 +189,11 @@ internal class ChecklistUndoKeeper : TextWatcher, NoCopySpan {
         redoable.clear()
         loggedChars = 0
         oldestJumpStart = Long.MAX_VALUE
+        undoCount = 0
+        redoCount = 0
         settle()
         model.forget()
+        notifyUndoRedoStateChanged()
     }
 
     /**
@@ -206,6 +240,14 @@ internal class ChecklistUndoKeeper : TextWatcher, NoCopySpan {
         undoStart = -1
         if (start < 0 || now == start) {
             // Nothing was undone or redone, and TextView's history is as it was.
+            if (start >= 0 && now == start) {
+                if (isRedo) {
+                    redoCount = 0
+                } else {
+                    undoCount = 0
+                }
+                notifyUndoRedoStateChanged()
+            }
             return 0
         }
         model.forget()
@@ -236,10 +278,15 @@ internal class ChecklistUndoKeeper : TextWatcher, NoCopySpan {
         }
         if (!isRedo) {
             redoable.add(jump)
+            undoCount = (undoCount - 1).coerceAtLeast(0)
+            redoCount = (redoCount + 1).coerceAtMost(MAX_UNDO_STATES)
         } else {
             // A later redo takes back an undo, never a redo: walks only ever step over this one.
             freeBoxes(jump)
+            undoCount = (undoCount + 1).coerceAtMost(MAX_UNDO_STATES)
+            redoCount = (redoCount - 1).coerceAtLeast(0)
         }
+        notifyUndoRedoStateChanged()
         return restored.size
     }
 
@@ -480,6 +527,7 @@ internal class ChecklistUndoKeeper : TextWatcher, NoCopySpan {
 
     /** Hands changes to the model in the order they were made, each once what it inserted is known. */
     private fun modelInOrder() {
+        var recorded = false
         while (unmodelled.isNotEmpty() && unmodelled.first().newText != null) {
             val next = unmodelled.removeFirst()
             val startsState = model.record(
@@ -491,9 +539,17 @@ internal class ChecklistUndoKeeper : TextWatcher, NoCopySpan {
                 next.isInTextWatcher
             ) ?: continue
             next.change.startsState = startsState
+            if (startsState) {
+                undoCount = (undoCount + 1).coerceAtMost(MAX_UNDO_STATES)
+            }
             // Like TextView, a recorded edit leaves nothing to redo.
             redoable.forEach { freeBoxes(it) }
             redoable.clear()
+            redoCount = 0
+            recorded = true
+        }
+        if (recorded) {
+            notifyUndoRedoStateChanged()
         }
     }
 
@@ -592,6 +648,7 @@ internal class ChecklistUndoKeeper : TextWatcher, NoCopySpan {
     companion object {
         // Bounds for a long session. Undos and redos drop their own characters once they land, so these are spent on
         // edits, well past what TextView's 20 undo states reach.
+        private const val MAX_UNDO_STATES = 20
         private const val MAX_CHANGES = 10_000
         private const val MAX_LOGGED_CHARS = 1_000_000L
         private const val CHARS_PER_TEXT_CHAR = 8L

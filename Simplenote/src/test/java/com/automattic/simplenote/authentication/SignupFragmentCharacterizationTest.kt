@@ -119,7 +119,7 @@ class SignupFragmentCharacterizationTest {
             assertEquals(SimplenoteSignupActivity.SIGNUP_FRAGMENT_TAG, shown!!.tag)
             assertEquals(EMAIL, shown.requireArguments().getString("CONFIRMATION_EMAIL_KEY"))
             assertTrue(shown.requireArguments().getBoolean("IS_SIGNUP_KEY"))
-            assertEquals(0, fragmentManager.backStackEntryCount)
+            assertEquals(1, fragmentManager.backStackEntryCount)
             assertTrue(progressDialogs(activity).isEmpty())
         }
     }

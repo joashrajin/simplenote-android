@@ -71,7 +71,7 @@ import java.util.concurrent.TimeUnit
  * Covers NoteListFragment paths the characterization and selection tests leave open: the action-mode copy, pin and
  * trash items, the per-row popup menu, the search suggestion rows, and the FAB long press. The fragment runs in a
  * plain host rather than NotesActivity, so paths that only act through NotesActivity (new notes, submitting a
- * suggestion, trashing from the popup, the INTENT_EDIT_NOTE result) are left to tests that host the real activity.
+ * suggestion, trashing from the popup, the edit-note activity result) are left to tests that host the real activity.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)

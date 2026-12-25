@@ -74,6 +74,47 @@ class UndoBarControllerTest {
         }
     }
 
+    @Test
+    fun eachUndoActionPreservesItsCapturedActionType() {
+        val view = mock(View::class.java)
+        val trashSnackbar = mock(Snackbar::class.java)
+        val restoreSnackbar = mock(Snackbar::class.java)
+        val trashAction = ArgumentCaptor.forClass(View.OnClickListener::class.java)
+        val restoreAction = ArgumentCaptor.forClass(View.OnClickListener::class.java)
+        val recorded = mutableListOf<Pair<List<String>, UndoBarController.UndoAction>>()
+        lateinit var controller: UndoBarController
+        controller = UndoBarController {
+            recorded.add(requireNotNull(controller.deletedNoteIds).toList() to controller.undoAction)
+        }
+
+        mockStatic(Snackbar::class.java).use { snackbar ->
+            snackbar.`when`<Snackbar> {
+                Snackbar.make(view, "trashed", Snackbar.LENGTH_LONG)
+            }.thenReturn(trashSnackbar)
+            snackbar.`when`<Snackbar> {
+                Snackbar.make(view, "restored", Snackbar.LENGTH_LONG)
+            }.thenReturn(restoreSnackbar)
+            `when`(trashSnackbar.setAction(eq(R.string.undo), trashAction.capture())).thenReturn(trashSnackbar)
+            `when`(restoreSnackbar.setAction(eq(R.string.undo), restoreAction.capture())).thenReturn(restoreSnackbar)
+
+            controller.deletedNoteIds = listOf("n1")
+            controller.showUndoBar(view, "trashed", UndoBarController.UndoAction.RESTORE_TRASHED)
+            controller.deletedNoteIds = listOf("n2", "n3")
+            controller.showUndoBar(view, "restored", UndoBarController.UndoAction.TRASH_RESTORED)
+
+            trashAction.value.onClick(view)
+            restoreAction.value.onClick(view)
+
+            assertEquals(
+                listOf(
+                    listOf("n1") to UndoBarController.UndoAction.RESTORE_TRASHED,
+                    listOf("n2", "n3") to UndoBarController.UndoAction.TRASH_RESTORED,
+                ),
+                recorded,
+            )
+        }
+    }
+
     private class RecordingUndoListener : UndoBarController.UndoListener {
         val undoCalls = mutableListOf<List<String>>()
         lateinit var controller: UndoBarController

@@ -106,19 +106,53 @@ class CollaboratorsActivityFlowsTest {
     @Test
     fun removeAsksFirstAndOnlyConfirmedRemovalsLeaveTheList() {
         launch()
+        val expectedMessage = context.getString(R.string.remove_collaborator_message_with_email, FIRST_COLLABORATOR)
 
         removeButtonFor(0).performClick()
-        node(R.string.remove_collaborator_message).assertIsDisplayed()
+        composeRule.onNodeWithText(expectedMessage).assertIsDisplayed()
         node(R.string.cancel).performClick()
-        node(R.string.remove_collaborator_message).assertDoesNotExist()
+        composeRule.onNodeWithText(expectedMessage).assertDoesNotExist()
         composeRule.onNodeWithText(FIRST_COLLABORATOR).assertIsDisplayed()
 
         removeButtonFor(0).performClick()
         node(R.string.remove).performClick()
         composeRule.waitForIdle()
 
-        node(R.string.remove_collaborator_message).assertDoesNotExist()
+        composeRule.onNodeWithText(expectedMessage).assertDoesNotExist()
         composeRule.onNodeWithText(FIRST_COLLABORATOR).assertDoesNotExist()
+    }
+
+    @Test
+    fun addDialogPreservesTypedEmailAndErrorAcrossActivityRecreation() {
+        launch()
+        composeRule.onNodeWithContentDescription(text(R.string.add_collaborator)).performClick()
+        composeRule.onNode(hasSetTextAction()).performTextInput("someone@example.com")
+        node(R.string.accept).performClick()
+        composeRule.waitForIdle()
+
+        node(R.string.invalid_collaborator).assertIsDisplayed()
+
+        controller?.recreate()
+        composeRule.waitForIdle()
+
+        node(R.string.add_collaborator).assertIsDisplayed()
+        composeRule.onNodeWithText("someone@example.com").assertIsDisplayed()
+        node(R.string.invalid_collaborator).assertIsDisplayed()
+    }
+
+    @Test
+    fun removeDialogPreservesSelectedEmailAcrossActivityRecreation() {
+        launch()
+        val expectedMessage = context.getString(R.string.remove_collaborator_message_with_email, FIRST_COLLABORATOR)
+
+        removeButtonFor(0).performClick()
+        composeRule.onNodeWithText(expectedMessage).assertIsDisplayed()
+
+        controller?.recreate()
+        composeRule.waitForIdle()
+
+        node(R.string.remove_collaborator).assertIsDisplayed()
+        composeRule.onNodeWithText(expectedMessage).assertIsDisplayed()
     }
 
     @Test

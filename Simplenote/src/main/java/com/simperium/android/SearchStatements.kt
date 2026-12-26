@@ -7,6 +7,7 @@ import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketSchema
 import com.simperium.client.Query
 import com.simperium.client.Syncable
+import org.json.JSONObject
 
 /**
  * The SQL that Simperium builds for a query, without each note's stored data. With it, SQLite gets through a few
@@ -69,6 +70,33 @@ class SearchStatements<T : Syncable>(
         null
     }
 
+    /** [storedNote] for data longer than a cursor window, which is read in pieces. */
+    fun longNote(key: String): T? {
+        // In a transaction, so that no save lands between two pieces.
+        database.beginTransactionNonExclusive()
+        val data = try {
+            readInPieces(key).also { database.setTransactionSuccessful() }
+        } finally {
+            database.endTransaction()
+        }
+        return data?.let { schema.buildWithDefaults(key, JSONObject(it)) }
+    }
+
+    private fun readInPieces(key: String): String? {
+        val data = StringBuilder()
+        var start = 1
+        do {
+            val select = "SELECT substr(data, $start, $PIECE_CHARS) FROM objects WHERE bucket = ? AND key = ?"
+            val piece = database.rawQuery(select, arrayOf(bucketName, key)).use {
+                if (!it.moveToFirst()) return null
+                it.getString(0)
+            }
+            data.append(piece)
+            start += PIECE_CHARS
+        } while (piece.isNotEmpty())
+        return data.toString()
+    }
+
     /** The docid of its text and the key of each match, in the query's order. A key can come up more than once. */
     fun order(query: Query<T>, signal: CancellationSignal): Cursor {
         val builder = PersistentStore.QueryBuilder(store, query)
@@ -106,6 +134,9 @@ class SearchStatements<T : Syncable>(
     companion object {
         // Thousands of matches. A note is also opened with them, and an intent holds less than a window.
         const val MAX_MATCH_CHARS = 100_000
+
+        // Four bytes each at most, well within a window.
+        private const val PIECE_CHARS = 200_000
         private const val DATA_COLUMN = ", objects.data as `object_data`"
         private val MATCH_COLUMN = Regex("""(offsets|snippet)\([^)]*\)""")
     }

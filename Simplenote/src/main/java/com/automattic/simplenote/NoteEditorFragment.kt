@@ -92,6 +92,7 @@ import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.PreviewFindViewport
+import com.automattic.simplenote.utils.ScrollPositionKeeper
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.automattic.simplenote.utils.SimplenoteMovementMethod
@@ -285,6 +286,10 @@ class NoteEditorFragment :
     private var mMarkdown: WebView? = null
     private val mMarkdownPreviewRenderer = MarkdownPreviewRenderer()
     private var mFindViewport: PreviewFindViewport? = null
+    private var mScrollKeeper: ScrollPositionKeeper? = null
+    private var mScrollBeforeHistory: Int? = null
+    // Where the pane's preview goes once an update has rendered it again.
+    private var mPreviewScrollOverUpdate: Int? = null
     private var mIsMarkdownDirty = true
     private var mIsPaused = false
 
@@ -712,6 +717,7 @@ class NoteEditorFragment :
                     mScrollView!!,
                     ::saveScrollPosition,
                     listOf(rootView.findViewById(R.id.editor_content)),
+                    onTouched = { mScrollKeeper?.cancel() }
                 )
                 mMarkdown!!.configureMarkdownPreview(
                     activity = requireActivity(),
@@ -721,7 +727,15 @@ class NoteEditorFragment :
                     onRestoreScroll = { scrollY ->
                         // A find scrolls to its match, which the saved position would undo.
                         if (mFindViewport?.isOn != true) {
-                            mScrollView?.scrollTo(0, scrollY)
+                            // A WebView measured to the text's height asks for no other when
+                            // its page is longer, which would cut the page off there.
+                            mMarkdown?.requestLayout()
+                            val position = mPreviewScrollOverUpdate ?: scrollY
+                            mPreviewScrollOverUpdate = null
+                            scrollKeeper()?.restore(
+                                position,
+                                waitsForContent = true
+                            )
                         }
                     },
                     onPageLoaded = { mTwoPaneFindController?.onPreviewContentLoaded() },
@@ -903,12 +917,14 @@ class NoteEditorFragment :
         mHighlighter?.clearLocationIndex()
     }
 
-    private fun setScroll(isLoad: Boolean = false) {
+    /** An update passes where the text was, and only a load goes to the saved position. */
+    private fun setScroll(keptScroll: Int? = null) {
         // If a note was loaded with search matches, scroll to the first match in the editor
         if (mMatchOffsets != null) {
             if (!isAdded) {
                 return
             }
+            scrollKeeper()?.listen()
 
             // Get the character location of the first search match
             val matchLocation = getFirstSearchMatchLocation()
@@ -917,19 +933,18 @@ class NoteEditorFragment :
             }
 
             val scrollView = mScrollView ?: return
+            mScrollKeeper?.cancel()
             mContentEditText!!.scrollViewportToOffset(scrollView, matchLocation, true)
         } else if (mNote != null && mNote!!.simperiumKey != null) {
-            val scrollView = mScrollView ?: return
+            val keeper = scrollKeeper() ?: return
+            keeper.listen()
             // A find with matches in a note just loaded scrolls to its own, and the saved position would undo that.
-            if (!isLoad || !hasFindMatches()) {
-                val savedScroll = mPreferences!!.getInt(mNote!!.simperiumKey, 0)
-                mContentEditText!!.scrollViewportTo(scrollView, savedScroll)
-            }
-            scrollView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                // While a find scrolls the preview itself, this stays at the top.
-                if (mFindViewport?.isOn != true) {
-                    saveScrollPosition(scrollY)
-                }
+            val position = keptScroll
+                ?: if (hasFindMatches()) null else mPreferences!!.getInt(mNote!!.simperiumKey, 0)
+            if (position != null) {
+                keeper.restore(position, waitsForContent = false)
+            } else {
+                keeper.cancel()
             }
         }
     }
@@ -940,8 +955,19 @@ class NoteEditorFragment :
         }
     }
 
+    private fun scrollKeeper(): ScrollPositionKeeper? {
+        val scrollView = mScrollView ?: return null
+        return mScrollKeeper ?: ScrollPositionKeeper(
+            scrollView,
+            { mContentEditText?.scrollViewportTo(scrollView, it) },
+            // While a find scrolls the preview itself, this stays at the top.
+            { mFindViewport?.isOn == true },
+            ::saveScrollPosition
+        ).also { mScrollKeeper = it }
+    }
+
     fun removeScrollListener() {
-        mScrollView?.setOnScrollChangeListener(null as View.OnScrollChangeListener?)
+        mScrollKeeper?.stop()
     }
 
     fun scrollToMatch(location: Int) {
@@ -1356,6 +1382,8 @@ class NoteEditorFragment :
         mTwoPaneFindController = null
         (activity as? NotesActivity)?.setFindBarClosesOnBack(false)
         mFindHighlights.clear()
+        mScrollKeeper?.stop()
+        mScrollKeeper = null
         mFindViewport?.destroy()
         mFindViewport = null
         mScrollView = null
@@ -1851,6 +1879,8 @@ class NoteEditorFragment :
         } else {
             mError!!.visibility = View.INVISIBLE
         }
+        mPreviewScrollOverUpdate = null
+        mScrollKeeper?.cancel()
         mTwoPaneFindController?.setPreviewMode(false)
     }
 
@@ -2131,12 +2161,14 @@ class NoteEditorFragment :
             val contentEditText = mContentEditText!!
             val hadTyped = mHasTypedSinceShown
             contentEditText.setText(note.content)
+            mScrollBeforeHistory?.let { mRootView?.post { setScroll(it) } }
             // An editor rebuilt under the sheet has only recorded the revision as its text. Left like that, the
             // note would pass for a local edit, and the next save could write it over newer stored text.
             recordSyncedContent(contentEditText.plainTextContent, note.content)
             mHasTypedSinceShown = hadTyped
             markLinksDirty()
         }
+        mScrollBeforeHistory = null
         mIsMarkdownDirty = true
         updateMarkdownView()
     }
@@ -2278,10 +2310,12 @@ class NoteEditorFragment :
                 mNote!!.content
             }
             clearSearchMatchLocationCache()
+            val keptScroll = if (isNoteUpdate) mScrollBeforeHistory ?: mScrollView?.scrollY else null
+            mPreviewScrollOverUpdate = keptScroll?.takeIf { isTabletMarkdownVisible() }
             contentEditText.setText(displayContent)
             markLinksDirty()
             // Set the scroll position after the note's content has been rendered
-            mRootView!!.post { setScroll(isLoad = !isNoteUpdate) }
+            mRootView!!.post { setScroll(keptScroll) }
 
             if (isNoteUpdate) {
                 // Update markdown and preview flags from updated note.
@@ -2802,6 +2836,7 @@ class NoteEditorFragment :
         // The revision belongs to the note the sheet opened for. Once the editor closed the preview, e.g. to show
         // another note, it holds that other note, and saving it would write the revision there.
         val isRevisionShown = mIsHistoryPreviewActive
+        mScrollBeforeHistory = null
         mIsHistoryPreviewActive = false
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         dismissBottomSheet(findHistoryBottomSheet())
@@ -2854,6 +2889,10 @@ class NoteEditorFragment :
     fun onHistoryUpdateNote(content: String) {
         // Looking at a revision isn't typing.
         val hadTyped = mHasTypedSinceShown
+        // A shorter revision clamps the scroll. Zero can also be an editor just rebuilt, which is left to its load.
+        if (mScrollBeforeHistory == null) {
+            mScrollBeforeHistory = mScrollView?.scrollY?.takeIf { it > 0 }
+        }
         mContentEditText!!.setText(content)
         mHasTypedSinceShown = hadTyped
         mIsMarkdownDirty = true

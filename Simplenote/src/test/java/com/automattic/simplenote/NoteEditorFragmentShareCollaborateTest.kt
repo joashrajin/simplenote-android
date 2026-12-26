@@ -75,7 +75,7 @@ class NoteEditorFragmentShareCollaborateTest {
         val note = Note("collab-note-key").apply { content = "Shared note" }
         val shareSheet = showShareSheetFor(note)
 
-        shareSheet.dialog!!.findViewById<View>(R.id.share_collaborate_button).performClick()
+        ShareSheetRobot(shareSheet).tap(ShareRow.COLLABORATE)
         idle()
 
         assertFalse(shareSheet.isAdded)
@@ -98,7 +98,7 @@ class NoteEditorFragmentShareCollaborateTest {
         val shareSheet = showShareSheetFor(note)
         ReflectionHelpers.setField(fragment, "mNote", null)
 
-        shareSheet.dialog!!.findViewById<View>(R.id.share_collaborate_button).performClick()
+        ShareSheetRobot(shareSheet).tap(ShareRow.COLLABORATE)
         idle()
 
         assertFalse(shareSheet.isAdded)

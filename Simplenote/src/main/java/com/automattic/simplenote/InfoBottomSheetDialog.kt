@@ -1,27 +1,27 @@
 package com.automattic.simplenote
 
-import android.annotation.SuppressLint
 import android.content.DialogInterface
-import android.graphics.Canvas
-import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.compose.InfoReference
+import com.automattic.simplenote.compose.InfoSheet
+import com.automattic.simplenote.compose.InfoSheetState
+import com.automattic.simplenote.compose.SimplenoteTheme
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteReference
 import com.automattic.simplenote.repositories.NoteSyncState
@@ -31,7 +31,6 @@ import com.automattic.simplenote.utils.DateTimeUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
-import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.viewmodels.InfoBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.ReferenceState
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -55,14 +54,7 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
 
     private val referenceObserver = Observer<ReferenceState> { state -> onReferenceStateChanged(state) }
 
-    private var dateTimeSyncedLayout: LinearLayout? = null
-    private var referencesLayout: LinearLayout? = null
-    private var references: RecyclerView? = null
-    private var countCharacters: TextView? = null
-    private var countWords: TextView? = null
-    private var dateTimeCreated: TextView? = null
-    private var dateTimeModified: TextView? = null
-    private var dateTimeSynced: TextView? = null
+    private var sheetState by mutableStateOf(InfoSheetState())
     private var viewModel: InfoBottomSheetViewModel? = null
     private var noteKey: String? = null
     private var referenceRequest: Long = NO_REQUEST
@@ -72,17 +64,14 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ): View {
-        @SuppressLint("InflateParams")
-        val infoView = inflater.inflate(R.layout.bottom_sheet_info, null, false)
-        countCharacters = infoView.findViewById(R.id.count_characters)
-        countWords = infoView.findViewById(R.id.count_words)
-        dateTimeCreated = infoView.findViewById(R.id.date_time_created)
-        dateTimeModified = infoView.findViewById(R.id.date_time_modified)
-        dateTimeSynced = infoView.findViewById(R.id.date_time_synced)
-        dateTimeSyncedLayout = infoView.findViewById(R.id.date_time_synced_layout)
-        referencesLayout = infoView.findViewById(R.id.references_layout)
-        references = infoView.findViewById<RecyclerView>(R.id.references).apply {
-            layoutManager = LinearLayoutManager(requireContext())
+        // The inflater's context carries the sheet's theme, which the fragment's own does not.
+        val infoView = ComposeView(inflater.context).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                SimplenoteTheme {
+                    InfoSheet(state = sheetState, onReference = ::openReference)
+                }
+            }
         }
 
         dialog?.setOnShowListener { dialogInterface ->
@@ -95,41 +84,6 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
         return infoView
     }
 
-    override fun onStart() {
-        super.onStart()
-
-        // From API 35 the sheet window is edge to edge, so the half-height peek would run under the navigation
-        // bar. Ending the sheet area above the bar, and consuming that inset, keeps every visible row clear.
-        val sheetDialog = dialog ?: return
-        sheetDialog.findViewById<View>(com.google.android.material.R.id.container)?.let { container ->
-            ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
-                // Before API 35 applyToSheet paints the bar and Material fits the sheet window to the bars.
-                if (view.fitsSystemWindows) {
-                    return@setOnApplyWindowInsetsListener ViewCompat.onApplyWindowInsets(view, windowInsets)
-                }
-                val navigationBar = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, navigationBar)
-                windowInsets.inset(0, 0, 0, navigationBar)
-            }
-            // Paint the strip under the bar in the sheet colour, as applyToSheet paints the bar before API 35.
-            val surface = ThemeUtils.getColorFromAttribute(sheetDialog.context, R.attr.colorSurfaceContainerLow)
-            container.background = object : ColorDrawable(surface) {
-                override fun draw(canvas: Canvas) {
-                    val save = canvas.save()
-                    canvas.clipRect(
-                        bounds.left,
-                        bounds.bottom - container.paddingBottom,
-                        bounds.right,
-                        bounds.bottom
-                    )
-                    super.draw(canvas)
-                    canvas.restoreToCount(save)
-                }
-            }
-            ViewCompat.requestApplyInsets(container)
-        }
-    }
-
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         val arguments = requireArguments()
@@ -139,7 +93,7 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
 
         // The last sync time is only the truth once the stored note is known to match the server's copy.
         if (syncStatusRepository.isNoteSynced(key)) {
-            dateTimeSyncedLayout?.visibility = View.GONE
+            sheetState = sheetState.copy(synced = null)
         } else {
             renderSyncStatus(
                 NoteSyncState(
@@ -197,15 +151,11 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
     private fun showNoteDetails() {
         val context = context ?: return
         val arguments = requireArguments()
-        countCharacters?.text = arguments.getString(ARG_CHARACTER_COUNT)
-        countWords?.text = arguments.getString(ARG_WORD_COUNT)
-        dateTimeCreated?.text = DateTimeUtils.getDateTextString(
-            context,
-            calendarFromMillis(arguments.getLong(ARG_CREATED)),
-        )
-        dateTimeModified?.text = DateTimeUtils.getDateTextString(
-            context,
-            calendarFromMillis(arguments.getLong(ARG_MODIFIED)),
+        sheetState = sheetState.copy(
+            characters = arguments.getString(ARG_CHARACTER_COUNT).orEmpty(),
+            words = arguments.getString(ARG_WORD_COUNT).orEmpty(),
+            created = DateTimeUtils.getDateTextString(context, calendarFromMillis(arguments.getLong(ARG_CREATED))),
+            modified = DateTimeUtils.getDateTextString(context, calendarFromMillis(arguments.getLong(ARG_MODIFIED))),
         )
     }
 
@@ -216,14 +166,6 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
 
     override fun onDestroyView() {
         stopReferenceLoad()
-        dateTimeSyncedLayout = null
-        referencesLayout = null
-        references = null
-        countCharacters = null
-        countWords = null
-        dateTimeCreated = null
-        dateTimeModified = null
-        dateTimeSynced = null
         super.onDestroyView()
     }
 
@@ -249,17 +191,35 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
     }
 
     private fun showReferences(referenceList: List<NoteReference>) {
-        if (referenceList.isNotEmpty()) {
-            referencesLayout?.visibility = View.VISIBLE
-            references?.adapter = ReferenceAdapter(referenceList)
-        } else {
-            hideReferences()
-        }
+        sheetState = sheetState.copy(
+            references = referenceList.map { reference ->
+                InfoReference(
+                    key = reference.key,
+                    title = reference.title,
+                    summary = resources.getQuantityString(
+                        R.plurals.references_count,
+                        reference.count,
+                        reference.count,
+                        DateTimeUtils.getDateTextNumeric(reference.date),
+                    ),
+                )
+            },
+        )
     }
 
     private fun hideReferences() {
-        referencesLayout?.visibility = View.GONE
-        references?.adapter = null
+        sheetState = sheetState.copy(references = emptyList())
+    }
+
+    private fun openReference(key: String) {
+        AnalyticsTracker.track(
+            AnalyticsTracker.Stat.INTERNOTE_LINK_TAPPED,
+            AnalyticsTracker.CATEGORY_LINK,
+            "internote_link_tapped_info",
+        )
+        val hostActivity = requireActivity()
+        dismiss()
+        SimplenoteLinkify.openNote(hostActivity, key)
     }
 
     private fun stopReferenceLoad() {
@@ -283,53 +243,13 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
             !state.isSynced -> getString(R.string.sync_status_pending)
             else -> state.lastSyncTime?.let { DateTimeUtils.getDateTextString(context, it) }
         }
-        dateTimeSynced?.text = text
-        dateTimeSyncedLayout?.visibility = if (text == null) View.GONE else View.VISIBLE
+        sheetState = sheetState.copy(synced = text)
     }
 
     private fun calendarFromMillis(millis: Long): Calendar =
         Calendar.getInstance().apply {
             timeInMillis = millis
         }
-
-    private inner class ReferenceAdapter(
-        references: List<NoteReference>,
-    ) : RecyclerView.Adapter<ReferenceAdapter.ViewHolder>() {
-        private val items: List<NoteReference> = ArrayList(references)
-
-        override fun getItemCount(): Int = items.size
-
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            val reference = items[position]
-            holder.title.text = reference.title
-            holder.subtitle.text = resources.getQuantityString(
-                R.plurals.references_count,
-                reference.count,
-                reference.count,
-                DateTimeUtils.getDateTextNumeric(reference.date),
-            )
-            holder.itemView.setOnClickListener {
-                AnalyticsTracker.track(
-                    AnalyticsTracker.Stat.INTERNOTE_LINK_TAPPED,
-                    AnalyticsTracker.CATEGORY_LINK,
-                    "internote_link_tapped_info",
-                )
-                val hostActivity = requireActivity()
-                dismiss()
-                SimplenoteLinkify.openNote(hostActivity, reference.key)
-            }
-        }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder =
-            ViewHolder(
-                LayoutInflater.from(requireContext()).inflate(R.layout.reference_list_row, parent, false),
-            )
-
-        private inner class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
-            val title: TextView = itemView.findViewById(R.id.reference_title)
-            val subtitle: TextView = itemView.findViewById(R.id.reference_subtitle)
-        }
-    }
 
     companion object {
         @JvmField

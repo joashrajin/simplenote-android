@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Looper
-import android.view.View
 import android.widget.EditText
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
@@ -15,6 +14,7 @@ import com.automattic.simplenote.models.Note
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
@@ -108,9 +108,9 @@ class NoteEditorActivityShareRestoreTest {
 
         val sheet = controller.get().supportFragmentManager
             .findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
-        val dialog = sheet.requireDialog()
-        assertEquals(View.GONE, dialog.findViewById<View>(R.id.share_publish_button).visibility)
-        assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.share_unpublish_button).visibility)
+        val robot = ShareSheetRobot(sheet)
+        assertFalse(robot.isShown(ShareRow.PUBLISH))
+        assertTrue(robot.isShown(ShareRow.UNPUBLISH))
     }
 
     @Test
@@ -126,11 +126,13 @@ class NoteEditorActivityShareRestoreTest {
         controller = Robolectric.buildActivity(NoteEditorActivity::class.java, editorIntent())
             .create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
         waitUntil("the editor shows the note") { editor()?.text?.toString() == CONTENT }
-        val dialog = (controller.get().supportFragmentManager
-            .findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog).requireDialog()
-        assertEquals(published.publishedUrl, dialog.findViewById<TextView>(R.id.share_published_url).text.toString())
+        val robot = ShareSheetRobot(
+            controller.get().supportFragmentManager
+                .findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog,
+        )
+        assertEquals(published.publishedUrl, robot.publishedUrl)
 
-        dialog.findViewById<View>(R.id.share_copy_link_button).performClick()
+        robot.tap(ShareRow.COPY_LINK)
         idle()
 
         val clipboard = application.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -147,7 +149,7 @@ class NoteEditorActivityShareRestoreTest {
         assertNotNull(restoredSheet)
         assertTrue("Share sheet should remain showing after rebuild", restoredSheet!!.requireDialog().isShowing)
 
-        restoredSheet.requireDialog().findViewById<View>(R.id.share_other_button).performClick()
+        ShareSheetRobot(restoredSheet).tap(ShareRow.OTHER)
         idle()
 
         val chooser = shadowOf(controller.get()).nextStartedActivity

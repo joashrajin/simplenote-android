@@ -1,6 +1,7 @@
 package com.automattic.simplenote.repositories
 
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
@@ -87,6 +88,10 @@ class SimperiumTagsRepository @Inject constructor(
             true
         } catch (bucketObjectNameInvalid: BucketObjectNameInvalid) {
             false
+        } catch (exception: SQLiteException) {
+            // Storing a new tag writes at once, which fails when the storage is full.
+            Log.e(Simplenote.TAG, "Unable to save tag", exception)
+            false
         }
     }
 
@@ -128,6 +133,7 @@ class SimperiumTagsRepository @Inject constructor(
     override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean {
         var isRenamed = false
         changeTagOnNotes(TagChange(oldTag.simperiumKey, TagUtils.hashTag(tagName))) {
+            val renamesBefore = HashMap(renames)
             try {
                 val index = (if (oldTag.hasIndex()) oldTag.index else null) ?: tagsBucket.count()
                 // Before the old tag is deleted, which is when the screens start to look for it.
@@ -137,6 +143,13 @@ class SimperiumTagsRepository @Inject constructor(
                 isOldTagDeleted
             } catch (e: BucketObjectNameInvalid) {
                 Log.e(Simplenote.TAG, "Unable to rename tag", e)
+                false
+            } catch (e: SQLiteException) {
+                Log.e(Simplenote.TAG, "Unable to rename tag", e)
+                // The old tag is still there, and leads nowhere else.
+                renames.clear()
+                renames.putAll(renamesBefore)
+                isRenamed = false
                 false
             }
         }

@@ -1,9 +1,12 @@
 package com.automattic.simplenote.repositories
 
+import android.database.sqlite.SQLiteFullException
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -15,6 +18,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Rule
@@ -731,5 +736,28 @@ class SimperiumTagsRepositoryTest {
                 tasks.removeFirst().run()
             }
         }
+    }
+
+    @Test
+    fun aTagThatCannotBeStoredIsNotSaved() {
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(any())).thenThrow(SQLiteFullException())
+
+        assertFalse(repository.saveTag("new"))
+    }
+
+    @Test
+    fun aRenameThatCannotStoreTheNewTagLeavesTheOldOne() = runTest {
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(any())).thenThrow(SQLiteFullException())
+        val oldTag = Tag(TagUtils.hashTag("old")).apply {
+            setBucket(tagsBucket)
+            name = "old"
+            setIndex(0)
+        }
+
+        assertFalse(repository.renameTag("new", oldTag))
+
+        assertNull(repository.renamedTo(oldTag.simperiumKey))
     }
 }

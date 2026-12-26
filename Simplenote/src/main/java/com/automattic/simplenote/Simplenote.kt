@@ -61,8 +61,8 @@ class Simplenote : Application(), HeartbeatListener {
     var isInBackground: Boolean = true
         private set
 
-    // Do not remove: constructing the initializer starts Sentry. Its position before mSimperium,
-    // plus providesSimperium's dependency on it, keeps crash logging live before any bucket work.
+    // Do not remove: constructing the initializer starts Sentry, if the analytics choice allows it. Its position
+    // before mSimperium, plus providesSimperium's dependency on it, keeps crash logging live before any bucket work.
     @Inject
     lateinit var crashLoggingInitializer: CrashLoggingInitializer
 

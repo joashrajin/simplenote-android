@@ -3,6 +3,7 @@ package com.automattic.simplenote.screenshottest
 import androidx.test.core.app.ActivityScenario
 import com.automattic.simplenote.PreferencesActivity
 import com.automattic.simplenote.models.Preferences
+import com.automattic.simplenote.repositories.PreferencesRepository
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.simperium.Simperium
 import com.simperium.client.Bucket
@@ -40,6 +41,10 @@ class SettingsScreenshotTest {
         val user = mock<User> { on { email } doReturn "user@example.com" }
         ScreenshotDataOverrides.simperium = mock<Simperium> { on { this.user } doReturn user }
         val synced = mock<Preferences> { on { analyticsEnabled } doReturn true }
+        ScreenshotDataOverrides.preferencesRepository = mock<PreferencesRepository> {
+            on { openAnalyticsChoice() } doReturn true
+            on { analyticsEnabledSnapshot() } doReturn true
+        }
         ScreenshotDataOverrides.preferencesBucket = mock<Bucket<Preferences>> { on { get(any()) } doReturn synced }
     }
 
@@ -47,6 +52,7 @@ class SettingsScreenshotTest {
     fun tearDown() {
         ScreenshotDataOverrides.simperium = null
         ScreenshotDataOverrides.preferencesBucket = null
+        ScreenshotDataOverrides.preferencesRepository = null
         AppLockManager.getInstance().setCurrentAppLock(null)
     }
 

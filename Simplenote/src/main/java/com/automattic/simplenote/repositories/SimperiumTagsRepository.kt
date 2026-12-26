@@ -1,6 +1,7 @@
 package com.automattic.simplenote.repositories
 
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
@@ -16,6 +17,7 @@ import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.utils.database
 import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
@@ -91,7 +93,14 @@ class SimperiumTagsRepository @Inject constructor(
     }
 
     override suspend fun saveTagAsync(tagName: String): Boolean = withContext(ioDispatcher) {
-        saveTag(tagName)
+        try {
+            saveTag(tagName)
+        } catch (exception: SQLiteException) {
+            // Storing a new tag writes at once, which fails when the storage is full. An import leaves that to fail
+            // as a whole, through saveTag: false would have it drop the tag as an invalid one.
+            Log.e(Simplenote.TAG, "Unable to save tag", exception)
+            false
+        }
     }
 
     override fun isTagValid(tagName: String): Boolean {
@@ -113,30 +122,55 @@ class SimperiumTagsRepository @Inject constructor(
 
     override fun renamedTo(key: String): String? = renames[key]
 
-    private fun recordRename(key: String, newHash: String) {
+    /** Returns a function that undoes what this recorded, as far as nothing has changed it since. */
+    private fun recordRename(key: String, newHash: String): () -> Unit {
         // Tags renamed into this one before go on with it.
-        for (entry in renames.entries) {
-            if (entry.value == key) {
-                entry.setValue(newHash)
-            }
-        }
+        val redirected = renames.entries.filter { it.value == key }.map { it.key }
+        redirected.forEach { renames[it] = newHash }
         renames[key] = newHash
         // A tag of the new name exists, so its key leads nowhere. This also drops a change of case alone.
-        renames.remove(newHash)
+        val dropped = renames.remove(newHash)
+        val resetCount = notesBucket.resetCount
+
+        return {
+            // After a logout the record is another account's.
+            if (notesBucket.resetCount == resetCount) {
+                redirected.forEach { renames.replace(it, newHash, key) }
+                renames.remove(key, newHash)
+                // Not once the new tag is there, which it is after its creation or if it arrived meanwhile.
+                if (dropped != null && tagsBucket.isMissing(newHash)) {
+                    renames[newHash] = dropped
+                }
+            }
+        }
+    }
+
+    private fun Bucket<Tag>.isMissing(key: String) = try {
+        getObject(key)
+        false
+    } catch (_: BucketObjectMissingException) {
+        true
     }
 
     override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean {
         var isRenamed = false
         changeTagOnNotes(TagChange(oldTag.simperiumKey, TagUtils.hashTag(tagName))) {
+            var undoRecord: () -> Unit = {}
             try {
                 val index = (if (oldTag.hasIndex()) oldTag.index else null) ?: tagsBucket.count()
                 // Before the old tag is deleted, which is when the screens start to look for it.
-                recordRename(oldTag.simperiumKey, TagUtils.hashTag(tagName))
+                undoRecord = recordRename(oldTag.simperiumKey, TagUtils.hashTag(tagName))
                 val isOldTagDeleted = oldTag.renameTo(oldTag.name, tagName, index, notesBucket)
                 isRenamed = true
                 isOldTagDeleted
             } catch (e: BucketObjectNameInvalid) {
                 Log.e(Simplenote.TAG, "Unable to rename tag", e)
+                false
+            } catch (e: SQLiteException) {
+                Log.e(Simplenote.TAG, "Unable to rename tag", e)
+                // The old tag is still there, and leads nowhere else.
+                undoRecord()
+                isRenamed = false
                 false
             }
         }

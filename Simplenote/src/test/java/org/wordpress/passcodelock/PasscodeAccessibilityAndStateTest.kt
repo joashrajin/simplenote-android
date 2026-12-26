@@ -134,7 +134,7 @@ class PasscodeAccessibilityAndStateTest {
     fun setupConfirmationMismatchShowsMismatchMessageOnce() {
         enableAccessibility()
         val intent = Intent(application, PasscodeManagePasswordActivity::class.java)
-            .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK)
+            .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodeSettingsController.ENABLE_PASSLOCK)
         val activity = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup().get()
         val prompt = activity.findViewById<TextView>(R.id.passcodelock_prompt)
         val pinField = activity.findViewById<EditText>(R.id.pin_field)
@@ -162,7 +162,7 @@ class PasscodeAccessibilityAndStateTest {
     @Config(qualifiers = "sw600dp")
     fun recreatingManagePasswordDuringConfirmationPreservesStateAndPrompt() {
         val intent = Intent(application, PasscodeManagePasswordActivity::class.java)
-            .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK)
+            .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodeSettingsController.ENABLE_PASSLOCK)
         val controller = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup()
         val initialActivity = controller.get()
 
@@ -194,7 +194,7 @@ class PasscodeAccessibilityAndStateTest {
     fun recreatingChangePasswordAfterOldPinPreservesEnablePasslockType() {
         appLock.setPassword("1111")
         val intent = Intent(application, PasscodeManagePasswordActivity::class.java)
-            .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodePreferenceFragmentCompat.CHANGE_PASSWORD)
+            .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodeSettingsController.CHANGE_PASSWORD)
             .putExtra(
                 AbstractPasscodeKeyboardActivity.KEY_MESSAGE,
                 application.getString(R.string.passcode_enter_old_passcode),
@@ -240,7 +240,7 @@ class PasscodeAccessibilityAndStateTest {
 
     @Test
     fun theFirstEntryOfANewPasscodeNeverGoesIntoSavedState() {
-        val intent = managePasswordIntent(PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK)
+        val intent = managePasswordIntent(PasscodeSettingsController.ENABLE_PASSLOCK)
         val controller = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup()
         enterDigits(controller.get(), R.id.button1, R.id.button2, R.id.button3, R.id.button4)
 
@@ -252,7 +252,7 @@ class PasscodeAccessibilityAndStateTest {
 
     @Test
     fun setupStartsAtTheFirstEntryAgainAfterProcessDeath() {
-        val intent = managePasswordIntent(PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK)
+        val intent = managePasswordIntent(PasscodeSettingsController.ENABLE_PASSLOCK)
         val controller = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup()
         enterDigits(controller.get(), R.id.button1, R.id.button2, R.id.button3, R.id.button4)
         val savedState = Bundle()

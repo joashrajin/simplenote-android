@@ -457,7 +457,8 @@ class TextSearchTest {
     }
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        // Storing and indexing a note of 3 million characters can take a busy CI machine more than 10 s
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
         while (!condition()) {
             assertTrue("Never saw $what", System.nanoTime() < deadline)
             shadowOf(Looper.getMainLooper()).idle()

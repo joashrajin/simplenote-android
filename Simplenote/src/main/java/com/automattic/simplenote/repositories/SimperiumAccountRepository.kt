@@ -137,6 +137,13 @@ class SimperiumAccountRepository @Inject constructor(
         clearAccountData()
 
     override suspend fun logout() = withContext(NonCancellable + mainDispatcher) {
+        // The login screen logs out too, when there is no login to end.
+        if (simperium.user?.hasStoredLogin() == true) {
+            // First, and committed: after a logout that was cut short, this would count in the next account
+            PreferenceManager.getDefaultSharedPreferences(context).edit(commit = true) {
+                remove(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED)
+            }
+        }
         simperium.deauthorizeUser()
         clearAccountData()
         RestoredNotes.forget(context)

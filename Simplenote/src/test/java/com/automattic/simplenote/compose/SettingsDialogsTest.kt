@@ -65,8 +65,9 @@ class SettingsDialogsTest {
     private fun setDialogs(
         openDialog: SettingsDialog? = null,
         delete: DeleteAccountUiState = DeleteAccountUiState.Idle,
+        sortOrder: Int = STATE.sortOrder,
     ) {
-        state = STATE.copy(openDialog = openDialog)
+        state = STATE.copy(openDialog = openDialog, sortOrder = sortOrder)
         deleteAccount = delete
         composeRule.setContent {
             SimplenoteTheme {
@@ -313,6 +314,16 @@ class SettingsDialogsTest {
         last.assertIsDisplayed()
         assertFullyShown(last.fetchSemanticsNode())
         assertButton(R.string.cancel)
+    }
+
+    @Test
+    @Config(qualifiers = SHORT_LANDSCAPE)
+    fun theSortDialogOpensWithTheSelectedChoiceInView() {
+        setDialogs(SettingsDialog.SORT_ORDER, sortOrder = PrefUtils.ALPHABETICAL_DESCENDING)
+
+        val selected = composeRule.onNodeWithText(string(R.string.sort_alphabetical_reverse))
+        selected.assertIsDisplayed()
+        assertFullyShown(selected.fetchSemanticsNode())
     }
 
     private fun assertInReach(dialog: SettingsDialog?, delete: DeleteAccountUiState, vararg buttons: Int) {

@@ -135,7 +135,7 @@ class SettingsPrefsStore(
 
     companion object {
         const val KEY_SUSTAINER_ICON = "pref_key_sustainer_icon"
-        const val KEY_ANALYTICS = "pref_key_analytics_switch"
+        const val KEY_ANALYTICS = PrefUtils.PREF_ANALYTICS
 
         const val DEFAULT_CONDENSED_LIST = false
         const val DEFAULT_SORT_ORDER = PrefUtils.DATE_MODIFIED_DESCENDING

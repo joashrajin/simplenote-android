@@ -104,6 +104,52 @@ class FullStorageTest {
     }
 
     @Test
+    fun whatWaitedForASaveThatALogoutDiscardsStillRuns() {
+        var isRun = false
+        addNote("synced")
+        save("typed")
+        bucket.whenAllStored { isRun = true }
+
+        backgroundWrites.discardDuring {}
+        pool.runAll()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(isRun)
+    }
+
+    @Test
+    fun deletingTheSaveBeingTriedStillLeavesATimerForTheOthers() {
+        var isFull = true
+        var whileTried: (Note) -> Unit = {}
+        val notes = NotesBucketFixture(
+            storeFault = { store ->
+                object : BucketStore<Note> by store {
+                    override fun save(note: Note, key: String?, json: String?, indexes: List<BucketSchema.Index>?) {
+                        whileTried(note)
+                        if (isFull) throw SQLiteFullException("database or disk is full")
+                        store.save(note, key, json, indexes)
+                    }
+                }
+            },
+        )
+        listOf("a", "b").forEach { key -> notes.bucket.newObject(key).apply { content = key }.save() }
+        notes.pool.runAll()
+
+        // The timer tries one of the two, which is deleted while it is being stored.
+        isFull = false
+        whileTried = { note ->
+            whileTried = {}
+            note.delete()
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+        notes.pool.runAll()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(5))
+        notes.pool.runAll()
+
+        assertEquals(emptySet<String>(), notes.bucket.unsavedKeys.value)
+    }
+
+    @Test
     fun anImportThatCannotBeStoredIsNotReportedAsDone() {
         pool.holds = false
         val repository = SimperiumNotesRepository(bucket, mock(), Dispatchers.Unconfined)

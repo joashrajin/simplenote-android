@@ -510,6 +510,9 @@ class NoteWriteQueue private constructor(
                 forgetFailure(note.simperiumKey)
             }
         }
+
+        // What waited for this one too. On the main thread, not the bucket's, which holds off a logout here.
+        takeStoredActions().takeIf { it.isNotEmpty() }?.let { actions -> mainHandler.post { actions.forEach { it() } } }
     }
 
     private fun onReported(note: Note?, isDelete: Boolean) {
@@ -525,6 +528,8 @@ class NoteWriteQueue private constructor(
             forgetFailure(key)
             // There is room again for the others.
             if (hadFailed && failedKeys.isNotEmpty()) mainHandler.post { retryFailedSaves(isEvery = true) }
+            // A delete can have taken the one that was being tried, and the timer with it.
+            if (failedKeys.isNotEmpty()) scheduleRetry()
             takeNext(key, pending)
         }
 

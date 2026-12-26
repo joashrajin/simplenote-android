@@ -99,6 +99,7 @@ class Simplenote : Application(), HeartbeatListener {
         // Replaces the AccountVerificationWatcher bucket listener; the collection delivers on
         // the main thread, where the listener's fragment transactions always belonged.
         AccountStreams.watchAccountStatus(AccountStreams.accountRepository(this), VerificationListener())
+        AccountStreams.finishLogout(AccountStreams.accountRepository(this))
 
         val applicationLifecycleMonitor = ApplicationLifecycleMonitor()
         registerComponentCallbacks(applicationLifecycleMonitor)

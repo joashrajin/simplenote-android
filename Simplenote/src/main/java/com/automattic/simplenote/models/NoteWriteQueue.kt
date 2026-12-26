@@ -96,6 +96,7 @@ class NoteWriteQueue private constructor(
     private var isFailureAnnounced = false
     private var retryDelayMillis = FIRST_RETRY_DELAY_MILLIS
     private var isRetryScheduled = false
+    private var retryCount = 0
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val scheduledRetry = Runnable {
         synchronized(lock) {
@@ -159,12 +160,17 @@ class NoteWriteQueue private constructor(
     }
 
     /**
-     * Hands the failed saves to the bucket again. Only for the main thread, where a logout runs too, so that none of
-     * them can reach the store after it.
+     * Hands a failed save to the bucket again, or with [isEvery] all of them, as once one is stored. Only for the
+     * main thread, where a logout runs too, so that none of them can reach the store after it.
      */
-    internal fun retryFailedSaves() {
+    internal fun retryFailedSaves(isEvery: Boolean = false) {
         val due = synchronized(lock) {
-            writes.entries.filter { it.value.isWaitingForRetry }.mapNotNull { entry ->
+            val waiting = writes.entries.filter { it.value.isWaitingForRetry }
+            val (deletes, saves) = waiting.partition { it.value.waitingDelete != null }
+            // One save at a time while there is no room, a different one each time.
+            val tried = if (isEvery || saves.size < 2) waiting else deletes + saves[retryCount++ % saves.size]
+
+            tried.mapNotNull { entry ->
                 val pending = entry.value
                 val delete = pending.waitingDelete
                 val next = if (delete != null) {
@@ -496,7 +502,10 @@ class NoteWriteQueue private constructor(
                 return
             }
 
+            val hadFailed = key in failedKeys
             forgetFailure(key)
+            // There is room again for the others.
+            if (hadFailed && failedKeys.isNotEmpty()) mainHandler.post { retryFailedSaves(isEvery = true) }
             takeNext(key, pending)
         }
 

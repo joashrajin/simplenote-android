@@ -70,6 +70,40 @@ class FullStorageTest {
     }
 
     @Test
+    fun onlyOneFailedSaveIsTriedAtATimeUntilOneIsStored() {
+        val tried = ArrayList<String>()
+        var isFull = true
+        val notes = NotesBucketFixture(
+            storeFault = { store ->
+                object : BucketStore<Note> by store {
+                    override fun save(note: Note, key: String?, json: String?, indexes: List<BucketSchema.Index>?) {
+                        tried.add(note.simperiumKey)
+                        if (isFull) throw SQLiteFullException("database or disk is full")
+                        store.save(note, key, json, indexes)
+                    }
+                }
+            },
+        )
+        listOf("a", "b", "c").forEach { key -> notes.bucket.newObject(key).apply { content = key }.save() }
+        notes.pool.runAll()
+        tried.clear()
+
+        notes.bucket.retryFailedSaves()
+        notes.pool.runAll()
+        assertEquals(1, tried.size)
+
+        isFull = false
+        tried.clear()
+        notes.bucket.retryFailedSaves()
+        notes.pool.runAll()
+        shadowOf(Looper.getMainLooper()).idle()
+        notes.pool.runAll()
+
+        assertEquals(listOf("a", "b", "c"), tried.sorted())
+        assertEquals(emptySet<String>(), notes.bucket.unsavedKeys.value)
+    }
+
+    @Test
     fun anImportThatCannotBeStoredIsNotReportedAsDone() {
         pool.holds = false
         val repository = SimperiumNotesRepository(bucket, mock(), Dispatchers.Unconfined)

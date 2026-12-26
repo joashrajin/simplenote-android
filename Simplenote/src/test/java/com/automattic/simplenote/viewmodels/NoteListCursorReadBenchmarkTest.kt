@@ -308,7 +308,8 @@ class NoteListCursorReadBenchmarkTest {
 
     private object NoOpPreferencesRepository : PreferencesRepository {
         override suspend fun isAnalyticsEnabled(): Boolean = true
-        override suspend fun setAnalyticsEnabled(enabled: Boolean) = Unit
+        override fun setAnalyticsEnabled(enabled: Boolean) = Unit
+        override fun openAnalyticsChoice(): Boolean = true
         override fun analyticsEnabledSnapshot(): Boolean = true
         override suspend fun recentSearches(): List<String> = emptyList()
         override suspend fun addRecentSearch(query: String, index: Int) = Unit

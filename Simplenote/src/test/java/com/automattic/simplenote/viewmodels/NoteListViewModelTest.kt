@@ -1416,7 +1416,8 @@ class NoteListViewModelTest {
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
         override suspend fun isAnalyticsEnabled(): Boolean = true
-        override suspend fun setAnalyticsEnabled(enabled: Boolean) = Unit
+        override fun setAnalyticsEnabled(enabled: Boolean) = Unit
+        override fun openAnalyticsChoice(): Boolean = true
         override fun analyticsEnabledSnapshot(): Boolean = true
         override suspend fun recentSearches(): List<String> = recents
 

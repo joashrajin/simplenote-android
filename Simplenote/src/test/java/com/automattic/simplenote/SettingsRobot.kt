@@ -9,14 +9,18 @@ import androidx.appcompat.app.AlertDialog
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceGroup
+import androidx.preference.PreferenceManager
 import androidx.preference.TwoStatePreference
+import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.SimperiumPreferencesRepository
 import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.User
+import kotlinx.coroutines.Dispatchers
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.verify
@@ -60,6 +64,11 @@ class SettingsRobot(
     fun launch() {
         ScreenshotDataOverrides.simperium = simperium
         ScreenshotDataOverrides.preferencesBucket = preferencesBucket
+        ScreenshotDataOverrides.preferencesRepository = SimperiumPreferencesRepository(
+            preferencesBucket,
+            PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext()),
+            Dispatchers.Unconfined,
+        )
         ScreenshotDataOverrides.notesRepository = notesRepository
         ScreenshotDataOverrides.tagsRepository = tagsRepository
         controller = Robolectric.buildActivity(PreferencesActivity::class.java).create()
@@ -181,6 +190,7 @@ class SettingsRobot(
         fun reset() {
             ScreenshotDataOverrides.simperium = null
             ScreenshotDataOverrides.preferencesBucket = null
+            ScreenshotDataOverrides.preferencesRepository = null
             ScreenshotDataOverrides.notesRepository = null
             ScreenshotDataOverrides.tagsRepository = null
             AppLockManager.getInstance().setCurrentAppLock(null)

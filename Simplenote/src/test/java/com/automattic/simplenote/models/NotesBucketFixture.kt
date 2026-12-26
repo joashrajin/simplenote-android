@@ -104,6 +104,23 @@ class NotesBucketFixture(val database: SQLiteDatabase? = null, backgroundWrites:
         })
     }
 
+    /** Makes a walk over every note end before its last row, as Android 8.1's can at a row too long to read. */
+    fun walkStopsShortAsOnAndroid81() {
+        val storage = ReflectionHelpers.getField<BucketStore<Note>>(bucket, "mStorage")
+        ReflectionHelpers.setField(bucket, "mStorage", object : BucketStore<Note> by storage {
+            override fun all(): Bucket.ObjectCursor<Note> {
+                val rows = storage.all()
+                return object : CursorWrapper(rows), Bucket.ObjectCursor<Note> {
+                    override fun getSimperiumKey(): String = rows.simperiumKey
+
+                    override fun getObject(): Note = rows.getObject()
+
+                    override fun moveToNext() = position < count - 2 && rows.moveToNext()
+                }
+            }
+        })
+    }
+
     fun storedContent(key: String): String? = store.rows[key]?.let { JSONObject(it).getString(Note.CONTENT_PROPERTY) }
 
     /** Holds every task until the test runs it, unless [holds] is off. */

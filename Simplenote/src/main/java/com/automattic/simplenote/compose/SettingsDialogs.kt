@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +43,9 @@ import com.automattic.simplenote.viewmodels.SettingsUiState
 
 internal object SettingsDialogTags {
     const val TEXT = "settings_dialog_text"
+    const val CONFIRM = "settings_dialog_confirm"
+    const val NEUTRAL = "settings_dialog_neutral"
+    const val DISMISS = "settings_dialog_dismiss"
 }
 
 /**
@@ -121,9 +125,15 @@ private fun UnsyncedNotesDialog(onAction: (SettingsAction) -> Unit) {
         // Three buttons with long labels wrap; stacked, they would leave no height for the message in landscape
         buttons = {
             FlowRow(horizontalArrangement = Arrangement.End) {
-                DialogButton(R.string.log_out_anyway) { close(SettingsAction.LogOutAnywayClicked) }
-                DialogButton(R.string.export_unsynced_notes) { close(SettingsAction.ExportUnsyncedNotesClicked) }
-                DialogButton(R.string.cancel) { onAction(SettingsAction.DialogDismissed) }
+                DialogButton(R.string.log_out_anyway, SettingsDialogTags.CONFIRM) {
+                    close(SettingsAction.LogOutAnywayClicked)
+                }
+                DialogButton(R.string.export_unsynced_notes, SettingsDialogTags.NEUTRAL) {
+                    close(SettingsAction.ExportUnsyncedNotesClicked)
+                }
+                DialogButton(R.string.cancel, SettingsDialogTags.DISMISS) {
+                    onAction(SettingsAction.DialogDismissed)
+                }
             }
         },
     ) {
@@ -141,11 +151,15 @@ private fun DeleteAccountDialog(state: DeleteAccountUiState, onAction: (Settings
             title = stringResource(R.string.delete_account),
             onDismiss = dismiss,
             buttons = {
-                DialogButton(R.string.delete_account, color = colorResource(R.color.text_button_red)) {
+                DialogButton(
+                    R.string.delete_account,
+                    SettingsDialogTags.CONFIRM,
+                    color = colorResource(R.color.text_button_red),
+                ) {
                     onAction(SettingsAction.DeleteAccountConfirmed)
                 }
             },
-            dismissButton = { DialogButton(R.string.cancel, onClick = dismiss) },
+            dismissButton = { DialogButton(R.string.cancel, SettingsDialogTags.DISMISS, onClick = dismiss) },
         ) {
             Text(stringResource(R.string.delete_account_email_message, state.email))
         }
@@ -153,15 +167,16 @@ private fun DeleteAccountDialog(state: DeleteAccountUiState, onAction: (Settings
         is DeleteAccountUiState.Success -> MessageDialog(
             title = stringResource(R.string.request_received),
             onDismiss = dismiss,
-            buttons = { DialogButton(android.R.string.ok, onClick = dismiss) },
+            buttons = { DialogButton(android.R.string.ok, SettingsDialogTags.CONFIRM, onClick = dismiss) },
         ) {
             Text(stringResource(R.string.account_deletion_message, state.email))
         }
-        is DeleteAccountUiState.Offline -> RetryDialog(retry, dismiss) {
-            Text(stringResource(R.string.simperium_dialog_message_network))
+        // A retry that fails opens a new dialog. The same one would show and announce nothing.
+        is DeleteAccountUiState.Offline -> key(state.attempt) {
+            RetryDialog(retry, dismiss) { Text(stringResource(R.string.simperium_dialog_message_network)) }
         }
-        is DeleteAccountUiState.Error -> RetryDialog(retry, dismiss, hasLink = true) {
-            Text(errorMessage())
+        is DeleteAccountUiState.Error -> key(state.attempt) {
+            RetryDialog(retry, dismiss, hasLink = true) { Text(errorMessage()) }
         }
     }
 }
@@ -176,8 +191,8 @@ private fun RetryDialog(
     MessageDialog(
         title = stringResource(R.string.error),
         onDismiss = onDismiss,
-        buttons = { DialogButton(R.string.retry, onClick = onRetry) },
-        dismissButton = { DialogButton(R.string.cancel, onClick = onDismiss) },
+        buttons = { DialogButton(R.string.retry, SettingsDialogTags.CONFIRM, onClick = onRetry) },
+        dismissButton = { DialogButton(R.string.cancel, SettingsDialogTags.DISMISS, onClick = onDismiss) },
         hasLink = hasLink,
         message = message,
     )
@@ -249,10 +264,10 @@ private fun MessageDialog(
 }
 
 @Composable
-private fun DialogButton(label: Int, color: Color = Color.Unspecified, onClick: () -> Unit) {
+private fun DialogButton(label: Int, tag: String, color: Color = Color.Unspecified, onClick: () -> Unit) {
     TextButton(
         onClick = onClick,
-        modifier = Modifier.heightIn(min = 48.dp),
+        modifier = Modifier.heightIn(min = 48.dp).testTag(tag),
         colors = if (color == Color.Unspecified) {
             ButtonDefaults.textButtonColors()
         } else {

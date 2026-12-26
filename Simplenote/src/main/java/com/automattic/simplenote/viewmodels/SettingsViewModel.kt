@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.annotation.StringRes
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.automattic.simplenote.BuildConfig
@@ -50,6 +51,7 @@ internal class SettingsViewModel @Inject constructor(
     private val preferencesRepository: PreferencesRepository,
     private val simperium: Simperium,
     private val notesRepository: NotesRepository,
+    private val savedState: SavedStateHandle,
 ) : ViewModel(), User.StatusChangeListener, Simperium.OnUserCreatedListener {
     private val _uiState = MutableStateFlow(
         withStoredPrefs(
@@ -66,6 +68,7 @@ internal class SettingsViewModel @Inject constructor(
                 analyticsEnabled = SettingsPrefsStore.DEFAULT_ANALYTICS,
                 isSignedIn = !simperium.needsAuthorization(),
                 accountEmail = null,
+                openDialog = savedState.get<String>(KEY_OPEN_DIALOG)?.let(SettingsDialog::valueOf),
             )
         )
     )
@@ -188,6 +191,16 @@ internal class SettingsViewModel @Inject constructor(
         _uiState.update(::withStoredPrefs)
     }
 
+    /** Which dialog is open is kept, so that it comes back with the screen. */
+    fun openDialog(dialog: SettingsDialog) = setOpenDialog(dialog)
+
+    fun dismissDialog() = setOpenDialog(null)
+
+    private fun setOpenDialog(dialog: SettingsDialog?) {
+        savedState[KEY_OPEN_DIALOG] = dialog?.name
+        _uiState.update { it.copy(openDialog = dialog) }
+    }
+
     /** Returns the message to show if logging out has to wait, or null once the unsynced notes are being checked. */
     @StringRes
     fun requestLogOut(): Int? {
@@ -306,6 +319,8 @@ internal class SettingsViewModel @Inject constructor(
     )
 
     private companion object {
+        const val KEY_OPEN_DIALOG = "settings_open_dialog"
+
         val SORT_ORDER_LABELS = mapOf(
             PrefUtils.ALPHABETICAL_ASCENDING to PrefUtils.ALPHABETICAL_ASCENDING_LABEL,
             PrefUtils.ALPHABETICAL_DESCENDING to PrefUtils.ALPHABETICAL_DESCENDING_LABEL,

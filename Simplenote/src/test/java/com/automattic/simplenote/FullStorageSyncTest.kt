@@ -277,7 +277,13 @@ class FullStorageSyncTest {
 
         for (name in listOf("tag", "preferences")) {
             val bucket = app.buckets.getValue(name)
-            repeat(20) { bucket.newObject("$name-$it").apply { setProperty("content", TOO_MUCH_TEXT) }.save() }
+            repeat(20) {
+                try {
+                    bucket.newObject("$name-$it").apply { setProperty("content", TOO_MUCH_TEXT) }.save()
+                } catch (_: SQLiteException) {
+                    // Without room not even the new entity can be made.
+                }
+            }
         }
         app.waitFor(Duration.ofSeconds(1))
         notes().getNewest(KEY).delete()

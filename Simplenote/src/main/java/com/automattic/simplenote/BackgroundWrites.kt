@@ -621,8 +621,12 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                     }
                     replacedGhost.set(ghost.simperiumKey to replaced)
                     storedFromServer(bucket?.name) { ghosts.saveGhost(bucket, ghost) }
-                } else {
-                    wroteWithRoom { ghosts.saveGhost(bucket, ghost) }
+                } else if (!wroteWithRoom { ghosts.saveGhost(bucket, ghost) } && isNewHere(ghost)) {
+                    // Only a note is kept and saved again without room. For the rest the caller has to know.
+                    if (bucket?.name != Note.BUCKET_NAME) {
+                        onWriteDropped()
+                        throw SQLiteFullException("No room for a new ${bucket?.name}")
+                    }
                 }
             }
         }
@@ -662,6 +666,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             return ghosts.getGhost(bucket, key)
         }
     }.also { ghostStore = ghosts }
+
+    private fun isNewHere(ghost: Ghost?) = ghost?.version == 0 && !isServerWrite()
 
     private fun guard(stores: StorageProvider) = object : StorageProvider {
         override fun <T : Syncable> createStore(name: String?, schema: BucketSchema<T>?): BucketStore<T> =

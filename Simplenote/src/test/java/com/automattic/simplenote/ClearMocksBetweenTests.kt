@@ -15,11 +15,15 @@ import org.robolectric.pluginapi.TestEnvironmentLifecyclePlugin
  * AppCompatDelegate also tracks active delegates in a static set of WeakReferences until onDestroy() or GC removes
  * them. Clearing that set before each test prevents AppCompatDelegate.setDefaultNightMode() from recreating an
  * undestroyed Hilt activity from an earlier test under a later test's non-Hilt Application.
+ *
+ * The night mode itself is static too. A test that shows a screen under the light or dark setting leaves it on, and
+ * the "night" and "notnight" qualifiers of a later test would then have no effect.
  */
 class ClearMocksBetweenTests : TestEnvironmentLifecyclePlugin {
     override fun onSetupApplicationState() {
         Mockito.framework().clearInlineMocks()
         clearAppCompatActivityDelegates()
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
     }
 
     private fun clearAppCompatActivityDelegates() {

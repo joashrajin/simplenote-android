@@ -29,6 +29,9 @@ class UndoBarController(private val undoListener: UndoListener?) {
     var deletedNoteIds: List<String>? = null
     var undoAction: UndoAction = UndoAction.RESTORE_TRASHED
 
+    // Nothing else holds a Snackbar that waits for another one to go, and a collected one is never shown.
+    private var snackbar: Snackbar? = null
+
     @JvmOverloads
     fun showUndoBar(
         view: View?,
@@ -41,7 +44,7 @@ class UndoBarController(private val undoListener: UndoListener?) {
         val snapshotIds = deletedNoteIds?.toList()
         val snapshotAction = action
 
-        Snackbar
+        val undoBar = Snackbar
             .make(view, message, Snackbar.LENGTH_LONG)
             .setAction(R.string.undo) {
                 if (undoListener != null) {
@@ -50,7 +53,8 @@ class UndoBarController(private val undoListener: UndoListener?) {
                     undoListener.onUndo()
                 }
             }
-            .show()
+        snackbar = undoBar
+        undoBar.show()
     }
 
     fun interface UndoListener {

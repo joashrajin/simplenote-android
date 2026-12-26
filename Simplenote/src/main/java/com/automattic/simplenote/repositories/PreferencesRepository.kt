@@ -4,10 +4,17 @@ import com.automattic.simplenote.search.SortOrder
 import kotlinx.coroutines.flow.Flow
 
 interface PreferencesRepository {
-    /** Defaults to true while the Simperium preferences object does not exist yet. */
+    /**
+     * The synced choice. While the Simperium preferences object is missing or holds none, the choice kept on the
+     * device, which is on if the user never chose.
+     */
     suspend fun isAnalyticsEnabled(): Boolean
 
-    suspend fun setAnalyticsEnabled(enabled: Boolean)
+    /** Stored before this returns, so a screen that closes right after cannot lose it. */
+    fun setAnalyticsEnabled(enabled: Boolean)
+
+    /** For Settings as it opens: makes a missing synced object, and returns the choice that counts. */
+    fun openAnalyticsChoice(): Boolean
 
     /**
      * Lock-free cached read for synchronous callers such as the static [com.automattic.simplenote.Simplenote.analyticsIsEnabled]

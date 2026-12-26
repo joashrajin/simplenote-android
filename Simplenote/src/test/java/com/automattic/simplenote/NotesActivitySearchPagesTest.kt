@@ -264,6 +264,8 @@ class NotesActivitySearchPagesTest {
         updates.clear()
         release.countDown()
         waitUntil("the list") { updates.any { it.items.size == NOTES } }
+        // The widget's update runs on another thread, and may not outlast the test.
+        RobolectricTestSync.awaitQuiet()
     }
 
     // As a long list's query does, for as long as this test needs, or long enough to be told apart from a wait.

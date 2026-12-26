@@ -308,8 +308,9 @@ class NotesActivityRejectedLoginTest {
         assertEquals(1, loginRequests(activity))
     }
 
+    // A large screen under 600dp wide, so single-pane until it is held sideways.
     @Test
-    @Config(qualifiers = "xlarge-port")
+    @Config(qualifiers = "w533dp-h853dp-large-port")
     fun theLargeScreenPaneIsSavedBeforeTheCheckAndClearedBeforeLogout() {
         userStatus = User.Status.AUTHORIZED
         val activity = launch().get()
@@ -443,7 +444,7 @@ class NotesActivityRejectedLoginTest {
         landscape.orientation = Configuration.ORIENTATION_LANDSCAPE
         @Suppress("DEPRECATION")
         activity.resources.updateConfiguration(landscape, activity.resources.displayMetrics)
-        assertTrue(DisplayUtils.isLargeScreenLandscape(activity))
+        assertTrue(DisplayUtils.isTwoPane(activity))
     }
 
     // An import started from Settings that is still saving notes; complete the result to end it.

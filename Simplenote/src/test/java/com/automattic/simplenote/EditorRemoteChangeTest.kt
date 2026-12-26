@@ -949,8 +949,8 @@ class EditorRemoteChangeTest {
     }
 
     private fun assertKeptElsewhere(text: String) {
-        val others = app.otherNotes()
-        assertTrue("\"$text\" is in another note: $others", others.any { text in it })
+        // The new note can still be on its way to the store.
+        app.waitUntil("\"$text\" is in another note") { app.otherNotes().any { text in it } }
     }
 
     private companion object {

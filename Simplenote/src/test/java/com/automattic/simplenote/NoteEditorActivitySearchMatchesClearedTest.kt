@@ -66,6 +66,16 @@ class NoteEditorActivitySearchMatchesClearedTest {
         runCatching { controller.pause().stop().destroy() }
     }
 
+    // An editor made in a window with room for two panes, e.g. rebuilt after a foldable was opened, stays.
+    @Test
+    @Config(qualifiers = "w673dp-h841dp")
+    fun typingHidesTheMatchBarAlsoInAWindowWithRoomForTwoPanes() {
+        editor()!!.text.insert(0, TYPED)
+        idle()
+
+        assertNotEquals(View.VISIBLE, searchMatchBar().visibility)
+    }
+
     @Test
     fun matchesClearedByTypingStayHiddenAfterProcessDeath() {
         editor()!!.text.insert(0, TYPED)
@@ -103,7 +113,7 @@ class NoteEditorActivitySearchMatchesClearedTest {
         finishScroll(scrollView)
         val scrolledDown = scrollView.scrollY
         assertTrue("Next should scroll down, scrollY went from $start to $scrolledDown", scrolledDown > start)
-        assertEquals("2", controller.get().findViewById<TextView>(R.id.text_position).text.toString())
+        assertEquals("2 of 2", controller.get().findViewById<TextView>(R.id.find_match_count).text.toString())
 
         controller.get().findViewById<View>(R.id.button_previous).performClick()
         finishScroll(scrollView)
@@ -111,7 +121,7 @@ class NoteEditorActivitySearchMatchesClearedTest {
             "Previous should scroll back up, scrollY was ${scrollView.scrollY}",
             scrollView.scrollY < scrolledDown
         )
-        assertEquals("1", controller.get().findViewById<TextView>(R.id.text_position).text.toString())
+        assertEquals("1 of 2", controller.get().findViewById<TextView>(R.id.find_match_count).text.toString())
     }
 
     @Test

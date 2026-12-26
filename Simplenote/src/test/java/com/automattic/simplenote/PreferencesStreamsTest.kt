@@ -599,4 +599,22 @@ class PreferencesStreamsTest {
         assertEquals(listOf(PreferencesStreams.ImportResult.Success(5)), finished)
         assertEquals(listOf(PreferencesStreams.ImportResult.Success(5)), results)
     }
+
+    // A scan's failure wins over the cancellation, so the scope has to be asked.
+    @Test
+    fun hasUnsyncedNotesDeliversNothingWhenTheCheckFailsAfterTheScopeIsGone() = runTest {
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+        val repository = mock<NotesRepository> {
+            onBlocking { hasUnsyncedNotes() } doSuspendableAnswer {
+                scope.cancel()
+                throw IllegalStateException("cursor closed")
+            }
+        }
+        val received = mutableListOf<Boolean>()
+
+        PreferencesStreams.hasUnsyncedNotes(scope, repository, null) { received.add(it) }
+        runCurrent()
+
+        assertTrue(received.isEmpty())
+    }
 }

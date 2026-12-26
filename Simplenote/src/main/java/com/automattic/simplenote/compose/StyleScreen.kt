@@ -12,11 +12,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -49,7 +47,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.sp
@@ -210,10 +207,6 @@ private fun StyleCard(style: StyleOption, selected: Boolean, onClick: () -> Unit
         )
     }
 }
-
-/** content_width is -1px (match_parent) on phones and a fixed card width on large screens. */
-private fun Modifier.contentWidth(contentWidth: Dp): Modifier =
-    if (contentWidth > 0.dp) width(contentWidth) else fillMaxWidth()
 
 /** The style_preview string with its image URL underlined in the row's accent, built as before. */
 @Composable

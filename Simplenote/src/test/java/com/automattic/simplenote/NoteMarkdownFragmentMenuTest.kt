@@ -114,7 +114,7 @@ class NoteMarkdownFragmentMenuTest {
         setEditorNote(activity, note)
 
         val menu = createAndPrepareMenu(activity)
-        assertEquals("All note_editor items should be inflated", 14, menu.size())
+        assertEquals("All note_editor items should be inflated", 15, menu.size())
 
         val undo = menu.findItem(R.id.menu_undo)!!
         assertFalse("Undo is disabled in Preview", undo.isEnabled)

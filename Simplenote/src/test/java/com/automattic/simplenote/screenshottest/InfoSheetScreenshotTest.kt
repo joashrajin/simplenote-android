@@ -14,6 +14,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.Calendar
@@ -68,6 +69,12 @@ class InfoSheetScreenshotTest {
     @Test
     @Config(qualifiers = ScreenshotHarness.NIGHT)
     fun darkBlack() = capture(AppStyle.BLACK, darkMode = true, goldenName = "info_sheet_dark_black")
+
+    @Test
+    fun lightDefaultLargeFont() {
+        RuntimeEnvironment.setFontScale(2f)
+        capture(AppStyle.DEFAULT, darkMode = false, goldenName = "info_sheet_light_default_large_font")
+    }
 
     private fun capture(style: AppStyle, darkMode: Boolean, goldenName: String) {
         ScreenshotHarness.launchSettled(TagsActivity::class.java, style, darkMode).use { scenario ->

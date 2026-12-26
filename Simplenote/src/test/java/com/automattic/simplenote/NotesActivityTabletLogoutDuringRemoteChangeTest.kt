@@ -95,21 +95,22 @@ class NotesActivityTabletLogoutDuringRemoteChangeTest {
         }
         runCatching { settingsController?.pause()?.stop()?.destroy() }
         runCatching { controller.pause().stop().destroy() }
+        SettingsRobot.reset()
     }
 
     @Test
     fun loggingOutFromSettingsKeepsWaitingChangesOut() {
         controller.pause()
+        SettingsRobot.startDrawing()
         val settings = Robolectric.buildActivity(PreferencesActivity::class.java).setup()
         settingsController = settings
-        val fragment = settings.get().supportFragmentManager.fragments.filterIsInstance<PreferencesFragment>().single()
-        ReflectionHelpers.callInstanceMethod<Unit>(
-            fragment,
-            "onUnsyncedNotesChecked",
-            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true),
-        )
+        SettingsRobot.answerUnsyncedNotesCheck(settings.get(), hasUnsyncedNotes = true)
 
-        assertNothingComesBackAfter { tapLogOutAnyway() }
+        assertNothingComesBackAfter {
+            val dialog = SettingsRobot.latestDialog()
+            assertEquals(application.getString(R.string.log_out_anyway), dialog.label(DialogButton.POSITIVE))
+            dialog.tap(DialogButton.POSITIVE)
+        }
         assertTrue(settings.get().isFinishing)
     }
 

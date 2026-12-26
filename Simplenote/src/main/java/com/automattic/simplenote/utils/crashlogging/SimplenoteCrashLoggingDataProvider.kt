@@ -1,5 +1,6 @@
 package com.automattic.simplenote.utils.crashlogging
 
+import androidx.preference.PreferenceManager
 import com.automattic.android.tracks.crashlogging.CrashLoggingDataProvider
 import com.automattic.android.tracks.crashlogging.CrashLoggingUser
 import com.automattic.android.tracks.crashlogging.EventLevel
@@ -9,6 +10,7 @@ import com.automattic.android.tracks.crashlogging.ReleaseName
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.repositories.PreferencesRepository
+import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.locale.LocaleProvider
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -55,10 +57,10 @@ class SimplenoteCrashLoggingDataProvider @Inject constructor(
     // This provider is built during application field injection, before the injected bucket holder
     // is assigned, so the singleton repository is injected via Provider and only resolved once the
     // holder exists (avoiding premature bucket construction or circular injection). Until then,
-    // preserve the legacy pre-init default of enabled analytics.
+    // only the choice kept on the device can be read.
     internal fun analyticsEnabledForCrashLogging(): Boolean {
         if (!app.bucketsAreInitialized()) {
-            return true
+            return PrefUtils.keptAnalyticsChoice(PreferenceManager.getDefaultSharedPreferences(app))
         }
 
         return preferencesRepository.get().analyticsEnabledSnapshot()

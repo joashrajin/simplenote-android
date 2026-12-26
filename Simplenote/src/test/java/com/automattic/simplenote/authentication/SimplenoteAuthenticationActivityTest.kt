@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.NotesActivity
 import com.automattic.simplenote.R
+import com.automattic.simplenote.screenshottest.ScreenshotAccountRepository
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.viewmodels.CompleteMagicLinkViewModel
 import com.automattic.simplenote.viewmodels.MagicLinkUiState
@@ -122,6 +123,22 @@ class SimplenoteAuthenticationActivityTest {
         uiState(viewModel).value = MagicLinkUiState.Success(LOGIN_EMAIL, "sync-token")
 
         assertFalse(LoginLinkRequests.isRecentRequest(application, LOGIN_EMAIL))
+    }
+
+    @Test
+    fun aRefusedMagicLinkSignInKeepsTheActivityAndShowsAnError() {
+        ScreenshotAccountRepository.canSignIn = false
+        try {
+            val activity = launchActivity(magicLinkIntent())
+            val viewModel = ViewModelProvider(activity)[CompleteMagicLinkViewModel::class.java]
+
+            uiState(viewModel).value = MagicLinkUiState.Success(LOGIN_EMAIL, "sync-token")
+
+            assertFalse(activity.isFinishing)
+            assertTrue(ShadowDialog.getLatestDialog().isShowing)
+        } finally {
+            ScreenshotAccountRepository.canSignIn = true
+        }
     }
 
     private fun launchActivity(intent: Intent = Intent()): SimplenoteAuthenticationActivity =

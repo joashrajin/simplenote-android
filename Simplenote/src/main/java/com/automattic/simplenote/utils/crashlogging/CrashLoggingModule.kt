@@ -1,6 +1,7 @@
 package com.automattic.simplenote.utils.crashlogging
 
 import android.app.Application
+import androidx.preference.PreferenceManager
 import com.automattic.android.tracks.crashlogging.CrashLogging
 import com.automattic.android.tracks.crashlogging.CrashLoggingDataProvider
 import com.automattic.android.tracks.crashlogging.CrashLoggingProvider
@@ -25,10 +26,17 @@ abstract class CrashLoggingModule {
             application: Application,
             crashLoggingDataProvider: CrashLoggingDataProvider
         ): CrashLogging {
-            return CrashLoggingProvider.createInstance(
+            val sentry = CrashLoggingProvider.createInstance(
                 application,
                 crashLoggingDataProvider,
                 CoroutineScope(Dispatchers.Default)
+            )
+            return ConsentedCrashLogging(
+                sentry,
+                PreferenceManager.getDefaultSharedPreferences(application),
+                close = ::closeSentry,
+                discardStored = { discardStoredReports(application.cacheDir) },
+                skipEarlierAnrs = { skipEarlierAnrs(application.cacheDir) },
             )
         }
     }

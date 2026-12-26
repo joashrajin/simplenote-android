@@ -26,6 +26,12 @@ object PrefUtils {
     // integer, determines note sort order
     const val PREF_SORT_ORDER = "pref_key_sort_order"
 
+    // The copy of the analytics choice kept on the device, for when the synced preferences object is missing
+    const val PREF_ANALYTICS = "pref_key_analytics_switch"
+
+    // boolean, there while a choice made here has not been acknowledged by the server
+    const val PREF_ANALYTICS_UNACKNOWLEDGED = "pref_key_analytics_choice_unacknowledged"
+
     // boolean, determines # of preview lines
     const val PREF_CONDENSED_LIST = "pref_key_condensed_note_list"
 
@@ -33,7 +39,7 @@ object PrefUtils {
     const val PREF_SORT_TAGS_ALPHA = "pref_key_sort_tags_alpha"
 
     // int, preferred font size
-    private const val PREF_FONT_SIZE = "pref_key_font_size"
+    internal const val PREF_FONT_SIZE = "pref_key_font_size"
 
     // boolean, determines linkifying content in the editor
     const val PREF_DETECT_LINKS = "pref_key_detect_links"
@@ -92,6 +98,13 @@ object PrefUtils {
     // Java callers pass Fragment.getActivity(); a null context fails here with the same NPE as before.
     private fun getPrefs(context: Context?): SharedPreferences =
         PreferenceManager.getDefaultSharedPreferences(context!!)
+
+    /** On if nothing was ever chosen. A stored value that cannot be read does not turn sharing on. */
+    fun keptAnalyticsChoice(preferences: SharedPreferences): Boolean = try {
+        preferences.getBoolean(PREF_ANALYTICS, true)
+    } catch (exception: ClassCastException) {
+        false
+    }
 
     @JvmStatic
     @JvmOverloads

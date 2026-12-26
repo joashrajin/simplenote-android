@@ -175,9 +175,9 @@ class PasscodeSettingsControllerTest {
 
     @Test
     fun constantsKeepTheirValuesForPasscodeManagePasswordActivity() {
-        assertEquals(0, PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK)
-        assertEquals(1, PasscodePreferenceFragmentCompat.DISABLE_PASSLOCK)
-        assertEquals(2, PasscodePreferenceFragmentCompat.CHANGE_PASSWORD)
+        assertEquals(0, PasscodeSettingsController.ENABLE_PASSLOCK)
+        assertEquals(1, PasscodeSettingsController.DISABLE_PASSLOCK)
+        assertEquals(2, PasscodeSettingsController.CHANGE_PASSWORD)
     }
 
     private class FakeAppLock : AbstractAppLock() {

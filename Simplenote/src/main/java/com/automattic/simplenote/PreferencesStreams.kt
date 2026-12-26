@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -93,6 +94,8 @@ object PreferencesStreams {
             } catch (e: Exception) {
                 true
             }
+            // A check that failed is delivered even to a scope that was cancelled, with its screen gone.
+            ensureActive()
             onResult.accept(hasUnsyncedNotes)
         }
     }

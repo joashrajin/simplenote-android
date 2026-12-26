@@ -79,7 +79,32 @@ class SyncedApp(
     /** As Simplenote does when an activity resumes. */
     fun start() = buckets.values.forEach { it.start() }
 
-    fun logOut() = runBlocking { repository.logout() }
+    fun logOut() = runBlocking {
+        repository.rememberLogout()
+        repository.logout()
+    }
+
+    fun finishLogout() = runBlocking { repository.finishLogout() }
+
+    /** A sign-in without the sync that would follow. */
+    fun signIn(account: String): Boolean = runBlocking { repository.loginWithToken(account, account) }
+
+    fun rememberLogout() = runBlocking { repository.rememberLogout() }
+
+    fun changeVersions(): Int = client.database.rawQuery("SELECT COUNT(*) FROM changeVersions", null).use {
+        it.moveToFirst()
+        it.getInt(0)
+    }
+
+    fun execSql(sql: String) = client.database.execSQL(sql)
+
+    fun content(key: String): String? = content(buckets.getValue("note"), key)
+
+    /** Stores a note without waiting for a server, as with nobody signed in. */
+    fun create(key: String) {
+        create(buckets.getValue("note"), key, "text")
+        waitUntil("$key is stored") { content(key) != null }
+    }
 
     /** Drops the connection until [reconnect]. Simperium itself would try again after three seconds. */
     fun disconnect() = server.await {
@@ -92,6 +117,8 @@ class SyncedApp(
     fun awaitSyncTimesLoad() = appBuckets.awaitSyncTimesLoad()
 
     fun flushSyncTimesAndAwait() = appBuckets.flushSyncTimesAndAwait()
+
+    fun resendUnanswered() = backgroundWrites.resendUnanswered()
 
     /** Ends the threads. What they had stored stays. */
     fun kill() {
@@ -108,6 +135,9 @@ class SyncedApp(
 
     /** Creates or changes an entity in every bucket, while the server doesn't answer changes. */
     fun write(key: String, text: String) = inEveryBucket(key, text) { bucket -> write(bucket, key, text) }
+
+    private fun create(bucket: Bucket<out BucketObject>, key: String, text: String) =
+        bucket.newObject(key).apply { setProperty("content", text) }.save()
 
     private fun write(bucket: Bucket<out BucketObject>, key: String, text: String) {
         val entity = try {

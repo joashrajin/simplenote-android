@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.util.Log
 import androidx.core.util.Consumer
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -324,7 +325,15 @@ class NotesActivityStreams(
     /** The empty-trash menu count read; cancellable, the menu it decorates dies with the activity. */
     fun trashedNoteCount(onCount: Consumer<Int>) {
         scope.launch {
-            val count = notesRepository.trashedNoteCount()
+            val count = try {
+                notesRepository.trashedNoteCount()
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                // The menu keeps the count it has.
+                Log.e(Simplenote.TAG, "Unable to count the trashed notes", exception)
+                return@launch
+            }
             onCount.accept(count)
         }
     }

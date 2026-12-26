@@ -260,7 +260,9 @@ object SimplenoteLinkify {
     @JvmOverloads
     fun openNote(activity: Activity, id: String, keepsNoteList: Boolean = false) {
         if (activity is LifecycleOwner) {
-            NoteEditorStreams.from(activity).loadNote(id) { note -> openLoadedNote(activity, note, keepsNoteList) }
+            val streams = NoteEditorStreams.from(activity)
+            val read = streams.loadNote(id) { note -> openLoadedNote(activity, note, keepsNoteList) }
+            (activity as? NotesActivity)?.replaceLinkedNoteRead(read)
             return
         }
 
@@ -277,6 +279,8 @@ object SimplenoteLinkify {
     }
 
     private fun openLoadedNote(activity: Activity, note: Note?, keepsNoteList: Boolean) {
+        // Read, so there is no more to keep it for.
+        (activity as? NotesActivity)?.replaceLinkedNoteRead(null)
         if (note == null) {
             Toast.makeText(activity, R.string.open_note_error, Toast.LENGTH_SHORT).show()
             Log.d("openNote", activity.getString(R.string.open_note_error))

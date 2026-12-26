@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.content.Context
 import android.content.pm.PackageInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -9,6 +10,7 @@ import android.view.Window
 import android.webkit.WebView
 import android.widget.EditText
 import android.widget.TextView
+import androidx.core.widget.NestedScrollView
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -112,6 +114,26 @@ class PreviewPaneServerChangeTest {
         waitUntil("the Preview is closed") { preview().visibility == View.INVISIBLE }
         assertFalse(hasSystemTag(Note.MARKDOWN_TAG))
         assertFalse(ReflectionHelpers.getField<Boolean>(controller.get(), "mIsShowingMarkdown"))
+    }
+
+    @Test
+    fun anEditFromElsewhereLeavesThePreviewWhereItWasNotWhereThePreferenceSays() {
+        val text = (1..400).joinToString("\n") { "Line $it" }
+        applyRemote(sourceVersion = 1, Note.CONTENT_PROPERTY to text)
+        waitForPreview("Line 400")
+        val scroll = pane().requireView().findViewById<NestedScrollView>(R.id.note_editor)
+        waitUntil("the text is laid out") { scroll.getChildAt(0).height > scroll.height + 100 }
+        scroll.scrollTo(0, 100)
+        // As after a clamp that was not saved.
+        application.getSharedPreferences(Simplenote.SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE)
+            .edit().putInt(KEY, 3000).commit()
+
+        applyRemote(sourceVersion = 2, Note.CONTENT_PROPERTY to "$text\nEdited elsewhere")
+        waitForPreview("Edited elsewhere")
+        shadowOf(preview()).webViewClient.onPageFinished(preview(), "about:blank")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+        assertEquals(100, scroll.scrollY)
     }
 
     private fun storeSyncedNote() {

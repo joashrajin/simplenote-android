@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<merge xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:parentTag="android.widget.LinearLayout">
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/divider_height"
+        android:background="?attr/colorOutlineVariant" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?attr/colorSurfaceContainerLow"
+        android:gravity="center_vertical"
+        android:minHeight="56dp"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="4dp"
+        android:paddingBottom="4dp">
+
+        <EditText
+            android:id="@+id/find_query_input"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/bg_find_bar_input"
+            android:fontFamily="?attr/styleFontFamily"
+            android:hint="@string/find_in_note_hint"
+            android:imeOptions="actionSearch|flagNoExtractUi"
+            android:importantForAutofill="no"
+            android:inputType="text"
+            android:maxLines="1"
+            android:minHeight="38dp"
+            android:paddingStart="12dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="6dp"
+            android:singleLine="true"
+            android:textColor="?attr/colorOnSurface"
+            android:textColorHint="?attr/colorOnSurfaceVariant"
+            android:textSize="14sp"
+            tools:text="sync" />
+
+        <TextView
+            android:id="@+id/find_match_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite"
+            android:fontFamily="?attr/styleFontFamily"
+            android:fontFeatureSettings="tnum"
+            android:paddingStart="10dp"
+            android:paddingEnd="4dp"
+            android:singleLine="true"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="14sp"
+            tools:text="2 of 7" />
+
+        <ImageButton
+            android:id="@+id/button_previous"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/previous_match"
+            android:minWidth="@dimen/minimum_target"
+            android:minHeight="@dimen/minimum_target"
+            android:padding="12dp"
+            android:src="@drawable/ic_keyboard_arrow_up_24dp"
+            android:tintMode="src_in"
+            app:tint="@color/toolbar_icon_alpha_40_selector" />
+
+        <ImageButton
+            android:id="@+id/button_next"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/next_match"
+            android:minWidth="@dimen/minimum_target"
+            android:minHeight="@dimen/minimum_target"
+            android:padding="12dp"
+            android:src="@drawable/ic_keyboard_arrow_down_24dp"
+            android:tintMode="src_in"
+            app:tint="@color/toolbar_icon_alpha_40_selector" />
+
+        <ImageButton
+            android:id="@+id/button_close_find"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/close_find_bar"
+            android:minWidth="@dimen/minimum_target"
+            android:minHeight="@dimen/minimum_target"
+            android:padding="12dp"
+            android:src="@drawable/ic_cross_24dp"
+            android:tintMode="src_in"
+            app:tint="?attr/toolbarIconColor" />
+
+    </LinearLayout>
+
+</merge>

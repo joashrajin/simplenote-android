@@ -1,9 +1,12 @@
 package com.automattic.simplenote.repositories
 
+import android.database.sqlite.SQLiteFullException
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -15,7 +18,10 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -731,5 +737,89 @@ class SimperiumTagsRepositoryTest {
                 tasks.removeFirst().run()
             }
         }
+    }
+
+    @Test
+    fun aTagThatCannotBeStoredIsNotAddedFromTheDialog() = runTest {
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(any())).thenThrow(SQLiteFullException())
+
+        assertFalse(repository.saveTagAsync("new"))
+    }
+
+    // Which fails an import, where false would drop the tag from its note.
+    @Test(expected = SQLiteFullException::class)
+    fun aTagThatCannotBeStoredIsNotTakenForAnInvalidOne() {
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(any())).thenThrow(SQLiteFullException())
+
+        repository.saveTag("new")
+    }
+
+    @Test
+    fun aRenameThatCannotStoreTheNewTagLeavesTheOldOne() = runTest {
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(any())).thenThrow(SQLiteFullException())
+        stubNotesForCounts(emptyList())
+        val oldTag = Tag(TagUtils.hashTag("old")).apply {
+            setBucket(tagsBucket)
+            name = "old"
+            setIndex(0)
+        }
+
+        assertFalse(repository.renameTag("new", oldTag))
+
+        assertNull(repository.renamedTo(oldTag.simperiumKey))
+    }
+
+    @Test
+    fun aChangeOfCaseThatFailsKeepsTheOldNameAndCanBeRepeated() = runTest {
+        val oldTag = tag("Work")
+        whenever(notesBucket.query()).thenThrow(SQLiteFullException())
+
+        assertFalse(repository.renameTag("work", oldTag))
+
+        assertEquals("Work", oldTag.name)
+        verify(tagsBucket, never()).sync(oldTag)
+    }
+
+    @Test
+    fun aRenameThatCannotReadTheNotesCreatesNoTag() = runTest {
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(notesBucket.query()).thenThrow(SQLiteFullException())
+
+        assertFalse(repository.renameTag("new", tag("old")))
+
+        verify(tagsBucket, never()).newObject(any())
+    }
+
+    @Test
+    fun aFailedRenameDoesNotBringBackTheRecordOfATagThatExistsAgain() = runTest {
+        val saved = argumentCaptor<Bucket.OnSaveObjectListener<Tag>>().run {
+            repository = SimperiumTagsRepository(tagsBucket, notesBucket, coroutinesTestRule.testDispatcher)
+            verify(tagsBucket).addOnSaveObjectListener(capture())
+            lastValue
+        }
+        stubNotesForCounts(emptyList())
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(any())).thenAnswer { tag(it.getArgument(0)) }
+        assertTrue(repository.renameTag("x", tag("b")))
+        assertEquals("x", repository.renamedTo("b"))
+
+        // While another rename reads the notes, the user adds "b" again, and the read then fails.
+        whenever(notesBucket.query()).thenAnswer {
+            saved.onSaveObject(tagsBucket, tag("b"))
+            throw SQLiteFullException()
+        }
+        assertFalse(repository.renameTag("c", tag("a")))
+
+        assertNull(repository.renamedTo("b"))
+        assertNull(repository.renamedTo("a"))
+    }
+
+    private fun tag(tagName: String) = Tag(TagUtils.hashTag(tagName)).apply {
+        setBucket(tagsBucket)
+        name = tagName
+        setIndex(0)
     }
 }

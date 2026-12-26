@@ -419,7 +419,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         @Suppress("UNCHECKED_CAST")
         val store = stores[bucket.name] as BucketStore<Note>? ?: return
         writeUnlessLoggedOut({ endLocalChange(note) }) {
-            wroteWithRoom {
+            // Without room for this either, the server's text must not replace what the note has here.
+            storedFromServer(bucket.name) {
+                // Before the row, as in [saveQueued].
+                if (note.isNew) ensureGhost(note)
                 store.save(note, note.simperiumKey, note.diffableValue.toString(), bucket.schema.indexesFor(note))
             }
         }

@@ -69,6 +69,23 @@ class BackupRulesTest {
     }
 
     @Test
+    fun everyRuleSetLeavesOutTheWebViewFolderLast() {
+        val legacy = parse("src/main/res/xml/backup_rules.xml").documentElement
+        val modern = parse("src/main/res/xml/data_extraction_rules.xml")
+        val sections = listOf(legacy) + listOf("cloud-backup", "device-transfer").map {
+            modern.getElementsByTagName(it).item(0) as Element
+        }
+
+        for (section in sections) {
+            assertTrue(section.tagName, hasExclusion(section, "root", "app_webview"))
+            // Older restore checks can stop at an excluded folder and skip the rules after it.
+            val excludes = section.getElementsByTagName("exclude")
+            val last = excludes.item(excludes.length - 1) as Element
+            assertEquals(section.tagName, "app_webview", last.getAttribute("path"))
+        }
+    }
+
+    @Test
     fun backupAndRestoreRunWithoutTheAppsOwnStartup() {
         val properties = parse("src/main/AndroidManifest.xml").getElementsByTagName("property")
         val restricted = (0 until properties.length)

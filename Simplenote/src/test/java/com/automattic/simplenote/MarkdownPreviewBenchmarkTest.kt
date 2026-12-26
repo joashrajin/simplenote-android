@@ -5,11 +5,11 @@ import android.content.pm.PackageInfo
 import android.os.Looper
 import android.webkit.WebView
 import androidx.test.core.app.ApplicationProvider
+import androidx.viewpager2.widget.ViewPager2
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.BrowserUtils
-import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.automattic.simplenote.widgets.SimplenoteEditText
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
@@ -118,8 +118,8 @@ class MarkdownPreviewBenchmarkTest {
             }
             ReflectionHelpers.setField(activity, "mNote", note)
 
-            val editorFragment = ReflectionHelpers.getField<NoteEditorFragment>(activity, "mNoteEditorFragment")
-            val markdownFragment = activity.getNoteMarkdownFragment()
+            val editorFragment = activity.supportFragmentManager.findFragmentByTag("f0") as NoteEditorFragment
+            val markdownFragment = requireNotNull(activity.getNoteMarkdownFragment())
             editorFragment.markdownDispatcher = instrumentedDispatcher
             markdownFragment.markdownDispatcher = instrumentedDispatcher
 
@@ -155,8 +155,8 @@ class MarkdownPreviewBenchmarkTest {
             }
 
             // 1 tab switch to Preview.
-            val viewPager = activity.findViewById<NoteEditorViewPager>(R.id.pager)
-            viewPager.currentItem = 1
+            val viewPager = activity.findViewById<ViewPager2>(R.id.pager)
+            viewPager.setCurrentItem(1, false)
 
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
             while (loadLatch.count > 0 && System.nanoTime() < deadline) {

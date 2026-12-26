@@ -1,5 +1,6 @@
 package com.automattic.simplenote.screenshottest
 
+import com.automattic.android.tracks.crashlogging.CrashLogging
 import com.automattic.simplenote.SimperiumBuckets
 import com.automattic.simplenote.SyncTimes
 import com.automattic.simplenote.di.DataModule
@@ -14,6 +15,7 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.repositories.SyncStatusRepository
 import com.automattic.simplenote.repositories.TagsRepository
+import com.automattic.simplenote.utils.crashlogging.CrashLoggingModule
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.User
@@ -30,7 +32,10 @@ import org.mockito.kotlin.mock
  * of [dagger.hilt.android.testing.HiltTestApplication] without a Simperium session.
  */
 @Module
-@TestInstallIn(components = [SingletonComponent::class], replaces = [DataModule::class])
+@TestInstallIn(
+    components = [SingletonComponent::class],
+    replaces = [DataModule::class, CrashLoggingModule::class]
+)
 object ScreenshotDataModule {
     @Provides
     fun providesTagsRepository(): TagsRepository =
@@ -91,6 +96,9 @@ object ScreenshotDataModule {
     fun providesSyncStatusRepository(): SyncStatusRepository =
         ScreenshotDataOverrides.syncStatusRepository
             ?: ScreenshotSyncStatusRepository(ScreenshotDataOverrides.noteSyncTimes ?: SyncTimes(emptyMap()))
+
+    @Provides
+    fun providesCrashLogging(): CrashLogging = mock()
 }
 
 /**

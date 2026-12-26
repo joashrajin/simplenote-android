@@ -89,12 +89,18 @@
         android:orientation="vertical"
         app:layout_behavior="@string/appbar_scrolling_view_behavior">
 
-        <com.automattic.simplenote.widgets.NoteEditorViewPager
-            android:id="@+id/pager"
+        <com.automattic.simplenote.widgets.NoteEditorPagerContainer
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1">
-        </com.automattic.simplenote.widgets.NoteEditorViewPager>
+
+            <androidx.viewpager2.widget.ViewPager2
+                android:id="@+id/pager"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent">
+            </androidx.viewpager2.widget.ViewPager2>
+
+        </com.automattic.simplenote.widgets.NoteEditorPagerContainer>
 
         <com.automattic.simplenote.widgets.InNoteFindBarView
             android:id="@+id/search_match_bar"

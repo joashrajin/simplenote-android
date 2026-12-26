@@ -17,8 +17,9 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
-import androidx.viewpager.widget.ViewPager
+import androidx.viewpager2.widget.ViewPager2
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
@@ -278,7 +279,7 @@ class NoteEditorActivityPreviewSyncTest {
         open()
         selectPreviewTab()
         finishPageScroll()
-        assertEquals("starts on the Preview page", pager().width, pager().scrollX)
+        assertEquals("starts on the Preview page", 1, pager().currentItem)
         controller.pause().stop()
 
         // As a second editor of the note does.
@@ -287,7 +288,7 @@ class NoteEditorActivityPreviewSyncTest {
         controller.restart().resume().visible()
         settle()
 
-        assertEquals("shows the Edit page", 0, pager().scrollX)
+        assertEquals("shows the Edit page", 0, (pager().getChildAt(0) as RecyclerView).computeHorizontalScrollOffset())
         assertEquals(0, pager().currentItem)
         assertEquals(View.GONE, tabs().visibility)
         assertTrue(editorFragment().isResumed)
@@ -565,6 +566,7 @@ class NoteEditorActivityPreviewSyncTest {
 
         RuntimeEnvironment.setQualifiers("+night")
         controller.configurationChange(Configuration(application.resources.configuration))
+        controller.visible()
         waitForNote()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
         settle()
@@ -947,14 +949,13 @@ class NoteEditorActivityPreviewSyncTest {
         settle()
     }
 
-    private fun pager(): ViewPager = controller.get().findViewById(R.id.pager)
+    private fun pager(): ViewPager2 = controller.get().findViewById(R.id.pager)
 
     private fun tabs(): View = controller.get().findViewById(R.id.tabs)
 
-    // A tapped tab scrolls there smoothly, which finishes here only once the pager is asked to compute it.
+    // A tapped tab scrolls there smoothly, which finishes here only once the main looper drains.
     private fun finishPageScroll() {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
-        pager().computeScroll()
     }
 
     private fun clipboardText(): String? = application.getSystemService(ClipboardManager::class.java)

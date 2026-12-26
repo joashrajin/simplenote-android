@@ -16,7 +16,6 @@ import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
-import com.automattic.android.tracks.crashlogging.CrashLogging
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NotesRepository
@@ -29,21 +28,17 @@ import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.PendingShareStore
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.ThemeUtils
-import com.automattic.simplenote.utils.crashlogging.CrashLoggingModule
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.User
-import dagger.hilt.android.testing.BindValue
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import dagger.hilt.android.testing.UninstallModules
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -76,8 +71,6 @@ import javax.inject.Inject
  * getting past the passcode. The logouts here are the app's own [AuthUtils.logOut].
  */
 @HiltAndroidTest
-// The real crash logger needs the real application class, which the two-pane editor would ask for.
-@UninstallModules(CrashLoggingModule::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = HiltTestApplication::class, sdk = [35])
 class NotesActivityShareIntakeTest {
@@ -86,10 +79,6 @@ class NotesActivityShareIntakeTest {
 
     @Inject
     lateinit var pendingShareStore: PendingShareStore
-
-    @BindValue
-    @JvmField
-    val crashLogging: CrashLogging = mock()
 
     private val user = User()
     private val simperium = mock<Simperium> { on { user } doReturn user }

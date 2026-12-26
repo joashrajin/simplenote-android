@@ -13,10 +13,10 @@ import android.widget.EditText
 import android.widget.TextView
 import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
+import androidx.viewpager2.widget.ViewPager2
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.InNoteFindController
-import com.automattic.simplenote.widgets.NoteEditorViewPager
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -317,7 +317,7 @@ class InNoteFindBarIntegrationTest {
         advanceDebounce()
         assertEquals("1 of 3", matchCount().text.toString())
 
-        val pager = activity.findViewById<NoteEditorViewPager>(R.id.pager)
+        val pager = activity.findViewById<ViewPager2>(R.id.pager)
         pager.setCurrentItem(1, false)
         idle()
 

@@ -364,7 +364,8 @@ class SyncedEditor {
         val interfaces = arrayOf<Class<*>>(BucketStore::class.java)
         val watched = Proxy.newProxyInstance(store.javaClass.classLoader, interfaces) { _, method, args ->
             val result = method.invoke(store, *args.orEmpty())
-            if (isArmed && method.name == "get") {
+            // The action is for the app's read. On one of Simperium's threads it would end that thread.
+            if (isArmed && method.name == "get" && !Thread.currentThread().name.startsWith("simperium.")) {
                 isArmed = false
                 action()
             }

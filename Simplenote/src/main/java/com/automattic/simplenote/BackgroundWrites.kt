@@ -1,6 +1,9 @@
 package com.automattic.simplenote
 
 import android.database.sqlite.SQLiteBlobTooBigException
+import android.database.sqlite.SQLiteDiskIOException
+import android.database.sqlite.SQLiteException
+import android.database.sqlite.SQLiteFullException
 import com.automattic.simplenote.models.ChangeThreadWrites
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.isCausedByTooLongRow
@@ -8,6 +11,7 @@ import com.simperium.android.WebSocketManager.Connection
 import com.simperium.android.WebSocketManager.ConnectionListener
 import com.simperium.android.WebSocketManager.ConnectionProvider
 import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketSchema
 import com.simperium.client.Change
 import com.simperium.client.Channel
@@ -51,14 +55,22 @@ import kotlin.concurrent.write
  * server answers. Once their login is over they are not sent, and are answered here instead: see [giveUpOn].
  *
  * The app's own threads only create notes, which they can do without a login. Those are written as before.
+ *
+ * A save of [NoteWriteQueue][com.automattic.simplenote.models.NoteWriteQueue] that finds no room in the store ends
+ * there too: it is not sent or reported, and the queue keeps it and tries again.
  */
 @Singleton
 class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     private class DiscardedWriteException : RuntimeException("Discarded a write from before the logout")
 
+    private class StoreFailedException : RuntimeException("Couldn't store a note")
+
     /** What a thread of the pool or the socket's thread is doing, and the login it does that for. */
     private class Task(val login: Int, val isInPool: Boolean) {
         var isDownload = false
+
+        // The note that the task stores for the write queue.
+        var saving: Note? = null
 
         // The change thread of the bucket whose download this has ended.
         var finishedDownloadOf: String? = null
@@ -305,6 +317,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 endDownload(task)
             } catch (_: DiscardedWriteException) {
                 // Simperium's task has released its lock on the note.
+            } catch (_: StoreFailedException) {
+                // As above. The write queue has been told.
             }
         }
     }
@@ -320,7 +334,19 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
 
         override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) =
-            writeUnlessLoggedOut({ endLocalChange(note) }) { store.save(note, key, json, indexes) }
+            writeUnlessLoggedOut({ endLocalChange(note) }) {
+                if (note is Note && note.isFromWriteQueue) {
+                    currentTask.get()?.saving = note
+                    reportingFailure(note) { store.save(note, key, json, indexes) }
+
+                    // Simperium inserts a new row with a call that only logs a failure.
+                    if (!store.hasRow(note.simperiumKey) && note.onStoreFailed()) {
+                        throw StoreFailedException()
+                    }
+                } else {
+                    store.save(note, key, json, indexes)
+                }
+            }
 
         override fun delete(note: T) =
             writeUnlessLoggedOut({ endLocalChange(note) }) { store.delete(note) }
@@ -376,6 +402,14 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             changeThreads[bucket.remoteName] = CHANGE_THREAD_PREFIX + bucket.name
 
             return object : Bucket.Channel by channel {
+                // Queueing a change writes to the store too, when it takes the place of an older one.
+                override fun queueLocalChange(key: String?): Change? {
+                    val note = currentTask.get()?.saving?.takeIf { it.simperiumKey == key }
+                        ?: return channel.queueLocalChange(key)
+
+                    return reportingFailure(note) { channel.queueLocalChange(key) }
+                }
+
                 // Simperium's own forgets the changes that were sent and not answered yet. Other threads may be going
                 // through them, and would crash, and it leaves their timers running. This only deletes the stored ones,
                 // which would be back once the process is gone. For the others see [giveUpOnEarlierChanges].
@@ -389,6 +423,27 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 }
             }
         }
+    }
+
+    private fun <R> reportingFailure(note: Note, write: () -> R): R = try {
+        write()
+    } catch (exception: SQLiteException) {
+        if (!exception.isFromLackOfRoom() || !note.onStoreFailed()) throw exception
+        throw StoreFailedException()
+    }
+
+    // SQLite can roll a transaction back by itself when there is no room, and ending it then only reports that.
+    private fun SQLiteException.isFromLackOfRoom() = this is SQLiteFullException || this is SQLiteDiskIOException ||
+        message?.contains("no transaction is active") == true
+
+    private fun <T : Syncable> BucketStore<T>.hasRow(key: String) = try {
+        get(key)
+        true
+    } catch (_: BucketObjectMissingException) {
+        false
+    } catch (exception: RuntimeException) {
+        if (!exception.isCausedByTooLongRow()) throw exception
+        true
     }
 
     private fun writeUnlessLoggedOut(onLocalChangeDiscarded: () -> Unit = {}, write: () -> Unit) {

@@ -140,9 +140,13 @@ class NotesBucketFixture(val database: SQLiteDatabase? = null, backgroundWrites:
         /** Runs after each read of a note, as another thread's work can. */
         var afterRead: () -> Unit = {}
 
+        /** Runs before each write of a note, and can fail it as a database does. */
+        var beforeSave: (Note) -> Unit = {}
+
         override fun prepare(bucket: Bucket<Note>?) = Unit
 
         override fun save(note: Note, key: String, json: String, indexes: MutableList<BucketSchema.Index>?) {
+            beforeSave(note)
             rows[key] = json
         }
 

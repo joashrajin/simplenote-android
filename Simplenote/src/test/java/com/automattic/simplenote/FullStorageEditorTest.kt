@@ -1,0 +1,189 @@
+package com.automattic.simplenote
+
+import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
+import android.view.View
+import android.widget.TextView
+import com.automattic.simplenote.models.getNewest
+import com.automattic.simplenote.models.unsavedKeys
+import com.automattic.simplenote.repositories.SyncStatusRepository
+import com.simperium.android.PersistentStore
+import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.AfterClass
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.BeforeClass
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
+
+/** The editor and the note list while the app's own database has no room for a note. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class FullStorageEditorTest {
+    private val app = SyncedEditor()
+
+    @After
+    fun close() = app.close()
+
+    @Test
+    fun theEditorSaysSoUntilTheTextIsSavedAndNeverShowsItAsSynced() {
+        app.open(NOTE)
+        database().fill()
+
+        typeMoreThanFits()
+
+        assertEquals(View.VISIBLE, banner().visibility)
+        assertEquals(app.screen.getString(R.string.not_saved_storage_full), banner().text.toString())
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, banner().accessibilityLiveRegion)
+        assertEquals(View.GONE, chip().visibility)
+        assertFalse(isNoteSynced())
+        assertEquals(NOTE, app.storedContent())
+        assertEquals(NOTE, app.serverContent())
+
+        app.idleFor(Duration.ofMinutes(2))
+        assertEquals(View.VISIBLE, banner().visibility)
+        assertEquals(View.GONE, chip().visibility)
+
+        database().makeRoom()
+        app.idleFor(Duration.ofMinutes(5))
+        app.waitUntil("the text reaches the server") { app.serverContent() == NOTE + TOO_MUCH_TEXT }
+
+        app.waitUntil("the note counts as synced") { isNoteSynced() && banner().visibility == View.GONE }
+    }
+
+    @Test
+    fun comingBackToTheNoteShowsTheTypedTextAndSaysItOnlyOnceOutLoud() {
+        app.open(NOTE)
+        database().fill()
+        typeMoreThanFits()
+
+        app.destroy()
+        val intent = Intent(app.application, NoteEditorActivity::class.java)
+            .putExtra(NoteEditorFragment.ARG_ITEM_ID, SyncedEditor.KEY)
+        app.controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
+
+        app.waitUntil("the editor shows the note") { app.text() == NOTE + TOO_MUCH_TEXT }
+        app.waitUntil("the banner shows") { banner().visibility == View.VISIBLE }
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, banner().accessibilityLiveRegion)
+    }
+
+    @Test
+    fun comingBackToTheAppTriesAgainAtOnce() {
+        app.open(NOTE)
+        database().fill()
+        typeMoreThanFits()
+        database().makeRoom()
+
+        app.controller.pause().resume()
+
+        app.waitUntil("the text is stored") { app.storedContent() == NOTE + TOO_MUCH_TEXT }
+    }
+
+    @Test
+    fun theNoteListSaysSoToo() {
+        app.openList(NOTE)
+        database().fill()
+
+        app.notes.getNewest(SyncedEditor.KEY).apply { content = TOO_MUCH_TEXT }.save()
+        app.waitUntil("the save fails") { app.notes.unsavedKeys.value.isNotEmpty() }
+        app.idle()
+
+        assertEquals(View.VISIBLE, banner().visibility)
+    }
+
+    @Test
+    fun loggingOutIsStillWarnedAbout() {
+        app.open(NOTE)
+        database().fill()
+        typeMoreThanFits()
+
+        app.waitUntil("the check is done") {
+            runBlocking { repository().hasUnsyncedNotes() }
+        }
+    }
+
+    @Test
+    fun aChangeFromAnotherDeviceIsKeptBesideTheFailedSaveOfAClosedNote() {
+        app.open(NOTE)
+        database().fill()
+        typeMoreThanFits()
+        app.destroy()
+        database().makeRoom()
+
+        app.changeElsewhere({ it.replace("First", "Changed") })
+        app.waitUntilReceived()
+        app.settle()
+
+        val expected = NOTE.replace("First", "Changed") + TOO_MUCH_TEXT
+        app.waitUntil("both are on the server") { app.serverContent() == expected }
+        assertEquals(expected, app.storedContent())
+    }
+
+    @Test
+    fun aChangeFromAnotherDeviceIsMergedInTheOpenEditor() {
+        app.open(NOTE)
+        database().fill()
+        typeMoreThanFits()
+        database().makeRoom()
+
+        app.changeElsewhere({ it.replace("First", "Changed") })
+        app.waitUntilReceived()
+        app.settle()
+
+        val expected = NOTE.replace("First", "Changed") + TOO_MUCH_TEXT
+        app.waitUntil("both are on the server") { app.serverContent() == expected }
+        assertEquals(expected, app.text())
+    }
+
+    private fun typeMoreThanFits() {
+        app.type(TOO_MUCH_TEXT)
+        app.idleFor(Duration.ofSeconds(3))
+        app.waitUntil("the save fails") { SyncedEditor.KEY in app.notes.unsavedKeys.value }
+        app.idle()
+    }
+
+    private fun database(): SQLiteDatabase {
+        val guarded = ReflectionHelpers.getField<Any>(app.notes, "mStorage")
+        val dataStore = ReflectionHelpers.getField<Any>(guarded, "\$\$delegate_0")
+        val store = ReflectionHelpers.getField<PersistentStore>(dataStore, "this$0")
+        return ReflectionHelpers.getField(store, "mDatabase")
+    }
+
+    private fun repository() = EntryPointAccessors.fromApplication(
+        app.application,
+        NotesRepositoryEntryPoint::class.java,
+    ).notesRepository()
+
+    private fun isNoteSynced(): Boolean =
+        ReflectionHelpers.getField<SyncStatusRepository>(
+            app.screen,
+            "syncStatusRepository",
+        ).isNoteSynced(SyncedEditor.KEY)
+
+    private fun banner(): TextView = app.screen.findViewById(R.id.not_saved_banner)
+
+    private fun chip(): View = app.screen.findViewById(R.id.editor_sync_status_chip)
+
+    companion object {
+        private const val NOTE = "Title\n\nFirst paragraph.\n\n"
+
+        @JvmStatic
+        @BeforeClass
+        fun allowSimperiumTrustStore() {
+            System.setProperty("org.bouncycastle.bks.enable_v1", "true")
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun restoreTrustStoreDefault() {
+            System.clearProperty("org.bouncycastle.bks.enable_v1")
+        }
+    }
+}

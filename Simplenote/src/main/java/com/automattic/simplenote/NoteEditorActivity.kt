@@ -59,6 +59,7 @@ import com.automattic.simplenote.widgets.InNoteFindBarView
 import com.automattic.simplenote.widgets.NoteEditorViewPager
 import com.google.android.material.tabs.TabLayout
 import com.simperium.Simperium
+import com.simperium.client.Bucket
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
@@ -101,6 +102,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mIsSelectingPage = false
 
     @Inject lateinit var notesRepository: NotesRepository
+    @Inject lateinit var notesBucket: Bucket<Note>
     @Inject lateinit var syncStatusRepository: SyncStatusRepository
 
     @Inject lateinit var mSimperium: Simperium
@@ -169,6 +171,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         mNoteId = intent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
 
         configureSyncStatusChip()
+        showWhileNotesAreNotSaved(findViewById(R.id.not_saved_banner), notesBucket)
 
         mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
 
@@ -408,11 +411,12 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     private fun renderSyncStatusChip(state: NoteSyncState) {
         val chip = mSyncStatusChip ?: return
-        if (!state.isSyncExpected) {
+        // A note that isn't saved has no state to show here: the banner below the toolbar says why.
+        if (!state.isSyncExpected || state.isNotSaved) {
             mHideSyncedChipJob?.cancel()
             mUnconfirmedChipJob?.cancel()
-            mWasNotSynced = false
-            mIsAwaitingServer = false
+            mWasNotSynced = state.isNotSaved
+            mIsAwaitingServer = state.isNotSaved
             setSyncStatusChipVisibility(View.GONE)
             return
         }

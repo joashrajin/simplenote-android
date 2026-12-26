@@ -300,6 +300,7 @@ class NotesActivity :
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         configureSyncStatusBanner()
+        showWhileNotesAreNotSaved(findViewById(R.id.not_saved_banner), mNotesBucket)
         configureNavigationDrawer(toolbar)
         mIsFirstNotePending = savedInstanceState?.getBoolean(STATE_FIRST_NOTE_PENDING) ?: true
         mIsLoginScreenOpen = savedInstanceState?.getBoolean(STATE_LOGIN_SCREEN_OPEN) ?: false

@@ -34,14 +34,21 @@ class SyncedApp(
     context: Context,
     private val server: FakeSimperiumServer,
     isGuarded: Boolean = true,
+    /** Goes between the guard of the queue of changes and the queue, to fail its writes. */
+    queueFault: (Channel.Serializer) -> Channel.Serializer = { it },
 ) {
     private val backgroundWrites = BackgroundWrites()
     private val client = if (isGuarded) {
-        GuardedAndroidClient(context, backgroundWrites::guardQueue) { backgroundWrites.guardSockets(server) }
+        GuardedAndroidClient(context, { backgroundWrites.guardQueue(queueFault(it)) }) {
+            backgroundWrites.guardSockets(server)
+        }
     } else {
         GuardedAndroidClient(context, { it }) { server }
     }
     private lateinit var sockets: WebSocketManager
+
+    /** Where the buckets are stored. */
+    val database: SQLiteDatabase get() = client.database
     private val repository: SimperiumAccountRepository
     val buckets: Map<String, Bucket<out BucketObject>>
     val noteSyncTimes: SyncTimes<Note>

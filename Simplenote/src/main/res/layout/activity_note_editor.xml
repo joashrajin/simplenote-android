@@ -67,6 +67,8 @@
 
         </androidx.appcompat.widget.Toolbar>
 
+        <include layout="@layout/not_saved_banner" />
+
         <com.google.android.material.tabs.TabLayout
             android:id="@+id/tabs"
             android:layout_width="match_parent"

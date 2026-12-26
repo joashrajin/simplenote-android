@@ -350,6 +350,12 @@ class Note : BucketObject {
         getWriteQueue()?.onDiscarded(this)
     }
 
+    internal val isFromWriteQueue: Boolean
+        get() = mIsQueued
+
+    /** The store had no room for this copy. Returns false if the write queue isn't waiting for it. */
+    internal fun onStoreFailed(): Boolean = getWriteQueue()?.onStoreFailed(this) == true
+
     private fun getWriteQueue(): NoteWriteQueue? = (bucket?.schema as? Schema)?.writeQueue
 
     override fun isModified(): Boolean = mIsQueued || super.isModified()

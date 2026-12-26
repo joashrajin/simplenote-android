@@ -5,6 +5,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDiskIOException
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteFullException
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import com.automattic.simplenote.models.ChangeThreadWrites
@@ -35,6 +37,7 @@ import java.util.TimerTask
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -195,6 +198,11 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // The socket that is open now, if any.
     @Volatile
     private var connection: Connection? = null
+
+    // Who asked for a socket while there is none to have, and has yet to be told.
+    private val refused = AtomicReference<ConnectionListener?>()
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val answerRefused = Runnable { refused.getAndSet(null)?.onDisconnect(null) }
 
     private val isClosedForRoom: Boolean
         get() = isSyncPaused || SystemClock.elapsedRealtime() < closedUntil
@@ -390,10 +398,31 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     }
 
     // What the server sends would otherwise be merged into a stored copy that lacks the failed saves. Simperium tries
-    // to connect again every few seconds, and gets a socket once this is over.
+    // to connect again once it is told that it has no socket, and gets one once this is over.
     override fun pauseSync(isPaused: Boolean) {
+        val wasPaused = isSyncPaused
         isSyncPaused = isPaused
-        if (isPaused) connection?.close()
+
+        if (isPaused && !wasPaused) {
+            connection?.close()
+        } else if (!isPaused && refused.get() != null) {
+            mainHandler.post(answerRefused)
+        }
+    }
+
+    // Told at once, Simperium asks again every three seconds, and goes on with that once the app has stopped its
+    // buckets. Told late, it doesn't by then.
+    private fun refuse(listener: ConnectionListener) {
+        mainHandler.removeCallbacks(answerRefused)
+        refused.set(listener)
+        mainHandler.postDelayed(answerRefused, REFUSED_MILLIS)
+    }
+
+    // Simperium doesn't ask for a socket while it waits for one, and a channel that starts would never get it.
+    private fun answerRefusedNow() {
+        if (refused.get() == null) return
+        mainHandler.removeCallbacks(answerRefused)
+        answerRefused.run()
     }
 
     override fun sendAgainIfUnanswered(bucket: Bucket<Note>, key: String) {
@@ -436,7 +465,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         val answeredLogins = ConcurrentHashMap<String, Int>()
         return ConnectionProvider { listener ->
             if (isClosedForRoom) {
-                listener.onDisconnect(null)
+                refuse(listener)
             } else {
                 sockets.connect(SocketListener(listener, firstLogins, answeredLogins))
             }
@@ -684,6 +713,11 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             val guarded = revisionRequests.guard(channel)
 
             return object : Bucket.Channel by guarded {
+                override fun start() {
+                    answerRefusedNow()
+                    guarded.start()
+                }
+
                 // Queueing a change writes to the store too, when it takes the place of an older one.
                 override fun queueLocalChange(key: String?): Change? {
                     val note = currentTask.get()?.saving?.takeIf { it.simperiumKey == key }
@@ -1196,6 +1230,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private const val FIRST_LOGIN = 0
         private const val WAKE_AGAIN_MILLIS = 200L
         private const val CLOSED_FOR_ROOM_MILLIS = 30_000L
+        private const val REFUSED_MILLIS = 15_000L
         private const val CATCH_UP_MILLIS = 60_000L
         private const val CHANGE_THREAD_PREFIX = "simperium.processor."
         private const val MARKER_KEY_PREFIX = "login/"

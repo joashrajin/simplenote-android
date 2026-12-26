@@ -214,8 +214,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
      * Whether the server can still answer [change], which Simperium has completed with nothing left to send, as after a
      * change was taken back. It stays in Simperium's list of sent changes then, and is sent again as it was. The server
      * answers that in every case: it applies the change if it never got it, or calls it a duplicate after its answer to
-     * the first one. Not if the ghost has moved on without an answer, as the server would merge the old change into
-     * what another device has written since.
+     * the first one. Not once the ghost has moved on without an answer, as the server would merge the old change into
+     * what another device has written since: see [resend]. That is decided there and not here, as a change that is
+     * taken back can still be waiting for Simperium's lock to be queued.
      */
     private fun keepUnanswered(change: Change): Boolean {
         val localChange = localChanges[change.changeId]?.takeIf { it.login == login } ?: return false
@@ -230,10 +231,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             localChange.sentAgainst = ghostVersion(change)
         }
 
-        val isKept = when {
-            localChange.message != null -> ghostVersion(change) == localChange.sentAgainst || localChange.isFollowed
-            else -> localChange.isRestored
-        }
+        val isKept = localChange.message != null || localChange.isRestored
 
         if (isKept) {
             resends.getOrPut(localChange) {

@@ -1,8 +1,6 @@
 package com.automattic.simplenote
 
 import android.content.DialogInterface
-import android.graphics.Canvas
-import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -13,8 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.Observer
@@ -35,7 +31,6 @@ import com.automattic.simplenote.utils.DateTimeUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.SimplenoteLinkify
-import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.viewmodels.InfoBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.ReferenceState
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -87,41 +82,6 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
         }
 
         return infoView
-    }
-
-    override fun onStart() {
-        super.onStart()
-
-        // From API 35 the sheet window is edge to edge, so the half-height peek would run under the navigation
-        // bar. Ending the sheet area above the bar, and consuming that inset, keeps every visible row clear.
-        val sheetDialog = dialog ?: return
-        sheetDialog.findViewById<View>(com.google.android.material.R.id.container)?.let { container ->
-            ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
-                // Before API 35 applyToSheet paints the bar and Material fits the sheet window to the bars.
-                if (view.fitsSystemWindows) {
-                    return@setOnApplyWindowInsetsListener ViewCompat.onApplyWindowInsets(view, windowInsets)
-                }
-                val navigationBar = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, navigationBar)
-                windowInsets.inset(0, 0, 0, navigationBar)
-            }
-            // Paint the strip under the bar in the sheet colour, as applyToSheet paints the bar before API 35.
-            val surface = ThemeUtils.getColorFromAttribute(sheetDialog.context, R.attr.colorSurfaceContainerLow)
-            container.background = object : ColorDrawable(surface) {
-                override fun draw(canvas: Canvas) {
-                    val save = canvas.save()
-                    canvas.clipRect(
-                        bounds.left,
-                        bounds.bottom - container.paddingBottom,
-                        bounds.right,
-                        bounds.bottom
-                    )
-                    super.draw(canvas)
-                    canvas.restoreToCount(save)
-                }
-            }
-            ViewCompat.requestApplyInsets(container)
-        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {

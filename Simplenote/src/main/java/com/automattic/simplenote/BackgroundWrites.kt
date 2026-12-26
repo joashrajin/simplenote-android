@@ -83,8 +83,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         @Volatile
         var sentAgainst = 0
 
-        // Whether another change of its key was queued before the ghost moved on from [sentAgainst]. Not one that was
-        // queued afterwards: applying another device's change saves the object, which can queue one too.
+        // Whether a change of its key was queued behind it that needs its answer. See [markFollowed].
         @Volatile
         var isFollowed = false
 
@@ -631,12 +630,19 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     }
 
     // Before it is stored as queued. A later one can take its place before it goes out, which says as much.
+    //
+    // What the change thread queues while it applies another device's change is that change merged with what is here,
+    // so it needs no answer once the ghost has moved. What other threads queue can be the user taking an edit back,
+    // even if the ghost has moved since.
     private fun markFollowed(queued: Change) {
-        val unanswered = localChangesOf(queued.bucketName).filter { it.change.key == queued.key }
-        if (unanswered.isEmpty()) return
+        var earlier = localChangesOf(queued.bucketName).filter { it.change.key == queued.key }
+        if (earlier.isEmpty()) return
 
-        val version = ghostVersion(queued)
-        unanswered.filter { it.message == null || it.sentAgainst == version }.forEach { it.isFollowed = true }
+        if (Thread.currentThread().name == CHANGE_THREAD_PREFIX + queued.bucketName) {
+            val version = ghostVersion(queued)
+            earlier = earlier.filter { it.message == null || it.sentAgainst == version }
+        }
+        earlier.forEach { it.isFollowed = true }
     }
 
     /** The changes of the current login that weren't sent yet, the oldest first. */

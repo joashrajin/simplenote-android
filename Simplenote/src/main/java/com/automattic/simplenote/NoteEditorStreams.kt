@@ -54,9 +54,9 @@ class NoteEditorStreams @JvmOverloads constructor(
     private var changeCollection: Job? = null
     private var linkifyJob: Job? = null
 
-    fun loadNote(key: String, onLoaded: Consumer<Note?>) {
+    /** Returns the read, which a caller that asks for another note instead cancels. */
+    fun loadNote(key: String, onLoaded: Consumer<Note?>): Job =
         launchLoad({ notesRepository.getNote(key) }) { onLoaded.accept(it) }
-    }
 
     /** As [loadNote], and also whether the note is gone, which one too long to read is not. */
     fun loadNoteOrWhetherGone(key: String, onLoaded: (note: Note?, isGone: Boolean) -> Unit) {
@@ -70,9 +70,9 @@ class NoteEditorStreams @JvmOverloads constructor(
      * Never delivers before the caller is done. A read that ends at once doesn't suspend, and an editor that got its
      * note while it is being created would have its cursor moved by the views' restored focus.
      */
-    private fun <T> launchLoad(load: suspend () -> T, onLoaded: (T) -> Unit) {
+    private fun <T> launchLoad(load: suspend () -> T, onLoaded: (T) -> Unit): Job {
         var isCallerWaiting = true
-        scope.launch {
+        val job = scope.launch {
             val loaded = load()
             if (isCallerWaiting) {
                 yield()
@@ -82,6 +82,7 @@ class NoteEditorStreams @JvmOverloads constructor(
             }
         }
         isCallerWaiting = false
+        return job
     }
 
     /**

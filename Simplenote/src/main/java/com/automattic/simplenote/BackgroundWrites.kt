@@ -320,10 +320,16 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
 
         override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) =
-            writeUnlessLoggedOut({ endLocalChange(note) }) { store.save(note, key, json, indexes) }
+            writeUnlessLoggedOut(
+                onLocalChangeDiscarded = { endLocalChange(note) },
+                isCurrentEntity = { (note as? Note)?.isStaleAfterReset() != true },
+            ) { store.save(note, key, json, indexes) }
 
         override fun delete(note: T) =
-            writeUnlessLoggedOut({ endLocalChange(note) }) { store.delete(note) }
+            writeUnlessLoggedOut(
+                onLocalChangeDiscarded = { endLocalChange(note) },
+                isCurrentEntity = { (note as? Note)?.isStaleAfterReset() != true },
+            ) { store.delete(note) }
     }
 
     internal fun guard(ghosts: GhostStorageProvider): GhostStorageProvider = object : GhostStorageProvider by ghosts {
@@ -384,20 +390,27 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 }
 
                 override fun queueLocalDeletion(note: Syncable): Change {
-                    writeUnlessLoggedOut({ endLocalChange(note) }) {}
+                    writeUnlessLoggedOut(
+                        onLocalChangeDiscarded = { endLocalChange(note) },
+                        isCurrentEntity = { (note as? Note)?.isStaleAfterReset() != true },
+                    ) {}
                     return channel.queueLocalDeletion(note)
                 }
             }
         }
     }
 
-    private fun writeUnlessLoggedOut(onLocalChangeDiscarded: () -> Unit = {}, write: () -> Unit) {
+    private fun writeUnlessLoggedOut(
+        onLocalChangeDiscarded: () -> Unit = {},
+        isCurrentEntity: () -> Boolean = { true },
+        write: () -> Unit,
+    ) {
         val task = currentTask.get()
 
         // A logout waits for the writes that have started, so that it empties the bucket after them.
         val isWritten = unlessLoggingOut {
             val writeLogin = threadLogin() ?: login
-            (writeLogin == login).also { isCurrent -> if (isCurrent) write() }
+            (writeLogin == login && isCurrentEntity()).also { isCurrent -> if (isCurrent) write() }
         } ?: false
 
         if (!isWritten && task != null && !task.isDownload) {

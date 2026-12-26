@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.database.sqlite.SQLiteFullException
 import androidx.preference.PreferenceManager
+import com.automattic.simplenote.AccountStreams
 import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.Simplenote
@@ -19,11 +20,15 @@ import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.ClientFactory
 import com.simperium.client.User
+import com.simperium.storage.StorageProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -41,12 +46,17 @@ import org.mockito.MockedStatic
 import org.mockito.Mockito
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 @ExperimentalCoroutinesApi
 class SimperiumAccountRepositoryTest {
@@ -67,17 +77,21 @@ class SimperiumAccountRepositoryTest {
         whenever(context.getSharedPreferences("restored_notes", Context.MODE_PRIVATE)).thenReturn(restoredNotes)
         val login = preferencesWith(editor())
         whenever(context.getSharedPreferences("simperium", Context.MODE_PRIVATE)).thenReturn(login)
-        repository = repository(coroutinesTestRule.testDispatcher)
+        repository = repository()
     }
 
-    private fun repository(mainDispatcher: CoroutineDispatcher) = SimperiumAccountRepository(
+    private fun repository(
+        ioDispatcher: CoroutineDispatcher = coroutinesTestRule.testDispatcher,
+        mainDispatcher: CoroutineDispatcher = coroutinesTestRule.testDispatcher,
+        backgroundWrites: BackgroundWrites = BackgroundWrites(),
+    ) = SimperiumAccountRepository(
         simperium,
         accountBucket,
         notesBucket,
         tagsBucket,
         preferencesBucket,
-        BackgroundWrites(),
-        coroutinesTestRule.testDispatcher,
+        backgroundWrites,
+        ioDispatcher,
         mainDispatcher,
         context,
     )
@@ -287,25 +301,218 @@ class SimperiumAccountRepositoryTest {
     }
 
     @Test
-    fun logoutRunsItsSequenceOnTheInjectedMainDispatcher() = runTest {
+    fun logoutRunsItsSequenceOnTheInjectedIoDispatcher() = runTest {
+        val tokenStore = tokenStore(cleared = true)
+        val loginCopyEditor = editor()
+        stubNamedPreferences(editor(), editor(), loginCopyEditor)
+        val defaultPreferences = preferencesWith(editor())
+        whenever(context.packageName).thenReturn("com.automattic.simplenote")
+        whenever(context.getSharedPreferences("com.automattic.simplenote_preferences", Context.MODE_PRIVATE))
+            .thenReturn(defaultPreferences)
+        val ioExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-io-thread") }
+        val mainExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-main-thread") }
+        try {
+            val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+            val mainDispatcher = mainExecutor.asCoroutineDispatcher()
+            val resetThread = AtomicReference<String>()
+            val tokenClearThread = AtomicReference<String>()
+            val loginCopyThread = AtomicReference<String>()
+            whenever(accountBucket.reset()).doAnswer {
+                resetThread.set(Thread.currentThread().name)
+                Unit
+            }
+            whenever(tokenStore.clearTokenWithRetry()).doAnswer {
+                tokenClearThread.set(Thread.currentThread().name)
+                true
+            }
+            whenever(loginCopyEditor.commit()).doAnswer {
+                loginCopyThread.set(Thread.currentThread().name)
+                true
+            }
+            val queuedIo = StandardTestDispatcher(coroutinesTestRule.testDispatcher.scheduler)
+            val queuedRepo = repository(ioDispatcher = queuedIo, mainDispatcher = coroutinesTestRule.testDispatcher)
+
+            val previousProvider = WordPressTokenStore.provider
+            WordPressTokenStore.provider = { tokenStore }
+            try {
+                val job = launch(coroutinesTestRule.testDispatcher) { queuedRepo.logout() }
+
+                // The unconfined entry has run as far as it can inline: the whole sequence is
+                // parked on the injected IO dispatcher's queue, nothing has executed on main.
+                verify(simperium, never()).deauthorizeUser()
+                verify(accountBucket, never()).reset()
+                verify(tokenStore, never()).clearTokenWithRetry()
+                verify(loginCopyEditor, never()).commit()
+
+                advanceUntilIdle()
+
+                verify(simperium).deauthorizeUser()
+                verify(accountBucket).reset()
+                verify(preferencesBucket).stop()
+                verify(tokenStore).clearTokenWithRetry()
+                verify(loginCopyEditor).commit()
+                assertTrue(job.isCompleted)
+
+                val threadedRepo = repository(ioDispatcher = ioDispatcher, mainDispatcher = mainDispatcher)
+                runBlocking { threadedRepo.logout() }
+            } finally {
+                WordPressTokenStore.provider = previousProvider
+            }
+
+            assertTrue("Expected test-io-thread, got ${resetThread.get()}", resetThread.get().startsWith("test-io-thread"))
+            assertTrue(
+                "Expected test-io-thread, got ${tokenClearThread.get()}",
+                tokenClearThread.get().startsWith("test-io-thread"),
+            )
+            assertTrue(
+                "Expected test-io-thread, got ${loginCopyThread.get()}",
+                loginCopyThread.get().startsWith("test-io-thread"),
+            )
+        } finally {
+            ioExecutor.shutdownNow()
+            mainExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun loginWithTokenWaitsForInFlightLogoutBlockedInDiscardDuring() {
         val tokenStore = tokenStore(cleared = true)
         stubNamedPreferences(editor(), editor())
         val defaultPreferences = preferencesWith(editor())
-        val repository = repository(StandardTestDispatcher(coroutinesTestRule.testDispatcher.scheduler))
+        val user = User()
+        whenever(simperium.user).thenReturn(user)
+        val authEditor = editor()
+        val authPreferences = preferencesWith(authEditor)
+        whenever(context.packageName).thenReturn("com.automattic.simplenote")
+        whenever(context.getSharedPreferences("com.automattic.simplenote_preferences", Context.MODE_PRIVATE))
+            .thenReturn(defaultPreferences)
+        whenever(context.getSharedPreferences("simperium", Context.MODE_PRIVATE))
+            .thenReturn(authPreferences)
 
-        mockLogoutStatics(tokenStore, defaultPreferences).use {
-            val job = launch(coroutinesTestRule.testDispatcher) { repository.logout() }
+        val insideDiscard = CountDownLatch(1)
+        val releaseLogout = CountDownLatch(1)
+        val events = mutableListOf<String>()
+        whenever(accountBucket.reset()).doAnswer {
+            events.add("logout-reset-start")
+            insideDiscard.countDown()
+            assertTrue(releaseLogout.await(5, TimeUnit.SECONDS))
+            events.add("logout-reset-end")
+            Unit
+        }
+        whenever(preferencesBucket.stop()).doAnswer {
+            events.add("logout-stop-end")
+            Unit
+        }
 
-            // The unconfined entry has run as far as it can inline: the whole sequence is
-            // parked on the injected main dispatcher's queue, nothing has executed yet.
-            verify(simperium, never()).deauthorizeUser()
-            verify(accountBucket, never()).reset()
+        val ioExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-io-thread") }
+        val mainExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-main-thread") }
+        try {
+            val repository = repository(
+                ioDispatcher = ioExecutor.asCoroutineDispatcher(),
+                mainDispatcher = mainExecutor.asCoroutineDispatcher(),
+            )
+            val previousProvider = WordPressTokenStore.provider
+            WordPressTokenStore.provider = { tokenStore }
+            try {
+                runBlocking {
+                    val logoutJob = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { repository.logout() }
+                    assertTrue(insideDiscard.await(5, TimeUnit.SECONDS))
 
-            advanceUntilIdle()
+                    val loginJob = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                        repository.loginWithToken("next@test.com", "next-token")
+                        events.add("login-done")
+                    }
 
-            verify(simperium).deauthorizeUser()
-            verify(preferencesBucket).stop()
-            assertTrue(job.isCompleted)
+                    // While logout is blocked inside discardDuring, loginWithToken must wait.
+                    Thread.sleep(50)
+                    assertFalse(loginJob.isCompleted)
+                    assertNull(user.accessToken)
+                    verify(authEditor, never()).apply()
+
+                    releaseLogout.countDown()
+                    logoutJob.join()
+                    loginJob.join()
+                }
+            } finally {
+                WordPressTokenStore.provider = previousProvider
+            }
+
+            assertEquals(User.Status.AUTHORIZED, user.status)
+            assertEquals("next@test.com", user.email)
+            assertEquals("next-token", user.accessToken)
+            assertEquals(
+                listOf("logout-reset-start", "logout-reset-end", "logout-stop-end", "login-done"),
+                events,
+            )
+        } finally {
+            ioExecutor.shutdownNow()
+            mainExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun logoutReturnsImmediatelyOnMainThreadWhileBackgroundWriteHoldsReadLock() {
+        val tokenStore = tokenStore(cleared = true)
+        stubNamedPreferences(editor(), editor())
+        val defaultPreferences = preferencesWith(editor())
+        whenever(context.packageName).thenReturn("com.automattic.simplenote")
+        whenever(context.getSharedPreferences("com.automattic.simplenote_preferences", Context.MODE_PRIVATE))
+            .thenReturn(defaultPreferences)
+        val backgroundWrites = BackgroundWrites()
+        val readLockAcquired = CountDownLatch(1)
+        val releaseReadLock = CountDownLatch(1)
+        val logoutDone = CountDownLatch(1)
+
+        @Suppress("UNCHECKED_CAST")
+        val rawStore = mock<StorageProvider.BucketStore<Note>>()
+        whenever(rawStore.delete(any())).doAnswer {
+            readLockAcquired.countDown()
+            assertTrue(releaseReadLock.await(5, TimeUnit.SECONDS))
+            Unit
+        }
+        val rawProvider = mock<StorageProvider>()
+        whenever(rawProvider.createStore<Note>(any(), any())).thenReturn(rawStore)
+        val rawClient = mock<ClientFactory>()
+        whenever(rawClient.buildStorageProvider()).thenReturn(rawProvider)
+        val guardedStore = backgroundWrites.guard(rawClient).buildStorageProvider().createStore<Note>("notes", mock())
+
+        val writeExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "bg-write-thread") }
+        val ioExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-io-thread") }
+        try {
+            val repository = repository(
+                ioDispatcher = ioExecutor.asCoroutineDispatcher(),
+                mainDispatcher = coroutinesTestRule.testDispatcher,
+                backgroundWrites = backgroundWrites,
+            )
+            // Hold BackgroundWrites.lock.readLock() on a background write thread.
+            val writeFuture = writeExecutor.submit {
+                guardedStore.delete(mock())
+            }
+            assertTrue(readLockAcquired.await(5, TimeUnit.SECONDS))
+
+            val previousProvider = WordPressTokenStore.provider
+            WordPressTokenStore.provider = { tokenStore }
+            try {
+                val startNanos = System.nanoTime()
+                AccountStreams.logOut(repository) {
+                    logoutDone.countDown()
+                }
+                val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+
+                // Main thread returns immediately instead of blocking behind the background write.
+                assertTrue("Expected immediate return on main thread, took ${elapsedMillis}ms", elapsedMillis < 100)
+                assertFalse("Logout should still be waiting on BackgroundWrites readLock", logoutDone.count == 0L)
+
+                releaseReadLock.countDown()
+                writeFuture.get(5, TimeUnit.SECONDS)
+                assertTrue("Logout should complete once readLock is released", logoutDone.await(5, TimeUnit.SECONDS))
+            } finally {
+                WordPressTokenStore.provider = previousProvider
+            }
+        } finally {
+            releaseReadLock.countDown()
+            writeExecutor.shutdownNow()
+            ioExecutor.shutdownNow()
         }
     }
 

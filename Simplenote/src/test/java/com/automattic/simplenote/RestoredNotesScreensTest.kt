@@ -71,7 +71,9 @@ class RestoredNotesScreensTest {
     @After
     fun tearDown() {
         controllers.asReversed().forEach { runCatching { it.pause().stop().destroy() } }
-        AuthUtils.logOut(application)
+        var loggedOut = false
+        AuthUtils.logOut(application) { loggedOut = true }
+        waitUntil("logout finishes") { loggedOut }
         PasscodePreferenceStore.resetPendingCleanupForTesting()
     }
 

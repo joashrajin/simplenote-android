@@ -21,6 +21,7 @@ import com.simperium.client.GhostMissingException
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.User
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,6 +40,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
@@ -51,7 +53,11 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [35], application = Application::class)
 class LogoutDuringSyncTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
-    private val mainThread = Thread.currentThread()
+    @Volatile
+    private var ioThread: Thread? = null
+    @Volatile
+    private var isLoggingOut = false
+    private lateinit var ioExecutor: ExecutorService
     private val server = FakeSimperiumServer()
     private val backgroundWrites = BackgroundWrites()
     private val crashes = CopyOnWriteArrayList<Throwable>()
@@ -89,6 +95,9 @@ class LogoutDuringSyncTest {
         val appBuckets = SimperiumBuckets(context, simperium)
         buckets = listOf(appBuckets.notes, appBuckets.tags, appBuckets.preferences, appBuckets.account)
             .associateBy { it.name }
+        ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "logout-during-sync-io").also { ioThread = it }
+        }
         repository = SimperiumAccountRepository(
             simperium,
             appBuckets.account,
@@ -96,7 +105,7 @@ class LogoutDuringSyncTest {
             appBuckets.tags,
             appBuckets.preferences,
             backgroundWrites,
-            Dispatchers.IO,
+            ioExecutor.asCoroutineDispatcher(),
             Dispatchers.Unconfined,
             context,
         )
@@ -119,6 +128,7 @@ class LogoutDuringSyncTest {
         ghosts.resume()
         changeThreads().forEach { it.interrupt() }
         ReflectionHelpers.getField<ExecutorService>(client, "mExecutor").shutdownNow()
+        ioExecutor.shutdownNow()
         server.stop()
         Thread.setDefaultUncaughtExceptionHandler(defaultCrashHandler)
         assertEquals(emptyList<Throwable>(), crashesInTest)
@@ -306,7 +316,14 @@ class LogoutDuringSyncTest {
         buckets.values.forEach { it.start() }
     }
 
-    private fun logOut() = runBlocking { repository.logout() }
+    private fun logOut() = runBlocking {
+        isLoggingOut = true
+        try {
+            repository.logout()
+        } finally {
+            isLoggingOut = false
+        }
+    }
 
     private fun assertEmpty() {
         for ((name, bucket) in buckets) {
@@ -447,7 +464,7 @@ class LogoutDuringSyncTest {
             if (reads == 2 && latch != null && Thread.currentThread().name.startsWith("simperium.processor.")) {
                 latch.countDown()
                 // Until the logout waits for this thread, or has emptied the store.
-                while (!isResumed && mainThread.state != Thread.State.WAITING && !isEmptied(bucket)) {
+                while (!isResumed && !(isLoggingOut && ioThread?.state == Thread.State.WAITING) && !isEmptied(bucket)) {
                     Thread.sleep(1)
                 }
             }

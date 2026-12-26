@@ -126,7 +126,7 @@ class SettingsAccountFlowTest {
     }
 
     private fun assertNothingHappened() {
-        authUtils.verify({ AuthUtils.logOut(any()) }, never())
+        authUtils.verify({ AuthUtils.logOut(any(), any()) }, never())
         assertNull(SettingsRobot.latestDialogOrNull())
         assertFalse(settings.activity.isFinishing)
     }

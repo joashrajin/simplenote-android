@@ -7,42 +7,74 @@ import android.widget.Toast
 import com.automattic.simplenote.AccountStreams
 import com.automattic.simplenote.R
 import com.automattic.simplenote.analytics.AnalyticsTracker
+import com.automattic.simplenote.di.IoDispatcher
 import com.simperium.Simperium
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.wordpress.passcodelock.AppLockManager
 import java.nio.charset.StandardCharsets
 
 object AuthUtils {
     @JvmStatic
-    fun logOut(context: Context) {
+    @JvmOverloads
+    fun logOut(context: Context, onComplete: Runnable = Runnable {}): Job {
+        val appContext = context.applicationContext
         // Text shared while logged out waits for the next login, and the note list logs out on its way to the login
         // screen. That logout ends no login. One that does also drops a share that was not saved in it yet, so that
-        // the share can't end up in the next account.
+        // the share can't end up in the next account. Capture hasStoredLogin() before deauthorization runs.
         val pendingShares = EntryPointAccessors.fromApplication(
-            context.applicationContext,
-            PendingSharesEntryPoint::class.java
+            appContext,
+            PendingSharesEntryPoint::class.java,
         )
+        var shouldClearPendingShares = false
+        var pendingShareStore: PendingShareStore? = null
+        var ioDispatcher: CoroutineDispatcher? = null
         attempt {
-            if (pendingShares.simperium().user.hasStoredLogin()) {
-                pendingShares.pendingShareStore().clear()
+            shouldClearPendingShares = pendingShares.simperium().user?.hasStoredLogin() == true
+            if (shouldClearPendingShares) {
+                pendingShareStore = pendingShares.pendingShareStore()
+                ioDispatcher = pendingShares.ioDispatcher()
             }
         }
+        val repository = AccountStreams.accountRepository(appContext)
 
         // The data core — Simperium deauth, bucket reset/stop sequence, WordPress-token and
-        // per-account preference clears — lives in AccountRepository.logout; the bridge runs it
-        // to completion on the main thread before returning (see AccountStreams).
-        AccountStreams.logOut(AccountStreams.accountRepository(context))
+        // per-account preference clears — runs on ioDispatcher under NonCancellable (see
+        // AccountStreams and SimperiumAccountRepository). Post-logout app side effects run on
+        // the main thread after storage cleanup completes so widgets never read stale notes.
+        return AccountStreams.logOut(
+            repository = repository,
+            beforeLogout = if (shouldClearPendingShares) {
+                {
+                    val store = pendingShareStore
+                    val dispatcher = ioDispatcher
+                    if (store != null && dispatcher != null) {
+                        withContext(NonCancellable + dispatcher) {
+                            attempt { store.clear() }
+                        }
+                    }
+                }
+            } else {
+                null
+            },
+            onComplete = {
+                // Resets analytics user back to 'anon' type
+                attempt { AnalyticsTracker.refreshMetadata(null) }
 
-        // Resets analytics user back to 'anon' type
-        attempt { AnalyticsTracker.refreshMetadata(null) }
+                // Remove Passcode Lock password
+                attempt { AppLockManager.getInstance().getAppLock()?.setPassword("") }
 
-        // Remove Passcode Lock password
-        attempt { AppLockManager.getInstance().getAppLock()!!.setPassword("") }
+                attempt { WidgetUtils.updateNoteWidgets(appContext) }
 
-        attempt { WidgetUtils.updateNoteWidgets(context) }
+                onComplete.run()
+            },
+        )
     }
 
     // A logout goes on with its other steps when one fails.
@@ -95,4 +127,7 @@ object AuthUtils {
 interface PendingSharesEntryPoint {
     fun simperium(): Simperium
     fun pendingShareStore(): PendingShareStore
+
+    @IoDispatcher
+    fun ioDispatcher(): CoroutineDispatcher
 }

@@ -309,9 +309,10 @@ class RestoredNotesSignInTest {
     // As the app does after the restore, with a logout that empties [app]'s buckets.
     private fun openNoteList(app: SyncedApp): NotesActivity {
         authUtils = mockStatic(AuthUtils::class.java).apply {
-            `when`<Unit> { AuthUtils.logOut(any()) }.thenAnswer {
+            `when`<kotlinx.coroutines.Job> { AuthUtils.logOut(any(), any()) }.thenAnswer { invocation ->
                 app.logOut()
-                null
+                invocation.getArgument<Runnable>(1).run()
+                kotlinx.coroutines.Job().apply { complete() }
             }
         }
         val list = Robolectric.buildActivity(NotesActivity::class.java).setup()

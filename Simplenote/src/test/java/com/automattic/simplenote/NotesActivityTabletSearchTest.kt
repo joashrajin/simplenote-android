@@ -276,7 +276,15 @@ class NotesActivityTabletSearchTest {
         waitUntil("the search is a recent one") { recentSearches() == listOf("note") }
         settle()
 
-        mockStatic(AuthUtils::class.java).use { controller.get().startLoginActivity() }
+        mockStatic(AuthUtils::class.java).use { authUtils ->
+            authUtils.`when`<Any> {
+                AuthUtils.logOut(org.mockito.kotlin.any(), org.mockito.kotlin.any())
+            }.thenAnswer { invocation ->
+                invocation.getArgument<Runnable>(1).run()
+                null
+            }
+            controller.get().startLoginActivity()
+        }
         // The logout empties the store, and the returning login rebuilds the menu.
         preferences().apply { setRecentSearches(emptyList()) }.save()
         waitUntil("the recent searches are gone") { recentSearches().isEmpty() }

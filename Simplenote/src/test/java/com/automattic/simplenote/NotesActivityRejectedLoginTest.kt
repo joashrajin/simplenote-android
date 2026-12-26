@@ -110,10 +110,11 @@ class NotesActivityRejectedLoginTest {
         ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
         setAccountRequired(false)
         authUtils = mockStatic(AuthUtils::class.java)
-        authUtils.`when`<Unit> { AuthUtils.logOut(any()) }.thenAnswer {
+        authUtils.`when`<Any> { AuthUtils.logOut(any(), any()) }.thenAnswer { invocation ->
             events += "logout"
             // Logging out removes the token, so later status changes find no user at all.
             hasToken = false
+            invocation.getArgument<Runnable>(1).run()
             null
         }
     }

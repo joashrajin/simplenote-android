@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
@@ -50,6 +52,8 @@ class SimperiumAccountRepository @Inject constructor(
     @MainDispatcher private val mainDispatcher: CoroutineDispatcher,
     @ApplicationContext private val context: Context,
 ) : AccountRepository {
+
+    private val authMutex = Mutex()
 
     override fun session(): UserSession {
         val currentUser = simperium.user ?: return UserSession.UnauthorizedUser
@@ -68,40 +72,50 @@ class SimperiumAccountRepository @Inject constructor(
     override fun userEmail(): String? = simperium.user?.email
 
     // NonCancellable + main: every legacy caller ran this synchronously on the main thread, so
-    // entered there via Main.immediate it completes inline, and a late cancellation can never
-    // leave the Simperium user authorized without a persisted session (or vice versa).
+    // entered there via Main.immediate with no logout in flight it completes inline, and a late
+    // cancellation can never leave the Simperium user authorized without a persisted session (or
+    // vice versa). Serialized with logout via authMutex so a new login waits for an in-flight
+    // logout to finish before authorizing the next account.
     override suspend fun loginWithToken(email: String?, token: String?) =
         withContext(NonCancellable + mainDispatcher) {
-            // Before the token is there, so that nothing of the other account is sent with it.
-            if (!clearLeftovers(email)) {
-                return@withContext false
-            }
+            authMutex.withLock {
+                // Before the token is there, so that nothing of the other account is sent with it.
+                if (!clearLeftovers(email)) {
+                    return@withLock false
+                }
 
-            // Manually authorize the user with Simperium
-            val user = simperium.user
-            user.accessToken = token
-            user.email = email
-            user.status = User.Status.AUTHORIZED
+                // Manually authorize the user with Simperium
+                val user = simperium.user
+                user.accessToken = token
+                user.email = email
+                user.status = User.Status.AUTHORIZED
 
-            // Store the user data in Simperium shared preferences
-            AndroidClient.sharedPreferences(context).edit {
-                putString(USER_ACCESS_TOKEN_PREFERENCE, user.accessToken)
-                putString(USER_EMAIL_PREFERENCE, user.email)
+                // Store the user data in Simperium shared preferences
+                AndroidClient.sharedPreferences(context).edit {
+                    putString(USER_ACCESS_TOKEN_PREFERENCE, user.accessToken)
+                    putString(USER_EMAIL_PREFERENCE, user.email)
+                }
+                if (!token.isNullOrEmpty()) {
+                    RestoredNotes.forget(context)
+                    // A repeat would now clear this account's data.
+                    setLogoutUnfinished(false)
+                }
+                true
             }
-            if (!token.isNullOrEmpty()) {
-                RestoredNotes.forget(context)
-                // A repeat would now clear this account's data.
-                setLogoutUnfinished(false)
-            }
-            true
         }
 
     override suspend fun prepareSignIn(email: String?) = withContext(NonCancellable + mainDispatcher) {
-        clearLeftovers(email)
+        authMutex.withLock {
+            clearLeftovers(email)
+        }
     }
 
     override suspend fun finishLogout() {
-        withContext(NonCancellable + mainDispatcher) { finishClearingAccountData() }
+        withContext(NonCancellable + mainDispatcher) {
+            authMutex.withLock {
+                finishClearingAccountData()
+            }
+        }
     }
 
     override suspend fun rememberLogout() = withContext(NonCancellable + mainDispatcher) {
@@ -136,17 +150,19 @@ class SimperiumAccountRepository @Inject constructor(
         RestoredNotes.isKept(context) ||
         clearAccountData()
 
-    override suspend fun logout() = withContext(NonCancellable + mainDispatcher) {
-        // The login screen logs out too, when there is no login to end.
-        if (simperium.user?.hasStoredLogin() == true) {
-            // First, and committed: after a logout that was cut short, this would count in the next account
-            PreferenceManager.getDefaultSharedPreferences(context).edit(commit = true) {
-                remove(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED)
+    override suspend fun logout() = withContext(NonCancellable + ioDispatcher) {
+        authMutex.withLock {
+            // The login screen logs out too, when there is no login to end.
+            if (simperium.user?.hasStoredLogin() == true) {
+                // First, and committed: after a logout that was cut short, this would count in the next account
+                PreferenceManager.getDefaultSharedPreferences(context).edit(commit = true) {
+                    remove(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED)
+                }
             }
+            simperium.deauthorizeUser()
+            clearAccountData()
+            RestoredNotes.forget(context)
         }
-        simperium.deauthorizeUser()
-        clearAccountData()
-        RestoredNotes.forget(context)
     }
 
     // Each step runs whatever the others do. Returns false if a bucket couldn't be cleared.

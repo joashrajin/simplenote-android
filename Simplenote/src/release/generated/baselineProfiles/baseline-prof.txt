@@ -4650,10 +4650,6 @@ HSPLcom/automattic/simplenote/AccountStreams;-><init>()V
 HSPLcom/automattic/simplenote/AccountStreams;->accountRepository(Landroid/content/Context;)Lcom/automattic/simplenote/repositories/AccountRepository;
 HSPLcom/automattic/simplenote/AccountStreams;->logOut(Lcom/automattic/simplenote/repositories/AccountRepository;)V
 HSPLcom/automattic/simplenote/AccountStreams;->watchAccountStatus(Lcom/automattic/simplenote/repositories/AccountRepository;Landroidx/core/util/Consumer;)V
-Lcom/automattic/simplenote/AccountStreams$logOut$1;
-HSPLcom/automattic/simplenote/AccountStreams$logOut$1;-><init>(Lcom/automattic/simplenote/repositories/AccountRepository;Lkotlin/coroutines/Continuation;)V
-HSPLcom/automattic/simplenote/AccountStreams$logOut$1;->create(Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Lkotlin/coroutines/Continuation;
-HSPLcom/automattic/simplenote/AccountStreams$logOut$1;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
 Lcom/automattic/simplenote/AccountStreams$watchAccountStatus$1;
 HSPLcom/automattic/simplenote/AccountStreams$watchAccountStatus$1;-><init>(Lcom/automattic/simplenote/repositories/AccountRepository;Landroidx/core/util/Consumer;Lkotlin/coroutines/Continuation;)V
 HSPLcom/automattic/simplenote/AccountStreams$watchAccountStatus$1;->create(Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Lkotlin/coroutines/Continuation;

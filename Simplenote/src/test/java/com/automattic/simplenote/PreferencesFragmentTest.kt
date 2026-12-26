@@ -316,12 +316,16 @@ class PreferencesFragmentTest {
     fun logOutWithoutUnsyncedNotesSignsOutAndFinishes() {
         notesRepository.stub { onBlocking { hasUnsyncedNotes() } doReturn false }
         mockStatic(AuthUtils::class.java).use { authUtils ->
+            authUtils.`when`<Any> { AuthUtils.logOut(any(), any()) }.thenAnswer { invocation ->
+                invocation.getArgument<Runnable>(1).run()
+                null
+            }
             launch(needsAuthorization = false)
 
             assertTrue(click("pref_key_authenticate"))
             idle()
 
-            authUtils.verify { AuthUtils.logOut(any()) }
+            authUtils.verify { AuthUtils.logOut(any(), any()) }
         }
         analytics.verify {
             AnalyticsTracker.track(Stat.USER_SIGNED_OUT, AnalyticsTracker.CATEGORY_USER, "preferences_sign_out_button")
@@ -331,9 +335,57 @@ class PreferencesFragmentTest {
     }
 
     @Test
+    fun logOutIgnoresDuplicateTapWhileLogoutIsInFlightAndWaitsToFinish() {
+        notesRepository.stub { onBlocking { hasUnsyncedNotes() } doReturn false }
+        mockStatic(AuthUtils::class.java).use { authUtils ->
+            var pendingCallback: Runnable? = null
+            authUtils.`when`<Any> { AuthUtils.logOut(any(), any()) }.thenAnswer { invocation ->
+                pendingCallback = invocation.getArgument(1)
+                null
+            }
+            launch(needsAuthorization = false)
+
+            assertTrue(click("pref_key_authenticate"))
+            idle()
+            assertFalse(activity.isFinishing)
+
+            assertTrue(click("pref_key_authenticate"))
+            idle()
+
+            authUtils.verify({ AuthUtils.logOut(any(), any()) }, times(1))
+
+            pendingCallback!!.run()
+            assertTrue(activity.isFinishing)
+        }
+    }
+
+    @Test
+    fun logOutHandlesDestroyedActivitySafelyWhenCallbackFires() {
+        notesRepository.stub { onBlocking { hasUnsyncedNotes() } doReturn false }
+        mockStatic(AuthUtils::class.java).use { authUtils ->
+            var pendingCallback: Runnable? = null
+            authUtils.`when`<Any> { AuthUtils.logOut(any(), any()) }.thenAnswer { invocation ->
+                pendingCallback = invocation.getArgument(1)
+                null
+            }
+            launch(needsAuthorization = false)
+
+            assertTrue(click("pref_key_authenticate"))
+            idle()
+
+            controller.pause().stop().destroy()
+            pendingCallback!!.run()
+        }
+    }
+
+    @Test
     fun logOutWithUnsyncedNotesWarnsFirst() {
         notesRepository.stub { onBlocking { hasUnsyncedNotes() } doReturn true }
         mockStatic(AuthUtils::class.java).use { authUtils ->
+            authUtils.`when`<Any> { AuthUtils.logOut(any(), any()) }.thenAnswer { invocation ->
+                invocation.getArgument<Runnable>(1).run()
+                null
+            }
             launch(needsAuthorization = false)
 
             click("pref_key_authenticate")
@@ -347,12 +399,12 @@ class PreferencesFragmentTest {
                 dialog.label(DialogButton.NEUTRAL),
             )
             assertEquals(activity.getString(R.string.cancel), dialog.label(DialogButton.NEGATIVE))
-            authUtils.verify({ AuthUtils.logOut(any()) }, never())
+            authUtils.verify({ AuthUtils.logOut(any(), any()) }, never())
 
             dialog.tap(DialogButton.POSITIVE)
             idle()
 
-            authUtils.verify { AuthUtils.logOut(any()) }
+            authUtils.verify { AuthUtils.logOut(any(), any()) }
         }
         assertTrue(activity.isFinishing)
     }
@@ -1069,7 +1121,7 @@ class PreferencesFragmentTest {
                 assertTrue(click("pref_key_authenticate"))
                 idle()
 
-                authUtils.verify({ AuthUtils.logOut(any()) }, never())
+                authUtils.verify({ AuthUtils.logOut(any(), any()) }, never())
                 assertFalse(activity.isFinishing)
                 assertEquals(
                     activity.getString(R.string.import_in_progress_log_out),
@@ -1082,7 +1134,7 @@ class PreferencesFragmentTest {
             // Once the import has ended, logging out works again.
             assertTrue(click("pref_key_authenticate"))
             idle()
-            authUtils.verify { AuthUtils.logOut(any()) }
+            authUtils.verify { AuthUtils.logOut(any(), any()) }
         }
     }
 
@@ -1104,7 +1156,7 @@ class PreferencesFragmentTest {
                 assertTrue(click("pref_key_authenticate"))
                 idle()
 
-                authUtils.verify({ AuthUtils.logOut(any()) }, never())
+                authUtils.verify({ AuthUtils.logOut(any(), any()) }, never())
                 assertFalse(activity.isFinishing)
                 assertEquals(
                     activity.getString(R.string.export_in_progress_log_out),
@@ -1117,7 +1169,7 @@ class PreferencesFragmentTest {
 
             assertTrue(click("pref_key_authenticate"))
             idle()
-            authUtils.verify { AuthUtils.logOut(any()) }
+            authUtils.verify { AuthUtils.logOut(any(), any()) }
         }
     }
 

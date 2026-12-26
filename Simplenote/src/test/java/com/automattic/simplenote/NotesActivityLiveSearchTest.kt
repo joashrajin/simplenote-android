@@ -38,7 +38,6 @@ import com.simperium.client.BucketObjectMissingException
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -228,7 +227,15 @@ class NotesActivityLiveSearchTest {
     fun openingTheLoginScreenClosesTheSearchAndDropsItsTag() {
         val activity = searchNarrowedToATagFor("milk")
 
-        mockStatic(AuthUtils::class.java).use { activity.startLoginActivity() }
+        mockStatic(AuthUtils::class.java).use { authUtils ->
+            authUtils.`when`<Any> {
+                AuthUtils.logOut(org.mockito.kotlin.any(), org.mockito.kotlin.any())
+            }.thenAnswer { invocation ->
+                invocation.getArgument<Runnable>(1).run()
+                null
+            }
+            activity.startLoginActivity()
+        }
         // As a returning login does.
         activity.invalidateOptionsMenu()
         ScreenshotHarness.settle()

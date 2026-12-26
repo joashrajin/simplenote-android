@@ -40,7 +40,11 @@ internal fun idleSheet() {
 /** The nodes drawn under [view]. Merged, each one is what TalkBack stops at. */
 internal fun semanticsNodes(view: View): List<SemanticsNode> {
     idleSheet()
-    return composeRoots(view).flatMap { it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true) }
+    return composeRoots(view).flatMap {
+        // Without a window drawing it, a scroll is not laid out until something asks
+        it.measureAndLayoutForTest()
+        it.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true)
+    }
 }
 
 private fun composeRoots(view: View): List<ViewRootForTest> = when (view) {

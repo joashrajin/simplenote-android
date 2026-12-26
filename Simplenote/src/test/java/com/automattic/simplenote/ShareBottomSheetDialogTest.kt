@@ -123,6 +123,15 @@ class ShareBottomSheetDialogTest {
     }
 
     @Test
+    fun talkBackGetsAButtonForEachRowAHeadingForTheLinkAndANameForTheOpenButton() {
+        val robot = ShareSheetRobot(show(note(published = true)))
+
+        robot.rows().forEach { assertTrue("$it has no button role", robot.isButton(it)) }
+        assertEquals(listOf(activity.getString(R.string.published_link)), robot.headings())
+        assertEquals(activity.getString(R.string.open_published_link), robot.description(ShareRow.OPEN_LINK))
+    }
+
+    @Test
     fun copyLinkCopiesPublishedUrlReportsItAndDismisses() {
         val publishedNote = note(published = true)
         val sheet = show(publishedNote)

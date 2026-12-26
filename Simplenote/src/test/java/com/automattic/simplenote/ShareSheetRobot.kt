@@ -1,12 +1,16 @@
 package com.automattic.simplenote
 
-import android.graphics.Rect
-import android.os.Looper
-import android.view.View
-import android.widget.TextView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
+import com.automattic.simplenote.compose.ShareSheetTags
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.robolectric.Shadows.shadowOf
+import kotlin.math.roundToInt
 
 /** What can be tapped on the share sheet. */
 enum class ShareRow { COPY_LINK, OPEN_LINK, COLLABORATE, PUBLISH, UNPUBLISH, WORDPRESS, OTHER }
@@ -15,50 +19,46 @@ enum class ShareRow { COPY_LINK, OPEN_LINK, COLLABORATE, PUBLISH, UNPUBLISH, WOR
 class ShareSheetRobot(private val sheet: ShareBottomSheetDialog) {
     /** Null when the sheet shows no published link. */
     val publishedUrl: String?
-        get() {
-            idle()
-            val container = view(R.id.share_published_link_container)
-            val url = view(R.id.share_published_url) as TextView
-            return url.text.toString().takeIf { container.visibility == View.VISIBLE }
-        }
+        get() = nodeOrNull(ShareSheetTags.URL)?.sheetTexts()?.single()
 
-    fun isShown(row: ShareRow): Boolean {
-        idle()
-        var view: View? = view(row)
-        while (view != null && view.visibility == View.VISIBLE) {
-            view = view.parent as? View
-        }
-        return view == null
-    }
+    fun isShown(row: ShareRow): Boolean = nodeOrNull(tag(row)) != null
 
     /** The rows on the sheet, in the order they are read. */
     fun rows(): List<ShareRow> = ShareRow.values().filter(::isShown)
-        .sortedWith(compareBy({ location(it)[1] }, { location(it)[0] }))
+        .sortedWith(compareBy({ node(it).positionInRoot.y }, { node(it).positionInRoot.x }))
 
     fun tap(row: ShareRow) {
         assertTrue("$row is not on the sheet", isShown(row))
-        view(row).performClick()
+        node(row).sheetClick()
     }
 
-    fun top(row: ShareRow): Int {
-        idle()
-        return location(row)[1]
-    }
+    fun top(row: ShareRow): Int = node(row).positionInWindow.y.roundToInt()
+
+    fun isButton(row: ShareRow): Boolean = node(row).config.getOrNull(SemanticsProperties.Role) == Role.Button
+
+    /** The headings TalkBack can jump between. */
+    fun headings(): List<String> = nodes().filter { it.isSheetHeading() }.flatMap { it.sheetTexts() }
+
+    /** What TalkBack calls a row that has no text on it. */
+    fun description(row: ShareRow): String? =
+        node(row).config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
 
     /** Scrolls to the row and checks that all of it, with all of its label, is on screen. */
     fun assertReachable(row: ShareRow) {
         assertTrue("$row is not on the sheet", isShown(row))
-        val view = view(row)
-        view.requestRectangleOnScreen(Rect(0, 0, view.width, view.height), true)
-        idle()
+        scrollTo(row)
 
-        if (view is TextView && view.text.isNotEmpty()) {
-            val needed = view.layout.height + view.compoundPaddingTop + view.compoundPaddingBottom
-            assertTrue("$row needs $needed px and has ${view.height}", view.height >= needed)
+        val node = node(row)
+        node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.let { textLayout ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            textLayout(layouts)
+            layouts.forEach { layout ->
+                val isEllipsized = (0 until layout.lineCount).any(layout::isLineEllipsized)
+                assertFalse("$row has its label cut", layout.didOverflowHeight || isEllipsized)
+            }
         }
-        val visible = Rect()
-        assertTrue("$row is off screen", view.getGlobalVisibleRect(visible))
-        assertEquals("$row is cut off", view.height, visible.height())
+        val visible = node.boundsInWindow
+        assertEquals("$row is cut off", node.size.height, visible.height.roundToInt())
         assertTrue("$row ends below the window", visible.bottom <= sheet.requireDialog().window!!.decorView.height)
     }
 
@@ -66,21 +66,29 @@ class ShareSheetRobot(private val sheet: ShareBottomSheetDialog) {
 
     fun dragDown() = dragSheet(up = false)
 
-    private fun location(row: ShareRow) = IntArray(2).also(view(row)::getLocationOnScreen)
+    private fun scrollTo(row: ShareRow) {
+        val scroller = nodes().single { it.config.contains(SemanticsProperties.VerticalScrollAxisRange) }
+        val below = node(row).positionInWindow.y + node(row).size.height - scroller.boundsInWindow.bottom
+        val above = node(row).positionInWindow.y - scroller.boundsInWindow.top
+        val distance = if (below > 0) below else minOf(above, 0f)
+        scroller.config[SemanticsActions.ScrollBy].action!!.invoke(0f, distance)
+        // The scroll is animated
+        repeat(10) { idleSheet() }
+    }
 
-    private fun view(row: ShareRow): View = view(
-        when (row) {
-            ShareRow.COPY_LINK -> R.id.share_copy_link_button
-            ShareRow.OPEN_LINK -> R.id.share_open_link_button
-            ShareRow.COLLABORATE -> R.id.share_collaborate_button
-            ShareRow.PUBLISH -> R.id.share_publish_button
-            ShareRow.UNPUBLISH -> R.id.share_unpublish_button
-            ShareRow.WORDPRESS -> R.id.share_wp_post
-            ShareRow.OTHER -> R.id.share_other_button
-        },
-    )
+    private fun tag(row: ShareRow): String = when (row) {
+        ShareRow.COPY_LINK -> ShareSheetTags.COPY_LINK
+        ShareRow.OPEN_LINK -> ShareSheetTags.OPEN_LINK
+        ShareRow.COLLABORATE -> ShareSheetTags.COLLABORATE
+        ShareRow.PUBLISH -> ShareSheetTags.PUBLISH
+        ShareRow.UNPUBLISH -> ShareSheetTags.UNPUBLISH
+        ShareRow.WORDPRESS -> ShareSheetTags.WORDPRESS
+        ShareRow.OTHER -> ShareSheetTags.OTHER
+    }
 
-    private fun view(id: Int): View = sheet.requireDialog().findViewById(id)
+    private fun node(row: ShareRow): SemanticsNode = checkNotNull(nodeOrNull(tag(row))) { "No $row" }
 
-    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+    private fun nodeOrNull(tag: String): SemanticsNode? = nodes().singleOrNull { it.sheetTag() == tag }
+
+    private fun nodes(): List<SemanticsNode> = semanticsNodes(sheet.requireDialog().window!!.decorView)
 }

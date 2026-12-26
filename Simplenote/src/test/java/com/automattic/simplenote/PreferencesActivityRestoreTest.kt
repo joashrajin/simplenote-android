@@ -9,6 +9,7 @@ import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
 import com.automattic.simplenote.repositories.SimperiumPreferencesRepository
 import com.automattic.simplenote.screenshottest.AppStyle
+import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.simperium.Simperium
 import com.simperium.client.Bucket
@@ -17,6 +18,7 @@ import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import kotlinx.coroutines.Dispatchers
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Before
@@ -52,6 +54,22 @@ class PreferencesActivityRestoreTest {
     @Before
     fun setUp() {
         ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
+        ScreenshotDataOverrides.simperium = simperium
+        ScreenshotDataOverrides.preferencesBucket = preferencesBucket
+        ScreenshotDataOverrides.notesRepository = mock()
+        ScreenshotDataOverrides.tagsRepository = mock()
+        ScreenshotDataOverrides.preferencesRepository =
+            SimperiumPreferencesRepository(
+                preferencesBucket,
+                localPreferences,
+                Dispatchers.Unconfined,
+                Dispatchers.Unconfined,
+            )
+    }
+
+    @After
+    fun tearDown() {
+        SettingsRobot.reset()
     }
 
     @Test
@@ -78,12 +96,6 @@ class PreferencesActivityRestoreTest {
     private fun start(controller: ActivityController<PreferencesActivity>) {
         val fragmentManager = controller.get().supportFragmentManager
         fragmentManager.executePendingTransactions()
-        val fragment = fragmentManager.findFragmentByTag("tag_preferences") as PreferencesFragment
-        fragment.mSimperium = simperium
-        fragment.mPreferencesBucket = preferencesBucket
-        fragment.notesRepository = mock()
-        fragment.preferencesRepository =
-            SimperiumPreferencesRepository(preferencesBucket, localPreferences, Dispatchers.Unconfined, Dispatchers.Unconfined)
         controller.start().resume().visible()
         shadowOf(Looper.getMainLooper()).idle()
     }

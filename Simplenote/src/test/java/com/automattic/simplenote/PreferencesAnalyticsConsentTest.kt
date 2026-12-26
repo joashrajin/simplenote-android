@@ -8,6 +8,7 @@ import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
 import com.automattic.simplenote.repositories.SimperiumPreferencesRepository
 import com.automattic.simplenote.screenshottest.AppStyle
+import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.simperium.Simperium
 import com.simperium.client.Bucket
@@ -19,6 +20,7 @@ import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -57,7 +59,16 @@ class PreferencesAnalyticsConsentTest {
     @Before
     fun setUp() {
         ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
+        ScreenshotDataOverrides.simperium = simperium
+        ScreenshotDataOverrides.preferencesBucket = preferencesBucket
+        ScreenshotDataOverrides.notesRepository = mock()
+        ScreenshotDataOverrides.tagsRepository = mock()
         localPreferences.edit().remove(KEY).commit()
+    }
+
+    @After
+    fun tearDown() {
+        SettingsRobot.reset()
     }
 
     @Test
@@ -149,15 +160,12 @@ class PreferencesAnalyticsConsentTest {
     }
 
     private fun open(): SwitchPreferenceCompat {
+        repository = SimperiumPreferencesRepository(preferencesBucket, localPreferences, Dispatchers.Unconfined, Dispatchers.Unconfined)
+        ScreenshotDataOverrides.preferencesRepository = repository
         val controller = Robolectric.buildActivity(PreferencesActivity::class.java).create()
         val fragmentManager = controller.get().supportFragmentManager
         fragmentManager.executePendingTransactions()
         val fragment = fragmentManager.findFragmentByTag("tag_preferences") as PreferencesFragment
-        fragment.mSimperium = simperium
-        fragment.mPreferencesBucket = preferencesBucket
-        fragment.notesRepository = mock()
-        repository = SimperiumPreferencesRepository(preferencesBucket, localPreferences, Dispatchers.Unconfined, Dispatchers.Unconfined)
-        fragment.preferencesRepository = repository
         controller.start().resume().visible()
         shadowOf(Looper.getMainLooper()).idle()
         return fragment.findPreference(KEY)!!

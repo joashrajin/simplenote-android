@@ -7,6 +7,7 @@ import android.graphics.Point
 import android.os.Build
 import android.util.TypedValue
 import android.view.View
+import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
@@ -135,10 +136,14 @@ object DisplayUtils {
     // Disable screenshots if app PIN lock is on
     @JvmStatic
     fun disableScreenshotsIfLocked(activity: Activity) {
-        if (AppLockManager.getInstance().getAppLock()!!.isPasswordLocked()) {
-            activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        disableScreenshotsIfLocked(activity.window)
+    }
+
+    fun disableScreenshotsIfLocked(window: Window) {
+        if (AppLockManager.getInstance().getAppLock()?.isPasswordLocked() == true) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
-            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 

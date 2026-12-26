@@ -48,6 +48,9 @@ class Note : BucketObject {
 
     // Set while a change from another device is merged into this instance: see NoteWriteQueue.mergeByLine.
     internal var mergeBase: Ghost? = null
+
+    // What that was merged against, for the editor, which can have to merge the two sides again.
+    internal var mergedAgainst: Ghost? = null
     internal var isTextFromEditor = false
 
     internal var mTitle: String? = null

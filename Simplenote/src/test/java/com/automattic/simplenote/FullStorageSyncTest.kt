@@ -364,6 +364,11 @@ class FullStorageSyncTest {
         failing.addAll(listOf("synced copy", "their row"))
 
         app.reconnect()
+        app.waitUntil("the clash has its note") { notes().count() == 2 }
+        val copy = notes().allObjects().use { cursor ->
+            generateSequence { if (cursor.moveToNext()) cursor.simperiumKey else null }.single { it != KEY }
+        }
+        notes().getNewest(copy).apply { content = "Title\nbuy rye bread today" }.save()
         // It is asked for again after each half minute without room.
         repeat(2) {
             app.waitFor(Duration.ofSeconds(31))
@@ -375,7 +380,69 @@ class FullStorageSyncTest {
         app.waitFor(Duration.ofSeconds(31))
         app.waitUntil("the clash is kept as two notes") { serverContents().size == 2 }
         app.assertSyncedWith(ACCOUNT)
-        assertEquals(listOf(rewrite, "Title\nbuy bread today").sorted(), serverContents().sorted())
+        assertEquals(listOf(rewrite, "Title\nbuy rye bread today").sorted(), serverContents().sorted())
+    }
+
+    @Test
+    fun ourOwnChangeIsNotMergedInAgainAfterItsSyncedCopyFoundNoRoom() {
+        answerWithNoRoomForTheSyncedCopy("one\n", "one\nmil", "one\nmilk")
+
+        assertOneNoteEverywhere("one\nmilk")
+    }
+
+    @Test
+    fun textTakenBackStaysSoAfterTheSyncedCopyOfTheAnswerFoundNoRoom() {
+        answerWithNoRoomForTheSyncedCopy("one", "one\nmilk", "one")
+
+        assertOneNoteEverywhere("one")
+    }
+
+    @Test
+    fun ourOwnChangeOnTopOfAnotherDevicesIsNotMergedInAgain() {
+        startWithSyncedNote("Title\n\nList")
+        server.transformsOldChanges = true
+        server.holdsChanges = true
+        server.holdsAnswers = true
+        save("Title\n\nList mil")
+        app.waitUntil("the save is sent") { server.requests.any { ":c:" in it } }
+        // It reaches the app before the answer to its own change does, as the server sends them in order.
+        val change = server.await {
+            val data = JSONObject().put("content", "Other title\n\nList").put("deleted", false)
+            server.change(server.account(ACCOUNT), "note", KEY, data)
+        }
+        server.push(server.account(ACCOUNT), "note", change)
+        app.waitUntil("the app has it") { app.content(notes(), KEY)?.startsWith("Other") == true }
+        server.sendHeldChanges()
+        app.waitUntil("the server has both") { serverContent() == "Other title\n\nList mil" }
+        save("Other title\n\nList milk")
+        app.waitUntil("the next change is queued") { app.queuedChanges("note").size == 1 }
+
+        releaseAnswersWithNoRoom()
+
+        assertOneNoteEverywhere("Other title\n\nList milk")
+    }
+
+    @Test
+    fun aClashCopyIsNotStoredWithoutItsSyncedCopy() {
+        startWithSyncedNote("Title\nbuy milk today")
+        app.disconnect()
+        save("Title\nbuy bread today")
+        app.waitUntil("the save is queued") { app.queuedChanges("note").size == 1 }
+        changeElsewhere("Title\n" + "Something else altogether. ".repeat(40))
+        failing.add("ghost")
+
+        app.reconnect()
+        app.waitUntil("the copy is kept") { notes().unsavedKeys.value.isNotEmpty() }
+        app.waitFor(Duration.ofSeconds(1))
+
+        val rows = app.database.rawQuery("SELECT key FROM objects WHERE bucket = 'note'", null).use {
+            buildList { while (it.moveToNext()) add(it.getString(0)) }
+        }
+        assertEquals(listOf(KEY), rows)
+        failing.clear()
+        app.waitFor(Duration.ofSeconds(31))
+        app.waitUntil("the clash is kept as two notes") { serverContents().size == 2 }
+        app.assertSyncedWith(ACCOUNT)
     }
 
     @Test
@@ -595,6 +662,37 @@ class FullStorageSyncTest {
             if ((ghost?.version ?: 0) > 0) failIf("synced copy")
             ghosts.saveGhost(bucket, ghost)
         }
+    }
+
+    // [first] is sent, and [then] stored, when the answer arrives.
+    private fun answerWithNoRoomForTheSyncedCopy(synced: String, first: String, then: String) {
+        startWithSyncedNote(synced)
+        server.holdsAnswers = true
+        save(first)
+        app.waitUntil("the server has the change") { serverContent() == first }
+        save(then)
+        app.waitUntil("the next change is queued") { app.queuedChanges("note").size == 1 }
+        releaseAnswersWithNoRoom()
+    }
+
+    private fun releaseAnswersWithNoRoom() {
+        failing.add("synced copy")
+        server.await {
+            server.holdsAnswers = false
+            server.sendHeldAnswers()
+        }
+        app.waitFor(Duration.ofSeconds(1))
+        failing.clear()
+        app.waitFor(Duration.ofSeconds(31))
+        app.waitFor(Duration.ofSeconds(8))
+    }
+
+    private fun assertOneNoteEverywhere(content: String) {
+        app.waitUntil("the text reaches the server") { serverContent() == content }
+        app.waitFor(Duration.ofSeconds(8))
+        app.assertSyncedWith(ACCOUNT)
+        assertEquals(listOf(content), serverContents())
+        assertEquals(content, app.content(notes(), KEY))
     }
 
     @Suppress("UNCHECKED_CAST")

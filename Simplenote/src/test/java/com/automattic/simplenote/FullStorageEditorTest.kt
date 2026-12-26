@@ -77,6 +77,35 @@ class FullStorageEditorTest {
     }
 
     @Test
+    fun ourOwnChangeIsNotTypedInAgainAfterItsSyncedCopyFoundNoRoom() {
+        app.open(NOTE)
+        app.server.holdsAnswers = true
+        app.type(TOO_MUCH_TEXT + "mil")
+        app.pane().saveNoteNow()
+        app.waitUntil("the server has the change") { app.serverContent() == NOTE + TOO_MUCH_TEXT + "mil" }
+        app.type("k")
+        app.pane().saveNoteNow()
+        app.waitUntil("the rest is stored") { app.storedContent() == NOTE + TOO_MUCH_TEXT + "milk" }
+
+        database().fillCompletely()
+        app.server.await {
+            app.server.holdsAnswers = false
+            app.server.sendHeldAnswers()
+        }
+        Thread.sleep(1_000)
+        app.idle()
+        database().makeRoom()
+        app.idleFor(Duration.ofSeconds(31))
+        app.reconnect()
+        app.waitUntilReceived()
+        app.settle()
+
+        assertEquals(NOTE + TOO_MUCH_TEXT + "milk", app.text())
+        assertEquals(NOTE + TOO_MUCH_TEXT + "milk", app.serverContent())
+        assertEquals(emptyList<String>(), app.otherNotes())
+    }
+
+    @Test
     fun comingBackToTheAppTriesAgainAtOnce() {
         app.open(NOTE)
         database().fill()

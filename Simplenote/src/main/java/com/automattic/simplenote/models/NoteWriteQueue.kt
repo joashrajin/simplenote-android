@@ -38,6 +38,12 @@ interface ChangeThreadWrites {
      * the server's doesn't, once that answer is in.
      */
     fun sendAgainIfUnanswered(bucket: Bucket<Note>, key: String)
+
+    /**
+     * The version that a change made here was made from, if the server's answer to it made [version] of [key] and the
+     * synced copy of that may not be stored. Null otherwise.
+     */
+    fun sourceOfOwnChange(bucket: Bucket<Note>, key: String, version: Int): Int?
 }
 
 /**
@@ -324,6 +330,7 @@ class NoteWriteQueue private constructor(
     override fun onBeforeUpdateObject(bucket: Bucket<Note>?, note: Note?) {
         val key = note?.simperiumKey ?: return
         note.mergeBase = note.syncedGhost
+        note.mergedAgainst = null
         merging.set(note)
         val handedOver = synchronized(lock) {
             writes[key]?.newest.takeIf { it === writes[key]?.handedOver && key !in failedKeys }
@@ -382,7 +389,8 @@ class NoteWriteQueue private constructor(
      * It also takes a list from one side whole, so the lists are merged again entry by entry.
      */
     internal fun mergeByLine(note: Note, properties: JSONObject) {
-        val base = note.takeMergeBase() ?: return
+        val base = mergeBase(note, note.takeMergeBase() ?: return, note.content)
+        note.mergedAgainst = base
         val areListsEdited = mergeEntries(base, note, properties)
         var isTextEdited = false
 
@@ -399,13 +407,26 @@ class NoteWriteQueue private constructor(
         }
     }
 
+    /**
+     * What to merge [ours] and the server's copy of [note] against, where [base] is the synced copy from before. Without
+     * room for the synced copy of an answer, our own change arrives again as if another device had made it. There is
+     * nothing to take from it, as [ours] has it or has changed it since.
+     */
+    private fun mergeBase(note: Note, base: Ghost, ours: String): Ghost {
+        val theirs = note.syncedGhost ?: return base
+        val source = changeThreadWrites?.sourceOfOwnChange(bucket, note.simperiumKey, theirs.version) ?: return base
+        // It can have another device's change under it, which [ours] then lost in a clash.
+        return if (source != base.version && ours == base.content) base else theirs
+    }
+
     // A note the bucket can't merge is left as it was, and would be sent over the other device's text.
     private fun mergeIfTheBucketCouldNot(key: String?) {
         val note = merging.get()?.takeIf { it.simperiumKey == key } ?: return
         merging.remove()
-        val base = note.takeMergeBase()?.takeUnless { note.isTextFromEditor } ?: return
+        val taken = note.takeMergeBase()?.takeUnless { note.isTextFromEditor } ?: return
         val unstored = newest(note.simperiumKey)
         val local = unstored ?: note
+        val base = mergeBase(note, taken, local.content)
         local.content = mergedContent(note, base, local.content)
         mergeEntries(base, local, local.diffableValue, note.syncedGhost)
 

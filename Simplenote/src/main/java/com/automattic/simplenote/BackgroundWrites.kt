@@ -185,6 +185,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // synced copy that lacks what the server has, which it would then add twice.
     private val catchingUp = ConcurrentHashMap<String, CatchUp>()
 
+    // The versions that the server's answers to changes made here made, by bucket and key, each with the version the
+    // change was made from. Kept until the note has a later synced copy.
+    private val ownChanges = ConcurrentHashMap<Pair<String, String>, ConcurrentHashMap<Int, Int>>()
+
     // The synced copy that the last one from the server replaced, on the thread that stores it.
     private val replacedGhost = ThreadLocal<Pair<String, Ghost?>>()
 
@@ -377,9 +381,36 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             login++
             behind.clear()
             catchingUp.clear()
+            ownChanges.clear()
             closedUntil = 0
             // None is sent again now, and they hold the text of the account that is gone.
             synchronized(localChanges) { localChanges.values.forEach { it.message = null } }
+        }
+    }
+
+    // Only while what was missed comes in again. An answer that can't be applied is downloaded at once, and then the
+    // synced copy can have another device's change that the note doesn't.
+    override fun sourceOfOwnChange(bucket: Bucket<Note>, key: String, version: Int): Int? =
+        ownChanges[bucket.name to key]?.get(version)?.takeIf { catchingUp.containsKey(bucket.name) }
+
+    // Before Simperium takes the change off its list, and then tries to store what it made.
+    private fun noteAnswers(bucketName: String, command: String) {
+        if (synchronized(localChanges) { localChanges.isEmpty() }) return
+        val answers = try {
+            JSONArray(command.removePrefix(CHANGE_COMMAND))
+        } catch (_: JSONException) {
+            return
+        }
+
+        for (index in 0 until answers.length()) {
+            val answer = answers.optJSONObject(index)?.takeUnless { it.has(RemoteChange.ERROR_KEY) } ?: continue
+            val id = answer.optJSONArray(RemoteChange.CHANGE_IDS_KEY)?.optString(0) ?: continue
+            if (!answer.has(RemoteChange.END_VERSION_KEY)) continue
+            val localChange = localChanges[id] ?: continue
+
+            ownChanges.getOrPut(bucketName to answer.optString(RemoteChange.ID_KEY)) { ConcurrentHashMap() }[
+                answer.optInt(RemoteChange.END_VERSION_KEY)
+            ] = localChange.sentAgainst
         }
     }
 
@@ -643,7 +674,11 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                         null
                     }
                     replacedGhost.set(ghost.simperiumKey to replaced)
-                    storedFromServer(bucket?.name) { ghosts.saveGhost(bucket, ghost) }
+                    if (storedFromServer(bucket?.name) { ghosts.saveGhost(bucket, ghost) }) {
+                        // An earlier one can't arrive again.
+                        ownChanges[bucket?.name.orEmpty() to ghost.simperiumKey]?.keys
+                            ?.removeAll { it < ghost.version }
+                    }
                 } else if (!wroteWithRoom { ghosts.saveGhost(bucket, ghost) } && isNewHere(ghost)) {
                     // Only a note is kept and saved again without room. For the rest the caller has to know.
                     if (bucket?.name != Note.BUCKET_NAME) {
@@ -1208,7 +1243,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
             val download = downloads[thread]
             val command = message.substringAfter(':')
-            if (command.startsWith(CHANGE_COMMAND)) noteMissed(thread, command)
+            if (command.startsWith(CHANGE_COMMAND)) {
+                noteMissed(thread, command)
+                noteAnswers(thread.removePrefix(CHANGE_THREAD_PREFIX), command)
+            }
 
             if (download == null) {
                 unsentMarker(thread, channelLogin)?.let { receive(thread, listOf(it)) }

@@ -682,6 +682,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             val channel = provider.buildChannel(bucket)
             channels[CHANGE_THREAD_PREFIX + bucket.name] = channel
             changeThreads[bucket.remoteName] = CHANGE_THREAD_PREFIX + bucket.name
+            endTransactionsOfReindex(bucket)
 
             val guarded = revisionRequests.guard(channel)
 
@@ -706,6 +707,14 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                     return channel.queueLocalDeletion(note)
                 }
             }
+        }
+    }
+
+    // Simperium's reindexer writes to the store as it is. When it fails it reports the index all the same, on its thread.
+    @Suppress("UNCHECKED_CAST")
+    private fun endTransactionsOfReindex(bucket: Bucket<*>) {
+        (bucket as Bucket<Syncable>).addOnNetworkChangeListener { _, type, _ ->
+            if (type == Bucket.ChangeType.INDEX) endTransactions()
         }
     }
 

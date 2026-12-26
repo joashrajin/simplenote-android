@@ -52,6 +52,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import org.wordpress.passcodelock.AppLockManager
+import java.time.Duration
 
 /** A window tall enough for every Settings row. */
 const val SETTINGS_TALL = "w360dp-h2000dp-xhdpi"
@@ -376,8 +377,11 @@ private fun SemanticsNode.click() {
 }
 
 /**
- * Draws Settings from this thread. Compose's own frame clock is shared by every test in the process and can stop
- * after one of them, and a test's Compose rule only draws while that rule is asked something.
+ * Draws Settings from this thread, since a test's Compose rule only draws while that rule is asked something.
+ *
+ * Compose's own dispatcher is shared by every test in the process. It posts to the main looper once and waits, so if
+ * Robolectric clears the looper before that message has run, Compose draws nothing for the rest of the process.
+ * [stop] therefore ends what was drawn and runs what that left on the looper.
  */
 private object SettingsFrames : Application.ActivityLifecycleCallbacks {
     private const val FRAME_NANOS = 16_000_000L
@@ -387,6 +391,7 @@ private object SettingsFrames : Application.ActivityLifecycleCallbacks {
     private var scope: CoroutineScope? = null
     private var recomposer: Recomposer? = null
     private var frameTime = 0L
+    private val contents = mutableListOf<ComposeView>()
 
     fun start() {
         if (recomposer != null) return
@@ -400,10 +405,14 @@ private object SettingsFrames : Application.ActivityLifecycleCallbacks {
     fun stop() {
         if (recomposer == null) return
         ApplicationProvider.getApplicationContext<Application>().unregisterActivityLifecycleCallbacks(this)
+        contents.forEach { it.disposeComposition() }
+        contents.clear()
         recomposer?.cancel()
         scope?.cancel()
         recomposer = null
         scope = null
+        Snapshot.sendApplyNotifications()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofNanos(FRAME_NANOS))
     }
 
     // An animation asks for frames without end, hence the limit
@@ -423,8 +432,10 @@ private object SettingsFrames : Application.ActivityLifecycleCallbacks {
     // After onCreate has set the content, and before the window that would draw it
     override fun onActivityPostCreated(activity: Activity, savedInstanceState: Bundle?) {
         if (activity is PreferencesActivity) {
-            activity.findViewById<ViewGroup>(android.R.id.content).children.filterIsInstance<ComposeView>()
-                .single().setParentCompositionContext(recomposer)
+            val content = activity.findViewById<ViewGroup>(android.R.id.content).children
+                .filterIsInstance<ComposeView>().single()
+            content.setParentCompositionContext(recomposer)
+            contents.add(content)
         }
     }
 

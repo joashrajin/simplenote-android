@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -170,11 +171,12 @@ private fun DeleteAccountDialog(state: DeleteAccountUiState, onAction: (Settings
         ) {
             Text(stringResource(R.string.account_deletion_message, state.email))
         }
-        is DeleteAccountUiState.Offline -> RetryDialog(retry, dismiss) {
-            Text(stringResource(R.string.simperium_dialog_message_network))
+        // A retry that fails opens a new dialog. The same one would show and announce nothing.
+        is DeleteAccountUiState.Offline -> key(state.attempt) {
+            RetryDialog(retry, dismiss) { Text(stringResource(R.string.simperium_dialog_message_network)) }
         }
-        is DeleteAccountUiState.Error -> RetryDialog(retry, dismiss, hasLink = true) {
-            Text(errorMessage())
+        is DeleteAccountUiState.Error -> key(state.attempt) {
+            RetryDialog(retry, dismiss, hasLink = true) { Text(errorMessage()) }
         }
     }
 }

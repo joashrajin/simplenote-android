@@ -7,12 +7,15 @@ import android.database.sqlite.SQLiteDiskIOException
 import android.database.sqlite.SQLiteFullException
 import android.os.Looper
 import com.automattic.simplenote.BackgroundWrites
+import com.automattic.simplenote.Importer
 import com.automattic.simplenote.TOO_MUCH_TEXT
 import com.automattic.simplenote.fill
 import com.automattic.simplenote.makeRoom
+import com.automattic.simplenote.repositories.SimperiumNotesRepository
 import com.simperium.client.BucketSchema
 import com.simperium.client.RemoteChange
 import com.simperium.storage.StorageProvider.BucketStore
+import kotlinx.coroutines.Dispatchers
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -24,6 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.clearInvocations
+import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
@@ -63,6 +67,19 @@ class FullStorageTest {
         assertEquals(setOf(KEY), bucket.unsavedKeys.value)
         assertEquals(emptyList<String>(), reported)
         verify(fixture.channel, never()).queueLocalChange(any())
+    }
+
+    @Test
+    fun anImportThatCannotBeStoredIsNotReportedAsDone() {
+        pool.holds = false
+        val repository = SimperiumNotesRepository(bucket, mock(), Dispatchers.Unconfined)
+        database.fill()
+
+        val failure = assertThrows(Importer.ImportException::class.java) {
+            Importer(repository, mock()).dispatchFileImport("txt", TOO_MUCH_TEXT)
+        }
+
+        assertEquals(Importer.FailureReason.FileError, failure.reason)
     }
 
     @Test

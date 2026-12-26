@@ -104,14 +104,14 @@ class SimperiumAccountRepository @Inject constructor(
 
     override suspend fun logout() = withContext(NonCancellable + mainDispatcher) {
         // The login screen logs out too, when there is no login to end.
-        val endsLogin = simperium.user?.hasStoredLogin() == true
-        simperium.deauthorizeUser()
-        clearAccountData()
-        if (endsLogin) {
-            PreferenceManager.getDefaultSharedPreferences(context).edit {
+        if (simperium.user?.hasStoredLogin() == true) {
+            // First, and committed: after a logout that was cut short, this would count in the next account
+            PreferenceManager.getDefaultSharedPreferences(context).edit(commit = true) {
                 remove(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED)
             }
         }
+        simperium.deauthorizeUser()
+        clearAccountData()
         if (!WordPressTokenStore.from(context).clearTokenWithRetry()) {
             AppLog.add(Type.AUTH, "Unable to clear WordPress token during logout")
         }

@@ -189,8 +189,19 @@ class AnalyticsChoiceSyncTest {
 
         turnOffAndOnBeforeTheAnswer()
 
-        // The server ends up stating no choice again, which reads as on
-        app.waitUntil("the server has no off") { onServer(ACCOUNT) == null }
+        // Said, and not only left out again: a device that got the off in between would keep it
+        app.waitUntil("the server has on") { onServer(ACCOUNT) == true }
+        assertOnHere()
+    }
+
+    @Test
+    fun onTappedBeforeTheOffIsAnsweredEndsUpOnForAnAccountWithoutAnObject() {
+        app.logIn(ACCOUNT)
+        app.waitUntil("the account is downloaded") { preferences.hasChangeVersion() }
+
+        turnOffAndOnBeforeTheAnswer()
+
+        app.waitUntil("the server has on") { onServer(ACCOUNT) == true }
         assertOnHere()
     }
 

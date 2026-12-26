@@ -59,6 +59,7 @@ class SimperiumPreferencesRepository @Inject constructor(
     private var tapped: Boolean? = null
 
     // Simperium stores a save on its own thread. Until then a new object is only here, and a second would replace it
+    @Volatile
     private var unstored: Preferences? = null
 
     private val analyticsBucketListener = object : Bucket.Listener<Preferences> {
@@ -122,6 +123,7 @@ class SimperiumPreferencesRepository @Inject constructor(
         override fun onSyncObject(bucket: Bucket<Preferences>?, key: String?) {
             if (key == PREFERENCES_OBJECT_KEY) {
                 endWaitIfAcknowledged()
+                waitForOnAfterAcceptedOff()
                 restoreUnacknowledgedChoice()
             }
         }
@@ -339,6 +341,20 @@ class SimperiumPreferencesRepository @Inject constructor(
         }
     }
 
+    // "On" was left unsaid while the server had not answered an "off". Now that it has accepted that, taking the choice
+    // away again would leave a device that got the "off" with it. Read at once: the next change is sent after this
+    private fun waitForOnAfterAcceptedOff() {
+        if (isUnacknowledged() || !keptChoice()) return
+        try {
+            val preferences = storedPreferences() ?: return
+            if (preferences.lacksAnalyticsChoice && preferences.serverAnalyticsChoice == false) {
+                sharedPreferences.edit { putBoolean(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED, true) }
+            }
+        } catch (exception: RuntimeException) {
+            Log.w(Simplenote.TAG, "Unable to read the analytics preference", exception)
+        }
+    }
+
     private fun restoreUnacknowledgedChoice() {
         if (!isUnacknowledged()) return
         mainScope.launch {
@@ -405,7 +421,7 @@ class SimperiumPreferencesRepository @Inject constructor(
             unstored = created
         }
 
-    @Synchronized
+    // Without the lock: a logout, which resets the bucket, would wait for a thread that has it and waits for the logout
     private fun forgetUnstored() {
         unstored = null
     }

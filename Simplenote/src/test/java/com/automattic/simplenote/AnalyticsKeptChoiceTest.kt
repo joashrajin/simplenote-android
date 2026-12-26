@@ -24,6 +24,7 @@ import org.junit.runner.RunWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
@@ -34,7 +35,10 @@ import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.inject.Provider
+import kotlin.concurrent.thread
 
 /**
  * One rule for every reader: without the synced preferences object, the analytics choice kept on the device
@@ -388,6 +392,33 @@ class AnalyticsKeptChoiceTest {
         assertFalse(preferences.analyticsEnabled)
         verify(bucket).sync(preferences)
         assertTrue(isWaiting())
+    }
+
+    // The logout has the lock that the new object's first write waits for
+    @Test
+    fun aResetDoesNotWaitForAnObjectThatIsBeingMade() {
+        val created = objectIsMissing()
+        val isMaking = CountDownLatch(1)
+        val isReset = CountDownLatch(1)
+        whenever(bucket.newObject(PREFERENCES_OBJECT_KEY)).doAnswer {
+            isMaking.countDown()
+            isReset.await(10, TimeUnit.SECONDS)
+            created
+        }
+        val repository = repository()
+        val listener = listener()
+
+        val search = thread { runBlocking { repository.addRecentSearch("query") } }
+        assertTrue(isMaking.await(10, TimeUnit.SECONDS))
+        val reset = thread {
+            listener.onNetworkChange(bucket, Bucket.ChangeType.RESET, null)
+            isReset.countDown()
+        }
+        reset.join(5_000)
+
+        val isStuck = reset.isAlive
+        search.join(20_000)
+        assertFalse(isStuck)
     }
 
     @Test

@@ -135,16 +135,7 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
         val arguments = requireArguments()
         val key = arguments.getString(ARG_NOTE_KEY).orEmpty()
         noteKey = key
-        countCharacters?.text = arguments.getString(ARG_CHARACTER_COUNT)
-        countWords?.text = arguments.getString(ARG_WORD_COUNT)
-        dateTimeCreated?.text = DateTimeUtils.getDateTextString(
-            requireContext(),
-            calendarFromMillis(arguments.getLong(ARG_CREATED)),
-        )
-        dateTimeModified?.text = DateTimeUtils.getDateTextString(
-            requireContext(),
-            calendarFromMillis(arguments.getLong(ARG_MODIFIED)),
-        )
+        showNoteDetails()
 
         // The last sync time is only the truth once the stored note is known to match the server's copy.
         if (syncStatusRepository.isNoteSynced(key)) {
@@ -176,15 +167,46 @@ class InfoBottomSheetDialog : BottomSheetDialogBase() {
     }
 
     fun show(manager: FragmentManager, note: Note) {
-        val arguments = Bundle().apply {
+        arguments = Bundle().apply {
             putString(ARG_NOTE_KEY, note.simperiumKey)
-            putString(ARG_CHARACTER_COUNT, NoteUtils.getCharactersCount(note.content))
-            putString(ARG_WORD_COUNT, NoteUtils.getWordCount(note.content))
-            putLong(ARG_CREATED, note.creationDate.timeInMillis)
-            putLong(ARG_MODIFIED, note.modificationDate.timeInMillis)
+            putNoteDetails(note)
         }
-        setArguments(arguments)
         showNow(manager, TAG)
+    }
+
+    val shownNoteKey: String?
+        get() = arguments?.getString(ARG_NOTE_KEY)
+
+    /** Shows the note as it is now. Ignored for any other note than the sheet's. */
+    fun update(note: Note) {
+        if (note.simperiumKey != shownNoteKey) {
+            return
+        }
+
+        arguments?.putNoteDetails(note)
+        showNoteDetails()
+    }
+
+    private fun Bundle.putNoteDetails(note: Note) {
+        putString(ARG_CHARACTER_COUNT, NoteUtils.getCharactersCount(note.content))
+        putString(ARG_WORD_COUNT, NoteUtils.getWordCount(note.content))
+        putLong(ARG_CREATED, note.creationDate.timeInMillis)
+        putLong(ARG_MODIFIED, note.modificationDate.timeInMillis)
+    }
+
+    private fun showNoteDetails() {
+        val context = context ?: return
+        val arguments = requireArguments()
+        countCharacters?.text = arguments.getString(ARG_CHARACTER_COUNT)
+        countWords?.text = arguments.getString(ARG_WORD_COUNT)
+        dateTimeCreated?.text = DateTimeUtils.getDateTextString(
+            context,
+            calendarFromMillis(arguments.getLong(ARG_CREATED)),
+        )
+        dateTimeModified?.text = DateTimeUtils.getDateTextString(
+            context,
+            calendarFromMillis(arguments.getLong(ARG_MODIFIED)),
+        )
     }
 
     override fun onDismiss(dialog: DialogInterface) {

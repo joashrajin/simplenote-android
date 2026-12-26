@@ -4,22 +4,66 @@ import android.util.Log
 import com.simperium.client.Bucket
 import com.simperium.client.Syncable
 import java.util.Calendar
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArraySet
 
-class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
-    private val lastSyncTimes = HashMap<String?, Calendar>()
+class SyncTimes<T : Syncable> private constructor(
+    syncTimes: Map<String, Calendar>,
+    private var awaitingAsyncLoad: Boolean,
+) {
+    private val lastSyncTimes = ConcurrentHashMap<String, Long>()
+    private val loadStateLock = Any()
+    private val mutatedBeforeLoad = HashSet<String>()
+    private var resetBeforeLoad = false
     private val unsyncedKeys = HashSet<String?>()
     // Removed elsewhere. Simperium keeps a sent change of one and reports it with its queue. Guarded by unsyncedKeys.
     private val removedKeys = HashSet<String?>()
     // Queued before a logout. Simperium's reset keeps them in memory and reports them again. Guarded by unsyncedKeys.
     private val leftoverKeys = HashSet<String?>()
     private var reportedKeys: Set<String?> = emptySet()
-    private val listeners = HashSet<SyncTimeListener>()
+    private val listeners = CopyOnWriteArraySet<SyncTimeListener>()
+
+    @Volatile
+    private var persistence: SyncTimePersistence? = null
+
+    constructor(syncTimes: Map<String, Calendar>) : this(syncTimes, awaitingAsyncLoad = false)
+
+    internal constructor(awaitingAsyncLoad: Boolean) : this(emptyMap(), awaitingAsyncLoad = awaitingAsyncLoad)
 
     init {
-        lastSyncTimes.putAll(syncTimes)
+        for ((key, value) in syncTimes) {
+            lastSyncTimes[key] = value.timeInMillis
+        }
     }
 
-    fun getLastSyncTime(key: String?): Calendar? = lastSyncTimes[key]
+    internal fun setPersistence(persistence: SyncTimePersistence?) {
+        this.persistence = persistence
+    }
+
+    internal fun mergeLoadedSyncTimes(loaded: Map<String, Long>) {
+        var mergedAny = false
+        synchronized(loadStateLock) {
+            if (!resetBeforeLoad) {
+                for ((entityId, timeInMillis) in loaded) {
+                    if (entityId !in mutatedBeforeLoad && !lastSyncTimes.containsKey(entityId)) {
+                        lastSyncTimes[entityId] = timeInMillis
+                        mergedAny = true
+                    }
+                }
+            }
+            awaitingAsyncLoad = false
+            mutatedBeforeLoad.clear()
+        }
+        if (mergedAny) {
+            notifyLoaded()
+        }
+    }
+
+    fun getLastSyncTime(key: String?): Calendar? {
+        if (key == null) return null
+        val timeInMillis = lastSyncTimes[key] ?: return null
+        return Calendar.getInstance().apply { this.timeInMillis = timeInMillis }
+    }
 
     fun isSynced(key: String?): Boolean = synchronized(unsyncedKeys) {
         !unsyncedKeys.contains(key)
@@ -38,8 +82,11 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
     }
 
     private fun notifyUpdate(entityId: String?) {
+        if (listeners.isEmpty()) return
+        val lastSyncTime = getLastSyncTime(entityId)
+        val synced = isSynced(entityId)
         for (listener in listeners) {
-            listener.onUpdate(entityId, getLastSyncTime(entityId), isSynced(entityId))
+            listener.onUpdate(entityId, lastSyncTime, synced)
         }
     }
 
@@ -56,11 +103,44 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
         }
     }
 
-    private fun updateSyncTime(entityId: String?) {
-        val now = Calendar.getInstance()
-        lastSyncTimes[entityId] = now
+    private fun notifyLoaded() {
+        for (listener in listeners) {
+            listener.onLoaded()
+        }
+    }
 
-        Log.d(TAG, "updateSyncTime: $entityId (${now.time})")
+    private fun updateSyncTime(entityId: String?) {
+        if (entityId == null) return
+        val now = System.currentTimeMillis()
+        val previous = synchronized(loadStateLock) {
+            if (awaitingAsyncLoad) mutatedBeforeLoad.add(entityId)
+            lastSyncTimes.put(entityId, now)
+        }
+        if (previous != now) {
+            persistence?.onTimestampUpdated(entityId, now)
+        }
+
+        Log.d(TAG, "updateSyncTime: $entityId ($now)")
+    }
+
+    private fun removeSyncTime(entityId: String?) {
+        if (entityId == null) return
+        synchronized(loadStateLock) {
+            if (awaitingAsyncLoad) mutatedBeforeLoad.add(entityId)
+            lastSyncTimes.remove(entityId)
+        }
+        persistence?.onTimestampRemoved(entityId)
+    }
+
+    private fun resetSyncTimes() {
+        synchronized(loadStateLock) {
+            if (awaitingAsyncLoad) {
+                resetBeforeLoad = true
+                mutatedBeforeLoad.clear()
+            }
+            lastSyncTimes.clear()
+        }
+        persistence?.onReset()
     }
 
     @JvmField
@@ -74,7 +154,7 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
                 leftoverKeys.remove(syncable.simperiumKey) && count(syncable.simperiumKey)
             }
             if (isBack) notifyUpdate(syncable.simperiumKey)
-            lastSyncTimes.remove(syncable.simperiumKey)
+            removeSyncTime(syncable.simperiumKey)
             notifyRemove(syncable.simperiumKey)
         }
 
@@ -109,12 +189,12 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
         override fun onNetworkChange(bucket: Bucket<T>?, type: Bucket.ChangeType?, entityId: String?) {
             // A logout empties the bucket and its queue.
             if (type == Bucket.ChangeType.RESET) {
+                resetSyncTimes()
                 synchronized(unsyncedKeys) {
                     leftoverKeys.addAll(reportedKeys)
                     removedKeys.clear()
                 }
                 onLocalQueueChange(bucket, emptySet())
-                lastSyncTimes.clear()
                 return
             }
 
@@ -123,7 +203,7 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
             }
 
             if (type == Bucket.ChangeType.REMOVE) {
-                lastSyncTimes.remove(entityId)
+                removeSyncTime(entityId)
                 // Simperium drops a removed entity's unsent changes without reporting its queue.
                 synchronized(unsyncedKeys) {
                     unsyncedKeys.remove(entityId)
@@ -152,6 +232,7 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
         }
 
         override fun onSyncObject(bucket: Bucket<T>?, noteId: String?) {
+            if (noteId == null) return
             updateSyncTime(noteId)
             notifyUpdate(noteId)
         }
@@ -163,11 +244,18 @@ class SyncTimes<T : Syncable>(syncTimes: Map<String, Calendar>) {
     interface SyncTimeListener {
         fun onRemove(entityId: String?)
         fun onUpdate(entityId: String?, lastSyncTime: Calendar?, isSynced: Boolean)
+        fun onLoaded() = Unit
         fun onQueueUpdate(changedEntityIds: Set<String?>, syncTimes: SyncTimes<*>) {
             for (entityId in changedEntityIds) {
                 onUpdate(entityId, syncTimes.getLastSyncTime(entityId), syncTimes.isSynced(entityId))
             }
         }
+    }
+
+    internal interface SyncTimePersistence {
+        fun onTimestampUpdated(entityId: String, timeInMillis: Long)
+        fun onTimestampRemoved(entityId: String)
+        fun onReset()
     }
 
     companion object {

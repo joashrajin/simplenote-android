@@ -1,6 +1,7 @@
 package com.automattic.simplenote.compose
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -114,7 +115,12 @@ private fun PublishedLink(url: String, actions: ShareSheetActions) {
         Button(onClick = actions.onCopyLink, modifier = Modifier.testTag(ShareSheetTags.COPY_LINK)) {
             Text(stringResource(R.string.copy_link))
         }
-        OutlinedIconButton(onClick = actions.onOpenLink, modifier = Modifier.testTag(ShareSheetTags.OPEN_LINK)) {
+        OutlinedIconButton(
+            onClick = actions.onOpenLink,
+            modifier = Modifier.testTag(ShareSheetTags.OPEN_LINK),
+            // The default border takes the content colour, which is stronger than the theme's outlines
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        ) {
             Icon(
                 painter = painterResource(R.drawable.ic_open_in_new_24dp),
                 contentDescription = stringResource(R.string.open_published_link),

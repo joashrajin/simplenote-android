@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -98,6 +99,7 @@ sealed interface SettingsAction {
 internal object SettingsScreenTags {
     const val LIST = "settings_list"
     const val COLUMN = "settings_column"
+    const val SNACKBAR = "settings_snackbar"
     const val CONDENSED_LIST = "pref_key_condensed_note_list"
     const val SORT_ORDER = "pref_key_sort_order"
     const val SORT_TAGS = "pref_key_sort_tags_alpha"
@@ -177,7 +179,9 @@ internal fun SettingsScreen(
         // Every app style pins colorSurface to the window background the preference list showed.
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = { SimplenoteTopAppBar(stringResource(R.string.settings), onNavigateUp) },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(snackbarHostState) { Snackbar(it, Modifier.testTag(SettingsScreenTags.SNACKBAR)) }
+        },
     ) { innerPadding ->
         Column(
             modifier = Modifier

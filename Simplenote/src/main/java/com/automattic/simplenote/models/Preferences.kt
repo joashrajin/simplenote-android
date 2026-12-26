@@ -10,12 +10,7 @@ class Preferences private constructor(key: String?, properties: JSONObject?) : B
     var analyticsEnabled: Boolean
         get() {
             val isEnabled = getProperty(ANALYTICS_ENABLED_KEY) ?: return true
-            return if (isEnabled is Boolean) {
-                isEnabled
-            } else {
-                // Simperium-iOS sets booleans as integer values (0 or 1)
-                isEnabled is Int && isEnabled > 0
-            }
+            return asChoice(isEnabled)
         }
         set(enabled) {
             try {
@@ -35,7 +30,10 @@ class Preferences private constructor(key: String?, properties: JSONObject?) : B
 
     /** The choice in the last version the server sent or accepted, or null if that states none. */
     val serverAnalyticsChoice: Boolean?
-        get() = unmodifiedValue.opt(ANALYTICS_ENABLED_KEY) as? Boolean
+        get() = unmodifiedValue.opt(ANALYTICS_ENABLED_KEY)?.let(::asChoice)
+
+    // Simperium-iOS sets booleans as integer values (0 or 1)
+    private fun asChoice(value: Any): Boolean = value as? Boolean ?: (value is Int && value > 0)
 
     val recentSearches: ArrayList<String>
         get() {

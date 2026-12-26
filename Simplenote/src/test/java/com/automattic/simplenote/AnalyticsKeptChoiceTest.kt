@@ -15,6 +15,7 @@ import com.simperium.client.Ghost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -320,6 +321,60 @@ class AnalyticsKeptChoiceTest {
         verify(bucket, times(3)).sync(any())
     }
 
+    // Simperium's get misses a new object until its save has run
+    @Test
+    fun aRecentSearchAndTheOffSentAfterADownloadShareOneNewObject() = runBlocking<Unit> {
+        chooseUnacknowledged(false)
+        val created = objectIsMissing()
+        val repository = repository()
+
+        listener().onNetworkChange(bucket, Bucket.ChangeType.INDEX, null)
+        repository.addRecentSearch("query")
+
+        verify(bucket, times(1)).newObject(PREFERENCES_OBJECT_KEY)
+        assertFalse(created.analyticsEnabled)
+        assertEquals(listOf("query"), created.recentSearches)
+    }
+
+    @Test
+    fun anObjectLostToALogoutIsNotUsedAgain() = runBlocking<Unit> {
+        objectIsMissing()
+        val repository = repository()
+        repository.addRecentSearch("query")
+
+        listener().onNetworkChange(bucket, Bucket.ChangeType.RESET, null)
+        repository.addRecentSearch("other")
+
+        verify(bucket, times(2)).newObject(PREFERENCES_OBJECT_KEY)
+    }
+
+    @Test
+    fun aChoiceTheServerAlreadyHasDoesNotWait() {
+        stored(local = true, server = true)
+        val repository = repository()
+
+        repository.setAnalyticsEnabled(false)
+        assertTrue(isWaiting())
+        repository.setAnalyticsEnabled(true)
+
+        assertFalse(isWaiting())
+    }
+
+    @Test
+    fun aServerValueOfZeroOrOneEndsTheWait() {
+        listOf(0, 1).forEach { number ->
+            val properties = JSONObject().put("analytics_enabled", number)
+            val preferences = preferences(properties)
+            preferences.setServerVersion(1, JSONObject(properties.toString()))
+            doReturn(preferences).whenever(bucket).get(PREFERENCES_OBJECT_KEY)
+            chooseUnacknowledged(number == 1)
+
+            repository()
+
+            assertFalse("server holds $number", isWaiting())
+        }
+    }
+
     @Test
     fun aRestartKeepsAChoiceTheServerHasNotAcknowledged() = runBlocking<Unit> {
         chooseUnacknowledged(false)
@@ -348,9 +403,10 @@ class AnalyticsKeptChoiceTest {
 
     @Test
     fun theWaitGoesOnWhileTheChangeWaitsToBeSent() {
-        stored(local = false, server = false)
+        stored(local = true, server = true)
         val repository = repository()
         repository.setAnalyticsEnabled(false)
+        stored(local = false, server = false)
 
         listener().onLocalQueueChange(bucket, setOf(PREFERENCES_OBJECT_KEY))
 

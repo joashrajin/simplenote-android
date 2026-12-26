@@ -1,11 +1,7 @@
 package com.automattic.simplenote
 
-import android.os.Looper
-import android.view.View
-import android.view.ViewGroup
-import android.widget.TextView
-import androidx.recyclerview.widget.RecyclerView
-import org.robolectric.Shadows.shadowOf
+import androidx.compose.ui.semantics.SemanticsNode
+import com.automattic.simplenote.compose.InfoSheetTags
 
 /** The only part of the Info sheet tests that knows how the sheet is built. Rows are addressed by their label. */
 class InfoSheetRobot(private val sheet: InfoBottomSheetDialog) {
@@ -18,35 +14,37 @@ class InfoSheetRobot(private val sheet: InfoBottomSheetDialog) {
     val synced: String? get() = value(R.string.synced)
 
     /** The rows on the sheet from the top, each as its label and value. */
-    fun rows(): List<Pair<String, String>> {
-        idle()
-        return VALUES.map { view(it) as TextView }
-            .filter { (it.parent as View).visibility == View.VISIBLE }
-            .map { ((it.parent as ViewGroup).getChildAt(0) as TextView).text.toString() to it.text.toString() }
-    }
+    fun rows(): List<Pair<String, String>> = tagged(InfoSheetTags.ROW).map { it.sheetTexts()[0] to it.sheetTexts()[1] }
 
     fun hasReferences(): Boolean {
-        idle()
-        return view(R.id.references_layout).visibility == View.VISIBLE
+        val heading = sheet.requireContext().getString(R.string.references)
+        return nodes().any { it.isSheetHeading() && it.sheetTexts() == listOf(heading) }
     }
 
     /** The title and the line under it of each note that links to this one. */
-    fun references(): List<Pair<String, String>> {
-        if (!hasReferences()) {
-            return emptyList()
-        }
-        return referenceViews().map {
-            val title = it.findViewById<TextView>(R.id.reference_title).text.toString()
-            title to it.findViewById<TextView>(R.id.reference_subtitle).text.toString()
-        }
-    }
+    fun references(): List<Pair<String, String>> =
+        tagged(InfoSheetTags.REFERENCE).map { it.sheetTexts()[0] to it.sheetTexts()[1] }
 
     fun tapReference(title: String) {
-        val row = referenceViews().single {
-            it.findViewById<TextView>(R.id.reference_title).text.toString() == title
-        }
-        row.performClick()
-        idle()
+        tagged(InfoSheetTags.REFERENCE).single { it.sheetTexts().first() == title }.sheetClick()
+    }
+
+    /** What TalkBack reads at each of its stops, from the top. */
+    fun stops(): List<List<String>> = nodes().filter { it.sheetTexts().isNotEmpty() }
+        .sortedBy { it.positionInRoot.y }
+        .map { it.sheetTexts() }
+
+    fun dragUp() = dragSheet(up = true)
+
+    fun dragDown() = dragSheet(up = false)
+
+    /** Whether all of the row with this label is inside the window. */
+    fun isOnScreen(label: Int): Boolean {
+        val name = sheet.requireContext().getString(label)
+        val row = tagged(InfoSheetTags.ROW).single { it.sheetTexts().first() == name }
+        val bounds = row.boundsInWindow
+        val window = sheet.requireDialog().window!!.decorView
+        return bounds.height.toInt() == row.size.height && bounds.bottom <= window.height
     }
 
     private fun value(label: Int): String? {
@@ -54,32 +52,8 @@ class InfoSheetRobot(private val sheet: InfoBottomSheetDialog) {
         return rows().singleOrNull { it.first == name }?.second
     }
 
-    private fun referenceViews(): List<View> {
-        idle()
-        val list = view(R.id.references) as RecyclerView
-        if (list.isLayoutRequested) {
-            list.measure(
-                View.MeasureSpec.makeMeasureSpec(LIST_SIZE, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(LIST_SIZE, View.MeasureSpec.AT_MOST),
-            )
-            list.layout(0, 0, LIST_SIZE, LIST_SIZE)
-        }
-        return (0 until list.childCount).map(list::getChildAt)
-    }
+    private fun tagged(tag: String): List<SemanticsNode> =
+        nodes().filter { it.sheetTag() == tag }.sortedBy { it.positionInRoot.y }
 
-    private fun view(id: Int): View = sheet.requireView().findViewById(id)
-
-    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
-
-    private companion object {
-        const val LIST_SIZE = 1000
-
-        val VALUES = listOf(
-            R.id.date_time_synced,
-            R.id.date_time_modified,
-            R.id.date_time_created,
-            R.id.count_words,
-            R.id.count_characters,
-        )
-    }
+    private fun nodes(): List<SemanticsNode> = semanticsNodes(sheet.requireView())
 }

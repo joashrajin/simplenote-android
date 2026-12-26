@@ -23,6 +23,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -254,6 +255,48 @@ class InfoBottomSheetDialogTest {
                     ),
                     InfoSheetRobot(dialog).rows(),
                 )
+            }
+        }
+    }
+
+    @Test
+    fun talkBackStopsOnceAtEachRowAndTheReferencesHaveAHeading() {
+        ScreenshotHarness.launchSettled(TagsActivity::class.java, AppStyle.DEFAULT, darkMode = false).use { scenario ->
+            scenario.onActivity { activity ->
+                val note = sampleNote()
+                val dialog = InfoBottomSheetDialog()
+                dialog.show(activity.supportFragmentManager, note)
+                ScreenshotHarness.settle()
+                val date = calendarAt(2024, Calendar.MARCH, 1, 10, 0)
+                val reference = NoteReference("other-note", "Linked Note", date, 1)
+                val viewModel = ViewModelProvider(activity)[InfoBottomSheetViewModel::class.java]
+                ReflectionHelpers.getField<androidx.lifecycle.MutableLiveData<ReferenceState>>(
+                    viewModel,
+                    "_referenceState",
+                ).value = ReferenceState.Loaded(
+                    ReflectionHelpers.getField(dialog, "referenceRequest"),
+                    "info-note-1",
+                    listOf(reference),
+                )
+
+                assertEquals(
+                    listOf(
+                        listOf(
+                            activity.getString(R.string.modified),
+                            DateTimeUtils.getDateTextString(activity, note.modificationDate),
+                        ),
+                        listOf(
+                            activity.getString(R.string.created),
+                            DateTimeUtils.getDateTextString(activity, note.creationDate),
+                        ),
+                        listOf(activity.getString(R.string.words), "2"),
+                        listOf(activity.getString(R.string.characters), "11"),
+                        listOf(activity.getString(R.string.references)),
+                        listOf("Linked Note", subtitle(activity, reference)),
+                    ),
+                    InfoSheetRobot(dialog).stops(),
+                )
+                assertTrue(InfoSheetRobot(dialog).hasReferences())
             }
         }
     }

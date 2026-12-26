@@ -4,16 +4,9 @@ import android.graphics.Rect
 import android.os.Looper
 import android.view.View
 import android.widget.TextView
-import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.ViewAction
-import androidx.test.espresso.action.ViewActions.swipeDown
-import androidx.test.espresso.action.ViewActions.swipeUp
-import androidx.test.espresso.matcher.RootMatchers.isDialog
-import androidx.test.espresso.matcher.ViewMatchers.withId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.robolectric.Shadows.shadowOf
-import java.time.Duration
 
 /** What can be tapped on the share sheet. */
 enum class ShareRow { COPY_LINK, OPEN_LINK, COLLABORATE, PUBLISH, UNPUBLISH, WORDPRESS, OTHER }
@@ -69,14 +62,9 @@ class ShareSheetRobot(private val sheet: ShareBottomSheetDialog) {
         assertTrue("$row ends below the window", visible.bottom <= sheet.requireDialog().window!!.decorView.height)
     }
 
-    fun dragUp() = drag(swipeUp())
+    fun dragUp() = dragSheet(up = true)
 
-    fun dragDown() = drag(swipeDown())
-
-    private fun drag(action: ViewAction) {
-        onView(withId(com.google.android.material.R.id.design_bottom_sheet)).inRoot(isDialog()).perform(action)
-        repeat(20) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)) }
-    }
+    fun dragDown() = dragSheet(up = false)
 
     private fun location(row: ShareRow) = IntArray(2).also(view(row)::getLocationOnScreen)
 

@@ -33,13 +33,13 @@ interface AccountRepository {
      * NonCancellable: entered from the main thread it completes before control returns to an
      * eager caller (see AccountStreams.logInWithToken), and once begun it always finishes.
      */
-    suspend fun loginWithToken(email: String?, token: String?)
+    suspend fun loginWithToken(email: String?, token: String?): Boolean
 
     /**
      * Call before a password sign-in stores its token: notes a restore kept for another account are removed first.
      * [loginWithToken] does this itself.
      */
-    suspend fun prepareSignIn(email: String?)
+    suspend fun prepareSignIn(email: String?): Boolean
 
     /**
      * The data core of logout: Simperium deauth, reset and stop of all four buckets in the
@@ -49,6 +49,9 @@ interface AccountRepository {
      * caller.
      */
     suspend fun logout()
+
+    /** Clears what a logout could not, if nobody has signed in since. */
+    suspend fun finishLogout()
 
     /**
      * Verification-status updates derived from the account bucket's network changes: the

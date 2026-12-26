@@ -57,6 +57,9 @@ class WordPressUtilsTest {
             accountStreams.`when`<AccountRepository> {
                 AccountStreams.accountRepository(application)
             }.thenReturn(repository)
+            accountStreams.`when`<Boolean> {
+                AccountStreams.logInWithToken(repository, USER_EMAIL, SIMPERIUM_TOKEN)
+            }.thenReturn(true)
 
             val result = WordPressUtils.processAuthResponse(
                 application,
@@ -69,6 +72,27 @@ class WordPressUtilsTest {
             accountStreams.verify {
                 AccountStreams.logInWithToken(repository, USER_EMAIL, SIMPERIUM_TOKEN)
             }
+        }
+    }
+
+    @Test
+    fun aRefusedSignInIsAnError() {
+        val application = mock(Simplenote::class.java)
+        val repository = mock(AccountRepository::class.java)
+
+        Mockito.mockStatic(AccountStreams::class.java).use { accountStreams ->
+            accountStreams.`when`<AccountRepository> {
+                AccountStreams.accountRepository(application)
+            }.thenReturn(repository)
+
+            val result = WordPressUtils.handleAuthResult(
+                application,
+                authorizationResponse(AUTH_STATE).toIntent(),
+                AUTH_STATE,
+                true
+            )
+
+            assertEquals(WordPressOAuthResult.Error(R.string.wpcom_log_in_error_generic), result)
         }
     }
 
@@ -168,6 +192,9 @@ class WordPressUtilsTest {
             accountStreams.`when`<AccountRepository> {
                 AccountStreams.accountRepository(application)
             }.thenReturn(repository)
+            accountStreams.`when`<Boolean> {
+                AccountStreams.logInWithToken(repository, USER_EMAIL, SIMPERIUM_TOKEN)
+            }.thenReturn(true)
 
             val result = WordPressUtils.handleAuthResult(application, data, AUTH_STATE, true)
 

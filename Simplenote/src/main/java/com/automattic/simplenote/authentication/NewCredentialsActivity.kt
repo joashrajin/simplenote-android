@@ -262,8 +262,17 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
                 getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             inputMethodManager.hideSoftInputFromWindow(button?.windowToken, 0)
             if (isValidPassword(user.email, user.password) && isValidPasswordLength(false)) {
-                if (RestoredNotes.isKept(this)) {
-                    AccountStreams.prepareSignIn(AccountStreams.accountRepository(this), user.email)
+                if (!AccountStreams.prepareSignIn(AccountStreams.accountRepository(this), user.email)) {
+                    showDialogError(
+                        getString(
+                            if (isLogin) {
+                                com.simperium.R.string.simperium_dialog_message_login
+                            } else {
+                                com.simperium.R.string.simperium_dialog_message_signup
+                            }
+                        )
+                    )
+                    return@runOnUiThread
                 }
                 user.status = User.Status.AUTHORIZED
                 user.accessToken = token

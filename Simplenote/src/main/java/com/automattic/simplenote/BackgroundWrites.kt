@@ -196,6 +196,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         (channels[thread] as? Channel)?.receiveMessage("$CHANGE_COMMAND${JSONArray(changes)}")
     }
 
+    /** Told of every entity that has been stored. */
+    @Volatile
+    var onStored: (Syncable) -> Unit = {}
+
     /** Runs [reset], which empties the buckets, and discards every write of the login that ends with it. */
     fun discardDuring(reset: () -> Unit) = lock.write {
         try {
@@ -320,7 +324,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
 
         override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) =
-            writeUnlessLoggedOut({ endLocalChange(note) }) { store.save(note, key, json, indexes) }
+            writeUnlessLoggedOut({ endLocalChange(note) }) {
+                store.save(note, key, json, indexes)
+                onStored(note)
+            }
 
         override fun delete(note: T) =
             writeUnlessLoggedOut({ endLocalChange(note) }) { store.delete(note) }

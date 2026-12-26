@@ -44,6 +44,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.reset
 import org.mockito.kotlin.verify
 import org.robolectric.Robolectric
@@ -219,6 +220,20 @@ class RestoredNotesSignInTest {
         verify(user).accessToken = null
         assertTrue(RestoredNotes.isKept(context))
         assertEquals(emptyList<String?>(), ScreenshotAccountRepository.preparedSignIns)
+    }
+
+    @Test
+    fun aRefusedPasswordSignInStoresNoToken() {
+        val provider = mock<AuthProvider>()
+        ScreenshotAccountRepository.canSignIn = false
+        try {
+            completePasswordSignIn(OTHER, PASSWORD, provider)
+
+            verify(provider, never()).saveUser(any())
+            assertFalse(screens.last().get().isFinishing)
+        } finally {
+            ScreenshotAccountRepository.canSignIn = true
+        }
     }
 
     private fun completePasswordSignIn(

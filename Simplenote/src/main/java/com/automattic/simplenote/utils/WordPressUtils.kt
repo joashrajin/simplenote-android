@@ -210,9 +210,13 @@ object WordPressUtils {
             return true
         }
 
-        AccountStreams.logInWithToken(AccountStreams.accountRepository(app), userEmail, spToken)
+        val isSignedIn =
+            AccountStreams.logInWithToken(AccountStreams.accountRepository(app), userEmail, spToken)
+        if (!isSignedIn && wpToken != null) {
+            WordPressTokenStore.from(app).clearTokenWithRetry()
+        }
 
-        return true
+        return isSignedIn
     }
 
     private fun getWPToken(context: Context?): String? {

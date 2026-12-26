@@ -18,12 +18,14 @@ import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WordPressTokenStore
+import com.automattic.simplenote.utils.hasStoredLogin
 import com.simperium.Simperium
 import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
 import com.simperium.android.AsyncAuthClient.USER_EMAIL_PREFERENCE
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.Syncable
 import com.simperium.client.User
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -50,6 +52,10 @@ class SimperiumAccountRepository @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : AccountRepository {
 
+    init {
+        backgroundWrites.onStored = ::markStoredSinceLogout
+    }
+
     override fun session(): UserSession {
         val currentUser = simperium.user ?: return UserSession.UnauthorizedUser
 
@@ -72,7 +78,9 @@ class SimperiumAccountRepository @Inject constructor(
     override suspend fun loginWithToken(email: String?, token: String?) =
         withContext(NonCancellable + mainDispatcher) {
             // Before the token is there, so that nothing of the other account is sent with it.
-            removeRestoredNotesOfAnotherAccount(email)
+            if (!clearLeftovers(email)) {
+                return@withContext false
+            }
 
             // Manually authorize the user with Simperium
             val user = simperium.user
@@ -87,18 +95,55 @@ class SimperiumAccountRepository @Inject constructor(
             }
             if (!token.isNullOrEmpty()) {
                 RestoredNotes.forget(context)
+                // What a retry would clear now includes this account's data.
+                if (unfinishedSteps().isNotEmpty()) {
+                    saveUnfinishedSteps(emptySet())
+                }
             }
+            true
         }
 
     override suspend fun prepareSignIn(email: String?) = withContext(NonCancellable + mainDispatcher) {
-        removeRestoredNotesOfAnotherAccount(email)
+        clearLeftovers(email)
     }
 
-    private fun removeRestoredNotesOfAnotherAccount(email: String?) {
-        if (RestoredNotes.isForAnotherAccount(context, email)) {
+    override suspend fun finishLogout() = withContext(NonCancellable + mainDispatcher) {
+        finishClearingAccountData()
+    }
+
+    /** Returns false while data of another account can't be cleared, which [email] must not sign in on top of. */
+    private fun clearLeftovers(email: String?): Boolean {
+        if (!RestoredNotes.isKept(context)) {
+            finishClearingAccountData()
+        } else if (RestoredNotes.isForAnotherAccount(context, email)) {
             AppLog.add(Type.SYNC, "Removed restored notes of another account")
             clearAccountData()
+        } else {
+            // What a failed removal left is this account's own.
+            saveUnfinishedSteps(emptySet())
         }
+
+        val isCleared = simperium.user?.hasStoredLogin() == true || unfinishedSteps().none { it in bucketResets() }
+        if (!isCleared) {
+            AppLog.add(Type.AUTH, "Refused a sign-in over data that couldn't be cleared")
+        }
+        return isCleared
+    }
+
+    private fun finishClearingAccountData() {
+        val unfinished = unfinishedSteps()
+        if (unfinished.isEmpty() || simperium.user?.hasStoredLogin() == true || RestoredNotes.isKept(context)) {
+            return
+        }
+
+        // A bucket stored in since the logout holds something of the user's that a reset would lose.
+        val due = unfinished - storedSinceLogout()
+        var failed = emptySet<String>()
+        val resets = bucketResets().filterKeys { it in due }
+        if (resets.isNotEmpty()) {
+            backgroundWrites.discardDuring { failed = run(resets) }
+        }
+        saveUnfinishedSteps(unfinished - due + failed + run(cleanups().filterKeys { it in due }))
     }
 
     override suspend fun logout() = withContext(NonCancellable + mainDispatcher) {
@@ -110,39 +155,89 @@ class SimperiumAccountRepository @Inject constructor(
         RestoredNotes.forget(context)
     }
 
+    // Each step runs whatever the ones before it did. The failed ones, or all of them if the process dies in the
+    // middle, are kept for the next start or sign-in to run again.
     private fun clearAccountData() {
-        backgroundWrites.discardDuring {
-            accountBucket.reset()
-            notesBucket.reset()
-            tagsBucket.reset()
-            preferencesBucket.reset()
-        }
+        val resets = bucketResets()
+        val cleanups = cleanups()
+        AndroidClient.sharedPreferences(context).edit { remove(KEY_STORED_SINCE_LOGOUT) }
+        saveUnfinishedSteps(resets.keys + cleanups.keys)
 
-        accountBucket.stop()
+        var failed = emptySet<String>()
+        backgroundWrites.discardDuring { failed = run(resets) }
+
+        attempt { accountBucket.stop() }
         AppLog.add(Type.SYNC, "Stopped account bucket (AuthUtils)")
-        notesBucket.stop()
+        attempt { notesBucket.stop() }
         AppLog.add(Type.SYNC, "Stopped note bucket (AuthUtils)")
-        tagsBucket.stop()
+        attempt { tagsBucket.stop() }
         AppLog.add(Type.SYNC, "Stopped tag bucket (AuthUtils)")
-        preferencesBucket.stop()
+        attempt { preferencesBucket.stop() }
         AppLog.add(Type.SYNC, "Stopped preference bucket (AuthUtils)")
 
+        saveUnfinishedSteps(failed + run(cleanups))
+    }
+
+    private fun bucketResets(): Map<String, () -> Unit> = linkedMapOf(
+        "reset_account" to { accountBucket.reset() },
+        STEP_RESET_NOTES to { notesBucket.reset() },
+        STEP_RESET_TAGS to { tagsBucket.reset() },
+        "reset_preferences" to { preferencesBucket.reset() },
+    )
+
+    private fun cleanups(): Map<String, () -> Unit> = linkedMapOf(
         // Left behind only if the app was killed in the middle of a backup.
-        SimplenoteBackupAgent.clearLoginCopy(context)
+        "login_copy" to { SimplenoteBackupAgent.clearLoginCopy(context) },
+        "wordpress_sites" to {
+            PreferenceManager.getDefaultSharedPreferences(context).edit { remove(PrefUtils.PREF_WORDPRESS_SITES) }
+        },
+        "scroll_positions" to {
+            context.getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE).edit { clear() }
+        },
+        "sync_times" to {
+            context.getSharedPreferences(SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE).edit { clear() }
+        },
+    )
 
-        // Remove WordPress sites
-        PreferenceManager.getDefaultSharedPreferences(context).edit {
-            remove(PrefUtils.PREF_WORDPRESS_SITES)
+    /** Returns the names of the steps that failed. */
+    private fun run(steps: Map<String, () -> Unit>): Set<String> = steps.filterValues { !attempt(it) }.keys.toSet()
+
+    private fun attempt(step: () -> Unit): Boolean = try {
+        step()
+        true
+    } catch (exception: RuntimeException) {
+        AppLog.add(Type.AUTH, "Logout step failed: ${exception.javaClass.simpleName}")
+        false
+    }
+
+    private fun unfinishedSteps(): Set<String> =
+        AndroidClient.sharedPreferences(context).getStringSet(KEY_UNFINISHED_LOGOUT, null).orEmpty()
+
+    private fun storedSinceLogout(): Set<String> =
+        AndroidClient.sharedPreferences(context).getStringSet(KEY_STORED_SINCE_LOGOUT, null).orEmpty()
+
+    // Committed, so that a note stored after this can't meet an older list of steps in a new process.
+    private fun saveUnfinishedSteps(steps: Set<String>) {
+        AndroidClient.sharedPreferences(context).edit(commit = true) {
+            if (steps.isEmpty()) {
+                remove(KEY_UNFINISHED_LOGOUT)
+                remove(KEY_STORED_SINCE_LOGOUT)
+            } else {
+                putStringSet(KEY_UNFINISHED_LOGOUT, steps)
+            }
         }
+    }
 
-        // Remove note scroll positions
-        context.getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE).edit {
-            clear()
+    private fun markStoredSinceLogout(entity: Syncable) {
+        val step = when (entity) {
+            is Note -> STEP_RESET_NOTES
+            is Tag -> STEP_RESET_TAGS
+            else -> return
         }
-
-        // Remove note last sync times
-        context.getSharedPreferences(SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE).edit {
-            clear()
+        if (step in unfinishedSteps() && step !in storedSinceLogout()) {
+            AndroidClient.sharedPreferences(context).edit(commit = true) {
+                putStringSet(KEY_STORED_SINCE_LOGOUT, storedSinceLogout() + step)
+            }
         }
     }
 
@@ -204,4 +299,13 @@ class SimperiumAccountRepository @Inject constructor(
         type == Bucket.ChangeType.INDEX ||
             (type == Bucket.ChangeType.INSERT && Account.KEY_EMAIL_VERIFICATION == key) ||
             (type == Bucket.ChangeType.MODIFY && Account.KEY_EMAIL_VERIFICATION == key)
+
+    private companion object {
+        // Kept with the login, which no backup copies.
+        const val KEY_UNFINISHED_LOGOUT = "unfinished_logout"
+        const val KEY_STORED_SINCE_LOGOUT = "stored_since_logout"
+
+        const val STEP_RESET_NOTES = "reset_notes"
+        const val STEP_RESET_TAGS = "reset_tags"
+    }
 }

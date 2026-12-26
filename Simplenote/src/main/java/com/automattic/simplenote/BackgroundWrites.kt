@@ -112,8 +112,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         @Volatile
         var sentAgainst = 0
 
-        // Whether another change of its key was queued before the ghost moved on from [sentAgainst]. Not one that was
-        // queued afterwards: applying another device's change saves the object, which can queue one too.
+        // Whether a change of its key was queued behind it that needs its answer. See [markFollowed].
         @Volatile
         var isFollowed = false
 
@@ -276,8 +275,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
      * Whether the server can still answer [change], which Simperium has completed with nothing left to send, as after a
      * change was taken back. It stays in Simperium's list of sent changes then, and is sent again as it was. The server
      * answers that in every case: it applies the change if it never got it, or calls it a duplicate after its answer to
-     * the first one. Not if the ghost has moved on without an answer, as the server would merge the old change into
-     * what another device has written since.
+     * the first one. Not once the ghost has moved on without an answer, as the server would merge the old change into
+     * what another device has written since: see [resend]. That is decided there and not here, as a change that is
+     * taken back can still be waiting for Simperium's lock to be queued.
      */
     private fun keepUnanswered(change: Change): Boolean {
         val localChange = localChanges[change.changeId]?.takeIf { it.login == login } ?: return false
@@ -292,10 +292,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             localChange.sentAgainst = ghostVersion(change)
         }
 
-        val isKept = when {
-            localChange.message != null -> ghostVersion(change) == localChange.sentAgainst || localChange.isFollowed
-            else -> localChange.isRestored
-        }
+        val isKept = localChange.message != null || localChange.isRestored
 
         if (isKept) {
             resends.getOrPut(localChange) {
@@ -916,12 +913,19 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     }
 
     // Before it is stored as queued. A later one can take its place before it goes out, which says as much.
+    //
+    // What the change thread queues while it applies another device's change is that change merged with what is here,
+    // so it needs no answer once the ghost has moved. What other threads queue can be the user taking an edit back,
+    // even if the ghost has moved since.
     private fun markFollowed(queued: Change) {
-        val unanswered = localChangesOf(queued.bucketName).filter { it.change.key == queued.key }
-        if (unanswered.isEmpty()) return
+        var earlier = localChangesOf(queued.bucketName).filter { it.change.key == queued.key }
+        if (earlier.isEmpty()) return
 
-        val version = ghostVersion(queued)
-        unanswered.filter { it.message == null || it.sentAgainst == version }.forEach { it.isFollowed = true }
+        if (Thread.currentThread().name == CHANGE_THREAD_PREFIX + queued.bucketName) {
+            val version = ghostVersion(queued)
+            earlier = earlier.filter { it.message == null || it.sentAgainst == version }
+        }
+        earlier.forEach { it.isFollowed = true }
     }
 
     /** The changes of the current login that weren't sent yet, the oldest first. */

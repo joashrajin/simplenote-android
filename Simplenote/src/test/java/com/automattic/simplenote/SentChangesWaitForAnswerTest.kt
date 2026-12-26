@@ -1,9 +1,12 @@
 package com.automattic.simplenote
 
 import android.app.Application
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.simperium.client.Bucket
+import com.simperium.client.Ghost
+import com.simperium.client.GhostStorageProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -14,6 +17,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * A change that is taken back before the server has answered it. Simperium then finds nothing to send on its retry,
@@ -166,6 +172,79 @@ class SentChangesWaitForAnswerTest {
         changeElsewhere("their one")
         app.waitUntil("the other device's change has arrived") { content() == "their one" }
         app.resendUnanswered()
+
+        server.sendHeldChanges()
+
+        assertSynced("their one", versions = 4)
+    }
+
+    // The merge queues the edit again, after the ghost has moved. The take-back then takes its place.
+    @Test
+    fun aTakeBackMadeAfterAnotherDevicesChangeWasMergedSurvivesTheFirstOnItsWay() {
+        server.transformsOldChanges = true
+        send(isLost = true)
+        changeElsewhere("their one")
+        app.waitUntil("the edit is merged and waits its turn") {
+            content() == "their one!" && app.queuedChanges("note").isNotEmpty()
+        }
+        val merged = app.queuedChanges("note").single().changeId
+        set("content", "their one")
+        app.waitUntil("the take-back takes its place") {
+            app.queuedChanges("note").singleOrNull()?.changeId.let { it != null && it != merged }
+        }
+        retry()
+
+        server.sendHeldChanges()
+
+        assertSynced("their one", versions = 4)
+    }
+
+    // Its place in Simperium's queue waits for the lock that the change thread has while it applies the server's.
+    @Test
+    fun aTakeBackStoredBeforeAnotherDevicesChangeAndQueuedAfterItSurvives() {
+        server.transformsOldChanges = true
+        send(isLost = true)
+        val (isApplying, goOn) = holdTheChangeThreadAt("another-note")
+        // Both in one message, so that they are applied in one go.
+        server.await {
+            val data = JSONObject(entity()!!.data.toString())
+            val another = server.change(server.account(ACCOUNT), "note", "another-note", data)
+            server.socket.receive("note", "c:${JSONArray(listOf(another, writeElsewhere("their one")))}")
+        }
+        assertTrue("the changes are being applied", isApplying.await(10, TimeUnit.SECONDS))
+        set("content", "one")
+        app.waitUntil("the take-back is stored") { storedData().getString("content") == "one" }
+        goOn.countDown()
+        app.waitUntil("the take-back is queued after the other change") {
+            content() == "their one" && app.queuedChanges("note").isNotEmpty()
+        }
+        retry()
+
+        server.sendHeldChanges()
+
+        assertSynced("their one", versions = 4)
+    }
+
+    @Test
+    fun aTakeBackSurvivesTheRetryOfTheFirstWhileItWaitsToBeQueued() {
+        server.transformsOldChanges = true
+        send(isLost = true)
+        val (isApplying, goOn) = holdTheChangeThreadAt("another-note")
+        server.await {
+            val data = JSONObject(entity()!!.data.toString())
+            val theirs = writeElsewhere("their one")
+            val another = server.change(server.account(ACCOUNT), "note", "another-note", data)
+            server.socket.receive("note", "c:${JSONArray(listOf(theirs, another))}")
+        }
+        assertTrue("the changes are being applied", isApplying.await(10, TimeUnit.SECONDS))
+        set("content", "their one")
+        app.waitUntil("the take-back is stored") { storedData().getString("content") == "their one" }
+        app.sentChanges("note").getValue(KEY).timer.run()
+        goOn.countDown()
+        app.waitUntil("the other device's changes are applied") { app.receivedChanges("note").isEmpty() }
+        app.awaitSleep("note")
+        // The take-back is queued, now that the lock is free.
+        server.await { Thread.sleep(SETTLE_MILLIS) }
 
         server.sendHeldChanges()
 
@@ -328,6 +407,12 @@ class SentChangesWaitForAnswerTest {
 
     /** Changes [field] of a synced note, and takes that back while the server's answer is still to come. */
     private fun sendAndTakeBack(field: Field = content, isLost: Boolean = false) {
+        send(field, isLost)
+        set(field.name, field.before)
+        app.waitUntil("the second change waits its turn") { app.queuedChanges("note").isNotEmpty() }
+    }
+
+    private fun send(field: Field = content, isLost: Boolean = false) {
         app.logIn(ACCOUNT)
         app.waitUntil("the account is downloaded") { notes().hasChangeVersion() }
         val note = notes().newObject(KEY)
@@ -343,8 +428,27 @@ class SentChangesWaitForAnswerTest {
             app.sentChanges("note").containsKey(KEY) && (isLost || versions() == 2)
         }
         if (isLost) server.await { }
-        set(field.name, field.before)
-        app.waitUntil("the second change waits its turn") { app.queuedChanges("note").isNotEmpty() }
+    }
+
+    /**
+     * Holds the change thread when it comes to store the ghost of [key], until the second latch is counted down.
+     * Applying the server's changes, it has the lock that queueing one takes. The first latch tells that it is there.
+     */
+    private fun holdTheChangeThreadAt(key: String): Pair<CountDownLatch, CountDownLatch> {
+        val isHeld = CountDownLatch(1)
+        val goOn = CountDownLatch(1)
+        val ghosts = ReflectionHelpers.getField<GhostStorageProvider>(notes(), "mGhostStore")
+        ReflectionHelpers.setField(notes(), "mGhostStore", object : GhostStorageProvider by ghosts {
+            override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost?) {
+                if (ghost?.simperiumKey == key) {
+                    isHeld.countDown()
+                    goOn.await(10, TimeUnit.SECONDS)
+                }
+                ghosts.saveGhost(bucket, ghost)
+            }
+        })
+
+        return isHeld to goOn
     }
 
     private fun sendDelete() {
@@ -382,6 +486,16 @@ class SentChangesWaitForAnswerTest {
         val data = JSONObject(entity()!!.data.toString()).put("content", text)
 
         return server.change(server.account(ACCOUNT), "note", KEY, data)
+    }
+
+    private fun storedData(): JSONObject {
+        val client = ReflectionHelpers.getField<Any>(app, "client")
+        val database = ReflectionHelpers.getField<SQLiteDatabase>(client, "mDatabase")
+
+        return database.rawQuery("SELECT data FROM objects WHERE key = '$KEY'", null).use {
+            it.moveToFirst()
+            JSONObject(it.getString(0))
+        }
     }
 
     private fun content() = notes().get(KEY).getProperty("content")

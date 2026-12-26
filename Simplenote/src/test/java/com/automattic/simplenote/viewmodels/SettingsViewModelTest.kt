@@ -1,5 +1,6 @@
 package com.automattic.simplenote.viewmodels
 
+import android.app.Activity
 import android.app.Application
 import android.os.Looper
 import androidx.lifecycle.ViewModel
@@ -51,6 +52,12 @@ import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.wordpress.passcodelock.AbstractAppLock
+import org.wordpress.passcodelock.AbstractPasscodeKeyboardActivity
+import org.wordpress.passcodelock.AppLockManager
+import org.wordpress.passcodelock.FakeBiometricGateway
+import org.wordpress.passcodelock.PasscodeBiometricAvailability
+import org.wordpress.passcodelock.PasscodeSettingsController.FingerprintRow
 
 /** The parts of [SettingsViewModel] that the screen's own tests cannot see. */
 @RunWith(RobolectricTestRunner::class)
@@ -75,6 +82,8 @@ class SettingsViewModelTest {
 
     @After
     fun tearDown() {
+        AppLockManager.getInstance().setCurrentAppLock(null)
+        AbstractPasscodeKeyboardActivity.biometricGatewayOverride = null
         store.clear()
         analytics.close()
     }
@@ -319,6 +328,151 @@ class SettingsViewModelTest {
         verifyCondensedTracked(times = 1)
         assertFalse(stored.getBoolean(PrefUtils.PREF_CONDENSED_LIST, true))
     }
+
+    @Test
+    fun withoutAnAppLockThePasscodeRowsStayAsTheyAre() {
+        val viewModel = viewModel()
+
+        viewModel.refresh()
+
+        assertEquals(SettingsPasscodeState(), viewModel.uiState.value.passcode)
+
+        install(appLock(locked = true, fingerprint = false))
+        viewModel.refresh()
+        AppLockManager.getInstance().setCurrentAppLock(null)
+        viewModel.refresh()
+
+        assertEquals(passcodeOn(FingerprintRow.Available(isChecked = false)), viewModel.uiState.value.passcode)
+    }
+
+    @Test
+    fun resumingShowsThePasscodeAndFingerprintRows() {
+        val lock = appLock(locked = true, fingerprint = true)
+        install(lock)
+        val viewModel = viewModel()
+
+        viewModel.refresh()
+
+        assertEquals(passcodeOn(FingerprintRow.Available(isChecked = true)), viewModel.uiState.value.passcode)
+
+        whenever(lock.isFingerprintEnabled()).thenReturn(false)
+        viewModel.refresh()
+
+        assertEquals(passcodeOn(FingerprintRow.Available(isChecked = false)), viewModel.uiState.value.passcode)
+
+        biometrics(PasscodeBiometricAvailability.NONE_ENROLLED)
+        viewModel.refresh()
+
+        assertEquals(passcodeOn(FingerprintRow.NoneEnrolled), viewModel.uiState.value.passcode)
+
+        biometrics(PasscodeBiometricAvailability.UNAVAILABLE)
+        viewModel.refresh()
+
+        assertEquals(passcodeOn(FingerprintRow.Hidden), viewModel.uiState.value.passcode)
+
+        biometrics(PasscodeBiometricAvailability.AVAILABLE)
+        whenever(lock.isPasswordLocked()).thenReturn(false)
+        viewModel.refresh()
+
+        assertEquals(SettingsPasscodeState(), viewModel.uiState.value.passcode)
+    }
+
+    @Test
+    fun aRefusedFingerprintSwitchShowsTheStoredValue() {
+        val lock = appLock(locked = true, fingerprint = false)
+        whenever(lock.enableFingerprint()).thenReturn(false)
+        whenever(lock.disableFingerprint()).thenReturn(false)
+        install(lock)
+        val viewModel = viewModel()
+        viewModel.refresh()
+
+        viewModel.onFingerprintUnlockChanged(true)
+
+        verify(lock).enableFingerprint()
+        assertEquals(passcodeOn(FingerprintRow.Available(isChecked = false)), viewModel.uiState.value.passcode)
+
+        whenever(lock.isFingerprintEnabled()).thenReturn(true)
+        viewModel.onFingerprintUnlockChanged(false)
+
+        verify(lock).disableFingerprint()
+        assertEquals(passcodeOn(FingerprintRow.Available(isChecked = true)), viewModel.uiState.value.passcode)
+    }
+
+    @Test
+    fun anAcceptedFingerprintSwitchIsReadBack() {
+        val lock = appLock(locked = true, fingerprint = false)
+        whenever(lock.enableFingerprint()).thenAnswer {
+            whenever(lock.isFingerprintEnabled()).thenReturn(true)
+            true
+        }
+        install(lock)
+        val viewModel = viewModel()
+        viewModel.refresh()
+
+        viewModel.onFingerprintUnlockChanged(true)
+
+        assertEquals(passcodeOn(FingerprintRow.Available(isChecked = true)), viewModel.uiState.value.passcode)
+    }
+
+    @Test
+    fun aSavedPasscodeShowsAtOnceAndACanceledScreenOnTheNextResume() {
+        val lock = appLock(locked = false, fingerprint = true)
+        install(lock)
+        val viewModel = viewModel()
+        viewModel.refresh()
+        whenever(lock.isPasswordLocked()).thenReturn(true)
+
+        viewModel.onManagePasscodeResult(Activity.RESULT_CANCELED)
+
+        assertEquals(SettingsPasscodeState(), viewModel.uiState.value.passcode)
+
+        viewModel.onManagePasscodeResult(Activity.RESULT_OK)
+
+        assertEquals(passcodeOn(FingerprintRow.Available(isChecked = true)), viewModel.uiState.value.passcode)
+
+        whenever(lock.isPasswordLocked()).thenReturn(false)
+        viewModel.onManagePasscodeResult(Activity.RESULT_CANCELED)
+        viewModel.refresh()
+
+        assertEquals(SettingsPasscodeState(), viewModel.uiState.value.passcode)
+    }
+
+    @Test
+    fun aPasscodeReadThatThrowsLeavesThatRowAsItIs() {
+        val lock = appLock(locked = true, fingerprint = true)
+        install(lock)
+        val viewModel = viewModel()
+        viewModel.refresh()
+        AbstractPasscodeKeyboardActivity.biometricGatewayOverride = mock {
+            on { availability(any()) } doThrow SecurityException()
+        }
+
+        viewModel.refresh()
+
+        assertEquals(passcodeOn(FingerprintRow.Available(isChecked = true)), viewModel.uiState.value.passcode)
+
+        whenever(lock.isPasswordLocked()).thenThrow(IllegalStateException())
+        viewModel.refresh()
+
+        assertEquals(passcodeOn(FingerprintRow.Available(isChecked = true)), viewModel.uiState.value.passcode)
+    }
+
+    private fun appLock(locked: Boolean, fingerprint: Boolean) = mock<AbstractAppLock> {
+        on { isPasswordLocked() } doReturn locked
+        on { isFingerprintEnabled() } doReturn fingerprint
+    }
+
+    private fun install(lock: AbstractAppLock) {
+        AppLockManager.getInstance().setCurrentAppLock(lock)
+        biometrics(PasscodeBiometricAvailability.AVAILABLE)
+    }
+
+    private fun biometrics(availability: PasscodeBiometricAvailability) {
+        AbstractPasscodeKeyboardActivity.biometricGatewayOverride = FakeBiometricGateway(availability)
+    }
+
+    private fun passcodeOn(fingerprint: FingerprintRow) =
+        SettingsPasscodeState(isPasscodeEnabled = true, fingerprint = fingerprint)
 
     private fun bucketListener(): Bucket.Listener<Preferences> =
         argumentCaptor<Bucket.Listener<Preferences>>().run {

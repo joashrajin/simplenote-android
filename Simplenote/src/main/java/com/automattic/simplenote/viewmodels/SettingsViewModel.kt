@@ -34,12 +34,13 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.wordpress.passcodelock.PasscodeSettingsController
 import javax.inject.Inject
 
 /**
- * What the settings screen does beyond drawing: the account rows, the analytics choice, the launcher icon, analytics
- * events and whether the user may log out. It never holds the screen. The host calls [onScreenCreated] every time it
- * is created, [refresh] in every onResume and [cancelLogOutCheck] in onStop.
+ * What the settings screen does beyond drawing: the account and passcode rows, the analytics choice, the launcher
+ * icon, analytics events and whether the user may log out. It never holds the screen. The host calls
+ * [onScreenCreated] every time it is created, [refresh] in every onResume and [cancelLogOutCheck] in onStop.
  */
 @HiltViewModel
 internal class SettingsViewModel @Inject constructor(
@@ -77,6 +78,8 @@ internal class SettingsViewModel @Inject constructor(
     val unsyncedNotesChecks: SharedFlow<Boolean> = _unsyncedNotesChecks.asSharedFlow()
 
     private var unsyncedNotesCheck: Job? = null
+
+    private val passcodeSettings = PasscodeSettingsController()
 
     @Volatile
     private var cleared = false
@@ -123,6 +126,30 @@ internal class SettingsViewModel @Inject constructor(
                 analyticsEnabled = preferencesRepository.analyticsEnabledSnapshot(),
             )
         }
+        refreshPasscode()
+    }
+
+    /**
+     * Reads the passcode rows again. The app lock can't be observed, and a read can move values stored by 2.40, so
+     * this is for the main thread and not for a composable.
+     */
+    fun refreshPasscode() {
+        val isEnabled = readPasscode { passcodeSettings.isPasscodeEnabled() }
+        val fingerprint = readPasscode { passcodeSettings.fingerprintRow(context) }
+        _uiState.update { it.copy(passcode = it.passcode.updatedWith(isEnabled, fingerprint)) }
+    }
+
+    /** For the result of the screen that sets, changes or removes the passcode. */
+    fun onManagePasscodeResult(resultCode: Int) {
+        if (passcodeSettings.shouldRefreshAfterManagePasscode(resultCode)) {
+            refreshPasscode()
+        }
+    }
+
+    /** The app lock may refuse, so the switch shows what is stored afterwards and never [enabled] itself. */
+    fun onFingerprintUnlockChanged(enabled: Boolean) {
+        passcodeSettings.onFingerprintSwitchChanged(enabled)
+        refreshPasscode()
     }
 
     fun onEvent(event: SettingsEvent) {
@@ -226,6 +253,14 @@ internal class SettingsViewModel @Inject constructor(
     override fun onCleared() {
         cleared = true
         super.onCleared()
+    }
+
+    // The biometric service of some devices throws. The row then stays as it is, rather than the screen failing.
+    private fun <T> readPasscode(read: () -> T): T? = try {
+        read()
+    } catch (exception: RuntimeException) {
+        AppLog.add(AppLog.Type.DEVICE, "Couldn't read the passcode settings: ${exception.javaClass.name}")
+        null
     }
 
     private fun syncedPreferences(): Preferences? = try {

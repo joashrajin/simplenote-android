@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.AccountStreams
+import com.automattic.simplenote.R
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.repositories.AccountRepository
 import com.simperium.Simperium
@@ -13,6 +14,7 @@ import com.simperium.client.User
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -24,12 +26,14 @@ import org.mockito.Mockito
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
 import java.util.concurrent.CountDownLatch
@@ -254,6 +258,54 @@ class AuthUtilsTest {
             accountStreamsStatic.verifyNoInteractions()
         } finally {
             accountStreamsStatic.close()
+        }
+    }
+
+    @Test
+    fun aRefusedLoginLinkShowsAnError() {
+        val mockRepo = Mockito.mock(AccountRepository::class.java)
+        Mockito.mockStatic(AccountStreams::class.java).use { accountStreams ->
+            accountStreams.`when`<AccountRepository> { AccountStreams.accountRepository(context) }
+                .thenReturn(mockRepo)
+
+            val uri = Uri.parse("https://simplenote.com/magic?email=dGVzdEBleGFtcGxlLmNvbQ==&token=testToken123")
+            AuthUtils.magicLinkLogin(context, uri)
+
+            assertEquals(context.getString(R.string.magic_link_general_error), ShadowToast.getTextOfLatestToast())
+        }
+    }
+
+    @Test
+    fun aLogoutGoesOnPastStepsThatFail() {
+        val pendingShares = mock<PendingSharesEntryPoint> {
+            on { simperium() } doThrow IllegalStateException()
+        }
+        val repository = mock<AccountRepository>()
+        val completed = CountDownLatch(1)
+        Mockito.mockStatic(EntryPointAccessors::class.java).use { entryPoints ->
+            entryPoints.`when`<PendingSharesEntryPoint> {
+                EntryPointAccessors.fromApplication(context.applicationContext, PendingSharesEntryPoint::class.java)
+            }.thenReturn(pendingShares)
+            Mockito.mockStatic(AccountStreams::class.java, Mockito.CALLS_REAL_METHODS).use { accountStreams ->
+                accountStreams.`when`<AccountRepository> {
+                    AccountStreams.accountRepository(context.applicationContext)
+                }.thenReturn(repository)
+                Mockito.mockStatic(AnalyticsTracker::class.java).use { analytics ->
+                    analytics.`when`<Unit> { AnalyticsTracker.refreshMetadata(null) }.thenThrow(IllegalStateException())
+                    Mockito.mockStatic(WidgetUtils::class.java).use { widgets ->
+                        // There is no app lock here, so that step fails too.
+                        AuthUtils.logOut(context) { completed.countDown() }
+                        shadowOf(Looper.getMainLooper()).idle()
+
+                        assertTrue(completed.await(5, TimeUnit.SECONDS))
+                        runBlocking {
+                            verify(repository).rememberLogout()
+                            verify(repository).logout()
+                        }
+                        widgets.verify { WidgetUtils.updateNoteWidgets(context.applicationContext) }
+                    }
+                }
+            }
         }
     }
 }

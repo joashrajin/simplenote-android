@@ -17,6 +17,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.AppCompatButton
 import androidx.test.core.app.ApplicationProvider
+import com.automattic.simplenote.AccountStreams
 import com.automattic.simplenote.BuildConfig
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.AccountNetworkUtils
@@ -44,6 +45,7 @@ import org.junit.runner.RunWith
 import org.mockito.MockedStatic
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
@@ -91,6 +93,7 @@ class NewCredentialsActivityCharacterizationTest {
     private val application = ApplicationProvider.getApplicationContext<Application>()
     private val simperium = mock<Simperium>()
     private lateinit var simperiumStatic: MockedStatic<Simperium>
+    private lateinit var accountStreams: MockedStatic<AccountStreams>
     private val controllers = mutableListOf<ActivityController<TestActivity>>()
 
     @Before
@@ -99,12 +102,16 @@ class NewCredentialsActivityCharacterizationTest {
         AppLog.clearForTesting()
         simperiumStatic = mockStatic(Simperium::class.java)
         simperiumStatic.`when`<Simperium> { Simperium.getInstance() }.thenReturn(simperium)
+        // A sign-in finds nothing left of an earlier logout.
+        accountStreams = mockStatic(AccountStreams::class.java)
+        accountStreams.`when`<Boolean> { AccountStreams.prepareSignIn(anyOrNull(), anyOrNull()) }.thenReturn(true)
     }
 
     @After
     fun tearDown() {
         controllers.forEach { it.destroy() }
         simperiumStatic.close()
+        accountStreams.close()
     }
 
     // region setup

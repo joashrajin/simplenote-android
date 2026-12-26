@@ -3,7 +3,9 @@ package com.automattic.simplenote.utils
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import android.widget.Toast
 import com.automattic.simplenote.AccountStreams
+import com.automattic.simplenote.R
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.di.IoDispatcher
 import com.simperium.Simperium
@@ -30,9 +32,16 @@ object AuthUtils {
             appContext,
             PendingSharesEntryPoint::class.java,
         )
-        val shouldClearPendingShares = pendingShares.simperium().user?.hasStoredLogin() == true
-        val pendingShareStore = pendingShares.pendingShareStore()
-        val ioDispatcher = pendingShares.ioDispatcher()
+        var shouldClearPendingShares = false
+        var pendingShareStore: PendingShareStore? = null
+        var ioDispatcher: CoroutineDispatcher? = null
+        attempt {
+            shouldClearPendingShares = pendingShares.simperium().user?.hasStoredLogin() == true
+            if (shouldClearPendingShares) {
+                pendingShareStore = pendingShares.pendingShareStore()
+                ioDispatcher = pendingShares.ioDispatcher()
+            }
+        }
         val repository = AccountStreams.accountRepository(appContext)
 
         // The data core — Simperium deauth, bucket reset/stop sequence, WordPress-token and
@@ -43,8 +52,12 @@ object AuthUtils {
             repository = repository,
             beforeLogout = if (shouldClearPendingShares) {
                 {
-                    withContext(NonCancellable + ioDispatcher) {
-                        pendingShareStore.clear()
+                    val store = pendingShareStore
+                    val dispatcher = ioDispatcher
+                    if (store != null && dispatcher != null) {
+                        withContext(NonCancellable + dispatcher) {
+                            attempt { store.clear() }
+                        }
                     }
                 }
             } else {
@@ -52,16 +65,25 @@ object AuthUtils {
             },
             onComplete = {
                 // Resets analytics user back to 'anon' type
-                AnalyticsTracker.refreshMetadata(null)
+                attempt { AnalyticsTracker.refreshMetadata(null) }
 
                 // Remove Passcode Lock password
-                AppLockManager.getInstance().getAppLock()?.setPassword("")
+                attempt { AppLockManager.getInstance().getAppLock()?.setPassword("") }
 
-                WidgetUtils.updateNoteWidgets(appContext)
+                attempt { WidgetUtils.updateNoteWidgets(appContext) }
 
                 onComplete.run()
             },
         )
+    }
+
+    // A logout goes on with its other steps when one fails.
+    private fun attempt(step: () -> Unit) {
+        try {
+            step()
+        } catch (exception: RuntimeException) {
+            AppLog.add(AppLog.Type.AUTH, "Logout step failed: ${exception.javaClass.simpleName}")
+        }
     }
 
     /**
@@ -76,7 +98,9 @@ object AuthUtils {
             return
         }
 
-        AccountStreams.logInWithToken(AccountStreams.accountRepository(context), userEmail, spToken)
+        if (!AccountStreams.logInWithToken(AccountStreams.accountRepository(context), userEmail, spToken)) {
+            Toast.makeText(context, R.string.magic_link_general_error, Toast.LENGTH_LONG).show()
+        }
     }
 
     /**

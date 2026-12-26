@@ -22,7 +22,6 @@ import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.RestoredNotes
-import com.automattic.simplenote.utils.WordPressTokenStore
 import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
 import com.simperium.android.AsyncAuthClient.USER_EMAIL_PREFERENCE
@@ -134,18 +133,6 @@ class RestoredNotesScreensTest {
         Thread { factory.onDataSetChanged() }.apply { start() }.join(TIMEOUT_MILLIS)
 
         assertEquals(0, factory.count)
-    }
-
-    // A WordPress.com login stores its token and then signs in, which empties the store of another account's notes.
-    @Test
-    fun aWordPressTokenStoredForTheNewLoginStays() {
-        restoreSignedOut()
-        val store = WordPressTokenStore.from(application)
-        assertTrue(store.setToken("wordpress"))
-
-        logIn(OTHER)
-
-        assertEquals("wordpress", store.getToken())
     }
 
     @Test

@@ -35,13 +35,13 @@ interface AccountRepository {
      * AccountStreams.logInWithToken), and if a logout is in flight it waits for that logout to
      * finish first.
      */
-    suspend fun loginWithToken(email: String?, token: String?)
+    suspend fun loginWithToken(email: String?, token: String?): Boolean
 
     /**
      * Call before a password sign-in stores its token: notes a restore kept for another account are removed first.
      * [loginWithToken] does this itself.
      */
-    suspend fun prepareSignIn(email: String?)
+    suspend fun prepareSignIn(email: String?): Boolean
 
     /**
      * The data core of logout: Simperium deauth, reset and stop of all four buckets in the
@@ -51,6 +51,12 @@ interface AccountRepository {
      * (analytics reset, passcode clear, widget refresh) stay with the caller.
      */
     suspend fun logout()
+
+    /** Call before [logout], so that a logout that a process death cuts short is finished later. */
+    suspend fun rememberLogout()
+
+    /** Clears what a logout could not, if nobody has signed in since. */
+    suspend fun finishLogout()
 
     /**
      * Verification-status updates derived from the account bucket's network changes: the

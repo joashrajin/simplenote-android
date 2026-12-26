@@ -74,6 +74,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         var isDropped = false
     }
 
+    private val revisionRequests = RevisionRequests()
+
     // Held by a logout, and shared by the writes. Nothing waits for another thread while it has this.
     private val lock = ReentrantReadWriteLock()
 
@@ -375,7 +377,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             channels[CHANGE_THREAD_PREFIX + bucket.name] = channel
             changeThreads[bucket.remoteName] = CHANGE_THREAD_PREFIX + bucket.name
 
-            return object : Bucket.Channel by channel {
+            val guarded = revisionRequests.guard(channel)
+
+            return object : Bucket.Channel by guarded {
                 // Simperium's own forgets the changes that were sent and not answered yet. Other threads may be going
                 // through them, and would crash, and it leaves their timers running. This only deletes the stored ones,
                 // which would be back once the process is gone. For the others see [giveUpOnEarlierChanges].
@@ -636,6 +640,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
         @Volatile
         private var isClosed = false
+        private val revisions = revisionRequests.Connection()
 
         override fun onConnect(connection: Connection) = unlessDisconnected {
             listener.onConnect(
@@ -657,6 +662,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                         if (command.startsWith(CHANGE_COMMAND) && !logins.containsKey(channel)) return
 
                         if (canSend(command) && !isDownloading(channel, command)) {
+                            // Before it is sent, as the answer can be there at once.
+                            if (command.startsWith(ENTITY_COMMAND)) revisions.send(message)
                             connection.send(message)
                         }
                     }
@@ -710,7 +717,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             val channelLogin = logins[channel]
 
             if (channelLogin == null) {
-                unlessDisconnected { listener.onMessage(message) }
+                pass(message)
             } else if (channelLogin == login) {
                 val task = Task(channelLogin, isInPool = false)
                 runAs(task) { deliver(channel, message, channelLogin) }
@@ -734,7 +741,17 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 return
             }
 
-            unlessDisconnected { listener.onMessage(message) }
+            pass(message)
+        }
+
+        private fun pass(message: String) {
+            val deliver = { unlessDisconnected { listener.onMessage(message) } }
+
+            if (message.substringAfter(':').startsWith(ENTITY_COMMAND)) {
+                revisions.receive(message, deliver)
+            } else {
+                deliver()
+            }
         }
     }
 

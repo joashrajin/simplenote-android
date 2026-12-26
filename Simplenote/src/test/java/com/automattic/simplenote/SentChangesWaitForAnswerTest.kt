@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.simperium.client.Bucket
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.BeforeClass
@@ -71,43 +72,137 @@ class SentChangesWaitForAnswerTest {
     fun aTagTakenBackBeforeASlowReconnect() = assertTakenBack(tag, Order.RETRY_BEFORE_RECONNECT_IS_ANSWERED)
 
     @Test
-    fun aChangeThatTheServerNeverGotDoesNotHoldBackTheNext() {
+    fun aChangeThatWasLostOnAConnectionThatStaysIsSentAgain() {
         sendAndTakeBack(isLost = true)
         retry()
-
-        app.disconnect()
         loseTheChange()
-        app.reconnect()
 
-        assertNextChangeIsSent()
+        app.resendUnanswered()
+
+        assertSynced("one", versions = 3)
+        assertNextChangeIsSent(versions = 4)
     }
 
     @Test
-    fun aRetryAfterTheReconnectThatNeverGotToTheServerDoesNotHoldBackTheNext() {
+    fun aChangeThatTheServerNeverGotIsSentAgainOnTheNextConnection() {
         sendAndTakeBack(isLost = true)
+        retry()
         app.disconnect()
         loseTheChange()
         app.reconnect()
-        app.waitUntil("the channel has started again") { server.socket.buckets.size == app.buckets.size }
-        server.await { Thread.sleep(SETTLE_MILLIS) }
+        waitUntilStarted()
 
-        retry()
+        app.resendUnanswered()
 
-        assertNextChangeIsSent()
+        assertSynced("one", versions = 3)
+        assertNextChangeIsSent(versions = 4)
     }
 
-    // The server no longer knows where the app was, and it downloads everything, which names no changes.
+    // The one test that waits for the timer.
     @Test
-    fun aChangeThatTheServerNeverGotDoesNotHoldBackTheNextAfterAFullDownload() {
+    fun aChangeThatTheServerNeverGotIsSentAgainByItself() {
         sendAndTakeBack(isLost = true)
         retry()
 
-        app.disconnect()
         loseTheChange()
-        app.execSql("UPDATE changeVersions SET changeVersion = 'forgotten'")
-        app.reconnect()
 
-        assertNextChangeIsSent()
+        assertSynced("one", versions = 3)
+    }
+
+    @Test
+    fun anotherDevicesChangeBeforeTheReconnectIsAnsweredDoesNotDropTheTakeBack() {
+        sendAndTakeBack()
+        retry()
+        app.disconnect()
+        server.holdsAnswers = false
+        server.holdsReplies = true
+        app.reconnect()
+        waitUntilStarted()
+        val other = server.await {
+            server.change(server.account(ACCOUNT), "note", "other-note", JSONObject().put("content", "theirs"))
+        }
+        server.await { server.socket.receive("note", "c:" + JSONArray().put(other)) }
+        app.resendUnanswered()
+        server.releaseReplies(0)
+
+        assertSynced("one", versions = 3)
+    }
+
+    // The server would merge the old change into the other device's.
+    @Test
+    fun aChangeIsNotSentAgainOnceAnotherDevicesHasArrived() {
+        server.transformsOldChanges = true
+        sendAndTakeBack(isLost = true)
+        retry()
+        app.resendUnanswered()
+        loseTheChange()
+        changeElsewhere("theirs")
+        app.waitUntil("the other device's change has arrived") { content() == "theirs" }
+
+        app.resendUnanswered()
+
+        assertSynced("theirs", versions = 2)
+    }
+
+    // The server has moved on, and the app hasn't heard of it.
+    @Test
+    fun aResendThatTheServerRefusesAsOutdatedLeavesTheOtherDevicesChange() {
+        sendAndTakeBack(isLost = true)
+        retry()
+        loseTheChange()
+        val other = server.await { writeElsewhere("theirs") }
+
+        app.resendUnanswered()
+        app.waitUntil("the refusal is dealt with") { app.allWaitingChanges().isEmpty() }
+        server.await { server.socket.receive("note", "c:" + JSONArray().put(other)) }
+
+        assertSynced("theirs", versions = 2)
+    }
+
+    @Test
+    fun aLogoutEndsTheResending() {
+        sendAndTakeBack(isLost = true)
+        retry()
+
+        app.logOut()
+        loseTheChange()
+        app.logIn("other")
+        app.waitUntil("the other account is downloaded") { notes().hasChangeVersion() }
+        app.resendUnanswered()
+        server.await { }
+
+        assertEquals("on the server", "one", onServer("content"))
+        assertEquals("versions", 1, versions())
+        assertEquals("the other account", emptySet<String>(), server.await {
+            server.account("other").entitiesOf("note").keys.toSet()
+        })
+    }
+
+    @Test
+    fun aDeleteThatWasLostIsSentAgain() {
+        sendDelete()
+        retry()
+        loseTheChange()
+
+        app.resendUnanswered()
+
+        assertDeleted()
+    }
+
+    // The process no longer has a copy of the note, which is all the retry looks for.
+    @Test
+    fun aDeleteThatWasLostIsSentAgainAfterTheProcessEnded() {
+        sendDelete()
+
+        app.kill()
+        loseTheChange()
+        app = newApp()
+        app.start()
+        waitUntilStarted()
+        retry()
+        app.resendUnanswered()
+
+        assertDeleted()
     }
 
     @Test
@@ -123,17 +218,23 @@ class SentChangesWaitForAnswerTest {
         assertSynced(content.before, versions = 3)
     }
 
+    // What it was can't be told from what is stored, so it isn't sent again.
     @Test
-    fun aChangeThatTheServerNeverGotDoesNotHoldBackTheNextAfterTheProcessEnded() {
+    fun afterTheProcessEndedAChangeThatTheServerNeverGotIsGivenUpAfterAMinute() {
         sendAndTakeBack(isLost = true)
-        retry()
 
         app.kill()
         loseTheChange()
         app = newApp()
         app.start()
+        waitUntilStarted()
+        retry()
+        repeat(11) { app.resendUnanswered() }
+        assertEquals("still waits", 2, app.allWaitingChanges().size)
+        app.resendUnanswered()
 
-        assertNextChangeIsSent()
+        app.waitUntil("nothing waits") { app.allWaitingChanges().isEmpty() }
+        assertNextChangeIsSent(versions = 2)
     }
 
     private fun assertTakenBack(field: Field, order: Order) {
@@ -188,6 +289,45 @@ class SentChangesWaitForAnswerTest {
         app.waitUntil("the second change waits its turn") { app.queuedChanges("note").isNotEmpty() }
     }
 
+    private fun sendDelete() {
+        app.logIn(ACCOUNT)
+        app.waitUntil("the account is downloaded") { notes().hasChangeVersion() }
+        val note = notes().newObject(KEY)
+        note.setProperty("content", "one")
+        note.save()
+        app.waitUntil("the server has the note") { onServer("content") == "one" && app.allWaitingChanges().isEmpty() }
+        server.holdsChanges = true
+        notes().get(KEY).delete()
+        app.waitUntil("the delete is sent") { app.sentChanges("note").containsKey(KEY) }
+        server.await { }
+    }
+
+    private fun assertDeleted() {
+        app.waitUntil("nothing waits") { app.allWaitingChanges().isEmpty() }
+        assertEquals("on the server", null, server.await { entity() })
+        assertEquals("stored", emptySet<String>() to emptySet<String>(), app.storedChanges("note"))
+    }
+
+    private fun waitUntilStarted() {
+        app.waitUntil("the channel has started") {
+            app.channel("note").let { it.isStarted && it.isConnected } && server.socket.buckets.containsValue("note")
+        }
+        server.await { Thread.sleep(SETTLE_MILLIS) }
+    }
+
+    private fun changeElsewhere(text: String) = server.await {
+        server.socket.push(server.account(ACCOUNT), "note", writeElsewhere(text))
+    }
+
+    // On the server's thread.
+    private fun writeElsewhere(text: String): JSONObject {
+        val data = JSONObject(entity()!!.data.toString()).put("content", text)
+
+        return server.change(server.account(ACCOUNT), "note", KEY, data)
+    }
+
+    private fun content() = notes().get(KEY).getProperty("content")
+
     private fun loseTheChange() {
         server.loseHeldChanges()
         server.holdsChanges = false
@@ -200,9 +340,9 @@ class SentChangesWaitForAnswerTest {
         app.awaitSleep("note")
     }
 
-    private fun assertNextChangeIsSent() {
+    private fun assertNextChangeIsSent(versions: Int) {
         set("content", "three")
-        assertSynced("three", versions = 2)
+        assertSynced("three", versions)
     }
 
     private fun assertSynced(value: Any, versions: Int, name: String = "content") {

@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.database.sqlite.SQLiteBlobTooBigException
+import androidx.annotation.VisibleForTesting
 import com.automattic.simplenote.models.ChangeThreadWrites
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.isCausedByTooLongRow
@@ -14,6 +15,7 @@ import com.simperium.client.Channel
 import com.simperium.client.ChannelProvider
 import com.simperium.client.ClientFactory
 import com.simperium.client.Ghost
+import com.simperium.client.GhostMissingException
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.RemoteChange
 import com.simperium.client.Syncable
@@ -24,6 +26,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.util.Collections
 import java.util.Timer
+import java.util.TimerTask
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
@@ -73,12 +76,19 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         @Volatile
         var isDropped = false
 
-        // The channel's start that it last went to the server after, 0 in an earlier process. Null if it never went.
+        // As it last went to the server, and the version of the ghost then. Null if it never did in this process.
         @Volatile
-        var sentAtStart: Int? = null
+        var message: String? = null
 
-        // Simperium completed it with nothing left to send, and its answer can still come.
-        var isUnanswered = false
+        @Volatile
+        var sentAgainst = 0
+
+        // It was sent in an earlier process.
+        @Volatile
+        var isRestored = false
+
+        // How often a restored one, which can't be sent again, has waited for its answer.
+        var waits = 0
     }
 
     private val revisionRequests = RevisionRequests()
@@ -117,9 +127,14 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // The login that each change thread was told of, or has a marker for in its queue.
     private val markedLogins = ConcurrentHashMap<String, Int>()
 
-    // By change thread, how often the channel has started, and the latest start that the server has caught it up in.
-    private val channelStarts = ConcurrentHashMap<String, Int>()
-    private val caughtUpStarts = ConcurrentHashMap<String, Int>()
+    // What sends the changes that wait for an answer and that Simperium doesn't send again, see [keepUnanswered].
+    private val resends = ConcurrentHashMap<LocalChange, TimerTask>()
+
+    // How to send a command of a channel over its latest connection, by change thread.
+    private val senders = ConcurrentHashMap<String, (String) -> Unit>()
+
+    @Volatile
+    private var ghostStore: GhostStorageProvider? = null
 
     private val laterWakeUps by lazy { Timer("held-changes", true) }
 
@@ -182,40 +197,92 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // Only once Simperium is done with the end of the download: a change thread that runs before that ends at once.
     private fun endDownload(task: Task) {
         val thread = task.finishedDownloadOf ?: return
-        val download = downloads[thread]?.takeIf { it.login == login }
-        val channel = channels[thread] as? Channel
+        val download = downloads[thread]?.takeIf { it.login == login } ?: return
+        val channel = channels[thread] as? Channel ?: return
 
-        if (download != null && channel != null) {
-            download.end(channel.bucket.changeVersion, { unsentMarker(thread, download.login) }) {
-                receive(thread, it)
-                wakeAgainLater(thread, download)
+        download.end(channel.bucket.changeVersion, { unsentMarker(thread, download.login) }) {
+            receive(thread, it)
+            wakeAgainLater(thread, download)
+        }
+    }
+
+    /**
+     * Whether the server can still answer [change], which Simperium has completed with nothing left to send, as after a
+     * change was taken back. It stays in Simperium's list of sent changes then, and is sent again as it was. The server
+     * answers that in every case: it applies the change if it never got it, or calls it a duplicate after its answer to
+     * the first one. Not if the ghost has moved on without an answer, as the server would merge the old change into
+     * what another device has written since.
+     */
+    private fun keepUnanswered(change: Change): Boolean {
+        val localChange = localChanges[change.changeId]?.takeIf { it.login == login } ?: return false
+
+        if (localChange.message == null && localChange.isRestored && change.operation == Change.OPERATION_REMOVE) {
+            // All there is to a delete is stored with the queue.
+            val delete = JSONObject()
+                .put(RemoteChange.ID_KEY, change.key)
+                .put(Change.CHANGE_ID_KEY, change.changeId)
+                .put(RemoteChange.OPERATION_KEY, Change.OPERATION_REMOVE)
+            localChange.message = "$CHANGE_COMMAND$delete"
+            localChange.sentAgainst = ghostVersion(change)
+        }
+
+        val isKept = when {
+            localChange.message != null -> ghostVersion(change) == localChange.sentAgainst
+            else -> localChange.isRestored
+        }
+
+        if (isKept) {
+            resends.getOrPut(localChange) {
+                laterWakeUps.schedule(RESEND_MILLIS, RESEND_MILLIS) { resend(localChange) }
             }
         }
 
-        channelStarts[thread]?.let { catchUp(thread, it) }
+        return isKept
     }
 
-    /** Whether the server's answer to [change] can still come, and if so, remembers that it is waited for. */
-    private fun awaitAnswer(change: Change): Boolean = synchronized(localChanges) {
-        val localChange = localChanges[change.changeId]?.takeIf { it.login == login } ?: return false
-        val sentAtStart = localChange.sentAtStart ?: return false
-        val caughtUp = caughtUpStarts[CHANGE_THREAD_PREFIX + change.bucketName] ?: 0
-        localChange.isUnanswered = sentAtStart >= caughtUp
-        localChange.isUnanswered
-    }
+    // What Simperium does every five seconds with a change that has no answer.
+    private fun resend(localChange: LocalChange) {
+        val change = localChange.change
+        val thread = CHANGE_THREAD_PREFIX + change.bucketName
 
-    // The channel of [thread] has all that the server had at its [start]. An answer to what was sent before that would
-    // be among it, so for a change that still waits there is none: the server never got it.
-    private fun catchUp(thread: String, start: Int) {
-        val unanswerable = synchronized(localChanges) {
-            caughtUpStarts[thread] = start
-            localChangesOf(thread.removePrefix(CHANGE_THREAD_PREFIX))
-                .filter { it.isUnanswered && (it.sentAtStart ?: 0) < start }
+        if (localChanges[change.changeId] !== localChange || localChange.login != login) {
+            resends.remove(localChange)?.cancel()
+            return
         }
 
-        // Behind the server's answers in the queue of the change thread, which have taken those that had one.
-        unanswerable.forEach { giveUpOn(it.change) }
+        val channel = channels[thread] as? Channel
+        if (channel == null || !channel.isStarted || !channel.isConnected) return
+
+        val message = localChange.message
+        val isGivenUp = if (message == null) {
+            ++localChange.waits >= RESTORED_WAITS
+        } else {
+            ghostVersion(change) != localChange.sentAgainst
+        }
+
+        if (isGivenUp) {
+            resends.remove(localChange)?.cancel()
+            giveUpOn(change)
+            // Its thread can miss that, just as it goes to wait.
+            laterWakeUps.schedule(WAKE_AGAIN_MILLIS) { receive(thread, emptyList()) }
+        } else if (message != null) {
+            senders[thread]?.invoke(message)
+        }
     }
+
+    private fun ghostVersion(change: Change): Int {
+        val channel = channels[CHANGE_THREAD_PREFIX + change.bucketName] as? Channel
+
+        return try {
+            ghostStore?.getGhost(channel?.bucket, change.key)?.version ?: 0
+        } catch (_: GhostMissingException) {
+            0
+        }
+    }
+
+    /** Does at once what the timers of the changes that wait for an answer do. */
+    @VisibleForTesting
+    fun resendUnanswered() = resends.keys.toList().forEach(::resend)
 
     // The change thread misses what arrives just as it goes to wait, and the end of the download has only just woken
     // it. Nothing tells whether it did, so it gets an empty message a little later. Not once the channel has started
@@ -241,6 +308,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             reset()
         } finally {
             login++
+            // None is sent again now, and they hold the text of the account that is gone.
+            synchronized(localChanges) { localChanges.values.forEach { it.message = null } }
         }
     }
 
@@ -286,7 +355,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             restored.pending.values.forEach {
                 localChanges[it.changeId]?.run {
                     isSent = true
-                    sentAtStart = 0
+                    isRestored = true
                 }
             }
         }
@@ -310,10 +379,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             // Not when the server refused it, which has nothing to do with the changes that wait.
             if (!change.isAcknowledged) noteTakenUp(change)
             // Simperium found nothing to send. On a retry it then leaves the change in its sent ones, where only an
-            // answer removes it. While the server's can still come it stays, also stored: the ghost moves on with that
-            // answer, and the next change of the key is compared with it.
+            // answer removes it. While one can come it stays there, and stored.
             val isNothingToSend = change.isComplete && !change.isAcknowledged
-            if (isNothingToSend && awaitAnswer(change)) return
+            if (isNothingToSend && keepUnanswered(change)) return
 
             forget(change)
             queue.onDequeueChange(change)
@@ -411,7 +479,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
             return ghosts.getGhost(bucket, key)
         }
-    }
+    }.also { ghostStore = ghosts }
 
     private fun guard(stores: StorageProvider) = object : StorageProvider {
         override fun <T : Syncable> createStore(name: String?, schema: BucketSchema<T>?): BucketStore<T> =
@@ -685,9 +753,6 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private val logins = ConcurrentHashMap<String, Int>()
         private val threads = ConcurrentHashMap<String, String>()
 
-        // The start of each channel that asked for the changes it has missed, and doesn't have them yet.
-        private val catchingUp = ConcurrentHashMap<String, Int>()
-
         @Volatile
         private var isClosed = false
         private val revisions = revisionRequests.Connection()
@@ -716,6 +781,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                             if (command.startsWith(ENTITY_COMMAND)) revisions.send(message)
                             if (command.startsWith(CHANGE_COMMAND)) noteSent(channel, command)
                             connection.send(message)
+
+                            if (command.startsWith(START_COMMAND)) {
+                                senders[threads.getValue(channel)] = { send("$channel:$it") }
+                            }
                         }
                     }
                 }
@@ -723,8 +792,16 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
 
         private fun noteSent(channel: String, command: String) {
-            val id = JSONObject(command.removePrefix(CHANGE_COMMAND)).optString(Change.CHANGE_ID_KEY)
-            localChanges[id]?.sentAtStart = channelStarts[threads[channel]]
+            val content = JSONObject(command.removePrefix(CHANGE_COMMAND))
+            val localChange = localChanges[content.optString(Change.CHANGE_ID_KEY)] ?: return
+
+            // A delete names no version.
+            localChange.sentAgainst = if (localChange.change.operation == Change.OPERATION_REMOVE) {
+                ghostVersion(localChange.change)
+            } else {
+                content.optInt(Change.SOURCE_VERSION_KEY)
+            }
+            localChange.message = command
         }
 
         // Simperium restarts its heartbeat timer before it looks at a message, and after connecting. A disconnect on
@@ -766,12 +843,6 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
             threads[channel] = thread
             logins[channel] = startLogin
-
-            // Only this thread writes it.
-            val count = (channelStarts[thread] ?: 0) + 1
-            channelStarts[thread] = count
-            val isAskingForChanges = start.getString(Channel.FIELD_COMMAND).startsWith(CHANGES_SINCE_COMMAND)
-            if (isAskingForChanges) catchingUp[channel] = count else catchingUp.remove(channel)
         }
 
         override fun onMessage(message: String) {
@@ -803,15 +874,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 return
             }
 
-            // The server can't tell what has been missed. A download follows, and its end catches the channel up.
-            if (command.startsWith(CHANGES_SINCE_COMMAND)) catchingUp.remove(channel)
-
             pass(message)
-
-            // Not on a connection that is gone, where the message may have been skipped.
-            if (command.startsWith(CHANGE_COMMAND) && !isClosed) {
-                catchingUp.remove(channel)?.let { catchUp(thread, it) }
-            }
         }
 
         private fun pass(message: String) {
@@ -833,7 +896,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private const val START_COMMAND = "init:"
         private const val CHANGE_COMMAND = "c:"
         private const val INDEX_COMMAND = "i:"
-        private const val CHANGES_SINCE_COMMAND = "cv:"
+        private const val RESEND_MILLIS = 5_000L
+
+        // A minute, connected.
+        private const val RESTORED_WAITS = 12
         private const val ENTITY_COMMAND = "e:"
     }
 }

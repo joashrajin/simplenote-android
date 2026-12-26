@@ -113,6 +113,8 @@ class SyncedApp(
 
     fun reconnect() = sockets.connect()
 
+    fun resendUnanswered() = backgroundWrites.resendUnanswered()
+
     /** Ends the threads. What they had stored stays. */
     fun kill() {
         for (processor in buckets.keys.map(::processor)) {

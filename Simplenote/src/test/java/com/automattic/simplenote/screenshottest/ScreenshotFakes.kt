@@ -157,6 +157,7 @@ class ScreenshotAccountRepository : AccountRepository {
         return canSignIn
     }
     override suspend fun logout() = Unit
+    override suspend fun rememberLogout() = Unit
     override suspend fun finishLogout() = Unit
     override fun accountChanges(): Flow<AccountStatus> = emptyFlow()
     override suspend fun verificationStatus(): AccountStatus = AccountStatus.Unknown

@@ -2,10 +2,11 @@ package com.automattic.simplenote
 
 import android.app.Application
 import android.content.Context
-import android.content.ContextWrapper
-import android.content.SharedPreferences
+import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
-import com.automattic.simplenote.Simplenote.Companion.SCROLL_POSITION_PREFERENCES
+import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.RestoredNotes
+import com.automattic.simplenote.utils.WordPressTokenStore
 import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
 import org.junit.After
@@ -14,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,6 +29,11 @@ class LogoutLeftoversTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val server = FakeSimperiumServer()
     private val apps = mutableListOf<SyncedApp>()
+
+    @Before
+    fun setUp() {
+        requireAccount(true)
+    }
 
     @After
     fun tearDown() = apps.forEach { it.kill() }
@@ -43,21 +50,6 @@ class LogoutLeftoversTest {
     }
 
     @Test
-    fun aRetryKeepsWhatWasWrittenAfterTheLogout() {
-        val app = logOutWithStuckNotes()
-        app.create(NEW_NOTE)
-        app.execSql("DROP TRIGGER stuck_notes")
-
-        val next = restart(app)
-        next.finishLogout()
-
-        assertEquals(TEXT, next.content(NEW_NOTE))
-        assertFalse(next.signIn(OTHER))
-        assertEquals(TEXT, next.content(NEW_NOTE))
-        assertNull(token())
-    }
-
-    @Test
     fun noSignInOnTopOfNotesThatCannotBeCleared() {
         val app = logOutWithStuckNotes()
 
@@ -71,37 +63,68 @@ class LogoutLeftoversTest {
     }
 
     @Test
-    fun aStepThatFailsEveryTimeDoesNotEmptyTheNotesAgain() {
-        val app = newApp(
-            object : ContextWrapper(context) {
-                override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
-                    check(name != SCROLL_POSITION_PREFERENCES)
-                    return super.getSharedPreferences(name, mode)
-                }
-            }
-        )
-        app.logOut()
+    fun withoutARequiredAccountALogoutIsNeitherRepeatedNorInTheWayOfASignIn() {
+        requireAccount(false)
+        val app = logOutWithStuckNotes()
         app.create(NEW_NOTE)
+        app.execSql("DROP TRIGGER stuck_notes")
 
-        // Without the marker of the new note, which would keep it whatever steps are left.
-        AndroidClient.sharedPreferences(context).edit().remove("stored_since_logout").commit()
         val next = restart(app)
         next.finishLogout()
 
-        assertEquals(TEXT, next.content(NEW_NOTE))
+        assertEquals(TEXT, next.content(OLD_NOTE))
         assertTrue(next.signIn(OTHER))
+        assertEquals(TEXT, next.content(NEW_NOTE))
     }
 
     @Test
-    fun theEndOfALogoutIsOnDiskBeforeAnythingElseCanBeWritten() {
-        val app = newApp(LosingRemovals(context))
+    fun aLogoutCutShortAfterTheLoginIsGoneIsFinished() {
+        val app = newApp(context)
+        app.logIn(OWNER)
+        app.write(OLD_NOTE, TEXT)
+        app.disconnect()
 
-        app.logOut()
-        app.create(NEW_NOTE)
+        // The process dies between the removal of the login and the first reset.
+        app.rememberLogout()
+        AndroidClient.sharedPreferences(context).edit().remove(USER_ACCESS_TOKEN_PREFERENCE).commit()
         val next = restart(app)
         next.finishLogout()
 
-        assertEquals(TEXT, next.content(NEW_NOTE))
+        assertNull(next.content(OLD_NOTE))
+    }
+
+    @Test
+    fun theWordPressTokenIsClearedByTheRepeat() {
+        val tokens = WordPressTokenStore.from(context)
+        val app = logOutWithStuckNotes()
+        app.execSql("DROP TRIGGER stuck_notes")
+        // As if the process had died before the logout reached it.
+        tokens.setToken("old account's")
+
+        restart(app).finishLogout()
+
+        assertEquals("", tokens.getToken())
+    }
+
+    @Test
+    fun theOwnerOfRestoredNotesDownloadsThemAgainAfterACutShortRemoval() {
+        val app = newApp(context)
+        app.logIn(OWNER)
+        app.write(OLD_NOTE, TEXT)
+        app.disconnect()
+        app.execSql("CREATE TRIGGER stuck_ghosts BEFORE DELETE ON changeVersions BEGIN SELECT RAISE(ABORT, 'full'); END")
+        AndroidClient.sharedPreferences(context).edit().remove(USER_ACCESS_TOKEN_PREFERENCE).commit()
+        assertTrue(RestoredNotes.keep(context, OWNER))
+
+        // Somebody else signs in, and the removal stops after the notes' rows.
+        assertFalse(app.signIn(OTHER))
+        assertNull(app.content(OLD_NOTE))
+        app.execSql("DROP TRIGGER stuck_ghosts")
+        assertTrue(app.changeVersions() > 0)
+
+        assertTrue(app.signIn(OWNER))
+
+        assertEquals(0, app.changeVersions())
     }
 
     private fun logOutWithStuckNotes(): SyncedApp {
@@ -118,6 +141,11 @@ class LogoutLeftoversTest {
         return app
     }
 
+    private fun requireAccount(isRequired: Boolean) = PreferenceManager.getDefaultSharedPreferences(context)
+        .edit()
+        .putBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, isRequired)
+        .commit()
+
     private fun newApp(context: Context) = SyncedApp(context, server).also { apps += it }
 
     private fun restart(app: SyncedApp): SyncedApp {
@@ -127,37 +155,6 @@ class LogoutLeftoversTest {
     }
 
     private fun token() = AndroidClient.sharedPreferences(context).getString(USER_ACCESS_TOKEN_PREFERENCE, null)
-
-    /** As if the process died before what was only applied to the login preferences reached the disk. */
-    private class LosingRemovals(base: Context) : ContextWrapper(base) {
-        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
-            val preferences = super.getSharedPreferences(name, mode)
-            if (name != "simperium") return preferences
-            return object : SharedPreferences by preferences {
-                override fun edit(): SharedPreferences.Editor {
-                    val editor = preferences.edit()
-                    return object : SharedPreferences.Editor by editor {
-                        var isRemovingTheSteps = false
-
-                        override fun remove(key: String?): SharedPreferences.Editor {
-                            isRemovingTheSteps = isRemovingTheSteps || key == "unfinished_logout"
-                            editor.remove(key)
-                            return this
-                        }
-
-                        override fun putStringSet(key: String?, values: Set<String>?): SharedPreferences.Editor {
-                            editor.putStringSet(key, values)
-                            return this
-                        }
-
-                        override fun apply() {
-                            if (!isRemovingTheSteps) editor.apply()
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     private companion object {
         const val OWNER = "owner@example.com"

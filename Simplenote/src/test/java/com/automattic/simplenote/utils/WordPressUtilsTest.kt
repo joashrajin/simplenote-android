@@ -97,6 +97,43 @@ class WordPressUtilsTest {
     }
 
     @Test
+    fun theWordPressTokenIsStoredOnlyAfterTheSignIn() {
+        val application = mock(Simplenote::class.java)
+        val repository = mock(AccountRepository::class.java)
+        val tokenStore = mock(WordPressTokenStore::class.java)
+        val previousProvider = WordPressTokenStore.provider
+        WordPressTokenStore.provider = { tokenStore }
+        var isSignInAllowed = false
+        val steps = mutableListOf<String>()
+        Mockito.`when`(tokenStore.setToken("wp-token")).thenAnswer { steps.add("token") }
+
+        try {
+            Mockito.mockStatic(AccountStreams::class.java).use { accountStreams ->
+                accountStreams.`when`<AccountRepository> {
+                    AccountStreams.accountRepository(application)
+                }.thenReturn(repository)
+                accountStreams.`when`<Boolean> {
+                    AccountStreams.logInWithToken(repository, USER_EMAIL, SIMPERIUM_TOKEN)
+                }.thenAnswer {
+                    steps.add("sign in")
+                    isSignInAllowed
+                }
+                val response = authorizationResponse(AUTH_STATE, "wp-token")
+
+                assertFalse(WordPressUtils.processAuthResponse(application, response, AUTH_STATE, true))
+                assertEquals(listOf("sign in"), steps)
+
+                steps.clear()
+                isSignInAllowed = true
+                assertTrue(WordPressUtils.processAuthResponse(application, response, AUTH_STATE, true))
+                assertEquals(listOf("sign in", "token"), steps)
+            }
+        } finally {
+            WordPressTokenStore.provider = previousProvider
+        }
+    }
+
+    @Test
     fun createAuthorizationRequestGeneratesAppUuidStateAndBuildsRequest() {
         Mockito.mockStatic(WordPressUtils::class.java, CALLS_REAL_METHODS).use { wordPressUtils ->
             wordPressUtils.`when`<AuthorizationRequest.Builder> {
@@ -231,7 +268,7 @@ class WordPressUtilsTest {
         )
     }
 
-    private fun authorizationResponse(state: String?): AuthorizationResponse {
+    private fun authorizationResponse(state: String?, wpToken: String? = null): AuthorizationResponse {
         val configuration = AuthorizationServiceConfiguration(
             Uri.parse("https://public-api.wordpress.com/oauth2/authorize"),
             Uri.parse("https://public-api.wordpress.com/oauth2/token")
@@ -245,10 +282,11 @@ class WordPressUtilsTest {
 
         val response = AuthorizationResponse.Builder(request)
             .setAdditionalParameters(
-                mapOf(
+                listOfNotNull(
                     "user" to USER_EMAIL,
-                    "token" to SIMPERIUM_TOKEN
-                )
+                    "token" to SIMPERIUM_TOKEN,
+                    wpToken?.let { "wp_token" to it }
+                ).toMap()
             )
 
         if (state != null) {

@@ -50,6 +50,9 @@ interface AccountRepository {
      */
     suspend fun logout()
 
+    /** Call before [logout], so that a logout that a process death cuts short is finished later. */
+    suspend fun rememberLogout()
+
     /** Clears what a logout could not, if nobody has signed in since. */
     suspend fun finishLogout()
 

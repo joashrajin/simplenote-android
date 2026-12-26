@@ -263,15 +263,7 @@ open class NewCredentialsActivity : ThemedAppCompatActivity() {
             inputMethodManager.hideSoftInputFromWindow(button?.windowToken, 0)
             if (isValidPassword(user.email, user.password) && isValidPasswordLength(false)) {
                 if (!AccountStreams.prepareSignIn(AccountStreams.accountRepository(this), user.email)) {
-                    showDialogError(
-                        getString(
-                            if (isLogin) {
-                                com.simperium.R.string.simperium_dialog_message_login
-                            } else {
-                                com.simperium.R.string.simperium_dialog_message_signup
-                            }
-                        )
-                    )
+                    showDialogError(getString(R.string.magic_link_general_error))
                     return@runOnUiThread
                 }
                 user.status = User.Status.AUTHORIZED

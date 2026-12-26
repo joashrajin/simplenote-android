@@ -200,23 +200,20 @@ object WordPressUtils {
             return false
         }
 
+        if (shouldAuthSimperiumUser &&
+            !AccountStreams.logInWithToken(AccountStreams.accountRepository(app), userEmail, spToken)
+        ) {
+            return false
+        }
+
+        // After the sign-in, which may first finish a logout that clears the token.
         if (wpToken != null && !WordPressTokenStore.from(app).setToken(wpToken)) {
             // A failed WordPress token persist must not block Simplenote sign-in;
             // publishing reconnects on next use.
             AppLog.add(AppLog.Type.AUTH, "WordPress token persist failed; continuing sign-in")
         }
 
-        if (!shouldAuthSimperiumUser) {
-            return true
-        }
-
-        val isSignedIn =
-            AccountStreams.logInWithToken(AccountStreams.accountRepository(app), userEmail, spToken)
-        if (!isSignedIn && wpToken != null) {
-            WordPressTokenStore.from(app).clearTokenWithRetry()
-        }
-
-        return isSignedIn
+        return true
     }
 
     private fun getWPToken(context: Context?): String? {

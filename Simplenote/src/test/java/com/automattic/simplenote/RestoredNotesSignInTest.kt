@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import android.view.View
+import android.widget.TextView
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
@@ -52,6 +53,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import org.wordpress.passcodelock.PasscodePreferenceStore
 
@@ -230,6 +232,10 @@ class RestoredNotesSignInTest {
             completePasswordSignIn(OTHER, PASSWORD, provider)
 
             verify(provider, never()).saveUser(any())
+            assertEquals(
+                context.getString(R.string.magic_link_general_error),
+                ShadowDialog.getLatestDialog().findViewById<TextView>(android.R.id.message).text.toString()
+            )
             assertFalse(screens.last().get().isFinishing)
         } finally {
             ScreenshotAccountRepository.canSignIn = true

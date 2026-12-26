@@ -78,12 +78,22 @@ class SyncedApp(
     /** As Simplenote does when an activity resumes. */
     fun start() = buckets.values.forEach { it.start() }
 
-    fun logOut() = runBlocking { repository.logout() }
+    fun logOut() = runBlocking {
+        repository.rememberLogout()
+        repository.logout()
+    }
 
     fun finishLogout() = runBlocking { repository.finishLogout() }
 
     /** A sign-in without the sync that would follow. */
     fun signIn(account: String): Boolean = runBlocking { repository.loginWithToken(account, account) }
+
+    fun rememberLogout() = runBlocking { repository.rememberLogout() }
+
+    fun changeVersions(): Int = client.database.rawQuery("SELECT COUNT(*) FROM changeVersions", null).use {
+        it.moveToFirst()
+        it.getInt(0)
+    }
 
     fun execSql(sql: String) = client.database.execSQL(sql)
 

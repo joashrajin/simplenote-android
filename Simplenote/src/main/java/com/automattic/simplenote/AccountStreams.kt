@@ -62,6 +62,8 @@ object AccountStreams {
     @JvmStatic
     fun logOut(repository: AccountRepository) {
         CoroutineScope(Dispatchers.Main.immediate).launch {
+            // While the login is still stored.
+            repository.rememberLogout()
             repository.logout()
         }
     }

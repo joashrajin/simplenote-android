@@ -393,7 +393,8 @@ class NoteWriteQueue private constructor(
      * It also takes a list from one side whole, so the lists are merged again entry by entry.
      */
     internal fun mergeByLine(note: Note, properties: JSONObject) {
-        val base = mergeBase(note, note.takeMergeBase() ?: return, note.content)
+        val taken = note.takeMergeBase() ?: return keepRowOfOwnAdd(note, properties)
+        val base = mergeBase(note, taken, note.content)
         note.mergedAgainst = base
         val areListsEdited = mergeEntries(base, note, properties)
         var isTextEdited = false
@@ -409,6 +410,18 @@ class NoteWriteQueue private constructor(
         if (areListsEdited || isTextEdited) {
             changeThreadWrites?.sendAgainIfUnanswered(bucket, note.simperiumKey)
         }
+    }
+
+    // A new note's first answer found no room, and now arrives again as a note added elsewhere, which the bucket
+    // would store over the row. There is no synced copy from before to merge with.
+    private fun keepRowOfOwnAdd(note: Note, properties: JSONObject) {
+        val key = note.simperiumKey
+        val version = note.syncedGhost?.version ?: return
+        if (changeThreadWrites?.sourceOfOwnChange(bucket, key, version) == null) return
+        val row = bucket.getUnstored(key) ?: nullIfTooLong { if (isStored(key)) bucket.get(key) else null } ?: return
+        val kept = row.diffableValue
+        kept.keys().forEach { properties.put(it, kept.get(it)) }
+        changeThreadWrites.sendAgainIfUnanswered(bucket, key)
     }
 
     /**

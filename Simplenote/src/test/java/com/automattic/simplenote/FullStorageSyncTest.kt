@@ -398,6 +398,22 @@ class FullStorageSyncTest {
     }
 
     @Test
+    fun aNewNoteKeepsWhatWasTypedWhenItsFirstAnswerFindsNoRoom() {
+        startWithSyncedNote("synced")
+        server.holdsAnswers = true
+        notes().newObject(OTHER_KEY).apply { content = "mil" }.save()
+        app.waitUntil("the server has the note") { serverContent(OTHER_KEY) == "mil" }
+        notes().getNewest(OTHER_KEY).apply { content = "milk\neggs" }.save()
+        app.waitUntil("the next change is queued") { app.queuedChanges("note").size == 1 }
+
+        releaseAnswersWithNoRoom()
+
+        app.waitUntil("the text reaches the server") { serverContent(OTHER_KEY) == "milk\neggs" }
+        app.assertSyncedWith(ACCOUNT)
+        assertEquals("milk\neggs", app.content(notes(), OTHER_KEY))
+    }
+
+    @Test
     fun ourOwnChangeOnTopOfAnotherDevicesIsNotMergedInAgain() {
         startWithSyncedNote("Title\n\nList")
         server.transformsOldChanges = true

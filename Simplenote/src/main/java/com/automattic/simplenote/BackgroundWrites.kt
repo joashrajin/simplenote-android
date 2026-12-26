@@ -44,6 +44,18 @@ import javax.inject.Singleton
 import kotlin.concurrent.schedule
 import kotlin.concurrent.write
 
+private val isStoringAtOnce = ThreadLocal<Boolean>()
+
+/** Runs the saves that [action] makes on this thread, and throws an SQLiteFullException if there is no room. */
+internal fun <T> storingAtOnce(action: () -> T): T {
+    isStoringAtOnce.set(true)
+    return try {
+        action()
+    } finally {
+        isStoringAtOnce.remove()
+    }
+}
+
 /**
  * Keeps Simperium's background writes from outliving the login they were made in. Bucket.reset, which empties a bucket
  * on logout, stops none of the threads that write to it. They would store the old account's notes again, where the
@@ -573,17 +585,20 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     internal fun guard(executor: Executor) = Executor { runnable ->
         // What a task hands over belongs to the task's login.
         val task = Task(threadLogin() ?: login, isInPool = true, isFromServer = isServerWrite())
-
-        executor.execute {
+        val isAtOnce = isStoringAtOnce.get() == true
+        val run = Runnable {
             try {
                 runAs(task) { runnable.run() }
                 endDownload(task)
             } catch (_: DiscardedWriteException) {
                 // Simperium's task has released its lock on the note.
             } catch (_: StoreFailedException) {
-                // As above. The write queue has been told.
+                // As above. The write queue has been told, or else who waits for it here.
+                if (isAtOnce) throw SQLiteFullException("No room for the save")
             }
         }
+
+        if (isAtOnce) run.run() else executor.execute(run)
     }
 
     internal fun <T : Syncable> guard(store: BucketStore<T>, name: String = ""): BucketStore<T> =

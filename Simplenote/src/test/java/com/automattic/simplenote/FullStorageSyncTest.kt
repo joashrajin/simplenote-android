@@ -513,6 +513,23 @@ class FullStorageSyncTest {
     }
 
     @Test
+    fun aRenameKeepsTheOldTagWhenTheNewOnesRowFindsNoRoom() {
+        startWithSyncedNote("synced")
+        val old = tags().newObject("old").apply { name = "old" }
+        old.save()
+        app.waitUntil("the server has the tag") { server.await { "old" in server.account(ACCOUNT).entitiesOf("tag") } }
+        failing.add("row")
+
+        assertThrows(SQLiteException::class.java) {
+            runBlocking { old.renameTo("old", "new", 0, notes()) }
+        }
+        app.waitFor(Duration.ofSeconds(1))
+
+        assertEquals("old", tags().getObject("old").name)
+        assertEquals(setOf("old"), server.await { server.account(ACCOUNT).entitiesOf("tag").keys.toSet() })
+    }
+
+    @Test
     fun aReindexThatRunsOutOfRoomLeavesNoTransactionBehind() {
         startWithSyncedNote("synced")
         app.database.execSQL(

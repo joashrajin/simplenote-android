@@ -634,24 +634,49 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private val logins = ConcurrentHashMap<String, Int>()
         private val threads = ConcurrentHashMap<String, String>()
 
-        override fun onConnect(connection: Connection) = listener.onConnect(
-            object : Connection by connection {
-                override fun send(message: String) {
-                    val command = message.substringAfter(':')
+        @Volatile
+        private var isClosed = false
 
-                    if (command.startsWith(START_COMMAND)) {
-                        noteStart(message.substringBefore(':'), JSONObject(command.removePrefix(START_COMMAND)))
+        override fun onConnect(connection: Connection) = unlessDisconnected {
+            listener.onConnect(
+                object : Connection by connection {
+                    override fun close() {
+                        isClosed = true
+                        connection.close()
                     }
 
-                    // Without a login the channel never starts, but Simperium still sends its unanswered changes again.
-                    if (command.startsWith(CHANGE_COMMAND) && !logins.containsKey(message.substringBefore(':'))) return
+                    override fun send(message: String) {
+                        val channel = message.substringBefore(':')
+                        val command = message.substringAfter(':')
 
-                    if (canSend(command) && !isDownloading(message.substringBefore(':'), command)) {
-                        connection.send(message)
+                        if (command.startsWith(START_COMMAND)) {
+                            noteStart(channel, JSONObject(command.removePrefix(START_COMMAND)))
+                        }
+
+                        // Without a login the channel never starts, but Simperium still sends unanswered changes again.
+                        if (command.startsWith(CHANGE_COMMAND) && !logins.containsKey(channel)) return
+
+                        if (canSend(command) && !isDownloading(channel, command)) {
+                            connection.send(message)
+                        }
                     }
                 }
+            )
+        }
+
+        // Simperium restarts its heartbeat timer before it looks at a message, and after connecting. A disconnect on
+        // the main thread can cancel the new timer before it is scheduled, and nothing catches that. The disconnect
+        // closes the connection first, so what is skipped here belonged to a connection that is gone. Release builds
+        // rename and merge Simperium's classes, so only the frame of Java's Timer can be told by name.
+        private fun unlessDisconnected(deliver: () -> Unit) {
+            try {
+                deliver()
+            } catch (exception: IllegalStateException) {
+                val isFromTimer = exception.stackTrace.firstOrNull()?.className == Timer::class.java.name
+
+                if (!isClosed || !isFromTimer) throw exception
             }
-        )
+        }
 
         // As in a first login, nothing is sent before the end of the download. Simperium sends it five seconds later.
         private fun isDownloading(channel: String, command: String): Boolean =
@@ -685,7 +710,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             val channelLogin = logins[channel]
 
             if (channelLogin == null) {
-                listener.onMessage(message)
+                unlessDisconnected { listener.onMessage(message) }
             } else if (channelLogin == login) {
                 val task = Task(channelLogin, isInPool = false)
                 runAs(task) { deliver(channel, message, channelLogin) }
@@ -709,7 +734,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 return
             }
 
-            listener.onMessage(message)
+            unlessDisconnected { listener.onMessage(message) }
         }
     }
 

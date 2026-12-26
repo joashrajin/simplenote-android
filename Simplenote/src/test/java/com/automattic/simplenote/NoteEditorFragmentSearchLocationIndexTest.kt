@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Looper
 import android.text.Editable
 import android.text.SpannableStringBuilder
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
@@ -19,6 +20,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.BeforeClass
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -69,6 +71,11 @@ class NoteEditorFragmentSearchLocationIndexTest {
         note.save()
         waitUntil("the note is stored") { storedContent() == content }
     }
+
+    // The host is the Settings screen. Without this rule its content is drawn by Compose's process-wide clock, which
+    // then stops drawing for the tests that run later.
+    @get:Rule
+    val compose = createEmptyComposeRule()
 
     @After
     fun tearDown() {

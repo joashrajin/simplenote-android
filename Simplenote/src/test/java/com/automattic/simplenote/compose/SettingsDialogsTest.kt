@@ -38,6 +38,8 @@ import com.automattic.simplenote.viewmodels.SettingsDialog
 import com.automattic.simplenote.viewmodels.SettingsEvent
 import com.automattic.simplenote.viewmodels.SettingsUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -81,6 +83,28 @@ class SettingsDialogsTest {
         setDialogs()
 
         composeRule.onAllNodes(isDialog()).assertCountEquals(0)
+    }
+
+    @Test
+    fun aRetryThatFailsOpensANewOfflineDialog() =
+        assertNewWindow(DeleteAccountUiState.Offline(1), DeleteAccountUiState.Offline(2))
+
+    @Test
+    fun aRetryThatFailsOpensANewErrorDialog() =
+        assertNewWindow(DeleteAccountUiState.Error(1), DeleteAccountUiState.Error(2))
+
+    private fun assertNewWindow(first: DeleteAccountUiState, second: DeleteAccountUiState) {
+        setDialogs(delete = first)
+        composeRule.waitForIdle()
+        val before = ShadowDialog.getLatestDialog()
+
+        deleteAccount = second
+        composeRule.waitForIdle()
+
+        val after = ShadowDialog.getLatestDialog()
+        assertNotSame(before, after)
+        assertFalse(before.isShowing)
+        assertTrue(after.isShowing)
     }
 
     @Test

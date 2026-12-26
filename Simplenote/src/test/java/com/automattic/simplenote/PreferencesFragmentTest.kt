@@ -4,8 +4,11 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.content.res.Configuration
 import android.database.Cursor
 import android.net.Uri
@@ -34,7 +37,6 @@ import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DeleteAccountRequestHandler
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
-import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
@@ -50,7 +52,6 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -81,7 +82,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
-import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.Locale
@@ -89,7 +89,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Characterizes PreferencesFragment as hosted by PreferencesActivity: the preference click and change handlers, the
+ * Characterizes the Settings screen as hosted by PreferencesActivity: what its rows do, the
  * results of the import, export and unsynced-export documents, and the summaries and visibility that follow account
  * state. [SettingsRobot] does everything that depends on how the screen is built, and provides the mocked Simperium,
  * bucket and repositories. Document results go through the activity, so these tests hold whether the screen uses
@@ -281,21 +281,13 @@ class PreferencesFragmentTest {
 
     @Test
     fun analyticsSwitchChangeSavesThePreference() {
+        whenever(preferences.analyticsEnabled).thenReturn(true)
         launch()
 
         assertTrue(settings.choose("pref_key_analytics_switch", false))
 
         verify(preferences).analyticsEnabled = false
         verify(preferences).save()
-    }
-
-    @Test
-    fun analyticsSummaryLinksToTheCookiePolicy() {
-        launch()
-
-        val links = settings.summaryLinks("pref_key_analytics_enabled_summary")
-        assertNotNull(links)
-        assertEquals(listOf("https://automattic.com/cookies"), links)
     }
 
     @Test
@@ -432,13 +424,6 @@ class PreferencesFragmentTest {
     }
 
     @Test
-    fun logOutClickAfterDetachIsIgnored() {
-        launch()
-        assertFalse(settings.tapAfterScreenRemoved("pref_key_authenticate"))
-        assertNull(shadowOf(activity).peekNextStartedActivity())
-    }
-
-    @Test
     fun deleteAccountTracksAndAsksForConfirmation() {
         launch()
 
@@ -543,14 +528,11 @@ class PreferencesFragmentTest {
                 accountNetwork.verify {
                     AccountNetworkUtils.makeDeleteAccountRequest(eq(EMAIL), eq(TOKEN), handler.capture())
                 }
-                assertTrue(
-                    activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
-                        is SimplenoteProgressDialogFragment
-                )
+                assertTrue(settings.isDeleteAccountProgressShowing())
 
                 handler.firstValue.onSuccess()
                 idle()
-                assertNull(activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+                assertFalse(settings.isDeleteAccountProgressShowing())
                 assertEquals(
                     activity.getString(R.string.account_deletion_message, EMAIL),
                     SettingsRobot.latestDialog().message,
@@ -623,16 +605,13 @@ class PreferencesFragmentTest {
                 // Recreate activity while the delete request is still in flight.
                 settings.recreate()
 
-                val recreatedProgress = activity.supportFragmentManager
-                    .findFragmentByTag(SimplenoteProgressDialogFragment.TAG) as? SimplenoteProgressDialogFragment
-                assertTrue(recreatedProgress != null && recreatedProgress.dialog?.isShowing == true)
+                assertTrue(settings.isDeleteAccountProgressShowing())
 
                 // Callback completes after recreation -> progress dialog dismisses and confirmation dialog appears.
                 handler.firstValue.onSuccess()
                 idle()
-                activity.supportFragmentManager.executePendingTransactions()
 
-                assertNull(activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+                assertFalse(settings.isDeleteAccountProgressShowing())
                 assertEquals(
                     activity.getString(R.string.account_deletion_message, EMAIL),
                     SettingsRobot.latestDialog().message,
@@ -662,9 +641,8 @@ class PreferencesFragmentTest {
 
                 handler.firstValue.onFailure()
                 idle()
-                activity.supportFragmentManager.executePendingTransactions()
 
-                assertNull(activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+                assertFalse(settings.isDeleteAccountProgressShowing())
                 val errorDialog = SettingsRobot.latestDialog()
                 assertEquals(activity.getString(R.string.retry), errorDialog.label(DialogButton.POSITIVE))
                 assertEquals(activity.getString(R.string.cancel), errorDialog.label(DialogButton.NEGATIVE))
@@ -925,14 +903,13 @@ class PreferencesFragmentTest {
         analytics.verify({ AnalyticsTracker.track(any(), anyOrNull<Map<String, *>>()) }, never())
     }
 
-    // The link in the summary is not what opens the page: the preference's XML intent opens it from anywhere on the
-    // row, and the fragment sets no click listener of its own.
+    // There is no link in the summary: a tap anywhere on the row opens the page.
     @Test
     fun theWholeCookieRowOpensTheCookiePolicy() {
+        installBrowser()
         launch()
-        assertFalse(settings.hasOwnClickAction("pref_key_analytics_enabled_summary"))
 
-        settings.tapWholeRow("pref_key_analytics_enabled_summary")
+        settings.tap("pref_key_analytics_enabled_summary")
 
         val started = shadowOf(activity).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, started.action)
@@ -990,12 +967,11 @@ class PreferencesFragmentTest {
     @Test
     fun aMessageThatWaitsForAnotherOneIsStillShownAfterACollection() {
         launch()
-        val fragment = activity.supportFragmentManager.fragments.filterIsInstance<PreferencesFragment>().single()
-        showTransferMessage(fragment, "first")
+        settings.showTransferMessage("first")
         idle()
         assertEquals("first", settings.snackbarText())
 
-        showTransferMessage(fragment, "second")
+        settings.showTransferMessage("second")
         // Messages in the main thread's queue hold it at first, and nothing does while the first one slides away.
         val looper = shadowOf(Looper.getMainLooper())
         while (!looper.isIdle) {
@@ -1272,11 +1248,10 @@ class PreferencesFragmentTest {
         try {
             startImportThenReopenSettings(blocked)
 
-            assertTrue(click("pref_key_import"))
+            assertFalse(click("pref_key_import"))
             idle()
 
             assertNull(shadowOf(activity).peekNextStartedActivityForResult())
-            assertEquals(activity.getString(R.string.import_in_progress), ShadowToast.getTextOfLatestToast())
         } finally {
             finishImport(blocked)
         }
@@ -1625,6 +1600,19 @@ class PreferencesFragmentTest {
         assertFalse(PreferencesStreams.isImportRunning)
     }
 
+    private fun installBrowser() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(context.getString(R.string.simperium_url)))
+        val browser = ResolveInfo().apply {
+            activityInfo = ActivityInfo().apply {
+                packageName = "com.example.browser"
+                name = "BrowserActivity"
+            }
+        }
+        @Suppress("DEPRECATION")
+        shadowOf(context.packageManager).addResolveInfoForIntent(view, browser)
+    }
+
     private fun click(key: String): Boolean = settings.tap(key)
 
     private fun deliver(request: Intent, uri: Uri) {
@@ -1686,17 +1674,6 @@ class PreferencesFragmentTest {
         on { isDeleted } doReturn deleted
         on { this.isNew } doReturn isNew
         on { isModified } doReturn modified
-    }
-
-    private fun showTransferMessage(fragment: PreferencesFragment, text: String) {
-        ReflectionHelpers.callInstanceMethod<Boolean>(
-            fragment,
-            "showTransferMessage",
-            ReflectionHelpers.ClassParameter.from(
-                SettingsTransfers.Message::class.java,
-                SettingsTransfers.Message(text),
-            ),
-        )
     }
 
     private fun collectGarbage() {

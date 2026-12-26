@@ -3,6 +3,7 @@ package com.automattic.simplenote.viewmodels
 import android.app.Activity
 import android.app.Application
 import android.os.Looper
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -71,6 +72,7 @@ class SettingsViewModelTest {
     private val preferences = mock<Preferences>()
     private val notesRepository = mock<NotesRepository>()
     private val store = ViewModelStore()
+    private val savedState = SavedStateHandle()
     private lateinit var analytics: MockedStatic<AnalyticsTracker>
 
     @Before
@@ -86,6 +88,20 @@ class SettingsViewModelTest {
         AbstractPasscodeKeyboardActivity.biometricGatewayOverride = null
         store.clear()
         analytics.close()
+    }
+
+    @Test
+    fun anOpenDialogIsKeptForTheNextViewModelUntilItIsDismissed() {
+        viewModel().openDialog(SettingsDialog.THEME)
+        store.clear()
+
+        val restored = viewModel()
+        assertEquals(SettingsDialog.THEME, restored.uiState.value.openDialog)
+
+        restored.dismissDialog()
+        store.clear()
+
+        assertNull(viewModel().uiState.value.openDialog)
     }
 
     @Test
@@ -490,6 +506,7 @@ class SettingsViewModelTest {
                 SimperiumPreferencesRepository(bucket, stored, Dispatchers.Unconfined, Dispatchers.Unconfined),
                 simperium,
                 notesRepository,
+                savedState,
             ) as T
         }
         return ViewModelProvider(store, factory)[SettingsViewModel::class.java]

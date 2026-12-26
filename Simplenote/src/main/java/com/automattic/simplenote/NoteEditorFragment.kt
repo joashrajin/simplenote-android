@@ -196,6 +196,12 @@ class NoteEditorFragment :
             historyViewModel?.setNoteLoading(value)
         }
 
+    // The one read whose note the pane may show: reads run side by side and can end in any order.
+    private var mNoteRead: Job? = null
+    // The note it reads, until that is delivered. A rebuild before then saves it, not the note still shown.
+    private var mReadingNoteKey: String? = null
+    internal val readingNoteKey: String? get() = mReadingNoteKey
+
     // Where the user was typing before this editor took over, until its note is shown.
     private var mTypingState: NoteEditorTypingState? = null
     private var mIsMarkdownEnabled = false
@@ -1333,6 +1339,7 @@ class NoteEditorFragment :
 
         mHighlighter!!.stop()
         saveNote()
+        saveTypedWhileReading()
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)")
     }
 
@@ -1350,6 +1357,7 @@ class NoteEditorFragment :
 
     override fun onDestroyView() {
         super.onDestroyView()
+        mNoteRead?.cancel()
         mMarkdownRenderJob?.cancel()
         mMarkdownRenderJob = null
         mInFlightMarkdownInput = null
@@ -1390,8 +1398,9 @@ class NoteEditorFragment :
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
 
-        if (DisplayUtils.isTwoPane(requireActivity()) && mNote != null) {
-            outState.putString(STATE_NOTE_ID, mNote!!.simperiumKey)
+        val noteKey = mReadingNoteKey ?: mNote?.simperiumKey
+        if (DisplayUtils.isTwoPane(requireActivity()) && noteKey != null) {
+            outState.putString(STATE_NOTE_ID, noteKey)
         }
         mTwoPaneFindController?.saveState(outState)
 
@@ -2546,6 +2555,9 @@ class NoteEditorFragment :
 
     fun setPlaceholderVisible(isVisible: Boolean) {
         if (isVisible) {
+            // While the read still counts, so that this is saved as during one.
+            saveTypedWhileReading()
+            cancelNoteRead()
             val endedHistoryPreview = closeSheetsBeforeNoteChange()
             // As in setNote: the pane may leave the note before the autosave of what changed in it. A checkbox changes
             // at once, and is only reported later.
@@ -2935,13 +2947,16 @@ class NoteEditorFragment :
 
     /** Copies the editor for a save, or returns null if it holds nothing to save. Earlier copies are out of date. */
     @MainThread
-    private fun copyForSave(newMarkdownEnabled: Boolean? = null): SaveCopy? {
+    private fun copyForSave(newMarkdownEnabled: Boolean? = null): SaveCopy? =
+        if (mIsLoadingNote) null else copyShownNote(newMarkdownEnabled)
+
+    // The note the fields show, also while another one is read.
+    @MainThread
+    private fun copyShownNote(newMarkdownEnabled: Boolean?): SaveCopy? {
         val note = mNote
         val contentEditText = mContentEditText
 
-        if (note == null || !::mNotesBucket.isInitialized || contentEditText == null || mIsLoadingNote ||
-            isHistoryPreviewActive()
-        ) {
+        if (note == null || !::mNotesBucket.isInitialized || contentEditText == null || isHistoryPreviewActive()) {
             return null
         }
 
@@ -2996,9 +3011,12 @@ class NoteEditorFragment :
             // The editor doesn't show what was merged with its text: only what it typed since goes on top.
             val isEditorBehind = mSyncedStoredContent == null && base != null
 
-            // An editor that hears of changes got this one merged with its text. One that was away may have missed it.
-            val hearsOfChanges = mNoteEditorStreams!!.isCollectingChanges && !mIsCheckingStoredNote
-            val overwritesMissedChange = merge == null &&
+            // An editor that hears of changes got this one merged with its text. One that was away may have missed it,
+            // and one that reads another note shows nothing more, so it has only what a merge took in.
+            val hearsOfChanges =
+                mNoteEditorStreams!!.isCollectingChanges && !mIsCheckingStoredNote && !mIsLoadingNote
+            val carriesOnTop = isEditorBehind && (hearsOfChanges || mIsLoadingNote)
+            val overwritesMissedChange = merge == null && !carriesOnTop &&
                 changedElsewhere && hasLocalEdits && editorContent != note.content && !hearsOfChanges
 
             // With no local edits, text that differs from a note changed elsewhere is out of date: keep the stored
@@ -3007,7 +3025,7 @@ class NoteEditorFragment :
             val content = when {
                 merge != null -> carryEdits(merge.savedText, editorContent, theirs)
                 isEditorOutOfDate -> note.content
-                isEditorBehind && hearsOfChanges -> carryEdits(base, editorContent, note.content)
+                carriesOnTop -> carryEdits(base, editorContent, note.content)
                 else -> editorContent
             }
 
@@ -3050,6 +3068,11 @@ class NoteEditorFragment :
             isTextChanged
         } catch (exception: BucketObjectMissingException) {
             exception.printStackTrace()
+            // Deleted for good elsewhere. While another note is read nothing else keeps what was typed in this one.
+            val note = mNote
+            if (mIsLoadingNote && note != null && mNotesBucket.resetCount == mResetCountAtLoad) {
+                storeKeptEdits(note, copy.content, copy.isMarkdownEnabled)
+            }
             false
         }
     }
@@ -3622,8 +3645,8 @@ class NoteEditorFragment :
         } catch (exception: BucketObjectMissingException) {
             return
         }
-        val isOpen = isAdded && mNote?.simperiumKey == key && !mIsLoadingNote && !isHistoryPreviewActive() &&
-            !areEditsKeptElsewhere()
+        // Also while another note is read, as long as the fields still show this one.
+        val isOpen = isAdded && mNote?.simperiumKey == key && !isHistoryPreviewActive() && !areEditsKeptElsewhere()
         val typed = if (isOpen) mContentEditText!!.plainTextContent else merge.savedText
 
         // Read before the note takes anything more, which sets it.
@@ -3715,8 +3738,9 @@ class NoteEditorFragment :
     // Returns the editor's text if it went into [note].
     @MainThread
     private fun addEditorTextTo(note: Note): String? {
-        // Don't apply updates if we haven't loaded the note yet. The pane may also have left it since the check above.
-        if (mIsLoadingNote || mNote?.simperiumKey != note.simperiumKey) {
+        // The pane may have left the note since the check above. While it reads another one, the fields still show this
+        // one, and what is typed in them is saved: the change has to go on top of their text, or a save undoes it.
+        if (mNote?.simperiumKey != note.simperiumKey) {
             return null
         }
 
@@ -3761,21 +3785,48 @@ class NoteEditorFragment :
             closeSheetsBeforeNoteChange()
         }
 
+        mNoteRead?.cancel()
+        mReadingNoteKey = noteID
         mContentEditText!!.removeTextChangedListener(this)
         mIsLoadingNote = true
         if (!mIsHistoryPreviewActive) {
             mHasRemoteUpdateDuringHistory = false
         }
 
-        mNoteEditorStreams!!.loadNote(noteID!!) { note -> onNoteLoaded(note) }
+        mNoteRead = mNoteEditorStreams!!.loadNote(noteID!!) { note -> onNoteLoaded(note) }
     }
 
-    private fun onNoteLoaded(note: Note?) {
+    // For a pane that is cleared: the note being read is not wanted, and the fields are again as between two reads.
+    private fun cancelNoteRead() {
+        mNoteRead?.cancel()
+        mReadingNoteKey = null
+        if (mIsLoadingNote) {
+            mIsLoadingNote = false
+            mContentEditText!!.addTextChangedListener(this)
+        }
+    }
+
+    // Until a read ends the fields show the note the pane is leaving, and other saves skip what is typed in them.
+    private fun saveTypedWhileReading(): Boolean {
+        if (!mIsLoadingNote || mContentEditText!!.plainTextContent == mSyncedEditorContent) {
+            return false
+        }
+
+        val copy = copyShownNote(newMarkdownEnabled = null) ?: return false
+        storeCopy(copy)
+        return true
+    }
+
+    private fun onNoteLoaded(readNote: Note?) {
         val hostActivity = activity
         if (hostActivity == null || hostActivity.isFinishing) {
             return
         }
+        mReadingNoteKey = null
 
+        // The note being left can be the one read again, and then what was just saved to it is newer than the read.
+        val isTypedSaved = saveTypedWhileReading()
+        val note = if (isTypedSaved && readNote?.simperiumKey == mNote?.simperiumKey) mNote else readNote
         if (note == null) {
             mTypingState = null
         }

@@ -179,6 +179,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             }
         }
 
+        (activity as? NotesActivity)?.replaceLinkedNoteRead(null)
         callbacks.onNoteSelected(
             item.simperiumKey,
             item.matchOffsets,
@@ -1467,6 +1468,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         val notesActivity = requireActivity() as NotesActivity
         // The new note opens a moment later, and the list must not open another one before that.
         notesActivity.endListPick()
+        notesActivity.replaceLinkedNoteRead(null)
 
         if (!DisplayUtils.isTwoPane(notesActivity)) {
             notesActivity.muteNoteChanges()

@@ -632,10 +632,11 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
     // Before it is stored as queued. A later one can take its place before it goes out, which says as much.
     private fun markFollowed(queued: Change) {
+        val unanswered = localChangesOf(queued.bucketName).filter { it.change.key == queued.key }
+        if (unanswered.isEmpty()) return
+
         val version = ghostVersion(queued)
-        localChangesOf(queued.bucketName)
-            .filter { it.change.key == queued.key && (it.message == null || it.sentAgainst == version) }
-            .forEach { it.isFollowed = true }
+        unanswered.filter { it.message == null || it.sentAgainst == version }.forEach { it.isFollowed = true }
     }
 
     /** The changes of the current login that weren't sent yet, the oldest first. */

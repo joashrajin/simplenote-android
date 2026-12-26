@@ -630,8 +630,6 @@ class NoteEditorFragment :
                 return cursor
             }
         }
-
-        WidgetUtils.updateNoteWidgets(requireActivity().applicationContext)
     }
 
     // A share opens the editor without the passcode, so until it resumes behind the lock it suggests no other notes.

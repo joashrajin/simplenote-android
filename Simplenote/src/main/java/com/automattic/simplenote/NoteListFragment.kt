@@ -51,7 +51,6 @@ import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.TagsAdapter
-import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.viewmodels.NoteListUpdate
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.automattic.simplenote.viewmodels.SuggestionsUpdate
@@ -1431,10 +1430,6 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
             }
         }
         mViewModel.refreshList(filter, fromNav)
-
-        if (!fromNav) {
-            WidgetUtils.updateNoteWidgets(fragmentContext.applicationContext)
-        }
     }
 
     // The empty view of another list, or of a search since cleared, would say that the one about to be read has no

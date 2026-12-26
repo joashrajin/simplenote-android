@@ -51,6 +51,11 @@ class SearchQueryBuilder @Inject constructor() {
             SortOrder.CONTENT_DESC -> query.order(Note.CONTENT_PROPERTY, Query.SortType.DESCENDING)
         }
 
+        val limit = request.limit
+        if (limit != null && limit > 0) {
+            query.limit(limit)
+        }
+
         return query
     }
 

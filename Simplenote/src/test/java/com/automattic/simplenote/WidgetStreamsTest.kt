@@ -44,6 +44,13 @@ class WidgetStreamsTest {
         assertNull(request.rawSearch)
         assertEquals(SortOrder.MODIFIED_DESC, request.sort)
         assertTrue(request.pinnedFirst)
+        assertNull(request.limit)
+    }
+
+    @Test
+    fun widgetListRequestPropagatesOptionalLimit() {
+        val bounded = WidgetStreams.widgetListRequest(PrefUtils.DATE_MODIFIED_DESCENDING, limit = 100)
+        assertEquals(100, bounded.limit)
     }
 
     @Test

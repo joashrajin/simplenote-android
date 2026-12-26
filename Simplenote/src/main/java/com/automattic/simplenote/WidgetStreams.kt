@@ -94,16 +94,28 @@ object WidgetStreams {
      */
     @JvmStatic
     @JvmOverloads
-    fun widgetListRequest(context: Context, rawSearch: String? = null): NoteSearchRequest =
-        widgetListRequest(PrefUtils.getIntPref(context, PrefUtils.PREF_SORT_ORDER), rawSearch)
+    fun widgetListRequest(
+        context: Context,
+        rawSearch: String? = null,
+        limit: Int? = null,
+    ): NoteSearchRequest = widgetListRequest(
+        PrefUtils.getIntPref(context, PrefUtils.PREF_SORT_ORDER),
+        rawSearch,
+        limit,
+    )
 
     @JvmStatic
     @JvmOverloads
     @VisibleForTesting
-    fun widgetListRequest(sortPreference: Int, rawSearch: String? = null): NoteSearchRequest = NoteSearchRequest(
+    fun widgetListRequest(
+        sortPreference: Int,
+        rawSearch: String? = null,
+        limit: Int? = null,
+    ): NoteSearchRequest = NoteSearchRequest(
         filter = NoteFilter.AllNotes,
         rawSearch = rawSearch,
         sort = SortOrder.fromPreference(sortPreference),
         pinnedFirst = true,
+        limit = limit,
     )
 }

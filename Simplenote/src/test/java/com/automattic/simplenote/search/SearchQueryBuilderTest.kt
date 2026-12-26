@@ -348,4 +348,29 @@ class SearchQueryBuilderTest {
             SearchQueryBuilder.parse("tag:work tag:WORK plan"),
         )
     }
+
+    @Test
+    fun positiveLimitIsAppliedToQueryAndNullOrNonPositiveIsOmitted() {
+        val bounded = builder.build(
+            bucket,
+            NoteSearchRequest(NoteFilter.AllNotes, null, SortOrder.MODIFIED_DESC, true, limit = 100),
+        )
+        val unbounded = builder.build(
+            bucket,
+            NoteSearchRequest(NoteFilter.AllNotes, null, SortOrder.MODIFIED_DESC, true, limit = null),
+        )
+        val zeroLimit = builder.build(
+            bucket,
+            NoteSearchRequest(NoteFilter.AllNotes, null, SortOrder.MODIFIED_DESC, true, limit = 0),
+        )
+        val negativeLimit = builder.build(
+            bucket,
+            NoteSearchRequest(NoteFilter.AllNotes, null, SortOrder.MODIFIED_DESC, true, limit = -5),
+        )
+
+        assertEquals(100, bounded.limit)
+        assertEquals(-1, unbounded.limit)
+        assertEquals(-1, zeroLimit.limit)
+        assertEquals(-1, negativeLimit.limit)
+    }
 }

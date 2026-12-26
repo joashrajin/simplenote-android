@@ -17,6 +17,7 @@ class ConsentedCrashLogging(
     private val preferences: SharedPreferences,
     private val close: () -> Unit,
     private val discardStored: () -> Unit,
+    private val skipEarlierAnrs: () -> Unit,
 ) : CrashLogging {
     @Volatile
     private var isRunning = false
@@ -38,6 +39,7 @@ class ConsentedCrashLogging(
         if (isAllowed) {
             // Something that was being written while it closed must not be sent now
             discardStored()
+            skipEarlierAnrs()
             start()
         } else {
             isRunning = false

@@ -36,6 +36,7 @@ abstract class CrashLoggingModule {
                 PreferenceManager.getDefaultSharedPreferences(application),
                 close = ::closeSentry,
                 discardStored = { discardStoredReports(application.cacheDir) },
+                skipEarlierAnrs = { skipEarlierAnrs(application.cacheDir) },
             )
         }
     }

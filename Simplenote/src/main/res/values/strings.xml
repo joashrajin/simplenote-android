@@ -303,6 +303,13 @@
     <string name="restore">Restore</string>
     <string name="history">History</string>
     <string name="error_history">Couldn\'t retrieve history.</string>
+    <string name="history_close">Close</string>
+    <string name="history_empty_title">No history yet</string>
+    <string name="history_empty_message">Previous versions will appear here after you edit and sync this note.</string>
+    <string name="history_offline_title">You\'re offline</string>
+    <string name="history_offline_message">Connect to a network to load note history.</string>
+    <string name="history_error_title">Couldn\'t load history</string>
+    <string name="history_error_message">Something went wrong while loading note history. Try again.</string>
     <string name="note_trashed_elsewhere_while_editing">This note was moved to the trash on another device. Your edits are with it in the trash.</string>
     <string name="note_deleted_elsewhere_while_editing">This note was deleted on another device.</string>
     <string name="note_deleted_elsewhere_edits_saved_as_new_note">This note was deleted on another device. Your edits are saved as a new note.</string>

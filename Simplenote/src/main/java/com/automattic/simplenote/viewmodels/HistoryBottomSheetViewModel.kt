@@ -4,19 +4,32 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
+import com.automattic.simplenote.utils.NetworkChecker
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import javax.inject.Inject
 
 /**
- * Holds what the history sheet shows. A configuration change keeps all of it. When the process is killed in the
- * background, only [noteKey] and which version was selected come back: the editor loads the versions again and
+ * Holds what the history sheet shows and loads note revisions with in-sheet recovery states.
+ * A configuration change keeps all of it. When the process is killed in the background, only
+ * [noteKey] and which version was selected come back: the editor loads the versions again and
  * the sheet returns to the selected one.
  */
-class HistoryBottomSheetViewModel(
+@HiltViewModel
+class HistoryBottomSheetViewModel @Inject constructor(
+    private val notesRepository: NotesRepository,
+    private val networkChecker: NetworkChecker,
     private val savedState: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
-    private val _uiState = MutableLiveData<HistoryBottomSheetUiState>(HistoryBottomSheetUiState.Idle)
-    val uiState: LiveData<HistoryBottomSheetUiState> = _uiState
+    private val _uiState = MutableLiveData<HistoryUiState>(HistoryUiState.Idle)
+    val uiState: LiveData<HistoryUiState> = _uiState
 
     private val _isNoteLoading = MutableLiveData(false)
 
@@ -43,7 +56,7 @@ class HistoryBottomSheetViewModel(
         get() = note != null
 
     val isHistoryLoaded: Boolean
-        get() = _uiState.value is HistoryBottomSheetUiState.Loaded && !revisions.isNullOrEmpty()
+        get() = _uiState.value is HistoryUiState.Loaded && !revisions.isNullOrEmpty()
 
     /** An older version is selected, and the editor can save it. */
     val canRestore: Boolean
@@ -52,59 +65,150 @@ class HistoryBottomSheetViewModel(
             return _isNoteLoading.value != true && position < (revisions?.size ?: 0)
         }
 
-    private var revisionsRequestGeneration: Long = 0L
+    private var activeRequestId: Long? = null
+    private var loadJob: Job? = null
+    private var requestSequence = 0L
+    private var lastNoteKey: String? = null
+    private var lastNoteVersion: Int = 0
+    private var lastMaxRevisions: Int = MAX_REVISIONS
 
-    fun startSession(currentNote: Note) {
+    fun startSession(currentNote: Note, noteVersion: Int = currentNote.safeVersion()): Long {
         saveSelectedVersion(null)
         savedState[KEY_NOTE_KEY] = currentNote.simperiumKey
         note = currentNote
         revisions = null
         sliderPosition = null
         didTapButton = false
-        _uiState.value = HistoryBottomSheetUiState.Loading
+        return loadHistory(currentNote.simperiumKey, maxOf(currentNote.safeVersion(), noteVersion))
     }
 
     /** The rebuilt editor loaded the note of a sheet whose versions are gone, and is about to load them again. */
-    fun resumeSession(currentNote: Note) {
+    fun resumeSession(currentNote: Note, noteVersion: Int = currentNote.safeVersion()) {
         note = currentNote
+        lastNoteKey = currentNote.simperiumKey
+        lastNoteVersion = maxOf(currentNote.safeVersion(), noteVersion)
     }
 
     fun setNoteLoading(isLoading: Boolean) {
         _isNoteLoading.value = isLoading
     }
 
-    fun beginRevisionsRequest(): Long {
+    fun loadHistory(
+        noteKey: String,
+        noteVersion: Int,
+        maxRevisions: Int = MAX_REVISIONS,
+    ): Long {
+        val requestId = ++requestSequence
+        activeRequestId = requestId
+        loadJob?.cancel()
+        loadJob = null
         revisions = null
         sliderPosition = null
-        _uiState.value = HistoryBottomSheetUiState.Loading
-        return ++revisionsRequestGeneration
+        lastNoteKey = noteKey
+        lastNoteVersion = noteVersion
+        lastMaxRevisions = maxRevisions
+
+        if (noteVersion <= 1) {
+            _uiState.value = HistoryUiState.Empty(requestId, noteKey)
+            return requestId
+        }
+
+        if (!networkChecker.isNetworkAvailable()) {
+            _uiState.value = HistoryUiState.Offline(requestId, noteKey)
+            return requestId
+        }
+
+        _uiState.value = HistoryUiState.Loading(requestId, noteKey)
+
+        loadJob = viewModelScope.launch {
+            val state = try {
+                when (val result = notesRepository.getRevisions(noteKey, maxRevisions)) {
+                    is RevisionsResult.Success -> {
+                        if (result.revisions.isEmpty()) {
+                            HistoryUiState.Empty(requestId, noteKey)
+                        } else {
+                            val revisionsList = ArrayList(result.revisions)
+                            val position = savedVersionIndex(revisionsList) ?: revisionsList.size
+                            HistoryUiState.Loaded(
+                                requestId = requestId,
+                                noteKey = noteKey,
+                                revisions = revisionsList,
+                                note = note,
+                                sliderPosition = position,
+                            )
+                        }
+                    }
+                    RevisionsResult.Failure,
+                    RevisionsResult.Timeout -> HistoryUiState.Error(requestId, noteKey)
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                HistoryUiState.Error(requestId, noteKey)
+            }
+
+            if (isActive && requestId == activeRequestId) {
+                if (state is HistoryUiState.Loaded) {
+                    revisions = state.revisions
+                    sliderPosition = state.sliderPosition
+                }
+                _uiState.value = state
+            }
+        }
+
+        return requestId
     }
 
-    fun isCurrentRequest(requestGeneration: Long): Boolean = requestGeneration == revisionsRequestGeneration
+    fun retry(): Long? {
+        val key = lastNoteKey ?: note?.simperiumKey ?: return null
+        val version = maxOf(lastNoteVersion, note?.safeVersion() ?: 0)
+        return loadHistory(key, version, lastMaxRevisions)
+    }
+
+    fun beginRevisionsRequest(): Long {
+        val requestId = ++requestSequence
+        activeRequestId = requestId
+        loadJob?.cancel()
+        loadJob = null
+        revisions = null
+        sliderPosition = null
+        val key = note?.simperiumKey ?: lastNoteKey.orEmpty()
+        _uiState.value = HistoryUiState.Loading(requestId, key)
+        return requestId
+    }
+
+    fun isCurrentRequest(requestGeneration: Long): Boolean = requestGeneration == activeRequestId
 
     fun onRevisionsResult(requestGeneration: Long, result: RevisionsResult) {
         if (!isCurrentRequest(requestGeneration)) {
             return
         }
 
-        if (result is RevisionsResult.Success) {
-            val currentNote = note ?: return
-            val revisionsList = ArrayList(result.revisions)
-            revisions = revisionsList
-            if (revisionsList.isNotEmpty()) {
-                val position = savedVersionIndex(revisionsList) ?: revisionsList.size
-                sliderPosition = position
-                _uiState.value = HistoryBottomSheetUiState.Loaded(
-                    note = currentNote,
-                    revisions = revisionsList,
-                    sliderPosition = position,
-                )
-            } else {
-                sliderPosition = null
-                _uiState.value = HistoryBottomSheetUiState.Loading
+        val key = note?.simperiumKey ?: lastNoteKey.orEmpty()
+        when (result) {
+            is RevisionsResult.Success -> {
+                val currentNote = note ?: return
+                val revisionsList = ArrayList(result.revisions)
+                revisions = revisionsList
+                if (revisionsList.isNotEmpty()) {
+                    val position = savedVersionIndex(revisionsList) ?: revisionsList.size
+                    sliderPosition = position
+                    _uiState.value = HistoryUiState.Loaded(
+                        requestId = requestGeneration,
+                        noteKey = key,
+                        revisions = revisionsList,
+                        note = currentNote,
+                        sliderPosition = position,
+                    )
+                } else {
+                    sliderPosition = null
+                    _uiState.value = HistoryUiState.Empty(requestGeneration, key)
+                }
             }
-        } else {
-            _uiState.value = HistoryBottomSheetUiState.Error
+            RevisionsResult.Failure,
+            RevisionsResult.Timeout -> {
+                _uiState.value = HistoryUiState.Error(requestGeneration, key)
+            }
         }
     }
 
@@ -114,9 +218,11 @@ class HistoryBottomSheetViewModel(
         val clamped = position.coerceIn(0, currentRevisions.size)
         sliderPosition = clamped
         saveSelectedVersion(currentRevisions.getOrNull(clamped))
-        _uiState.value = HistoryBottomSheetUiState.Loaded(
-            note = currentNote,
+        _uiState.value = HistoryUiState.Loaded(
+            requestId = activeRequestId ?: requestSequence,
+            noteKey = currentNote.simperiumKey,
             revisions = currentRevisions,
+            note = currentNote,
             sliderPosition = clamped,
         )
     }
@@ -132,16 +238,19 @@ class HistoryBottomSheetViewModel(
         }
 
         note = updatedNote
+        lastNoteVersion = maxOf(lastNoteVersion, updatedNote.safeVersion())
         val currentRevisions = revisions
-        if (currentRevisions == null) {
+        if (currentRevisions == null || currentRevisions.isEmpty()) {
             return true
         }
 
         val currentPosition = sliderPosition ?: currentRevisions.size
         val atNewestPosition = currentPosition == currentRevisions.size
-        _uiState.value = HistoryBottomSheetUiState.Loaded(
-            note = updatedNote,
+        _uiState.value = HistoryUiState.Loaded(
+            requestId = activeRequestId ?: requestSequence,
+            noteKey = updatedNote.simperiumKey,
             revisions = currentRevisions,
+            note = updatedNote,
             sliderPosition = currentPosition,
         )
         return atNewestPosition
@@ -152,23 +261,45 @@ class HistoryBottomSheetViewModel(
     }
 
     fun currentPreviewContent(): String? {
-        val state = _uiState.value as? HistoryBottomSheetUiState.Loaded ?: return null
+        val state = _uiState.value as? HistoryUiState.Loaded ?: return null
         val position = state.sliderPosition
         return if (position < state.revisions.size) {
             state.revisions[position].content
         } else {
-            state.note.content
+            (state.note ?: note)?.content
         }
+    }
+
+    fun cancel(requestId: Long) {
+        if (activeRequestId != requestId) {
+            return
+        }
+
+        invalidateRequest()
+        _uiState.value = HistoryUiState.Idle
     }
 
     fun onDismissed() {
         saveSelectedVersion(null)
         savedState[KEY_NOTE_KEY] = null
-        revisionsRequestGeneration++
+        invalidateRequest()
         revisions = null
         note = null
         sliderPosition = null
-        _uiState.value = HistoryBottomSheetUiState.Idle
+        _uiState.value = HistoryUiState.Idle
+    }
+
+    override fun onCleared() {
+        invalidateRequest()
+        _uiState.value = HistoryUiState.Idle
+        super.onCleared()
+    }
+
+    private fun invalidateRequest() {
+        requestSequence++
+        activeRequestId = null
+        loadJob?.cancel()
+        loadJob = null
     }
 
     // The date alone can fit several versions: a change of tags keeps it. The content itself can be too large to save.
@@ -186,20 +317,27 @@ class HistoryBottomSheetViewModel(
             .takeIf { it >= 0 }
     }
 
+    private fun Note.safeVersion(): Int = runCatching { version }.getOrDefault(0)
+
     companion object {
+        const val MAX_REVISIONS = 30
         private const val KEY_NOTE_KEY = "history_note_key"
         private const val KEY_VERSION_DATE = "history_version_date"
         private const val KEY_VERSION_CONTENT_HASH = "history_version_content_hash"
     }
 }
 
-sealed class HistoryBottomSheetUiState {
-    object Idle : HistoryBottomSheetUiState()
-    object Loading : HistoryBottomSheetUiState()
+sealed class HistoryUiState {
+    object Idle : HistoryUiState()
+    data class Loading(val requestId: Long, val noteKey: String) : HistoryUiState()
     data class Loaded(
-        val note: Note,
+        val requestId: Long,
+        val noteKey: String,
         val revisions: List<Note>,
-        val sliderPosition: Int,
-    ) : HistoryBottomSheetUiState()
-    object Error : HistoryBottomSheetUiState()
+        val note: Note? = null,
+        val sliderPosition: Int = revisions.size,
+    ) : HistoryUiState()
+    data class Empty(val requestId: Long, val noteKey: String) : HistoryUiState()
+    data class Offline(val requestId: Long, val noteKey: String) : HistoryUiState()
+    data class Error(val requestId: Long, val noteKey: String) : HistoryUiState()
 }

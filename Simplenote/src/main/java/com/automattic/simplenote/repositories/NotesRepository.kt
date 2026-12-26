@@ -111,6 +111,7 @@ sealed class NoteChange {
 sealed class RevisionsResult {
     data class Success(val revisions: List<Note>) : RevisionsResult()
     object Failure : RevisionsResult()
+    object Timeout : RevisionsResult()
 }
 
 sealed class NoteQueryResult {

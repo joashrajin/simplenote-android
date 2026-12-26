@@ -320,7 +320,7 @@ class NoteEditorFragment :
     @VisibleForTesting
     internal var mLinkifyDispatcher: CoroutineDispatcher = Dispatchers.Default
 
-    // Hides the history bottom sheet if no revisions are loaded
+    // Hides a rebuilt history bottom sheet if no revisions are loaded before timeout
     private val mHistoryTimeoutRunnable = Runnable {
         if (!isAdded) {
             return@Runnable
@@ -1360,7 +1360,6 @@ class NoteEditorFragment :
 
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryReloadRunnable)
-
         mHighlighter!!.stop()
         saveNote()
         saveTypedWhileReading()
@@ -1940,21 +1939,21 @@ class NoteEditorFragment :
             return
         }
 
-        if (mNote != null && hasOlderVersions(mNote!!)) {
+        if (mNote != null) {
             mContentEditText?.clearFocus()
             mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
-            mHistoryTimeoutHandler?.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
             showHistorySheet()
-        } else {
-            activity?.let { Toast.makeText(it, R.string.error_history, Toast.LENGTH_LONG).show() }
         }
     }
 
     // The open note can predate the sync of its own last save, which the bucket knows about.
-    private fun hasOlderVersions(note: Note): Boolean = note.version > 1 || try {
-        mNotesBucket.getKeyVersion(note.simperiumKey) > 1
-    } catch (exception: GhostMissingException) {
-        false
+    private fun latestNoteVersion(note: Note): Int {
+        val bucketVersion = try {
+            mNotesBucket.getKeyVersion(note.simperiumKey)
+        } catch (exception: GhostMissingException) {
+            0
+        }
+        return maxOf(note.version, bucketVersion)
     }
 
     fun showInfo() {
@@ -3471,13 +3470,7 @@ class NoteEditorFragment :
             stopReloadingHistory()
 
             val historyBottomSheet = HistoryBottomSheetDialog()
-            historyBottomSheet.show(parentFragmentManager, note)
-
-            // Request revisions for the current note
-            val revisionsRequestGeneration = historyViewModel!!.beginRevisionsRequest()
-            mNoteEditorStreams!!.getRevisions(note.simperiumKey, MAX_REVISIONS) { result ->
-                historyViewModel?.onRevisionsResult(revisionsRequestGeneration, result)
-            }
+            historyBottomSheet.show(parentFragmentManager, note, latestNoteVersion(note))
         }
     }
 
@@ -3498,7 +3491,7 @@ class NoteEditorFragment :
             return
         }
 
-        historyViewModel!!.resumeSession(note)
+        historyViewModel!!.resumeSession(note, latestNoteVersion(note))
         mHistoryTimeoutHandler!!.removeCallbacks(mHistoryTimeoutRunnable)
         mHistoryTimeoutHandler!!.postDelayed(mHistoryTimeoutRunnable, HISTORY_TIMEOUT)
         requestRevisionsOfRebuiltSheet()
@@ -3517,7 +3510,7 @@ class NoteEditorFragment :
         }
 
         val revisionsRequestGeneration = historyViewModel!!.beginRevisionsRequest()
-        mNoteEditorStreams!!.getRevisions(note.simperiumKey, MAX_REVISIONS) { result ->
+        mNoteEditorStreams!!.getRevisions(note.simperiumKey, HistoryBottomSheetViewModel.MAX_REVISIONS) { result ->
             if (!mIsReloadingHistory || !historyViewModel!!.isCurrentRequest(revisionsRequestGeneration)) {
                 return@getRevisions
             }
@@ -4205,7 +4198,6 @@ class NoteEditorFragment :
         private const val STATE_SHARE_SHEET_NOTE_KEY = "state_share_sheet_note_key"
         private const val AUTOSAVE_DELAY_MILLIS = 2000L
         private const val MIN_WIDTH_DP_FOR_CHIP_AND_UNDO_REDO = 480
-        private const val MAX_REVISIONS = 30
         private const val PUBLISH_TIMEOUT = 20000L
         private const val HISTORY_TIMEOUT = 10000L
         private const val HISTORY_RELOAD_DELAY = 500L

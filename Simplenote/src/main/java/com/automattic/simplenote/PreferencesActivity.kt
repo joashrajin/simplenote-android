@@ -29,19 +29,21 @@ class PreferencesActivity : ThemedAppCompatActivity() {
 
         val preferencesTag = "tag_preferences"
         val passcodeTag = "tag_passcode"
-        if (savedInstanceState == null) {
-            passcodePreferenceFragment = PasscodePreferenceFragmentCompat()
-
-            preferencesFragment = PreferencesFragment()
-            supportFragmentManager.beginTransaction()
-                .add(R.id.preferences_container, preferencesFragment, preferencesTag)
-                .add(R.id.preferences_container, passcodePreferenceFragment, passcodeTag)
-                .commit()
-        } else {
-            val fragmentManager = supportFragmentManager
-            preferencesFragment = fragmentManager.findFragmentByTag(preferencesTag) as PreferencesFragment
-            passcodePreferenceFragment =
-                fragmentManager.findFragmentByTag(passcodeTag) as PasscodePreferenceFragmentCompat
+        // Saved state may hold neither fragment, so it can't say whether to add them
+        val fragmentManager = supportFragmentManager
+        val savedPreferences = fragmentManager.findFragmentByTag(preferencesTag) as PreferencesFragment?
+        val savedPasscode = fragmentManager.findFragmentByTag(passcodeTag) as PasscodePreferenceFragmentCompat?
+        preferencesFragment = savedPreferences ?: PreferencesFragment()
+        passcodePreferenceFragment = savedPasscode ?: PasscodePreferenceFragmentCompat()
+        if (savedPreferences == null || savedPasscode == null) {
+            val transaction = fragmentManager.beginTransaction()
+            if (savedPreferences == null) {
+                transaction.add(R.id.preferences_container, preferencesFragment, preferencesTag)
+            }
+            if (savedPasscode == null) {
+                transaction.add(R.id.preferences_container, passcodePreferenceFragment, passcodeTag)
+            }
+            transaction.commit()
         }
 
         // Edge-to-edge comes from ThemedAppCompatActivity; wire this screen's insets.

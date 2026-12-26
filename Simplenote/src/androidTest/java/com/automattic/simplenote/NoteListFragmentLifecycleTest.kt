@@ -16,8 +16,6 @@ import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.viewmodels.NoteListViewModel
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
@@ -27,6 +25,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Pins the detach guard the refresh path has carried since the Phase 0 lifecycle fixes: a
@@ -123,7 +123,8 @@ class NoteListFragmentLifecycleTest {
 
     private class StubPreferencesRepository : PreferencesRepository {
         override suspend fun isAnalyticsEnabled(): Boolean = false
-        override suspend fun setAnalyticsEnabled(enabled: Boolean) = Unit
+        override fun setAnalyticsEnabled(enabled: Boolean) = Unit
+        override fun openAnalyticsChoice(): Boolean = true
         override fun analyticsEnabledSnapshot(): Boolean = false
         override suspend fun recentSearches(): List<String> = emptyList()
         override suspend fun addRecentSearch(query: String, index: Int) = Unit

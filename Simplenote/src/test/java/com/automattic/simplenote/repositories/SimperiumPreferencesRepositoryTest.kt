@@ -25,6 +25,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.Answers
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeastOnce
@@ -50,6 +51,9 @@ class SimperiumPreferencesRepositoryTest {
     fun setUp() {
         preferencesBucket = mock()
         sharedPreferences = mock()
+        whenever(sharedPreferences.getBoolean(eq(PrefUtils.PREF_ANALYTICS), any()))
+            .thenAnswer { invocation -> invocation.arguments[1] }
+        whenever(sharedPreferences.edit()).thenReturn(mock(defaultAnswer = Answers.RETURNS_SELF))
     }
 
     private fun repository() = SimperiumPreferencesRepository(
@@ -145,14 +149,12 @@ class SimperiumPreferencesRepositoryTest {
     }
 
     @Test
-    fun recentSearchesCreatesTheMissingPreferencesObject() = runTest {
+    fun recentSearchesCreatesNothingWhileThePreferencesObjectIsMissing() = runTest {
         whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY)).thenThrow(BucketObjectMissingException())
-        val created = preferencesObject()
-        whenever(preferencesBucket.newObject(PREFERENCES_OBJECT_KEY)).thenReturn(created)
 
         assertEquals(emptyList<String>(), repository().recentSearches())
-        verify(preferencesBucket).newObject(PREFERENCES_OBJECT_KEY)
-        verify(preferencesBucket).sync(created)
+        assertEquals(-1, repository().removeRecentSearch("alpha"))
+        verify(preferencesBucket, never()).newObject(any())
     }
 
     @Test
@@ -469,7 +471,7 @@ class SimperiumPreferencesRepositoryTest {
     }
 
     @Test
-    fun snapshotFallsBackToEnabledWhenNetworkRefreshFails() {
+    fun aMissingObjectEnablesByDefaultAndAFailedRefreshKeepsWhatWasKnown() {
         val preferences = storedPreferences()
         preferences.analyticsEnabled = false
         val repository = repository()
@@ -487,7 +489,7 @@ class SimperiumPreferencesRepositoryTest {
             .whenever(preferencesBucket)
             .get(PREFERENCES_OBJECT_KEY)
         listener.onNetworkChange(preferencesBucket, Bucket.ChangeType.INDEX, null)
-        assertTrue(repository.analyticsEnabledSnapshot())
+        assertFalse(repository.analyticsEnabledSnapshot())
     }
 
     @Test

@@ -34,6 +34,7 @@ import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
 import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.BrowserUtils
@@ -48,7 +49,6 @@ import com.google.android.material.snackbar.Snackbar
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
-import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
@@ -62,6 +62,9 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
 
     @Inject
     internal lateinit var mSimperium: Simperium
+
+    @Inject
+    internal lateinit var preferencesRepository: PreferencesRepository
 
     @Inject
     internal lateinit var notesRepository: NotesRepository
@@ -288,13 +291,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
 
         analyticsSwitch = requirePreference("pref_key_analytics_switch")
         analyticsSwitch.setOnPreferenceChangeListener { _, newValue ->
-            try {
-                val prefs = mPreferencesBucket.get(PREFERENCES_OBJECT_KEY)
-                prefs.analyticsEnabled = newValue as Boolean
-                prefs.save()
-            } catch (e: BucketObjectMissingException) {
-                e.printStackTrace()
-            }
+            preferencesRepository.setAnalyticsEnabled(newValue as Boolean)
             true
         }
 
@@ -651,18 +648,7 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     private fun updateAnalyticsSwitchState() {
-        try {
-            analyticsSwitch.isChecked = mPreferencesBucket.get(PREFERENCES_OBJECT_KEY).analyticsEnabled
-        } catch (e: BucketObjectMissingException) {
-            // The preferences object doesn't exist for this user yet, create it
-            try {
-                val prefs = mPreferencesBucket.newObject(PREFERENCES_OBJECT_KEY)
-                prefs.analyticsEnabled = true
-                prefs.save()
-            } catch (bucketObjectNameInvalid: BucketObjectNameInvalid) {
-                bucketObjectNameInvalid.printStackTrace()
-            }
-        }
+        analyticsSwitch.isChecked = preferencesRepository.openAnalyticsChoice()
     }
 
     private fun toast(

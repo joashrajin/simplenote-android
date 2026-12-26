@@ -13,6 +13,7 @@ import android.util.Log
 import androidx.annotation.IdRes
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
+import androidx.preference.PreferenceManager
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -342,11 +343,11 @@ class Simplenote : Application(), HeartbeatListener {
 
         @JvmStatic
         fun analyticsIsEnabled(): Boolean {
-            // Static callers can run before injection creates the buckets (or, in unit tests, without
-            // an application at all). Preserve the legacy pre-init default of enabled analytics.
-            val app = sInstance
-            if (app == null || !app.bucketsAreInitialized()) {
-                return true
+            // Static callers can run before injection creates the buckets, when only the choice kept on the
+            // device can be read, or, in unit tests, without an application at all.
+            val app = sInstance?.takeIf { it.baseContext != null } ?: return true
+            if (!app.bucketsAreInitialized()) {
+                return PrefUtils.keptAnalyticsChoice(PreferenceManager.getDefaultSharedPreferences(app))
             }
 
             return EntryPointAccessors.fromApplication(app, PreferencesEntryPoint::class.java)

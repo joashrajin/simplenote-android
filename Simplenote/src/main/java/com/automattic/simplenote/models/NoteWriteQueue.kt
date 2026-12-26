@@ -2,10 +2,12 @@ package com.automattic.simplenote.models
 
 import android.database.CursorIndexOutOfBoundsException
 import android.database.sqlite.SQLiteBlobTooBigException
+import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.util.Log
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.carryEdits
+import com.automattic.simplenote.utils.database
 import com.automattic.simplenote.utils.withEntryChanges
 import com.simperium.client.Bucket
 import com.simperium.client.Bucket.ChangeType
@@ -448,7 +450,7 @@ fun Bucket<Note>.getNewest(key: String): Note =
 fun Bucket<Note>.anyNote(query: Query<Note>, isWanted: (Note) -> Boolean): Boolean {
     // Before the query, so that a save stored in between is in one of the two.
     val unstored = (schema as? Note.Schema)?.writeQueue?.allNewest().orEmpty()
-    return unstored.any(isWanted) || query.readAll(isWanted).isNotEmpty()
+    return unstored.any(isWanted) || readAll(query, isWanted).notes.isNotEmpty()
 }
 
 /** How often the bucket was emptied, which logging out does. */
@@ -460,20 +462,22 @@ val Bucket<Note>.resetCount: Int
  * [includeUnstored] also of those that are only wanted since a save that isn't stored yet. The notes are all read
  * before the first change, which can take a note out of the query. A note deleted meanwhile is skipped, and so is one
  * that isn't [isStillWanted] just before its change. Returns false if the bucket was emptied meanwhile: the notes left
- * belong to the account that is gone.
+ * belong to the account that is gone. A note too long to read is left as it is, and its key goes to [onUnreadable].
  */
 fun Bucket<Note>.changeNotes(
     query: Query<Note>,
     includeUnstored: Boolean,
     isWanted: (Note) -> Boolean,
     isStillWanted: (Note) -> Boolean = isWanted,
+    onUnreadable: (String) -> Unit = {},
     change: (Note) -> Unit,
 ): Boolean {
     val queue = (schema as? Note.Schema)?.writeQueue
     val resetCount = queue?.resetCount
     // Before the query, so that a save stored in between is in one of the two.
     val unstored = if (includeUnstored) queue?.allNewest().orEmpty().filter(isWanted) else emptyList()
-    val notes = (unstored + query.readAll(isWanted)).distinctBy { it.simperiumKey }
+    val read = readAll(query, isWanted)
+    val notes = (unstored + read.notes).distinctBy { it.simperiumKey }
     // The bucket finds these in a query but can't get them, so they are no sign of a deleted note.
     val keysWithoutGhost = notes.filter { it.isNew && !containsKey(it.simperiumKey) }.map { it.simperiumKey }.toSet()
 
@@ -492,26 +496,100 @@ fun Bucket<Note>.changeNotes(
         newest?.takeIf(isStillWanted)?.let(change)
     }
 
+    for (key in read.unreadable) {
+        if (queue?.resetCount != resetCount) {
+            return false
+        }
+
+        onUnreadable(key)
+    }
+
     return queue?.resetCount == resetCount
 }
 
+private class ReadNotes(val notes: List<Note>, val unreadable: List<String>)
+
 /** The notes of every row that [isWanted]. */
-private fun Query<Note>.readAll(isWanted: (Note) -> Boolean): List<Note> {
+private fun Bucket<Note>.readAll(query: Query<Note>, isWanted: (Note) -> Boolean): ReadNotes {
     val notes = LinkedHashMap<String, Note>()
+    var database: SQLiteDatabase? = null
 
-    readAgainWhileRowsChange {
-        execute().use { cursor ->
-            while (cursor.moveToNext()) {
-                val note = cursor.getObject()
+    try {
+        readAgainWhileRowsChange {
+            query.execute().use { cursor ->
+                database = cursor.database()
 
-                if (isWanted(note)) {
-                    notes[note.simperiumKey] = note
+                try {
+                    while (cursor.moveToNext()) {
+                        val note = cursor.getObject()
+
+                        if (isWanted(note)) {
+                            notes[note.simperiumKey] = note
+                        }
+                    }
+                } catch (exception: IllegalStateException) {
+                    // Android 8.1 and older say this for a row too long, which reading again doesn't help.
+                    if (exception.message?.startsWith("Couldn't read row ") != true) throw exception
+                    throw SQLiteBlobTooBigException(exception.message)
+                }
+
+                // They can also fail to move to such a row, which ends the loop before the last one.
+                if (database != null && !cursor.isAfterLast) {
+                    throw SQLiteBlobTooBigException("A row the cursor can't move to")
                 }
             }
         }
+    } catch (exception: SQLiteBlobTooBigException) {
+        return readOneByOne(database ?: throw exception, isWanted)
     }
 
-    return notes.values.toList()
+    return ReadNotes(notes.values.toList(), emptyList())
+}
+
+/** [readAll] without the query, which fails as a whole on one note too long to read: every note by its key. */
+private fun Bucket<Note>.readOneByOne(database: SQLiteDatabase, isWanted: (Note) -> Boolean): ReadNotes {
+    val keys = database.rawQuery("SELECT key FROM objects WHERE bucket = ?", arrayOf(name)).use { cursor ->
+        buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+    }
+    val notes = ArrayList<Note>()
+    val unreadable = ArrayList<String>()
+
+    for (key in keys) {
+        var isRead = false
+        val note = nullIfTooLong { getIfStored(database, key).also { isRead = true } }
+
+        if (!isRead) {
+            Log.w("NoteWriteQueue", "A note is too long to read")
+            unreadable.add(key)
+        } else if (note != null && isWanted(note)) {
+            notes.add(note)
+        }
+    }
+
+    return ReadNotes(notes, unreadable)
+}
+
+/** The stored note, or null if there is none. */
+private fun Bucket<Note>.getIfStored(database: SQLiteDatabase, key: String): Note? = try {
+    get(key)
+} catch (_: BucketObjectMissingException) {
+    // The bucket also says this of a note without a synced copy, and of one too long to read.
+    database.rawQuery("SELECT data FROM objects WHERE bucket = ? AND key = ?", arrayOf(name, key)).use {
+        if (it.count == 0) {
+            null
+        } else {
+            if (!it.moveToFirst()) throw SQLiteBlobTooBigException("A row the cursor can't move to")
+            schema.buildWithDefaults(key, JSONObject(it.getString(0))).also { note -> note.setBucket(this) }
+        }
+    }
+}
+
+/** Whether the stored note is in the trash, as the index that queries go by has it. Reads nothing of the note. */
+internal fun Bucket<Note>.isIndexedAsTrashed(key: String): Boolean = query().execute().use { cursor ->
+    cursor.database()?.rawQuery(
+        "SELECT 1 FROM indexes WHERE bucket = ? AND key = ? AND name = ? AND value = 1",
+        arrayOf(name, key, Note.DELETED_PROPERTY)
+    )?.use { it.count > 0 } == true
 }
 
 /** Calls [read], which must run its query itself, until no other write fails it: see [isCausedByChangedRows]. */

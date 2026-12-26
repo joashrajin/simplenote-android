@@ -11,6 +11,7 @@ import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.Syncable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -21,7 +22,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.argThat
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -159,6 +162,104 @@ class NotesChangedInBulkTest {
         fixture.pool.runAll()
         assertTrue(tagsRepository.isTagOnNotes(workTag()))
     }
+
+    @Test
+    fun emptyingTheTrashDeletesANoteTooLongToReadAndNoNoteOutsideTheTrash() = runTest {
+        addLongNote("long") { isDeleted = true }
+        addLongNote("longKept")
+        fixture.addSyncedNote("trashed", "trashed") { isDeleted = true }
+        fixture.addSyncedNote("kept", "kept")
+        fixture.pool.holds = false
+
+        notesRepository().emptyTrash()
+
+        assertEquals(listOf("kept", "longKept"), storedKeys())
+        verify(fixture.channel).queueLocalDeletion(argThat<Syncable> { simperiumKey == "long" })
+    }
+
+    @Test
+    fun aSyncedNoteTooLongToReadIsDeletedAndCanStillBeSentAsDeleted() = runTest {
+        addLongNote("long") { isDeleted = true }
+        fixture.ghosts.tooLong = "long"
+        fixture.addSyncedNote("trashed", "trashed") { isDeleted = true }
+        fixture.pool.holds = false
+
+        notesRepository().emptyTrash()
+
+        assertEquals(emptyList<String>(), storedKeys())
+        // What Simperium reads to send the delete.
+        assertEquals("long", fixture.bucket.getObjectOrBackup("long").simperiumKey)
+        assertEquals(0, fixture.bucket.getGhost("long").version)
+    }
+
+    @Test
+    fun aNoteTooLongToReadThatIsRestoredMeanwhileIsNotDeleted() = runTest {
+        addLongNote("long") { isDeleted = true }
+        fixture.ghosts.beforeRead = {
+            fixture.database!!.execSQL("UPDATE indexes SET value = 0 WHERE key = 'long' AND name = 'deleted'")
+        }
+        fixture.pool.holds = false
+
+        notesRepository().emptyTrash()
+
+        assertEquals(listOf("long"), storedKeys())
+    }
+
+    @Test
+    fun deletingATagLeavesItOnlyOnANoteTooLongToRead() = runTest {
+        addLongNote("long") { tags = listOf("work") }
+        fixture.addSyncedNote("short", "short") { tags = listOf("work", "keep") }
+        fixture.pool.holds = false
+
+        tagsRepository.deleteTag(workTag())
+
+        assertEquals(listOf("keep"), fixture.bucket.get("short").tags)
+        assertEquals(listOf("long", "short"), storedKeys())
+    }
+
+    @Test
+    fun renamingATagWithAnAccentRenamesItPastANoteTooLongToRead() = runTest {
+        whenever(tagsBucket.getObject(TagUtils.hashTag("school"))).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(TagUtils.hashTag("school"))).thenReturn(mock())
+        addLongNote("long")
+        fixture.addSyncedNote("short", "short") { tags = listOf("E\u0301cole") }
+        fixture.pool.holds = false
+
+        assertTrue(tagsRepository.renameTag("school", tag("\u00c9cole")))
+
+        assertEquals(listOf("school"), fixture.bucket.get("short").tags)
+    }
+
+    @Test
+    fun aTagIsFoundOnANoteBehindOneTooLongToRead() = runTest {
+        addLongNote("long") { tags = listOf("work") }
+        fixture.addSyncedNote("short", "short") { tags = listOf("work") }
+
+        assertTrue(tagsRepository.isTagOnNotes(workTag()))
+    }
+
+    // Android 8.1 throws this when a cursor can't hold a row, and may also just not move to it.
+    @Test
+    fun emptyingTheTrashGoesOnPastARowAndroid81CannotRead() = runTest {
+        for (stopsShort in listOf(false, true)) {
+            fixture.addSyncedNote("first$stopsShort", "first") { isDeleted = true }
+            fixture.addSyncedNote("second$stopsShort", "second") { isDeleted = true }
+            fixture.pool.holds = false
+            fixture.searchAsOnAndroid81(stopsShort)
+
+            notesRepository().emptyTrash()
+
+            assertEquals("stops short: $stopsShort", emptyList<String>(), storedKeys())
+        }
+    }
+
+    private fun addLongNote(key: String, change: Note.() -> Unit = {}) =
+        fixture.addSyncedNote(key, "x".repeat(3_000_000), change)
+
+    private fun storedKeys(): List<String> =
+        fixture.database!!.rawQuery("SELECT key FROM objects ORDER BY key", null).use {
+            buildList { while (it.moveToNext()) add(it.getString(0)) }
+        }
 
     private fun notesRepository() =
         SimperiumNotesRepository(fixture.bucket, SearchQueryBuilder(), coroutinesTestRule.testDispatcher)

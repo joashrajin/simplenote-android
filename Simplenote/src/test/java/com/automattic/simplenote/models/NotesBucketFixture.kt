@@ -2,6 +2,8 @@ package com.automattic.simplenote.models
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.database.CursorWrapper
+import android.database.sqlite.SQLiteBlobTooBigException
 import android.database.sqlite.SQLiteDatabase
 import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.SimperiumBuckets
@@ -10,16 +12,20 @@ import com.simperium.android.PersistentStore
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketSchema
+import com.simperium.client.ClientFactory
 import com.simperium.client.Ghost
 import com.simperium.client.GhostMissingException
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.Query
 import com.simperium.client.User
+import com.simperium.storage.StorageProvider
 import com.simperium.storage.StorageProvider.BucketStore
 import org.json.JSONObject
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
+import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.Executor
 
 /**
@@ -28,7 +34,7 @@ import java.util.concurrent.Executor
  * notes are in Simperium's own SQLite store instead, and [store] is unused. [backgroundWrites] guards the bucket as in
  * the app.
  */
-class NotesBucketFixture(database: SQLiteDatabase? = null, backgroundWrites: BackgroundWrites = BackgroundWrites()) {
+class NotesBucketFixture(val database: SQLiteDatabase? = null, backgroundWrites: BackgroundWrites = BackgroundWrites()) {
     val pool = HeldPool()
     val store = NoteStore()
     val ghosts = GhostStore()
@@ -45,9 +51,13 @@ class NotesBucketFixture(database: SQLiteDatabase? = null, backgroundWrites: Bac
         whenever(simperium.bucket(any<Note.Schema>())).thenAnswer { call ->
             val schema = call.getArgument<Note.Schema>(0)
             store.schema = schema
-            bucketStore = backgroundWrites.guard(
+            val stores = mock<StorageProvider>()
+            whenever(stores.createStore(Note.BUCKET_NAME, schema)).thenReturn(
                 database?.let { PersistentStore(it).createStore(Note.BUCKET_NAME, schema) } ?: store
             )
+            // Through the factory, as in the app, so that the guard knows the store by its bucket's name.
+            val factory = mock<ClientFactory> { on { buildStorageProvider() } doReturn stores }
+            bucketStore = backgroundWrites.guard(factory).buildStorageProvider().createStore(Note.BUCKET_NAME, schema)
             Bucket(
                 backgroundWrites.guard(pool),
                 Note.BUCKET_NAME,
@@ -74,6 +84,24 @@ class NotesBucketFixture(database: SQLiteDatabase? = null, backgroundWrites: Bac
         val json = note.properties.toString()
         ghosts.saveGhost(bucket, Ghost(key, 1, JSONObject(json)))
         bucketStore.save(note, key, json, bucket.schema.indexesFor(note))
+    }
+
+    /** Makes the store's queries fail at their first row, or with [stopsShort] end there, as Android 8.1's can. */
+    fun searchAsOnAndroid81(stopsShort: Boolean) {
+        val storage = ReflectionHelpers.getField<BucketStore<Note>>(bucket, "mStorage")
+        ReflectionHelpers.setField(bucket, "mStorage", object : BucketStore<Note> by storage {
+            override fun search(query: Query<Note>?): Bucket.ObjectCursor<Note> {
+                val rows = storage.search(query)
+                return object : CursorWrapper(rows), Bucket.ObjectCursor<Note> {
+                    override fun getSimperiumKey(): String = rows.simperiumKey
+
+                    override fun moveToNext() = !stopsShort && rows.moveToNext()
+
+                    override fun getObject(): Note =
+                        throw IllegalStateException("Couldn't read row 1, col 3 from CursorWindow.")
+                }
+            }
+        })
     }
 
     fun storedContent(key: String): String? = store.rows[key]?.let { JSONObject(it).getString(Note.CONTENT_PROPERTY) }
@@ -149,6 +177,9 @@ class NotesBucketFixture(database: SQLiteDatabase? = null, backgroundWrites: Bac
         /** Runs before each read of a ghost. A cursor reads one for each of its notes. */
         var beforeRead: () -> Unit = {}
 
+        /** A note whose synced copy is longer than a cursor window, which the in-memory store has to pretend. */
+        var tooLong: String? = null
+
         /** Runs at the end of each write of a ghost. */
         var afterSave: () -> Unit = {}
 
@@ -164,6 +195,7 @@ class NotesBucketFixture(database: SQLiteDatabase? = null, backgroundWrites: Bac
         override fun hasGhost(bucket: Bucket<*>?, key: String) = key in ghosts
         override fun getGhost(bucket: Bucket<*>?, key: String): Ghost {
             beforeRead()
+            if (key == tooLong) throw SQLiteBlobTooBigException()
             return ghosts[key] ?: throw GhostMissingException()
         }
 

@@ -708,7 +708,11 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
 
         override fun deleteGhost(bucket: Bucket<*>?, key: String?) {
-            if (key != null) noteDropped(key)
+            if (key != null) {
+                noteDropped(key)
+                // A note made again under this key counts its versions from the start.
+                ownChanges.remove(bucket?.name.orEmpty() to key)
+            }
             writeUnlessLoggedOut {
                 val delete = { ghosts.deleteGhost(bucket, key) }
                 if (isServerWrite()) storedFromServer(bucket?.name, delete) else wroteWithRoom(delete)

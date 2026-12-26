@@ -414,6 +414,30 @@ class FullStorageSyncTest {
     }
 
     @Test
+    fun whatIsRememberedOfAnAnswerGoesWithItsNote() {
+        startWithSyncedNote("A")
+        save("A2")
+        app.assertSyncedWith(ACCOUNT)
+        failing.add("synced copy")
+        push(OTHER_KEY, "elsewhere")
+        app.waitFor(Duration.ofSeconds(1))
+        // Deleted for good on another device, and made again there.
+        server.await {
+            val account = server.account(ACCOUNT)
+            server.change(account, "note", KEY, null)
+            server.change(account, "note", KEY, JSONObject().put("content", "B1").put("deleted", false))
+            server.change(account, "note", KEY, JSONObject().put("content", "B2").put("deleted", false))
+        }
+        failing.clear()
+        app.waitFor(Duration.ofSeconds(31))
+        app.waitFor(Duration.ofSeconds(8))
+
+        app.waitUntil("the other note arrives") { app.content(notes(), OTHER_KEY) == "elsewhere" }
+        app.assertSyncedWith(ACCOUNT)
+        assertEquals("B2", app.content(notes(), KEY))
+    }
+
+    @Test
     fun ourOwnChangeOnTopOfAnotherDevicesIsNotMergedInAgain() {
         startWithSyncedNote("Title\n\nList")
         server.transformsOldChanges = true
@@ -620,6 +644,15 @@ class FullStorageSyncTest {
         notes().newObject(key).apply { this.content = content }.save()
         app.waitUntil("$key reaches the server") { serverContent(key) == content }
         app.assertSyncedWith(ACCOUNT)
+    }
+
+    // Another device's new note, which arrives at once.
+    private fun push(key: String, content: String) {
+        val change = server.await {
+            val data = JSONObject().put("content", content).put("deleted", false)
+            server.change(server.account(ACCOUNT), "note", key, data)
+        }
+        server.push(server.account(ACCOUNT), "note", change)
     }
 
     private fun changeElsewhere(content: String, key: String = KEY) = server.await {

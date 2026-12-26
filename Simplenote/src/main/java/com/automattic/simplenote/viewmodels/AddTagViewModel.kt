@@ -96,6 +96,12 @@ class AddTagViewModel @Inject constructor(
         _event.postValue(Event.START)
     }
 
+    fun reset() {
+        validationJob?.cancel()
+        latestTagName = null
+        _uiState.value = UiState("")
+    }
+
     fun close() {
         _event.postValue(Event.CLOSE)
     }

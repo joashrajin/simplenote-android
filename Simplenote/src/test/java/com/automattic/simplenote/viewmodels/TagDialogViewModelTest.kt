@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -305,8 +307,8 @@ class TagDialogViewModelTest {
             renameCalls++
             return renameGates.removeFirstOrNull()?.await() ?: renameGate?.await() ?: true
         }
-        override suspend fun allTags(): List<TagItem> = emptyList()
-        override suspend fun searchTags(query: String): List<TagItem> = emptyList()
+        override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = emptyList()
+        override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> = emptyList()
         override fun navigationTags(sortAlphabetically: Boolean): Flow<List<Tag>> = emptyFlow()
         override suspend fun suggestTags(query: String): List<String> = emptyList()
         override suspend fun deleteTag(tag: Tag) = Unit

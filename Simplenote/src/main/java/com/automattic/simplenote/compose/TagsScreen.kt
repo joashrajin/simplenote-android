@@ -1,5 +1,6 @@
 package com.automattic.simplenote.compose
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,9 +11,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,13 +29,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.automattic.simplenote.R
 import com.automattic.simplenote.models.TagItem
+import com.automattic.simplenote.viewmodels.TagDialogEvent
 import com.automattic.simplenote.viewmodels.TagsViewModel
 import kotlinx.coroutines.delay
 
@@ -45,8 +58,7 @@ private const val DISABLED_ALPHA = 0.38f
  * Rendering is a pure function of [TagsViewModel.uiState] (consumed via `observeAsState()`);
  * clicks call straight into the same ViewModel entry points the View world used. Events
  * ([TagsViewModel.event]) stay observed in [com.automattic.simplenote.TagsActivity], which owns
- * the toasts, finish, AddTagActivity navigation, the rename DialogFragment, and the
- * delete-confirmation dialog's visibility.
+ * the toasts, finish, and visibility of the Compose Add, Rename, and Delete tag dialogs.
  *
  * Insets: the hosting activity still goes edge to edge through ThemedAppCompatActivity
  * (SystemBarUtils.applyEdgeToEdge); the Scaffold consumes [WindowInsets.safeDrawing], which
@@ -94,6 +106,169 @@ fun TagsScreen(viewModel: TagsViewModel) {
             )
         }
     }
+}
+
+/**
+ * Material 3 Compose add-tag dialog with inline validation and plain-text IME Done submission.
+ */
+@Composable
+fun AddTagDialog(
+    tagName: String,
+    @StringRes errorMsg: Int?,
+    onTagNameChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var localTagName by remember { mutableStateOf(tagName) }
+    LaunchedEffect(tagName) { localTagName = tagName }
+    val canSave = localTagName.isNotEmpty() && errorMsg == null
+    val focusRequester = remember { FocusRequester() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.add_tag)) },
+        text = {
+            OutlinedTextField(
+                value = localTagName,
+                onValueChange = { updated ->
+                    localTagName = updated
+                    onTagNameChange(updated)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                label = { Text(stringResource(R.string.tag_name)) },
+                isError = errorMsg != null,
+                supportingText = errorMsg?.let { errorRes ->
+                    { Text(stringResource(errorRes)) }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (canSave) {
+                            onSave()
+                        }
+                    },
+                ),
+            )
+            LaunchedEffect(Unit) { focusRequester.requestFocus() }
+        },
+        confirmButton = {
+            TextButton(onClick = onSave, enabled = canSave) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}
+
+/**
+ * Material 3 Compose rename-tag dialog with inline validation, plain-text IME Done submission,
+ * and an in-dialog conflict merge confirmation state.
+ */
+@Composable
+fun RenameTagDialog(
+    tagName: String,
+    @StringRes errorMsg: Int?,
+    conflict: TagDialogEvent.ConflictEvent?,
+    onTagNameChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onConfirmMerge: () -> Unit,
+    onBackFromConflict: () -> Unit,
+    onDismiss: () -> Unit,
+    isRenaming: Boolean = false,
+) {
+    if (conflict != null) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.dialog_tag_conflict_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.dialog_tag_conflict_message,
+                        conflict.canonicalTagName,
+                        conflict.oldTagName,
+                        conflict.canonicalTagName,
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmMerge, enabled = !isRenaming) {
+                    Text(stringResource(R.string.dialog_tag_conflict_button_positive))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onBackFromConflict, enabled = !isRenaming) {
+                    Text(stringResource(R.string.back))
+                }
+            },
+        )
+        return
+    }
+
+    val canSave = errorMsg == null && !isRenaming
+    val focusRequester = remember { FocusRequester() }
+    var textFieldValue by remember {
+        mutableStateOf(TextFieldValue(text = tagName, selection = TextRange(tagName.length)))
+    }
+    if (textFieldValue.text != tagName) {
+        textFieldValue = TextFieldValue(text = tagName, selection = TextRange(tagName.length))
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.rename_tag)) },
+        text = {
+            OutlinedTextField(
+                value = textFieldValue,
+                onValueChange = { updated ->
+                    textFieldValue = updated
+                    if (updated.text != tagName) {
+                        onTagNameChange(updated.text)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                label = { Text(stringResource(R.string.tag_name)) },
+                isError = errorMsg != null,
+                supportingText = errorMsg?.let { errorRes ->
+                    { Text(stringResource(errorRes)) }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (canSave) {
+                            onSave()
+                        }
+                    },
+                ),
+            )
+            LaunchedEffect(Unit) { focusRequester.requestFocus() }
+        },
+        confirmButton = {
+            TextButton(onClick = onSave, enabled = canSave) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
 }
 
 /**

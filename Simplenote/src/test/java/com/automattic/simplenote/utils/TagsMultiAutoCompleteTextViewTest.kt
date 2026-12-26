@@ -12,13 +12,13 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
-import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.R
 import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.utils.TagsMultiAutoCompleteTextView.OnTagAddedListener
 import com.simperium.client.Bucket
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,16 +60,19 @@ class TagsMultiAutoCompleteTextViewTest {
     }
 
     @Test
-    fun tooLongTagTrimsTextAndShowsErrorDialog() {
+    fun tooLongTagTrimsTextAndDelegatesToListenerWithoutBlockingDialog() {
+        val listener = mock<OnTagAddedListener>()
         val longTag = "a".repeat(MAX_ENCODED_TAG_LENGTH + 1)
         val input = createPlainInput(" $longTag")
+        input.setOnTagAddedListener(listener)
 
         assertTrue(input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
 
         assertEquals(longTag, input.text.toString())
         assertEquals(longTag.length, input.selectionEnd)
+        verify(listener).onTagAdded(longTag)
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue((ShadowDialog.getLatestDialog() as AlertDialog).isShowing)
+        assertNull(ShadowDialog.getLatestDialog())
     }
 
     @Test

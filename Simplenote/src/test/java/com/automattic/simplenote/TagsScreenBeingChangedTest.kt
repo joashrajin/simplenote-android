@@ -37,7 +37,7 @@ class TagsScreenBeingChangedTest {
     fun onlyTheRowsOfTagsBeingChangedAreDisabled() {
         val tagsBeingChanged = MutableStateFlow(setOf("work"))
         val repository = object : TagsRepository by ScreenshotTagsRepository() {
-            override suspend fun allTags() = listOf(TagItem(tag("home"), 2), TagItem(tag("work"), 400))
+            override suspend fun allTags(sortAlphabetically: Boolean) = listOf(TagItem(tag("home"), 2), TagItem(tag("work"), 400))
 
             override fun tagsBeingChanged(): Flow<Set<String>> = tagsBeingChanged
         }

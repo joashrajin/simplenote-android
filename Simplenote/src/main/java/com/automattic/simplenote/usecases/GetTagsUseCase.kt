@@ -17,13 +17,13 @@ class GetTagsUseCase @Inject constructor(
     private val collaboratorsRepository: CollaboratorsRepository
 ) {
 
-    suspend fun allTags(): List<TagItem> {
-        return tagsRepository.allTags()
+    suspend fun allTags(sortAlphabetically: Boolean = false): List<TagItem> {
+        return tagsRepository.allTags(sortAlphabetically)
             .filter { tagItem -> !collaboratorsRepository.isValidCollaborator(tagItem.tag.name) }
     }
 
-    suspend fun searchTags(query: String): List<TagItem> {
-        return tagsRepository.searchTags(query)
+    suspend fun searchTags(query: String, sortAlphabetically: Boolean = false): List<TagItem> {
+        return tagsRepository.searchTags(query, sortAlphabetically)
             .filter { tagItem -> !collaboratorsRepository.isValidCollaborator(tagItem.tag.name) }
     }
 

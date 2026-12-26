@@ -24,7 +24,6 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
-import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 
@@ -73,8 +72,8 @@ class TagsViewModelSearchTest {
         val firstDeferred = CompletableDeferred<List<TagItem>>()
         val secondDeferred = CompletableDeferred<List<TagItem>>()
         val fakeRepo = object : TagsRepository by tagsRepository {
-            override suspend fun allTags(): List<TagItem> = allTags
-            override suspend fun searchTags(query: String): List<TagItem> = when (query) {
+            override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = allTags
+            override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> = when (query) {
                 "a" -> firstDeferred.await()
                 "be" -> secondDeferred.await()
                 else -> emptyList()
@@ -110,8 +109,9 @@ class TagsViewModelSearchTest {
     fun closeSearchReloadsFullTagListAndDropsPendingSearch() = runTest {
         val pendingSearch = CompletableDeferred<List<TagItem>>()
         val fakeRepo = object : TagsRepository by tagsRepository {
-            override suspend fun allTags(): List<TagItem> = allTags
-            override suspend fun searchTags(query: String): List<TagItem> = pendingSearch.await()
+            override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = allTags
+            override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> =
+                pendingSearch.await()
         }
         val localStore = ViewModelStore()
         try {
@@ -142,8 +142,8 @@ class TagsViewModelSearchTest {
         val tagsFlow = MutableSharedFlow<Boolean>()
         var searchResults = listOf(alpha)
         val fakeRepo = object : TagsRepository by tagsRepository {
-            override suspend fun allTags(): List<TagItem> = allTags
-            override suspend fun searchTags(query: String): List<TagItem> = searchResults
+            override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = allTags
+            override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> = searchResults
             override suspend fun tagsChanged() = tagsFlow
             override fun tagsBeingChanged() = emptyFlow<Set<String>>()
         }
@@ -180,12 +180,12 @@ class TagsViewModelSearchTest {
         var allTagsCalls = 0
         var searchTagsCalls = 0
         val fakeRepo = object : TagsRepository by tagsRepository {
-            override suspend fun allTags(): List<TagItem> {
+            override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> {
                 allTagsCalls++
                 return allTags
             }
 
-            override suspend fun searchTags(query: String): List<TagItem> {
+            override suspend fun searchTags(query: String, sortAlphabetically: Boolean): List<TagItem> {
                 searchTagsCalls++
                 return emptyList()
             }
@@ -240,7 +240,7 @@ class TagsViewModelSearchTest {
         val secondReload = CompletableDeferred<List<TagItem>>()
         var allTagsCalls = 0
         val fakeRepo = object : TagsRepository by tagsRepository {
-            override suspend fun allTags(): List<TagItem> {
+            override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> {
                 return when (++allTagsCalls) {
                     1 -> allTags
                     2 -> firstReload.await()
@@ -289,7 +289,7 @@ class TagsViewModelSearchTest {
     fun comingBackToTheScreenReadsTheCountsAgain() = runTest {
         var counted = listOf(alpha)
         val fakeRepo = object : TagsRepository by tagsRepository {
-            override suspend fun allTags(): List<TagItem> = counted
+            override suspend fun allTags(sortAlphabetically: Boolean): List<TagItem> = counted
 
             override suspend fun tagsChanged(): Flow<Boolean> = emptyFlow()
         }

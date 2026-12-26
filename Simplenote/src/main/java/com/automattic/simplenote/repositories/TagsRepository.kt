@@ -24,8 +24,8 @@ interface TagsRepository {
      * is still listed although its notes have moved on, and the new one can be listed without a note count.
      */
     fun tagsBeingChanged(): Flow<Set<String>> = flowOf(emptySet())
-    suspend fun allTags(): List<TagItem>
-    suspend fun searchTags(query: String): List<TagItem>
+    suspend fun allTags(sortAlphabetically: Boolean = false): List<TagItem>
+    suspend fun searchTags(query: String, sortAlphabetically: Boolean = false): List<TagItem>
 
     /**
      * Emits an initial navigation-drawer snapshot in manual or alphabetical order, followed by

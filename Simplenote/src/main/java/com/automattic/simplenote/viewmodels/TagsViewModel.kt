@@ -30,17 +30,26 @@ class TagsViewModel @Inject constructor(
     private var jobUiState: Job? = null
     private var tagsBeingChanged = emptySet<String>()
     private var activeSearchQuery: String? = null
+    private var sortAlphabetically = false
     private var pendingSearchUpdate = false
     private var uiStateSequence = 0L
     private var cachedAllTags: List<TagItem>? = null
     private var refreshInFlight = false
     private var wasAway = false
 
-    fun start() {
+    fun start(sortAlphabetically: Boolean = false) {
         wasAway = false
+        this.sortAlphabetically = sortAlphabetically
         activeSearchQuery = null
         pendingSearchUpdate = false
         requestUiState(forceRefresh = true)
+    }
+
+    fun updateSortOrder(sortAlphabetically: Boolean) {
+        if (this.sortAlphabetically != sortAlphabetically) {
+            this.sortAlphabetically = sortAlphabetically
+            requestUiState(forceRefresh = true)
+        }
     }
 
     fun startListeningTagChanges() {
@@ -78,6 +87,7 @@ class TagsViewModel @Inject constructor(
     private fun requestUiState(searchUpdate: Boolean = false, forceRefresh: Boolean = false) {
         pendingSearchUpdate = pendingSearchUpdate || searchUpdate
         val searchQuery = activeSearchQuery
+        val sortAlpha = sortAlphabetically
         val cachedSnapshot = cachedAllTags
         if (!forceRefresh && !refreshInFlight && cachedSnapshot != null) {
             jobUiState?.cancel()
@@ -100,11 +110,11 @@ class TagsViewModel @Inject constructor(
         jobUiState = viewModelScope.launch {
             try {
                 val tagItems = if (shouldRefreshSnapshot) {
-                    val allTags = getTagsUseCase.allTags()
+                    val allTags = getTagsUseCase.allTags(sortAlpha)
                     cachedAllTags = allTags
                     if (searchQuery == null) allTags else filterTagItems(allTags, searchQuery)
                 } else {
-                    getTagsUseCase.searchTags(searchQuery)
+                    getTagsUseCase.searchTags(searchQuery, sortAlpha)
                 }
 
                 if (sequence == uiStateSequence) {

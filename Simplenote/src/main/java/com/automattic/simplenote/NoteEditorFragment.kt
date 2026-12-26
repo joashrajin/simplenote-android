@@ -4055,16 +4055,13 @@ class NoteEditorFragment :
     private fun setChips(tags: List<String>) {
         mTagPadding!!.visibility = if (tags.isNotEmpty()) View.VISIBLE else View.GONE
         mTagChips!!.visibility = if (tags.isNotEmpty()) View.VISIBLE else View.GONE
-        mTagChips!!.setSingleSelection(true)
         mTagChips!!.removeAllViews()
 
         for (tag in tags) {
             val chip = layoutInflater.inflate(R.layout.tag_chip, mTagChips, false) as Chip
             chip.text = tag
-            chip.setCheckedIcon(null)
-            chip.setCloseIconVisible(false)
+            chip.isCloseIconVisible = true
             chip.setStateListAnimator(null)
-            chip.setOnCheckedChangeListener { _, isChecked -> chip.setCloseIconVisible(isChecked) }
             chip.setOnCloseIconClickListener { view ->
                 val tagName = (view as Chip).text.toString()
                 changeTags { viewModel!!.removeTag(tagName, it) }

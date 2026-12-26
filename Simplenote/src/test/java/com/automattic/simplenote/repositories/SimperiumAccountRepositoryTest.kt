@@ -225,6 +225,25 @@ class SimperiumAccountRepositoryTest {
         }
     }
 
+    // What ends the app in the middle of a logout must not leave the choice to the next account
+    @Test
+    fun logoutForgetsAnUnacknowledgedAnalyticsChoiceBeforeAnythingElse() = runTest {
+        val defaultEditor = editor()
+        stubNamedPreferences(editor(), editor())
+        whenever(simperium.user).thenReturn(User().apply { accessToken = "124556" })
+
+        mockLogoutStatics(tokenStore(cleared = true), preferencesWith(defaultEditor)).use {
+            repository.logout()
+        }
+
+        inOrder(defaultEditor, simperium, accountBucket) {
+            verify(defaultEditor).remove(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED)
+            verify(defaultEditor).commit()
+            verify(simperium).deauthorizeUser()
+            verify(accountBucket).reset()
+        }
+    }
+
     @Test
     fun logoutRunsTheFullSequenceAgainOnASecondCall() = runTest {
         val tokenStore = tokenStore(cleared = true)

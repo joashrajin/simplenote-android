@@ -10,6 +10,7 @@ import com.automattic.simplenote.utils.PrefUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketObjectNameInvalid
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -41,6 +42,7 @@ class PreferencesRepositoryTest {
         preferencesBucket,
         sharedPreferences,
         coroutinesTestRule.testDispatcher,
+        Dispatchers.Unconfined,
     )
 
     @Before

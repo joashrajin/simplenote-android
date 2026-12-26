@@ -83,7 +83,7 @@ class PreferencesActivityRestoreTest {
         fragment.mPreferencesBucket = preferencesBucket
         fragment.notesRepository = mock()
         fragment.preferencesRepository =
-            SimperiumPreferencesRepository(preferencesBucket, localPreferences, Dispatchers.Unconfined)
+            SimperiumPreferencesRepository(preferencesBucket, localPreferences, Dispatchers.Unconfined, Dispatchers.Unconfined)
         controller.start().resume().visible()
         shadowOf(Looper.getMainLooper()).idle()
     }

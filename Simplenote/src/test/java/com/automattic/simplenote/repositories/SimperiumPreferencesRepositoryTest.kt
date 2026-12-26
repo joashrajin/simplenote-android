@@ -13,6 +13,8 @@ import com.automattic.simplenote.utils.crashlogging.SimplenoteCrashLoggingDataPr
 import com.automattic.simplenote.utils.locale.LocaleProvider
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.Ghost
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -36,6 +38,7 @@ import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import org.robolectric.util.ReflectionHelpers
 import javax.inject.Provider
 import javax.inject.Singleton
 
@@ -60,11 +63,14 @@ class SimperiumPreferencesRepositoryTest {
         preferencesBucket,
         sharedPreferences,
         coroutinesTestRule.testDispatcher,
+        Dispatchers.Unconfined,
     )
 
     private fun preferencesObject(): Preferences =
         Preferences.Schema().build(PREFERENCES_OBJECT_KEY, JSONObject()).also { preferences ->
             preferences.bucket = preferencesBucket
+            // One that the server has a version of, as a downloaded object does
+            ReflectionHelpers.setField(preferences, "mGhost", Ghost(PREFERENCES_OBJECT_KEY, 1, JSONObject()))
         }
 
     private fun storedPreferences(): Preferences = preferencesObject().also { preferences ->

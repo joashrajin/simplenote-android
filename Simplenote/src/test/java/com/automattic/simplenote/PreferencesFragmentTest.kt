@@ -271,14 +271,12 @@ class PreferencesFragmentTest {
     }
 
     @Test
-    fun missingPreferencesObjectIsCreatedWithAnalyticsEnabled() {
-        val created = mock<Preferences>()
+    fun aMissingPreferencesObjectIsNotCreatedByOpeningSettings() {
         whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY)).thenThrow(BucketObjectMissingException())
-        whenever(preferencesBucket.newObject(PREFERENCES_OBJECT_KEY)).thenReturn(created)
         launch()
 
-        verify(created).analyticsEnabled = true
-        verify(created).save()
+        assertTrue(settings.isChecked("pref_key_analytics_switch"))
+        verify(preferencesBucket, never()).newObject(PREFERENCES_OBJECT_KEY)
     }
 
     @Test

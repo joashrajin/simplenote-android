@@ -29,6 +29,9 @@ object PrefUtils {
     // The copy of the analytics choice kept on the device, for when the synced preferences object is missing
     const val PREF_ANALYTICS = "pref_key_analytics_switch"
 
+    // boolean, there while a choice made here has not been acknowledged by the server
+    const val PREF_ANALYTICS_UNACKNOWLEDGED = "pref_key_analytics_choice_unacknowledged"
+
     // boolean, determines # of preview lines
     const val PREF_CONDENSED_LIST = "pref_key_condensed_note_list"
 

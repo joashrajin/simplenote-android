@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
-import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
@@ -117,8 +116,8 @@ class NoteWriteQueue private constructor(
     // Deleted before the bucket downloaded its index, which can store a note again without a report.
     private val keysBeforeIndex = HashSet<String>()
 
-    // The clashes that have their new note, which the user can have edited or deleted since.
-    private val keptClashes = Collections.newSetFromMap(ConcurrentHashMap<UUID, Boolean>())
+    // The key of the new note that each clash has, which the user can have edited or deleted since.
+    private val keptClashes = ConcurrentHashMap<UUID, String>()
 
     // The note that a change from another device is being merged into, on the thread that merges it.
     private val merging = ThreadLocal<Note>()
@@ -509,10 +508,13 @@ class NoteWriteQueue private constructor(
 
     // Once. Without room for what the server sent, it is asked for again and clashes again.
     private fun keepAsNewNote(note: Note, baseVersion: Int, ours: String) {
-        if (keptClashes.add(UUID.nameUUIDFromBytes("${note.simperiumKey}/$baseVersion/$ours".toByteArray()))) {
-            // Stored before the bucket stores the note without this text, so that it isn't lost if the app dies.
-            bucket.saveAsNewNote(note, ours) { changeThreadWrites?.store(bucket, it) }
-        }
+        val clash = UUID.nameUUIDFromBytes("${note.simperiumKey}/$baseVersion/$ours".toByteArray())
+        val copy = keptClashes[clash]
+        // Deleted for good, it would take this text with it.
+        if (copy != null && (bucket.getUnstored(copy) != null || !hasDeleted(copy) && nullIfTooLong { isStored(copy) } != false)) return
+
+        // Stored before the bucket stores the note without this text, so that it isn't lost if the app dies.
+        keptClashes[clash] = bucket.saveAsNewNote(note, ours) { changeThreadWrites?.store(bucket, it) }.simperiumKey
     }
 
     /** [note] was saved or deleted while the bucket was being emptied, which can be after its [ChangeType.RESET]. */

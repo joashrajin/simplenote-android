@@ -354,7 +354,17 @@ class FullStorageSyncTest {
     }
 
     @Test
-    fun aClashThatArrivesWithNoRoomMakesOneExtraNote() {
+    fun aClashThatArrivesWithNoRoomMakesOneExtraNote() =
+        clashWithNoRoom("Title\nbuy rye bread today") { copy ->
+            notes().getNewest(copy).apply { content = "Title\nbuy rye bread today" }.save()
+        }
+
+    @Test
+    fun aClashCopyDeletedForGoodIsMadeAgainOnce() =
+        clashWithNoRoom("Title\nbuy bread today") { copy -> notes().getNewest(copy).delete() }
+
+    // [touchCopy] does something with the extra note before there is room for the server's text.
+    private fun clashWithNoRoom(kept: String, touchCopy: (String) -> Unit) {
         val rewrite = "Title\n" + "Something else altogether. ".repeat(40)
         startWithSyncedNote("Title\nbuy milk today")
         app.disconnect()
@@ -368,7 +378,7 @@ class FullStorageSyncTest {
         val copy = notes().allObjects().use { cursor ->
             generateSequence { if (cursor.moveToNext()) cursor.simperiumKey else null }.single { it != KEY }
         }
-        notes().getNewest(copy).apply { content = "Title\nbuy rye bread today" }.save()
+        touchCopy(copy)
         // It is asked for again after each half minute without room.
         repeat(2) {
             app.waitFor(Duration.ofSeconds(31))
@@ -380,7 +390,7 @@ class FullStorageSyncTest {
         app.waitFor(Duration.ofSeconds(31))
         app.waitUntil("the clash is kept as two notes") { serverContents().size == 2 }
         app.assertSyncedWith(ACCOUNT)
-        assertEquals(listOf(rewrite, "Title\nbuy rye bread today").sorted(), serverContents().sorted())
+        assertEquals(listOf(rewrite, kept).sorted(), serverContents().sorted())
     }
 
     @Test

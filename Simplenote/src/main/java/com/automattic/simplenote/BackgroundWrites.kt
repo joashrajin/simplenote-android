@@ -555,8 +555,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         val isInsert = !hasRow(bucketName, note.simperiumKey)
 
         reportingFailure(note) {
+            // Before the row, so that there is never a row without one: such a note is never sent.
+            if (note.isNew) ensureGhost(note)
             save()
-            if (isInsert) ensureGhost(note)
         }
 
         if (isInsert && !hasRow(bucketName, note.simperiumKey) && note.onStoreFailed()) {

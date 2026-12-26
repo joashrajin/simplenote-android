@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.app.Application
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteFullException
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
@@ -19,11 +20,14 @@ import com.simperium.client.Ghost
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.Syncable
 import com.simperium.storage.StorageProvider.BucketStore
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -32,9 +36,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CopyOnWriteArraySet
+import kotlin.concurrent.thread
 
 /** A full store under Simperium's own client and channels. */
 @RunWith(RobolectricTestRunner::class)
@@ -332,11 +338,145 @@ class FullStorageSyncTest {
 
         notes().getNewest(KEY).delete()
 
-        app.waitUntil("the user is told") { app.droppedWrites > 0 }
         assertEquals(emptyList<Throwable>(), uncaught)
         // Simperium queues the deletion before it deletes the row, so the server deletes the note and the row is left.
         app.waitUntil("the deletion reaches the server") { serverContent() == null }
         assertTrue(rowExists(KEY))
+        // The note is gone from the server, so nothing says that the change wasn't saved.
+        assertEquals(0, app.droppedWrites)
+    }
+
+    @Test
+    fun aClashThatArrivesWithNoRoomMakesOneExtraNote() {
+        val rewrite = "Title\n" + "Something else altogether. ".repeat(40)
+        startWithSyncedNote("Title\nbuy milk today")
+        app.disconnect()
+        save("Title\nbuy bread today")
+        app.waitUntil("the save is queued") { app.queuedChanges("note").size == 1 }
+        changeElsewhere(rewrite)
+        failing.addAll(listOf("synced copy", "their row"))
+
+        app.reconnect()
+        // It is asked for again after each half minute without room.
+        repeat(2) {
+            app.waitFor(Duration.ofSeconds(31))
+            app.waitFor(Duration.ofSeconds(8))
+        }
+
+        assertEquals(2, notes().count())
+        failing.clear()
+        app.waitFor(Duration.ofSeconds(31))
+        app.waitUntil("the clash is kept as two notes") { serverContents().size == 2 }
+        app.assertSyncedWith(ACCOUNT)
+        assertEquals(listOf(rewrite, "Title\nbuy bread today").sorted(), serverContents().sorted())
+    }
+
+    @Test
+    fun aNewNoteWhoseFirstSaveFailedAfterItsRowWasWrittenIsStillSent() {
+        startWithSyncedNote("synced")
+        failing.add("ghost")
+        val note = notes().newObject(OTHER_KEY)
+        failing.clear()
+        failing.add("index")
+
+        note.apply { content = "new" }.save()
+        app.waitUntil("the save fails") { OTHER_KEY in notes().unsavedKeys.value }
+        failing.clear()
+        notes().retryFailedSaves()
+
+        app.waitUntil("it reaches the server") { serverContent(OTHER_KEY) == "new" }
+        app.assertSyncedWith(ACCOUNT)
+        notes().getNewest(OTHER_KEY).apply { content = "new and more" }.save()
+        app.waitUntil("so does the next edit") { serverContent(OTHER_KEY) == "new and more" }
+    }
+
+    @Test
+    fun nothingIsSentAgainstASyncedCopyThatLagsBehindTheServer() {
+        startWithSyncedNote("one\n")
+        server.transformsOldChanges = true
+        server.holdsReplies = true
+        save("one\ntwo\n")
+        app.waitUntil("the server has the change") { serverContent() == "one\ntwo\n" }
+        save("one\ntwo\nthree\n")
+        app.waitUntil("the next change is queued") { app.queuedChanges("note").size == 1 }
+        // There is no room for the synced copy that the answer brings.
+        failing.add("synced copy")
+        server.holdsMissedChanges = true
+        server.releaseReplies(100)
+        app.waitFor(Duration.ofSeconds(1))
+        failing.clear()
+
+        app.waitFor(Duration.ofSeconds(31))
+        // Simperium sends an unanswered change every five seconds.
+        app.waitFor(Duration.ofSeconds(8))
+        app.waitFor(Duration.ofSeconds(8))
+        server.await {
+            server.holdsMissedChanges = false
+            server.sendHeldAnswers()
+        }
+        app.waitUntil("the text reaches the server") { serverContent() == "one\ntwo\nthree\n" }
+        app.assertSyncedWith(ACCOUNT)
+        assertEquals("one\ntwo\nthree\n", serverContent())
+        assertEquals("one\ntwo\nthree\n", app.content(notes(), KEY))
+    }
+
+    @Test
+    fun aTagThatCannotBeCreatedForRoomLeavesTheRenamedOneAsItWas() {
+        startWithSyncedNote("synced")
+        val old = tags().newObject("old").apply { name = "old" }
+        old.save()
+        app.waitUntil("the server has the tag") { server.await { "old" in server.account(ACCOUNT).entitiesOf("tag") } }
+        failing.add("ghost")
+
+        assertThrows(SQLiteException::class.java) {
+            runBlocking { old.renameTo("old", "new", 0, notes()) }
+        }
+        assertThrows(SQLiteException::class.java) { app.buckets.getValue("preferences").newObject("any") }
+        app.waitFor(Duration.ofSeconds(1))
+
+        assertEquals("old", tags().getObject("old").name)
+        assertEquals(setOf("old"), server.await { server.account(ACCOUNT).entitiesOf("tag").keys.toSet() })
+    }
+
+    @Test
+    fun aReindexThatRunsOutOfRoomLeavesNoTransactionBehind() {
+        startWithSyncedNote("synced")
+        app.database.execSQL(
+            "CREATE TRIGGER no_room BEFORE DELETE ON indexes BEGIN SELECT RAISE(FAIL, 'full'); END"
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val store = ReflectionHelpers.getField<BucketStore<Note>>(notes(), "mStorage")
+        store.prepare(notes())
+        app.waitFor(Duration.ofSeconds(2))
+
+        val read = thread { app.database.rawQuery("SELECT 1 FROM objects", null).use { it.moveToFirst() } }
+        read.join(5_000)
+        assertFalse("Another thread can't read", read.isAlive)
+    }
+
+    @Test
+    fun aSocketRefusedWhileSyncIsPausedIsAnsweredLater() {
+        val backgroundWrites = BackgroundWrites()
+        var answers = 0
+        val listener = object : ConnectionListener {
+            override fun onConnect(connection: Connection) {}
+            override fun onError(exception: Exception?) {}
+            override fun onDisconnect(exception: Exception?) {
+                answers++
+            }
+            override fun onMessage(message: String) {}
+        }
+        app = syncedApp()
+        backgroundWrites.pauseSync(true)
+
+        // Simperium asks again three seconds after each answer, also once the app is in the background.
+        backgroundWrites.guardSockets(server).connect(listener)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+        assertEquals(0, answers)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
+        assertEquals(1, answers)
     }
 
     @Test
@@ -430,7 +570,10 @@ class FullStorageSyncTest {
     private fun <T : Syncable> faultyStore(store: BucketStore<T>) = object : BucketStore<T> by store {
         override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) {
             failIf("row")
+            if (note is Note && note.simperiumKey == KEY && "altogether" in note.content) failIf("their row")
             store.save(note, key, json, indexes)
+            // As when the row fits and its indexes don't.
+            failIf("index")
         }
 
         override fun delete(note: T) {

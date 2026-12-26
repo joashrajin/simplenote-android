@@ -1,2 +1,3 @@
 com.automattic.simplenote.ClearMocksBetweenTests
 com.automattic.simplenote.ForgetActivitiesBetweenTests
+com.automattic.simplenote.StopSimperiumThreadsBetweenTests

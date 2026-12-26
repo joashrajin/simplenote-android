@@ -4,6 +4,8 @@ import com.simperium.client.Bucket
 import com.simperium.client.Channel
 import com.simperium.client.Syncable
 import org.json.JSONObject
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -25,34 +27,33 @@ internal class RevisionRequests {
             key == this.key && version < sinceVersion && !answered.containsKey(version)
     }
 
-    // The loads that are in a list of Simperium's, by what it keeps there for them.
-    private val loads = ConcurrentHashMap<Any, Load>()
+    // What is known of a load, by what Simperium keeps in a list for it. A load is open only while that is in the list,
+    // which Simperium can also empty at once, so an entry here doesn't say so. It goes when the list lets go of it.
+    private val loads = Collections.synchronizedMap(WeakHashMap<Any, Load>())
+    private val lists = CopyOnWriteArrayList<List<Any>>()
 
     // The load that this thread is starting. Simperium sends all of a load's requests from the thread that starts it.
     private val starting = ThreadLocal<Load>()
 
-    // A load counts as open from when Simperium can give it an answer until it can't any more.
     private inner class Loads : CopyOnWriteArrayList<Any>() {
+        // Known before it is in the list, so it is never there as a stranger.
         override fun add(element: Any): Boolean {
-            val isAdded = super.add(element)
             starting.get()?.let { loads[element] = it }
 
-            return isAdded
-        }
-
-        override fun remove(element: Any?): Boolean {
-            element?.let(loads::remove)
-
-            return super.remove(element)
+            return super.add(element)
         }
     }
+
+    private fun openLoads(): List<Load> = lists.flatMap { list -> list.mapNotNull { loads[it] } }
 
     /** [channel], or as it is if Simperium's list can't be replaced, and then nothing here applies to it. */
     fun guard(channel: Bucket.Channel): Bucket.Channel {
         val isReplaced = channel is Channel && runCatching {
             val field = Channel::class.java.getDeclaredField(LOADS_FIELD)
             field.isAccessible = true
-            field.set(channel, Loads())
+            val list = Loads()
+            field.set(channel, list)
+            lists.add(list)
         }.isSuccess
 
         if (!isReplaced) return channel
@@ -115,14 +116,14 @@ internal class RevisionRequests {
             val (key, version) = request.split(':', limit = 3).last().let {
                 it.substringBeforeLast('.') to (it.substringAfterLast('.').toIntOrNull() ?: 0)
             }
-            val isForALoad = loads.values.any { it.isMissing(key, version) }
+            val isForALoad = openLoads().any { it.isMissing(key, version) }
 
             if (isForALoad || countOwnAnswer(request)) {
                 deliver()
 
                 // A version that the server doesn't have is one that no load gets told of.
                 if (answer.substringAfter('\n') == NO_SUCH_VERSION) {
-                    loads.values.filter { it.key == key }.forEach { it.setAnswered(version) }
+                    openLoads().filter { it.key == key }.forEach { it.setAnswered(version) }
                 }
             }
         }

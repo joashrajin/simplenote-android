@@ -14,6 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** Loads of note versions that are open at once, as after History was closed and opened again while it was loading. */
@@ -32,20 +33,19 @@ class OverlappingRevisionsTest {
             versions = revisions.keys.toSet()
         }
 
+        @Volatile
+        var error: Throwable? = null
+
         override fun onRevision(key: String, version: Int, data: JSONObject) = Unit
 
-        override fun onError(exception: Throwable) = throw AssertionError(exception)
+        override fun onError(exception: Throwable) {
+            error = exception
+        }
     }
 
     @Before
-    fun openANoteWithEarlierVersions() {
+    fun catchCrashes() {
         defaultCrashHandler = Thread.getDefaultUncaughtExceptionHandler()
-        app.open("First")
-        listOf("Second", "Third", "Fourth").forEach { text ->
-            app.changeElsewhere({ text })
-            app.waitUntilReceived()
-            app.settle()
-        }
         Thread.setDefaultUncaughtExceptionHandler { thread, crash -> crashes.add("${thread.name}: $crash") }
     }
 
@@ -58,30 +58,39 @@ class OverlappingRevisionsTest {
     // Fails when the library's list is gone or renamed.
     @Test
     fun theListOfLoadsIsTheAppsOwn() {
+        openNote(1)
         val list = ReflectionHelpers.getField<Any>(app.channel(), "revisionCollectors")
 
         assertEquals(RevisionRequests::class.java, list.javaClass.enclosingClass)
     }
 
     @Test
-    fun twoLoadsOfANoteBothGetEveryVersion() = assertLoadsOfTheOpenNote(2)
+    fun twoLoadsOfANoteBothGetEveryVersion() {
+        openNote(4)
+        assertLoadsOfTheOpenNote(2)
+    }
 
     @Test
-    fun threeLoadsOfANoteAllGetEveryVersion() = assertLoadsOfTheOpenNote(3)
+    fun threeLoadsOfANoteAllGetEveryVersion() {
+        openNote(4)
+        assertLoadsOfTheOpenNote(3)
+    }
 
     @Test
     fun loadsOfTwoNotesBothGetEveryVersion() {
+        openNote(4)
         val other = createOtherNote()
 
         val (first, second) = loadAtOnce(SyncedEditor.KEY, other)
 
         assertVersions(setOf(1, 2, 3), first)
         assertVersions(setOf(1), second)
-        assertUnchanged("Fourth", 4)
+        assertUnchanged("Version 4", 4)
     }
 
     @Test
     fun aLoadWhoseConnectionWasLostDoesNotGetInTheWayOfTheNext() {
+        openNote(4)
         app.server.holdsReplies = true
         val lost = load(SyncedEditor.KEY)
         waitForLoads(1)
@@ -95,11 +104,12 @@ class OverlappingRevisionsTest {
 
         assertVersions(setOf(1, 2, 3), next)
         assertVersions(setOf(1, 2, 3), lost)
-        assertUnchanged("Fourth", 4)
+        assertUnchanged("Version 4", 4)
     }
 
     @Test
     fun simperiumsOwnRequestForAVersionThatALoadAsksForIsAnswered() {
+        openNote(4)
         app.server.holdsReplies = true
         val load = load(SyncedEditor.KEY)
         waitForLoads(1)
@@ -120,42 +130,65 @@ class OverlappingRevisionsTest {
 
     @Test
     fun aChangeFromAnotherDeviceArrivesWhileLoadsOverlap() {
+        openNote(4)
         app.server.holdsReplies = true
         val loads = List(2) { load(SyncedEditor.KEY) }
         waitForLoads(2)
-        app.changeElsewhere({ "Fifth" })
+        app.changeElsewhere({ "Version 5" })
 
         app.server.releaseReplies(0)
         app.waitUntilReceived()
 
         loads.forEach { assertVersions(setOf(1, 2, 3), it) }
-        assertUnchanged("Fifth", 5)
+        assertUnchanged("Version 5", 5)
     }
 
     // An answer that the server doesn't have a version lowers what every open load waits for, so this one ends early.
     @Test
     fun aVersionThatAnotherNoteLacksLeavesTheOpenNoteAsItIs() {
+        openNote(4)
         val other = createOtherNote()
         forget(other, 1)
 
         val (_, open) = loadAtOnce(other, SyncedEditor.KEY)
 
         app.waitUntil("the load of the open note ends") { open.versions != null }
-        assertUnchanged("Fourth", 4)
+        assertUnchanged("Version 4", 4)
     }
 
     @Test
     fun twoLoadsOfANoteThatLacksAVersionBothEnd() {
+        openNote(4)
         forget(SyncedEditor.KEY, 1)
 
         val loads = loadAtOnce(SyncedEditor.KEY, SyncedEditor.KEY)
 
         loads.forEach { assertVersions(setOf(2, 3), it) }
-        assertUnchanged("Fourth", 4)
+        assertUnchanged("Version 4", 4)
+    }
+
+    // Simperium empties its list when it refuses a load, without taking the loads out one by one.
+    @Test
+    fun loadsAfterARefusedOneLeaveANoteOfTwoVersionsAsItIs() = assertLoadsAfterARefusedOne(2)
+
+    @Test
+    fun loadsAfterARefusedOneLeaveANoteOfFiveVersionsAsItIs() = assertLoadsAfterARefusedOne(5)
+
+    @Test
+    fun nothingIsKeptOfARefusedLoad() {
+        openNote(2)
+        app.disconnect()
+        val refused = refusedLoad()
+
+        app.waitUntil("the refused load can be collected") {
+            System.gc()
+            refused.get() == null
+        }
     }
 
     @Test
     fun whatALoadThrowsItselfIsStillThrown() {
+        openNote(4)
         app.notes.getRevisions(
             app.notes.get(SyncedEditor.KEY),
             30,
@@ -174,7 +207,36 @@ class OverlappingRevisionsTest {
         val loads = loadAtOnce(*Array(count) { SyncedEditor.KEY })
 
         loads.forEach { assertVersions(setOf(1, 2, 3), it) }
-        assertUnchanged("Fourth", 4)
+        assertUnchanged("Version 4", 4)
+    }
+
+    private fun openNote(version: Int) {
+        app.open("Version 1")
+        (2..version).forEach { next ->
+            app.changeElsewhere({ "Version $next" })
+            app.waitUntilReceived()
+            app.settle()
+        }
+    }
+
+    private fun assertLoadsAfterARefusedOne(version: Int) {
+        openNote(version)
+        app.disconnect()
+        refusedLoad()
+        app.reconnect()
+        app.settle()
+
+        val loads = loadAtOnce(SyncedEditor.KEY, SyncedEditor.KEY)
+
+        loads.forEach { assertVersions((1 until version).toSet(), it) }
+        assertUnchanged("Version $version", version)
+    }
+
+    private fun refusedLoad(): WeakReference<Load> {
+        val load = load(SyncedEditor.KEY)
+        app.waitUntil("the load is refused") { load.error != null }
+
+        return WeakReference(load)
     }
 
     private fun load(key: String) = Load().also { app.notes.getRevisions(app.notes.get(key), 30, it) }

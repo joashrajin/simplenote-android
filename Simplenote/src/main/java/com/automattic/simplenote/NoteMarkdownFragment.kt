@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -23,8 +24,11 @@ import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.ContextUtils
+import com.automattic.simplenote.utils.InNoteFindController
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
+import com.automattic.simplenote.utils.PreviewFindViewport
+import com.automattic.simplenote.utils.ScrollPositionKeeper
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
@@ -42,7 +46,7 @@ import org.intellij.markdown.parser.MarkdownParser
 import javax.inject.Inject
 
 @AndroidEntryPoint
-class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
+class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNoteFindController.PreviewFindTarget {
 
     companion object {
         const val ARG_ITEM_ID = "item_id"
@@ -87,6 +91,8 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
     private var mPreferences: SharedPreferences? = null
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
+    private var mFindViewport: PreviewFindViewport? = null
+    private var mScrollKeeper: ScrollPositionKeeper? = null
     private var mIsResumed = false
     private var mRenderJob: Job? = null
     private var mLastRenderedInput: Pair<String, String>? = null
@@ -117,12 +123,22 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         if (BrowserUtils.isWebViewInstalled(requireContext())) {
             val markdownBinding = FragmentNoteMarkdownBinding.inflate(inflater, container, false)
             layout = markdownBinding.root
-            markdownBinding.root.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                mNote?.let { note ->
-                    mPreferences?.edit()?.putInt(note.simperiumKey, scrollY)?.apply()
-                }
-            }
+            // While a find scrolls the page itself, the outer scroll stays at the top, which is not to be saved.
+            val scrollKeeper = ScrollPositionKeeper(
+                markdownBinding.root,
+                { markdownBinding.root.scrollTo(0, it) },
+                { mFindViewport?.isOn == true },
+                ::saveScrollPosition
+            )
+            scrollKeeper.listen()
+            mScrollKeeper = scrollKeeper
             mMarkdown = markdownBinding.markdown
+            mFindViewport = PreviewFindViewport(
+                markdownBinding.markdown,
+                markdownBinding.root,
+                ::saveScrollPosition,
+                onTouched = scrollKeeper::cancel
+            )
 
             val delay = requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
             mMarkdown?.turnOffLocalAccess()
@@ -131,12 +147,14 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                     super.onPageFinished(view, url)
 
                     Handler(Looper.getMainLooper()).postDelayed({
-                        mNote?.let { note ->
+                        // A find scrolls to its match, which the saved position would undo.
+                        mNote?.takeUnless { mFindViewport?.isOn == true }?.let { note ->
                             note.simperiumKey?.let { key ->
-                                markdownBinding.root.smoothScrollTo(0, mPreferences?.getInt(key, 0) ?: 0)
+                                scrollKeeper.restore(mPreferences?.getInt(key, 0) ?: 0, waitsForContent = true)
                             }
                         }
                     }, delay)
+                    (activity as? NoteEditorActivity)?.onMarkdownPreviewLoaded()
                 }
             }
             mCss = ContextUtils.readCssFile(requireContext(), ThemeUtils.getCssFromStyle(requireContext()))
@@ -152,6 +170,17 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         return layout
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+
+        // A shorter window, or wider lines, can have clamped the view short of where it was. The saved position
+        // can since have been written by the Edit tab.
+        val position = mScrollKeeper?.lastPosition ?: return
+        if (mFindViewport?.isOn != true) {
+            mScrollKeeper?.restore(position, waitsForContent = true)
+        }
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
         mIsResumed = false
@@ -162,7 +191,17 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
         if (::mNoteEditorStreams.isInitialized) {
             mNoteEditorStreams.stopChangeCollection()
         }
+        mScrollKeeper?.stop()
+        mScrollKeeper = null
+        mFindViewport?.destroy()
+        mFindViewport = null
         mMarkdown = null
+    }
+
+    private fun saveScrollPosition(scrollY: Int) {
+        mNote?.let { note ->
+            mPreferences?.edit()?.putInt(note.simperiumKey, scrollY)?.apply()
+        }
     }
 
     override fun onDestroy() {
@@ -303,7 +342,34 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener {
                 return@launch
             }
             mLastRenderedInput = input
+            // A new page starts at full height, and the find run on it anew takes it from there.
+            mFindViewport?.exit()
             markdown.loadDataWithBaseURL(null, formattedContent, "text/html", "utf-8", null)
         }
+    }
+
+    override fun findAllInPreview(query: String, onResults: (activeOrdinal: Int, total: Int) -> Unit) {
+        val webView = mMarkdown
+        if (webView == null) {
+            onResults(0, 0)
+            return
+        }
+        webView.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
+            if (isDoneCounting && mFindViewport?.onFindResult(activeMatchOrdinal, numberOfMatches) != false) {
+                onResults(activeMatchOrdinal, numberOfMatches)
+            }
+        }
+        mFindViewport?.onSearch()
+        webView.findAllAsync(query)
+    }
+
+    override fun findNextInPreview(forward: Boolean) {
+        mMarkdown?.findNext(forward)
+    }
+
+    override fun clearPreviewFindMatches() {
+        mMarkdown?.setFindListener(null)
+        mMarkdown?.clearMatches()
+        mFindViewport?.exit()
     }
 }

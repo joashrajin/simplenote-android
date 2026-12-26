@@ -10,6 +10,7 @@ import com.automattic.simplenote.utils.PrefUtils
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketObjectNameInvalid
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -19,6 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.Answers
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
@@ -40,10 +42,14 @@ class PreferencesRepositoryTest {
         preferencesBucket,
         sharedPreferences,
         coroutinesTestRule.testDispatcher,
+        Dispatchers.Unconfined,
     )
 
     @Before
     fun setUp() {
+        whenever(sharedPreferences.getBoolean(eq(PrefUtils.PREF_ANALYTICS), any()))
+            .thenAnswer { invocation -> invocation.arguments[1] }
+        whenever(sharedPreferences.edit()).thenReturn(mock(defaultAnswer = Answers.RETURNS_SELF))
         whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY)).thenThrow(BucketObjectMissingException())
     }
 

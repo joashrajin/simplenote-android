@@ -192,7 +192,7 @@ class NoteEditorFragmentCharacterizationTest {
     }
 
     @Test
-    fun remoteUpdateWhileLoadingIsLeftAlone() {
+    fun remoteUpdateWhileAnotherNoteLoadsTakesTheTextStillShown() {
         ReflectionHelpers.setField(fragment, "mNote", Note("open-key"))
         ReflectionHelpers.setField(fragment, "mIsLoadingNote", true)
         setEditor("typed")
@@ -200,7 +200,7 @@ class NoteEditorFragmentCharacterizationTest {
 
         fragment.onBeforeUpdateObject(null, incoming)
 
-        assertEquals("from the network", incoming.content)
+        assertEquals("typed", incoming.content)
     }
 
     @Test

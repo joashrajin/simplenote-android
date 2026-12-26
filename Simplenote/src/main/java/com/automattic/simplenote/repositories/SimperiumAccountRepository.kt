@@ -18,6 +18,7 @@ import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WordPressTokenStore
+import com.automattic.simplenote.utils.hasStoredLogin
 import com.simperium.Simperium
 import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
@@ -113,6 +114,13 @@ class SimperiumAccountRepository @Inject constructor(
 
     override suspend fun logout() = withContext(NonCancellable + ioDispatcher) {
         authMutex.withLock {
+            // The login screen logs out too, when there is no login to end.
+            if (simperium.user?.hasStoredLogin() == true) {
+                // First, and committed: after a logout that was cut short, this would count in the next account
+                PreferenceManager.getDefaultSharedPreferences(context).edit(commit = true) {
+                    remove(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED)
+                }
+            }
             simperium.deauthorizeUser()
             clearAccountData()
             if (!WordPressTokenStore.from(context).clearTokenWithRetry()) {

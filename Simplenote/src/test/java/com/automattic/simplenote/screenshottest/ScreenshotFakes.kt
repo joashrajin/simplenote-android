@@ -126,7 +126,8 @@ class ScreenshotNotesRepository : NotesRepository {
 
 class ScreenshotPreferencesRepository : PreferencesRepository {
     override suspend fun isAnalyticsEnabled(): Boolean = false
-    override suspend fun setAnalyticsEnabled(enabled: Boolean) = Unit
+    override fun setAnalyticsEnabled(enabled: Boolean) = Unit
+    override fun openAnalyticsChoice(): Boolean = true
     override fun analyticsEnabledSnapshot(): Boolean = false
     override suspend fun recentSearches(): List<String> = emptyList()
     override suspend fun addRecentSearch(query: String, index: Int) = Unit

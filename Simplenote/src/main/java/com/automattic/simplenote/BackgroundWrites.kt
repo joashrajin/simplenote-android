@@ -72,6 +72,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         // Simperium threw it out unsent, for a change from the server that came in an earlier login.
         @Volatile
         var isDropped = false
+
+        // The channel's start that it last went to the server after, 0 in an earlier process. Null if it never went.
+        @Volatile
+        var sentAtStart: Int? = null
+
+        // Simperium completed it with nothing left to send, and its answer can still come.
+        var isUnanswered = false
     }
 
     private val revisionRequests = RevisionRequests()
@@ -109,6 +116,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
     // The login that each change thread was told of, or has a marker for in its queue.
     private val markedLogins = ConcurrentHashMap<String, Int>()
+
+    // By change thread, how often the channel has started, and the latest start that the server has caught it up in.
+    private val channelStarts = ConcurrentHashMap<String, Int>()
+    private val caughtUpStarts = ConcurrentHashMap<String, Int>()
 
     private val laterWakeUps by lazy { Timer("held-changes", true) }
 
@@ -171,13 +182,39 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     // Only once Simperium is done with the end of the download: a change thread that runs before that ends at once.
     private fun endDownload(task: Task) {
         val thread = task.finishedDownloadOf ?: return
-        val download = downloads[thread]?.takeIf { it.login == login } ?: return
-        val channel = channels[thread] as? Channel ?: return
+        val download = downloads[thread]?.takeIf { it.login == login }
+        val channel = channels[thread] as? Channel
 
-        download.end(channel.bucket.changeVersion, { unsentMarker(thread, download.login) }) {
-            receive(thread, it)
-            wakeAgainLater(thread, download)
+        if (download != null && channel != null) {
+            download.end(channel.bucket.changeVersion, { unsentMarker(thread, download.login) }) {
+                receive(thread, it)
+                wakeAgainLater(thread, download)
+            }
         }
+
+        channelStarts[thread]?.let { catchUp(thread, it) }
+    }
+
+    /** Whether the server's answer to [change] can still come, and if so, remembers that it is waited for. */
+    private fun awaitAnswer(change: Change): Boolean = synchronized(localChanges) {
+        val localChange = localChanges[change.changeId]?.takeIf { it.login == login } ?: return false
+        val sentAtStart = localChange.sentAtStart ?: return false
+        val caughtUp = caughtUpStarts[CHANGE_THREAD_PREFIX + change.bucketName] ?: 0
+        localChange.isUnanswered = sentAtStart >= caughtUp
+        localChange.isUnanswered
+    }
+
+    // The channel of [thread] has all that the server had at its [start]. An answer to what was sent before that would
+    // be among it, so for a change that still waits there is none: the server never got it.
+    private fun catchUp(thread: String, start: Int) {
+        val unanswerable = synchronized(localChanges) {
+            caughtUpStarts[thread] = start
+            localChangesOf(thread.removePrefix(CHANGE_THREAD_PREFIX))
+                .filter { it.isUnanswered && (it.sentAtStart ?: 0) < start }
+        }
+
+        // Behind the server's answers in the queue of the change thread, which have taken those that had one.
+        unanswerable.forEach { giveUpOn(it.change) }
     }
 
     // The change thread misses what arrives just as it goes to wait, and the end of the download has only just woken
@@ -246,7 +283,12 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         // After the process was gone. A logout has deleted what was left of its login.
         override fun restore(bucket: Bucket<*>?): Channel.SerializedQueue = queue.restore(bucket).also { restored ->
             (restored.pending.values + restored.queued).forEach { localChanges[it.changeId] = LocalChange(it, login) }
-            restored.pending.values.forEach { localChanges[it.changeId]?.isSent = true }
+            restored.pending.values.forEach {
+                localChanges[it.changeId]?.run {
+                    isSent = true
+                    sentAtStart = 0
+                }
+            }
         }
 
         override fun onQueueChange(change: Change) {
@@ -267,10 +309,15 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             endIfLoggedOut()
             // Not when the server refused it, which has nothing to do with the changes that wait.
             if (!change.isAcknowledged) noteTakenUp(change)
+            // Simperium found nothing to send. On a retry it then leaves the change in its sent ones, where only an
+            // answer removes it. While the server's can still come it stays, also stored: the ghost moves on with that
+            // answer, and the next change of the key is compared with it.
+            val isNothingToSend = change.isComplete && !change.isAcknowledged
+            if (isNothingToSend && awaitAnswer(change)) return
+
             forget(change)
             queue.onDequeueChange(change)
-            // Simperium found nothing to send. On a retry it then leaves the change in its list of sent ones for good.
-            if (change.isComplete && !change.isAcknowledged) giveUpOn(change)
+            if (isNothingToSend) giveUpOn(change)
         }
 
         override fun onSendChange(change: Change) {
@@ -638,6 +685,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private val logins = ConcurrentHashMap<String, Int>()
         private val threads = ConcurrentHashMap<String, String>()
 
+        // The start of each channel that asked for the changes it has missed, and doesn't have them yet.
+        private val catchingUp = ConcurrentHashMap<String, Int>()
+
         @Volatile
         private var isClosed = false
         private val revisions = revisionRequests.Connection()
@@ -664,11 +714,17 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                         if (canSend(command) && !isDownloading(channel, command)) {
                             // Before it is sent, as the answer can be there at once.
                             if (command.startsWith(ENTITY_COMMAND)) revisions.send(message)
+                            if (command.startsWith(CHANGE_COMMAND)) noteSent(channel, command)
                             connection.send(message)
                         }
                     }
                 }
             )
+        }
+
+        private fun noteSent(channel: String, command: String) {
+            val id = JSONObject(command.removePrefix(CHANGE_COMMAND)).optString(Change.CHANGE_ID_KEY)
+            localChanges[id]?.sentAtStart = channelStarts[threads[channel]]
         }
 
         // Simperium restarts its heartbeat timer before it looks at a message, and after connecting. A disconnect on
@@ -710,6 +766,12 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
             threads[channel] = thread
             logins[channel] = startLogin
+
+            // Only this thread writes it.
+            val count = (channelStarts[thread] ?: 0) + 1
+            channelStarts[thread] = count
+            val isAskingForChanges = start.getString(Channel.FIELD_COMMAND).startsWith(CHANGES_SINCE_COMMAND)
+            if (isAskingForChanges) catchingUp[channel] = count else catchingUp.remove(channel)
         }
 
         override fun onMessage(message: String) {
@@ -741,7 +803,15 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 return
             }
 
+            // The server can't tell what has been missed. A download follows, and its end catches the channel up.
+            if (command.startsWith(CHANGES_SINCE_COMMAND)) catchingUp.remove(channel)
+
             pass(message)
+
+            // Not on a connection that is gone, where the message may have been skipped.
+            if (command.startsWith(CHANGE_COMMAND) && !isClosed) {
+                catchingUp.remove(channel)?.let { catchUp(thread, it) }
+            }
         }
 
         private fun pass(message: String) {
@@ -763,6 +833,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private const val START_COMMAND = "init:"
         private const val CHANGE_COMMAND = "c:"
         private const val INDEX_COMMAND = "i:"
+        private const val CHANGES_SINCE_COMMAND = "cv:"
         private const val ENTITY_COMMAND = "e:"
     }
 }

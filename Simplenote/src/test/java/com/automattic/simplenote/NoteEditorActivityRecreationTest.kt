@@ -131,7 +131,7 @@ class NoteEditorActivityRecreationTest {
         val recreatedSheet = controller.get().supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG)
             as? ShareBottomSheetDialog
         assertNotNull(recreatedSheet)
-        recreatedSheet!!.dialog!!.findViewById<View>(R.id.share_collaborate_button).performClick()
+        ShareSheetRobot(recreatedSheet!!).tap(ShareRow.COLLABORATE)
         idle()
 
         val launched = shadowOf(controller.get()).nextStartedActivity

@@ -897,7 +897,7 @@ class NoteEditorActivityPreviewSyncTest {
         val sheet = controller.get().supportFragmentManager.fragments
             .filterIsInstance<ShareBottomSheetDialog>()
             .single()
-        sheet.requireDialog().findViewById<View>(R.id.share_other_button).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.OTHER)
         idle()
         @Suppress("DEPRECATION")
         val sent = shadowOf(controller.get()).nextStartedActivity.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)

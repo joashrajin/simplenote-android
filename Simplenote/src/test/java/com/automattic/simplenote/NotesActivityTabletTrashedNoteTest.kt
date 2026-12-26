@@ -233,7 +233,7 @@ class NotesActivityTabletTrashedNoteTest {
 
         // The user taps Publish if the sheet is still there; a closed one can only call late.
         if (sheet.isAdded) {
-            sheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
+            ShareSheetRobot(sheet).tap(ShareRow.PUBLISH)
         } else {
             pane().onSharePublishClicked()
         }
@@ -249,7 +249,7 @@ class NotesActivityTabletTrashedNoteTest {
         val nextSheet =
             pane().parentFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
         assertTrue(nextSheet.isAdded)
-        nextSheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
+        ShareSheetRobot(nextSheet).tap(ShareRow.PUBLISH)
         waitUntil("the new note is stored as published") { isMarkedForPublishing(THIRD_KEY) }
         assertFalse(isMarkedForPublishing(SECOND_KEY))
     }
@@ -262,7 +262,7 @@ class NotesActivityTabletTrashedNoteTest {
         pane().shareNote()
         idle()
         val sheet = pane().parentFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
-        sheet.requireDialog().findViewById<View>(R.id.share_publish_button).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.PUBLISH)
         waitUntil("the open note is stored as published") { isMarkedForPublishing(SECOND_KEY) }
         settle()
 

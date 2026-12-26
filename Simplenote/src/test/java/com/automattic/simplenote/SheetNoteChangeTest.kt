@@ -1,8 +1,6 @@
 package com.automattic.simplenote
 
 import android.content.res.Configuration
-import android.view.View
-import android.widget.TextView
 import com.automattic.simplenote.utils.DateTimeUtils
 import com.google.android.material.tabs.TabLayout
 import org.junit.After
@@ -286,17 +284,11 @@ class SheetNoteChangeTest {
     }
 
     private fun assertInfoShows(words: String) {
-        val view: View = checkNotNull(info()).requireView()
-        assertEquals(words, view.findViewById<TextView>(R.id.count_words).text.toString())
+        val robot = InfoSheetRobot(checkNotNull(info()))
+        assertEquals(words, robot.words)
         val note = app.notes.get(SyncedEditor.KEY)
-        assertEquals(
-            note.content.length.toString(),
-            view.findViewById<TextView>(R.id.count_characters).text.toString()
-        )
-        assertEquals(
-            DateTimeUtils.getDateTextString(app.screen, note.modificationDate),
-            view.findViewById<TextView>(R.id.date_time_modified).text.toString()
-        )
+        assertEquals(note.content.length.toString(), robot.characters)
+        assertEquals(DateTimeUtils.getDateTextString(app.screen, note.modificationDate), robot.modified)
     }
 
     companion object {

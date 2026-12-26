@@ -8,8 +8,6 @@ import android.content.pm.ResolveInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import android.view.View
-import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.test.core.app.ActivityScenario
@@ -91,27 +89,37 @@ class ShareBottomSheetDialogTest {
         assertTrue(dialog.isShowing)
         assertEquals(BottomSheetBehavior.STATE_EXPANDED, dialog.behavior.state)
         assertTrue(dialog.behavior.skipCollapsed)
-        assertTrue(sheet.dialog!!.findViewById<View>(R.id.share_custom_buttons) != null)
+        assertTrue(ShareSheetRobot(sheet).isShown(ShareRow.COLLABORATE))
     }
 
     @Test
     fun unpublishedNoteOffersPublish() {
-        val sheet = show(note(published = false))
+        val robot = ShareSheetRobot(show(note(published = false)))
 
-        assertEquals(View.VISIBLE, sheet.button(R.id.share_publish_button).visibility)
-        assertEquals(View.GONE, sheet.button(R.id.share_unpublish_button).visibility)
-        assertEquals(View.GONE, sheet.dialog!!.findViewById<View>(R.id.share_published_link_container).visibility)
+        assertEquals(
+            listOf(ShareRow.COLLABORATE, ShareRow.PUBLISH, ShareRow.WORDPRESS, ShareRow.OTHER),
+            robot.rows(),
+        )
+        assertNull(robot.publishedUrl)
     }
 
     @Test
-    fun publishedNoteOffersUnpublish() {
+    fun publishedNoteOffersUnpublishAndItsLink() {
         val publishedNote = note(published = true)
-        val sheet = show(publishedNote)
+        val robot = ShareSheetRobot(show(publishedNote))
 
-        assertEquals(View.GONE, sheet.button(R.id.share_publish_button).visibility)
-        assertEquals(View.VISIBLE, sheet.button(R.id.share_unpublish_button).visibility)
-        assertEquals(View.VISIBLE, sheet.dialog!!.findViewById<View>(R.id.share_published_link_container).visibility)
-        assertEquals(publishedNote.publishedUrl, sheet.button(R.id.share_published_url).text.toString())
+        assertEquals(
+            listOf(
+                ShareRow.COPY_LINK,
+                ShareRow.OPEN_LINK,
+                ShareRow.COLLABORATE,
+                ShareRow.UNPUBLISH,
+                ShareRow.WORDPRESS,
+                ShareRow.OTHER,
+            ),
+            robot.rows(),
+        )
+        assertEquals(publishedNote.publishedUrl, robot.publishedUrl)
     }
 
     @Test
@@ -119,7 +127,7 @@ class ShareBottomSheetDialogTest {
         val publishedNote = note(published = true)
         val sheet = show(publishedNote)
 
-        sheet.dialog!!.findViewById<View>(R.id.share_copy_link_button).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.COPY_LINK)
         ScreenshotHarness.settle()
 
         val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -144,7 +152,7 @@ class ShareBottomSheetDialogTest {
         )
 
         val sheet = show(publishedNote)
-        sheet.dialog!!.findViewById<View>(R.id.share_open_link_button).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.OPEN_LINK)
         ScreenshotHarness.settle()
 
         val startedIntent = shadowOf(activity).nextStartedActivity
@@ -156,24 +164,25 @@ class ShareBottomSheetDialogTest {
     @Test
     fun reusingSheetFromPublishedToUnpublishedHidesPublishedLinkContainer() {
         val sheet = show(note(published = true))
-        assertEquals(View.VISIBLE, sheet.dialog!!.findViewById<View>(R.id.share_published_link_container).visibility)
+        assertNotNull(ShareSheetRobot(sheet).publishedUrl)
         sheet.dismiss()
         ScreenshotHarness.settle()
 
         sheet.show(activity.supportFragmentManager, note(published = false))
         ScreenshotHarness.settle()
 
-        assertEquals(View.GONE, sheet.dialog!!.findViewById<View>(R.id.share_published_link_container).visibility)
-        assertEquals(View.VISIBLE, sheet.button(R.id.share_publish_button).visibility)
-        assertEquals(View.GONE, sheet.button(R.id.share_unpublish_button).visibility)
+        val robot = ShareSheetRobot(sheet)
+        assertNull(robot.publishedUrl)
+        assertTrue(robot.isShown(ShareRow.PUBLISH))
+        assertFalse(robot.isShown(ShareRow.UNPUBLISH))
     }
 
     @Test
     fun collaborateAndWordPressReachTheirCallbacksAndKeepTheSheet() {
         val sheet = show(note(published = false))
 
-        sheet.button(R.id.share_collaborate_button).performClick()
-        sheet.button(R.id.share_wp_post).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.COLLABORATE)
+        ShareSheetRobot(sheet).tap(ShareRow.WORDPRESS)
         ScreenshotHarness.settle()
 
         assertEquals(
@@ -194,8 +203,9 @@ class ShareBottomSheetDialogTest {
 
         val sheet = show(note(published = false))
 
-        sheet.button(R.id.share_publish_button).performClick()
-        sheet.button(R.id.share_unpublish_button).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.PUBLISH)
+        sheet.updatePublishedState(isPublished = true, publishedUrl = "http://simp.ly/p/abc123")
+        ShareSheetRobot(sheet).tap(ShareRow.UNPUBLISH)
         ScreenshotHarness.settle()
 
         assertEquals(
@@ -211,10 +221,11 @@ class ShareBottomSheetDialogTest {
         val sheet = show(note(published = false))
         shadowOf(connectivity()).setNetworkCapabilities(connectivity().activeNetwork, null)
 
-        sheet.button(R.id.share_publish_button).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.PUBLISH)
         assertEquals(activity.getString(R.string.error_network_required), ShadowToast.getTextOfLatestToast())
         ShadowToast.reset()
-        sheet.button(R.id.share_unpublish_button).performClick()
+        sheet.updatePublishedState(isPublished = true, publishedUrl = "http://simp.ly/p/abc123")
+        ShareSheetRobot(sheet).tap(ShareRow.UNPUBLISH)
         ScreenshotHarness.settle()
 
         assertEquals(activity.getString(R.string.error_network_required), ShadowToast.getTextOfLatestToast())
@@ -226,7 +237,7 @@ class ShareBottomSheetDialogTest {
     fun otherReachesItsCallbackThenDismissesTheSheetWithoutTheDismissCallback() {
         val sheet = show(note(published = false))
 
-        sheet.button(R.id.share_other_button).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.OTHER)
         ScreenshotHarness.settle()
 
         assertEquals(listOf(ShareBottomSheetDialog.ACTION_OTHER), events)
@@ -266,8 +277,8 @@ class ShareBottomSheetDialogTest {
         ScreenshotHarness.settle()
 
         assertTrue(sheet.dialog!!.isShowing)
-        assertEquals(View.GONE, sheet.button(R.id.share_publish_button).visibility)
-        assertEquals(View.VISIBLE, sheet.button(R.id.share_unpublish_button).visibility)
+        assertFalse(ShareSheetRobot(sheet).isShown(ShareRow.PUBLISH))
+        assertTrue(ShareSheetRobot(sheet).isShown(ShareRow.UNPUBLISH))
     }
 
     @Test
@@ -284,14 +295,12 @@ class ShareBottomSheetDialogTest {
                 as? ShareBottomSheetDialog
             assertNotNull(recreatedSheet)
             assertNotSame(original, recreatedSheet)
-            assertEquals(View.GONE, recreatedSheet!!.button(R.id.share_publish_button).visibility)
-            assertEquals(View.VISIBLE, recreatedSheet.button(R.id.share_unpublish_button).visibility)
-            assertEquals(
-                note(published = true).publishedUrl,
-                recreatedSheet.button(R.id.share_published_url).text.toString(),
-            )
+            val robot = ShareSheetRobot(recreatedSheet!!)
+            assertFalse(robot.isShown(ShareRow.PUBLISH))
+            assertTrue(robot.isShown(ShareRow.UNPUBLISH))
+            assertEquals(note(published = true).publishedUrl, robot.publishedUrl)
 
-            recreatedSheet.button(R.id.share_collaborate_button).performClick()
+            robot.tap(ShareRow.COLLABORATE)
         }
         ScreenshotHarness.settle()
 
@@ -356,8 +365,6 @@ class ShareBottomSheetDialogTest {
             }
         }
     }
-
-    private fun ShareBottomSheetDialog.button(id: Int): TextView = dialog!!.findViewById(id)
 
     private fun note(published: Boolean): Note = Note("share-note").apply {
         content = "Shared note"

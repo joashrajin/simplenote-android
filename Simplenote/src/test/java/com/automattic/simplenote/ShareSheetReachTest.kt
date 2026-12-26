@@ -1,19 +1,9 @@
 package com.automattic.simplenote
 
-import android.graphics.Rect
 import android.os.Looper
-import android.view.View
-import android.widget.TextView
-import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.ViewAction
-import androidx.test.espresso.action.ViewActions.swipeDown
-import androidx.test.espresso.action.ViewActions.swipeUp
-import androidx.test.espresso.matcher.RootMatchers.isDialog
-import androidx.test.espresso.matcher.ViewMatchers.withId
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
-import com.google.android.material.bottomsheet.BottomSheetDialog
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -69,7 +59,7 @@ class ShareSheetReachTest {
     @Test
     @Config(qualifiers = ScreenshotHarness.DEVICE)
     fun aDragDownClosesTheSheet() = withSheet(published = true, fontScale = 1f) { sheet ->
-        swipe(R.id.share_collaborate_button, swipeDown())
+        ShareSheetRobot(sheet).dragDown()
 
         assertFalse(sheet.requireDialog().isShowing)
     }
@@ -77,19 +67,19 @@ class ShareSheetReachTest {
     @Test
     @Config(qualifiers = SPLIT_SCREEN)
     fun aDragUpScrollsAndADragDownClosesAShortSheet() = withSheet(published = true, fontScale = 2f) { sheet ->
-        val collaborate = view(sheet, R.id.share_collaborate_button)
-        val top = { IntArray(2).also(collaborate::getLocationOnScreen)[1] }
-        val before = top()
+        val robot = ShareSheetRobot(sheet)
+        val before = robot.top(ShareRow.COLLABORATE)
 
-        swipe(R.id.share_published_url, swipeUp())
+        robot.dragUp()
 
         assertTrue(sheet.requireDialog().isShowing)
-        assertTrue("the sheet should have scrolled from $before, is at ${top()}", top() < before)
+        val after = robot.top(ShareRow.COLLABORATE)
+        assertTrue("the sheet should have scrolled from $before, is at $after", after < before)
 
         // A drag down scrolls back to the start, and what is left of it, or the next one, moves the sheet.
-        swipe(R.id.share_collaborate_button, swipeDown())
+        robot.dragDown()
         if (sheet.dialog?.isShowing == true) {
-            swipe(R.id.share_collaborate_button, swipeDown())
+            robot.dragDown()
         }
 
         assertFalse(sheet.dialog?.isShowing == true)
@@ -97,37 +87,9 @@ class ShareSheetReachTest {
 
     private fun assertEveryRowReachable(published: Boolean, fontScale: Float) =
         withSheet(published, fontScale) { sheet ->
-            val rows = mutableListOf(R.id.share_collaborate_button, R.id.share_wp_post, R.id.share_other_button)
-            rows += if (published) {
-                listOf(R.id.share_unpublish_button, R.id.share_copy_link_button, R.id.share_open_link_button)
-            } else {
-                listOf(R.id.share_publish_button)
-            }
-            val window = sheet.requireDialog().window!!.decorView
-            rows.forEach { id ->
-                val row = view(sheet, id)
-                row.requestRectangleOnScreen(Rect(0, 0, row.width, row.height), true)
-                idle()
-
-                val visible = Rect()
-                val name = row.resources.getResourceEntryName(id)
-                if (row is TextView && row.text.isNotEmpty()) {
-                    val needed = row.layout.height + row.compoundPaddingTop + row.compoundPaddingBottom
-                    assertTrue("$name needs $needed px and has ${row.height}", row.height >= needed)
-                }
-                assertTrue("$name is off screen", row.getGlobalVisibleRect(visible))
-                assertEquals("$name is cut off", row.height, visible.height())
-                assertTrue("$name ends below the window", visible.bottom <= window.height)
-            }
+            val robot = ShareSheetRobot(sheet)
+            robot.rows().also { assertEquals(if (published) 6 else 4, it.size) }.forEach(robot::assertReachable)
         }
-
-    private fun swipe(view: Int, action: ViewAction) {
-        onView(withId(view)).inRoot(isDialog()).perform(action)
-        repeat(20) { idle() }
-    }
-
-    private fun view(sheet: ShareBottomSheetDialog, id: Int): View =
-        (sheet.requireDialog() as BottomSheetDialog).findViewById(id)!!
 
     private fun withSheet(published: Boolean, fontScale: Float, check: (ShareBottomSheetDialog) -> Unit) {
         RuntimeEnvironment.setFontScale(fontScale)

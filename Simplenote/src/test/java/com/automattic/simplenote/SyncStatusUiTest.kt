@@ -669,10 +669,7 @@ class SyncStatusUiTest {
         val sheet = InfoBottomSheetDialog()
         sheet.show(supportFragmentManager, note)
         idle()
-        val view = sheet.dialog!!
-        val row = view.findViewById<View>(R.id.date_time_synced_layout)
-        val text = view.findViewById<TextView>(R.id.date_time_synced).text.toString()
-        val result = text.takeIf { row.visibility == View.VISIBLE }
+        val result = InfoSheetRobot(sheet).synced
         sheet.dismiss()
         idle()
         return result

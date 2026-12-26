@@ -1,2 +1,5 @@
 com.automattic.simplenote.ClearMocksBetweenTests
 com.automattic.simplenote.ForgetActivitiesBetweenTests
+com.automattic.simplenote.ResumeComposeBetweenTests
+com.automattic.simplenote.StopSimperiumThreadsBetweenTests
+com.automattic.simplenote.ForgetRecyclerViewsBetweenTests

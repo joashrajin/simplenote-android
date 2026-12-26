@@ -12,11 +12,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Goldens for the share bottom sheet (bottom_sheet_share.xml) shown over TagsActivity, pinned so
+ * Goldens for the share bottom sheet shown over TagsActivity, pinned so
  * layout refactors of the sheet's root view are provably render-neutral. The fixture note is
  * unpublished, so the Publish row shows and Unpublish hides — the same visibility fork
  * NoteEditorFragment drives in the real flow. Proof matrix: {light, dark} x Default.
@@ -72,6 +73,17 @@ class ShareSheetScreenshotTest {
         published = true,
         goldenName = "share_sheet_published_light_sepia"
     )
+
+    @Test
+    fun publishedLightDefaultLargeFont() {
+        RuntimeEnvironment.setFontScale(2f)
+        capture(
+            AppStyle.DEFAULT,
+            darkMode = false,
+            published = true,
+            goldenName = "share_sheet_published_light_default_large_font"
+        )
+    }
 
     private fun capture(style: AppStyle, darkMode: Boolean, published: Boolean, goldenName: String) {
         ScreenshotHarness.launchSettled(TagsActivity::class.java, style, darkMode).use { scenario ->

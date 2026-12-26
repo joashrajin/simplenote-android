@@ -27,6 +27,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -35,9 +36,19 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.util.ReflectionHelpers
+import java.io.FileDescriptor
+import java.io.FileOutputStream
+import java.io.PrintStream
+import java.util.Timer
+import java.util.TimerTask
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
@@ -48,13 +59,13 @@ import java.util.concurrent.TimeUnit
  * repository run over Simperium's client, with its pool, sockets, channels and database. Only the server is a fake.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = Application::class)
+@Config(sdk = [35], application = Application::class, shadows = [ShadowHeartbeatTask::class])
 class LogoutDuringSyncTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val mainThread = Thread.currentThread()
     private val server = FakeSimperiumServer()
     private val backgroundWrites = BackgroundWrites()
-    private val crashes = CopyOnWriteArrayList<Throwable>()
+    private val crashes = CopyOnWriteArrayList<String>()
     private var defaultCrashHandler: Thread.UncaughtExceptionHandler? = null
     private lateinit var client: GuardedAndroidClient
     private lateinit var ghosts: PausingGhostStore
@@ -66,10 +77,13 @@ class LogoutDuringSyncTest {
     @Before
     fun logInAndDownload() {
         defaultCrashHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { _, crash ->
+        Thread.setDefaultUncaughtExceptionHandler { thread, crash ->
             // A thread left from an earlier test can find that test's pool stopped.
             if (crash !is RejectedExecutionException) {
-                crashes.add(crash)
+                val report = "on thread ${thread.name}: ${crash.stackTraceToString()}"
+                crashes.add(report)
+                // Printed too, as a wait that fails first would hide it.
+                PrintStream(FileOutputStream(FileDescriptor.err), true).print("Uncaught $report")
             }
         }
         client = GuardedAndroidClient(context, backgroundWrites::guardQueue) { backgroundWrites.guardSockets(server) }
@@ -116,12 +130,13 @@ class LogoutDuringSyncTest {
     fun stopThreads() {
         // Stopping the threads makes more.
         val crashesInTest = crashes.toList()
+        ShadowHeartbeatTask.beforeSchedule = null
         ghosts.resume()
         changeThreads().forEach { it.interrupt() }
         ReflectionHelpers.getField<ExecutorService>(client, "mExecutor").shutdownNow()
         server.stop()
         Thread.setDefaultUncaughtExceptionHandler(defaultCrashHandler)
-        assertEquals(emptyList<Throwable>(), crashesInTest)
+        assertEquals("crashes", "", crashesInTest.joinToString("\n"))
     }
 
     @Test
@@ -139,9 +154,58 @@ class LogoutDuringSyncTest {
         logOut()
         awaitChangeThreads()
 
-        assertEquals("crashes", emptyList<Throwable>(), crashes)
+        assertEquals("crashes", "", crashes.joinToString("\n"))
         assertEmpty()
         assertNextLoginsDownloadEverything()
+    }
+
+    @Test
+    fun aDisconnectWhileAHeartbeatReplyIsHandledDoesNotThrow() {
+        disconnectBeforeTheHeartbeatIsScheduled { server.socket.receive("h:1") }
+    }
+
+    @Test
+    fun aDisconnectWhileAChannelsMessageIsHandledDoesNotThrow() {
+        disconnectBeforeTheHeartbeatIsScheduled { server.socket.receive(buckets.keys.first(), "o:0") }
+    }
+
+    @Test
+    fun aDisconnectWhileTheSocketConnectsDoesNotThrow() {
+        disconnectBeforeTheHeartbeatIsScheduled { server.socket.open() }
+    }
+
+    @Test
+    fun aCancelledHeartbeatTimerOnAnOpenConnectionStillThrows() {
+        ShadowHeartbeatTask.beforeSchedule = { ReflectionHelpers.getField<Timer>(it, "mHeartbeatTimer").cancel() }
+
+        val failure = assertThrows(ExecutionException::class.java) { server.await { server.socket.receive("h:1") } }
+
+        assertEquals(IllegalStateException::class.java, failure.cause?.javaClass)
+    }
+
+    @Test
+    fun anotherIllegalStateDuringADisconnectStillThrows() {
+        ShadowHeartbeatTask.beforeSchedule = {
+            it.disconnect()
+            error("not the timer")
+        }
+
+        val failure = assertThrows(ExecutionException::class.java) { server.await { server.socket.receive("h:1") } }
+
+        assertEquals("not the timer", failure.cause?.message)
+    }
+
+    /** Runs [deliver] on the socket's thread, with the disconnect that a logout does while the timer is new. */
+    private fun disconnectBeforeTheHeartbeatIsScheduled(deliver: () -> Unit) {
+        var disconnected: WebSocketManager? = null
+        ShadowHeartbeatTask.beforeSchedule = {
+            it.disconnect()
+            disconnected = it
+        }
+
+        server.await { deliver() }
+
+        assertEquals(true, disconnected?.isDisconnected)
     }
 
     @Test
@@ -476,5 +540,31 @@ class LogoutDuringSyncTest {
         fun restoreTrustStoreDefault() {
             System.clearProperty(BKS_V1_PROPERTY)
         }
+    }
+}
+
+/**
+ * Simperium makes the heartbeat's task between making its timer and scheduling it, so this runs at the point where
+ * a disconnect on another thread can cancel the timer.
+ */
+@Implements(className = "com.simperium.android.WebSocketManager\$3", isInAndroidSdk = false)
+class ShadowHeartbeatTask {
+    @RealObject
+    private lateinit var task: TimerTask
+
+    @Implementation
+    @Suppress("FunctionName")
+    fun __constructor__(manager: WebSocketManager) {
+        Shadow.invokeConstructor(
+            task.javaClass as Class<Any>,
+            task,
+            ReflectionHelpers.ClassParameter.from(WebSocketManager::class.java, manager),
+        )
+        beforeSchedule?.also { beforeSchedule = null }?.invoke(manager)
+    }
+
+    companion object {
+        @Volatile
+        var beforeSchedule: ((WebSocketManager) -> Unit)? = null
     }
 }

@@ -234,6 +234,70 @@ class AnalyticsChoiceSyncTest {
         assertFalse(kept.getBoolean(PrefUtils.PREF_ANALYTICS, true))
     }
 
+    // Simperium's retry, five seconds after the first try, then finds nothing to send.
+    @Test
+    fun onTappedDuringASlowAnswerToAnOffEndsUpOnEverywhere() {
+        offSentAndOnWaiting()
+        retryTheOff()
+
+        server.holdsAnswers = false
+        server.await { server.sendHeldAnswers() }
+
+        app.waitUntil("the server has on") { onServer(ACCOUNT) == true }
+        assertOnHere()
+    }
+
+    @Test
+    fun onTappedLongBeforeTheConnectionDropsEndsUpOnEverywhere() {
+        offSentAndOnWaiting()
+        retryTheOff()
+
+        app.disconnect()
+        server.holdsAnswers = false
+        app.reconnect()
+
+        app.waitUntil("the server has on") { onServer(ACCOUNT) == true }
+        assertOnHere()
+    }
+
+    @Test
+    fun onTappedBeforeASlowReconnectEndsUpOnEverywhere() {
+        offSentAndOnWaiting()
+        app.disconnect()
+        server.holdsAnswers = false
+        server.holdsReplies = true
+        app.reconnect()
+        app.waitUntil("the channels have started again") { server.socket.buckets.size == app.buckets.size }
+
+        retryTheOff()
+        server.releaseReplies(0)
+
+        app.waitUntil("the server has on") { onServer(ACCOUNT) == true }
+        assertOnHere()
+    }
+
+    private fun offSentAndOnWaiting() {
+        logInTo(ACCOUNT, true)
+        // The object is there before the copy of the server's, which a change made now would be compared with
+        app.waitUntil("the account is downloaded") { preferences.hasChangeVersion() }
+        server.holdsAnswers = true
+        repository.setAnalyticsEnabled(false)
+        app.waitUntil("the server has the off") { onServer(ACCOUNT) == false }
+        repository.setAnalyticsEnabled(true)
+        // A queued change alone can be a second save of the "off"
+        app.waitUntil("the on is stored and waits its turn") {
+            preferences.get(PREFERENCES_OBJECT_KEY).analyticsEnabled &&
+                app.queuedChanges(Preferences.BUCKET_NAME).isNotEmpty()
+        }
+    }
+
+    // And what Simperium does with it, before anything else happens.
+    private fun retryTheOff() {
+        app.sentChanges(Preferences.BUCKET_NAME).getValue(PREFERENCES_OBJECT_KEY).timer.run()
+        app.waitUntil("the retry is dealt with") { app.receivedChanges(Preferences.BUCKET_NAME).isEmpty() }
+        app.awaitSleep(Preferences.BUCKET_NAME)
+    }
+
     @Test
     fun onTappedAfterAnOffWhoseAnswerIsLostEndsUpOnEverywhere() {
         logInTo(ACCOUNT, true)

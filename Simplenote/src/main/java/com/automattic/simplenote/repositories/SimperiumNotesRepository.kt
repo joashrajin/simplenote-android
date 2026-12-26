@@ -200,7 +200,14 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     // The LoadNoteTask fallback: a note the bucket cannot get yet may still sit in the object store.
-    private fun scanObjectStore(key: String): Note? = readAgainWhileRowsChange {
+    private fun scanObjectStore(key: String): Note? {
+        // A note without a synced copy is read by its key: a walk over every note fails on one too long to read.
+        val statements = searchDatabase.statements()
+        if (statements == null || notesBucket.containsKey(key)) return walkObjectStore(key)
+        return statements.storedNote(key)?.also { it.setWithoutSyncedCopy(notesBucket) }
+    }
+
+    private fun walkObjectStore(key: String): Note? = readAgainWhileRowsChange {
         notesBucket.allObjects().use { cursor ->
             while (cursor.moveToNext()) {
                 val note = cursor.getObject()
@@ -244,10 +251,11 @@ class SimperiumNotesRepository @Inject constructor(
     }
 
     override suspend fun referencesTo(key: String): List<NoteReference> = withContext(ioDispatcher) {
-        Note.search(notesBucket, SIMPLENOTE_LINK_PREFIX + key).execute().use { cursor ->
+        // Read like the list's rows, which leaves out a note too long to read.
+        execute(Note.search(notesBucket, SIMPLENOTE_LINK_PREFIX + key), CancellationSignal()).use { cursor ->
             val references = mutableListOf<NoteReference>()
             while (cursor.moveToNext()) {
-                val note = cursor.getObject()
+                val note = cursor.getObject() ?: continue
                 references.add(
                     NoteReference(
                         key = note.simperiumKey,
@@ -270,7 +278,8 @@ class SimperiumNotesRepository @Inject constructor(
                     return@use true
                 }
             }
-            false
+            // Android 8.1 and older can end the walk at a row too long to read, with notes left unseen.
+            cursor.position < cursor.count
         }
     }
 
@@ -286,6 +295,7 @@ class SimperiumNotesRepository @Inject constructor(
                 val newest = unstored.remove(key) ?: note.takeUnless { notesBucket.hasDeleted(key) }
                 newest?.let(notes::add)
             }
+            check(cursor.position >= cursor.count) { "Not every note could be read" }
             notes + unstored.values
         }
     }
@@ -318,12 +328,17 @@ class SimperiumNotesRepository @Inject constructor(
 
     // Not getStoredOrSkip: a note that can't be read fails the export instead of being left out of it.
     private fun readForExport(statements: SearchStatements<Note>, key: String): Note? {
-        val note = try {
-            notesBucket.get(key)
-        } catch (_: BucketObjectMissingException) {
-            // The bucket doesn't give a note that has no synced copy.
-            statements.storedNote(key)?.also { it.setWithoutSyncedCopy(notesBucket) }
+        val synced = nullIfTooLong {
+            try {
+                notesBucket.get(key)
+            } catch (_: BucketObjectMissingException) {
+                null
+            }
         }
+        // The bucket gives neither a note without a synced copy nor one too long to read, whose synced copy is taken
+        // for missing: the export of the unsynced notes then has it either way.
+        val note = synced ?: (nullIfTooLong { statements.storedNote(key) } ?: statements.longNote(key))
+            ?.also { it.setWithoutSyncedCopy(notesBucket) }
         return note?.takeUnless { notesBucket.hasDeleted(key) }
     }
 

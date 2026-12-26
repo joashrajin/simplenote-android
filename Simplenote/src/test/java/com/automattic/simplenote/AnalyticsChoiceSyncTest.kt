@@ -9,6 +9,8 @@ import com.automattic.simplenote.repositories.SimperiumPreferencesRepository
 import com.automattic.simplenote.utils.PrefUtils
 import com.simperium.client.Bucket
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
@@ -128,6 +130,164 @@ class AnalyticsChoiceSyncTest {
         assertEquals(false, onServer(ACCOUNT))
     }
 
+    // iOS stores a Boolean as 0 or 1
+    @Test
+    fun aChoiceTheServerHoldsAsANumberIsAcknowledged() {
+        server.await { change(ACCOUNT, 0) }
+        kept.edit()
+            .putBoolean(PrefUtils.PREF_ANALYTICS, false)
+            .putBoolean(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED, true)
+            .commit()
+
+        app.logIn(ACCOUNT)
+
+        app.waitUntil("nothing waits for the server") { !kept.contains(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED) }
+        changeElsewhere(ACCOUNT, 1)
+        app.waitUntil("the other device's on counts") { repository.analyticsEnabledSnapshot() }
+        app.waitUntil("nothing waits to be sent") { app.allWaitingChanges().isEmpty() }
+        assertEquals(1, numberOnServer(ACCOUNT))
+    }
+
+    @Test
+    fun offThenOnWhileOfflineLeavesALaterOffFromAnotherDevice() {
+        logInTo(ACCOUNT, true)
+        app.disconnect()
+        repository.setAnalyticsEnabled(false)
+        repository.setAnalyticsEnabled(true)
+        onServer(ACCOUNT, false)
+
+        app.reconnect()
+
+        app.waitUntil("the other device's off counts") { !repository.analyticsEnabledSnapshot() }
+        app.waitUntil("nothing waits to be sent") { app.allWaitingChanges().isEmpty() }
+        assertEquals(false, onServer(ACCOUNT))
+        assertFalse(repository.analyticsEnabledSnapshot())
+    }
+
+    @Test
+    fun onTappedBeforeTheOffIsAnsweredEndsUpOnEverywhere() {
+        logInTo(ACCOUNT, true)
+
+        turnOffAndOnBeforeTheAnswer()
+
+        app.waitUntil("the server has on") { onServer(ACCOUNT) == true }
+        assertOnHere()
+    }
+
+    @Test
+    fun onTappedBeforeTheOffIsAnsweredEndsUpOnForAnObjectWithoutAChoice() {
+        server.await {
+            server.change(
+                server.account(ACCOUNT),
+                Preferences.BUCKET_NAME,
+                PREFERENCES_OBJECT_KEY,
+                JSONObject().put("recent_searches", JSONArray()),
+            )
+        }
+        app.logIn(ACCOUNT)
+        app.waitUntil("the preferences are downloaded") { preferences.containsKey(PREFERENCES_OBJECT_KEY) }
+
+        turnOffAndOnBeforeTheAnswer()
+
+        // Said, and not only left out again: a device that got the off in between would keep it
+        app.waitUntil("the server has on") { onServer(ACCOUNT) == true }
+        assertOnHere()
+    }
+
+    @Test
+    fun onTappedBeforeTheOffIsAnsweredEndsUpOnForAnAccountWithoutAnObject() {
+        app.logIn(ACCOUNT)
+        app.waitUntil("the account is downloaded") { preferences.hasChangeVersion() }
+
+        turnOffAndOnBeforeTheAnswer()
+
+        app.waitUntil("the server has on") { onServer(ACCOUNT) == true }
+        assertOnHere()
+    }
+
+    @Test
+    fun offChosenWhileLoggedOutReachesAnAccountWithoutAnObject() {
+        app.logOut()
+        repository.setAnalyticsEnabled(false)
+        app.logOut()
+
+        app.logIn(ACCOUNT)
+
+        awaitAcknowledged(ACCOUNT, false)
+    }
+
+    @Test
+    fun offTappedBeforeTheOnIsAnsweredEndsUpOffEverywhere() {
+        logInTo(ACCOUNT, false)
+        server.holdsAnswers = true
+        repository.setAnalyticsEnabled(true)
+        app.waitUntil("the server has the on") { onServer(ACCOUNT) == true }
+        repository.setAnalyticsEnabled(false)
+        app.waitUntil("the off waits its turn") { app.queuedChanges(Preferences.BUCKET_NAME).isNotEmpty() }
+
+        server.holdsAnswers = false
+        server.await { server.sendHeldAnswers() }
+
+        app.waitUntil("the server has off") { onServer(ACCOUNT) == false }
+        app.waitUntil("nothing waits") { app.allWaitingChanges().isEmpty() }
+        assertFalse(repository.analyticsEnabledSnapshot())
+        assertFalse(kept.getBoolean(PrefUtils.PREF_ANALYTICS, true))
+    }
+
+    @Test
+    fun onTappedAfterAnOffWhoseAnswerIsLostEndsUpOnEverywhere() {
+        logInTo(ACCOUNT, true)
+        server.holdsAnswers = true
+        repository.setAnalyticsEnabled(false)
+        app.waitUntil("the server has the off") { onServer(ACCOUNT) == false }
+        repository.setAnalyticsEnabled(true)
+        app.waitUntil("the on waits its turn") { app.queuedChanges(Preferences.BUCKET_NAME).isNotEmpty() }
+
+        app.disconnect()
+        server.holdsAnswers = false
+        app.reconnect()
+
+        app.waitUntil("the server has on") { onServer(ACCOUNT) == true }
+        assertOnHere()
+    }
+
+    @Test
+    fun offChosenWhileLoggedOutKeepsTheRecentSearchesOfTheAccount() {
+        server.await {
+            server.change(
+                server.account(ACCOUNT),
+                Preferences.BUCKET_NAME,
+                PREFERENCES_OBJECT_KEY,
+                JSONObject().put("recent_searches", JSONArray().put("query")),
+            )
+        }
+        app.logOut()
+        repository.setAnalyticsEnabled(false)
+
+        app.logIn(ACCOUNT)
+
+        awaitAcknowledged(ACCOUNT, false)
+        assertEquals(listOf("query"), runBlocking { repository.recentSearches() })
+    }
+
+    private fun turnOffAndOnBeforeTheAnswer() {
+        server.holdsAnswers = true
+        repository.setAnalyticsEnabled(false)
+        app.waitUntil("the server has the off") { onServer(ACCOUNT) == false }
+        repository.setAnalyticsEnabled(true)
+        app.waitUntil("the on waits its turn") { app.queuedChanges(Preferences.BUCKET_NAME).isNotEmpty() }
+        server.holdsAnswers = false
+        server.await { server.sendHeldAnswers() }
+    }
+
+    private fun assertOnHere() {
+        app.waitUntil("nothing waits") {
+            app.allWaitingChanges().isEmpty() && !kept.contains(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED)
+        }
+        assertTrue(repository.analyticsEnabledSnapshot())
+        assertTrue(kept.getBoolean(PrefUtils.PREF_ANALYTICS, false))
+    }
+
     @Test
     fun aChangeFromAnotherDeviceAfterTheAnswerWins() {
         logInTo(ACCOUNT, true)
@@ -184,7 +344,10 @@ class AnalyticsChoiceSyncTest {
     private fun changeElsewhere(account: String, enabled: Boolean) =
         server.push(server.account(account), Preferences.BUCKET_NAME, server.await { change(account, enabled) })
 
-    private fun change(account: String, enabled: Boolean) = server.change(
+    private fun changeElsewhere(account: String, number: Int) =
+        server.push(server.account(account), Preferences.BUCKET_NAME, server.await { change(account, number) })
+
+    private fun change(account: String, enabled: Any) = server.change(
         server.account(account),
         Preferences.BUCKET_NAME,
         PREFERENCES_OBJECT_KEY,
@@ -193,7 +356,12 @@ class AnalyticsChoiceSyncTest {
 
     private fun onServer(account: String): Boolean? = server.await {
         server.account(account).entitiesOf(Preferences.BUCKET_NAME)[PREFERENCES_OBJECT_KEY]
-            ?.data?.getBoolean("analytics_enabled")
+            ?.data?.takeIf { it.has("analytics_enabled") }?.getBoolean("analytics_enabled")
+    }
+
+    private fun numberOnServer(account: String): Any? = server.await {
+        server.account(account).entitiesOf(Preferences.BUCKET_NAME)[PREFERENCES_OBJECT_KEY]
+            ?.data?.get("analytics_enabled")
     }
 
     private fun awaitAcknowledged(account: String, enabled: Boolean) {

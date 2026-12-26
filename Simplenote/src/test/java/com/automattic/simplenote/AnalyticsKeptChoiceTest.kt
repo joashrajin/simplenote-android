@@ -15,6 +15,7 @@ import com.simperium.client.Ghost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -23,6 +24,7 @@ import org.junit.runner.RunWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
@@ -33,7 +35,10 @@ import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.inject.Provider
+import kotlin.concurrent.thread
 
 /**
  * One rule for every reader: without the synced preferences object, the analytics choice kept on the device
@@ -320,6 +325,60 @@ class AnalyticsKeptChoiceTest {
         verify(bucket, times(3)).sync(any())
     }
 
+    // Simperium's get misses a new object until its save has run
+    @Test
+    fun aRecentSearchAndTheOffSentAfterADownloadShareOneNewObject() = runBlocking<Unit> {
+        chooseUnacknowledged(false)
+        val created = objectIsMissing()
+        val repository = repository()
+
+        listener().onNetworkChange(bucket, Bucket.ChangeType.INDEX, null)
+        repository.addRecentSearch("query")
+
+        verify(bucket, times(1)).newObject(PREFERENCES_OBJECT_KEY)
+        assertFalse(created.analyticsEnabled)
+        assertEquals(listOf("query"), created.recentSearches)
+    }
+
+    @Test
+    fun anObjectLostToALogoutIsNotUsedAgain() = runBlocking<Unit> {
+        objectIsMissing()
+        val repository = repository()
+        repository.addRecentSearch("query")
+
+        listener().onNetworkChange(bucket, Bucket.ChangeType.RESET, null)
+        repository.addRecentSearch("other")
+
+        verify(bucket, times(2)).newObject(PREFERENCES_OBJECT_KEY)
+    }
+
+    @Test
+    fun aChoiceTheServerAlreadyHasDoesNotWait() {
+        stored(local = true, server = true)
+        val repository = repository()
+
+        repository.setAnalyticsEnabled(false)
+        assertTrue(isWaiting())
+        repository.setAnalyticsEnabled(true)
+
+        assertFalse(isWaiting())
+    }
+
+    @Test
+    fun aServerValueOfZeroOrOneEndsTheWait() {
+        listOf(0, 1).forEach { number ->
+            val properties = JSONObject().put("analytics_enabled", number)
+            val preferences = preferences(properties)
+            preferences.setServerVersion(1, JSONObject(properties.toString()))
+            doReturn(preferences).whenever(bucket).get(PREFERENCES_OBJECT_KEY)
+            chooseUnacknowledged(number == 1)
+
+            repository()
+
+            assertFalse("server holds $number", isWaiting())
+        }
+    }
+
     @Test
     fun aRestartKeepsAChoiceTheServerHasNotAcknowledged() = runBlocking<Unit> {
         chooseUnacknowledged(false)
@@ -335,6 +394,33 @@ class AnalyticsKeptChoiceTest {
         assertTrue(isWaiting())
     }
 
+    // The logout has the lock that the new object's first write waits for
+    @Test
+    fun aResetDoesNotWaitForAnObjectThatIsBeingMade() {
+        val created = objectIsMissing()
+        val isMaking = CountDownLatch(1)
+        val isReset = CountDownLatch(1)
+        whenever(bucket.newObject(PREFERENCES_OBJECT_KEY)).doAnswer {
+            isMaking.countDown()
+            isReset.await(10, TimeUnit.SECONDS)
+            created
+        }
+        val repository = repository()
+        val listener = listener()
+
+        val search = thread { runBlocking { repository.addRecentSearch("query") } }
+        assertTrue(isMaking.await(10, TimeUnit.SECONDS))
+        val reset = thread {
+            listener.onNetworkChange(bucket, Bucket.ChangeType.RESET, null)
+            isReset.countDown()
+        }
+        reset.join(5_000)
+
+        val isStuck = reset.isAlive
+        search.join(20_000)
+        assertFalse(isStuck)
+    }
+
     @Test
     fun aRestartAfterTheAnswerEndsTheWait() {
         chooseUnacknowledged(false)
@@ -348,9 +434,10 @@ class AnalyticsKeptChoiceTest {
 
     @Test
     fun theWaitGoesOnWhileTheChangeWaitsToBeSent() {
-        stored(local = false, server = false)
+        stored(local = true, server = true)
         val repository = repository()
         repository.setAnalyticsEnabled(false)
+        stored(local = false, server = false)
 
         listener().onLocalQueueChange(bucket, setOf(PREFERENCES_OBJECT_KEY))
 

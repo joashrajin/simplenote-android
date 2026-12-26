@@ -92,18 +92,20 @@ class SimplenoteAuthenticationActivity : AuthenticationActivity() {
                 when (state) {
                     is MagicLinkUiState.Success -> {
                         hideDialog()
-                        LoginLinkRequests.clear(this)
-                        AccountStreams.logInWithToken(accountRepository, state.email, state.token)
+                        if (AccountStreams.logInWithToken(accountRepository, state.email, state.token)) {
+                            LoginLinkRequests.clear(this)
+                            startNotesActivity(this, false)
 
-                        startNotesActivity(this, false)
+                            AnalyticsTracker.track(
+                                AnalyticsTracker.Stat.USER_CONFIRMED_LOGIN_LINK,
+                                AnalyticsTracker.CATEGORY_USER,
+                                "user_confirmed_login_link"
+                            )
 
-                        AnalyticsTracker.track(
-                            AnalyticsTracker.Stat.USER_CONFIRMED_LOGIN_LINK,
-                            AnalyticsTracker.CATEGORY_USER,
-                            "user_confirmed_login_link"
-                        )
-
-                        finish()
+                            finish()
+                        } else {
+                            showDialogError(R.string.magic_link_general_error)
+                        }
                     }
 
                     is MagicLinkUiState.Loading ->

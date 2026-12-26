@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Intent
 import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
+import com.automattic.simplenote.AccountStreams
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.NewCredentialsViewModel
@@ -12,14 +13,19 @@ import com.google.android.material.textfield.TextInputLayout
 import com.simperium.client.AuthProvider
 import com.simperium.client.AuthResponseListener
 import com.simperium.client.User
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.MockedStatic
+import org.mockito.Mockito.mockStatic
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
@@ -38,6 +44,18 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class NewCredentialsActivityRecreationTest {
+    private lateinit var accountStreams: MockedStatic<AccountStreams>
+
+    @Before
+    fun allowSignIn() {
+        // A sign-in finds nothing left of an earlier logout.
+        accountStreams = mockStatic(AccountStreams::class.java)
+        accountStreams.`when`<Boolean> { AccountStreams.prepareSignIn(anyOrNull(), anyOrNull()) }.thenReturn(true)
+    }
+
+    @After
+    fun closeAccountStreams() = accountStreams.close()
+
     @Test
     fun loginSuccessAfterRecreationFinishesTheRecreatedScreenWithOk() {
         val controller = launchLogin()

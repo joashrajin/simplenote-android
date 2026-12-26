@@ -18,7 +18,8 @@ class PreviewFindViewport(
     private val page: WebView,
     private val viewport: NestedScrollView,
     private val onPageScrolled: (Int) -> Unit,
-    alsoSized: List<View> = emptyList()
+    alsoSized: List<View> = emptyList(),
+    private val onTouched: () -> Unit = {}
 ) : ViewTreeObserver.OnPreDrawListener {
     var isOn = false
         private set
@@ -51,10 +52,13 @@ class PreviewFindViewport(
     @SuppressLint("ClickableViewAccessibility")
     private fun handleTouches() {
         page.setOnTouchListener { view, event ->
-            if (isOn && event.actionMasked == MotionEvent.ACTION_DOWN) {
-                view.parent?.requestDisallowInterceptTouchEvent(true)
-                // Only the outer scroll: a sideways swipe is still the pager's.
-                viewport.parent?.requestDisallowInterceptTouchEvent(false)
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                onTouched()
+                if (isOn) {
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                    // Only the outer scroll: a sideways swipe is still the pager's.
+                    viewport.parent?.requestDisallowInterceptTouchEvent(false)
+                }
             }
             false
         }

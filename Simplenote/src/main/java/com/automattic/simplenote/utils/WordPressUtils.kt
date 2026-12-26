@@ -200,17 +200,18 @@ object WordPressUtils {
             return false
         }
 
+        if (shouldAuthSimperiumUser &&
+            !AccountStreams.logInWithToken(AccountStreams.accountRepository(app), userEmail, spToken)
+        ) {
+            return false
+        }
+
+        // After the sign-in, which may first finish a logout that clears the token.
         if (wpToken != null && !WordPressTokenStore.from(app).setToken(wpToken)) {
             // A failed WordPress token persist must not block Simplenote sign-in;
             // publishing reconnects on next use.
             AppLog.add(AppLog.Type.AUTH, "WordPress token persist failed; continuing sign-in")
         }
-
-        if (!shouldAuthSimperiumUser) {
-            return true
-        }
-
-        AccountStreams.logInWithToken(AccountStreams.accountRepository(app), userEmail, spToken)
 
         return true
     }

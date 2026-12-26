@@ -73,7 +73,9 @@ class SimperiumAccountRepository @Inject constructor(
     override suspend fun loginWithToken(email: String?, token: String?) =
         withContext(NonCancellable + mainDispatcher) {
             // Before the token is there, so that nothing of the other account is sent with it.
-            removeRestoredNotesOfAnotherAccount(email)
+            if (!clearLeftovers(email)) {
+                return@withContext false
+            }
 
             // Manually authorize the user with Simperium
             val user = simperium.user
@@ -88,69 +90,139 @@ class SimperiumAccountRepository @Inject constructor(
             }
             if (!token.isNullOrEmpty()) {
                 RestoredNotes.forget(context)
+                // A repeat would now clear this account's data.
+                setLogoutUnfinished(false)
             }
+            true
         }
 
     override suspend fun prepareSignIn(email: String?) = withContext(NonCancellable + mainDispatcher) {
-        removeRestoredNotesOfAnotherAccount(email)
+        clearLeftovers(email)
     }
 
-    private fun removeRestoredNotesOfAnotherAccount(email: String?) {
-        if (RestoredNotes.isForAnotherAccount(context, email)) {
-            AppLog.add(Type.SYNC, "Removed restored notes of another account")
-            clearAccountData()
-        }
+    override suspend fun finishLogout() {
+        withContext(NonCancellable + mainDispatcher) { finishClearingAccountData() }
     }
+
+    override suspend fun rememberLogout() = withContext(NonCancellable + mainDispatcher) {
+        markLogoutUnfinished()
+    }
+
+    /** Returns false while data of another account can't be cleared, which [email] must not sign in on top of. */
+    private fun clearLeftovers(email: String?): Boolean {
+        val isCleared = when {
+            !RestoredNotes.isKept(context) -> finishClearingAccountData()
+            RestoredNotes.isForAnotherAccount(context, email) -> {
+                AppLog.add(Type.SYNC, "Removed restored notes of another account")
+                clearAccountData()
+            }
+            // Removing another account's data was cut short after this account's notes: finish it, so that they are
+            // downloaded again in full.
+            isLogoutUnfinished() && notesBucket.count() == 0 -> clearAccountData()
+            else -> {
+                setLogoutUnfinished(false)
+                true
+            }
+        }
+        if (!isCleared) {
+            AppLog.add(Type.AUTH, "Refused a sign-in over data that couldn't be cleared")
+        }
+        return isCleared
+    }
+
+    /** Runs an unfinished logout again. Returns false if a bucket still can't be cleared. */
+    private fun finishClearingAccountData(): Boolean = !isLogoutUnfinished() ||
+        simperium.user?.hasStoredLogin() == true ||
+        RestoredNotes.isKept(context) ||
+        clearAccountData()
 
     override suspend fun logout() = withContext(NonCancellable + mainDispatcher) {
         // The login screen logs out too, when there is no login to end.
-        val endsLogin = simperium.user?.hasStoredLogin() == true
-        simperium.deauthorizeUser()
-        clearAccountData()
-        if (endsLogin) {
-            PreferenceManager.getDefaultSharedPreferences(context).edit {
+        if (simperium.user?.hasStoredLogin() == true) {
+            // First, and committed: after a logout that was cut short, this would count in the next account
+            PreferenceManager.getDefaultSharedPreferences(context).edit(commit = true) {
                 remove(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED)
             }
         }
-        if (!WordPressTokenStore.from(context).clearTokenWithRetry()) {
-            AppLog.add(Type.AUTH, "Unable to clear WordPress token during logout")
-        }
+        simperium.deauthorizeUser()
+        clearAccountData()
         RestoredNotes.forget(context)
     }
 
-    private fun clearAccountData() {
+    // Each step runs whatever the others do. Returns false if a bucket couldn't be cleared.
+    private fun clearAccountData(): Boolean {
+        markLogoutUnfinished()
+
+        var areBucketsCleared = false
         backgroundWrites.discardDuring {
-            accountBucket.reset()
-            notesBucket.reset()
-            tagsBucket.reset()
-            preferencesBucket.reset()
+            areBucketsCleared = runAll(
+                { accountBucket.reset() },
+                { notesBucket.reset() },
+                { tagsBucket.reset() },
+                { preferencesBucket.reset() },
+            )
         }
 
-        accountBucket.stop()
+        attempt { accountBucket.stop() }
         AppLog.add(Type.SYNC, "Stopped account bucket (AuthUtils)")
-        notesBucket.stop()
+        attempt { notesBucket.stop() }
         AppLog.add(Type.SYNC, "Stopped note bucket (AuthUtils)")
-        tagsBucket.stop()
+        attempt { tagsBucket.stop() }
         AppLog.add(Type.SYNC, "Stopped tag bucket (AuthUtils)")
-        preferencesBucket.stop()
+        attempt { preferencesBucket.stop() }
         AppLog.add(Type.SYNC, "Stopped preference bucket (AuthUtils)")
 
-        // Left behind only if the app was killed in the middle of a backup.
-        SimplenoteBackupAgent.clearLoginCopy(context)
-
-        // Remove WordPress sites
-        PreferenceManager.getDefaultSharedPreferences(context).edit {
-            remove(PrefUtils.PREF_WORDPRESS_SITES)
+        val isCleanedUp = runAll(
+            // Left behind only if the app was killed in the middle of a backup.
+            { SimplenoteBackupAgent.clearLoginCopy(context) },
+            {
+                if (!WordPressTokenStore.from(context).clearTokenWithRetry()) {
+                    AppLog.add(Type.AUTH, "Unable to clear WordPress token during logout")
+                    error("WordPress token kept")
+                }
+            },
+            {
+                PreferenceManager.getDefaultSharedPreferences(context)
+                    .edit { remove(PrefUtils.PREF_WORDPRESS_SITES) }
+            },
+            { context.getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE).edit { clear() } },
+            { context.getSharedPreferences(SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE).edit { clear() } },
+        )
+        if (areBucketsCleared && isCleanedUp) {
+            setLogoutUnfinished(false)
         }
+        return areBucketsCleared
+    }
 
-        // Remove note scroll positions
-        context.getSharedPreferences(SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE).edit {
-            clear()
+    // Only where nothing can be written while signed out may a logout be repeated later.
+    private fun markLogoutUnfinished() {
+        if (isAccountRequired()) {
+            setLogoutUnfinished(true)
         }
+    }
 
-        // Remove note last sync times
-        context.getSharedPreferences(SYNC_TIME_PREFERENCES, Context.MODE_PRIVATE).edit {
-            clear()
+    private fun runAll(vararg steps: () -> Unit): Boolean = steps.map { attempt(it) }.all { it }
+
+    private fun attempt(step: () -> Unit): Boolean = try {
+        step()
+        true
+    } catch (exception: RuntimeException) {
+        AppLog.add(Type.AUTH, "Logout step failed: ${exception.javaClass.simpleName}")
+        false
+    }
+
+    private fun isAccountRequired(): Boolean = PreferenceManager.getDefaultSharedPreferences(context)
+        .getBoolean(PrefUtils.PREF_ACCOUNT_REQUIRED, false)
+
+    private fun isLogoutUnfinished(): Boolean =
+        AndroidClient.sharedPreferences(context).getBoolean(KEY_LOGOUT_UNFINISHED, false)
+
+    // Committed, so that a new process can't read an older value.
+    private fun setLogoutUnfinished(isUnfinished: Boolean) {
+        if (isUnfinished != isLogoutUnfinished()) {
+            AndroidClient.sharedPreferences(context).edit(commit = true) {
+                if (isUnfinished) putBoolean(KEY_LOGOUT_UNFINISHED, true) else remove(KEY_LOGOUT_UNFINISHED)
+            }
         }
     }
 
@@ -212,4 +284,9 @@ class SimperiumAccountRepository @Inject constructor(
         type == Bucket.ChangeType.INDEX ||
             (type == Bucket.ChangeType.INSERT && Account.KEY_EMAIL_VERIFICATION == key) ||
             (type == Bucket.ChangeType.MODIFY && Account.KEY_EMAIL_VERIFICATION == key)
+
+    private companion object {
+        // Kept with the login, which no backup copies.
+        const val KEY_LOGOUT_UNFINISHED = "logout_unfinished"
+    }
 }

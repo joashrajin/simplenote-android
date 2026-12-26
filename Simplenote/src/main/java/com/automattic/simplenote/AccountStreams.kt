@@ -35,22 +35,35 @@ object AccountStreams {
     ).accountRepository()
 
     @JvmStatic
-    fun logInWithToken(repository: AccountRepository, email: String?, token: String?) {
+    fun logInWithToken(repository: AccountRepository, email: String?, token: String?): Boolean {
+        var isSignedIn = false
         CoroutineScope(Dispatchers.Main.immediate).launch {
-            repository.loginWithToken(email, token)
+            isSignedIn = repository.loginWithToken(email, token)
         }
+        return isSignedIn
     }
 
     @JvmStatic
-    fun prepareSignIn(repository: AccountRepository, email: String?) {
+    fun prepareSignIn(repository: AccountRepository, email: String?): Boolean {
+        var isReady = false
         CoroutineScope(Dispatchers.Main.immediate).launch {
-            repository.prepareSignIn(email)
+            isReady = repository.prepareSignIn(email)
+        }
+        return isReady
+    }
+
+    @JvmStatic
+    fun finishLogout(repository: AccountRepository) {
+        CoroutineScope(Dispatchers.Main.immediate).launch {
+            repository.finishLogout()
         }
     }
 
     @JvmStatic
     fun logOut(repository: AccountRepository) {
         CoroutineScope(Dispatchers.Main.immediate).launch {
+            // While the login is still stored.
+            repository.rememberLogout()
             repository.logout()
         }
     }

@@ -61,8 +61,8 @@ class Simplenote : Application(), HeartbeatListener {
     var isInBackground: Boolean = true
         private set
 
-    // Do not remove: constructing the initializer starts Sentry. Its position before mSimperium,
-    // plus providesSimperium's dependency on it, keeps crash logging live before any bucket work.
+    // Do not remove: constructing the initializer starts Sentry, if the analytics choice allows it. Its position
+    // before mSimperium, plus providesSimperium's dependency on it, keeps crash logging live before any bucket work.
     @Inject
     lateinit var crashLoggingInitializer: CrashLoggingInitializer
 
@@ -99,6 +99,7 @@ class Simplenote : Application(), HeartbeatListener {
         // Replaces the AccountVerificationWatcher bucket listener; the collection delivers on
         // the main thread, where the listener's fragment transactions always belonged.
         AccountStreams.watchAccountStatus(AccountStreams.accountRepository(this), VerificationListener())
+        AccountStreams.finishLogout(AccountStreams.accountRepository(this))
 
         val applicationLifecycleMonitor = ApplicationLifecycleMonitor()
         registerComponentCallbacks(applicationLifecycleMonitor)

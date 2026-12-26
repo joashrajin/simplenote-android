@@ -29,6 +29,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.lang.reflect.Proxy
 import java.time.Duration
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -49,6 +50,10 @@ class HoldableDispatcher : CoroutineDispatcher() {
     /** Runs what is held here, on the calling thread. */
     fun runHeld() {
         while (true) (held.poll() ?: return).run()
+    }
+
+    fun runNextHeld() {
+        held.poll()?.run()
     }
 
     fun release() {
@@ -366,6 +371,19 @@ class SyncedEditor {
             result
         }
         ReflectionHelpers.setField(notes, "mStorage", watched)
+    }
+
+    /** Keeps the bucket from storing a change from another device, until the returned function runs. */
+    fun holdStoresOfChanges(): () -> Unit {
+        val store = ReflectionHelpers.getField<Any>(notes, "mStorage")
+        val released = CountDownLatch(1)
+        val interfaces = arrayOf<Class<*>>(BucketStore::class.java)
+        val held = Proxy.newProxyInstance(store.javaClass.classLoader, interfaces) { _, method, args ->
+            if (method.name == "save" && Thread.currentThread() == changeThread()) released.await()
+            method.invoke(store, *args.orEmpty())
+        }
+        ReflectionHelpers.setField(notes, "mStorage", held)
+        return { released.countDown() }
     }
 
     fun idle() = shadowOf(Looper.getMainLooper()).idle()

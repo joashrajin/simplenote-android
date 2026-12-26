@@ -93,6 +93,7 @@ import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.PreviewFindViewport
+import com.automattic.simplenote.utils.ScrollPositionKeeper
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.SimplenoteLinkify.SIMPLENOTE_LINK_PREFIX
 import com.automattic.simplenote.utils.SimplenoteMovementMethod
@@ -196,6 +197,12 @@ class NoteEditorFragment :
             historyViewModel?.setNoteLoading(value)
         }
 
+    // The one read whose note the pane may show: reads run side by side and can end in any order.
+    private var mNoteRead: Job? = null
+    // The note it reads, until that is delivered. A rebuild before then saves it, not the note still shown.
+    private var mReadingNoteKey: String? = null
+    internal val readingNoteKey: String? get() = mReadingNoteKey
+
     // Where the user was typing before this editor took over, until its note is shown.
     private var mTypingState: NoteEditorTypingState? = null
     private var mIsMarkdownEnabled = false
@@ -281,6 +288,10 @@ class NoteEditorFragment :
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
     private var mFindViewport: PreviewFindViewport? = null
+    private var mScrollKeeper: ScrollPositionKeeper? = null
+    private var mScrollBeforeHistory: Int? = null
+    // Where the pane's preview goes once an update has rendered it again.
+    private var mPreviewScrollOverUpdate: Int? = null
     private var mMarkdownRenderJob: Job? = null
     private var mLastRenderedMarkdownInput: Pair<String, String>? = null
     private var mInFlightMarkdownInput: Pair<String, String>? = null
@@ -711,7 +722,8 @@ class NoteEditorFragment :
                     mMarkdown!!,
                     mScrollView!!,
                     ::saveScrollPosition,
-                    listOf(rootView.findViewById(R.id.editor_content))
+                    listOf(rootView.findViewById(R.id.editor_content)),
+                    onTouched = { mScrollKeeper?.cancel() }
                 )
                 mMarkdown!!.webViewClient = object : PreviewWebViewClient(requireActivity()) {
                     override fun onPageFinished(view: WebView, url: String) {
@@ -723,9 +735,15 @@ class NoteEditorFragment :
                                     if (mNote != null && mNote!!.simperiumKey != null &&
                                         mFindViewport?.isOn != true
                                     ) {
-                                        mScrollView?.scrollTo(
-                                            0,
-                                            mPreferences!!.getInt(mNote!!.simperiumKey, 0)
+                                        // A WebView measured to the text's height asks for no other when
+                                        // its page is longer, which would cut the page off there.
+                                        mMarkdown?.requestLayout()
+                                        val position = mPreviewScrollOverUpdate
+                                            ?: mPreferences!!.getInt(mNote!!.simperiumKey, 0)
+                                        mPreviewScrollOverUpdate = null
+                                        scrollKeeper()?.restore(
+                                            position,
+                                            waitsForContent = true
                                         )
                                     }
                                 },
@@ -914,12 +932,14 @@ class NoteEditorFragment :
         mHighlighter?.clearLocationIndex()
     }
 
-    private fun setScroll(isLoad: Boolean = false) {
+    /** An update passes where the text was, and only a load goes to the saved position. */
+    private fun setScroll(keptScroll: Int? = null) {
         // If a note was loaded with search matches, scroll to the first match in the editor
         if (mMatchOffsets != null) {
             if (!isAdded) {
                 return
             }
+            scrollKeeper()?.listen()
 
             // Get the character location of the first search match
             val matchLocation = getFirstSearchMatchLocation()
@@ -928,19 +948,18 @@ class NoteEditorFragment :
             }
 
             val scrollView = mScrollView ?: return
+            mScrollKeeper?.cancel()
             mContentEditText!!.scrollViewportToOffset(scrollView, matchLocation, true)
         } else if (mNote != null && mNote!!.simperiumKey != null) {
-            val scrollView = mScrollView ?: return
+            val keeper = scrollKeeper() ?: return
+            keeper.listen()
             // A find with matches in a note just loaded scrolls to its own, and the saved position would undo that.
-            if (!isLoad || !hasFindMatches()) {
-                val savedScroll = mPreferences!!.getInt(mNote!!.simperiumKey, 0)
-                mContentEditText!!.scrollViewportTo(scrollView, savedScroll)
-            }
-            scrollView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                // While a find scrolls the preview itself, this stays at the top.
-                if (mFindViewport?.isOn != true) {
-                    saveScrollPosition(scrollY)
-                }
+            val position = keptScroll
+                ?: if (hasFindMatches()) null else mPreferences!!.getInt(mNote!!.simperiumKey, 0)
+            if (position != null) {
+                keeper.restore(position, waitsForContent = false)
+            } else {
+                keeper.cancel()
             }
         }
     }
@@ -951,8 +970,19 @@ class NoteEditorFragment :
         }
     }
 
+    private fun scrollKeeper(): ScrollPositionKeeper? {
+        val scrollView = mScrollView ?: return null
+        return mScrollKeeper ?: ScrollPositionKeeper(
+            scrollView,
+            { mContentEditText?.scrollViewportTo(scrollView, it) },
+            // While a find scrolls the preview itself, this stays at the top.
+            { mFindViewport?.isOn == true },
+            ::saveScrollPosition
+        ).also { mScrollKeeper = it }
+    }
+
     fun removeScrollListener() {
-        mScrollView?.setOnScrollChangeListener(null as View.OnScrollChangeListener?)
+        mScrollKeeper?.stop()
     }
 
     fun scrollToMatch(location: Int) {
@@ -1333,6 +1363,7 @@ class NoteEditorFragment :
 
         mHighlighter!!.stop()
         saveNote()
+        saveTypedWhileReading()
         AppLog.add(Type.SCREEN, "Paused (NoteEditorFragment)")
     }
 
@@ -1350,6 +1381,7 @@ class NoteEditorFragment :
 
     override fun onDestroyView() {
         super.onDestroyView()
+        mNoteRead?.cancel()
         mMarkdownRenderJob?.cancel()
         mMarkdownRenderJob = null
         mInFlightMarkdownInput = null
@@ -1368,6 +1400,8 @@ class NoteEditorFragment :
         mTwoPaneFindController = null
         (activity as? NotesActivity)?.setFindBarClosesOnBack(false)
         mFindHighlights.clear()
+        mScrollKeeper?.stop()
+        mScrollKeeper = null
         mFindViewport?.destroy()
         mFindViewport = null
         mScrollView = null
@@ -1390,8 +1424,9 @@ class NoteEditorFragment :
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
 
-        if (DisplayUtils.isTwoPane(requireActivity()) && mNote != null) {
-            outState.putString(STATE_NOTE_ID, mNote!!.simperiumKey)
+        val noteKey = mReadingNoteKey ?: mNote?.simperiumKey
+        if (DisplayUtils.isTwoPane(requireActivity()) && noteKey != null) {
+            outState.putString(STATE_NOTE_ID, noteKey)
         }
         mTwoPaneFindController?.saveState(outState)
 
@@ -1867,6 +1902,8 @@ class NoteEditorFragment :
         } else {
             mError!!.visibility = View.INVISIBLE
         }
+        mPreviewScrollOverUpdate = null
+        mScrollKeeper?.cancel()
         mTwoPaneFindController?.setPreviewMode(false)
     }
 
@@ -2161,12 +2198,14 @@ class NoteEditorFragment :
             val contentEditText = mContentEditText!!
             val hadTyped = mHasTypedSinceShown
             contentEditText.setText(note.content)
+            mScrollBeforeHistory?.let { mRootView?.post { setScroll(it) } }
             // An editor rebuilt under the sheet has only recorded the revision as its text. Left like that, the
             // note would pass for a local edit, and the next save could write it over newer stored text.
             recordSyncedContent(contentEditText.plainTextContent, note.content)
             mHasTypedSinceShown = hadTyped
             markLinksDirty()
         }
+        mScrollBeforeHistory = null
         mIsMarkdownDirty = true
         updateMarkdownView()
     }
@@ -2308,10 +2347,12 @@ class NoteEditorFragment :
                 mNote!!.content
             }
             clearSearchMatchLocationCache()
+            val keptScroll = if (isNoteUpdate) mScrollBeforeHistory ?: mScrollView?.scrollY else null
+            mPreviewScrollOverUpdate = keptScroll?.takeIf { isTabletMarkdownVisible() }
             contentEditText.setText(displayContent)
             markLinksDirty()
             // Set the scroll position after the note's content has been rendered
-            mRootView!!.post { setScroll(isLoad = !isNoteUpdate) }
+            mRootView!!.post { setScroll(keptScroll) }
 
             if (isNoteUpdate) {
                 // Update markdown and preview flags from updated note.
@@ -2546,6 +2587,9 @@ class NoteEditorFragment :
 
     fun setPlaceholderVisible(isVisible: Boolean) {
         if (isVisible) {
+            // While the read still counts, so that this is saved as during one.
+            saveTypedWhileReading()
+            cancelNoteRead()
             val endedHistoryPreview = closeSheetsBeforeNoteChange()
             // As in setNote: the pane may leave the note before the autosave of what changed in it. A checkbox changes
             // at once, and is only reported later.
@@ -2829,6 +2873,7 @@ class NoteEditorFragment :
         // The revision belongs to the note the sheet opened for. Once the editor closed the preview, e.g. to show
         // another note, it holds that other note, and saving it would write the revision there.
         val isRevisionShown = mIsHistoryPreviewActive
+        mScrollBeforeHistory = null
         mIsHistoryPreviewActive = false
         mHistoryTimeoutHandler?.removeCallbacks(mHistoryTimeoutRunnable)
         dismissBottomSheet(findHistoryBottomSheet())
@@ -2881,6 +2926,10 @@ class NoteEditorFragment :
     fun onHistoryUpdateNote(content: String) {
         // Looking at a revision isn't typing.
         val hadTyped = mHasTypedSinceShown
+        // A shorter revision clamps the scroll. Zero can also be an editor just rebuilt, which is left to its load.
+        if (mScrollBeforeHistory == null) {
+            mScrollBeforeHistory = mScrollView?.scrollY?.takeIf { it > 0 }
+        }
         mContentEditText!!.setText(content)
         mHasTypedSinceShown = hadTyped
         mIsMarkdownDirty = true
@@ -2935,13 +2984,16 @@ class NoteEditorFragment :
 
     /** Copies the editor for a save, or returns null if it holds nothing to save. Earlier copies are out of date. */
     @MainThread
-    private fun copyForSave(newMarkdownEnabled: Boolean? = null): SaveCopy? {
+    private fun copyForSave(newMarkdownEnabled: Boolean? = null): SaveCopy? =
+        if (mIsLoadingNote) null else copyShownNote(newMarkdownEnabled)
+
+    // The note the fields show, also while another one is read.
+    @MainThread
+    private fun copyShownNote(newMarkdownEnabled: Boolean?): SaveCopy? {
         val note = mNote
         val contentEditText = mContentEditText
 
-        if (note == null || !::mNotesBucket.isInitialized || contentEditText == null || mIsLoadingNote ||
-            isHistoryPreviewActive()
-        ) {
+        if (note == null || !::mNotesBucket.isInitialized || contentEditText == null || isHistoryPreviewActive()) {
             return null
         }
 
@@ -2996,9 +3048,12 @@ class NoteEditorFragment :
             // The editor doesn't show what was merged with its text: only what it typed since goes on top.
             val isEditorBehind = mSyncedStoredContent == null && base != null
 
-            // An editor that hears of changes got this one merged with its text. One that was away may have missed it.
-            val hearsOfChanges = mNoteEditorStreams!!.isCollectingChanges && !mIsCheckingStoredNote
-            val overwritesMissedChange = merge == null &&
+            // An editor that hears of changes got this one merged with its text. One that was away may have missed it,
+            // and one that reads another note shows nothing more, so it has only what a merge took in.
+            val hearsOfChanges =
+                mNoteEditorStreams!!.isCollectingChanges && !mIsCheckingStoredNote && !mIsLoadingNote
+            val carriesOnTop = isEditorBehind && (hearsOfChanges || mIsLoadingNote)
+            val overwritesMissedChange = merge == null && !carriesOnTop &&
                 changedElsewhere && hasLocalEdits && editorContent != note.content && !hearsOfChanges
 
             // With no local edits, text that differs from a note changed elsewhere is out of date: keep the stored
@@ -3007,7 +3062,7 @@ class NoteEditorFragment :
             val content = when {
                 merge != null -> carryEdits(merge.savedText, editorContent, theirs)
                 isEditorOutOfDate -> note.content
-                isEditorBehind && hearsOfChanges -> carryEdits(base, editorContent, note.content)
+                carriesOnTop -> carryEdits(base, editorContent, note.content)
                 else -> editorContent
             }
 
@@ -3050,6 +3105,11 @@ class NoteEditorFragment :
             isTextChanged
         } catch (exception: BucketObjectMissingException) {
             exception.printStackTrace()
+            // Deleted for good elsewhere. While another note is read nothing else keeps what was typed in this one.
+            val note = mNote
+            if (mIsLoadingNote && note != null && mNotesBucket.resetCount == mResetCountAtLoad) {
+                storeKeptEdits(note, copy.content, copy.isMarkdownEnabled)
+            }
             false
         }
     }
@@ -3622,8 +3682,8 @@ class NoteEditorFragment :
         } catch (exception: BucketObjectMissingException) {
             return
         }
-        val isOpen = isAdded && mNote?.simperiumKey == key && !mIsLoadingNote && !isHistoryPreviewActive() &&
-            !areEditsKeptElsewhere()
+        // Also while another note is read, as long as the fields still show this one.
+        val isOpen = isAdded && mNote?.simperiumKey == key && !isHistoryPreviewActive() && !areEditsKeptElsewhere()
         val typed = if (isOpen) mContentEditText!!.plainTextContent else merge.savedText
 
         // Read before the note takes anything more, which sets it.
@@ -3715,8 +3775,9 @@ class NoteEditorFragment :
     // Returns the editor's text if it went into [note].
     @MainThread
     private fun addEditorTextTo(note: Note): String? {
-        // Don't apply updates if we haven't loaded the note yet. The pane may also have left it since the check above.
-        if (mIsLoadingNote || mNote?.simperiumKey != note.simperiumKey) {
+        // The pane may have left the note since the check above. While it reads another one, the fields still show this
+        // one, and what is typed in them is saved: the change has to go on top of their text, or a save undoes it.
+        if (mNote?.simperiumKey != note.simperiumKey) {
             return null
         }
 
@@ -3761,21 +3822,48 @@ class NoteEditorFragment :
             closeSheetsBeforeNoteChange()
         }
 
+        mNoteRead?.cancel()
+        mReadingNoteKey = noteID
         mContentEditText!!.removeTextChangedListener(this)
         mIsLoadingNote = true
         if (!mIsHistoryPreviewActive) {
             mHasRemoteUpdateDuringHistory = false
         }
 
-        mNoteEditorStreams!!.loadNote(noteID!!) { note -> onNoteLoaded(note) }
+        mNoteRead = mNoteEditorStreams!!.loadNote(noteID!!) { note -> onNoteLoaded(note) }
     }
 
-    private fun onNoteLoaded(note: Note?) {
+    // For a pane that is cleared: the note being read is not wanted, and the fields are again as between two reads.
+    private fun cancelNoteRead() {
+        mNoteRead?.cancel()
+        mReadingNoteKey = null
+        if (mIsLoadingNote) {
+            mIsLoadingNote = false
+            mContentEditText!!.addTextChangedListener(this)
+        }
+    }
+
+    // Until a read ends the fields show the note the pane is leaving, and other saves skip what is typed in them.
+    private fun saveTypedWhileReading(): Boolean {
+        if (!mIsLoadingNote || mContentEditText!!.plainTextContent == mSyncedEditorContent) {
+            return false
+        }
+
+        val copy = copyShownNote(newMarkdownEnabled = null) ?: return false
+        storeCopy(copy)
+        return true
+    }
+
+    private fun onNoteLoaded(readNote: Note?) {
         val hostActivity = activity
         if (hostActivity == null || hostActivity.isFinishing) {
             return
         }
+        mReadingNoteKey = null
 
+        // The note being left can be the one read again, and then what was just saved to it is newer than the read.
+        val isTypedSaved = saveTypedWhileReading()
+        val note = if (isTypedSaved && readNote?.simperiumKey == mNote?.simperiumKey) mNote else readNote
         if (note == null) {
             mTypingState = null
         }

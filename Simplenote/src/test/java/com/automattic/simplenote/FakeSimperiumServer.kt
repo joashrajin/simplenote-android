@@ -134,6 +134,10 @@ class FakeSimperiumServer : ConnectionProvider {
     @Volatile
     var holdsAnswers = false
 
+    /** Keeps what a client has missed until [sendHeldAnswers]. */
+    @Volatile
+    var holdsMissedChanges = false
+
     /** Keeps everything the server sends, from the answer to a login on, until [releaseReplies]. */
     @Volatile
     var holdsReplies = false
@@ -287,7 +291,10 @@ class FakeSimperiumServer : ConnectionProvider {
             "cv" -> {
                 val changes = socket.account.changesOf(socket.buckets.getValue(channel))
                 val known = (0..changes.size).find { socket.account.changeVersion(it) == content }
-                socket.reply("$channel:" + if (known == null) "cv:?" else "c:${JSONArray(changes.drop(known))}")
+                val answer = {
+                    socket.reply("$channel:" + if (known == null) "cv:?" else "c:${JSONArray(changes.drop(known))}")
+                }
+                if (holdsMissedChanges) heldAnswers.add(answer) else answer()
             }
             "e" -> {
                 val key = content.substringBeforeLast(".")

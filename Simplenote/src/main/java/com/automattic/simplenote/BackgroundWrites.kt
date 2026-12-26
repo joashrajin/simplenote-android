@@ -84,6 +84,15 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         var finishedDownloadOf: String? = null
     }
 
+    /** [version] is the change version that the server's list of missed changes ends at, once that is in. */
+    private class CatchUp {
+        @Volatile
+        var version: String? = null
+
+        // In case Simperium skips the last one, and never stores its version.
+        val until = SystemClock.elapsedRealtime() + CATCH_UP_MILLIS
+    }
+
     /** A change made here that the server hasn't answered, and the login it was made in. */
     private class LocalChange(val change: Change, val login: Int) {
         @Volatile
@@ -169,6 +178,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
     // The buckets that couldn't store something the server sent, until their channel starts again.
     private val behind = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
+    // The buckets that were behind and have yet to get what they missed. A change made here would be sent against a
+    // synced copy that lacks what the server has, which it would then add twice.
+    private val catchingUp = ConcurrentHashMap<String, CatchUp>()
 
     // The synced copy that the last one from the server replaced, on the thread that stores it.
     private val replacedGhost = ThreadLocal<Pair<String, Ghost?>>()
@@ -358,6 +371,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         } finally {
             login++
             behind.clear()
+            catchingUp.clear()
             closedUntil = 0
             // None is sent again now, and they hold the text of the account that is gone.
             synchronized(localChanges) { localChanges.values.forEach { it.message = null } }
@@ -626,6 +640,9 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             currentTask.get()?.isDownload = true
             writeUnlessLoggedOut {
                 if (storedFromServer(bucket?.name) { ghosts.setChangeVersion(bucket, version) }) {
+                    // Without a list of missed changes this is the end of a download, which has it all.
+                    val name = bucket?.name.orEmpty()
+                    if (catchingUp[name]?.let { it.version ?: version } == version) catchingUp.remove(name)
                     // Outside the change threads this is the end of a download.
                     currentTask.get()?.finishedDownloadOf = CHANGE_THREAD_PREFIX + bucket?.name
                 }
@@ -1023,7 +1040,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                     // Without a login the channel never starts, but Simperium still sends unanswered changes again.
                     if (command.startsWith(CHANGE_COMMAND) && !logins.containsKey(channel)) return
 
-                    if (canSend(command) && !isDownloading(channel, command)) {
+                    if (canSend(command) && !isDownloading(channel, command) && !isCatchingUp(channel, command)) {
                         // Before it is sent, as the answer can be there at once.
                         if (command.startsWith(ENTITY_COMMAND)) revisions.send(message)
                         if (command.startsWith(CHANGE_COMMAND)) noteSent(channel, command)
@@ -1067,9 +1084,34 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private fun isDownloading(channel: String, command: String): Boolean =
             command.startsWith(CHANGE_COMMAND) && threads[channel]?.let { downloads[it] }?.isOver == false
 
+        // Simperium sends it five seconds later.
+        private fun isCatchingUp(channel: String, command: String): Boolean {
+            if (!command.startsWith(CHANGE_COMMAND)) return false
+            val catchUp = threads[channel]?.let { catchingUp[it.removePrefix(CHANGE_THREAD_PREFIX)] } ?: return false
+            return SystemClock.elapsedRealtime() < catchUp.until
+        }
+
+        private fun noteMissed(thread: String, command: String) {
+            val name = thread.removePrefix(CHANGE_THREAD_PREFIX)
+            val catchUp = catchingUp[name]?.takeIf { it.version == null } ?: return
+            val missed = try {
+                JSONArray(command.removePrefix(CHANGE_COMMAND))
+            } catch (_: JSONException) {
+                return
+            }
+
+            if (missed.length() == 0) {
+                catchingUp.remove(name)
+            } else {
+                val last = missed.optJSONObject(missed.length() - 1)
+                catchUp.version = last?.optString(RemoteChange.CHANGE_VERSION_KEY)?.takeIf { it.isNotEmpty() }
+            }
+        }
+
         private fun noteStart(channel: String, start: JSONObject) {
             val thread = changeThreads.getValue(start.getString(Channel.FIELD_BUCKET_NAME))
-            behind.remove(thread.removePrefix(CHANGE_THREAD_PREFIX))
+            val bucketName = thread.removePrefix(CHANGE_THREAD_PREFIX)
+            if (behind.remove(bucketName) || catchingUp.containsKey(bucketName)) catchingUp[bucketName] = CatchUp()
             val startLogin = login
 
             if (channel !in firstLogins) {
@@ -1116,6 +1158,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
             val download = downloads[thread]
             val command = message.substringAfter(':')
+            if (command.startsWith(CHANGE_COMMAND)) noteMissed(thread, command)
 
             if (download == null) {
                 unsentMarker(thread, channelLogin)?.let { receive(thread, listOf(it)) }
@@ -1141,6 +1184,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private const val FIRST_LOGIN = 0
         private const val WAKE_AGAIN_MILLIS = 200L
         private const val CLOSED_FOR_ROOM_MILLIS = 30_000L
+        private const val CATCH_UP_MILLIS = 60_000L
         private const val CHANGE_THREAD_PREFIX = "simperium.processor."
         private const val MARKER_KEY_PREFIX = "login/"
         private const val START_COMMAND = "init:"

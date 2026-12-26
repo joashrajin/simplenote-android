@@ -83,11 +83,16 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         @Volatile
         var sentAgainst = 0
 
+        // Whether another change of its key was queued before the ghost moved on from [sentAgainst]. Not one that was
+        // queued afterwards: applying another device's change saves the object, which can queue one too.
+        @Volatile
+        var isFollowed = false
+
         // It was sent in an earlier process.
         @Volatile
         var isRestored = false
 
-        // How often a restored one, which can't be sent again, has waited for its answer.
+        // How often it has waited for its answer without being sent again.
         var waits = 0
     }
 
@@ -227,7 +232,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
 
         val isKept = when {
-            localChange.message != null -> ghostVersion(change) == localChange.sentAgainst
+            localChange.message != null -> ghostVersion(change) == localChange.sentAgainst || localChange.isFollowed
             else -> localChange.isRestored
         }
 
@@ -254,10 +259,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         if (channel == null || !channel.isStarted || !channel.isConnected) return
 
         val message = localChange.message
-        val isGivenUp = if (message == null) {
-            ++localChange.waits >= RESTORED_WAITS
-        } else {
-            ghostVersion(change) != localChange.sentAgainst
+        val isUnmoved = message != null && ghostVersion(change) == localChange.sentAgainst
+        // Once the ghost has moved, a copy that is still on its way can be answered yet. A change that waits behind
+        // this one needs that answer, to be compared with what the server has made of the two.
+        val isGivenUp = when {
+            isUnmoved -> false
+            message != null && !localChange.isFollowed -> true
+            else -> ++localChange.waits >= WAITS_FOR_ANSWER
         }
 
         if (isGivenUp) {
@@ -265,16 +273,17 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             giveUpOn(change)
             // Its thread can miss that, just as it goes to wait.
             laterWakeUps.schedule(WAKE_AGAIN_MILLIS) { receive(thread, emptyList()) }
-        } else if (message != null) {
+        } else if (isUnmoved && message != null) {
             senders[thread]?.invoke(message)
         }
     }
 
+    // Only the number: a synced copy can be too long to read.
     private fun ghostVersion(change: Change): Int {
         val channel = channels[CHANGE_THREAD_PREFIX + change.bucketName] as? Channel
 
         return try {
-            ghostStore?.getGhost(channel?.bucket, change.key)?.version ?: 0
+            ghostStore?.getGhostVersion(channel?.bucket, change.key) ?: 0
         } catch (_: GhostMissingException) {
             0
         }
@@ -369,6 +378,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 giveUpOnEarlierChanges(change.bucketName)
             }
 
+            markFollowed(change)
             localChanges[change.changeId] = localChange
             writeUnlessLoggedOut({ endTask(change) }) { queue.onQueueChange(change) }
         }
@@ -618,6 +628,14 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         val waiting = waitingChangesOf(change.bucketName).filter { it.change.key == change.key }
         val stillWaiting = if (isOld(change)) waiting else waiting.dropWhile { it.change !== change }
         stillWaiting.forEach { it.isDropped = false }
+    }
+
+    // Before it is stored as queued. A later one can take its place before it goes out, which says as much.
+    private fun markFollowed(queued: Change) {
+        val version = ghostVersion(queued)
+        localChangesOf(queued.bucketName)
+            .filter { it.change.key == queued.key && (it.message == null || it.sentAgainst == version) }
+            .forEach { it.isFollowed = true }
     }
 
     /** The changes of the current login that weren't sent yet, the oldest first. */
@@ -899,7 +917,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private const val RESEND_MILLIS = 5_000L
 
         // A minute, connected.
-        private const val RESTORED_WAITS = 12
+        private const val WAITS_FOR_ANSWER = 12
         private const val ENTITY_COMMAND = "e:"
     }
 }

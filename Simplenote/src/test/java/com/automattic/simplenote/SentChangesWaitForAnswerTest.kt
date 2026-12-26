@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -139,9 +140,66 @@ class SentChangesWaitForAnswerTest {
         changeElsewhere("theirs")
         app.waitUntil("the other device's change has arrived") { content() == "theirs" }
 
-        app.resendUnanswered()
+        repeat(WAITS) { app.resendUnanswered() }
 
         assertSynced("theirs", versions = 2)
+    }
+
+    @Test
+    fun aTakeBackSurvivesAnotherDevicesChangeThatOvertakesTheFirstFoundByTheRetry() {
+        server.transformsOldChanges = true
+        sendAndTakeBack(isLost = true)
+        changeElsewhere("their one")
+        app.waitUntil("the other device's change has arrived") { content() == "their one" }
+        retry()
+
+        server.sendHeldChanges()
+
+        assertSynced("their one", versions = 4)
+    }
+
+    @Test
+    fun aTakeBackSurvivesAnotherDevicesChangeThatOvertakesTheFirstFoundByAResend() {
+        server.transformsOldChanges = true
+        sendAndTakeBack(isLost = true)
+        retry()
+        changeElsewhere("their one")
+        app.waitUntil("the other device's change has arrived") { content() == "their one" }
+        app.resendUnanswered()
+
+        server.sendHeldChanges()
+
+        assertSynced("their one", versions = 4)
+    }
+
+    @Test
+    fun anEditMadeWhileAnOvertakenChangeWaitsGoesOutWhenItIsGivenUp() {
+        sendAndTakeBack(isLost = true)
+        loseTheChange()
+        changeElsewhere("theirs")
+        app.waitUntil("the other device's change has arrived") { content() == "theirs" }
+        retry()
+
+        set("content", "three")
+        // Fewer than it takes: the app's own timer may have added one.
+        repeat(WAITS - 2) { app.resendUnanswered() }
+        assertEquals("still waiting", 2, versions())
+        assertTrue("still waiting", app.queuedChanges("note").isNotEmpty())
+        repeat(2) { app.resendUnanswered() }
+
+        assertSynced("three", versions = 3)
+    }
+
+    @Test
+    fun aSyncedCopyTooLongToReadDoesNotEndTheAppWhileAChangeWaits() {
+        sendAndTakeBack(isLost = true)
+        retry()
+        loseTheChange()
+        app.execSql(
+            "UPDATE ghosts SET version = version + 1, payload = hex(zeroblob(2000000)) WHERE simperiumKey = '$KEY'"
+        )
+
+        app.resendUnanswered()
     }
 
     // The server has moved on, and the app hasn't heard of it.
@@ -376,6 +434,7 @@ class SentChangesWaitForAnswerTest {
         private const val ACCOUNT = "me"
         private const val KEY = "a-note"
         private const val SETTLE_MILLIS = 300L
+        private const val WAITS = 12
 
         @BeforeClass
         @JvmStatic

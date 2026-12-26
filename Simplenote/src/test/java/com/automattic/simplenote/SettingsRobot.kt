@@ -68,6 +68,7 @@ class SettingsRobot(
             preferencesBucket,
             PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext()),
             Dispatchers.Unconfined,
+            Dispatchers.Unconfined,
         )
         ScreenshotDataOverrides.notesRepository = notesRepository
         ScreenshotDataOverrides.tagsRepository = tagsRepository

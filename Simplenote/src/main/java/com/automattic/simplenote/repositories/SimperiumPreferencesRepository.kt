@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.core.content.edit
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
+import com.automattic.simplenote.di.MainDispatcher
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Preferences.Companion.MAX_RECENT_SEARCHES
 import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
@@ -15,20 +16,34 @@ import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketObjectNameInvalid
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
+/**
+ * A choice made with [setAnalyticsEnabled] counts until the server has acknowledged it: until then every read gives
+ * the choice kept on the device, and a preferences object that says otherwise is written again.
+ *
+ * "On" is what the app starts with, so it only counts that way once the server's version of the preferences object
+ * is known. Before that, a synced "off" wins over it.
+ */
 class SimperiumPreferencesRepository @Inject constructor(
     private val preferencesBucket: Bucket<Preferences>,
     private val sharedPreferences: SharedPreferences,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    @MainDispatcher mainDispatcher: CoroutineDispatcher,
 ) : PreferencesRepository {
+
+    // Writes that follow a bucket event leave Simperium's thread. On the main thread they can't cross a logout.
+    private val mainScope = CoroutineScope(SupervisorJob() + mainDispatcher)
 
     // Scoped as a singleton in DataModule: the snapshot is initialized once at construction with a
     // guarded bucket read (falling back to the choice kept on the device) and kept fresh by a
@@ -41,6 +56,7 @@ class SimperiumPreferencesRepository @Inject constructor(
             if (preferences?.simperiumKey == PREFERENCES_OBJECT_KEY) {
                 analyticsSnapshot.set(choiceIn(preferences))
                 keep(preferences)
+                restoreUnacknowledgedChoice()
             }
         }
 
@@ -62,11 +78,11 @@ class SimperiumPreferencesRepository @Inject constructor(
                         analyticsSnapshot.set(keptChoice())
                     }
                 }
-                Bucket.ChangeType.INDEX -> refreshSnapshot()
+                Bucket.ChangeType.INDEX -> onDownloaded()
                 Bucket.ChangeType.INSERT,
                 Bucket.ChangeType.MODIFY -> {
                     if (key == PREFERENCES_OBJECT_KEY) {
-                        refreshSnapshot()
+                        onDownloaded()
                     }
                 }
                 else -> Unit
@@ -75,9 +91,26 @@ class SimperiumPreferencesRepository @Inject constructor(
 
         override fun onBeforeUpdateObject(bucket: Bucket<Preferences>?, preferences: Preferences?) = Unit
 
-        override fun onLocalQueueChange(bucket: Bucket<Preferences>?, queuedObjects: Set<String?>?) = Unit
+        // A change that turns out to be empty is dropped without an answer from the server
+        override fun onLocalQueueChange(bucket: Bucket<Preferences>?, queuedObjects: Set<String?>?) {
+            if (queuedObjects?.contains(PREFERENCES_OBJECT_KEY) == false) {
+                endWaitIfAcknowledged()
+            }
+        }
 
-        override fun onSyncObject(bucket: Bucket<Preferences>?, key: String?) = Unit
+        // The server has accepted a change made here, or sent one
+        override fun onSyncObject(bucket: Bucket<Preferences>?, key: String?) {
+            if (key == PREFERENCES_OBJECT_KEY) {
+                endWaitIfAcknowledged()
+                restoreUnacknowledgedChoice()
+            }
+        }
+
+        private fun onDownloaded() {
+            refreshSnapshot()
+            endWaitIfAcknowledged()
+            restoreUnacknowledgedChoice()
+        }
     }
 
     // Settings can change the kept choice with no synced object to save, so no bucket event follows. A field,
@@ -98,6 +131,9 @@ class SimperiumPreferencesRepository @Inject constructor(
     init {
         preferencesBucket.addListener(analyticsBucketListener)
         sharedPreferences.registerOnSharedPreferenceChangeListener(keptChoiceListener)
+        // The process may have ended between an event and what follows it
+        endWaitIfAcknowledged()
+        restoreUnacknowledgedChoice()
     }
 
     override suspend fun isAnalyticsEnabled(): Boolean = withContext(ioDispatcher) {
@@ -105,31 +141,59 @@ class SimperiumPreferencesRepository @Inject constructor(
     }
 
     override fun setAnalyticsEnabled(enabled: Boolean) {
-        val preferences = getOrCreatePreferences() ?: return
+        val stored = storedPreferences()
+        if (enabled && (stored == null || stored.isNew)) {
+            turnOnWithoutServerVersion(stored)
+            return
+        }
+        val preferences = stored ?: getOrCreatePreferences() ?: return
+        sharedPreferences.edit {
+            putBoolean(PrefUtils.PREF_ANALYTICS, enabled)
+            putBoolean(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED, true)
+        }
         preferences.analyticsEnabled = enabled
         preferences.save()
-        keep(preferences)
         // Set here: Simperium reports no save for a value that is back to what the server last acknowledged
         analyticsSnapshot.set(enabled)
+    }
+
+    // Stores no "on" that a download would have to lose against, and takes back an unsent "off"
+    private fun turnOnWithoutServerVersion(stored: Preferences?) {
+        val tookBackOff = isUnacknowledged()
+        sharedPreferences.edit {
+            putBoolean(PrefUtils.PREF_ANALYTICS, true)
+            remove(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED)
+        }
+        // After a tap on "off" its save may still be waiting to run, so another has to follow it
+        if (tookBackOff || stored?.lacksAnalyticsChoice == false) {
+            (stored ?: newPreferences())?.run {
+                clearAnalyticsChoice()
+                save()
+            }
+        }
+        analyticsSnapshot.set(true)
     }
 
     override fun openAnalyticsChoice(): Boolean {
         val preferences = storedPreferences()
         val choice = when {
+            // Only "off" is written, here and below: "on" reads the same unsaid, and saying it could overwrite
+            // a synced "off" that has not been downloaded yet
             preferences == null -> keptChoice().also { kept ->
-                newPreferences()?.run {
-                    analyticsEnabled = kept
-                    save()
+                if (!kept) {
+                    newPreferences()?.run {
+                        analyticsEnabled = false
+                        save()
+                    }
                 }
             }
-            // Only "off" is written: "on" reads the same unsaid
             preferences.lacksAnalyticsChoice -> keptChoice().also { kept ->
                 if (!kept) {
                     preferences.analyticsEnabled = false
                     preferences.save()
                 }
             }
-            else -> preferences.analyticsEnabled.also { keep(preferences) }
+            else -> choiceIn(preferences).also { keep(preferences) }
         }
         analyticsSnapshot.set(choice)
         return choice
@@ -208,12 +272,52 @@ class SimperiumPreferencesRepository @Inject constructor(
 
     private fun keptChoice(): Boolean = PrefUtils.keptAnalyticsChoice(sharedPreferences)
 
+    // An object the server has no version of states only what was chosen here, which the kept value has too
     private fun choiceIn(preferences: Preferences): Boolean =
-        if (preferences.lacksAnalyticsChoice) keptChoice() else preferences.analyticsEnabled
+        if (isUnacknowledged() || preferences.isNew || preferences.lacksAnalyticsChoice) {
+            keptChoice()
+        } else {
+            preferences.analyticsEnabled
+        }
+
+    private fun isUnacknowledged(): Boolean =
+        sharedPreferences.getBoolean(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED, false)
+
+    private fun endWaitIfAcknowledged() {
+        if (!isUnacknowledged()) return
+        try {
+            val preferences = storedPreferences() ?: return
+            val kept = keptChoice()
+            // The stored object too: a save that has not run yet can still change it
+            val isStored = !preferences.lacksAnalyticsChoice && preferences.analyticsEnabled == kept
+            if (isStored && preferences.serverAnalyticsChoice == kept) {
+                sharedPreferences.edit { remove(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED) }
+            }
+        } catch (exception: RuntimeException) {
+            Log.w(Simplenote.TAG, "Unable to read the analytics preference", exception)
+        }
+    }
+
+    private fun restoreUnacknowledgedChoice() {
+        if (!isUnacknowledged()) return
+        mainScope.launch {
+            try {
+                val preferences = storedPreferences() ?: return@launch
+                if (!isUnacknowledged()) return@launch
+                val kept = keptChoice()
+                if (preferences.lacksAnalyticsChoice || preferences.analyticsEnabled != kept) {
+                    preferences.analyticsEnabled = kept
+                    preferences.save()
+                }
+            } catch (exception: RuntimeException) {
+                Log.w(Simplenote.TAG, "Unable to write the analytics choice", exception)
+            }
+        }
+    }
 
     // What the synced object says is remembered, so that losing the object does not bring back an older choice
     private fun keep(preferences: Preferences) {
-        if (preferences.lacksAnalyticsChoice) return
+        if (isUnacknowledged() || preferences.isNew || preferences.lacksAnalyticsChoice) return
         val choice = preferences.analyticsEnabled
         if (choice != keptChoice()) {
             sharedPreferences.edit { putBoolean(PrefUtils.PREF_ANALYTICS, choice) }

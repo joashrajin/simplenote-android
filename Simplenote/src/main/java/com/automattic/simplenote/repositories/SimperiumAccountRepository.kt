@@ -18,6 +18,7 @@ import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.RestoredNotes
 import com.automattic.simplenote.utils.WordPressTokenStore
+import com.automattic.simplenote.utils.hasStoredLogin
 import com.simperium.Simperium
 import com.simperium.android.AndroidClient
 import com.simperium.android.AsyncAuthClient.USER_ACCESS_TOKEN_PREFERENCE
@@ -102,8 +103,15 @@ class SimperiumAccountRepository @Inject constructor(
     }
 
     override suspend fun logout() = withContext(NonCancellable + mainDispatcher) {
+        // The login screen logs out too, when there is no login to end.
+        val endsLogin = simperium.user?.hasStoredLogin() == true
         simperium.deauthorizeUser()
         clearAccountData()
+        if (endsLogin) {
+            PreferenceManager.getDefaultSharedPreferences(context).edit {
+                remove(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED)
+            }
+        }
         if (!WordPressTokenStore.from(context).clearTokenWithRetry()) {
             AppLog.add(Type.AUTH, "Unable to clear WordPress token during logout")
         }

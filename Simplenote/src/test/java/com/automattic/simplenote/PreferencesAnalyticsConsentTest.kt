@@ -12,6 +12,7 @@ import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.Ghost
 import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -34,6 +35,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /** What opening Settings does with the analytics choice, in the synced object and in the locally kept copy. */
 @HiltAndroidTest
@@ -72,14 +74,14 @@ class PreferencesAnalyticsConsentTest {
     }
 
     @Test
-    fun missingObjectIsCreatedWithSharingOnWhenNothingWasChosen() {
+    fun missingObjectIsLeftMissingWhenNothingWasChosen() {
         objectIsMissing()
 
         val switch = open()
 
         assertEquals(true, switch.isChecked)
-        verify(preferences).analyticsEnabled = true
-        verify(preferences).save()
+        verify(preferencesBucket, never()).newObject(PREFERENCES_OBJECT_KEY)
+        verify(preferences, never()).save()
     }
 
     @Test
@@ -136,6 +138,8 @@ class PreferencesAnalyticsConsentTest {
     private fun keylessObject(): Preferences =
         Preferences.Schema().build(PREFERENCES_OBJECT_KEY, JSONObject()).also {
             it.bucket = preferencesBucket
+            // Downloaded, so the server has a version of it
+            ReflectionHelpers.setField(it, "mGhost", Ghost(PREFERENCES_OBJECT_KEY, 1, JSONObject()))
             doReturn(it).whenever(preferencesBucket).get(PREFERENCES_OBJECT_KEY)
         }
 
@@ -152,7 +156,7 @@ class PreferencesAnalyticsConsentTest {
         fragment.mSimperium = simperium
         fragment.mPreferencesBucket = preferencesBucket
         fragment.notesRepository = mock()
-        repository = SimperiumPreferencesRepository(preferencesBucket, localPreferences, Dispatchers.Unconfined)
+        repository = SimperiumPreferencesRepository(preferencesBucket, localPreferences, Dispatchers.Unconfined, Dispatchers.Unconfined)
         fragment.preferencesRepository = repository
         controller.start().resume().visible()
         shadowOf(Looper.getMainLooper()).idle()

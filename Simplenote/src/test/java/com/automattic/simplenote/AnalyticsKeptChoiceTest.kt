@@ -11,6 +11,7 @@ import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.crashlogging.SimplenoteCrashLoggingDataProvider
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.Ghost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -50,7 +51,8 @@ class AnalyticsKeptChoiceTest {
         kept.edit().clear().commit()
     }
 
-    private fun repository() = SimperiumPreferencesRepository(bucket, kept, Dispatchers.Unconfined)
+    private fun repository() =
+        SimperiumPreferencesRepository(bucket, kept, Dispatchers.Unconfined, Dispatchers.Unconfined)
 
     private fun choose(enabled: Boolean) {
         kept.edit().putBoolean(PrefUtils.PREF_ANALYTICS, enabled).commit()
@@ -59,7 +61,28 @@ class AnalyticsKeptChoiceTest {
     private fun keptValue() = kept.getBoolean(PrefUtils.PREF_ANALYTICS, true)
 
     private fun preferences(properties: JSONObject = JSONObject()): Preferences =
-        Preferences.Schema().build(PREFERENCES_OBJECT_KEY, properties).also { it.bucket = bucket }
+        Preferences.Schema().build(PREFERENCES_OBJECT_KEY, properties).also {
+            it.bucket = bucket
+            it.setServerVersion(0)
+        }
+
+    private fun Preferences.setServerVersion(version: Int, properties: JSONObject = JSONObject()) =
+        ReflectionHelpers.setField(this, "mGhost", Ghost(PREFERENCES_OBJECT_KEY, version, properties))
+
+    /** A stored object, and the version of it that the server last sent or accepted. */
+    private fun stored(local: Boolean, server: Boolean): Preferences {
+        val preferences = preferences(JSONObject().put("analytics_enabled", local))
+        preferences.setServerVersion(1, JSONObject().put("analytics_enabled", server))
+        doReturn(preferences).whenever(bucket).get(PREFERENCES_OBJECT_KEY)
+        return preferences
+    }
+
+    private fun isWaiting() = kept.contains(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED)
+
+    private fun chooseUnacknowledged(enabled: Boolean) {
+        choose(enabled)
+        kept.edit().putBoolean(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED, true).commit()
+    }
 
     private fun stored(): Preferences = preferences().also {
         doReturn(it).whenever(bucket).get(PREFERENCES_OBJECT_KEY)
@@ -67,6 +90,7 @@ class AnalyticsKeptChoiceTest {
 
     private fun synced(enabled: Boolean): Preferences =
         preferences(JSONObject().put("analytics_enabled", enabled)).also {
+            it.setServerVersion(1, JSONObject().put("analytics_enabled", enabled))
             doReturn(it).whenever(bucket).get(PREFERENCES_OBJECT_KEY)
         }
 
@@ -277,6 +301,129 @@ class AnalyticsKeptChoiceTest {
         repository().setAnalyticsEnabled(false)
 
         verify(bucket, times(2)).sync(created)
+    }
+
+    @Test
+    fun aFirstSaveThatArrivesAfterTheSecondDoesNotBringSharingBack() {
+        stored(local = false, server = false)
+        val repository = repository()
+        repository.setAnalyticsEnabled(true)
+        repository.setAnalyticsEnabled(false)
+
+        val late = stored(local = true, server = false)
+        listener().onSaveObject(bucket, late)
+
+        assertFalse(repository.analyticsEnabledSnapshot())
+        assertFalse(keptValue())
+        assertFalse(late.analyticsEnabled)
+        // The two taps, and the choice written back
+        verify(bucket, times(3)).sync(any())
+    }
+
+    @Test
+    fun aRestartKeepsAChoiceTheServerHasNotAcknowledged() = runBlocking<Unit> {
+        chooseUnacknowledged(false)
+        val preferences = stored(local = true, server = true)
+
+        val repository = repository()
+
+        assertFalse(repository.analyticsEnabledSnapshot())
+        assertFalse(repository.isAnalyticsEnabled())
+        assertFalse(repository.openAnalyticsChoice())
+        assertFalse(preferences.analyticsEnabled)
+        verify(bucket).sync(preferences)
+        assertTrue(isWaiting())
+    }
+
+    @Test
+    fun aRestartAfterTheAnswerEndsTheWait() {
+        chooseUnacknowledged(false)
+        stored(local = false, server = false)
+
+        repository()
+
+        assertFalse(isWaiting())
+        verify(bucket, never()).sync(any())
+    }
+
+    @Test
+    fun theWaitGoesOnWhileTheChangeWaitsToBeSent() {
+        stored(local = false, server = false)
+        val repository = repository()
+        repository.setAnalyticsEnabled(false)
+
+        listener().onLocalQueueChange(bucket, setOf(PREFERENCES_OBJECT_KEY))
+
+        assertTrue(isWaiting())
+        listener().onLocalQueueChange(bucket, emptySet())
+        assertFalse(isWaiting())
+    }
+
+    @Test
+    fun theWaitGoesOnUntilBothCopiesSayTheChoice() {
+        stored(local = false, server = true)
+        val repository = repository()
+        repository.setAnalyticsEnabled(false)
+
+        listener().onSyncObject(bucket, PREFERENCES_OBJECT_KEY)
+        assertTrue(isWaiting())
+
+        stored(local = true, server = false)
+        listener().onLocalQueueChange(bucket, emptySet())
+        assertTrue(isWaiting())
+    }
+
+    @Test
+    fun openingSettingsWithoutAnObjectWhileSharingIsOnCreatesNothing() {
+        objectIsMissing()
+
+        assertTrue(repository().openAnalyticsChoice())
+
+        verify(bucket, never()).newObject(PREFERENCES_OBJECT_KEY)
+        verify(bucket, never()).sync(any())
+    }
+
+    @Test
+    fun aChoiceNobodyMadeHereDoesNotWait() {
+        stored(local = true, server = true)
+        choose(false)
+
+        val repository = repository()
+        listener().onSyncObject(bucket, PREFERENCES_OBJECT_KEY)
+
+        assertTrue(repository.openAnalyticsChoice())
+        assertFalse(isWaiting())
+        verify(bucket, never()).sync(any())
+    }
+
+    @Test
+    fun onWithoutAServerVersionIsNotHeldAndStoresNothing() {
+        objectIsMissing()
+        choose(false)
+        val repository = repository()
+
+        repository.setAnalyticsEnabled(true)
+
+        assertTrue(keptValue())
+        assertFalse(isWaiting())
+        assertTrue(repository.analyticsEnabledSnapshot())
+        verify(bucket, never()).newObject(PREFERENCES_OBJECT_KEY)
+        verify(bucket, never()).sync(any())
+    }
+
+    // The save of a first "off" can run after the "on" that took it back
+    @Test
+    fun anObjectTheServerHasNoVersionOfDoesNotReplaceTheKeptChoice() = runBlocking<Unit> {
+        val unsent = preferences(JSONObject().put("analytics_enabled", false))
+        doReturn(unsent).whenever(bucket).get(PREFERENCES_OBJECT_KEY)
+        choose(true)
+        val repository = repository()
+
+        listener().onSaveObject(bucket, unsent)
+
+        assertTrue(repository.analyticsEnabledSnapshot())
+        assertTrue(repository.isAnalyticsEnabled())
+        assertTrue(keptValue())
     }
 
     @Test

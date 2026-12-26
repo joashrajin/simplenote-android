@@ -29,6 +29,14 @@ class Preferences private constructor(key: String?, properties: JSONObject?) : B
     val lacksAnalyticsChoice: Boolean
         get() = getProperty(ANALYTICS_ENABLED_KEY) == null
 
+    fun clearAnalyticsChoice() {
+        properties.remove(ANALYTICS_ENABLED_KEY)
+    }
+
+    /** The choice in the last version the server sent or accepted, or null if that states none. */
+    val serverAnalyticsChoice: Boolean?
+        get() = unmodifiedValue.opt(ANALYTICS_ENABLED_KEY) as? Boolean
+
     val recentSearches: ArrayList<String>
         get() {
             val value = getProperty(RECENT_SEARCHES_KEY)

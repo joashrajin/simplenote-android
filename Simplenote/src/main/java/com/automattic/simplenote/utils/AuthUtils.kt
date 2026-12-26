@@ -3,7 +3,9 @@ package com.automattic.simplenote.utils
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import android.widget.Toast
 import com.automattic.simplenote.AccountStreams
+import com.automattic.simplenote.R
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.simperium.Simperium
 import dagger.hilt.EntryPoint
@@ -23,8 +25,10 @@ object AuthUtils {
             context.applicationContext,
             PendingSharesEntryPoint::class.java
         )
-        if (pendingShares.simperium().user.hasStoredLogin()) {
-            pendingShares.pendingShareStore().clear()
+        attempt {
+            if (pendingShares.simperium().user.hasStoredLogin()) {
+                pendingShares.pendingShareStore().clear()
+            }
         }
 
         // The data core — Simperium deauth, bucket reset/stop sequence, WordPress-token and
@@ -33,12 +37,21 @@ object AuthUtils {
         AccountStreams.logOut(AccountStreams.accountRepository(context))
 
         // Resets analytics user back to 'anon' type
-        AnalyticsTracker.refreshMetadata(null)
+        attempt { AnalyticsTracker.refreshMetadata(null) }
 
         // Remove Passcode Lock password
-        AppLockManager.getInstance().getAppLock()!!.setPassword("")
+        attempt { AppLockManager.getInstance().getAppLock()!!.setPassword("") }
 
-        WidgetUtils.updateNoteWidgets(context)
+        attempt { WidgetUtils.updateNoteWidgets(context) }
+    }
+
+    // A logout goes on with its other steps when one fails.
+    private fun attempt(step: () -> Unit) {
+        try {
+            step()
+        } catch (exception: RuntimeException) {
+            AppLog.add(AppLog.Type.AUTH, "Logout step failed: ${exception.javaClass.simpleName}")
+        }
     }
 
     /**
@@ -53,7 +66,9 @@ object AuthUtils {
             return
         }
 
-        AccountStreams.logInWithToken(AccountStreams.accountRepository(context), userEmail, spToken)
+        if (!AccountStreams.logInWithToken(AccountStreams.accountRepository(context), userEmail, spToken)) {
+            Toast.makeText(context, R.string.magic_link_general_error, Toast.LENGTH_LONG).show()
+        }
     }
 
     /**

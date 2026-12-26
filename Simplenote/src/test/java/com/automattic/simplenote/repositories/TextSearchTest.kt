@@ -10,6 +10,7 @@ import android.os.OperationCanceledException
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.hasUnstoredChanges
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
@@ -81,7 +82,7 @@ class TextSearchTest {
             }
         }
         save("other", "No match here")
-        waitUntil("the notes are stored") { bucket.count() == NOTES + 1 }
+        waitUntilIndexed(NOTES + 1)
         statements.clear()
     }
 
@@ -196,7 +197,7 @@ class TextSearchTest {
         val note = bucket.newObject("long")
         note.content = "A needle before " + "a very long tail ".repeat(200_000)
         note.save()
-        waitUntil("the long note is stored") { bucket.count() == NOTES + 2 }
+        waitUntilIndexed(NOTES + 2)
         forgetSyncedCopy("long")
         val search = repository.openTextSearch(request("needle"))!!
 
@@ -350,7 +351,7 @@ class TextSearchTest {
         val note = bucket.newObject("long-interlink")
         note.content = "Long interlink target\n" + "a very long tail ".repeat(200_000)
         note.save()
-        waitUntil("the long note is stored") { bucket.count() == NOTES + 2 }
+        waitUntilIndexed(NOTES + 2)
 
         val result = repository.interlinkSuggestions("Long interlink target", SortOrder.MODIFIED_DESC)
             as NoteQueryResult.Notes
@@ -455,6 +456,10 @@ class TextSearchTest {
     } catch (_: BucketObjectMissingException) {
         true
     }
+
+    // Simperium stores a note's row first and its indexes after, so the row alone doesn't make a note findable.
+    private fun waitUntilIndexed(notes: Int) =
+        waitUntil("$notes notes with their indexes") { !bucket.hasUnstoredChanges() && bucket.count() == notes }
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
         // Storing and indexing a note of 3 million characters can take a busy CI machine more than 10 s

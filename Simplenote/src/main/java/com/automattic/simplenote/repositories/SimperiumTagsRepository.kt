@@ -1,6 +1,7 @@
 package com.automattic.simplenote.repositories
 
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.util.Log
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
@@ -16,6 +17,7 @@ import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.utils.database
 import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketObjectNameInvalid
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
@@ -91,7 +93,14 @@ class SimperiumTagsRepository @Inject constructor(
     }
 
     override suspend fun saveTagAsync(tagName: String): Boolean = withContext(ioDispatcher) {
-        saveTag(tagName)
+        try {
+            saveTag(tagName)
+        } catch (exception: SQLiteException) {
+            // Storing a new tag writes at once, which fails when the storage is full. An import leaves that to fail
+            // as a whole, through saveTag: false would have it drop the tag as an invalid one.
+            Log.e(Simplenote.TAG, "Unable to save tag", exception)
+            false
+        }
     }
 
     override fun isTagValid(tagName: String): Boolean {
@@ -113,30 +122,55 @@ class SimperiumTagsRepository @Inject constructor(
 
     override fun renamedTo(key: String): String? = renames[key]
 
-    private fun recordRename(key: String, newHash: String) {
+    /** Returns a function that undoes what this recorded, as far as nothing has changed it since. */
+    private fun recordRename(key: String, newHash: String): () -> Unit {
         // Tags renamed into this one before go on with it.
-        for (entry in renames.entries) {
-            if (entry.value == key) {
-                entry.setValue(newHash)
-            }
-        }
+        val redirected = renames.entries.filter { it.value == key }.map { it.key }
+        redirected.forEach { renames[it] = newHash }
         renames[key] = newHash
         // A tag of the new name exists, so its key leads nowhere. This also drops a change of case alone.
-        renames.remove(newHash)
+        val dropped = renames.remove(newHash)
+        val resetCount = notesBucket.resetCount
+
+        return {
+            // After a logout the record is another account's.
+            if (notesBucket.resetCount == resetCount) {
+                redirected.forEach { renames.replace(it, newHash, key) }
+                renames.remove(key, newHash)
+                // Not once the new tag is there, which it is after its creation or if it arrived meanwhile.
+                if (dropped != null && tagsBucket.isMissing(newHash)) {
+                    renames[newHash] = dropped
+                }
+            }
+        }
+    }
+
+    private fun Bucket<Tag>.isMissing(key: String) = try {
+        getObject(key)
+        false
+    } catch (_: BucketObjectMissingException) {
+        true
     }
 
     override suspend fun renameTag(tagName: String, oldTag: Tag): Boolean {
         var isRenamed = false
         changeTagOnNotes(TagChange(oldTag.simperiumKey, TagUtils.hashTag(tagName))) {
+            var undoRecord: () -> Unit = {}
             try {
                 val index = (if (oldTag.hasIndex()) oldTag.index else null) ?: tagsBucket.count()
                 // Before the old tag is deleted, which is when the screens start to look for it.
-                recordRename(oldTag.simperiumKey, TagUtils.hashTag(tagName))
+                undoRecord = recordRename(oldTag.simperiumKey, TagUtils.hashTag(tagName))
                 val isOldTagDeleted = oldTag.renameTo(oldTag.name, tagName, index, notesBucket)
                 isRenamed = true
                 isOldTagDeleted
             } catch (e: BucketObjectNameInvalid) {
                 Log.e(Simplenote.TAG, "Unable to rename tag", e)
+                false
+            } catch (e: SQLiteException) {
+                Log.e(Simplenote.TAG, "Unable to rename tag", e)
+                // The old tag is still there, and leads nowhere else.
+                undoRecord()
+                isRenamed = false
                 false
             }
         }
@@ -257,19 +291,33 @@ class SimperiumTagsRepository @Inject constructor(
     }
 
     override suspend fun suggestTags(query: String): List<String> = withContext(ioDispatcher) {
-        val tags = Tag.all(tagsBucket).reorder().order(Tag.NOTE_COUNT_INDEX_NAME, Query.SortType.DESCENDING)
+        val tags = tagsBucket.query().include(Tag.NAME_PROPERTY)
 
         if (!query.endsWith(SearchQueryBuilder.TAG_PREFIX)) {
             tags.where(Tag.NAME_PROPERTY, Query.ComparisonType.LIKE, "%$query%")
         }
 
-        tags.execute().use { cursor ->
-            val names = mutableListOf<String>()
-            while (cursor.moveToNext()) {
-                names.add(cursor.getObject().name)
+        val names = tags.execute().use { cursor ->
+            val nameColumnIndex = cursor.getColumnIndex(Tag.NAME_PROPERTY)
+            buildList {
+                while (cursor.moveToNext()) {
+                    val indexedName = if (nameColumnIndex >= 0) cursor.getString(nameColumnIndex) else null
+                    val name = when {
+                        indexedName != null -> indexedName
+                        nameColumnIndex >= 0 -> cursor.simperiumKey ?: cursor.`object`.name
+                        else -> cursor.`object`.name
+                    }
+                    add(name)
+                }
             }
-            names
         }
+
+        if (names.isEmpty()) {
+            return@withContext emptyList()
+        }
+
+        val noteCounts = countNotesByTag(names.toSet(), includeTrashed = false)
+        names.sortedByDescending { name -> noteCounts[name] ?: 0 }
     }
 
     private fun cursorToTagItems(cursor: Bucket.ObjectCursor<Tag>): List<TagItem> {
@@ -295,20 +343,23 @@ class SimperiumTagsRepository @Inject constructor(
         for (tag in tags) {
             targetTagNames.add(tag.name)
         }
-        val noteCounts = countNotesByTag(targetTagNames)
+        val noteCounts = countNotesByTag(targetTagNames, includeTrashed = true)
         return tags.map { tag -> TagItem(tag, noteCounts[tag.name] ?: 0) }
     }
 
     // The walk reads again from the start, with new counts, if notes are deleted meanwhile.
-    private fun countNotesByTag(targetTagNames: Set<String>): Map<String, Int> = readAgainWhileRowsChange {
+    private fun countNotesByTag(
+        targetTagNames: Set<String>,
+        includeTrashed: Boolean,
+    ): Map<String, Int> = readAgainWhileRowsChange {
         val counts = HashMap<String, Int>(targetTagNames.size)
         notesBucket.query().execute().use { notesCursor ->
             val database = notesCursor.database()
 
             if (database != null) {
-                countFromIndex(database, targetTagNames, counts)
+                countFromIndex(database, targetTagNames, includeTrashed, counts)
             } else {
-                countFromNotes(notesCursor, targetTagNames, counts)
+                countFromNotes(notesCursor, targetTagNames, includeTrashed, counts)
             }
         }
         counts
@@ -318,13 +369,18 @@ class SimperiumTagsRepository @Inject constructor(
     private fun countFromIndex(
         database: SQLiteDatabase,
         targetTagNames: Set<String>,
+        includeTrashed: Boolean,
         counts: HashMap<String, Int>,
     ) {
+        // A note with no row for the property was never trashed.
+        val notTrashed = if (includeTrashed) "" else
+            "AND key NOT IN (SELECT key FROM indexes WHERE bucket = ? AND name = ? AND value = 1) "
+        val notTrashedArgs = if (includeTrashed) emptyArray() else arrayOf(Note.BUCKET_NAME, Note.DELETED_PROPERTY)
         database.rawQuery(
             // The reindex can write a note's rows again just after the note was deleted for good.
             "SELECT value, COUNT(DISTINCT key) FROM indexes WHERE bucket = ? AND name = ? " +
-                "AND key IN (SELECT key FROM objects WHERE bucket = ?) GROUP BY value",
-            arrayOf(Note.BUCKET_NAME, Note.TAGS_PROPERTY, Note.BUCKET_NAME),
+                "AND key IN (SELECT key FROM objects WHERE bucket = ?) ${notTrashed}GROUP BY value",
+            arrayOf(Note.BUCKET_NAME, Note.TAGS_PROPERTY, Note.BUCKET_NAME, *notTrashedArgs),
         ).use { rows ->
             while (rows.moveToNext()) {
                 val tagName = rows.getString(0)
@@ -338,10 +394,13 @@ class SimperiumTagsRepository @Inject constructor(
     private fun countFromNotes(
         notesCursor: Bucket.ObjectCursor<Note>,
         targetTagNames: Set<String>,
+        includeTrashed: Boolean,
         counts: HashMap<String, Int>,
     ) {
         while (notesCursor.moveToNext()) {
-            for (tagName in notesCursor.`object`.tags.toSet()) {
+            val note = notesCursor.`object`
+            if (!includeTrashed && note.isDeleted) continue
+            for (tagName in note.tags.toSet()) {
                 if (tagName in targetTagNames) {
                     counts[tagName] = (counts[tagName] ?: 0) + 1
                 }

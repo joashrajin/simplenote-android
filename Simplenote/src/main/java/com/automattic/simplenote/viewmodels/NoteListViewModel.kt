@@ -1,10 +1,13 @@
 package com.automattic.simplenote.viewmodels
 
+import android.database.sqlite.SQLiteException
+import android.util.Log
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.di.IoDispatcher
 import com.automattic.simplenote.models.MAX_READ_ATTEMPTS
 import com.automattic.simplenote.models.Note
@@ -442,7 +445,12 @@ class NoteListViewModel @Inject constructor(
     fun addRecentSearch(query: String, index: Int) {
         viewModelScope.launch {
             recentSearchMutex.withLock {
-                preferencesRepository.addRecentSearch(query.trim(), index)
+                try {
+                    preferencesRepository.addRecentSearch(query.trim(), index)
+                } catch (exception: SQLiteException) {
+                    // The first one creates the preferences, which fails when the storage is full.
+                    Log.e(Simplenote.TAG, "Unable to add a recent search", exception)
+                }
             }
         }
     }

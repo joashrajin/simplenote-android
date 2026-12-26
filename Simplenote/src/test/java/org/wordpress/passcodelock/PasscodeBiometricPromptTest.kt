@@ -239,7 +239,7 @@ class PasscodeBiometricPromptApi30Test {
     @Test
     fun disablePasscodeActivityPromptsBiometricAndDisablesLockOnSuccess() {
         val intent = Intent(application, PasscodeManagePasswordActivity::class.java)
-            .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodePreferenceFragmentCompat.DISABLE_PASSLOCK)
+            .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodeSettingsController.DISABLE_PASSLOCK)
         val activity = Robolectric.buildActivity(PasscodeManagePasswordActivity::class.java, intent).setup().get()
 
         assertEquals(1, fakeGateway.promptCount)

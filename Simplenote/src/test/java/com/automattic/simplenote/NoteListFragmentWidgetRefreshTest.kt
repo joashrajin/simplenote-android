@@ -57,6 +57,8 @@ class NoteListFragmentWidgetRefreshTest {
         val widgetManager = AppWidgetManager.getInstance(app)
         shadowOf(widgetManager).setAllowedToBindAppWidgets(true)
         widgetManager.bindAppWidgetIdIfAllowed(42, ComponentName(app, NoteListWidgetDark::class.java))
+        // The broadcasts are only looked at. Delivered, an update would run on another thread, past the test's end.
+        shadowOf(app).clearRegisteredReceivers()
 
         val activity = launchActivity()
         val fragment = activity.getNoteListFragment()
@@ -77,6 +79,7 @@ class NoteListFragmentWidgetRefreshTest {
         shadowOf(widgetManager).setAllowedToBindAppWidgets(true)
         val component = ComponentName(app, NoteListWidgetDark::class.java)
         widgetManager.bindAppWidgetIdIfAllowed(42, component)
+        shadowOf(app).clearRegisteredReceivers()
 
         val activity = launchActivity()
         val fragment = activity.getNoteListFragment()

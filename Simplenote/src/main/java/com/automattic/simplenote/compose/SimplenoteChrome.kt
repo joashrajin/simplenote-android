@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -58,6 +59,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.automattic.simplenote.R
@@ -70,6 +72,10 @@ internal val ListBottomPadding = 88.dp
 // places the title right after the 48dp navigation slot + 4dp window padding, so 20dp closes
 // the gap to the keyline.
 internal val TitleKeylinePadding = 20.dp
+
+/** content_width is -1px (match_parent) on phones and a fixed column width on large screens. */
+internal fun Modifier.contentWidth(contentWidth: Dp): Modifier =
+    if (contentWidth > 0.dp) width(contentWidth) else fillMaxWidth()
 
 @Composable
 internal fun SimplenoteTopAppBar(
@@ -378,10 +384,29 @@ internal fun SimplenoteConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    SimplenoteConfirmDialog(
+        titleRes = titleRes,
+        message = stringResource(messageRes),
+        confirmRes = confirmRes,
+        dismissRes = dismissRes,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+internal fun SimplenoteConfirmDialog(
+    @StringRes titleRes: Int,
+    message: String,
+    @StringRes confirmRes: Int,
+    @StringRes dismissRes: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(titleRes)) },
-        text = { Text(stringResource(messageRes)) },
+        text = { Text(message) },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text(stringResource(confirmRes))

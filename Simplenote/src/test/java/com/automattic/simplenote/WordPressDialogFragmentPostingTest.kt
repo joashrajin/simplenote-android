@@ -38,9 +38,9 @@ import org.junit.runner.RunWith
 import org.mockito.MockedStatic
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
-import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -141,21 +141,25 @@ class WordPressDialogFragmentPostingTest {
     }
 
     @Test
-    fun aFailedOrUnreadableSitesFetchAsksToReconnect() {
+    fun aFailedOrUnreadableSitesFetchShowsInlineErrorWithoutResettingToConnect() {
         val callback = argumentCaptor<Callback>()
         show()
         wordPressUtils.verify({ WordPressUtils.getSites(any(), callback.capture()) }, atLeastOnce())
 
         callback.lastValue.onFailure(mock<Call>(), IOException("offline"))
         idle()
-        assertEquals(View.VISIBLE, section(R.id.wp_dialog_section_connect).visibility)
+        assertEquals(View.VISIBLE, section(R.id.wp_dialog_section_fields).visibility)
+        assertEquals(View.VISIBLE, section(R.id.wp_dialog_sites_error_banner).visibility)
+        assertFalse(postButton().isEnabled)
 
         show()
         val second = argumentCaptor<Callback>()
         wordPressUtils.verify({ WordPressUtils.getSites(any(), second.capture()) }, atLeastOnce())
         second.lastValue.onResponse(mock<Call>(), response(200, "not json"))
         idle()
-        assertEquals(View.VISIBLE, section(R.id.wp_dialog_section_connect).visibility)
+        assertEquals(View.VISIBLE, section(R.id.wp_dialog_section_fields).visibility)
+        assertEquals(View.VISIBLE, section(R.id.wp_dialog_sites_error_banner).visibility)
+        assertFalse(postButton().isEnabled)
     }
 
     // Publishing

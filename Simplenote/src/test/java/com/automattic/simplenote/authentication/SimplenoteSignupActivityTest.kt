@@ -11,6 +11,7 @@ import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -108,6 +109,49 @@ class SimplenoteSignupActivityTest {
         activity.supportFragmentManager.executePendingTransactions()
 
         assertEquals(activity.getString(R.string.magic_link_enter_code_title), toolbar(activity).title)
+    }
+
+    @Test
+    fun backOnConfirmationFragmentPopsBackToSignupAndKeepsToolbarSynced() {
+        val activity = resumedActivity()
+        activity.supportFragmentManager.executePendingTransactions()
+
+        activity.supportFragmentManager.beginTransaction()
+            .replace(R.id.fragment_container, ConfirmationFragment.newInstance(USERNAME, true), SIGNUP_FRAGMENT_TAG)
+            .addToBackStack(null)
+            .commit()
+        activity.supportFragmentManager.executePendingTransactions()
+
+        assertTrue(activity.supportFragmentManager.findFragmentByTag(SIGNUP_FRAGMENT_TAG) is ConfirmationFragment)
+        assertEquals(activity.getString(R.string.simperium_button_signup), toolbar(activity).title)
+
+        activity.onBackPressedDispatcher.onBackPressed()
+        activity.supportFragmentManager.executePendingTransactions()
+
+        assertNull(shadowOf(activity).nextStartedActivity)
+        assertFalse(activity.isFinishing)
+        assertTrue(activity.supportFragmentManager.findFragmentByTag(SIGNUP_FRAGMENT_TAG) is SignupFragment)
+        assertEquals(activity.getString(R.string.simperium_button_signup), toolbar(activity).title)
+    }
+
+    @Test
+    fun homeMenuItemOnConfirmationFragmentReturnsToSignupFragment() {
+        val activity = resumedActivity()
+        activity.supportFragmentManager.executePendingTransactions()
+
+        activity.supportFragmentManager.beginTransaction()
+            .replace(R.id.fragment_container, ConfirmationFragment.newInstance(USERNAME, true), SIGNUP_FRAGMENT_TAG)
+            .addToBackStack(null)
+            .commit()
+        activity.supportFragmentManager.executePendingTransactions()
+
+        val item = mock<MenuItem> { on { itemId } doReturn android.R.id.home }
+        assertTrue(activity.onOptionsItemSelected(item))
+        activity.supportFragmentManager.executePendingTransactions()
+
+        assertNull(shadowOf(activity).nextStartedActivity)
+        assertFalse(activity.isFinishing)
+        assertTrue(activity.supportFragmentManager.findFragmentByTag(SIGNUP_FRAGMENT_TAG) is SignupFragment)
     }
 
     @Test

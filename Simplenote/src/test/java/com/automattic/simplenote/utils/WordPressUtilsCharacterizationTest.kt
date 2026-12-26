@@ -9,14 +9,18 @@ import net.openid.appauth.AuthorizationRequest
 import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationServiceConfiguration
 import net.openid.appauth.ResponseTypeValues
+import okhttp3.Call
 import okhttp3.Callback
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito
 import org.mockito.Mockito.mock
-import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
+import org.mockito.kotlin.any
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -37,15 +41,15 @@ class WordPressUtilsCharacterizationTest {
     }
 
     @Test
-    fun getSitesAndPublishPostWithoutTokenDoNotEnqueue() {
+    fun getSitesAndPublishPostWithoutTokenNotifyCallbackWithFailure() {
         val callback = mock(Callback::class.java)
 
-        WordPressUtils.getSites(null, callback)
-        WordPressUtils.getSites(context, callback)
-        WordPressUtils.publishPost(null, "site.com", "Title", "Body", "publish", callback)
-        WordPressUtils.publishPost(context, "site.com", "Title", "Body", "publish", callback)
+        assertNull(WordPressUtils.getSites(null, callback))
+        assertNull(WordPressUtils.getSites(context, callback))
+        assertNull(WordPressUtils.publishPost(null, "site.com", "Title", "Body", "publish", callback))
+        assertNull(WordPressUtils.publishPost(context, "site.com", "Title", "Body", "publish", callback))
 
-        verifyNoInteractions(callback)
+        verify(callback, times(4)).onFailure(any<Call>(), any<MissingWordPressTokenException>())
     }
 
     @Test

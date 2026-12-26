@@ -15,13 +15,17 @@ import net.openid.appauth.AuthorizationRequest
 import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationServiceConfiguration
 import net.openid.appauth.ResponseTypeValues
+import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+
+class MissingWordPressTokenException : IOException("Missing WordPress.com token")
 
 data class WordPressOAuthRequest(
     val state: String,
@@ -60,10 +64,12 @@ object WordPressUtils {
         content: String,
         status: String,
         callback: Callback,
-    ) {
+    ): Call? {
         val wpToken = getWPToken(context)
         if (TextUtils.isEmpty(wpToken)) {
-            return
+            val failedCall = OkHttpClient().newCall(Request.Builder().url(WP_API_URL).build())
+            callback.onFailure(failedCall, MissingWordPressTokenException())
+            return null
         }
 
         val client = OkHttpClient().newBuilder().readTimeout(30, TimeUnit.SECONDS).build()
@@ -79,15 +85,19 @@ object WordPressUtils {
             .post(requestBody)
             .build()
 
-        client.newCall(request).enqueue(callback)
+        val call = client.newCall(request)
+        call.enqueue(callback)
+        return call
     }
 
     // Returns a list of sites that a user has on WordPress.com
     @JvmStatic
-    fun getSites(context: Context?, callback: Callback) {
+    fun getSites(context: Context?, callback: Callback): Call? {
         val wpToken = getWPToken(context)
         if (TextUtils.isEmpty(wpToken)) {
-            return
+            val failedCall = OkHttpClient().newCall(Request.Builder().url(WP_API_URL + "me/sites").build())
+            callback.onFailure(failedCall, MissingWordPressTokenException())
+            return null
         }
 
         val client = OkHttpClient().newBuilder().readTimeout(30, TimeUnit.SECONDS).build()
@@ -97,7 +107,9 @@ object WordPressUtils {
             .get()
             .build()
 
-        client.newCall(request).enqueue(callback)
+        val call = client.newCall(request)
+        call.enqueue(callback)
+        return call
     }
 
     // Builds a new WordPress.com authorization request
@@ -188,17 +200,18 @@ object WordPressUtils {
             return false
         }
 
+        if (shouldAuthSimperiumUser &&
+            !AccountStreams.logInWithToken(AccountStreams.accountRepository(app), userEmail, spToken)
+        ) {
+            return false
+        }
+
+        // After the sign-in, which may first finish a logout that clears the token.
         if (wpToken != null && !WordPressTokenStore.from(app).setToken(wpToken)) {
             // A failed WordPress token persist must not block Simplenote sign-in;
             // publishing reconnects on next use.
             AppLog.add(AppLog.Type.AUTH, "WordPress token persist failed; continuing sign-in")
         }
-
-        if (!shouldAuthSimperiumUser) {
-            return true
-        }
-
-        AccountStreams.logInWithToken(AccountStreams.accountRepository(app), userEmail, spToken)
 
         return true
     }

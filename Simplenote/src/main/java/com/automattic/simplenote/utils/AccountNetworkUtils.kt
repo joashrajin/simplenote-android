@@ -33,8 +33,9 @@ object AccountNetworkUtils {
 
     @JvmStatic
     fun makeDeleteAccountRequest(email: String?, token: String?, handler: DeleteAccountRequestHandler) {
+        val request = buildDeleteAccountRequest(email, token)
         val client = createClient()
-        client.newCall(buildDeleteAccountRequest(email, token)).enqueue(object : Callback {
+        client.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 handler.onFailure()
             }
@@ -81,7 +82,10 @@ object AccountNetworkUtils {
             })
     }
 
-    private fun buildDeleteAccountRequest(email: String?, token: String?): Request {
+    internal fun buildDeleteAccountRequest(email: String?, token: String?): Request {
+        require(!email.isNullOrBlank()) { "Cannot construct delete account request with null or blank email" }
+        require(!token.isNullOrBlank()) { "Cannot construct delete account request with null or blank token" }
+
         val body = buildJsonRequestBody(
             mapOf("username" to email, "token" to token)
         ) {

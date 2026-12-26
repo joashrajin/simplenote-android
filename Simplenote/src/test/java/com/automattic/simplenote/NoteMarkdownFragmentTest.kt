@@ -29,12 +29,12 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -442,5 +442,22 @@ class NoteMarkdownFragmentTest {
         override fun noteForImport(exportedJson: JSONObject): Note = error("unused")
 
         override fun saveImportedNote(note: Note) = error("unused")
+    }
+
+    // The library walks the text recursively, once for each level.
+    @Test
+    fun textNestedTooDeeplyToConvertIsShownAsItIs() {
+        var html = ""
+        var failure: Throwable? = null
+        val thread = Thread(null, {
+            html = NoteMarkdownFragment.getMarkdownFormattedContent("", ">".repeat(5_000) + " a <b> & c")
+        }, "small-stack", 256L * 1024)
+        thread.setUncaughtExceptionHandler { _, exception -> failure = exception }
+        thread.start()
+        thread.join()
+
+        assertNull(failure)
+        assertTrue(html.contains("&gt;&gt; a &lt;b&gt; &amp; c"))
+        assertFalse(html.contains("<b>"))
     }
 }

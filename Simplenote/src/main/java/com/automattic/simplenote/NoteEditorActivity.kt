@@ -7,20 +7,14 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageButton
 import android.widget.ImageView
-import android.widget.RelativeLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.RequiresApi
 import androidx.appcompat.widget.Toolbar
@@ -52,9 +46,8 @@ import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AppLog.Type
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DisplayUtils.disableScreenshotsIfLocked
+import com.automattic.simplenote.utils.InNoteFindController
 import com.automattic.simplenote.utils.IntentUtils
-import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_COUNT
-import com.automattic.simplenote.utils.MatchOffsetHighlighter.Companion.MATCH_INDEX_START
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SystemBarUtils
@@ -62,8 +55,8 @@ import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.WidgetUtils
 import com.automattic.simplenote.utils.WidgetUtils.KEY_LIST_WIDGET_CLICK
 import com.automattic.simplenote.utils.WidgetUtils.KEY_WIDGET_CLICK
+import com.automattic.simplenote.widgets.InNoteFindBarView
 import com.automattic.simplenote.widgets.NoteEditorViewPager
-import com.automattic.simplenote.widgets.RobotoMediumTextView
 import com.google.android.material.tabs.TabLayout
 import com.simperium.Simperium
 import com.simperium.client.User
@@ -76,23 +69,17 @@ import kotlinx.coroutines.launch
 import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
 import org.wordpress.passcodelock.PasscodeUnlockActivity
-import java.util.Arrays
 import java.util.Calendar
-import java.util.LinkedHashSet
-import java.util.LinkedList
 import javax.inject.Inject
 
 @AndroidEntryPoint
 class NoteEditorActivity : ThemedAppCompatActivity() {
-    private var mButtonPrevious: ImageButton? = null
-    private var mButtonNext: ImageButton? = null
     private var mNote: Note? = null
     private var mNoteEditorFragment: NoteEditorFragment? = null
     private var mNoteEditorFragmentPagerAdapter: NoteEditorFragmentPagerAdapter? = null
     private var mViewPager: NoteEditorViewPager? = null
-    private var mSearchMatchBar: RelativeLayout? = null
-    private var mNumberPosition: RobotoMediumTextView? = null
-    private var mNumberTotal: RobotoMediumTextView? = null
+    private var mFindBar: InNoteFindBarView? = null
+    private var mFindController: InNoteFindController? = null
     private var mNoteId: String? = null
 
     // Set on resume, when the lock has had its say. The exemption can end or move while this stays resumed.
@@ -112,12 +99,6 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     // Set once the page is the loaded note's, or one the user chose.
     private var mIsPageSettled = false
     private var mIsSelectingPage = false
-    private var mSearchMatchIndexes: IntArray? = null
-    private var mSearchMatchIndex = 0
-
-    // The editor cleared its search highlights. The launch intent can still hold the search offsets, since the
-    // system rebuilds the activity from the intent it was started with after the process is killed.
-    private var mSearchMatchesCleared = false
 
     @Inject lateinit var notesRepository: NotesRepository
     @Inject lateinit var syncStatusRepository: SyncStatusRepository
@@ -132,6 +113,9 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     private var mSyncStatusIcon: ImageView? = null
     private var mSyncStatusText: TextView? = null
     private var mWasNotSynced = false
+
+    // Whether the window had room for two panes when it was last looked at, as in NotesActivity.
+    private var mIsTwoPane = false
     private var mHideSyncedChipJob: Job? = null
 
     /** Set while the note has had changes that the server has not confirmed. */
@@ -142,6 +126,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val isWidgetClickDropped = WidgetUtils.dropUnreadableWidgetClicks(intent)
         super.onCreate(savedInstanceState)
+        mIsTwoPane = DisplayUtils.isTwoPane(this)
         mIsAccountEmailKnown = savedInstanceState?.getBoolean(STATE_ACCOUNT_EMAIL_KNOWN) ?: false
         mIsPageSettled = savedInstanceState?.getBoolean(STATE_PAGE_SETTLED) ?: false
         mAccountEmail = savedInstanceState?.getString(STATE_ACCOUNT_EMAIL)
@@ -166,6 +151,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             // Add a custom handler for back button click
             toolbar.setNavigationOnClickListener {
                 AppLog.add(Type.ACTION, "Tapped back button in navigation bar (NoteEditorActivity)")
+                // Up leaves the note also with the find bar open.
+                mCloseFindBarOnBack.isEnabled = false
                 onBackPressedDispatcher.onBackPressed()
             }
         }
@@ -196,6 +183,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                         DisplayUtils.hideKeyboard(mViewPager)
                         refreshMarkdownPreview()
                     }
+                    mFindController?.setPreviewMode(position == INDEX_TAB_PREVIEW)
 
                     if (!mIsSelectingPage) {
                         mIsPageSettled = true
@@ -226,6 +214,11 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             }
         )
 
+        val findBar: InNoteFindBarView = findViewById(R.id.search_match_bar)
+        mFindBar = findBar
+        val findController = InNoteFindController(findBar)
+        mFindController = findController
+
         if (savedInstanceState == null) {
             val arguments = fragmentArguments(intent)
             mNoteEditorFragment!!.arguments = arguments
@@ -245,8 +238,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             isMarkdownEnabled = intent.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false)
             isPreviewEnabled = intent.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false)
         } else {
-            mSearchMatchesCleared = savedInstanceState.getBoolean(STATE_MATCHES_CLEARED, false)
-            if (mSearchMatchesCleared) {
+            findController.restoreState(savedInstanceState)
+            if (findController.isStaticMatchesCleared()) {
                 // Drop the offsets again, as the editor did before the process was killed, so an editor made here
                 // from the intent does not highlight them either.
                 intent.removeExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)
@@ -276,12 +269,15 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
             isMarkdownEnabled = savedInstanceState.getBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED)
             isPreviewEnabled = savedInstanceState.getBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED)
-            mSearchMatchIndex = savedInstanceState.getInt(STATE_MATCHES_INDEX, 0)
-            mSearchMatchIndexes = savedInstanceState.getIntArray(STATE_MATCHES_LOCATIONS)
         }
 
-        if (intent.hasExtra(NoteEditorFragment.ARG_MATCH_OFFSETS) && !mSearchMatchesCleared) {
-            isSearchMatch = setUpSearchMatchBar(intent)
+        findController.editTarget = mNoteEditorFragment
+        findController.previewTarget = getNoteMarkdownFragment()
+
+        if (intent.hasExtra(NoteEditorFragment.ARG_MATCH_OFFSETS) && !findController.isStaticMatchesCleared()) {
+            isSearchMatch = findController.setStaticMatchOffsets(
+                intent.getStringExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)
+            )
         }
 
         mViewPager!!.adapter = mNoteEditorFragmentPagerAdapter
@@ -356,6 +352,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
         mReturnToNoteListOnBack.isEnabled = isTaskRoot || isOpenedFromWidget()
         onBackPressedDispatcher.addCallback(this, mReturnToNoteListOnBack)
+
+        // Added after it, so that Back closes the find bar before it leaves the editor.
+        onBackPressedDispatcher.addCallback(this, mCloseFindBarOnBack)
+        mFindController?.onOpenedByUserChanged = { mCloseFindBarOnBack.isEnabled = it }
     }
 
     private fun configureSyncStatusChip() {
@@ -413,7 +413,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             mUnconfirmedChipJob?.cancel()
             mWasNotSynced = false
             mIsAwaitingServer = false
-            chip.visibility = View.GONE
+            setSyncStatusChipVisibility(View.GONE)
             return
         }
         if (!state.isSynced) {
@@ -437,7 +437,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                     textColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineOnSurfaceColor),
                     iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.syncOfflineIconColor),
                 )
-                chip.visibility = View.VISIBLE
+                setSyncStatusChipVisibility(View.VISIBLE)
             }
             isHeld -> {
                 mHideSyncedChipJob?.cancel()
@@ -446,7 +446,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 mIsAwaitingServer = false
                 when {
                     !state.isSynced -> showPendingChip()
-                    mNoteId == null -> chip.visibility = View.GONE
+                    mNoteId == null -> setSyncStatusChipVisibility(View.GONE)
                     // A change refused before the login was is not queued, and only the stored note tells.
                     else -> mUnconfirmedChipJob = lifecycleScope.launch { settleUnqueued(state.noteKey, 0L) }
                 }
@@ -461,7 +461,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                     textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurface),
                     iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSecondaryContainer),
                 )
-                chip.visibility = View.VISIBLE
+                setSyncStatusChipVisibility(View.VISIBLE)
             }
             !state.isSynced -> {
                 // Just edited: leave the chip as it is until the change has waited a while.
@@ -494,7 +494,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             note == null -> {
                 mWasNotSynced = false
                 mIsAwaitingServer = false
-                mSyncStatusChip?.visibility = View.GONE
+                setSyncStatusChipVisibility(View.GONE)
             }
             note.differsFromServer() -> showPendingChip()
             else -> {
@@ -508,7 +508,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         when {
             mWasNotSynced -> showSyncedChip()
             // Leave the "Synced" chip up while its auto-hide timer runs.
-            mHideSyncedChipJob?.isActive != true -> mSyncStatusChip?.visibility = View.GONE
+            mHideSyncedChipJob?.isActive != true -> setSyncStatusChipVisibility(View.GONE)
         }
     }
 
@@ -522,10 +522,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
             iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
         )
-        mSyncStatusChip?.visibility = View.VISIBLE
+        setSyncStatusChipVisibility(View.VISIBLE)
         mHideSyncedChipJob = lifecycleScope.launch {
             delay(SYNCED_CHIP_DISPLAY_MILLIS)
-            mSyncStatusChip?.visibility = View.GONE
+            setSyncStatusChipVisibility(View.GONE)
         }
     }
 
@@ -538,7 +538,15 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
             textColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurface),
             iconColor = ThemeUtils.getColorFromAttribute(this, R.attr.colorOnSurfaceVariant),
         )
-        mSyncStatusChip?.visibility = View.VISIBLE
+        setSyncStatusChipVisibility(View.VISIBLE)
+    }
+
+    private fun setSyncStatusChipVisibility(visibility: Int) {
+        val chip = mSyncStatusChip ?: return
+        if (chip.visibility != visibility) {
+            chip.visibility = visibility
+            prepareToolbarMenuAgain()
+        }
     }
 
     private fun applyChipStyle(
@@ -554,6 +562,12 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         mSyncStatusText?.setTextColor(textColor)
         mSyncStatusIcon?.setImageResource(iconRes)
         mSyncStatusIcon?.imageTintList = ColorStateList.valueOf(iconColor)
+    }
+
+    private val mCloseFindBarOnBack: OnBackPressedCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            mFindController?.close(returnFocusToEditor = true)
+        }
     }
 
     // For an editor that goes back to the note list and not to whatever is below it, see close(). Otherwise the default
@@ -738,27 +752,34 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         outState.putBoolean(NoteEditorFragment.ARG_MARKDOWN_ENABLED, isMarkdownEnabled)
         outState.putBoolean(STATE_PAGE_SETTLED, mIsPageSettled)
         outState.putBoolean(NoteEditorFragment.ARG_PREVIEW_ENABLED, isPreviewEnabled)
-        outState.putInt(STATE_MATCHES_INDEX, mSearchMatchIndex)
-        outState.putIntArray(STATE_MATCHES_LOCATIONS, mSearchMatchIndexes)
-        outState.putBoolean(STATE_MATCHES_CLEARED, mSearchMatchesCleared)
+        mFindController?.saveState(outState)
         outState.putBoolean(STATE_ACCOUNT_EMAIL_KNOWN, mIsAccountEmailKnown)
         outState.putString(STATE_ACCOUNT_EMAIL, mAccountEmail)
         super.onSaveInstanceState(outState)
     }
 
+    override fun onDestroy() {
+        mFindController?.destroy()
+        super.onDestroy()
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+
+        // Where Undo and Redo go beside the sync chip depends on the width.
+        prepareToolbarMenuAgain()
 
         // Relaunch shortcut dialog when window is maximized or restored (Chrome OS).
         if (supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null) {
             ShortcutDialogFragment.showShortcuts(this@NoteEditorActivity, isPreviewTabSelected())
         }
 
-        // If changing to large screen landscape, we finish the activity to go back to
-        // NotesActivity with the note selected in the multipane layout.
-        if (DisplayUtils.isLargeScreen(this) &&
-            newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE && mNoteId != null
-        ) {
+        // If changing to two-pane width, we finish the activity to go back to
+        // NotesActivity with the note selected in the multipane layout. An editor opened in a window that was
+        // already that wide, e.g. from a widget, stays through a rotation.
+        val wasTwoPane = mIsTwoPane
+        mIsTwoPane = DisplayUtils.isTwoPane(this)
+        if (!wasTwoPane && mIsTwoPane && mNoteId != null) {
             val resultIntent = Intent()
             resultIntent.putExtra(Simplenote.SELECTED_NOTE_ID, mNoteId)
             resultIntent.putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, isPreviewEnabled)
@@ -767,9 +788,11 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 ShortcutDialogFragment.DIALOG_VISIBLE,
                 supportFragmentManager.findFragmentByTag(ShortcutDialogFragment.DIALOG_TAG) != null
             )
+            val typingState = mNoteEditorFragment?.typingState()
+            resultIntent.putExtra(NoteEditorFragment.ARG_TYPING_STATE, typingState)
             setResult(Activity.RESULT_OK, resultIntent)
             if (callingActivity == null) {
-                openInTwoPaneNoteList()
+                openInTwoPaneNoteList(typingState)
             }
             finish()
             ActivityTransitions.overrideClose(this, 0, 0)
@@ -784,7 +807,8 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         val isPreview = isPreviewTabSelected() || (isMarkdownEnabled && mViewPager?.currentItem == INDEX_TAB_PREVIEW)
-        mNoteEditorFragment?.prepareEditorMenu(menu, isPreview, this)
+        val isSyncChipVisible = mSyncStatusChip?.visibility == View.VISIBLE
+        mNoteEditorFragment?.prepareEditorMenu(menu, isPreview, this, isSyncChipVisible)
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -798,9 +822,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     // Nobody receives the result of an editor that a link or a widget opened. The editor a link was followed from can
     // still be below this one, and would hand over its own note next, so the note list has to clear it. A note list at
     // the bottom of the task comes back with its tag and search. A task without one is replaced.
-    private fun openInTwoPaneNoteList() {
+    private fun openInTwoPaneNoteList(typingState: Bundle?) {
         val intent = IntentUtils.maybeAliasedIntent(applicationContext)
         intent.putExtra(NotesActivity.KEY_OPEN_NOTE_ID, mNoteId)
+        intent.putExtra(NoteEditorFragment.ARG_TYPING_STATE, typingState)
         if (isNoteListAtTaskRoot()) {
             intent.putExtra(NotesActivity.KEY_KEEP_NOTE_LIST, true)
             intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -818,78 +843,28 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         return root == NotesActivity::class.java.name || root == IntentUtils.getMainActivityClassName(this)
     }
 
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        when (keyCode) {
-            KeyEvent.KEYCODE_C -> {
-                if (event.isShiftPressed && event.isCtrlPressed) {
-                    if (!isPreviewTabSelected()) {
-                        if (mNoteEditorFragment != null) {
-                            mNoteEditorFragment!!.insertChecklist()
-                        }
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditorActivity,
-                            R.string.item_action_toggle_checklist_edit_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+    private val shortcutEditorActions = KeyboardShortcutDispatcher.EditorActions(
+        isMarkdownEnabled = { mNote?.isMarkdownEnabled == true },
+        isPreviewSelected = { isPreviewTabSelected() },
+        insertChecklist = { mNoteEditorFragment?.insertChecklist() },
+        showHistory = { mNoteEditorFragment?.showHistory() },
+        showInfo = { mNoteEditorFragment?.showInfo() },
+        shareNote = { mNoteEditorFragment?.shareNote() },
+        togglePreview = { togglePreview() },
+        showShortcuts = { ShortcutDialogFragment.showShortcuts(this@NoteEditorActivity, isPreviewTabSelected()) },
+    )
 
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            KeyEvent.KEYCODE_COMMA -> {
-                if (event.isCtrlPressed) {
-                    ShortcutDialogFragment.showShortcuts(this@NoteEditorActivity, isPreviewTabSelected())
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            KeyEvent.KEYCODE_H -> {
-                if (event.isCtrlPressed) {
-                    mNoteEditorFragment?.showHistory()
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            KeyEvent.KEYCODE_I -> {
-                if (event.isCtrlPressed) {
-                    mNoteEditorFragment?.showInfo()
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            KeyEvent.KEYCODE_P -> {
-                if (event.isShiftPressed && event.isCtrlPressed) {
-                    if (mNote != null && mNote!!.isMarkdownEnabled) {
-                        togglePreview()
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditorActivity,
-                            R.string.item_action_toggle_preview_enable_error,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            KeyEvent.KEYCODE_S -> {
-                if (event.isCtrlPressed) {
-                    mNoteEditorFragment?.shareNote()
-                    return true
-                } else {
-                    return super.onKeyUp(keyCode, event)
-                }
-            }
-            else -> return super.onKeyUp(keyCode, event)
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = when {
+        keyCode == KeyEvent.KEYCODE_ESCAPE && mFindController?.isBarOpen() == true -> {
+            mFindController?.close(returnFocusToEditor = true)
+            true
         }
+        keyCode == KeyEvent.KEYCODE_F && event.isCtrlPressed && !event.isShiftPressed -> {
+            openInNoteFind()
+            true
+        }
+        else -> KeyboardShortcutDispatcher.dispatch(this, keyCode, event, shortcutEditorActions) ||
+            super.onKeyUp(keyCode, event)
     }
 
     @RequiresApi(Build.VERSION_CODES.N)
@@ -954,27 +929,46 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         invalidateOptionsMenu()
     }
 
+    fun openInNoteFind() {
+        mFindController?.setPreviewMode(isPreviewTabSelected())
+        mFindController?.open(focusInput = true)
+    }
+
+    fun isInteractiveFindActive(): Boolean = mFindController?.isInteractiveQueryActive() == true
+
+    fun hasFindMatches(): Boolean = mFindController?.hasTextMatches() == true
+
+    fun showActiveFindMatch() {
+        mFindController?.scrollToActiveMatch()
+    }
+
+    fun onEditorContentChangedForFind() {
+        mFindController?.onEditorContentChanged()
+    }
+
+    fun onEditorNoteLoadedForFind() {
+        mFindController?.onNoteLoaded()
+    }
+
+    fun onMarkdownPreviewLoaded() {
+        mFindController?.onPreviewContentLoaded()
+    }
+
     /**
      * The editor cleared its search highlights, after typing, a ticked checkbox or a save that changed the content.
      * The bar has no matches left to step through, so it hides and stays hidden when the activity is restored.
      */
     fun onSearchMatchesCleared() {
-        mSearchMatchesCleared = true
-
-        if (!DisplayUtils.isLargeScreenLandscape(this)) {
-            setSearchMatchBarVisible(false)
-        }
+        mFindController?.onStaticMatchesCleared()
     }
 
     fun setSearchMatchBarVisible(isVisible: Boolean) {
-        if (mSearchMatchBar != null) {
-            mSearchMatchBar!!.visibility = if (isVisible) View.VISIBLE else View.GONE
-        }
+        mFindController?.setBarVisible(isVisible)
     }
 
     /** The location of the current search match, or 0 when the search offsets held no match. */
     fun getCurrentSearchMatchIndexLocation(): Int {
-        return mSearchMatchIndexes?.getOrNull(mSearchMatchIndex) ?: 0
+        return mFindController?.getCurrentStaticMatchByteOffset() ?: 0
     }
 
     /** What the editor and preview fragments are given on a first launch, read from [intent]. */
@@ -995,102 +989,13 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 intent.getStringExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)
             )
         }
+        arguments.putBundle(
+            NoteEditorFragment.ARG_TYPING_STATE,
+            intent.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE)
+        )
+        // Read once. A theme restart copies the extras into a new intent.
+        intent.removeExtra(NoteEditorFragment.ARG_TYPING_STATE)
         return arguments
-    }
-
-    /** Shows the bar that steps through the search matches, and returns false when there are none to step through. */
-    private fun setUpSearchMatchBar(intent: Intent): Boolean {
-        if (mSearchMatchIndexes == null) {
-            val matchOffsets = intent.getStringExtra(NoteEditorFragment.ARG_MATCH_OFFSETS)
-            val matches: Array<String> =
-                matchOffsets?.split("\\s+".toRegex())?.dropLastWhile { it.isEmpty() }?.toTypedArray()
-                    ?: arrayOf()
-            var matchesStart = arrayOfNulls<String>(matches.size / MATCH_INDEX_COUNT)
-
-            // Get "start" item from matches.  The format is four space-separated integers that
-            // represent the location of the match: "column token start length" ex: "1 3 3 7"
-            var i = MATCH_INDEX_START
-            var j = 0
-            // Malformed offsets can leave a partial group at the end, which has no start to read.
-            while (i < matches.size && j < matchesStart.size) {
-                matchesStart[j] = matches[i]
-                i += MATCH_INDEX_COUNT
-                j++
-            }
-
-            // Remove duplicate items with linked hash set and linked list since full-text search
-            // may return the same position more than once when parsing both title and content.
-            matchesStart = LinkedHashSet(LinkedList(Arrays.asList(*matchesStart))).toTypedArray()
-            mSearchMatchIndexes = IntArray(matchesStart.size)
-
-            // Convert matches string array to integer array.
-            for (k in matchesStart.indices) {
-                mSearchMatchIndexes!![k] = Integer.parseInt(matchesStart[k])
-            }
-        }
-
-        if (mSearchMatchIndexes!!.isEmpty()) {
-            return false
-        }
-
-        mSearchMatchBar = findViewById(R.id.search_match_bar)
-        mNumberPosition = findViewById(R.id.text_position)
-        mNumberTotal = findViewById(R.id.text_total)
-        mButtonPrevious = findViewById(R.id.button_previous)
-        mButtonNext = findViewById(R.id.button_next)
-
-        mButtonPrevious!!.setOnClickListener {
-            if (mSearchMatchIndex > 0) {
-                AnalyticsTracker.track(
-                    AnalyticsTracker.Stat.SEARCH_MATCH_TAPPED,
-                    AnalyticsTracker.CATEGORY_SEARCH,
-                    "search_match_tapped_previous"
-                )
-                mSearchMatchIndex--
-                mNoteEditorFragment!!.scrollToMatch(mSearchMatchIndexes!![mSearchMatchIndex])
-                Handler(Looper.getMainLooper()).postDelayed(
-                    { updateSearchMatchBarStatus() },
-                    resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
-                )
-            }
-        }
-        mButtonPrevious!!.setOnLongClickListener { v ->
-            if (v.isHapticFeedbackEnabled) {
-                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            }
-
-            Toast.makeText(this@NoteEditorActivity, getString(R.string.previous), Toast.LENGTH_SHORT).show()
-            true
-        }
-
-        mButtonNext!!.setOnClickListener {
-            if (mSearchMatchIndex < mSearchMatchIndexes!!.size - 1) {
-                AnalyticsTracker.track(
-                    AnalyticsTracker.Stat.SEARCH_MATCH_TAPPED,
-                    AnalyticsTracker.CATEGORY_SEARCH,
-                    "search_match_tapped_next"
-                )
-                mSearchMatchIndex++
-                mNoteEditorFragment!!.scrollToMatch(mSearchMatchIndexes!![mSearchMatchIndex])
-                Handler(Looper.getMainLooper()).postDelayed(
-                    { updateSearchMatchBarStatus() },
-                    resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
-                )
-            }
-        }
-        mButtonNext!!.setOnLongClickListener { v ->
-            if (v.isHapticFeedbackEnabled) {
-                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            }
-
-            Toast.makeText(this@NoteEditorActivity, getString(R.string.next), Toast.LENGTH_SHORT).show()
-            true
-        }
-
-        mNoteEditorFragment!!.scrollToMatch(mSearchMatchIndexes!![mSearchMatchIndex])
-        setSearchMatchBarVisible(true)
-        updateSearchMatchBarStatus()
-        return true
     }
 
     // A page the editor selects itself is not the user's choice, so it must not change the note.
@@ -1098,6 +1003,7 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         mIsSelectingPage = true
         mViewPager!!.currentItem = position
         mIsSelectingPage = false
+        mFindController?.setPreviewMode(position == INDEX_TAB_PREVIEW)
     }
 
     // The launch's Markdown and Preview flags can come from an out of date list row.
@@ -1128,13 +1034,6 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
                 }
             }
         }
-    }
-
-    private fun updateSearchMatchBarStatus() {
-        mNumberPosition!!.text = (mSearchMatchIndex + 1).toString()
-        mNumberTotal!!.text = mSearchMatchIndexes!!.size.toString()
-        mButtonPrevious!!.isEnabled = mSearchMatchIndex > 0
-        mButtonNext!!.isEnabled = mSearchMatchIndex < mSearchMatchIndexes!!.size - 1
     }
 
     private class NoteEditorFragmentPagerAdapter(fm: FragmentManager, behavior: Int) :
@@ -1168,9 +1067,6 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
     companion object {
         private const val STATE_TAB_EDIT = "TAB_EDIT"
         private const val STATE_TAB_PREVIEW = "TAB_PREVIEW"
-        private const val STATE_MATCHES_INDEX = "MATCHES_INDEX"
-        private const val STATE_MATCHES_LOCATIONS = "MATCHES_LOCATIONS"
-        private const val STATE_MATCHES_CLEARED = "MATCHES_CLEARED"
         private const val STATE_ACCOUNT_EMAIL_KNOWN = "ACCOUNT_EMAIL_KNOWN"
         private const val STATE_PAGE_SETTLED = "PAGE_SETTLED"
         private const val STATE_ACCOUNT_EMAIL = "ACCOUNT_EMAIL"

@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.content.BroadcastReceiver
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.search.SortOrder
 import com.automattic.simplenote.utils.PrefUtils
@@ -7,8 +8,33 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.mock
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class WidgetStreamsTest {
+
+    @Test
+    fun aFailedWidgetUpdateIsNotLeftUncaughtAndFinishesTheBroadcast() {
+        val finished = CountDownLatch(1)
+        val pendingResult = mock<BroadcastReceiver.PendingResult> { on { finish() } doAnswer { finished.countDown() } }
+        val uncaught = AtomicReference<Throwable>()
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, exception -> uncaught.set(exception) }
+
+        try {
+            WidgetStreams.runAsync(pendingResult) { throw IllegalStateException("database") }
+            assertTrue(finished.await(10, TimeUnit.SECONDS))
+            // The handler hears of it after the coroutine's finally.
+            Thread.sleep(200)
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+        }
+
+        assertNull(uncaught.get())
+    }
 
     @Test
     fun widgetListRequestReproducesTheLegacyWidgetQueryShape() {

@@ -58,26 +58,33 @@ class WordPressDialogFragmentSiteUrlThreadTest {
     }
 
     @Test
-    fun aMalformedSiteUrlResetsToConnectOnlyOnceTheMainLooperRuns() {
+    fun aMalformedSiteUrlIsSkippedAndUpdatesViewsOnlyOnceTheMainLooperRuns() {
         val callback = argumentCaptor<Callback>()
         val dialog = show()
         wordPressUtils.verify({ WordPressUtils.getSites(any(), callback.capture()) }, atLeastOnce())
         val connect = dialog.findViewById<View>(R.id.wp_dialog_section_connect)!!
         val fields = dialog.findViewById<View>(R.id.wp_dialog_section_fields)!!
+        val loading = dialog.findViewById<View>(R.id.wp_dialog_sites_loading)!!
+        val empty = dialog.findViewById<View>(R.id.wp_dialog_sites_empty)!!
         assertEquals(View.VISIBLE, fields.visibility)
+        assertEquals(View.VISIBLE, loading.visibility)
 
         val body = """{"sites":[{"name":"Bad","URL":"http://bad host/"}]}"""
         val worker = Thread { callback.lastValue.onResponse(mock<Call>(), response(body)) }
         worker.start()
         worker.join()
 
-        assertEquals(View.VISIBLE, fields.visibility)
+        // Background thread must not mutate views before main looper runs
+        assertEquals(View.VISIBLE, loading.visibility)
+        assertEquals(View.GONE, empty.visibility)
         assertEquals(View.GONE, connect.visibility)
 
         shadowOf(Looper.getMainLooper()).idle()
 
-        assertEquals(View.VISIBLE, connect.visibility)
-        assertEquals(View.GONE, fields.visibility)
+        assertEquals(View.VISIBLE, fields.visibility)
+        assertEquals(View.GONE, connect.visibility)
+        assertEquals(View.GONE, loading.visibility)
+        assertEquals(View.VISIBLE, empty.visibility)
     }
 
     private fun show(): AlertDialog {

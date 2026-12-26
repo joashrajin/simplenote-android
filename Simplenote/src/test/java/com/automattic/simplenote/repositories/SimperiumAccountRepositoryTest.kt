@@ -2,6 +2,7 @@ package com.automattic.simplenote.repositories
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.database.sqlite.SQLiteFullException
 import androidx.preference.PreferenceManager
 import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.CoroutineTestRule
@@ -64,6 +65,8 @@ class SimperiumAccountRepositoryTest {
     fun setUp() {
         val restoredNotes = preferencesWith(editor())
         whenever(context.getSharedPreferences("restored_notes", Context.MODE_PRIVATE)).thenReturn(restoredNotes)
+        val login = preferencesWith(editor())
+        whenever(context.getSharedPreferences("simperium", Context.MODE_PRIVATE)).thenReturn(login)
         repository = repository(coroutinesTestRule.testDispatcher)
     }
 
@@ -222,6 +225,25 @@ class SimperiumAccountRepositoryTest {
         inOrder(syncEditor) {
             verify(syncEditor).clear()
             verify(syncEditor).apply()
+        }
+    }
+
+    // What ends the app in the middle of a logout must not leave the choice to the next account
+    @Test
+    fun logoutForgetsAnUnacknowledgedAnalyticsChoiceBeforeAnythingElse() = runTest {
+        val defaultEditor = editor()
+        stubNamedPreferences(editor(), editor())
+        whenever(simperium.user).thenReturn(User().apply { accessToken = "124556" })
+
+        mockLogoutStatics(tokenStore(cleared = true), preferencesWith(defaultEditor)).use {
+            repository.logout()
+        }
+
+        inOrder(defaultEditor, simperium, accountBucket) {
+            verify(defaultEditor).remove(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED)
+            verify(defaultEditor).commit()
+            verify(simperium).deauthorizeUser()
+            verify(accountBucket).reset()
         }
     }
 
@@ -426,6 +448,91 @@ class SimperiumAccountRepositoryTest {
         whenever(account.hasVerifiedEmail(any())).thenReturn(verified)
         whenever(account.hasSentEmail(any())).thenReturn(sentEmail)
         return account
+    }
+
+    @Test
+    fun aBucketThatFailsToResetDoesNotStopTheRestOfTheLogout() = runTest {
+        val tokenStore = tokenStore(cleared = true)
+        val scrollEditor = editor()
+        val syncEditor = editor()
+        stubNamedPreferences(scrollEditor, syncEditor)
+        val login = loginPreferences(isUnfinished = false)
+        whenever(notesBucket.reset()).thenThrow(SQLiteFullException())
+        whenever(accountBucket.stop()).thenThrow(SQLiteFullException())
+
+        mockLogoutStatics(tokenStore, accountRequired()).use {
+            repository.logout()
+        }
+
+        verify(tagsBucket).reset()
+        verify(preferencesBucket).reset()
+        verify(notesBucket).stop()
+        verify(preferencesBucket).stop()
+        verify(scrollEditor).clear()
+        verify(syncEditor).clear()
+        verify(tokenStore).clearTokenWithRetry()
+        verify(login).putBoolean("logout_unfinished", true)
+        verify(login, never()).remove("logout_unfinished")
+    }
+
+    @Test
+    fun anUnfinishedLogoutIsFinishedOnlyWhileNobodyIsSignedIn() = runTest {
+        stubNamedPreferences(editor(), editor())
+        val login = loginPreferences(isUnfinished = true)
+        val user = User().apply { accessToken = "token" }
+        whenever(simperium.user).thenReturn(user)
+
+        mockLogoutStatics(tokenStore(cleared = true), accountRequired()).use {
+            repository.finishLogout()
+            verify(notesBucket, never()).reset()
+
+            user.accessToken = null
+            repository.finishLogout()
+        }
+
+        verify(accountBucket).reset()
+        verify(notesBucket).reset()
+        verify(tagsBucket).reset()
+        verify(preferencesBucket).reset()
+        verify(login).remove("logout_unfinished")
+    }
+
+    @Test
+    fun aSignInFinishesALogoutBeforeItsTokenIsThere() = runTest {
+        stubNamedPreferences(editor(), editor())
+        loginPreferences(isUnfinished = true)
+        val user = User()
+        whenever(simperium.user).thenReturn(user)
+        var tokenAtReset: String? = "not reset"
+        whenever(notesBucket.reset()).thenAnswer {
+            tokenAtReset = user.accessToken
+            Unit
+        }
+
+        mockLogoutStatics(tokenStore(cleared = true), accountRequired()).use {
+            repository.loginWithToken("test@test.com", "token123")
+        }
+
+        assertNull(tokenAtReset)
+    }
+
+    private fun accountRequired(): SharedPreferences {
+        val preferences = preferencesWith(editor())
+        whenever(preferences.getBoolean("pref_key_account_required", false)).thenReturn(true)
+        return preferences
+    }
+
+    private fun loginPreferences(isUnfinished: Boolean): SharedPreferences.Editor {
+        val editor = editor()
+        var value = isUnfinished
+        whenever(editor.putBoolean(any(), any())).thenAnswer {
+            value = true
+            editor
+        }
+        val preferences = preferencesWith(editor)
+        whenever(preferences.getBoolean("logout_unfinished", false)).thenAnswer { value }
+        whenever(context.getSharedPreferences("simperium", Context.MODE_PRIVATE)).thenReturn(preferences)
+        return editor
     }
 
     private fun editor(): SharedPreferences.Editor {

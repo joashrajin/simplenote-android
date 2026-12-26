@@ -11,17 +11,11 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Looper
 import android.os.ParcelFileDescriptor
-import android.text.Spanned
-import android.text.style.URLSpan
 import android.webkit.MimeTypeMap
-import android.widget.TextView
 import androidx.annotation.StringRes
-import androidx.appcompat.app.AlertDialog
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.core.app.AppLocalesStorageHelper
-import androidx.preference.ListPreference
-import androidx.preference.Preference
 import androidx.preference.PreferenceManager
-import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.analytics.AnalyticsTracker.Stat
@@ -40,6 +34,7 @@ import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.DeleteAccountRequestHandler
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
@@ -55,8 +50,10 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -71,6 +68,7 @@ import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.isNotNull
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.stub
@@ -82,9 +80,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowToast
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -92,19 +91,23 @@ import java.util.concurrent.TimeUnit
 /**
  * Characterizes PreferencesFragment as hosted by PreferencesActivity: the preference click and change handlers, the
  * results of the import, export and unsynced-export documents, and the summaries and visibility that follow account
- * state. The injected Simperium, buckets and repositories are swapped for mocks after attach and before the activity
- * starts, which is when onViewCreated reads them. Document results go through the activity, so these tests
- * hold whether the fragment uses startActivityForResult or the Activity Result API.
+ * state. [SettingsRobot] does everything that depends on how the screen is built, and provides the mocked Simperium,
+ * bucket and repositories. Document results go through the activity, so these tests hold whether the screen uses
+ * startActivityForResult or the Activity Result API.
  *
  * Export file writing for openForOverwrite lives in PreferencesFragmentExportTest; the activity's own wiring lives in
  * PreferencesActivityTest.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
-@Config(application = HiltTestApplication::class, sdk = [35])
+@Config(application = HiltTestApplication::class, sdk = [35], qualifiers = SETTINGS_TALL)
 class PreferencesFragmentTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
+
+    // Unused by the View screen. A Compose one needs it, and having it now keeps the tests the same for both.
+    @get:Rule
+    val compose = createEmptyComposeRule()
 
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -120,9 +123,9 @@ class PreferencesFragmentTest {
     private val tagsRepository = mock<TagsRepository>()
 
     private lateinit var analytics: MockedStatic<AnalyticsTracker>
-    private lateinit var controller: ActivityController<PreferencesActivity>
-    private lateinit var activity: PreferencesActivity
-    private lateinit var fragment: PreferencesFragment
+    private val settings = SettingsRobot(simperium, preferencesBucket, notesRepository, tagsRepository)
+    private val controller: ActivityController<PreferencesActivity> get() = settings.controller
+    private val activity: PreferencesActivity get() = settings.activity
 
     @Before
     fun setUp() {
@@ -140,43 +143,46 @@ class PreferencesFragmentTest {
 
     @After
     fun tearDown() {
+        SettingsRobot.reset()
         analytics.close()
     }
 
     // Account state
 
     @Test
-    fun signedInAccountShowsTheEmailAndLogOut() {
+    fun signedInAccountShowsTheEmailLogOutAndDeleteAccount() {
         launch(needsAuthorization = false)
 
-        val authenticate = preference<Preference>("pref_key_authenticate")
-        assertEquals(EMAIL, authenticate.summary)
-        assertEquals(activity.getString(R.string.log_out), authenticate.title)
+        assertEquals(EMAIL, settings.summary("pref_key_authenticate"))
+        assertEquals(activity.getString(R.string.log_out), settings.title("pref_key_authenticate"))
+        assertTrue(settings.isShown("pref_key_delete_account"))
     }
 
     @Test
-    fun signedOutAccountShowsLogIn() {
+    fun signedOutAccountShowsLogInAndHidesDeleteAccount() {
         launch(needsAuthorization = true)
 
-        assertEquals(activity.getString(R.string.log_in), preference<Preference>("pref_key_authenticate").title)
+        assertEquals(activity.getString(R.string.log_in), settings.title("pref_key_authenticate"))
+        assertFalse(settings.isShown("pref_key_delete_account"))
     }
 
     @Test
     fun registersItselfForUserStatusAndCreationCallbacks() {
         launch()
 
-        verify(simperium).setUserStatusChangeListener(fragment)
-        verify(simperium).setOnUserCreatedListener(fragment)
+        verify(simperium).setUserStatusChangeListener(isNotNull())
+        verify(simperium).setOnUserCreatedListener(isNotNull())
     }
 
     @Test
     fun authorizedStatusRetitlesToLogOutAndTracksTheSignIn() {
         launch(needsAuthorization = true)
 
-        fragment.onUserStatusChange(User.Status.AUTHORIZED)
+        settings.userStatusListener.onUserStatusChange(User.Status.AUTHORIZED)
         idle()
 
-        assertEquals(activity.getString(R.string.log_out), preference<Preference>("pref_key_authenticate").title)
+        assertEquals(activity.getString(R.string.log_out), settings.title("pref_key_authenticate"))
+        assertTrue(settings.isShown("pref_key_delete_account"))
         analytics.verify { AnalyticsTracker.refreshMetadata(EMAIL) }
         analytics.verify {
             AnalyticsTracker.track(
@@ -191,10 +197,10 @@ class PreferencesFragmentTest {
     fun otherStatusesLeaveTheTitleAndTrackNothing() {
         launch(needsAuthorization = true)
 
-        fragment.onUserStatusChange(User.Status.NOT_AUTHORIZED)
+        settings.userStatusListener.onUserStatusChange(User.Status.NOT_AUTHORIZED)
         idle()
 
-        assertEquals(activity.getString(R.string.log_in), preference<Preference>("pref_key_authenticate").title)
+        assertEquals(activity.getString(R.string.log_in), settings.title("pref_key_authenticate"))
         analytics.verify({ AnalyticsTracker.refreshMetadata(any()) }, never())
     }
 
@@ -202,7 +208,7 @@ class PreferencesFragmentTest {
     fun userCreationIsTracked() {
         launch()
 
-        fragment.onUserCreated(user)
+        settings.userCreatedListener.onUserCreated(user)
 
         analytics.verify {
             AnalyticsTracker.track(
@@ -218,7 +224,7 @@ class PreferencesFragmentTest {
         whenever(preferences.wasSustainer).thenReturn(false)
         launch()
 
-        assertFalse(preference<SwitchPreferenceCompat>("pref_key_sustainer_icon").isVisible)
+        assertFalse(settings.isShown("pref_key_sustainer_icon"))
     }
 
     @Test
@@ -227,7 +233,7 @@ class PreferencesFragmentTest {
         whenever(preferencesBucket.newObject(PREFERENCES_OBJECT_KEY)).thenReturn(mock())
         launch()
 
-        assertFalse(preference<SwitchPreferenceCompat>("pref_key_sustainer_icon").isVisible)
+        assertFalse(settings.isShown("pref_key_sustainer_icon"))
     }
 
     @Test
@@ -235,21 +241,20 @@ class PreferencesFragmentTest {
         whenever(preferences.wasSustainer).thenReturn(true)
         launch()
 
-        val sustainerIcon = preference<SwitchPreferenceCompat>("pref_key_sustainer_icon")
-        assertTrue(sustainerIcon.isVisible)
+        assertTrue(settings.isShown("pref_key_sustainer_icon"))
 
         val packageManager = activity.packageManager
         val main = ComponentName(COMPONENT_PACKAGE, "com.automattic.simplenote.NotesActivity")
         val sustainer = ComponentName(COMPONENT_PACKAGE, "com.automattic.simplenote.NotesActivitySustainerAlias")
 
-        assertTrue(sustainerIcon.callChangeListener(true))
+        assertTrue(settings.choose("pref_key_sustainer_icon", true))
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, packageManager.getComponentEnabledSetting(main))
         assertEquals(
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
             packageManager.getComponentEnabledSetting(sustainer),
         )
 
-        assertTrue(sustainerIcon.callChangeListener(false))
+        assertTrue(settings.choose("pref_key_sustainer_icon", false))
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, packageManager.getComponentEnabledSetting(main))
         assertEquals(
             PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
@@ -262,25 +267,23 @@ class PreferencesFragmentTest {
         whenever(preferences.analyticsEnabled).thenReturn(false)
         launch()
 
-        assertFalse(preference<SwitchPreferenceCompat>("pref_key_analytics_switch").isChecked)
+        assertFalse(settings.isChecked("pref_key_analytics_switch"))
     }
 
     @Test
-    fun missingPreferencesObjectIsCreatedWithAnalyticsEnabled() {
-        val created = mock<Preferences>()
+    fun aMissingPreferencesObjectIsNotCreatedByOpeningSettings() {
         whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY)).thenThrow(BucketObjectMissingException())
-        whenever(preferencesBucket.newObject(PREFERENCES_OBJECT_KEY)).thenReturn(created)
         launch()
 
-        verify(created).analyticsEnabled = true
-        verify(created).save()
+        assertTrue(settings.isChecked("pref_key_analytics_switch"))
+        verify(preferencesBucket, never()).newObject(PREFERENCES_OBJECT_KEY)
     }
 
     @Test
     fun analyticsSwitchChangeSavesThePreference() {
         launch()
 
-        assertTrue(preference<SwitchPreferenceCompat>("pref_key_analytics_switch").callChangeListener(false))
+        assertTrue(settings.choose("pref_key_analytics_switch", false))
 
         verify(preferences).analyticsEnabled = false
         verify(preferences).save()
@@ -290,10 +293,9 @@ class PreferencesFragmentTest {
     fun analyticsSummaryLinksToTheCookiePolicy() {
         launch()
 
-        val summary = preference<Preference>("pref_key_analytics_enabled_summary").summary
-        assertTrue(summary is Spanned)
-        val links = (summary as Spanned).getSpans(0, summary.length, URLSpan::class.java)
-        assertEquals(listOf("https://automattic.com/cookies"), links.map { it.url })
+        val links = settings.summaryLinks("pref_key_analytics_enabled_summary")
+        assertNotNull(links)
+        assertEquals(listOf("https://automattic.com/cookies"), links)
     }
 
     @Test
@@ -302,7 +304,7 @@ class PreferencesFragmentTest {
 
         assertEquals(
             PrefUtils.getStyleNameFromIndexSelected(activity),
-            preference<Preference>("pref_key_style").summary,
+            settings.summary("pref_key_style"),
         )
     }
 
@@ -333,7 +335,7 @@ class PreferencesFragmentTest {
             AnalyticsTracker.track(Stat.USER_SIGNED_OUT, AnalyticsTracker.CATEGORY_USER, "preferences_sign_out_button")
         }
         assertTrue(activity.isFinishing)
-        assertNull(ShadowDialog.getLatestDialog())
+        assertNull(SettingsRobot.latestDialogOrNull())
     }
 
     @Test
@@ -345,17 +347,17 @@ class PreferencesFragmentTest {
             click("pref_key_authenticate")
             idle()
 
-            val dialog = latestAlertDialog()
-            assertEquals(activity.getString(R.string.unsynced_notes_message), dialog.message())
-            assertEquals(activity.getString(R.string.log_out_anyway), dialog.button(AlertDialog.BUTTON_POSITIVE).text)
+            val dialog = SettingsRobot.latestDialog()
+            assertEquals(activity.getString(R.string.unsynced_notes_message), dialog.message)
+            assertEquals(activity.getString(R.string.log_out_anyway), dialog.label(DialogButton.POSITIVE))
             assertEquals(
                 activity.getString(R.string.export_unsynced_notes),
-                dialog.button(AlertDialog.BUTTON_NEUTRAL).text,
+                dialog.label(DialogButton.NEUTRAL),
             )
-            assertEquals(activity.getString(R.string.cancel), dialog.button(AlertDialog.BUTTON_NEGATIVE).text)
+            assertEquals(activity.getString(R.string.cancel), dialog.label(DialogButton.NEGATIVE))
             authUtils.verify({ AuthUtils.logOut(any()) }, never())
 
-            dialog.button(AlertDialog.BUTTON_POSITIVE).performClick()
+            dialog.tap(DialogButton.POSITIVE)
             idle()
 
             authUtils.verify { AuthUtils.logOut(any()) }
@@ -375,7 +377,7 @@ class PreferencesFragmentTest {
         click("pref_key_export")
 
         deliverAfterStop(Uri.fromFile(file))
-        awaitToast()
+        awaitTransfers()
 
         assertEquals("a", JSONObject(file.readText()).getJSONArray("activeNotes").getJSONObject(0).getString("id"))
     }
@@ -389,9 +391,12 @@ class PreferencesFragmentTest {
         click("pref_key_import")
 
         deliverAfterStop(fileUri("notes.txt", "imported note"))
-        awaitToast()
+        awaitTransfers()
 
-        assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+        assertEquals(
+            activity.resources.getQuantityString(R.plurals.import_message_success_count, 1, 1),
+            settings.snackbarText() ?: ShadowToast.getTextOfLatestToast(),
+        )
     }
 
     @Test
@@ -407,11 +412,11 @@ class PreferencesFragmentTest {
             launch(needsAuthorization = false)
             click("pref_key_authenticate")
             idle()
-            latestAlertDialog().button(AlertDialog.BUTTON_NEUTRAL).performClick()
+            SettingsRobot.latestDialog().tap(DialogButton.NEUTRAL)
             idle()
 
             deliverAfterStop(Uri.fromFile(file))
-            awaitToast()
+            awaitTransfers()
         }
 
         assertEquals("a", JSONObject(file.readText()).getJSONArray("activeNotes").getJSONObject(0).getString("id"))
@@ -429,10 +434,7 @@ class PreferencesFragmentTest {
     @Test
     fun logOutClickAfterDetachIsIgnored() {
         launch()
-        val authenticate = preference<Preference>("pref_key_authenticate")
-        activity.supportFragmentManager.beginTransaction().remove(fragment).commitNow()
-
-        assertFalse(authenticate.onPreferenceClickListener!!.onPreferenceClick(authenticate))
+        assertFalse(settings.tapAfterScreenRemoved("pref_key_authenticate"))
         assertNull(shadowOf(activity).peekNextStartedActivity())
     }
 
@@ -449,10 +451,10 @@ class PreferencesFragmentTest {
                 "preferences_delete_account_button",
             )
         }
-        val dialog = latestAlertDialog()
-        assertEquals(activity.getString(R.string.delete_account_email_message, EMAIL), dialog.message())
-        assertEquals(activity.getString(R.string.delete_account), dialog.button(AlertDialog.BUTTON_POSITIVE).text)
-        assertEquals(activity.getString(R.string.cancel), dialog.button(AlertDialog.BUTTON_NEGATIVE).text)
+        val dialog = SettingsRobot.latestDialog()
+        assertEquals(activity.getString(R.string.delete_account_email_message, EMAIL), dialog.message)
+        assertEquals(activity.getString(R.string.delete_account), dialog.label(DialogButton.POSITIVE))
+        assertEquals(activity.getString(R.string.cancel), dialog.label(DialogButton.NEGATIVE))
     }
 
     @Test
@@ -463,7 +465,7 @@ class PreferencesFragmentTest {
                 launch()
 
                 click("pref_key_delete_account")
-                latestAlertDialog().button(AlertDialog.BUTTON_POSITIVE).performClick()
+                SettingsRobot.latestDialog().tap(DialogButton.POSITIVE)
                 idle()
 
                 val handler = argumentCaptor<DeleteAccountRequestHandler>()
@@ -482,7 +484,7 @@ class PreferencesFragmentTest {
                 "delete_account_request_success",
             )
         }
-        assertEquals(activity.getString(R.string.account_deletion_message, EMAIL), latestAlertDialog().message())
+        assertEquals(activity.getString(R.string.account_deletion_message, EMAIL), SettingsRobot.latestDialog().message)
     }
 
     @Test
@@ -493,7 +495,7 @@ class PreferencesFragmentTest {
                 launch()
 
                 click("pref_key_delete_account")
-                latestAlertDialog().button(AlertDialog.BUTTON_POSITIVE).performClick()
+                SettingsRobot.latestDialog().tap(DialogButton.POSITIVE)
                 idle()
 
                 val handler = argumentCaptor<DeleteAccountRequestHandler>()
@@ -515,20 +517,159 @@ class PreferencesFragmentTest {
     }
 
     @Test
-    fun confirmedDeleteAccountOfflineShowsTheNetworkError() {
+    fun confirmedDeleteAccountOfflineShowsRetryAndCancelAndRetriesRequest() {
         mockStatic(NetworkUtils::class.java).use { network ->
             mockStatic(AccountNetworkUtils::class.java).use { accountNetwork ->
                 network.`when`<Boolean> { NetworkUtils.isNetworkAvailable(any()) }.thenReturn(false)
                 launch()
 
                 click("pref_key_delete_account")
-                latestAlertDialog().button(AlertDialog.BUTTON_POSITIVE).performClick()
+                idle()
+                SettingsRobot.latestDialog().tap(DialogButton.POSITIVE)
                 idle()
 
                 accountNetwork.verify({ AccountNetworkUtils.makeDeleteAccountRequest(any(), any(), any()) }, never())
+                val offlineDialog = SettingsRobot.latestDialog()
+                assertEquals(activity.getString(R.string.simperium_dialog_message_network), offlineDialog.message)
+                assertEquals(activity.getString(R.string.retry), offlineDialog.label(DialogButton.POSITIVE))
+                assertEquals(activity.getString(R.string.cancel), offlineDialog.label(DialogButton.NEGATIVE))
+
+                // Reconnect and tap Retry: request is submitted without restarting the flow.
+                network.`when`<Boolean> { NetworkUtils.isNetworkAvailable(any()) }.thenReturn(true)
+                offlineDialog.tap(DialogButton.POSITIVE)
+                idle()
+
+                val handler = argumentCaptor<DeleteAccountRequestHandler>()
+                accountNetwork.verify {
+                    AccountNetworkUtils.makeDeleteAccountRequest(eq(EMAIL), eq(TOKEN), handler.capture())
+                }
+                assertTrue(
+                    activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG)
+                        is SimplenoteProgressDialogFragment
+                )
+
+                handler.firstValue.onSuccess()
+                idle()
+                assertNull(activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+                assertEquals(
+                    activity.getString(R.string.account_deletion_message, EMAIL),
+                    SettingsRobot.latestDialog().message,
+                )
             }
         }
-        assertEquals(activity.getString(R.string.simperium_dialog_message_network), latestAlertDialog().message())
+    }
+
+    @Test
+    fun confirmedDeleteAccountErrorOffersRetryAndCancel() {
+        mockStatic(NetworkUtils::class.java).use { network ->
+            mockStatic(AccountNetworkUtils::class.java).use { accountNetwork ->
+                network.`when`<Boolean> { NetworkUtils.isNetworkAvailable(any()) }.thenReturn(true)
+                launch()
+
+                click("pref_key_delete_account")
+                idle()
+                SettingsRobot.latestDialog().tap(DialogButton.POSITIVE)
+                idle()
+
+                val handler = argumentCaptor<DeleteAccountRequestHandler>()
+                accountNetwork.verify {
+                    AccountNetworkUtils.makeDeleteAccountRequest(eq(EMAIL), eq(TOKEN), handler.capture())
+                }
+
+                handler.firstValue.onFailure()
+                idle()
+
+                val errorDialog = SettingsRobot.latestDialog()
+                assertEquals(activity.getString(R.string.retry), errorDialog.label(DialogButton.POSITIVE))
+                assertEquals(activity.getString(R.string.cancel), errorDialog.label(DialogButton.NEGATIVE))
+
+                // Tap Retry -> resubmits request.
+                errorDialog.tap(DialogButton.POSITIVE)
+                idle()
+
+                accountNetwork.verify(
+                    { AccountNetworkUtils.makeDeleteAccountRequest(eq(EMAIL), eq(TOKEN), handler.capture()) },
+                    times(2),
+                )
+
+                // Fail again and tap Cancel -> returns to Idle with no dialog showing.
+                handler.lastValue.onFailure()
+                idle()
+                val secondErrorDialog = SettingsRobot.latestDialog()
+                secondErrorDialog.tap(DialogButton.NEGATIVE)
+                idle()
+                assertFalse(secondErrorDialog.isShowing)
+            }
+        }
+    }
+
+    @Test
+    fun configChangeDuringDeleteAccountRequestDismissesProgressAndShowsOutcomeAfterRecreation() {
+        mockStatic(NetworkUtils::class.java).use { network ->
+            mockStatic(AccountNetworkUtils::class.java).use { accountNetwork ->
+                network.`when`<Boolean> { NetworkUtils.isNetworkAvailable(any()) }.thenReturn(true)
+                launch()
+
+                click("pref_key_delete_account")
+                idle()
+                SettingsRobot.latestDialog().tap(DialogButton.POSITIVE)
+                idle()
+
+                val handler = argumentCaptor<DeleteAccountRequestHandler>()
+                accountNetwork.verify {
+                    AccountNetworkUtils.makeDeleteAccountRequest(eq(EMAIL), eq(TOKEN), handler.capture())
+                }
+
+                // Recreate activity while the delete request is still in flight.
+                settings.recreate()
+
+                val recreatedProgress = activity.supportFragmentManager
+                    .findFragmentByTag(SimplenoteProgressDialogFragment.TAG) as? SimplenoteProgressDialogFragment
+                assertTrue(recreatedProgress != null && recreatedProgress.dialog?.isShowing == true)
+
+                // Callback completes after recreation -> progress dialog dismisses and confirmation dialog appears.
+                handler.firstValue.onSuccess()
+                idle()
+                activity.supportFragmentManager.executePendingTransactions()
+
+                assertNull(activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+                assertEquals(
+                    activity.getString(R.string.account_deletion_message, EMAIL),
+                    SettingsRobot.latestDialog().message,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun configChangeDuringDeleteAccountRequestShowsErrorDialogWithRetryAfterFailure() {
+        mockStatic(NetworkUtils::class.java).use { network ->
+            mockStatic(AccountNetworkUtils::class.java).use { accountNetwork ->
+                network.`when`<Boolean> { NetworkUtils.isNetworkAvailable(any()) }.thenReturn(true)
+                launch()
+
+                click("pref_key_delete_account")
+                idle()
+                SettingsRobot.latestDialog().tap(DialogButton.POSITIVE)
+                idle()
+
+                val handler = argumentCaptor<DeleteAccountRequestHandler>()
+                accountNetwork.verify {
+                    AccountNetworkUtils.makeDeleteAccountRequest(eq(EMAIL), eq(TOKEN), handler.capture())
+                }
+
+                settings.recreate()
+
+                handler.firstValue.onFailure()
+                idle()
+                activity.supportFragmentManager.executePendingTransactions()
+
+                assertNull(activity.supportFragmentManager.findFragmentByTag(SimplenoteProgressDialogFragment.TAG))
+                val errorDialog = SettingsRobot.latestDialog()
+                assertEquals(activity.getString(R.string.retry), errorDialog.label(DialogButton.POSITIVE))
+                assertEquals(activity.getString(R.string.cancel), errorDialog.label(DialogButton.NEGATIVE))
+            }
+        }
     }
 
     @Test
@@ -631,7 +772,7 @@ class PreferencesFragmentTest {
     fun themeChangeIsTracked() {
         launch()
 
-        assertTrue(preference<ListPreference>(PrefUtils.PREF_THEME).callChangeListener("1"))
+        assertTrue(settings.choose(PrefUtils.PREF_THEME, "1"))
 
         analytics.verify {
             AnalyticsTracker.track(Stat.SETTINGS_THEME_UPDATED, AnalyticsTracker.CATEGORY_USER, "theme_preference")
@@ -641,12 +782,14 @@ class PreferencesFragmentTest {
     @Test
     fun sortOrderChangeUpdatesTheSummaryAndTracksTheNewOrder() {
         launch()
-        val sort = preference<ListPreference>(PrefUtils.PREF_SORT_ORDER)
-        sort.value = PrefUtils.DATE_MODIFIED_DESCENDING.toString()
+        settings.preset(PrefUtils.PREF_SORT_ORDER, PrefUtils.DATE_MODIFIED_DESCENDING.toString())
 
-        assertTrue(sort.callChangeListener(PrefUtils.ALPHABETICAL_ASCENDING.toString()))
+        assertTrue(settings.choose(PrefUtils.PREF_SORT_ORDER, PrefUtils.ALPHABETICAL_ASCENDING.toString()))
 
-        assertEquals(sort.entries[PrefUtils.ALPHABETICAL_ASCENDING], sort.summary)
+        assertEquals(
+            settings.choiceLabel(PrefUtils.PREF_SORT_ORDER, PrefUtils.ALPHABETICAL_ASCENDING),
+            settings.summary(PrefUtils.PREF_SORT_ORDER),
+        )
         analytics.verify {
             AnalyticsTracker.track(
                 Stat.SETTINGS_SEARCH_SORT_MODE,
@@ -659,7 +802,6 @@ class PreferencesFragmentTest {
     @Test
     fun everySortOrderTracksItsLabel() {
         launch()
-        val sort = preference<ListPreference>(PrefUtils.PREF_SORT_ORDER)
         val labels = mapOf(
             PrefUtils.ALPHABETICAL_ASCENDING to PrefUtils.ALPHABETICAL_ASCENDING_LABEL,
             PrefUtils.ALPHABETICAL_DESCENDING to PrefUtils.ALPHABETICAL_DESCENDING_LABEL,
@@ -670,8 +812,8 @@ class PreferencesFragmentTest {
         )
 
         labels.forEach { (index, label) ->
-            sort.value = if (index == 0) "1" else "0"
-            sort.callChangeListener(index.toString())
+            settings.preset(PrefUtils.PREF_SORT_ORDER, if (index == 0) "1" else "0")
+            settings.choose(PrefUtils.PREF_SORT_ORDER, index.toString())
 
             analytics.verify {
                 AnalyticsTracker.track(Stat.SETTINGS_SEARCH_SORT_MODE, AnalyticsTracker.CATEGORY_SETTING, label)
@@ -682,12 +824,14 @@ class PreferencesFragmentTest {
     @Test
     fun unchangedSortOrderIsNotTracked() {
         launch()
-        val sort = preference<ListPreference>(PrefUtils.PREF_SORT_ORDER)
-        sort.value = PrefUtils.DATE_CREATED_ASCENDING.toString()
+        settings.preset(PrefUtils.PREF_SORT_ORDER, PrefUtils.DATE_CREATED_ASCENDING.toString())
 
-        assertTrue(sort.callChangeListener(PrefUtils.DATE_CREATED_ASCENDING.toString()))
+        assertTrue(settings.choose(PrefUtils.PREF_SORT_ORDER, PrefUtils.DATE_CREATED_ASCENDING.toString()))
 
-        assertEquals(sort.entries[PrefUtils.DATE_CREATED_ASCENDING], sort.summary)
+        assertEquals(
+            settings.choiceLabel(PrefUtils.PREF_SORT_ORDER, PrefUtils.DATE_CREATED_ASCENDING),
+            settings.summary(PrefUtils.PREF_SORT_ORDER),
+        )
         analytics.verify(
             { AnalyticsTracker.track(eq(Stat.SETTINGS_SEARCH_SORT_MODE), any(), any()) },
             never(),
@@ -702,7 +846,7 @@ class PreferencesFragmentTest {
 
         launch()
 
-        assertTrue(preference<SwitchPreferenceCompat>(PrefUtils.PREF_DETECT_LINKS).isChecked)
+        assertTrue(settings.isChecked(PrefUtils.PREF_DETECT_LINKS))
         assertTrue(stored.getBoolean(PrefUtils.PREF_DETECT_LINKS, false))
     }
 
@@ -710,17 +854,15 @@ class PreferencesFragmentTest {
     @Test
     fun condensedListTracksOnlyWhileTheSwitchIsChecked() {
         launch()
-        val condensed = preference<SwitchPreferenceCompat>("pref_key_condensed_note_list")
-
-        condensed.isChecked = false
-        assertTrue(condensed.callChangeListener(true))
+        settings.preset("pref_key_condensed_note_list", false)
+        assertTrue(settings.choose("pref_key_condensed_note_list", true))
         analytics.verify(
             { AnalyticsTracker.track(eq(Stat.SETTINGS_LIST_CONDENSED_ENABLED), any(), any()) },
             never(),
         )
 
-        condensed.isChecked = true
-        assertTrue(condensed.callChangeListener(false))
+        settings.preset("pref_key_condensed_note_list", true)
+        assertTrue(settings.choose("pref_key_condensed_note_list", false))
         analytics.verify {
             AnalyticsTracker.track(
                 Stat.SETTINGS_LIST_CONDENSED_ENABLED,
@@ -767,20 +909,14 @@ class PreferencesFragmentTest {
     @Test
     fun fontDetectLinksAndSortTagsChangesSendNoAnalytics() {
         launch()
-        val font = preference<ListPreference>(FONT_SIZE_KEY)
-        val detectLinks = preference<SwitchPreferenceCompat>(PrefUtils.PREF_DETECT_LINKS)
-        val sortTags = preference<SwitchPreferenceCompat>(PrefUtils.PREF_SORT_TAGS_ALPHA)
 
-        assertTrue(font.callChangeListener("20"))
-        font.value = "20"
-        assertTrue(detectLinks.callChangeListener(false))
-        detectLinks.isChecked = false
-        assertTrue(sortTags.callChangeListener(true))
-        sortTags.isChecked = true
+        assertTrue(settings.choose(FONT_SIZE_KEY, "22"))
+        assertTrue(settings.choose(PrefUtils.PREF_DETECT_LINKS, false))
+        assertTrue(settings.choose(PrefUtils.PREF_SORT_TAGS_ALPHA, true))
         idle()
 
         val stored = PreferenceManager.getDefaultSharedPreferences(activity)
-        assertEquals("20", stored.getString(FONT_SIZE_KEY, null))
+        assertEquals("22", stored.getString(FONT_SIZE_KEY, null))
         assertFalse(stored.getBoolean(PrefUtils.PREF_DETECT_LINKS, true))
         assertTrue(stored.getBoolean(PrefUtils.PREF_SORT_TAGS_ALPHA, false))
         analytics.verify({ AnalyticsTracker.track(any(), anyOrNull(), anyOrNull()) }, never())
@@ -794,10 +930,9 @@ class PreferencesFragmentTest {
     @Test
     fun theWholeCookieRowOpensTheCookiePolicy() {
         launch()
-        val cookies = preference<Preference>("pref_key_analytics_enabled_summary")
-        assertNull(cookies.onPreferenceClickListener)
+        assertFalse(settings.hasOwnClickAction("pref_key_analytics_enabled_summary"))
 
-        cookies.performClick()
+        settings.tapWholeRow("pref_key_analytics_enabled_summary")
 
         val started = shadowOf(activity).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, started.action)
@@ -808,27 +943,26 @@ class PreferencesFragmentTest {
     fun authorizedStatusLeavesTheAccountEmailSummaryAsItWas() {
         user.stub { on { email } doReturn null }
         launch(needsAuthorization = true)
-        val authenticate = preference<Preference>("pref_key_authenticate")
-        assertNull(authenticate.summary)
+        assertNull(settings.summary("pref_key_authenticate"))
 
         user.stub { on { email } doReturn EMAIL }
-        fragment.onUserStatusChange(User.Status.AUTHORIZED)
+        settings.userStatusListener.onUserStatusChange(User.Status.AUTHORIZED)
         idle()
 
-        assertEquals(activity.getString(R.string.log_out), authenticate.title)
-        assertNull(authenticate.summary)
+        assertEquals(activity.getString(R.string.log_out), settings.title("pref_key_authenticate"))
+        assertNull(settings.summary("pref_key_authenticate"))
     }
 
     // NotesActivity registers both listeners in onCreate only. Settings replaces them and never clears or hands them
-    // back, so Simperium keeps calling the fragment after Settings closes.
+    // back, so Simperium keeps calling Settings after it closes.
     @Test
-    fun simperiumListenersStayWithTheFragmentAfterSettingsCloses() {
+    fun simperiumListenersStayWithSettingsAfterItCloses() {
         launch()
 
         controller.pause().stop().destroy()
 
-        verify(simperium).setUserStatusChangeListener(fragment)
-        verify(simperium).setOnUserCreatedListener(fragment)
+        verify(simperium).setUserStatusChangeListener(isNotNull())
+        verify(simperium).setOnUserCreatedListener(isNotNull())
         verify(simperium, times(1)).setUserStatusChangeListener(anyOrNull())
         verify(simperium, times(1)).setOnUserCreatedListener(anyOrNull())
     }
@@ -844,10 +978,32 @@ class PreferencesFragmentTest {
 
         click("pref_key_import")
         deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
-        awaitToast()
+        awaitSnackbar()
 
         verify(notesRepository).saveImportedNote(note)
-        assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+        assertEquals(
+            activity.resources.getQuantityString(R.plurals.import_message_success_count, 1, 1),
+            settings.snackbarText(),
+        )
+    }
+
+    @Test
+    fun aMessageThatWaitsForAnotherOneIsStillShownAfterACollection() {
+        launch()
+        val fragment = activity.supportFragmentManager.fragments.filterIsInstance<PreferencesFragment>().single()
+        showTransferMessage(fragment, "first")
+        idle()
+        assertEquals("first", settings.snackbarText())
+
+        showTransferMessage(fragment, "second")
+        // Messages in the main thread's queue hold it at first, and nothing does while the first one slides away.
+        val looper = shadowOf(Looper.getMainLooper())
+        while (!looper.isIdle) {
+            looper.runOneTask()
+            collectGarbage()
+        }
+
+        assertEquals("second", settings.snackbarText())
     }
 
     @Test
@@ -860,14 +1016,28 @@ class PreferencesFragmentTest {
         )
 
         failures.forEach { (uri, message) ->
-            ShadowToast.reset()
             click("pref_key_import")
             deliver(shadowOf(activity).nextStartedActivityForResult.intent, uri)
-            awaitToast()
+            awaitSnackbar(expectedText = activity.getString(message))
 
-            assertEquals(activity.getString(message), ShadowToast.getTextOfLatestToast())
+            assertEquals(activity.getString(message), settings.snackbarText())
+            assertEquals(activity.getString(R.string.try_again), settings.snackbarActionText())
         }
         verify(notesRepository, never()).saveImportedNote(any())
+    }
+
+    @Test
+    fun importFailureSnackbarTryAgainRelaunchesPicker() {
+        launch()
+
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.pdf", "binary"))
+        awaitSnackbar(expectedText = activity.getString(R.string.import_unknown))
+
+        settings.tapSnackbarAction()
+
+        val retryIntent = shadowOf(activity).nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, retryIntent.action)
     }
 
     @Test
@@ -899,9 +1069,12 @@ class PreferencesFragmentTest {
 
         click("pref_key_import")
         deliver(shadowOf(activity).nextStartedActivityForResult.intent, uri)
-        awaitToast()
+        awaitSnackbar()
 
-        assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+        assertEquals(
+            activity.resources.getQuantityString(R.plurals.import_message_success_count, noteCount, noteCount),
+            settings.snackbarText(),
+        )
         assertEquals(noteCount, saveThreads.size)
         assertTrue(
             "Expected all saveImportedNote calls off main thread ($mainThread), saw: ${saveThreads.toSet()}",
@@ -981,6 +1154,17 @@ class PreferencesFragmentTest {
         assertFalse(PreferencesStreams.isExportRunning)
     }
 
+    // Not for the message: a transfer that ends before Settings is resumed again reports it as a Toast.
+    private fun awaitTransfers() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SNACKBAR_TIMEOUT_SECONDS)
+        while (PreferencesStreams.isImportRunning || PreferencesStreams.isExportRunning) {
+            assertTrue("The transfer did not end", System.nanoTime() < deadline)
+            idle()
+            Thread.sleep(10)
+        }
+        idle()
+    }
+
     @Test
     fun theImportResultIsLoggedWhenSettingsClosedBeforeTheImportEnded() {
         val blocked = blockedImport()
@@ -1007,7 +1191,10 @@ class PreferencesFragmentTest {
 
         finishImport(blocked)
 
-        assertEquals(activity.getString(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+        assertEquals(
+            activity.resources.getQuantityString(R.plurals.import_message_success_count, 1, 1),
+            ShadowToast.getTextOfLatestToast(),
+        )
     }
 
     @Test
@@ -1027,13 +1214,24 @@ class PreferencesFragmentTest {
         read.complete(Unit)
         awaitToast()
 
-        assertEquals(activity.getString(R.string.export_message_success), ShadowToast.getTextOfLatestToast())
+        assertEquals(
+            activity.resources.getQuantityString(R.plurals.export_message_success_count, 0, 0),
+            ShadowToast.getTextOfLatestToast(),
+        )
     }
 
     @Test
     @Config(sdk = [32])
     fun beforeAndroid13TheImportMessageIsInTheAppLanguageAfterSettingsClosed() {
-        val blocked = blockedImport()
+        val blocked = BlockedImport()
+        val note = mock<Note> { on { tags } doReturn arrayListOf() }
+        whenever(notesRepository.noteForImport("imported note\n")).thenReturn(note)
+        notesRepository.stub {
+            on { saveImportedNote(any()) }.thenAnswer {
+                blocked.awaitRelease()
+                throw IllegalStateException("disk full")
+            }
+        }
         launch()
         click("pref_key_import")
         deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
@@ -1043,7 +1241,7 @@ class PreferencesFragmentTest {
 
         finishImport(blocked)
 
-        assertEquals(french(R.string.import_message_success), ShadowToast.getTextOfLatestToast())
+        assertEquals(french(R.string.import_error_file), ShadowToast.getTextOfLatestToast())
     }
 
     @Test
@@ -1053,7 +1251,7 @@ class PreferencesFragmentTest {
         notesRepository.stub {
             onBlocking { allNotesForExport() } doSuspendableAnswer {
                 read.await()
-                emptyList()
+                throw IllegalStateException("bucket")
             }
         }
         launch()
@@ -1065,7 +1263,7 @@ class PreferencesFragmentTest {
         read.complete(Unit)
         awaitToast()
 
-        assertEquals(french(R.string.export_message_success), ShadowToast.getTextOfLatestToast())
+        assertEquals(french(R.string.export_message_failure), ShadowToast.getTextOfLatestToast())
     }
 
     @Test
@@ -1094,9 +1292,12 @@ class PreferencesFragmentTest {
 
         click("pref_key_export")
         deliver(shadowOf(activity).nextStartedActivityForResult.intent, Uri.fromFile(file))
-        awaitToast()
+        awaitSnackbar()
 
-        assertEquals(activity.getString(R.string.export_message_success), ShadowToast.getTextOfLatestToast())
+        assertEquals(
+            activity.resources.getQuantityString(R.plurals.export_message_success_count, 2, 2),
+            settings.snackbarText(),
+        )
         val export = JSONObject(file.readText())
         val activeJson = export.getJSONArray("activeNotes").getJSONObject(0)
         assertEquals(1, export.getJSONArray("activeNotes").length())
@@ -1117,15 +1318,16 @@ class PreferencesFragmentTest {
     }
 
     @Test
-    fun exportFailureToastsFailure() {
+    fun exportFailureShowsSnackbarWithTryAgain() {
         notesRepository.stub { onBlocking { allNotesForExport() } doThrow IllegalStateException("bucket") }
         launch()
 
         click("pref_key_export")
         deliver(shadowOf(activity).nextStartedActivityForResult.intent, Uri.fromFile(tempFolder.newFile("x.json")))
-        awaitToast()
+        awaitSnackbar()
 
-        assertEquals(activity.getString(R.string.export_message_failure), ShadowToast.getTextOfLatestToast())
+        assertEquals(activity.getString(R.string.export_message_failure), settings.snackbarText())
+        assertEquals(activity.getString(R.string.try_again), settings.snackbarActionText())
     }
 
     @Test
@@ -1144,14 +1346,17 @@ class PreferencesFragmentTest {
 
         click("pref_key_authenticate")
         idle()
-        latestAlertDialog().button(AlertDialog.BUTTON_NEUTRAL).performClick()
+        SettingsRobot.latestDialog().tap(DialogButton.NEUTRAL)
         idle()
         val request = shadowOf(activity).nextStartedActivityForResult.intent
         assertCreatesExportDocument(request)
         deliver(request, Uri.fromFile(file))
-        awaitToast()
+        awaitSnackbar()
 
-        assertEquals(activity.getString(R.string.export_message_success), ShadowToast.getTextOfLatestToast())
+        assertEquals(
+            activity.resources.getQuantityString(R.plurals.export_message_success_count, 2, 2),
+            settings.snackbarText(),
+        )
         val activeNotes = JSONObject(file.readText()).getJSONArray("activeNotes")
         val ids = (0 until activeNotes.length()).map { activeNotes.getJSONObject(it).getString("id") }
         assertEquals(listOf("new", "modified"), ids)
@@ -1174,11 +1379,12 @@ class PreferencesFragmentTest {
         idle()
 
         assertNull(ShadowToast.getLatestToast())
+        assertNull(settings.snackbarText())
         verify(notesRepository, never()).noteForImport(any<String>())
     }
 
     @Test
-    fun resultWithoutAUriToastsExportFailure() {
+    fun importResultWithoutAUriShowsImportFailureAndNeverExportFailure() {
         launch()
 
         click("pref_key_import")
@@ -1186,8 +1392,174 @@ class PreferencesFragmentTest {
         shadowOf(activity).receiveResult(request, Activity.RESULT_OK, Intent())
         idle()
 
-        assertEquals(activity.getString(R.string.export_message_failure), ShadowToast.getTextOfLatestToast())
+        assertEquals(activity.getString(R.string.import_error_file), settings.snackbarText())
+        assertNotEquals(activity.getString(R.string.export_message_failure), settings.snackbarText())
+        assertEquals(activity.getString(R.string.try_again), settings.snackbarActionText())
     }
+
+    @Test
+    fun exportResultWithoutAUriShowsExportFailure() {
+        launch()
+
+        click("pref_key_export")
+        val request = shadowOf(activity).nextStartedActivityForResult.intent
+        shadowOf(activity).receiveResult(request, Activity.RESULT_OK, Intent())
+        idle()
+
+        assertEquals(activity.getString(R.string.export_message_failure), settings.snackbarText())
+        assertEquals(activity.getString(R.string.try_again), settings.snackbarActionText())
+    }
+
+    @Test
+    fun importAndExportRowsShowFormatSummariesAtRestAndInlineProgressWhileRunning() {
+        val blocked = blockedImport()
+        launch()
+
+        assertEquals(activity.getString(R.string.import_setting_summary), settings.summary("pref_key_import"))
+        assertEquals(activity.getString(R.string.export_setting_summary), settings.summary("pref_key_export"))
+        assertTrue(settings.isEnabled("pref_key_import"))
+        assertTrue(settings.isEnabled("pref_key_export"))
+        assertFalse(settings.isBusy("pref_key_import"))
+        assertFalse(settings.isBusy("pref_key_export"))
+
+        try {
+            click("pref_key_import")
+            deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+            assertTrue(blocked.saving.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            idle()
+
+            assertFalse(settings.isEnabled("pref_key_import"))
+            assertEquals(activity.getString(R.string.import_in_progress_summary), settings.summary("pref_key_import"))
+            assertTrue(settings.isBusy("pref_key_import"))
+
+            // Reopening Settings while import is running preserves the inline progress state.
+            controller.pause().stop().destroy()
+            launch()
+            assertFalse(settings.isEnabled("pref_key_import"))
+            assertEquals(activity.getString(R.string.import_in_progress_summary), settings.summary("pref_key_import"))
+            assertTrue(settings.isBusy("pref_key_import"))
+        } finally {
+            finishImport(blocked)
+        }
+
+        assertTrue(settings.isEnabled("pref_key_import"))
+        assertEquals(activity.getString(R.string.import_setting_summary), settings.summary("pref_key_import"))
+        assertFalse(settings.isBusy("pref_key_import"))
+    }
+
+    @Test
+    fun exportRowShowsInlineProgressWhileRunningAndRestoresSummaryAfterCompletion() {
+        val read = CompletableDeferred<Unit>()
+        notesRepository.stub {
+            onBlocking { allNotesForExport() } doSuspendableAnswer {
+                read.await()
+                listOf(note("a", "Alpha"))
+            }
+        }
+        launch()
+
+        click("pref_key_export")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, Uri.fromFile(tempFolder.newFile("out.json")))
+        try {
+            assertFalse(settings.isEnabled("pref_key_export"))
+            assertEquals(activity.getString(R.string.export_in_progress_summary), settings.summary("pref_key_export"))
+            assertTrue(settings.isBusy("pref_key_export"))
+        } finally {
+            read.complete(Unit)
+            awaitExports()
+        }
+
+        assertTrue(settings.isEnabled("pref_key_export"))
+        assertEquals(activity.getString(R.string.export_setting_summary), settings.summary("pref_key_export"))
+        assertFalse(settings.isBusy("pref_key_export"))
+    }
+
+    @Test
+    fun aStoppedScreenGetsTheImportMessageAsAToast() {
+        val blocked = blockedImport()
+        launch()
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        assertTrue(blocked.saving.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        controller.pause().stop()
+
+        finishImport(blocked)
+
+        assertEquals(importedOneNote(), ShadowToast.getTextOfLatestToast())
+        assertNull(settings.snackbarText())
+    }
+
+    // The message belongs to the screen that started the import, not to the one that replaced it.
+    @Test
+    fun aRecreatedScreenGetsTheImportMessageAsAToast() {
+        val blocked = blockedImport()
+        launch()
+        click("pref_key_import")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, fileUri("notes.txt", "imported note"))
+        assertTrue(blocked.saving.await(IMPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+        settings.recreate()
+
+        finishImport(blocked)
+
+        assertEquals(importedOneNote(), ShadowToast.getTextOfLatestToast())
+        assertNull(settings.snackbarText())
+    }
+
+    @Test
+    fun tryAgainAfterAFailedExportOpensAPickerThatExportsEveryNote() {
+        val notes = listOf(note("new", "New", isNew = true), note("synced", "Synced"))
+        failTheFirstExport(notes)
+        launch()
+        click("pref_key_export")
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, Uri.fromFile(tempFolder.newFile()))
+        awaitSnackbar(expectedText = activity.getString(R.string.export_message_failure))
+
+        settings.tapSnackbarAction()
+
+        assertEquals(listOf("new", "synced"), exportedIds())
+    }
+
+    @Test
+    fun tryAgainAfterAFailedUnsyncedExportKeepsToUnsyncedNotes() {
+        val notes = listOf(note("new", "New", isNew = true), note("synced", "Synced"))
+        notesRepository.stub { onBlocking { hasUnsyncedNotes() } doReturn true }
+        failTheFirstExport(notes)
+        launch()
+        click("pref_key_authenticate")
+        idle()
+        SettingsRobot.latestDialog().tap(DialogButton.NEUTRAL)
+        idle()
+        deliver(shadowOf(activity).nextStartedActivityForResult.intent, Uri.fromFile(tempFolder.newFile()))
+        awaitSnackbar(expectedText = activity.getString(R.string.export_message_failure))
+
+        settings.tapSnackbarAction()
+
+        assertEquals(listOf("new"), exportedIds())
+    }
+
+    private fun failTheFirstExport(notes: List<Note>) {
+        var reads = 0
+        notesRepository.stub {
+            onBlocking { allNotesForExport() } doSuspendableAnswer {
+                check(reads++ > 0) { "bucket" }
+                notes
+            }
+        }
+    }
+
+    // Answers the picker that is open, and returns the ids of the notes written to the chosen file.
+    private fun exportedIds(): List<String> {
+        val request = shadowOf(activity).nextStartedActivityForResult.intent
+        assertCreatesExportDocument(request)
+        val file = tempFolder.newFile("retried.json")
+        deliver(request, Uri.fromFile(file))
+        awaitExports()
+        val written = JSONObject(file.readText()).getJSONArray("activeNotes")
+        return (0 until written.length()).map { written.getJSONObject(it).getString("id") }
+    }
+
+    private fun importedOneNote(): String =
+        activity.resources.getQuantityString(R.plurals.import_message_success_count, 1, 1)
 
     // Writes the record AppCompat keeps of the language picked below Android 13. Call it once the screen is gone:
     // Robolectric gives a screen and the application one set of resources, so a screen applying it would translate both.
@@ -1203,19 +1575,8 @@ class PreferencesFragmentTest {
 
     private fun launch(needsAuthorization: Boolean = false) {
         whenever(simperium.needsAuthorization()).thenReturn(needsAuthorization)
-        controller = Robolectric.buildActivity(PreferencesActivity::class.java).create()
-        activity = controller.get()
-        activity.supportFragmentManager.executePendingTransactions()
-        fragment = activity.supportFragmentManager.findFragmentByTag("tag_preferences") as PreferencesFragment
-        fragment.mSimperium = simperium
-        fragment.mPreferencesBucket = preferencesBucket
-        fragment.notesRepository = notesRepository
-        fragment.tagsRepository = tagsRepository
-        controller.start().resume().visible()
-        idle()
+        settings.launch()
     }
-
-    private fun <T : Preference> preference(key: String): T = fragment.findPreference(key)!!
 
     // An import whose first saved note waits until finish(), so it is still running while Settings is reopened.
     private class BlockedImport {
@@ -1264,10 +1625,7 @@ class PreferencesFragmentTest {
         assertFalse(PreferencesStreams.isImportRunning)
     }
 
-    private fun click(key: String): Boolean {
-        val preference = preference<Preference>(key)
-        return preference.onPreferenceClickListener!!.onPreferenceClick(preference)
-    }
+    private fun click(key: String): Boolean = settings.tap(key)
 
     private fun deliver(request: Intent, uri: Uri) {
         shadowOf(activity).receiveResult(request, Activity.RESULT_OK, Intent().setData(uri))
@@ -1330,11 +1688,24 @@ class PreferencesFragmentTest {
         on { isModified } doReturn modified
     }
 
-    private fun latestAlertDialog(): AlertDialog = ShadowDialog.getLatestDialog() as AlertDialog
+    private fun showTransferMessage(fragment: PreferencesFragment, text: String) {
+        ReflectionHelpers.callInstanceMethod<Boolean>(
+            fragment,
+            "showTransferMessage",
+            ReflectionHelpers.ClassParameter.from(
+                SettingsTransfers.Message::class.java,
+                SettingsTransfers.Message(text),
+            ),
+        )
+    }
 
-    private fun AlertDialog.message(): String = findViewById<TextView>(android.R.id.message)!!.text.toString()
-
-    private fun AlertDialog.button(which: Int) = getButton(which)
+    private fun collectGarbage() {
+        val collected = WeakReference(Any())
+        while (collected.get() != null) {
+            System.gc()
+            Thread.sleep(10)
+        }
+    }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
@@ -1347,12 +1718,29 @@ class PreferencesFragmentTest {
         }
     }
 
+    // The work behind a snackbar runs on Dispatchers.IO, so a busy machine can take seconds to get to it.
+    private fun awaitSnackbar(expectedText: String? = null) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SNACKBAR_TIMEOUT_SECONDS)
+        do {
+            idle()
+            val text = settings.snackbarText()
+            if (text != null && (expectedText == null || text == expectedText)) return
+            Thread.sleep(10)
+        } while (System.nanoTime() < deadline)
+        fail(
+            "No snackbar \"${expectedText.orEmpty()}\". Showing: ${settings.snackbarText()}, " +
+                "latest toast: ${ShadowToast.getTextOfLatestToast()}, " +
+                "import running: ${PreferencesStreams.isImportRunning}"
+        )
+    }
+
     private companion object {
         const val EMAIL = "user@example.com"
         const val TOKEN = "token"
         const val FONT_SIZE_KEY = "pref_key_font_size"
         const val DOCUMENTS_AUTHORITY = "com.automattic.simplenote.test.documents"
         const val IMPORT_TIMEOUT_SECONDS = 5L
+        const val SNACKBAR_TIMEOUT_SECONDS = 20L
         val COMPONENT_PACKAGE =
             if (BuildConfig.DEBUG) "com.automattic.simplenote.debug" else "com.automattic.simplenote"
     }

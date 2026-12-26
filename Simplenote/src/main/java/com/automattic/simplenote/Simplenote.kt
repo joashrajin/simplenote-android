@@ -13,6 +13,7 @@ import android.util.Log
 import androidx.annotation.IdRes
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
+import androidx.preference.PreferenceManager
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -60,8 +61,8 @@ class Simplenote : Application(), HeartbeatListener {
     var isInBackground: Boolean = true
         private set
 
-    // Do not remove: constructing the initializer starts Sentry. Its position before mSimperium,
-    // plus providesSimperium's dependency on it, keeps crash logging live before any bucket work.
+    // Do not remove: constructing the initializer starts Sentry, if the analytics choice allows it. Its position
+    // before mSimperium, plus providesSimperium's dependency on it, keeps crash logging live before any bucket work.
     @Inject
     lateinit var crashLoggingInitializer: CrashLoggingInitializer
 
@@ -87,6 +88,8 @@ class Simplenote : Application(), HeartbeatListener {
         // Before any screen is attached: a night mode set later, in a screen's onCreate, is only patched into that
         // screen's resources, and loading the process's first WebView undoes the patch.
         ThemeUtils.applyNightMode(this)
+        // Before any screen, so no export can be running.
+        NotesExport.deleteLeftovers(cacheDir)
 
         val appLock = SimplenoteAppLock(this)
         AppLockManager.getInstance().setCurrentAppLock(appLock)
@@ -99,6 +102,7 @@ class Simplenote : Application(), HeartbeatListener {
         // Replaces the AccountVerificationWatcher bucket listener; the collection delivers on
         // the main thread, where the listener's fragment transactions always belonged.
         AccountStreams.watchAccountStatus(AccountStreams.accountRepository(this), VerificationListener())
+        AccountStreams.finishLogout(AccountStreams.accountRepository(this))
         if (::widgetRefreshCoordinator.isInitialized) {
             widgetRefreshCoordinator.start()
         }
@@ -349,11 +353,11 @@ class Simplenote : Application(), HeartbeatListener {
 
         @JvmStatic
         fun analyticsIsEnabled(): Boolean {
-            // Static callers can run before injection creates the buckets (or, in unit tests, without
-            // an application at all). Preserve the legacy pre-init default of enabled analytics.
-            val app = sInstance
-            if (app == null || !app.bucketsAreInitialized()) {
-                return true
+            // Static callers can run before injection creates the buckets, when only the choice kept on the
+            // device can be read, or, in unit tests, without an application at all.
+            val app = sInstance?.takeIf { it.baseContext != null } ?: return true
+            if (!app.bucketsAreInitialized()) {
+                return PrefUtils.keptAnalyticsChoice(PreferenceManager.getDefaultSharedPreferences(app))
             }
 
             return EntryPointAccessors.fromApplication(app, PreferencesEntryPoint::class.java)

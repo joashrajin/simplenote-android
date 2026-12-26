@@ -7,6 +7,20 @@
     tools:ignore="AlwaysShowAction">
 
     <item
+        android:id="@+id/menu_undo"
+        android:icon="@drawable/ic_undo_24dp"
+        android:title="@string/undo"
+        app:contentDescription="@string/undo"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/menu_redo"
+        android:icon="@drawable/ic_redo_24dp"
+        android:title="@string/redo"
+        app:contentDescription="@string/redo"
+        app:showAsAction="always" />
+
+    <item
         android:id="@+id/menu_checklist"
         android:icon="@drawable/av_checklist_24dp"
         android:title="@string/toggle_checklist"
@@ -20,6 +34,12 @@
 
     <group
         android:id="@+id/group_1">
+
+        <item
+            android:id="@+id/menu_find_in_note"
+            android:title="@string/find_in_note"
+            app:showAsAction="never">
+        </item>
 
         <item
             android:id="@+id/menu_pin"

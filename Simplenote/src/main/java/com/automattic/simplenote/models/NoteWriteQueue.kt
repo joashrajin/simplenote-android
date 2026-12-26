@@ -2,13 +2,34 @@ package com.automattic.simplenote.models
 
 import android.database.CursorIndexOutOfBoundsException
 import android.database.sqlite.SQLiteBlobTooBigException
+import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.util.Log
+import com.automattic.simplenote.utils.StrUtils
+import com.automattic.simplenote.utils.carryEdits
+import com.automattic.simplenote.utils.database
+import com.automattic.simplenote.utils.withEntryChanges
 import com.simperium.client.Bucket
 import com.simperium.client.Bucket.ChangeType
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.Ghost
 import com.simperium.client.Query
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Calendar
 import java.util.concurrent.CancellationException
+
+/** Writes of the note bucket that Simperium's change thread makes itself, without the pool of Bucket.sync. */
+interface ChangeThreadWrites {
+    /** Stores [note] before returning. Nothing is sent or reported. */
+    fun store(bucket: Bucket<Note>, note: Note)
+
+    /**
+     * If a change of [key] was sent and isn't answered yet, queues another one. It sends what the stored copy has and
+     * the server's doesn't, once that answer is in.
+     */
+    fun sendAgainIfUnanswered(bucket: Bucket<Note>, key: String)
+}
 
 /**
  * Stores the saves and deletes of each note one at a time and in order. Bucket.sync and Bucket.remove run on a pool
@@ -18,8 +39,14 @@ import java.util.concurrent.CancellationException
  * [Note.save] and [Note.delete] come here for every note of a bucket [attachTo] was called for. The bucket gets a
  * note's next write once it reports the last one; saves made meanwhile become one. [newest] is the saved copy that
  * isn't stored yet. Thread-safe. The bucket is never called with the lock held.
+ *
+ * It also merges a change from another device with the note's unsent text by line, as the editor does for an open note,
+ * and with its unsent tags and system tags entry by entry.
  */
-class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
+class NoteWriteQueue private constructor(
+    private val bucket: Bucket<Note>,
+    private val changeThreadWrites: ChangeThreadWrites?,
+) :
     Bucket.OnSaveObjectListener<Note>,
     Bucket.OnDeleteObjectListener<Note>,
     Bucket.OnBeforeUpdateObjectListener<Note>,
@@ -40,8 +67,13 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     private val writes = HashMap<String, Writes>()
     private val deletedKeys = HashSet<String>()
 
+    private val storedActions = ArrayList<() -> Unit>()
+
     // Deleted before the bucket downloaded its index, which can store a note again without a report.
     private val keysBeforeIndex = HashSet<String>()
+
+    // The note that a change from another device is being merged into, on the thread that merges it.
+    private val merging = ThreadLocal<Note>()
 
     /** How often the bucket was emptied, which logging out does. */
     @Volatile
@@ -55,9 +87,28 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     internal fun allNewest(): List<Note> =
         synchronized(lock) { writes.values.mapNotNull { it.newest } }.map { it.copy() }
 
+    /** The keys of the notes [allNewest] gives. */
+    internal fun newestKeys(): List<String> =
+        synchronized(lock) { writes.filterValues { it.newest != null }.keys.toList() }
+
     /** Whether a change to a note isn't stored yet, so that the bucket can't tell it has to be synced. */
     internal fun hasUnstoredChanges(): Boolean = synchronized(lock) {
         writes.values.any { it.isDeletePending || it.newest?.isSaveWithNothingToSync == false }
+    }
+
+    /**
+     * Runs [action] once no save is waiting to be stored: now, or on the bucket's thread that stores the last one.
+     * A logout drops it.
+     */
+    internal fun whenAllStored(action: () -> Unit) {
+        synchronized(lock) {
+            if (writes.values.any { it.newest != null }) {
+                storedActions.add(action)
+                return
+            }
+        }
+
+        action()
     }
 
     /** Whether [key] was deleted here and can't have come back. False when that isn't certain. */
@@ -133,6 +184,8 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
      */
     override fun onBeforeUpdateObject(bucket: Bucket<Note>?, note: Note?) {
         val key = note?.simperiumKey ?: return
+        note.mergeBase = note.syncedGhost
+        merging.set(note)
         val handedOver = synchronized(lock) { writes[key]?.newest.takeIf { it === writes[key]?.handedOver } } ?: return
 
         if (handedOver.hasSameProperties(note)) {
@@ -143,6 +196,10 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
     }
 
     override fun onNetworkChange(bucket: Bucket<Note>?, type: ChangeType?, key: String?) {
+        if (type == ChangeType.MODIFY) {
+            mergeIfTheBucketCouldNot(key)
+        }
+
         synchronized(lock) {
             when (type) {
                 ChangeType.REMOVE -> writes[key]?.newest = null
@@ -156,12 +213,94 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
                     // Logging out: these belong to the account that is gone, and the bucket won't report the ones it
                     // has, which BackgroundWrites discards.
                     writes.clear()
+                    storedActions.clear()
                     deletedKeys.clear()
                     keysBeforeIndex.clear()
                 }
                 ChangeType.INDEX -> keysBeforeIndex.addAll(deletedKeys)
                 else -> Unit
             }
+        }
+    }
+
+    /**
+     * The bucket merged a change from another device into [note] and is about to store [properties]. It merges
+     * character by character, which drops one side's word where both changed it and can put words inside other words,
+     * so the text is merged again from both sides, unless the editor's went into it: then the editor does that.
+     * It also takes a list from one side whole, so the lists are merged again entry by entry.
+     */
+    internal fun mergeByLine(note: Note, properties: JSONObject) {
+        val base = note.takeMergeBase() ?: return
+        val areListsEdited = mergeEntries(base, note, properties)
+        var isTextEdited = false
+
+        if (!note.isTextFromEditor) {
+            val ours = note.content
+            properties.put(Note.CONTENT_PROPERTY, mergedContent(note, base, ours))
+            isTextEdited = ours != base.content
+        }
+
+        // The server can have these edits already, in a change it has yet to answer. It then merges that itself, and
+        // the answer only updates the synced copy here. So the note has to be sent again.
+        if (areListsEdited || isTextEdited) {
+            changeThreadWrites?.sendAgainIfUnanswered(bucket, note.simperiumKey)
+        }
+    }
+
+    // A note the bucket can't merge is left as it was, and would be sent over the other device's text.
+    private fun mergeIfTheBucketCouldNot(key: String?) {
+        val note = merging.get()?.takeIf { it.simperiumKey == key } ?: return
+        merging.remove()
+        val base = note.takeMergeBase()?.takeUnless { note.isTextFromEditor } ?: return
+        val unstored = newest(note.simperiumKey)
+        val local = unstored ?: note
+        local.content = mergedContent(note, base, local.content)
+        mergeEntries(base, local, local.diffableValue, note.syncedGhost)
+
+        if (unstored != null || changeThreadWrites == null) {
+            local.save()
+        } else {
+            // A save's write on the pool could land after the next change of this batch, and undo it.
+            changeThreadWrites.store(bucket, local)
+            changeThreadWrites.sendAgainIfUnanswered(bucket, local.simperiumKey)
+        }
+    }
+
+    /**
+     * Puts into [into] the lists of [theirs] with what was added to and removed from them in [note] since [base].
+     * Returns whether anything was.
+     */
+    private fun mergeEntries(base: Ghost, note: Note, into: JSONObject, theirs: Ghost? = note.syncedGhost): Boolean {
+        val remote = theirs?.diffableValue ?: return false
+        var isEdited = false
+
+        for (name in listOf(Note.TAGS_PROPERTY, Note.SYSTEM_TAGS_PROPERTY)) {
+            val ours = note.diffableValue.optJSONArray(name) ?: continue
+            val before = base.diffableValue.optJSONArray(name) ?: JSONArray()
+            val entries = withEntryChanges(remote.optJSONArray(name) ?: JSONArray(), before, ours)
+            isEdited = isEdited || ours.toString() != before.toString()
+            // A list that the server's copy lacks is not added empty, which would be sent.
+            if (remote.has(name) || entries.length() > 0) {
+                into.put(name, entries)
+            }
+        }
+
+        return isEdited
+    }
+
+    // Null if no change was applied to this note, or if it is being deleted here.
+    private fun Note.takeMergeBase(): Ghost? {
+        val base = mergeBase?.takeIf { it !== syncedGhost } ?: return null
+        mergeBase = null
+        return base.takeUnless { hasDeleted(simperiumKey) }
+    }
+
+    /** [ours] and the server's text put together, or the server's if they clash, with [ours] kept in a new note. */
+    private fun mergedContent(note: Note, base: Ghost, ours: String): String {
+        val theirs = note.syncedGhost.content
+        return carryEdits(base.content, ours, theirs) ?: theirs.also {
+            // Stored before the bucket stores the note without this text, so that it isn't lost if the app dies.
+            bucket.saveAsNewNote(note, ours) { changeThreadWrites?.store(bucket, it) }
         }
     }
 
@@ -188,6 +327,16 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
 
         if (next != null) {
             handOver(next.handedOver, next.isDelete)
+        }
+
+        takeStoredActions().forEach { it() }
+    }
+
+    private fun takeStoredActions(): List<() -> Unit> = synchronized(lock) {
+        if (writes.values.any { it.newest != null }) {
+            emptyList()
+        } else {
+            storedActions.toList().also { storedActions.clear() }
         }
     }
 
@@ -258,8 +407,8 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
         private const val TAG = "NoteWriteQueue"
 
         /** Sends every later save and delete of [bucket]'s notes through a queue. [schema] must be the bucket's. */
-        fun attachTo(bucket: Bucket<Note>, schema: Note.Schema) {
-            val queue = NoteWriteQueue(bucket)
+        fun attachTo(bucket: Bucket<Note>, schema: Note.Schema, changeThreadWrites: ChangeThreadWrites? = null) {
+            val queue = NoteWriteQueue(bucket, changeThreadWrites)
             bucket.addOnSaveObjectListener(queue)
             bucket.addOnDeleteObjectListener(queue)
             bucket.addOnBeforeUpdateObjectListener(queue)
@@ -267,6 +416,28 @@ class NoteWriteQueue private constructor(private val bucket: Bucket<Note>) :
             schema.writeQueue = queue
         }
     }
+}
+
+/** See [NoteWriteQueue.whenAllStored]. */
+fun Bucket<Note>.whenAllStored(action: () -> Unit) {
+    (schema as? Note.Schema)?.writeQueue?.whenAllStored(action) ?: action()
+}
+
+internal val Ghost?.content: String
+    get() = this?.diffableValue?.optString(Note.CONTENT_PROPERTY).orEmpty()
+
+/** Saves [content] as a new note with the tags and Markdown setting of [note], after [beforeSave] of it. */
+fun Bucket<Note>.saveAsNewNote(note: Note, content: String, beforeSave: (Note) -> Unit = {}): Note {
+    val newNote = newObject()
+    newNote.content = content
+    newNote.creationDate = Calendar.getInstance()
+    newNote.modificationDate = newNote.creationDate
+    // A collaborator is an email tag. Keeping it would share the note again after someone deleted it for good.
+    newNote.tags = note.tags.filterNot { StrUtils.isEmail(it) }
+    newNote.isMarkdownEnabled = note.isMarkdownEnabled
+    beforeSave(newNote)
+    newNote.save()
+    return newNote
 }
 
 /** The note's newest saved copy, stored or not. */
@@ -279,7 +450,7 @@ fun Bucket<Note>.getNewest(key: String): Note =
 fun Bucket<Note>.anyNote(query: Query<Note>, isWanted: (Note) -> Boolean): Boolean {
     // Before the query, so that a save stored in between is in one of the two.
     val unstored = (schema as? Note.Schema)?.writeQueue?.allNewest().orEmpty()
-    return unstored.any(isWanted) || query.readAll(isWanted).isNotEmpty()
+    return unstored.any(isWanted) || readAll(query, isWanted).isNotEmpty()
 }
 
 /** How often the bucket was emptied, which logging out does. */
@@ -291,7 +462,7 @@ val Bucket<Note>.resetCount: Int
  * [includeUnstored] also of those that are only wanted since a save that isn't stored yet. The notes are all read
  * before the first change, which can take a note out of the query. A note deleted meanwhile is skipped, and so is one
  * that isn't [isStillWanted] just before its change. Returns false if the bucket was emptied meanwhile: the notes left
- * belong to the account that is gone.
+ * belong to the account that is gone. A note too long to read is left as it is.
  */
 fun Bucket<Note>.changeNotes(
     query: Query<Note>,
@@ -304,7 +475,7 @@ fun Bucket<Note>.changeNotes(
     val resetCount = queue?.resetCount
     // Before the query, so that a save stored in between is in one of the two.
     val unstored = if (includeUnstored) queue?.allNewest().orEmpty().filter(isWanted) else emptyList()
-    val notes = (unstored + query.readAll(isWanted)).distinctBy { it.simperiumKey }
+    val notes = (unstored + readAll(query, isWanted)).distinctBy { it.simperiumKey }
     // The bucket finds these in a query but can't get them, so they are no sign of a deleted note.
     val keysWithoutGhost = notes.filter { it.isNew && !containsKey(it.simperiumKey) }.map { it.simperiumKey }.toSet()
 
@@ -327,22 +498,104 @@ fun Bucket<Note>.changeNotes(
 }
 
 /** The notes of every row that [isWanted]. */
-private fun Query<Note>.readAll(isWanted: (Note) -> Boolean): List<Note> {
+private fun Bucket<Note>.readAll(query: Query<Note>, isWanted: (Note) -> Boolean): List<Note> {
     val notes = LinkedHashMap<String, Note>()
+    var database: SQLiteDatabase? = null
 
-    readAgainWhileRowsChange {
-        execute().use { cursor ->
-            while (cursor.moveToNext()) {
-                val note = cursor.getObject()
+    try {
+        readAgainWhileRowsChange {
+            query.execute().use { cursor ->
+                database = cursor.database()
 
-                if (isWanted(note)) {
-                    notes[note.simperiumKey] = note
+                try {
+                    while (cursor.moveToNext()) {
+                        val note = cursor.getObject()
+
+                        if (isWanted(note)) {
+                            notes[note.simperiumKey] = note
+                        }
+                    }
+                } catch (exception: IllegalStateException) {
+                    // Android 8.1 and older say this for a row too long, which reading again doesn't help.
+                    if (exception.message?.startsWith("Couldn't read row ") != true) throw exception
+                    throw SQLiteBlobTooBigException(exception.message)
+                }
+
+                // They can also fail to move to such a row, which ends the loop before the last one.
+                if (database != null && !cursor.isAfterLast) {
+                    throw SQLiteBlobTooBigException("A row the cursor can't move to")
                 }
             }
         }
+    } catch (exception: SQLiteBlobTooBigException) {
+        return readOneByOne(database ?: throw exception, query, isWanted)
     }
 
     return notes.values.toList()
+}
+
+/** [readAll] without the query, which fails as a whole on one note too long to read: the rows' notes by their keys. */
+private fun Bucket<Note>.readOneByOne(
+    database: SQLiteDatabase,
+    query: Query<Note>,
+    isWanted: (Note) -> Boolean,
+): List<Note> = database.keysOfRows(name, query).mapNotNull { key ->
+    var isRead = false
+    val note = nullIfTooLong { getIfStored(database, key).also { isRead = true } }
+
+    if (!isRead) {
+        Log.w("NoteWriteQueue", "A note is too long to read")
+    }
+
+    note?.takeIf(isWanted)
+}
+
+/**
+ * The keys of the rows that [query] finds, without reading the notes. It asks the index table what Simperium's own
+ * statement asks it, so that SQLite compares the values the same way. Gives every key for a query it can't do that for.
+ */
+private fun SQLiteDatabase.keysOfRows(bucket: String, query: Query<Note>): List<String> {
+    val arguments = ArrayList<String>()
+    val selects = query.conditions.map { condition ->
+        val subject = condition.subject
+        val value = when {
+            condition.comparisonType == Query.ComparisonType.MATCH || condition.includesNull() -> null
+            // Written into the statement, as Simperium does: the index holds these as numbers.
+            subject is Boolean -> if (subject) "1" else "0"
+            subject is Int -> subject.toString()
+            subject is String -> "?"
+            else -> null
+        }
+        value?.let {
+            arguments += listOf(bucket, condition.key)
+            if (subject is String) arguments += subject
+            "SELECT key FROM indexes WHERE bucket = ? AND name = ? AND value ${condition.comparisonType} $value"
+        }
+    }
+    val isExact = selects.isNotEmpty() && null !in selects
+    val statement = if (isExact) selects.joinToString(" INTERSECT ") else "SELECT key FROM objects WHERE bucket = ?"
+
+    return rawQuery(statement, if (isExact) arguments.toTypedArray() else arrayOf(bucket)).use { cursor ->
+        buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+    }
+}
+
+/** The stored note, or null if there is none. */
+private fun Bucket<Note>.getIfStored(database: SQLiteDatabase, key: String): Note? = try {
+    get(key)
+} catch (_: BucketObjectMissingException) {
+    // The bucket also says this of a note without a synced copy, and of one too long to read.
+    database.rawQuery("SELECT data FROM objects WHERE bucket = ? AND key = ?", arrayOf(name, key)).use {
+        if (it.count == 0) {
+            null
+        } else {
+            if (!it.moveToFirst()) throw SQLiteBlobTooBigException("A row the cursor can't move to")
+            val note = schema.buildWithDefaults(key, JSONObject(it.getString(0)))
+            // The row can be read, so a synced copy that there is can't be, and a delete couldn't be sent.
+            if (containsKey(key)) throw SQLiteBlobTooBigException("A synced copy too long to read")
+            note.apply { setWithoutSyncedCopy(this@getIfStored) }
+        }
+    }
 }
 
 /** Calls [read], which must run its query itself, until no other write fails it: see [isCausedByChangedRows]. */
@@ -397,6 +650,10 @@ fun Bucket<Note>.hasDeleted(key: String): Boolean = (schema as? Note.Schema)?.wr
 
 /** Copies of the saves that aren't stored yet, the newest of each note. */
 internal fun Bucket<Note>.getAllUnstored(): List<Note> = (schema as? Note.Schema)?.writeQueue?.allNewest().orEmpty()
+
+/** The keys of the notes that have a save which isn't stored yet. */
+internal fun Bucket<Note>.getUnstoredKeys(): List<String> =
+    (schema as? Note.Schema)?.writeQueue?.newestKeys().orEmpty()
 
 /** Whether a save or delete of a note isn't stored yet. */
 fun Bucket<Note>.hasUnstoredChanges(): Boolean = (schema as? Note.Schema)?.writeQueue?.hasUnstoredChanges() == true

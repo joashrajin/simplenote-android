@@ -57,6 +57,9 @@ interface NotesRepository {
     suspend fun hasUnsyncedNotes(): Boolean
     suspend fun allNotesForExport(): List<Note>
 
+    /** The notes for an export, read one at a time, or null when only [allNotesForExport] can give them. */
+    suspend fun openNotesForExport(): NotesExportSource? = null
+
     // A non-null key can throw BucketObjectNameInvalid; the caller owns key validity.
     suspend fun createNote(content: String = "", key: String? = null): Note
     suspend fun saveNote(note: Note)
@@ -123,3 +126,11 @@ data class NoteReference(
     val date: Calendar,
     val count: Int,
 )
+
+interface NotesExportSource {
+    /** Every note there is when the source is opened. */
+    val keys: Collection<String>
+
+    /** The newest copy of the note, or null once it is deleted. Fails after a logout, which takes the others too. */
+    suspend fun note(key: String): Note?
+}

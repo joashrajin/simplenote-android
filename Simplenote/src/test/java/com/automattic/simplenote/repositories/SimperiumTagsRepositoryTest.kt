@@ -1,9 +1,12 @@
 package com.automattic.simplenote.repositories
 
+import android.database.sqlite.SQLiteFullException
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.Tag
+import com.automattic.simplenote.utils.TagUtils
 import com.simperium.client.Bucket
+import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Query
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -15,7 +18,10 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -33,11 +39,10 @@ import org.mockito.kotlin.whenever
 import kotlin.coroutines.CoroutineContext
 
 /**
- * Characterization tests pinning [SimperiumTagsRepository.suggestTags] to the exact query
- * NoteListFragment.getTagSuggestions used to run inline: every tag ordered by note count
- * descending, the raw query contains-matched against tag names with LIKE, and a query ending
- * in the literal tag: prefix listing every tag unfiltered. Deliberately not searchTags — that
- * orders byKey for the tags screen.
+ * Characterization tests pinning [SimperiumTagsRepository.suggestTags] to its query and sorting
+ * contract: matching tag names read from the indexed `name` column, ordered by live note counts
+ * descending from `countNotesByTag`, the raw query contains-matched against tag names with LIKE,
+ * and a query ending in the literal `tag:` prefix listing every tag unfiltered.
  */
 @ExperimentalCoroutinesApi
 class SimperiumTagsRepositoryTest {
@@ -71,6 +76,26 @@ class SimperiumTagsRepositoryTest {
         }
     }
 
+    private fun indexedCursorReturns(vararg entries: Pair<String, String?>) {
+        val moveResults = entries.map { true } + false
+        whenever(cursor.moveToNext())
+            .thenReturn(moveResults.first(), *moveResults.drop(1).toTypedArray())
+        whenever(cursor.getColumnIndex(Tag.NAME_PROPERTY)).thenReturn(0)
+        if (entries.isNotEmpty()) {
+            val keys = entries.map { it.first }
+            val names = entries.map { it.second }
+            whenever(cursor.simperiumKey).thenReturn(keys.first(), *keys.drop(1).toTypedArray())
+            whenever(cursor.getString(0)).thenReturn(names.first(), *names.drop(1).toTypedArray())
+        }
+    }
+
+    private fun stubNotesForCounts(notes: List<Note>): Bucket.ObjectCursor<Note> {
+        whenever(notesBucket.query()).thenAnswer { Query<Note>(notesBucket) }
+        val notesCursor = mockNotesCursor(notes)
+        whenever(notesBucket.searchObjects(any())).thenReturn(notesCursor)
+        return notesCursor
+    }
+
     private fun executedQuery(): Query<Tag> = argumentCaptor<Query<Tag>>().run {
         verify(tagsBucket, atLeastOnce()).searchObjects(capture())
         lastValue
@@ -86,53 +111,121 @@ class SimperiumTagsRepositoryTest {
         query.sorters.map { sorter -> "${sorter.key} ${sorter.type.name}" }
 
     @Test
-    fun suggestTagsMatchesTheRawQueryAnywhereInTheNameOrderedByUse() = runTest {
-        cursorReturns("grocery", "groceries")
+    fun suggestTagsMatchesTheRawQueryAnywhereInTheNameOrderedByLiveCount() = runTest {
+        indexedCursorReturns("grocery" to "grocery", "groceries" to "groceries")
+        val notesCursor = stubNotesForCounts(
+            listOf(
+                Note("n1").apply { tags = listOf("groceries") },
+                Note("n2").apply { tags = listOf("groceries", "grocery") },
+            ),
+        )
 
         val names = repository.suggestTags("gro")
 
-        assertEquals(listOf("grocery", "groceries"), names)
+        assertEquals(listOf("groceries", "grocery"), names)
         val query = executedQuery()
         assertEquals(listOf("name LIKE %gro%"), conditionsOf(query))
-        assertEquals(listOf("note_count DESCENDING"), sortersOf(query))
+        assertEquals(emptyList<String>(), sortersOf(query))
+        assertEquals(listOf(Tag.NAME_PROPERTY), includesOf(query))
+        verify(cursor, never()).getObject()
+        verify(notesBucket, times(1)).searchObjects(any())
+        verify(notesBucket, never()).count(any<Query<Note>>())
+        verify(cursor).close()
+        verify(notesCursor).close()
     }
 
     @Test
-    fun suggestTagsWithATrailingTagPrefixListsEveryTag() = runTest {
-        cursorReturns("kitchen", "work")
+    fun suggestTagsDoesNotCountTrashedNotesWhenWalkingTheNotes() = runTest {
+        indexedCursorReturns("trashed" to "trashed", "used" to "used")
+        stubNotesForCounts(
+            listOf(
+                Note("n1").apply { tags = listOf("used") },
+                Note("n2").apply {
+                    tags = listOf("trashed")
+                    isDeleted = true
+                },
+                Note("n3").apply {
+                    tags = listOf("trashed")
+                    isDeleted = true
+                },
+            ),
+        )
 
         val names = repository.suggestTags("tag:")
 
-        assertEquals(listOf("kitchen", "work"), names)
-        assertEquals(emptyList<String>(), conditionsOf(executedQuery()))
+        assertEquals(listOf("used", "trashed"), names)
     }
 
     @Test
-    fun suggestTagsTreatsAnyQueryEndingInTheTagPrefixAsUnfiltered() = runTest {
+    fun suggestTagsFallsBackToSimperiumKeyWhenIndexedNameIsNull() = runTest {
+        indexedCursorReturns("work" to null)
+        val notesCursor = stubNotesForCounts(emptyList())
+
+        val names = repository.suggestTags("wor")
+
+        assertEquals(listOf("work"), names)
+        verify(cursor, never()).getObject()
+        verify(cursor).close()
+        verify(notesCursor).close()
+    }
+
+    @Test
+    fun suggestTagsWithATrailingTagPrefixListsEveryTagOrderedByLiveCount() = runTest {
+        indexedCursorReturns("kitchen" to "kitchen", "work" to "work")
+        val notesCursor = stubNotesForCounts(
+            listOf(
+                Note("n1").apply { tags = listOf("work") },
+            ),
+        )
+
+        val names = repository.suggestTags("tag:")
+
+        assertEquals(listOf("work", "kitchen"), names)
+        val query = executedQuery()
+        assertEquals(emptyList<String>(), conditionsOf(query))
+        assertEquals(emptyList<String>(), sortersOf(query))
+        assertEquals(listOf(Tag.NAME_PROPERTY), includesOf(query))
+        verify(cursor, never()).getObject()
+        verify(notesBucket, times(1)).searchObjects(any())
+        verify(cursor).close()
+        verify(notesCursor).close()
+    }
+
+    @Test
+    fun suggestTagsTreatsAnyQueryEndingInTheTagPrefixAsUnfilteredAndSkipsNoteCountsWhenEmpty() = runTest {
         cursorReturns()
 
-        repository.suggestTags("grocery tag:")
+        val names = repository.suggestTags("grocery tag:")
 
+        assertEquals(emptyList<String>(), names)
         assertEquals(emptyList<String>(), conditionsOf(executedQuery()))
+        verify(notesBucket, never()).searchObjects(any())
+        verify(notesBucket, never()).count(any<Query<Note>>())
+        verify(cursor).close()
     }
 
     @Test
     fun suggestTagsFiltersOnTheRawQueryTextIncludingAnEmbeddedTagPrefix() = runTest {
         cursorReturns()
 
-        repository.suggestTags("tag:g")
+        val names = repository.suggestTags("tag:g")
 
+        assertEquals(emptyList<String>(), names)
         // The legacy query never stripped the prefix: the raw text is LIKE-matched as-is.
         assertEquals(listOf("name LIKE %tag:g%"), conditionsOf(executedQuery()))
+        verify(notesBucket, never()).searchObjects(any())
+        verify(cursor).close()
     }
 
     @Test
-    fun suggestTagsClosesItsCursor() = runTest {
-        cursorReturns("kitchen")
+    fun suggestTagsClosesItsCursors() = runTest {
+        indexedCursorReturns("kitchen" to "kitchen")
+        val notesCursor = stubNotesForCounts(emptyList())
 
         repository.suggestTags("kit")
 
         verify(cursor).close()
+        verify(notesCursor).close()
     }
 
     @Test
@@ -644,5 +737,89 @@ class SimperiumTagsRepositoryTest {
                 tasks.removeFirst().run()
             }
         }
+    }
+
+    @Test
+    fun aTagThatCannotBeStoredIsNotAddedFromTheDialog() = runTest {
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(any())).thenThrow(SQLiteFullException())
+
+        assertFalse(repository.saveTagAsync("new"))
+    }
+
+    // Which fails an import, where false would drop the tag from its note.
+    @Test(expected = SQLiteFullException::class)
+    fun aTagThatCannotBeStoredIsNotTakenForAnInvalidOne() {
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(any())).thenThrow(SQLiteFullException())
+
+        repository.saveTag("new")
+    }
+
+    @Test
+    fun aRenameThatCannotStoreTheNewTagLeavesTheOldOne() = runTest {
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(any())).thenThrow(SQLiteFullException())
+        stubNotesForCounts(emptyList())
+        val oldTag = Tag(TagUtils.hashTag("old")).apply {
+            setBucket(tagsBucket)
+            name = "old"
+            setIndex(0)
+        }
+
+        assertFalse(repository.renameTag("new", oldTag))
+
+        assertNull(repository.renamedTo(oldTag.simperiumKey))
+    }
+
+    @Test
+    fun aChangeOfCaseThatFailsKeepsTheOldNameAndCanBeRepeated() = runTest {
+        val oldTag = tag("Work")
+        whenever(notesBucket.query()).thenThrow(SQLiteFullException())
+
+        assertFalse(repository.renameTag("work", oldTag))
+
+        assertEquals("Work", oldTag.name)
+        verify(tagsBucket, never()).sync(oldTag)
+    }
+
+    @Test
+    fun aRenameThatCannotReadTheNotesCreatesNoTag() = runTest {
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(notesBucket.query()).thenThrow(SQLiteFullException())
+
+        assertFalse(repository.renameTag("new", tag("old")))
+
+        verify(tagsBucket, never()).newObject(any())
+    }
+
+    @Test
+    fun aFailedRenameDoesNotBringBackTheRecordOfATagThatExistsAgain() = runTest {
+        val saved = argumentCaptor<Bucket.OnSaveObjectListener<Tag>>().run {
+            repository = SimperiumTagsRepository(tagsBucket, notesBucket, coroutinesTestRule.testDispatcher)
+            verify(tagsBucket).addOnSaveObjectListener(capture())
+            lastValue
+        }
+        stubNotesForCounts(emptyList())
+        whenever(tagsBucket.getObject(any())).thenThrow(BucketObjectMissingException())
+        whenever(tagsBucket.newObject(any())).thenAnswer { tag(it.getArgument(0)) }
+        assertTrue(repository.renameTag("x", tag("b")))
+        assertEquals("x", repository.renamedTo("b"))
+
+        // While another rename reads the notes, the user adds "b" again, and the read then fails.
+        whenever(notesBucket.query()).thenAnswer {
+            saved.onSaveObject(tagsBucket, tag("b"))
+            throw SQLiteFullException()
+        }
+        assertFalse(repository.renameTag("c", tag("a")))
+
+        assertNull(repository.renamedTo("b"))
+        assertNull(repository.renamedTo("a"))
+    }
+
+    private fun tag(tagName: String) = Tag(TagUtils.hashTag(tagName)).apply {
+        setBucket(tagsBucket)
+        name = tagName
+        setIndex(0)
     }
 }

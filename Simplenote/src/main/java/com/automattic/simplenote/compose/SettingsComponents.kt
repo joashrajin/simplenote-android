@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -22,6 +24,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -163,6 +168,13 @@ internal fun SettingsChoiceDialog(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // In a short window the selected row can start below the visible part
+    val selectedRow = remember { BringIntoViewRequester() }
+    LaunchedEffect(Unit) {
+        // The dialog's window has not laid the rows out yet on the first composition
+        withFrameNanos { }
+        selectedRow.bringIntoView()
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -177,6 +189,13 @@ internal fun SettingsChoiceDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(
+                                if (index == selectedIndex) {
+                                    Modifier.bringIntoViewRequester(selectedRow)
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .selectable(
                                 selected = index == selectedIndex,
                                 role = Role.RadioButton,

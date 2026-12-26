@@ -148,17 +148,22 @@ class ScreenshotAccountRepository : AccountRepository {
     override fun session(): UserSession = UserSession.UnauthorizedUser
     override fun isLoggedIn(): Boolean = loggedIn
     override fun userEmail(): String? = email
-    override suspend fun loginWithToken(email: String?, token: String?) {
+    override suspend fun loginWithToken(email: String?, token: String?): Boolean {
         tokenLogins += email to token
+        return canSignIn
     }
-    override suspend fun prepareSignIn(email: String?) {
+    override suspend fun prepareSignIn(email: String?): Boolean {
         preparedSignIns += email
+        return canSignIn
     }
     override suspend fun logout() = Unit
+    override suspend fun rememberLogout() = Unit
+    override suspend fun finishLogout() = Unit
     override fun accountChanges(): Flow<AccountStatus> = emptyFlow()
     override suspend fun verificationStatus(): AccountStatus = AccountStatus.Unknown
 
     companion object {
+        var canSignIn = true
         @JvmStatic
         var loggedIn: Boolean = false
 

@@ -3,17 +3,7 @@ package com.automattic.simplenote
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.ActivityInfo
-import android.view.View
-import android.view.ViewGroup.MarginLayoutParams
 import android.view.WindowManager
-import androidx.appcompat.app.ActionBar
-import androidx.appcompat.widget.Toolbar
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.core.graphics.Insets
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.preference.Preference
-import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
@@ -30,7 +20,6 @@ import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -39,23 +28,17 @@ import org.junit.runner.RunWith
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.wordpress.passcodelock.AbstractAppLock
 import org.wordpress.passcodelock.AppLockManager
-import org.wordpress.passcodelock.PasscodePreferenceFragmentCompat
 
 /**
- * Pins what PreferencesActivity sets up in onCreate: its manifest entry, the toolbar as the up-enabled action bar
- * titled Settings, one transaction adding the settings fragment then the non-inflating passcode fragment into the
- * preferences container under fixed tags, and the edge-to-edge insets wiring of root, toolbar and container.
+ * Pins what PreferencesActivity sets up: its manifest entry, the title and up arrow, that it holds no fragments, the
+ * passcode rows it shows, and FLAG_SECURE from the passcode lock.
  *
- * onStart and onResume run with mocked Simperium, bucket and repositories, provided by [SettingsRobot] as in
- * PreferencesFragmentTest, and with a mocked app lock: onStart hands
- * the settings screen's passcode rows to the passcode fragment, and onResume sets FLAG_SECURE from the passcode lock.
- * The saved-state path is not driven.
+ * It runs with mocked Simperium, bucket and repositories, provided by [SettingsRobot] as in PreferencesFragmentTest,
+ * and with a mocked app lock.
  */
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -63,10 +46,6 @@ import org.wordpress.passcodelock.PasscodePreferenceFragmentCompat
 class PreferencesActivityTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
-
-    // Unused by the View screen. A Compose one needs it, and having it now keeps the tests the same for both.
-    @get:Rule
-    val compose = createEmptyComposeRule()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
@@ -101,78 +80,34 @@ class PreferencesActivityTest {
     }
 
     @Test
-    fun toolbarIsTheUpEnabledActionBarTitledSettings() {
-        val activity = create()
+    fun isTitledSettingsAndHasAnUpArrow() {
+        val settings = launch()
+        assertEquals(context.getString(R.string.settings), settings.activity.title.toString())
 
-        val actionBar = activity.supportActionBar!!
-        assertEquals(context.getString(R.string.settings), activity.title.toString())
-        assertTrue(actionBar.displayOptions and ActionBar.DISPLAY_HOME_AS_UP != 0)
-        assertSame(activity.findViewById<Toolbar>(R.id.toolbar).title, actionBar.title)
+        assertTrue(settings.hasUpArrow())
     }
 
     @Test
-    fun addsTheSettingsThenTheNonInflatingPasscodeFragmentIntoTheContainer() {
-        val activity = create()
-        val fragmentManager = activity.supportFragmentManager
-        fragmentManager.executePendingTransactions()
+    fun holdsNoFragments() {
+        val activity = launch().activity
+        activity.supportFragmentManager.executePendingTransactions()
 
-        val fragments = fragmentManager.fragments
-        assertEquals(2, fragments.size)
-        val preferences = fragments[0]
-        val passcode = fragments[1]
-        assertTrue(preferences is PreferencesFragment)
-        assertTrue(passcode is PasscodePreferenceFragmentCompat)
-        assertEquals("tag_preferences", preferences.tag)
-        assertEquals("tag_passcode", passcode.tag)
-        assertEquals(R.id.preferences_container, preferences.id)
-        assertEquals(R.id.preferences_container, passcode.id)
-
-        assertEquals(null, passcode.arguments)
-        assertEquals(null, preferences.arguments)
+        assertTrue(activity.supportFragmentManager.fragments.isEmpty())
     }
 
     @Test
-    fun insetsPadTheRootSidesTheToolbarTopAndTheContainerBottom() {
-        val activity = create()
-        val root = activity.findViewById<View>(R.id.main_parent_view)
-        val toolbar = activity.findViewById<Toolbar>(R.id.toolbar)
-        val container = activity.findViewById<View>(R.id.preferences_container)
+    fun withoutAPasscodeOffersToTurnItOnAndNothingElse() {
+        val settings = launch()
 
-        val insets = WindowInsetsCompat.Builder()
-            .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(11, 22, 33, 44))
-            .build()
-        ViewCompat.dispatchApplyWindowInsets(root, insets)
-
-        assertEquals(
-            listOf(11, 0, 33, 0),
-            listOf(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom)
-        )
-        assertEquals(22, (toolbar.layoutParams as MarginLayoutParams).topMargin)
-        assertEquals(44, container.paddingBottom)
-    }
-
-    @Test
-    fun onStartHandsTheSettingsPasscodeRowsToThePasscodeFragment() {
-        val activity = launch().get()
-        val fragments = activity.supportFragmentManager
-        val preferences = fragments.findFragmentByTag("tag_preferences") as PreferencesFragment
-        val passcode = fragments.findFragmentByTag("tag_passcode") as PasscodePreferenceFragmentCompat
-
-        val toggle = preferences.findPreference<Preference>(context.getString(R.string.pref_key_passcode_toggle))!!
-        val change = preferences.findPreference<Preference>(context.getString(R.string.pref_key_change_passcode))!!
-        val fingerprintKey = context.getString(R.string.pref_key_fingerprint_unlock)
-        val fingerprint = preferences.findPreference<SwitchPreferenceCompat>(fingerprintKey)!!
-        assertSame(passcode, toggle.onPreferenceClickListener)
-        assertSame(passcode, change.onPreferenceClickListener)
-        assertEquals(context.getString(R.string.passcode_turn_on), toggle.title)
-        assertFalse(change.isEnabled)
-        assertFalse(fingerprint.isVisible)
+        assertEquals(context.getString(R.string.passcode_turn_on), settings.title("turn_passcode_on_off"))
+        assertFalse(settings.isEnabled("change_passcode"))
+        assertFalse(settings.isShown("fingerprint_unlock"))
     }
 
     @Test
     fun onResumeSetsFlagSecureOnlyWhilePasscodeLocked() {
         whenever(appLock.isPasswordLocked()).thenReturn(true)
-        val controller = launch()
+        val controller = launch().controller
         assertTrue(controller.get().isSecure())
 
         whenever(appLock.isPasswordLocked()).thenReturn(false)
@@ -184,14 +119,8 @@ class PreferencesActivityTest {
         assertTrue(controller.get().isSecure())
     }
 
-    private fun create(): PreferencesActivity =
-        Robolectric.buildActivity(PreferencesActivity::class.java).create().get()
-
-    private fun launch(): ActivityController<PreferencesActivity> {
-        val settings = SettingsRobot(simperium, preferencesBucket, mock<NotesRepository>(), mock<TagsRepository>())
-        settings.launch()
-        return settings.controller
-    }
+    private fun launch() =
+        SettingsRobot(simperium, preferencesBucket, mock<NotesRepository>(), mock<TagsRepository>()).apply { launch() }
 
     private fun PreferencesActivity.isSecure(): Boolean =
         window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0

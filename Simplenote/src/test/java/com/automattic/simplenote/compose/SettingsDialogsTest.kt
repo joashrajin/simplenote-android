@@ -38,6 +38,8 @@ import com.automattic.simplenote.viewmodels.SettingsDialog
 import com.automattic.simplenote.viewmodels.SettingsEvent
 import com.automattic.simplenote.viewmodels.SettingsUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -65,8 +67,9 @@ class SettingsDialogsTest {
     private fun setDialogs(
         openDialog: SettingsDialog? = null,
         delete: DeleteAccountUiState = DeleteAccountUiState.Idle,
+        sortOrder: Int = STATE.sortOrder,
     ) {
-        state = STATE.copy(openDialog = openDialog)
+        state = STATE.copy(openDialog = openDialog, sortOrder = sortOrder)
         deleteAccount = delete
         composeRule.setContent {
             SimplenoteTheme {
@@ -80,6 +83,28 @@ class SettingsDialogsTest {
         setDialogs()
 
         composeRule.onAllNodes(isDialog()).assertCountEquals(0)
+    }
+
+    @Test
+    fun aRetryThatFailsOpensANewOfflineDialog() =
+        assertNewWindow(DeleteAccountUiState.Offline(1), DeleteAccountUiState.Offline(2))
+
+    @Test
+    fun aRetryThatFailsOpensANewErrorDialog() =
+        assertNewWindow(DeleteAccountUiState.Error(1), DeleteAccountUiState.Error(2))
+
+    private fun assertNewWindow(first: DeleteAccountUiState, second: DeleteAccountUiState) {
+        setDialogs(delete = first)
+        composeRule.waitForIdle()
+        val before = ShadowDialog.getLatestDialog()
+
+        deleteAccount = second
+        composeRule.waitForIdle()
+
+        val after = ShadowDialog.getLatestDialog()
+        assertNotSame(before, after)
+        assertFalse(before.isShowing)
+        assertTrue(after.isShowing)
     }
 
     @Test
@@ -313,6 +338,16 @@ class SettingsDialogsTest {
         last.assertIsDisplayed()
         assertFullyShown(last.fetchSemanticsNode())
         assertButton(R.string.cancel)
+    }
+
+    @Test
+    @Config(qualifiers = SHORT_LANDSCAPE)
+    fun theSortDialogOpensWithTheSelectedChoiceInView() {
+        setDialogs(SettingsDialog.SORT_ORDER, sortOrder = PrefUtils.ALPHABETICAL_DESCENDING)
+
+        val selected = composeRule.onNodeWithText(string(R.string.sort_alphabetical_reverse))
+        selected.assertIsDisplayed()
+        assertFullyShown(selected.fetchSemanticsNode())
     }
 
     private fun assertInReach(dialog: SettingsDialog?, delete: DeleteAccountUiState, vararg buttons: Int) {

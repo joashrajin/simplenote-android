@@ -424,9 +424,9 @@ class NoteWriteQueue private constructor(
     }
 
     /**
-     * What to merge [ours] and the server's copy of [note] against, where [base] is the synced copy from before. Without
-     * room for the synced copy of an answer, our own change arrives again as if another device had made it. There is
-     * nothing to take from it, as [ours] has it or has changed it since.
+     * What to merge [ours] and the server's copy of [note] against, where [base] is the synced copy from before.
+     * Without room for the synced copy of an answer, our own change arrives again as if another device had made it.
+     * There is nothing to take from it, as [ours] has it or has changed it since.
      */
     private fun mergeBase(note: Note, base: Ghost, ours: String): Ghost {
         val theirs = note.syncedGhost ?: return base
@@ -511,7 +511,10 @@ class NoteWriteQueue private constructor(
         val clash = UUID.nameUUIDFromBytes("${note.simperiumKey}/$baseVersion/$ours".toByteArray())
         val copy = keptClashes[clash]
         // Deleted for good, it would take this text with it.
-        if (copy != null && (bucket.getUnstored(copy) != null || !hasDeleted(copy) && nullIfTooLong { isStored(copy) } != false)) return
+        if (copy != null) {
+            if (bucket.getUnstored(copy) != null) return
+            if (!hasDeleted(copy) && nullIfTooLong { isStored(copy) } != false) return
+        }
 
         // Stored before the bucket stores the note without this text, so that it isn't lost if the app dies.
         keptClashes[clash] = bucket.saveAsNewNote(note, ours) { changeThreadWrites?.store(bucket, it) }.simperiumKey

@@ -795,7 +795,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
     }
 
-    // Simperium's reindexer writes to the store as it is. When it fails it reports the index all the same, on its thread.
+    // Simperium's reindexer writes to the store as it is. When it fails it reports the index all the same, on its
+    // thread.
     @Suppress("UNCHECKED_CAST")
     private fun endTransactionsOfReindex(bucket: Bucket<*>) {
         (bucket as Bucket<Syncable>).addOnNetworkChangeListener { _, type, _ ->

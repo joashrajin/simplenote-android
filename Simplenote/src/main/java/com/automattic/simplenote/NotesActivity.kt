@@ -40,9 +40,11 @@ import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.os.BundleCompat
+import androidx.core.text.HtmlCompat
 import androidx.core.view.GravityCompat
 import androidx.core.view.MenuCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
@@ -90,7 +92,6 @@ import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.DisplayUtils
 import com.automattic.simplenote.utils.DisplayUtils.disableScreenshotsIfLocked
 import com.automattic.simplenote.utils.DrawableUtils
-import com.automattic.simplenote.utils.HtmlCompat
 import com.automattic.simplenote.utils.LoginLinkRequests
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
@@ -147,7 +148,15 @@ class NotesActivity :
     private var mIsTwoPane = false
     private var mIsTabletFullscreen = false
     private var mIsRestoringSearch = false
-    private var mShouldSelectNewNote = false
+    private var mLinkedNoteRead: Job? = null
+    // What mLinkedNoteRead reads, if a rebuild before it ends has to ask for that note again.
+    private var mLinkedNoteBeingRead: String? = null
+    private var mPaneNoteBeingRead: String? = null
+
+    // A shared note that is stored but not open yet. Kept apart from mCurrentNote, which the pane's loads write.
+    private var mSharedNote: Note? = null
+    // With two panes, a note opened or typed into since the last share arrived keeps the pane.
+    private var mIsShareSuperseded = false
 
     // True from the share flow's lock exemption until NoteEditorActivity is launched to clear it.
     // Reset in the same main-thread pass as the launch, so the onStop it causes keeps the exemption.
@@ -192,6 +201,9 @@ class NotesActivity :
     // The note of a link that asked for this activity, until onResume() opens it. Kept in the saved state rather than
     // read from the intent again, as the system restores the activity with the intent it was first started with.
     private var mLinkedNoteId: String? = null
+
+    // Where the user was typing before the layout changed, for the editor that opens that note next.
+    private var mTypingState: Bundle? = null
 
     // The pane's note of a screen rebuilt in a window with one pane, until it is opened again.
     private var mPaneNoteToReopen: String? = null
@@ -273,6 +285,7 @@ class NotesActivity :
         AppLog.add(Type.NETWORK, NetworkUtils.getNetworkInfo(this@NotesActivity))
         AppLog.add(Type.SCREEN, "Created (NotesActivity)")
         setContentView(R.layout.activity_notes)
+        tellPaneAboutKeyboard()
         // A rebuilt screen starts out visible. Only here: hiding on a resume would take the focus from a field being
         // typed in.
         if (isUnlockPending()) {
@@ -298,8 +311,16 @@ class NotesActivity :
         // Read once. A theme restart copies the extras into a new intent, which would open the note again.
         intent.removeExtra(KEY_OPEN_NOTE_ID)
         mKeepsNoteList = savedInstanceState?.getBoolean(STATE_KEEP_NOTE_LIST) ?: false
-        mPaneNoteToReopen = savedInstanceState?.getString(STATE_PANE_NOTE_ID)
-            ?.takeUnless { DisplayUtils.isTwoPane(this) }
+        // A note that waits to be opened is saved for any layout. A pane restores the one it showed itself.
+        mPaneNoteToReopen = savedInstanceState?.getString(STATE_WAITING_NOTE_ID)
+            ?: savedInstanceState?.getString(STATE_PANE_NOTE_ID)?.takeUnless { DisplayUtils.isTwoPane(this) }
+        mTypingState = if (savedInstanceState == null) {
+            intent.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE)
+        } else {
+            savedInstanceState.getBundle(STATE_TYPING_STATE)
+                ?.takeIf { mPaneNoteToReopen != null || mLinkedNoteId != null }
+        }
+        intent.removeExtra(NoteEditorFragment.ARG_TYPING_STATE)
         mNavigationTagsStream = NavigationTagsStream(
             getTagsUseCase,
             lifecycleScope
@@ -484,6 +505,7 @@ class NotesActivity :
         super.onNewIntent(intent)
         intent.getStringExtra(KEY_OPEN_NOTE_ID)?.let {
             mLinkedNoteId = it
+            mTypingState = intent.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE)
             mKeepsNoteList = intent.getBooleanExtra(KEY_KEEP_NOTE_LIST, false)
         }
         checkForSharedContent(intent)
@@ -599,16 +621,22 @@ class NotesActivity :
             mLinkedNoteId = null
             mIsFirstNotePending = false
             SimplenoteLinkify.openNote(this, linkedNoteId, mKeepsNoteList)
+            // Set after the call, which drops what an earlier read was for.
+            mLinkedNoteBeingRead = linkedNoteId
         }
 
-        // Waits for the passcode like any note selected with one pane. A note from a link goes first.
+        // Waits for the passcode like any note selected with one pane. A note from a link has dropped it.
         val paneNoteId = mPaneNoteToReopen
         if (paneNoteId != null && !isUnlockPending() && !userAuthenticationIsInvalid()) {
             mPaneNoteToReopen = null
-            if (linkedNoteId == null) {
-                SimplenoteLinkify.openNote(this, paneNoteId, true)
-            }
+            openPaneNote(paneNoteId)
         }
+    }
+
+    private fun openPaneNote(noteId: String) {
+        SimplenoteLinkify.openNote(this, noteId, true)
+        // Set after the call, which drops what an earlier read was for.
+        mPaneNoteBeingRead = noteId
     }
 
     private fun showAlreadyLoggedInDialog() {
@@ -622,7 +650,8 @@ class NotesActivity :
             getString(
                 R.string.dialog_already_logged_in_message,
                 "<b>$email</b>"
-            )
+            ),
+            HtmlCompat.FROM_HTML_MODE_LEGACY
         )
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_already_logged_in_title)
@@ -858,6 +887,14 @@ class NotesActivity :
         super.onStop()
     }
 
+    // Above the drawer, which consumes the insets. They go on as they would without a listener.
+    private fun tellPaneAboutKeyboard() {
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, windowInsets ->
+            mNoteEditorFragment?.onKeyboardVisibilityReported(windowInsets.isVisible(WindowInsetsCompat.Type.ime()))
+            ViewCompat.onApplyWindowInsets(view, windowInsets)
+        }
+    }
+
     override fun onDestroy() {
         // A share whose note save had not landed loses its callback with this instance (and a
         // recreated instance does not re-run the share), so the editor will never open.
@@ -876,11 +913,18 @@ class NotesActivity :
         outState.putBoolean(STATE_NOTE_LIST_WIDGET_BUTTON_TAPPED, mHasTappedNoteListWidgetButton)
         outState.putBoolean(STATE_FIRST_NOTE_PENDING, mIsFirstNotePending)
         outState.putBoolean(STATE_LOGIN_SCREEN_OPEN, mIsLoginScreenOpen)
-        outState.putString(STATE_LINKED_NOTE_ID, mLinkedNoteId)
+        val linkedNoteId = mLinkedNoteId ?: mLinkedNoteBeingRead
+        val paneNoteId = mPaneNoteToReopen ?: mPaneNoteBeingRead
+        outState.putString(STATE_LINKED_NOTE_ID, linkedNoteId)
         outState.putBoolean(STATE_KEEP_NOTE_LIST, mKeepsNoteList)
+        outState.putString(STATE_WAITING_NOTE_ID, mSharedNote?.simperiumKey ?: paneNoteId)
         outState.putString(
             STATE_PANE_NOTE_ID,
-            mPaneNoteToReopen ?: mCurrentNote?.simperiumKey?.takeIf { mIsTwoPane }
+            (mNoteEditorFragment?.readingNoteKey ?: mCurrentNote?.simperiumKey)?.takeIf { mIsTwoPane }
+        )
+        outState.putBundle(
+            STATE_TYPING_STATE,
+            if (linkedNoteId != null || paneNoteId != null) mTypingState else mNoteEditorFragment?.typingState()
         )
         super.onSaveInstanceState(outState)
     }
@@ -1038,6 +1082,14 @@ class NotesActivity :
 
     // Returns whether the list should open its first note. Asking with notes in the list settles it.
     fun takePendingFirstNote(hasNotes: Boolean): Boolean {
+        if (isShareOnItsWay()) {
+            return false
+        }
+        // A note that waits for the unlock goes before the list's first one.
+        if (mPaneNoteToReopen != null) {
+            return false
+        }
+
         val isPending = mIsFirstNotePending
         if (hasNotes) {
             mIsFirstNotePending = false
@@ -1045,9 +1097,34 @@ class NotesActivity :
         return isPending
     }
 
+    // Keeps the read of a link's note, which opens it when it ends. Another link ends it, and so does a note the
+    // user taps, makes or shares, but not one that the list picks by itself, which would drop the link. They also
+    // end the wait of a note to reopen.
+    fun replaceLinkedNoteRead(read: Job?) {
+        mPaneNoteToReopen = null
+        mLinkedNoteRead?.cancel()
+        mLinkedNoteRead = read
+        mLinkedNoteBeingRead = null
+        mPaneNoteBeingRead = null
+    }
+
     // A note was opened or typed into. Neither the list being read nor the start's opens its first note over it.
     fun endListPick() {
         mIsFirstNotePending = false
+        mNoteListFragment?.endPick()
+        if (DisplayUtils.isTwoPane(this)) {
+            mSharedNote = null
+            mIsShareSuperseded = true
+        }
+    }
+
+    private fun isShareOnItsWay(): Boolean =
+        DisplayUtils.isTwoPane(this) && !mIsShareSuperseded && (mShareSaves > 0 || mSharedNote != null)
+
+    private fun onShareSaveStarted() {
+        mShareSaves++
+        mIsShareSuperseded = false
+        // A first note the list is about to open would go over the shared one.
         mNoteListFragment?.endPick()
     }
 
@@ -1181,13 +1258,15 @@ class NotesActivity :
                         // The exemption is for the shared note only: no named note, and none still waiting to open.
                         mLinkedNoteId = null
                         intent.removeExtra(KEY_OPEN_NOTE_ID)
-                        mShouldSelectNewNote = false
+                        mSharedNote = null
                         // No unlock screen comes up, so hide the list until the editor covers it.
                         setNoteListHidden(isPasscodeSet())
                     }
                 }
 
-                mShareSaves++
+                onShareSaveStarted()
+                // Not for a share that waited since a logout, which is older than any link being read.
+                replaceLinkedNoteRead(null)
                 mNotesActivityStreams!!.createNoteFromShare(text!!, ::onShareSaveFailed) { note ->
                     onSharedNoteCreated(note)
                     onShareSaved()
@@ -1267,7 +1346,7 @@ class NotesActivity :
             return
         }
 
-        mShareSaves++
+        onShareSaveStarted()
         mNotesActivityStreams!!.createNotesFromPendingShares(pendingShareStore) { notes, hasFailed ->
             repeat(notes.size) { AnalyticsTracker.track(LIST_NOTE_CREATED, CATEGORY_NOTE, "external_share") }
             if (hasFailed) {
@@ -1289,6 +1368,10 @@ class NotesActivity :
 
     private fun onShareSaved() {
         mShareSaves--
+        // No shared note is coming after all, so the list gets to open its first one.
+        if (DisplayUtils.isTwoPane(this) && mShareSaves == 0 && mSharedNote == null && mIsFirstNotePending) {
+            mNoteListFragment?.refreshList()
+        }
         if (isLoginRejected()) {
             onLoginRejected()
         }
@@ -1304,8 +1387,11 @@ class NotesActivity :
     }
 
     private fun selectSharedNote(note: Note) {
+        if (DisplayUtils.isTwoPane(this) && mIsShareSuperseded) {
+            return
+        }
         setCurrentNote(note)
-        mShouldSelectNewNote = true
+        mSharedNote = note
 
         // The legacy creation finished before onResume picked the selection flag up; when the
         // asynchronous save lands after onResume has already run, the selection happens here.
@@ -1320,15 +1406,17 @@ class NotesActivity :
         if (!DisplayUtils.isTwoPane(this) && isUnlockPending() && !mIsShareLockExemptionPending) {
             return
         }
-        val currentNote = mCurrentNote
-        if (currentNote != null && mShouldSelectNewNote) {
+        val note = mSharedNote
+        if (note != null) {
             onNoteSelected(
-                currentNote.simperiumKey,
+                note.simperiumKey,
                 null,
-                currentNote.isMarkdownEnabled,
-                currentNote.isPreviewEnabled
+                note.isMarkdownEnabled,
+                note.isPreviewEnabled
             )
-            mShouldSelectNewNote = false
+            mSharedNote = null
+            // This opened the share itself, not a note the user chose, so a second share on its way may follow.
+            mIsShareSuperseded = false
 
             if (DisplayUtils.isTwoPane(this)) {
                 // Rotated into the tablet's two-pane layout during the save: the note opens in
@@ -1342,6 +1430,8 @@ class NotesActivity :
                 }
             } else {
                 mIsShareLockExemptionPending = false
+                // Its editor has the note now. Here it would be the pane's note as soon as there is a pane.
+                mCurrentNote = null
             }
         }
     }
@@ -1763,11 +1853,15 @@ class NotesActivity :
         if (!list.isSearching || searchMenuItem.isActionViewExpanded) return
 
         val query = mEmptiedSearchQuery ?: list.searchQuery
-        mIsRestoringSearch = true
-        searchMenuItem.expandActionView()
-        mIsRestoringSearch = false
-        mSearchView?.setQuery(query, false)
-        mSearchView?.clearFocus()
+        val openSearch = {
+            mIsRestoringSearch = true
+            searchMenuItem.expandActionView()
+            mIsRestoringSearch = false
+            mSearchView?.setQuery(query, false)
+            mSearchView?.clearFocus()
+            Unit
+        }
+        mNoteEditorFragment?.keepTypingDuring(openSearch) ?: openSearch()
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -1912,7 +2006,8 @@ class NotesActivity :
                     "<font color=\"%s\">%s</font>",
                     hintHexColor,
                     TextUtils.htmlEncode(hintText)
-                )
+                ),
+                HtmlCompat.FROM_HTML_MODE_LEGACY
             )
         )
     }
@@ -2068,6 +2163,8 @@ class NotesActivity :
         activityOptions: ActivityOptionsCompat?
     ) {
         endListPick()
+        val typingState = mTypingState
+        mTypingState = null
 
         if (!DisplayUtils.isTwoPane(this)) {
             // Launch the editor activity
@@ -2080,12 +2177,15 @@ class NotesActivity :
                 arguments.putString(NoteEditorFragment.ARG_MATCH_OFFSETS, matchOffsets)
             }
 
+            arguments.putBundle(NoteEditorFragment.ARG_TYPING_STATE, typingState)
+
             val editNoteIntent = Intent(this, NoteEditorActivity::class.java)
             editNoteIntent.putExtras(arguments)
 
             mEditNoteLauncher.launch(editNoteIntent, activityOptions)
         } else {
             mNoteEditorFragment!!.removeScrollListener()
+            mNoteEditorFragment!!.takeOverTyping(noteID, typingState)
             mNoteEditorFragment!!.setNote(noteID, matchOffsets)
             getNoteListFragment().setNoteSelected(noteID)
             setMarkdownShowing(isPreviewEnabled && matchOffsets == null)
@@ -2244,6 +2344,7 @@ class NotesActivity :
                 val selectedNoteId = data.getStringExtra(Simplenote.SELECTED_NOTE_ID)
                 val isPreviewEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false)
                 val isMarkdownEnabled = data.getBooleanExtra(NoteEditorFragment.ARG_MARKDOWN_ENABLED, false)
+                mTypingState = data.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE)
                 onNoteSelected(selectedNoteId, null, isMarkdownEnabled, isPreviewEnabled, null)
 
                 // Relaunch shortcut dialog if it was showing in editor (Chrome OS).
@@ -2331,6 +2432,8 @@ class NotesActivity :
         }
         mIsTwoPane = isTwoPane
         mIsShowingMarkdown = false
+        // Before the pane goes. Without one, keep what an editor above handed over.
+        mNoteEditorFragment?.let { mTypingState = it.typingState() }
 
         if (isTwoPane) {
             // Entering two-pane mode: attach the editor pane alongside the list.
@@ -2347,7 +2450,8 @@ class NotesActivity :
             }
             updatePaneLayoutParams()
 
-            val currentNote = mCurrentNote
+            // A share's note that waits to be opened is left to onResume, which also ends its lock exemption.
+            val currentNote = mCurrentNote.takeIf { mSharedNote == null }
             if (currentNote != null) {
                 onNoteSelected(
                     currentNote.simperiumKey,
@@ -2364,6 +2468,8 @@ class NotesActivity :
         } else {
             // Leaving two-pane mode: close history sheet and save edits before tearing down the pane.
             val noteToOpen = mCurrentNote
+            // The note asked for, while mCurrentNote is still the one being left.
+            val readingKey = mNoteEditorFragment?.readingNoteKey
             mNoteEditorFragment?.closeHistory()
             mNoteEditorFragment?.saveNoteNow()
 
@@ -2398,8 +2504,11 @@ class NotesActivity :
             }
 
             // Go to NoteEditorActivity if a note was selected when shrinking below two-pane width.
-            if (noteToOpen != null) {
-                onNoteSelected(
+            when {
+                // A note that waits to be opened is left to onResume, or it would open twice.
+                mSharedNote != null || mPaneNoteToReopen != null -> Unit
+                readingKey != null && readingKey != noteToOpen?.simperiumKey -> openPaneNote(readingKey)
+                noteToOpen != null -> onNoteSelected(
                     noteToOpen.simperiumKey,
                     null,
                     noteToOpen.isMarkdownEnabled,
@@ -2732,6 +2841,8 @@ class NotesActivity :
         private const val STATE_LINKED_NOTE_ID = "STATE_LINKED_NOTE_ID"
         private const val STATE_KEEP_NOTE_LIST = "STATE_KEEP_NOTE_LIST"
         private const val STATE_PANE_NOTE_ID = "STATE_PANE_NOTE_ID"
+        private const val STATE_WAITING_NOTE_ID = "STATE_WAITING_NOTE_ID"
+        private const val STATE_TYPING_STATE = "STATE_TYPING_STATE"
         private const val STATE_LOGIN_SCREEN_OPEN = "STATE_LOGIN_SCREEN_OPEN"
 
         // Menu drawer

@@ -2,9 +2,11 @@ package com.automattic.simplenote
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -13,6 +15,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.Simplenote.Companion.SCROLL_POSITION_PREFERENCES
 import com.automattic.simplenote.databinding.FragmentNoteErrorBinding
 import com.automattic.simplenote.databinding.FragmentNoteMarkdownBinding
@@ -26,6 +29,8 @@ import com.automattic.simplenote.utils.ContextUtils
 import com.automattic.simplenote.utils.InNoteFindController
 import com.automattic.simplenote.utils.NetworkUtils
 import com.automattic.simplenote.utils.NoteUtils
+import com.automattic.simplenote.utils.PreviewFindViewport
+import com.automattic.simplenote.utils.ScrollPositionKeeper
 import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.ThemeUtils
 import com.automattic.simplenote.utils.markdown.PreviewWebViewClient
@@ -59,20 +64,35 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
                     "<meta name=\"viewport\" content=\"width=device-width,minimum-scale=1,initial-scale=1\">\n" +
                     cssContent + "</head><body>"
 
-            val flavour = SimplenoteMarkdownFlavorDescriptor()
             val normalizedContent = sourceContent.replace("\r\n", "\n").replace('\r', '\n')
-            val parsedTree = MarkdownParser(flavour).buildMarkdownTreeFromString(normalizedContent)
-            var parsedMarkdown = HtmlGenerator(normalizedContent, parsedTree, flavour).generateHtml()
+            // The library can fail on text nested very deeply, or on one its own checks reject.
+            val html = try {
+                markdownToHtml(normalizedContent)
+            } catch (exception: Exception) {
+                asPlainText(normalizedContent, exception)
+            } catch (error: StackOverflowError) {
+                asPlainText(normalizedContent, error)
+            }
+
+            return header + "<div class=\"note-detail-markdown\">" + html + "</div></body></html>"
+        }
+
+        private fun markdownToHtml(content: String): String {
+            val flavour = SimplenoteMarkdownFlavorDescriptor()
+            val parsedTree = MarkdownParser(flavour).buildMarkdownTreeFromString(content)
 
             // Set auto alignment for lists, tables, and quotes based on language of start.
-            parsedMarkdown = parsedMarkdown
+            return HtmlGenerator(content, parsedTree, flavour).generateHtml()
                 .replace("<ol>", "<ol dir=\"auto\">")
                 .replace("<ul>", "<ul dir=\"auto\">")
                 .replace("<table>", "<table dir=\"auto\">")
                 .replace("<blockquote>", "<blockquote dir=\"auto\">")
+        }
 
-            return header + "<div class=\"note-detail-markdown\">" + parsedMarkdown +
-                    "</div></body></html>"
+        private fun asPlainText(content: String, failure: Throwable): String {
+            Log.e(Simplenote.TAG, "Unable to convert Markdown", failure)
+            val escaped = content.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            return "<p dir=\"auto\" style=\"white-space: pre-wrap; overflow-wrap: anywhere\">$escaped</p>"
         }
     }
 
@@ -88,6 +108,8 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
     private var mPreferences: SharedPreferences? = null
     private var mCss: String? = null
     private var mMarkdown: WebView? = null
+    private var mFindViewport: PreviewFindViewport? = null
+    private var mScrollKeeper: ScrollPositionKeeper? = null
     private var mIsResumed = false
     private var mRenderJob: Job? = null
     private var mLastRenderedInput: Pair<String, String>? = null
@@ -118,12 +140,22 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
         if (BrowserUtils.isWebViewInstalled(requireContext())) {
             val markdownBinding = FragmentNoteMarkdownBinding.inflate(inflater, container, false)
             layout = markdownBinding.root
-            markdownBinding.root.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                mNote?.let { note ->
-                    mPreferences?.edit()?.putInt(note.simperiumKey, scrollY)?.apply()
-                }
-            }
+            // While a find scrolls the page itself, the outer scroll stays at the top, which is not to be saved.
+            val scrollKeeper = ScrollPositionKeeper(
+                markdownBinding.root,
+                { markdownBinding.root.scrollTo(0, it) },
+                { mFindViewport?.isOn == true },
+                ::saveScrollPosition
+            )
+            scrollKeeper.listen()
+            mScrollKeeper = scrollKeeper
             mMarkdown = markdownBinding.markdown
+            mFindViewport = PreviewFindViewport(
+                markdownBinding.markdown,
+                markdownBinding.root,
+                ::saveScrollPosition,
+                onTouched = scrollKeeper::cancel
+            )
 
             val delay = requireContext().resources.getInteger(android.R.integer.config_mediumAnimTime).toLong()
             mMarkdown?.turnOffLocalAccess()
@@ -132,9 +164,10 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
                     super.onPageFinished(view, url)
 
                     Handler(Looper.getMainLooper()).postDelayed({
-                        mNote?.let { note ->
+                        // A find scrolls to its match, which the saved position would undo.
+                        mNote?.takeUnless { mFindViewport?.isOn == true }?.let { note ->
                             note.simperiumKey?.let { key ->
-                                markdownBinding.root.smoothScrollTo(0, mPreferences?.getInt(key, 0) ?: 0)
+                                scrollKeeper.restore(mPreferences?.getInt(key, 0) ?: 0, waitsForContent = true)
                             }
                         }
                     }, delay)
@@ -154,6 +187,17 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
         return layout
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+
+        // A shorter window, or wider lines, can have clamped the view short of where it was. The saved position
+        // can since have been written by the Edit tab.
+        val position = mScrollKeeper?.lastPosition ?: return
+        if (mFindViewport?.isOn != true) {
+            mScrollKeeper?.restore(position, waitsForContent = true)
+        }
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
         mIsResumed = false
@@ -164,7 +208,17 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
         if (::mNoteEditorStreams.isInitialized) {
             mNoteEditorStreams.stopChangeCollection()
         }
+        mScrollKeeper?.stop()
+        mScrollKeeper = null
+        mFindViewport?.destroy()
+        mFindViewport = null
         mMarkdown = null
+    }
+
+    private fun saveScrollPosition(scrollY: Int) {
+        mNote?.let { note ->
+            mPreferences?.edit()?.putInt(note.simperiumKey, scrollY)?.apply()
+        }
     }
 
     override fun onDestroy() {
@@ -305,6 +359,8 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
                 return@launch
             }
             mLastRenderedInput = input
+            // A new page starts at full height, and the find run on it anew takes it from there.
+            mFindViewport?.exit()
             markdown.loadDataWithBaseURL(null, formattedContent, "text/html", "utf-8", null)
         }
     }
@@ -316,10 +372,11 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
             return
         }
         webView.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
-            if (isDoneCounting) {
+            if (isDoneCounting && mFindViewport?.onFindResult(activeMatchOrdinal, numberOfMatches) != false) {
                 onResults(activeMatchOrdinal, numberOfMatches)
             }
         }
+        mFindViewport?.onSearch()
         webView.findAllAsync(query)
     }
 
@@ -330,5 +387,6 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
     override fun clearPreviewFindMatches() {
         mMarkdown?.setFindListener(null)
         mMarkdown?.clearMatches()
+        mFindViewport?.exit()
     }
 }

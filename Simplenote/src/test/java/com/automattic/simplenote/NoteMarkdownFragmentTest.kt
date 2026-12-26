@@ -443,4 +443,21 @@ class NoteMarkdownFragmentTest {
 
         override fun saveImportedNote(note: Note) = error("unused")
     }
+
+    // The library walks the text recursively, once for each level.
+    @Test
+    fun textNestedTooDeeplyToConvertIsShownAsItIs() {
+        var html = ""
+        var failure: Throwable? = null
+        val thread = Thread(null, {
+            html = NoteMarkdownFragment.getMarkdownFormattedContent("", ">".repeat(5_000) + " a <b> & c")
+        }, "small-stack", 256L * 1024)
+        thread.setUncaughtExceptionHandler { _, exception -> failure = exception }
+        thread.start()
+        thread.join()
+
+        assertNull(failure)
+        assertTrue(html.contains("&gt;&gt; a &lt;b&gt; &amp; c"))
+        assertFalse(html.contains("<b>"))
+    }
 }

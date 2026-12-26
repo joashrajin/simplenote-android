@@ -2,6 +2,7 @@
 
 <androidx.core.widget.NestedScrollView
     xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:clipToPadding="false"
     android:layout_height="match_parent"
     android:layout_width="match_parent"
@@ -9,11 +10,20 @@
     android:scrollbars="vertical"
     android:scrollbarStyle="outsideOverlay">
 
-    <WebView
-        android:id="@+id/markdown"
+    <!-- A scroll view measures its own child to any height. A find gives the WebView a height, which holds here.
+         Without one the page is meant to be as tall as its content, so lint's warning about that doesn't apply. -->
+    <FrameLayout
         android:layout_height="wrap_content"
-        android:layout_width="match_parent"
-        android:scrollbars="none">
-    </WebView>
+        android:layout_width="match_parent">
+
+        <WebView
+            android:id="@+id/markdown"
+            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:scrollbars="none"
+            tools:ignore="WebViewLayout">
+        </WebView>
+
+    </FrameLayout>
 
 </androidx.core.widget.NestedScrollView>

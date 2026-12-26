@@ -157,6 +157,8 @@ class AccountRepositoryTest {
     fun logoutFinishesAfterTheCallerIsCancelled() = runTest {
         val tokenStore = mock<WordPressTokenStore>()
         whenever(tokenStore.clearTokenWithRetry()).thenReturn(true)
+        val login = preferencesWith(editor())
+        whenever(context.getSharedPreferences("simperium", Context.MODE_PRIVATE)).thenReturn(login)
         val scrollPreferences = preferencesWith(editor())
         val syncPreferences = preferencesWith(editor())
         whenever(context.getSharedPreferences(Simplenote.SCROLL_POSITION_PREFERENCES, Context.MODE_PRIVATE))

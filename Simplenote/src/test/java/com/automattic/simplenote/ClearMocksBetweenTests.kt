@@ -21,12 +21,16 @@ import org.robolectric.pluginapi.TestEnvironmentLifecyclePlugin
  * SystemClock reset between tests. When an earlier test advances the clock by 25+ seconds and a later test starts a
  * smooth scroll (e.g. ViewPager2 / RecyclerView), a stale lastReportedTimeMillis causes the animation to spin the
  * looper forward until uptimeMillis catches up to the previous test's timestamp.
+ *
+ * The night mode itself is static too. A test that shows a screen under the light or dark setting leaves it on, and
+ * the "night" and "notnight" qualifiers of a later test would then have no effect.
  */
 class ClearMocksBetweenTests : TestEnvironmentLifecyclePlugin {
     override fun onSetupApplicationState() {
         Mockito.framework().clearInlineMocks()
         clearAppCompatActivityDelegates()
         clearAnimationUtilsState()
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
     }
 
     private fun clearAnimationUtilsState() {

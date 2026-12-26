@@ -3,6 +3,7 @@ package com.automattic.simplenote
 import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
+import android.text.TextWatcher
 import android.text.style.URLSpan
 import android.view.ActionMode
 import android.view.KeyEvent
@@ -12,6 +13,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.SeekBar
 import androidx.appcompat.widget.SearchView
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
@@ -21,13 +24,16 @@ import com.automattic.simplenote.repositories.NotesRepository
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.search.NoteFilter
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.SimplenoteLinkify
 import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.utils.TagsAdapter
 import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.google.android.material.navigation.NavigationView
 import com.simperium.client.Ghost
 import com.simperium.client.GhostStorageProvider
+import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
@@ -38,6 +44,10 @@ import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.CALLS_REAL_METHODS
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.mockStatic
+import org.mockito.Mockito.`when`
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -46,6 +56,10 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
+import org.wordpress.passcodelock.AbstractAppLock
+import org.wordpress.passcodelock.AppLockManager
+import org.wordpress.passcodelock.DefaultAppLock
+import org.wordpress.passcodelock.PasscodeUnlockActivity
 import java.time.Duration
 import java.util.Calendar
 
@@ -65,6 +79,7 @@ import java.util.Calendar
 class NotesActivityTabletResumeSelectionTest {
     private lateinit var application: Simplenote
     private lateinit var controller: ActivityController<NotesActivity>
+    private var previousLock: AbstractAppLock? = null
 
     @Before
     fun storeNotes() {
@@ -94,6 +109,7 @@ class NotesActivityTabletResumeSelectionTest {
     @After
     fun closeNotes() {
         runCatching { controller.pause().stop().destroy() }
+        previousLock?.let { AppLockManager.getInstance().setCurrentAppLock(it) }
     }
 
     @Test
@@ -104,6 +120,585 @@ class NotesActivityTabletResumeSelectionTest {
         assertEquals(FIRST_KEY, activatedKey())
         assertEquals(FIRST_KEY, paneKey())
         assertEquals(FIRST_CONTENT, paneText())
+    }
+
+    // The first note's read can end after the shared note's, and the pane then shows the first note.
+    @Test
+    fun aShareThatStartsTheAppOpensInThePane() {
+        val shareIsStored = CompletableDeferred<Unit>()
+        val firstLoad = CompletableDeferred<Unit>()
+        startWithShare(shareIsStored, mapOf(FIRST_KEY to firstLoad))
+        waitUntil("the list is read") { listKeys().size == 3 }
+        settle()
+
+        shareIsStored.complete(Unit)
+        waitForThePaneAndTheList(SHARED)
+        firstLoad.complete(Unit)
+        settle()
+
+        assertThePaneShows(SHARED)
+    }
+
+    @Test
+    fun aShareOverAnOpenNoteListOpensInThePane() {
+        openNotes()
+        val firstController = controller
+        firstController.pause()
+        val shareIsStored = CompletableDeferred<Unit>()
+        val firstLoad = CompletableDeferred<Unit>()
+
+        startWithShare(shareIsStored, mapOf(FIRST_KEY to firstLoad))
+        waitUntil("the list is read") { listKeys().size == 3 }
+        settle()
+        shareIsStored.complete(Unit)
+        waitForThePaneAndTheList(SHARED)
+        firstLoad.complete(Unit)
+        settle()
+
+        assertThePaneShows(SHARED)
+        firstController.stop().destroy()
+    }
+
+    // E.g. the screen went off, or the passcode screen came up, before the note was stored.
+    @Test
+    fun aShareStoredWhileTheScreenIsPausedOpensInThePaneOnReturn() {
+        val shareIsStored = CompletableDeferred<Unit>()
+        val firstLoad = CompletableDeferred<Unit>()
+        startWithShare(shareIsStored, mapOf(FIRST_KEY to firstLoad))
+        controller.pause()
+        waitUntil("the list is read") { listKeys().size == 3 }
+        settle()
+
+        shareIsStored.complete(Unit)
+        settle()
+        firstLoad.complete(Unit)
+        settle()
+        controller.resume()
+        settle()
+
+        assertThePaneShows(SHARED)
+    }
+
+    @Test
+    fun aShareThroughANewIntentReplacesThePaneNote() {
+        openNotes()
+        selectInList(SECOND_KEY)
+
+        controller.pause()
+        controller.newIntent(shareIntent())
+        controller.resume()
+        waitForThePaneAndTheList(SHARED)
+        settle()
+
+        assertThePaneShows(SHARED)
+    }
+
+    @Test
+    fun aNoteOpenedWhileTheShareIsBeingStoredStaysInThePane() {
+        val shareIsStored = CompletableDeferred<Unit>()
+        startWithShare(shareIsStored)
+        waitUntil("the list is read") { listKeys().size == 3 }
+        settle()
+        selectInList(SECOND_KEY)
+
+        shareIsStored.complete(Unit)
+        waitUntil("the shared note is listed") { listKeys().size == 4 }
+        settle()
+
+        assertEquals(SECOND_KEY, paneKey())
+        assertEquals(SECOND_KEY, activatedKey())
+        assertEquals(SECOND_CONTENT, paneText())
+    }
+
+    @Test
+    fun aShareIsNotReplacedByTheFirstNoteOfAListPickedBeforeIt() {
+        val shareIsStored = CompletableDeferred<Unit>()
+        startWithShare(shareIsStored, intent = Intent(application, NotesActivity::class.java))
+        waitUntil("the pane shows the first note") { paneText() == FIRST_CONTENT }
+        settle()
+
+        // As a drawer pick does, with the share arriving before the picked list.
+        noteListFragment().refreshListFromNavSelect()
+        controller.newIntent(shareIntent())
+        settle()
+        shareIsStored.complete(Unit)
+        waitUntil("the shared note is listed") { listKeys().size == 4 }
+        settle()
+
+        assertThePaneShows(SHARED)
+    }
+
+    @Test
+    fun aShareStoredWhilePausedOpensEvenIfATappedNoteIsReadAfterIt() {
+        openNotes()
+        val secondLoad = CompletableDeferred<Unit>()
+        holdPaneLoads(mapOf(SECOND_KEY to secondLoad))
+        tapInList(SECOND_KEY)
+        controller.pause()
+        controller.newIntent(shareIntent())
+        settle()
+
+        secondLoad.complete(Unit)
+        settle()
+        controller.resume()
+        waitForThePaneAndTheList(SHARED)
+        settle()
+
+        assertThePaneShows(SHARED)
+    }
+
+    @Test
+    fun aShareThatCannotBeStoredLeavesTheFirstNoteToOpen() {
+        val shareIsStored = CompletableDeferred<Unit>()
+        startWithShare(shareIsStored)
+        waitUntil("the list is read") { listKeys().size == 3 }
+        settle()
+
+        shareIsStored.completeExceptionally(IllegalStateException("The store is full"))
+
+        waitUntil("the pane shows the first note") { paneKey() == FIRST_KEY && activatedKey() == FIRST_KEY }
+    }
+
+    @Test
+    fun anEarlierTapThatIsReadLastDoesNotReplaceTheLaterOne() {
+        openNotes()
+        val secondLoad = CompletableDeferred<Unit>()
+        holdPaneLoads(mapOf(SECOND_KEY to secondLoad))
+        tapInList(SECOND_KEY)
+        tapInList(THIRD_KEY)
+        waitUntil("the pane shows the third note") { paneKey() == THIRD_KEY && paneText() == THIRD_CONTENT }
+
+        secondLoad.complete(Unit)
+        settle()
+
+        assertThePaneShows(THIRD_CONTENT)
+        assertEquals(1, paneWatchers())
+    }
+
+    @Test
+    fun aFirstNoteThatIsReadLateDoesNotReplaceATappedNote() {
+        val firstLoad = CompletableDeferred<Unit>()
+        controller = Robolectric.buildActivity(NotesActivity::class.java)
+        holdPaneLoadsFromTheStart(mapOf(FIRST_KEY to firstLoad))
+        controller.setup()
+        waitUntil("the list is read") { listKeys().size == 3 }
+        settle()
+        tapInList(SECOND_KEY)
+        waitUntil("the pane shows the second note") { paneText() == SECOND_CONTENT }
+
+        firstLoad.complete(Unit)
+        settle()
+
+        assertThePaneShows(SECOND_CONTENT)
+    }
+
+    // No newer read cancels this one: it checks for itself that the pane still shows its note.
+    @Test
+    fun theReadOnReturnThatEndsLastDoesNotReplaceATappedNote() {
+        openNotes()
+        val readOnReturn = CompletableDeferred<Unit>()
+        holdPaneLoads(mapOf(FIRST_KEY to readOnReturn))
+        controller.pause()
+        val changed = application.mBuckets.notes.get(FIRST_KEY)
+        changed.content = FIRST_CONTENT + TYPED
+        changed.save()
+        waitUntil("the change is stored") { storedContent(FIRST_KEY) == FIRST_CONTENT + TYPED }
+        controller.resume()
+        idle()
+        tapInList(SECOND_KEY)
+        waitUntil("the pane shows the second note") { paneText() == SECOND_CONTENT }
+
+        readOnReturn.complete(Unit)
+        settle()
+
+        assertThePaneShows(SECOND_CONTENT)
+    }
+
+    @Test
+    fun typingRightAfterASecondTapStaysInTheSecondNoteTapped() {
+        openNotes()
+        val secondLoad = CompletableDeferred<Unit>()
+        holdPaneLoads(mapOf(SECOND_KEY to secondLoad))
+        tapInList(SECOND_KEY)
+        tapInList(THIRD_KEY)
+        waitUntil("the pane shows the third note") { paneKey() == THIRD_KEY && paneText() == THIRD_CONTENT }
+        typeInPane(TYPED)
+
+        secondLoad.complete(Unit)
+
+        assertEquals(THIRD_CONTENT + TYPED, settledStoredContent(THIRD_KEY))
+        assertEquals(THIRD_CONTENT + TYPED, paneText())
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun typingWhileTheNextNoteIsReadIsSavedToTheNoteBeingLeft() {
+        openNotes()
+        val secondLoad = CompletableDeferred<Unit>()
+        holdPaneLoads(mapOf(SECOND_KEY to secondLoad))
+        tapInList(SECOND_KEY)
+        typeInPane(TYPED)
+
+        tapInList(THIRD_KEY)
+        waitUntil("the pane shows the third note") { paneKey() == THIRD_KEY && paneText() == THIRD_CONTENT }
+        secondLoad.complete(Unit)
+
+        assertEquals(FIRST_CONTENT + TYPED, settledStoredContent(FIRST_KEY))
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+        assertEquals(THIRD_CONTENT, storedContent(THIRD_KEY))
+        assertEquals(THIRD_CONTENT, paneText())
+    }
+
+    @Test
+    fun typingWhileTheNextNoteIsReadIsSavedWhenTheScreenIsLeft() {
+        openNotes()
+        holdPaneLoads(mapOf(SECOND_KEY to CompletableDeferred()))
+        tapInList(SECOND_KEY)
+        typeInPane(TYPED)
+
+        controller.pause().stop()
+
+        assertEquals(FIRST_CONTENT + TYPED, settledStoredContent(FIRST_KEY))
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun aPaneClearedWhileANoteIsReadStaysEmpty() {
+        openNotes()
+        val secondLoad = CompletableDeferred<Unit>()
+        holdPaneLoads(mapOf(SECOND_KEY to secondLoad))
+        tapInList(SECOND_KEY)
+        typeInPane(TYPED)
+
+        controller.get().showDetailPlaceholder()
+        secondLoad.complete(Unit)
+        settle()
+
+        assertEquals(true, pane().isPlaceholderVisible())
+        assertEquals(null, paneKey())
+        assertEquals("", paneText())
+        assertEquals(false, ReflectionHelpers.getField<Boolean>(pane(), "mIsLoadingNote"))
+        assertEquals(null, ReflectionHelpers.getField<String?>(pane(), "mReadingNoteKey"))
+        assertEquals(1, paneWatchers())
+        assertEquals(FIRST_CONTENT + TYPED, storedContent(FIRST_KEY))
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun aRebuiltPanesCursorDoesNotGoToANoteTappedWhileItIsRead() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        ReflectionHelpers.getField<EditText>(pane(), "mContentEditText").setSelection(5)
+        val savedState = Bundle()
+        controller.pause().stop().saveInstanceState(savedState).destroy()
+        settle()
+        controller = Robolectric.buildActivity(NotesActivity::class.java)
+        holdPaneLoadsFromTheStart(mapOf(SECOND_KEY to CompletableDeferred()))
+        controller.create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
+        waitUntil("the list is read") { listKeys().size == 3 }
+        settle()
+
+        tapInList(THIRD_KEY)
+        waitUntil("the pane shows the third note") { paneText() == THIRD_CONTENT }
+
+        // Not the 5 saved for the second note.
+        assertEquals(0, paneCursor())
+    }
+
+    @Test
+    fun aLinkedNoteThatIsReadLateDoesNotReplaceANewNote() {
+        openNotes()
+        val linkedRead = openHeldLink(SECOND_KEY)
+        noteListFragment().addNote(TYPED)
+        settle()
+
+        linkedRead.complete(Unit)
+        settle()
+
+        assertThePaneShows(TYPED)
+    }
+
+    @Test
+    fun aLinkedNoteThatIsReadLateDoesNotReplaceASharedNote() {
+        openNotes()
+        val linkedRead = openHeldLink(SECOND_KEY)
+        controller.newIntent(shareIntent())
+        waitForThePaneAndTheList(SHARED)
+
+        linkedRead.complete(Unit)
+        settle()
+
+        assertThePaneShows(SHARED)
+    }
+
+    @Test
+    fun aLinkedNoteStillOpensAfterTheListPicksANoteByItself() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        val linkedRead = openHeldLink(THIRD_KEY)
+        noteListFragment().refreshListFromNavSelect()
+        waitUntil("the list's first note is picked") { paneText() == FIRST_CONTENT }
+
+        linkedRead.complete(Unit)
+        waitUntil("the pane shows the linked note") { paneText() == THIRD_CONTENT }
+        settle()
+
+        assertThePaneShows(THIRD_CONTENT)
+    }
+
+    @Test
+    fun typingWhileANoteIsReadStaysWhenTheNoteBeingLeftIsAskedForAgain() {
+        openNotes()
+        val secondLoad = CompletableDeferred<Unit>()
+        holdPaneLoads(mapOf(SECOND_KEY to secondLoad))
+        tapInList(SECOND_KEY)
+        typeInPane(TYPED)
+
+        tapInList(FIRST_KEY)
+        settle()
+        secondLoad.complete(Unit)
+
+        assertEquals(FIRST_CONTENT + TYPED, settledStoredContent(FIRST_KEY))
+        assertEquals(FIRST_CONTENT + TYPED, paneText())
+        assertEquals(SECOND_CONTENT, storedContent(SECOND_KEY))
+    }
+
+    @Test
+    fun aLinkedNoteThatIsReadLateDoesNotReplaceATappedNote() {
+        openNotes()
+        val linkedRead = openHeldLink(SECOND_KEY)
+        tapInList(THIRD_KEY)
+        waitUntil("the pane shows the third note") { paneText() == THIRD_CONTENT }
+
+        linkedRead.complete(Unit)
+        settle()
+
+        assertThePaneShows(THIRD_CONTENT)
+    }
+
+    // E.g. a fold that opens and shuts again faster than the note is read.
+    @Test
+    fun aPaneRebuiltAgainBeforeItsNoteIsReadStillOpensIt() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        reopenAfterProcessDeath("+land", heldPaneLoads = mapOf(SECOND_KEY to CompletableDeferred()))
+
+        reopenAfterProcessDeath("+land")
+
+        assertThePaneShows(SECOND_CONTENT)
+    }
+
+    @Test
+    fun aRebuiltPaneOpensTheNoteThatWasBeingReadInsteadOfTheOneShown() {
+        openNotes()
+        holdPaneLoads(mapOf(SECOND_KEY to CompletableDeferred()))
+        tapInList(SECOND_KEY)
+
+        reopenAfterProcessDeath("+land")
+
+        assertThePaneShows(SECOND_CONTENT)
+    }
+
+    @Test
+    fun aLinkedNoteStillOpensWithItsCursorAfterARebuildBeforeItWasRead() {
+        val typing = Bundle()
+        val position = NoteEditorTypingState.Position(SECOND_CONTENT, 5)
+        NoteEditorTypingState(SECOND_KEY, true, false, position, position).writeTo(typing)
+        val intent = Intent(application, NotesActivity::class.java)
+            .putExtra(NotesActivity.KEY_OPEN_NOTE_ID, SECOND_KEY)
+            .putExtra(NoteEditorFragment.ARG_TYPING_STATE, typing)
+        controller = Robolectric.buildActivity(NotesActivity::class.java, intent)
+        whileLinkReadsAreHeld(CompletableDeferred()) { controller.setup() }
+        waitUntil("the list is read") { listKeys().size == 3 }
+        settle()
+
+        reopenAfterProcessDeath("+land")
+
+        assertThePaneShows(SECOND_CONTENT)
+        assertEquals(5, paneCursor())
+    }
+
+    @Test
+    fun theNoteOfAPaneRebuiltAsOnePaneStillOpensAfterAnotherRebuild() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        val content = ReflectionHelpers.getField<EditText>(pane(), "mContentEditText")
+        content.requestFocus()
+        content.setSelection(5)
+        whileLinkReadsAreHeld(CompletableDeferred()) { reopenAfterProcessDeath(ONE_PANE) }
+
+        reopenAfterProcessDeath(ONE_PANE)
+
+        val opened = shadowOf(controller.get()).nextStartedActivity
+        assertEquals(SECOND_KEY, opened?.getStringExtra(NoteEditorFragment.ARG_ITEM_ID))
+        assertNotNull(opened?.getBundleExtra(NoteEditorFragment.ARG_TYPING_STATE))
+    }
+
+    @Test
+    fun theNoteOfAPaneRebuiltAsOnePaneIsNotOpenedAgainByAnotherRebuild() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        reopenAfterProcessDeath(ONE_PANE)
+        assertNotNull(shadowOf(controller.get()).nextStartedActivity)
+
+        reopenAfterProcessDeath(ONE_PANE)
+
+        assertEquals(null, shadowOf(controller.get()).nextStartedActivity)
+    }
+
+    @Test
+    fun aSharedNoteWaitingWhenTheWindowLosesThePaneIsOpenedOnce() {
+        startWithShareStoredWhilePaused()
+
+        resizeWithoutResume(ONE_PANE)
+        controller.resume()
+        settle()
+
+        assertEquals(1, openedNotes().size)
+    }
+
+    @Test
+    fun aSharedNoteWaitingWhenTheWindowGetsASecondPaneStillAsksForThePasscode() {
+        val lock = PasscodeLock()
+        usePasscode(lock)
+        RuntimeEnvironment.setQualifiers(ONE_PANE)
+        startWithShareStoredWhilePaused()
+
+        resizeWithoutResume("large-land")
+        controller.resume()
+        settle()
+
+        val unlockScreen = PasscodeUnlockActivity::class.java.name
+        assertEquals(listOf(unlockScreen), startedActivities().map { it.component?.className })
+        assertEquals(emptyList<String>(), lock.getExemptActivities().toList())
+        assertEquals(SHARED, paneText())
+    }
+
+    @Test
+    fun aPaneThatGoesWhileItReadsANoteLeavesThatNoteOpen() {
+        openNotes()
+        holdPaneLoads(mapOf(SECOND_KEY to CompletableDeferred()))
+        tapInList(SECOND_KEY)
+
+        resizeWithoutResume(ONE_PANE)
+        settle()
+
+        assertEquals(listOf(SECOND_KEY), openedNotes())
+    }
+
+    @Test
+    fun aNarrowRebuildWhileThePaneReadsANoteOpensThatNote() {
+        openNotes()
+        holdPaneLoads(mapOf(SECOND_KEY to CompletableDeferred()))
+        tapInList(SECOND_KEY)
+
+        reopenAfterProcessDeath(ONE_PANE)
+
+        assertEquals(listOf(SECOND_KEY), openedNotes())
+    }
+
+    @Test
+    fun aNoteWaitingToOpenInOnePaneOpensInThePaneAfterAWideRebuild() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        whileLinkReadsAreHeld(CompletableDeferred()) { reopenAfterProcessDeath(ONE_PANE) }
+
+        reopenAfterProcessDeath("large-land")
+
+        assertThePaneShows(SECOND_CONTENT)
+    }
+
+    @Test
+    fun theNoteLeftInThePaneDoesNotOpenAfterALinkedNoteIsClosed() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        val lock = PasscodeLock().apply { isPending = true }
+        usePasscode(lock)
+        reopenAfterProcessDeath(ONE_PANE) { it.putString("STATE_LINKED_NOTE_ID", THIRD_KEY) }
+        assertEquals(listOf(THIRD_KEY), openedNotes())
+
+        lock.isPending = false
+        controller.pause().resume()
+        settle()
+
+        assertEquals(emptyList<String?>(), openedNotes())
+    }
+
+    // The list's first note is another one with pinned notes, as here, or with another sort order.
+    @Test
+    fun aSharedNoteStillOpensAfterARebuildBehindTheUnlockScreen() {
+        pinTheFirstNote()
+        startWithShareStoredWhilePaused()
+
+        reopenAfterProcessDeath("large-land", noteCount = 4)
+
+        assertThePaneShows(SHARED)
+    }
+
+    @Test
+    fun aSharedNoteWaitingThroughARebuildIsOpenedOnceWhenTheWindowLosesThePane() {
+        openNotes()
+        val lock = PasscodeLock()
+        usePasscode(lock)
+        controller.pause()
+        controller.newIntent(shareIntent())
+        settle()
+        lock.isPending = true
+        reopenAfterProcessDeath("large-land", noteCount = 4)
+
+        controller.pause()
+        resizeWithoutResume(ONE_PANE)
+        lock.isPending = false
+        controller.resume()
+        settle()
+
+        assertEquals(listOf(SHARED), openedNotes().map { storedContent(it!!) })
+    }
+
+    @Test
+    fun theListDoesNotPickItsFirstNoteWhileASharedNoteWaitsForTheUnlock() {
+        val lock = PasscodeLock()
+        usePasscode(lock)
+        startWithShareStoredWhilePaused()
+        lock.isPending = true
+
+        reopenAfterProcessDeath("large-land", noteCount = 4)
+
+        assertEquals(true, pane().isPlaceholderVisible())
+    }
+
+    @Test
+    fun aSharedNoteStillOpensAfterTwoRebuildsBehindTheUnlockScreen() {
+        pinTheFirstNote()
+        val lock = PasscodeLock()
+        usePasscode(lock)
+        startWithShareStoredWhilePaused()
+        lock.isPending = true
+        reopenAfterProcessDeath("large-land", noteCount = 4)
+        reopenAfterProcessDeath("large-land", noteCount = 4)
+
+        lock.isPending = false
+        controller.pause().resume()
+        settle()
+
+        assertThePaneShows(SHARED)
+    }
+
+    @Test
+    fun aNoteWaitingForTheUnlockDoesNotOpenAfterAnotherIsTapped() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        val lock = PasscodeLock().apply { isPending = true }
+        usePasscode(lock)
+        reopenAfterProcessDeath(ONE_PANE)
+        tapInList(THIRD_KEY)
+        assertEquals(listOf(THIRD_KEY), openedNotes())
+
+        lock.isPending = false
+        controller.pause().resume()
+        settle()
+
+        assertEquals(emptyList<String?>(), openedNotes())
     }
 
     @Test
@@ -258,26 +853,16 @@ class NotesActivityTabletResumeSelectionTest {
     }
 
     @Test
-    fun restoreLeavesANoteAloneThatALaterLoadBroughtUnderTheSheet() {
+    fun restoreLeavesANoteAloneThatCameUnderTheSheet() {
         openNotes()
         markSynced(SECOND_KEY)
-        val secondLoad = CompletableDeferred<Unit>()
-        val thirdLoad = CompletableDeferred<Unit>()
-        holdPaneLoads(mapOf(SECOND_KEY to secondLoad, THIRD_KEY to thirdLoad))
-
-        // The first of two overlapping loads ends, and History opens for its note.
-        pane().setNote(SECOND_KEY)
-        pane().setNote(THIRD_KEY)
-        idle()
-        secondLoad.complete(Unit)
-        waitUntil("the pane shows the second note") { paneKey() == SECOND_KEY && paneText() == SECOND_CONTENT }
+        selectInList(SECOND_KEY)
         pane().showHistory()
         idle()
         val sheet = openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG)!!
         selectOldestRevisionOfTheSecondNote(sheet)
         assertEquals(OLDER_REVISION, paneText())
-        thirdLoad.complete(Unit)
-        waitUntil("the pane has the third note") { paneKey() == THIRD_KEY }
+        showUnderTheSheet(THIRD_KEY)
 
         sheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
         idle()
@@ -289,25 +874,16 @@ class NotesActivityTabletResumeSelectionTest {
     }
 
     @Test
-    fun aLaterLoadUnderTheHistorySheetShowsItsOwnNote() {
+    fun aNoteThatComesUnderTheHistorySheetShowsItsOwnText() {
         openNotes()
         markSynced(SECOND_KEY)
-        val secondLoad = CompletableDeferred<Unit>()
-        val thirdLoad = CompletableDeferred<Unit>()
-        holdPaneLoads(mapOf(SECOND_KEY to secondLoad, THIRD_KEY to thirdLoad))
-        pane().setNote(SECOND_KEY)
-        pane().setNote(THIRD_KEY)
-        idle()
-        secondLoad.complete(Unit)
-        waitUntil("the pane shows the second note") { paneKey() == SECOND_KEY && paneText() == SECOND_CONTENT }
+        selectInList(SECOND_KEY)
         pane().showHistory()
         idle()
         val sheet = openSheet<HistoryBottomSheetDialog>(HistoryBottomSheetDialog.TAG)!!
         selectOldestRevisionOfTheSecondNote(sheet)
 
-        thirdLoad.complete(Unit)
-        waitUntil("the pane has the third note") { paneKey() == THIRD_KEY }
-        idle()
+        showUnderTheSheet(THIRD_KEY)
         assertEquals(THIRD_CONTENT, paneText())
 
         // The sheet still has the second note's versions, and none of them goes under the third note.
@@ -319,14 +895,12 @@ class NotesActivityTabletResumeSelectionTest {
     @Test
     fun collaboratorsStayShutForANoteALaterLoadBroughtUnderTheShareSheet() {
         openNotes()
-        val secondLoad = CompletableDeferred<Unit>()
+        selectInList(SECOND_KEY)
         val thirdLoad = CompletableDeferred<Unit>()
-        holdPaneLoads(mapOf(SECOND_KEY to secondLoad, THIRD_KEY to thirdLoad))
-        pane().setNote(SECOND_KEY)
+        holdPaneLoads(mapOf(THIRD_KEY to thirdLoad))
+        // Share is still on offer for the second note while the third is read.
         pane().setNote(THIRD_KEY)
         idle()
-        secondLoad.complete(Unit)
-        waitUntil("the pane shows the second note") { paneKey() == SECOND_KEY && paneText() == SECOND_CONTENT }
         pane().shareNote()
         idle()
         val sheet = openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG)!!
@@ -334,7 +908,7 @@ class NotesActivityTabletResumeSelectionTest {
         waitUntil("the pane has the third note") { paneKey() == THIRD_KEY }
         idle()
 
-        sheet.requireDialog().findViewById<View>(R.id.share_collaborate_button).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.COLLABORATE)
         idle()
 
         assertEquals(null, openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG))
@@ -768,15 +1342,64 @@ class NotesActivityTabletResumeSelectionTest {
         reopenAfterProcessDeath("+port")
     }
 
-    private fun reopenAfterProcessDeath(qualifiers: String) {
+    private fun reopenAfterProcessDeath(
+        qualifiers: String,
+        heldPaneLoads: Map<String, CompletableDeferred<Unit>> = emptyMap(),
+        noteCount: Int = 3,
+        changeState: (Bundle) -> Unit = {},
+    ) {
         val savedState = Bundle()
         controller.pause().stop().saveInstanceState(savedState).destroy()
+        changeState(savedState)
         settle()
         RuntimeEnvironment.setQualifiers(qualifiers)
         controller = Robolectric.buildActivity(NotesActivity::class.java)
-            .create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
-        waitUntil("the reopened list shows the notes") { listKeys().size == 3 }
+        if (heldPaneLoads.isNotEmpty()) {
+            holdPaneLoadsFromTheStart(heldPaneLoads)
+        }
+        controller.create(savedState).start().restoreInstanceState(savedState).postCreate(savedState).resume().visible()
+        waitUntil("the reopened list shows the notes") { listKeys().size == noteCount }
         settle()
+    }
+
+    // The notes whose editor was started since the last call.
+    private fun openedNotes(): List<String?> = startedActivities()
+        .filter { it.component?.className == NoteEditorActivity::class.java.name }
+        .map { it.getStringExtra(NoteEditorFragment.ARG_ITEM_ID) }
+
+    private fun startedActivities(): List<Intent> {
+        val activity = shadowOf(controller.get())
+        return generateSequence { activity.nextStartedActivity }.toList()
+    }
+
+    // The window changes its size while the activity stays, which handles that itself.
+    private fun resizeWithoutResume(qualifiers: String) {
+        val activity = controller.get()
+        RuntimeEnvironment.setQualifiers(qualifiers)
+        controller.configurationChange()
+        assertSame(activity, controller.get())
+    }
+
+    // The share's note is stored while the screen is paused, so it waits for the next resume.
+    private fun startWithShareStoredWhilePaused() {
+        val shareIsStored = CompletableDeferred<Unit>()
+        startWithShare(shareIsStored)
+        waitUntil("the list is read") { listKeys().size == 3 }
+        settle()
+        controller.pause()
+        shareIsStored.complete(Unit)
+        settle()
+    }
+
+    private fun pinTheFirstNote() {
+        val notes = application.mBuckets.notes
+        notes.get(FIRST_KEY).apply { isPinned = true }.save()
+        waitUntil("the note is pinned") { notes.get(FIRST_KEY).isPinned }
+    }
+
+    private fun usePasscode(lock: PasscodeLock) {
+        previousLock = AppLockManager.getInstance().getAppLock()
+        AppLockManager.getInstance().setCurrentAppLock(lock)
     }
 
     private fun turnToLandscape() {
@@ -863,6 +1486,88 @@ class NotesActivityTabletResumeSelectionTest {
 
     private fun linkIntent(key: String): Intent =
         Intent(application, NotesActivity::class.java).putExtra(NotesActivity.KEY_OPEN_NOTE_ID, key)
+
+    private fun shareIntent(): Intent = Intent(application, NotesActivity::class.java)
+        .setAction(Intent.ACTION_SEND)
+        .setType("text/plain")
+        .putExtra(Intent.EXTRA_TEXT, SHARED)
+
+    // [shareIsStored] holds the new note back from the activity, as a slow store does.
+    private fun startWithShare(
+        shareIsStored: CompletableDeferred<Unit>,
+        heldPaneLoads: Map<String, CompletableDeferred<Unit>> = emptyMap(),
+        intent: Intent = shareIntent(),
+    ) {
+        controller = Robolectric.buildActivity(NotesActivity::class.java, intent)
+        val activity = controller.get()
+        // After Hilt's injection, and before the activity takes the repository for its streams.
+        activity.addOnContextAvailableListener {
+            val repository = activity.notesRepository
+            activity.notesRepository = object : NotesRepository by repository {
+                override suspend fun createNote(content: String, key: String?): Note {
+                    shareIsStored.await()
+                    return repository.createNote(content, key)
+                }
+            }
+        }
+        holdPaneLoadsFromTheStart(heldPaneLoads)
+        controller.setup()
+    }
+
+    // As the pane is created, so that no read of a note can start before the hold.
+    private fun holdPaneLoadsFromTheStart(gates: Map<String, CompletableDeferred<Unit>>) {
+        controller.get().supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentCreated(fm: FragmentManager, f: Fragment, state: Bundle?) {
+                    if (f is NoteEditorFragment) {
+                        holdPaneLoads(gates)
+                    }
+                }
+            },
+            false
+        )
+    }
+
+    private fun paneWatchers(): Int {
+        val editText = ReflectionHelpers.getField<EditText>(pane(), "mContentEditText")
+        val watchers = ReflectionHelpers.getField<List<TextWatcher>?>(editText, "mListeners")
+        return watchers.orEmpty().count { it === pane() }
+    }
+
+    private fun openHeldLink(key: String): CompletableDeferred<Unit> {
+        val read = CompletableDeferred<Unit>()
+        whileLinkReadsAreHeld(read) { SimplenoteLinkify.openNote(controller.get(), key) }
+        idle()
+        return read
+    }
+
+    // A link's read takes the app's repository when it is asked for. In [action], it answers once [read] completes.
+    private fun whileLinkReadsAreHeld(read: CompletableDeferred<Unit>, action: () -> Unit) {
+        val entryPointClass = NotesRepositoryEntryPoint::class.java
+        val repository = EntryPointAccessors.fromApplication(application, entryPointClass).notesRepository()
+        val heldRepository = object : NotesRepository by repository {
+            override suspend fun getNote(key: String): Note? = repository.getNote(key).also { read.await() }
+        }
+        val entryPoint = mock(entryPointClass)
+        `when`(entryPoint.notesRepository()).thenReturn(heldRepository)
+        mockStatic(EntryPointAccessors::class.java, CALLS_REAL_METHODS).use { accessors ->
+            accessors.`when`<NotesRepositoryEntryPoint> {
+                EntryPointAccessors.fromApplication(application, entryPointClass)
+            }.thenReturn(entryPoint)
+            action()
+        }
+    }
+
+    private fun paneCursor(): Int = ReflectionHelpers.getField<EditText>(pane(), "mContentEditText").selectionEnd
+
+    private fun waitForThePaneAndTheList(content: String) =
+        waitUntil("the pane shows the shared note") { paneText() == content && activatedKey() == paneKey() }
+
+    private fun assertThePaneShows(content: String) {
+        assertEquals(content, paneText())
+        assertEquals(paneKey(), activatedKey())
+        assertEquals(content, storedContent(paneKey()!!))
+    }
 
     // A tag no note has, so that the linked note is not in the list.
     private fun selectNewTag() {
@@ -972,6 +1677,18 @@ class NotesActivityTabletResumeSelectionTest {
     }
 
     // Null until the bucket's background store has written the note.
+    // Only the last note asked for is shown, so no read brings another note under an open sheet. This hands one
+    // straight to the pane: what guards a sheet must hold however a note got under it.
+    private fun showUnderTheSheet(key: String) {
+        val repository = pane().notesRepository
+        ReflectionHelpers.callInstanceMethod<Any?>(
+            pane(),
+            "onNoteLoaded",
+            ReflectionHelpers.ClassParameter.from(Note::class.java, runBlocking { repository.getNote(key) })
+        )
+        idle()
+    }
+
     private fun storedContent(key: String): String? =
         runCatching { application.mBuckets.notes.get(key).content }.getOrNull()
 
@@ -1016,6 +1733,15 @@ class NotesActivityTabletResumeSelectionTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
     }
 
+    /** A passcode is set. The real one needs a Keystore key. */
+    private class PasscodeLock : DefaultAppLock(ApplicationProvider.getApplicationContext()) {
+        var isPending = false
+
+        override fun isPasswordLocked(): Boolean = true
+
+        override fun isUnlockPending(): Boolean = isPending
+    }
+
     companion object {
         private val SETTLE_TIME = Duration.ofMillis(12_500)
         private const val BKS_V1_PROPERTY = "org.bouncycastle.bks.enable_v1"
@@ -1026,6 +1752,8 @@ class NotesActivityTabletResumeSelectionTest {
         private const val FIRST_CONTENT = "First note"
         private const val SECOND_CONTENT = "Second note"
         private const val THIRD_CONTENT = "Third note"
+        private const val SHARED = "Shared from another app"
+        private const val ONE_PANE = "w400dp-h800dp-port"
         private const val TAG_NAME = "work"
         private const val LARGE_LANDSCAPE = "+w960dp-h600dp-large-land"
         private const val SMALL_LANDSCAPE = "+w640dp-h360dp-normal-land"

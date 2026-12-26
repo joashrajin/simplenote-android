@@ -1,7 +1,9 @@
 package com.automattic.simplenote.utils.crashlogging
 
+import android.content.SharedPreferences
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.repositories.PreferencesRepository
+import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.locale.LocaleProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -9,6 +11,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -21,6 +26,10 @@ class SimplenoteCrashLoggingDataProviderTest {
     fun analyticsDefaultsToEnabledBeforeTheBucketsExist() {
         val app = mock<Simplenote>()
         whenever(app.bucketsAreInitialized()).thenReturn(false)
+        val preferences = mock<SharedPreferences>()
+        whenever(app.getSharedPreferences(anyOrNull(), any())).thenReturn(preferences)
+        whenever(preferences.getBoolean(eq(PrefUtils.PREF_ANALYTICS), any()))
+            .thenAnswer { invocation -> invocation.arguments[1] }
         val repository = Provider<PreferencesRepository> {
             throw AssertionError("The repository must not be resolved before the buckets exist")
         }

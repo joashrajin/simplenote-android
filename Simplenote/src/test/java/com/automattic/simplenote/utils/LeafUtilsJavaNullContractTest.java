@@ -87,11 +87,6 @@ public class LeafUtilsJavaNullContractTest {
     }
 
     @Test
-    public void htmlCompatThrowsOnNullSource() {
-        assertThrows(NullPointerException.class, () -> HtmlCompat.fromHtml(null));
-    }
-
-    @Test
     public void simplenoteMovementMethodThrowsOnNullArguments() {
         SimplenoteMovementMethod method = SimplenoteMovementMethod.getInstance();
         TextView textView = new TextView(mContext);

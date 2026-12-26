@@ -4,8 +4,13 @@ import android.app.Application
 import android.content.Context
 import com.automattic.android.tracks.TracksClient
 import com.simperium.android.WebSocketManager
+import com.simperium.client.Channel
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.util.concurrent.Executor
 
 // robolectric.properties registers these shadows for every Robolectric test. Each one stops a library that the
 // Simplenote application starts from leaving something that never ends, which would otherwise hold that test's
@@ -49,4 +54,45 @@ class ShadowAsyncWebSocketProvider {
     @Implementation
     @Suppress("UNUSED_PARAMETER")
     fun connect(listener: WebSocketManager.ConnectionListener) = Unit
+}
+
+/**
+ * Simperium gives every client a pool of threads, every bucket it syncs a thread and a timer, and its socket more
+ * timers, none of which ends by itself. Every client a test builds has a [WebSocketManager] that leads to all of
+ * them, so this keeps those for [StopSimperiumThreadsBetweenTests].
+ */
+@Implements(value = WebSocketManager::class, isInAndroidSdk = false)
+class ShadowWebSocketManager {
+    @RealObject
+    private lateinit var manager: WebSocketManager
+
+    @Implementation
+    @Suppress("LongParameterList")
+    fun __constructor__(
+        executor: Executor,
+        appId: String?,
+        sessionId: String?,
+        serializer: Channel.Serializer,
+        provider: WebSocketManager.ConnectionProvider,
+        context: Context?,
+    ) {
+        Shadow.invokeConstructor(
+            WebSocketManager::class.java,
+            manager,
+            ClassParameter.from(Executor::class.java, executor),
+            ClassParameter.from(String::class.java, appId),
+            ClassParameter.from(String::class.java, sessionId),
+            ClassParameter.from(Channel.Serializer::class.java, serializer),
+            ClassParameter.from(WebSocketManager.ConnectionProvider::class.java, provider),
+            ClassParameter.from(Context::class.java, context),
+        )
+        synchronized(built) { built.add(manager) }
+    }
+
+    companion object {
+        private val built = mutableListOf<WebSocketManager>()
+
+        /** The managers built since the last call. */
+        fun takeBuilt(): List<WebSocketManager> = synchronized(built) { built.toList().also { built.clear() } }
+    }
 }

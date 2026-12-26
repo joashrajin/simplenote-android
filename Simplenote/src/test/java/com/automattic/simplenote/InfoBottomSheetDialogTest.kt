@@ -1,10 +1,8 @@
 package com.automattic.simplenote
 
+import android.content.Context
 import android.os.Looper
-import android.view.View
-import android.widget.TextView
 import androidx.lifecycle.ViewModelProvider
-import androidx.recyclerview.widget.RecyclerView
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.NoteReference
 import com.automattic.simplenote.repositories.NotesRepository
@@ -21,12 +19,11 @@ import com.simperium.client.Bucket
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import java.util.Calendar
-import java.util.TimeZone
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -38,6 +35,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.util.Calendar
+import java.util.TimeZone
 
 @HiltAndroidTest
 @RunWith(RobolectricTestRunner::class)
@@ -72,19 +71,13 @@ class InfoBottomSheetDialogTest {
 
                 val shown = activity.supportFragmentManager.findFragmentByTag(InfoBottomSheetDialog.TAG)
                     as InfoBottomSheetDialog
-                val view = shown.requireView()
+                val robot = InfoSheetRobot(shown)
 
-                assertEquals("11", view.findViewById<TextView>(R.id.count_characters).text.toString())
-                assertEquals("2", view.findViewById<TextView>(R.id.count_words).text.toString())
-                assertEquals(
-                    DateTimeUtils.getDateTextString(activity, note.creationDate),
-                    view.findViewById<TextView>(R.id.date_time_created).text.toString(),
-                )
-                assertEquals(
-                    DateTimeUtils.getDateTextString(activity, note.modificationDate),
-                    view.findViewById<TextView>(R.id.date_time_modified).text.toString(),
-                )
-                assertEquals(View.GONE, view.findViewById<View>(R.id.date_time_synced_layout).visibility)
+                assertEquals("11", robot.characters)
+                assertEquals("2", robot.words)
+                assertEquals(DateTimeUtils.getDateTextString(activity, note.creationDate), robot.created)
+                assertEquals(DateTimeUtils.getDateTextString(activity, note.modificationDate), robot.modified)
+                assertNull(robot.synced)
             }
         }
     }
@@ -105,17 +98,15 @@ class InfoBottomSheetDialogTest {
                 dialog.show(activity.supportFragmentManager, note)
                 shadowOf(Looper.getMainLooper()).idle()
 
-                val view = dialog.requireView()
-                val syncedText = view.findViewById<TextView>(R.id.date_time_synced)
+                val robot = InfoSheetRobot(dialog)
 
                 // Offline + unsynced shows offline pending instead of stale timestamp.
-                assertEquals(View.VISIBLE, view.findViewById<View>(R.id.date_time_synced_layout).visibility)
-                assertEquals(activity.getString(R.string.sync_status_offline_pending), syncedText.text.toString())
+                assertEquals(activity.getString(R.string.sync_status_offline_pending), robot.synced)
 
                 // Reconnecting while still in local queue shows Pending sync.
                 syncRepository.setOnline(true)
                 shadowOf(Looper.getMainLooper()).idle()
-                assertEquals(activity.getString(R.string.sync_status_pending), syncedText.text.toString())
+                assertEquals(activity.getString(R.string.sync_status_pending), robot.synced)
 
                 // Simperium sync completion updates the row live to the verified timestamp.
                 syncTimes.bucketListener.onLocalQueueChange(bucket, emptySet())
@@ -125,7 +116,7 @@ class InfoBottomSheetDialogTest {
                     activity,
                     syncTimes.getLastSyncTime("info-note-1"),
                 )
-                assertEquals(expectedTimestamp, syncedText.text.toString())
+                assertEquals(expectedTimestamp, robot.synced)
             }
         }
     }
@@ -149,7 +140,7 @@ class InfoBottomSheetDialogTest {
 
                 assertEquals(
                     activity.getString(R.string.sync_status_pending),
-                    dialog.requireView().findViewById<TextView>(R.id.date_time_synced).text.toString(),
+                    InfoSheetRobot(dialog).synced,
                 )
             }
         }
@@ -164,9 +155,7 @@ class InfoBottomSheetDialogTest {
                 dialog.show(activity.supportFragmentManager, note)
                 ScreenshotHarness.settle()
 
-                val view = dialog.requireView()
-                val referencesLayout = view.findViewById<View>(R.id.references_layout)
-                val referencesList = view.findViewById<RecyclerView>(R.id.references)
+                val robot = InfoSheetRobot(dialog)
                 val requestId = ReflectionHelpers.getField<Long>(dialog, "referenceRequest")
 
                 val viewModel = ViewModelProvider(activity)[InfoBottomSheetViewModel::class.java]
@@ -185,18 +174,16 @@ class InfoBottomSheetDialogTest {
                 )
                 // Stale request id is ignored.
                 liveData.value = ReferenceState.Loaded(requestId + 99, "info-note-1", refs)
-                assertEquals(View.GONE, referencesLayout.visibility)
+                assertFalse(robot.hasReferences())
 
                 // Matching request id renders references.
                 liveData.value = ReferenceState.Loaded(requestId, "info-note-1", refs)
-                assertEquals(View.VISIBLE, referencesLayout.visibility)
-                assertNotNull(referencesList.adapter)
-                assertEquals(1, referencesList.adapter!!.itemCount)
+                assertEquals(listOf("Linked Note" to subtitle(activity, refs.single())), robot.references())
 
-                // Empty loaded state hides references and clears adapter.
+                // Empty loaded state hides references.
                 liveData.value = ReferenceState.Loaded(requestId, "info-note-1", emptyList())
-                assertEquals(View.GONE, referencesLayout.visibility)
-                assertNull(referencesList.adapter)
+                assertFalse(robot.hasReferences())
+                assertEquals(emptyList<Pair<String, String>>(), robot.references())
 
                 dialog.dismissNow()
                 assertNull(ReflectionHelpers.getField<String?>(dialog, "noteKey"))
@@ -213,8 +200,6 @@ class InfoBottomSheetDialogTest {
                 dialog.show(activity.supportFragmentManager, note)
                 ScreenshotHarness.settle()
 
-                val view = dialog.requireView()
-                val referencesList = view.findViewById<RecyclerView>(R.id.references)
                 val requestId = ReflectionHelpers.getField<Long>(dialog, "referenceRequest")
                 val viewModel = ViewModelProvider(activity)[InfoBottomSheetViewModel::class.java]
                 val liveData = ReflectionHelpers.getField<androidx.lifecycle.MutableLiveData<ReferenceState>>(
@@ -231,14 +216,8 @@ class InfoBottomSheetDialogTest {
                     ),
                 )
                 liveData.value = ReferenceState.Loaded(requestId, "info-note-1", refs)
-                referencesList.measure(
-                    View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.AT_MOST),
-                )
-                referencesList.layout(0, 0, 500, 500)
-
                 mockStatic(SimplenoteLinkify::class.java).use { linkify ->
-                    referencesList.findViewHolderForAdapterPosition(0)!!.itemView.performClick()
+                    InfoSheetRobot(dialog).tapReference("Linked Note")
                     ScreenshotHarness.settle()
 
                     assertNull(activity.supportFragmentManager.findFragmentByTag(InfoBottomSheetDialog.TAG))
@@ -247,6 +226,88 @@ class InfoBottomSheetDialogTest {
             }
         }
     }
+
+    @Test
+    fun everyRowShowsItsLabelAndValueAndTheSyncRowComesFirst() {
+        val syncTimes = SyncTimes<Note>(hashMapOf("info-note-1" to calendarAt(2024, Calendar.FEBRUARY, 1, 12, 0)))
+        ScreenshotDataOverrides.noteSyncTimes = syncTimes
+        ScreenshotDataOverrides.syncStatusRepository =
+            ScreenshotSyncStatusRepository(syncTimes, initialOnline = false)
+        syncTimes.bucketListener.onLocalQueueChange(mock<Bucket<Note>>(), setOf("info-note-1"))
+
+        ScreenshotHarness.launchSettled(TagsActivity::class.java, AppStyle.DEFAULT, darkMode = false).use { scenario ->
+            scenario.onActivity { activity ->
+                val note = sampleNote()
+                val dialog = InfoBottomSheetDialog()
+                dialog.show(activity.supportFragmentManager, note)
+                shadowOf(Looper.getMainLooper()).idle()
+
+                assertEquals(
+                    listOf(
+                        activity.getString(R.string.synced) to
+                            activity.getString(R.string.sync_status_offline_pending),
+                        activity.getString(R.string.modified) to
+                            DateTimeUtils.getDateTextString(activity, note.modificationDate),
+                        activity.getString(R.string.created) to
+                            DateTimeUtils.getDateTextString(activity, note.creationDate),
+                        activity.getString(R.string.words) to "2",
+                        activity.getString(R.string.characters) to "11",
+                    ),
+                    InfoSheetRobot(dialog).rows(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun talkBackStopsOnceAtEachRowAndTheReferencesHaveAHeading() {
+        ScreenshotHarness.launchSettled(TagsActivity::class.java, AppStyle.DEFAULT, darkMode = false).use { scenario ->
+            scenario.onActivity { activity ->
+                val note = sampleNote()
+                val dialog = InfoBottomSheetDialog()
+                dialog.show(activity.supportFragmentManager, note)
+                ScreenshotHarness.settle()
+                val date = calendarAt(2024, Calendar.MARCH, 1, 10, 0)
+                val reference = NoteReference("other-note", "Linked Note", date, 1)
+                val viewModel = ViewModelProvider(activity)[InfoBottomSheetViewModel::class.java]
+                ReflectionHelpers.getField<androidx.lifecycle.MutableLiveData<ReferenceState>>(
+                    viewModel,
+                    "_referenceState",
+                ).value = ReferenceState.Loaded(
+                    ReflectionHelpers.getField(dialog, "referenceRequest"),
+                    "info-note-1",
+                    listOf(reference),
+                )
+
+                assertEquals(
+                    listOf(
+                        listOf(
+                            activity.getString(R.string.modified),
+                            DateTimeUtils.getDateTextString(activity, note.modificationDate),
+                        ),
+                        listOf(
+                            activity.getString(R.string.created),
+                            DateTimeUtils.getDateTextString(activity, note.creationDate),
+                        ),
+                        listOf(activity.getString(R.string.words), "2"),
+                        listOf(activity.getString(R.string.characters), "11"),
+                        listOf(activity.getString(R.string.references)),
+                        listOf("Linked Note", subtitle(activity, reference)),
+                    ),
+                    InfoSheetRobot(dialog).stops(),
+                )
+                assertTrue(InfoSheetRobot(dialog).hasReferences())
+            }
+        }
+    }
+
+    private fun subtitle(activity: Context, reference: NoteReference): String =
+        activity.resources.getQuantityString(
+            R.plurals.references_count,
+            reference.count,
+            reference.count,
+            DateTimeUtils.getDateTextNumeric(reference.date),
+        )
 
     private fun sampleNote(): Note = Note("info-note-1").apply {
         content = "Hello world"

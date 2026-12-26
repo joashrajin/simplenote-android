@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Looper
 import android.widget.EditText
 import android.widget.SeekBar
+import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
@@ -66,16 +67,7 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
         controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
         waitUntil("the editor shows the note") { editor()?.text?.toString() == SAVED }
 
-        val fragment = editorFragment()
-        sheet = HistoryBottomSheetDialog()
-        sheet.show(fragment.parentFragmentManager, ReflectionHelpers.getField<Note>(fragment, "mNote"))
-        val olderRevision = Note(NOTE_KEY).apply {
-            content = REVISION
-            modificationDate = Calendar.getInstance()
-        }
-        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
-        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
-        idle()
+        openOlderRevision()
         assertEquals(REVISION, editor()!!.text.toString())
     }
 
@@ -221,6 +213,37 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
         idle()
         editor()!!.setText(TYPED)
         assertEquals(TYPED, settledStoredContent())
+    }
+
+    @Test
+    fun cancelAfterAShorterRevisionPutsTheTextBackWhereItWas() {
+        editorFragment().onHistoryCancelClicked()
+        idle()
+        editor()!!.setText((1..400).joinToString("\n") { "Line $it" })
+        settledStoredContent()
+        val scroll = controller.get().findViewById<NestedScrollView>(R.id.note_editor)
+        waitUntil("the text is laid out") { scroll.getChildAt(0).height > scroll.height + 500 }
+        scroll.scrollTo(0, 500)
+
+        openOlderRevision()
+        assertEquals(0, scroll.scrollY)
+        editorFragment().onHistoryCancelClicked()
+        idle()
+
+        assertEquals(500, scroll.scrollY)
+    }
+
+    private fun openOlderRevision() {
+        val fragment = editorFragment()
+        sheet = HistoryBottomSheetDialog()
+        sheet.show(fragment.parentFragmentManager, ReflectionHelpers.getField<Note>(fragment, "mNote"))
+        val olderRevision = Note(NOTE_KEY).apply {
+            content = REVISION
+            modificationDate = Calendar.getInstance()
+        }
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
+        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        idle()
     }
 
     // Stops the host the way the system does: the autosave onPause posts runs before the stop.

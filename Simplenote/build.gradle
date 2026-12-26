@@ -184,6 +184,8 @@ dependencies {
     compileOnly 'com.koushikdutta.async:androidasync:3.1.0'
     implementation "com.automattic:Automattic-Tracks-Android:$automatticTracksVersion"
     implementation "com.automattic.tracks:crashlogging:$automatticTracksVersion"
+    // The library above brings Sentry in, but only at runtime, and has no call that stops it.
+    implementation "io.sentry:sentry-android-core:$sentryAndroidVersion"
 
     // Kotlin's coroutines
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'

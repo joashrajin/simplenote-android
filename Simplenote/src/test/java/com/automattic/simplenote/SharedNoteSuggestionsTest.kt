@@ -367,7 +367,7 @@ class SharedNoteSuggestionsTest {
         idle()
         val shareSheet = controller.get().supportFragmentManager
             .findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
-        shareSheet.dialog!!.findViewById<View>(R.id.share_wp_post).performClick()
+        ShareSheetRobot(shareSheet).tap(ShareRow.WORDPRESS)
         idle()
     }
 

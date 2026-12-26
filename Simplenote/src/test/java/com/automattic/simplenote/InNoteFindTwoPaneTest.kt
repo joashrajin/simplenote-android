@@ -6,7 +6,9 @@ import android.os.Looper
 import android.text.style.BackgroundColorSpan
 import android.view.KeyEvent
 import android.view.View
+import android.webkit.WebView
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.widget.NestedScrollView
 import androidx.preference.PreferenceManager
@@ -15,6 +17,8 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.InNoteFindController
 import com.automattic.simplenote.utils.PrefUtils
+import com.automattic.simplenote.utils.PreviewFindViewport
+import com.automattic.simplenote.widgets.SimplenoteEditText
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -184,8 +188,204 @@ class InNoteFindTwoPaneTest {
         assertEquals(atSecondMatch, scrollView().scrollY)
     }
 
-    private fun storeLongNote(): String {
-        val text = (1..400).joinToString("\n") { if (it == 150 || it == 250) "milestone $it" else "Line $it" }
+    @Test
+    fun aConfigurationChangeKeepsATypedFindsCurrentMatchInView() {
+        val other = storeLongNote()
+        editorFragment().setNote(LONG_NOTE_KEY, null)
+        waitUntil("the pane shows the long note") { editorText() == other }
+        finishScroll()
+        editorFragment().openInNoteFind()
+        val findBar = editorFragment().requireView().findViewById<View>(R.id.search_match_bar)
+        findBar.findViewById<EditText>(R.id.find_query_input).setText("milestone")
+        finishScroll()
+        findBar.findViewById<View>(R.id.button_next).performClick()
+        finishScroll()
+        scrollView().scrollTo(0, 0)
+
+        editorFragment().onConfigurationChanged(Configuration(application.resources.configuration))
+        editorFragment().requireView().viewTreeObserver.dispatchOnPreDraw()
+        finishScroll()
+
+        assertEquals(lineTop(other.lastIndexOf("milestone")), scrollView().scrollY)
+    }
+
+    @Test
+    fun clearingThePreviewForAnotherNoteEndsTheFindsHoldOnThePage() {
+        // The pane has no preview for this note, so it is handed one.
+        val activity = controller.get()
+        val page = WebView(activity).apply { layoutParams = FrameLayout.LayoutParams(1, 1) }
+        val find = PreviewFindViewport(page, NestedScrollView(activity), {})
+        ReflectionHelpers.setField(editorFragment(), "mFindViewport", find)
+        find.onFindResult(0, 1)
+        assertTrue(find.isOn)
+
+        editorFragment().clearMarkdown()
+
+        assertTrue(!find.isOn)
+    }
+
+    @Test
+    fun aConfigurationChangeWhileTypingDoesNotGoBackToTheFindsMatch() {
+        val other = storeLongNote()
+        editorFragment().setNote(LONG_NOTE_KEY, null)
+        waitUntil("the pane shows the long note") { editorText() == other }
+        finishScroll()
+        editorFragment().openInNoteFind()
+        val findBar = editorFragment().requireView().findViewById<View>(R.id.search_match_bar)
+        findBar.findViewById<EditText>(R.id.find_query_input).setText("milestone")
+        finishScroll()
+        assertTrue(editorFragment().requireView().findViewById<EditText>(R.id.note_content).requestFocus())
+        scrollView().scrollTo(0, 0)
+
+        editorFragment().onConfigurationChanged(Configuration(application.resources.configuration))
+        editorFragment().requireView().viewTreeObserver.dispatchOnPreDraw()
+        finishScroll()
+
+        assertEquals(0, scrollView().scrollY)
+    }
+
+    @Test
+    fun theLastNotesPageAnsweringAFindDoesNotTakeThePositionOver() {
+        val activity = controller.get()
+        var listener: WebView.FindListener? = null
+        val page = object : WebView(activity) {
+            override fun setFindListener(findListener: WebView.FindListener?) {
+                listener = findListener
+            }
+
+            override fun findAllAsync(find: String) = Unit
+        }
+        page.layoutParams = FrameLayout.LayoutParams(1, 1)
+        val find = PreviewFindViewport(page, NestedScrollView(activity), {})
+        ReflectionHelpers.setField(editorFragment(), "mMarkdown", page)
+        ReflectionHelpers.setField(editorFragment(), "mFindViewport", find)
+        editorFragment().clearMarkdown()
+
+        editorFragment().findAllInPreview("milestone") { _, _ -> }
+        listener!!.onFindResultReceived(0, 3, true)
+
+        assertTrue(!find.isOn)
+    }
+
+    @Test
+    fun aSavedPositionTheContentCannotReachYetIsNotOverwritten() {
+        val other = storeLongNote()
+        val scrollPositions = application.getSharedPreferences(
+            Simplenote.SCROLL_POSITION_PREFERENCES,
+            Context.MODE_PRIVATE
+        )
+        scrollPositions.edit().putInt(LONG_NOTE_KEY, 100_000).commit()
+
+        editorFragment().setNote(LONG_NOTE_KEY, null)
+        waitUntil("the pane shows the long note") { editorText() == other }
+        finishScroll()
+
+        assertTrue(scrollView().scrollY > 0)
+        assertEquals(100_000, scrollPositions.getInt(LONG_NOTE_KEY, 0))
+    }
+
+    @Test
+    fun aPositionPastTheTextsEndIsNotChasedInAShorterWindow() {
+        val other = storeLongNote()
+        val scrollPositions = application.getSharedPreferences(
+            Simplenote.SCROLL_POSITION_PREFERENCES,
+            Context.MODE_PRIVATE
+        )
+        scrollPositions.edit().putInt(LONG_NOTE_KEY, 100_000).commit()
+        editorFragment().setNote(LONG_NOTE_KEY, null)
+        waitUntil("the pane shows the long note") { editorText() == other }
+        finishScroll()
+        val atEnd = scrollView().scrollY
+
+        // As when the keyboard opens: a shorter window over the same text.
+        val view = scrollView()
+        view.layout(view.left, view.top, view.right, view.top + view.height / 2)
+        view.viewTreeObserver.dispatchOnPreDraw()
+        finishScroll()
+        assertEquals(atEnd, view.scrollY)
+    }
+
+    @Test
+    fun anUpdateLeavesTheTextWhereItWasNotWhereThePreferenceSays() {
+        showLongNote()
+        scrollView().scrollTo(0, 100)
+        // As after a clamp that was not saved, or a scroll of the Preview tab.
+        scrollPositions().edit().putInt(LONG_NOTE_KEY, 3000).commit()
+
+        updateNote()
+
+        assertEquals(100, scrollView().scrollY)
+    }
+
+    @Test
+    fun anUpdateLeavesALongChecklistNearItsEndWhereItWas() {
+        showLongNote((1..600).joinToString("\n") { "- [ ] item $it" })
+        scrollView().scrollTo(0, 1_000_000)
+        finishScroll()
+        val atEnd = scrollView().scrollY
+
+        updateNote()
+
+        assertTrue(atEnd > 1000)
+        assertEquals(atEnd, scrollView().scrollY)
+    }
+
+    @Test
+    fun aNoteOpenedFromASearchSavesWhereItIsScrolledTo() {
+        val other = storeLongNote()
+        editorFragment().removeScrollListener()
+        editorFragment().setNote(LONG_NOTE_KEY, "1 0 ${other.indexOf("milestone")} 9")
+        waitUntil("the pane shows the long note") { editorText() == other }
+        finishScroll()
+
+        scrollView().scrollTo(0, 500)
+
+        assertEquals(500, scrollPositions().getInt(LONG_NOTE_KEY, 0))
+    }
+
+    @Test
+    fun aRunningFlingEndsWhenThePaneLeavesTheNote() {
+        showLongNote()
+        scrollView().fling(20_000)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+        scrollView().computeScroll()
+
+        editorFragment().removeScrollListener()
+        val left = scrollView().scrollY
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        scrollView().computeScroll()
+
+        assertEquals(left, scrollView().scrollY)
+    }
+
+    private fun showLongNote(text: String? = null) {
+        val other = storeLongNote(text)
+        editorFragment().setNote(LONG_NOTE_KEY, null)
+        waitUntil("the pane shows the long note") { editorPlainText() == other }
+        finishScroll()
+    }
+
+    private fun updateNote() {
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            editorFragment(),
+            "refreshContent",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false)
+        )
+        finishScroll()
+    }
+
+    private fun scrollPositions() = application.getSharedPreferences(
+        Simplenote.SCROLL_POSITION_PREFERENCES,
+        Context.MODE_PRIVATE
+    )
+
+    private fun editorPlainText(): String? = editorFragment().view
+        ?.findViewById<SimplenoteEditText>(R.id.note_content)?.plainTextContent
+
+    private fun storeLongNote(given: String? = null): String {
+        val text = given
+            ?: (1..400).joinToString("\n") { if (it == 150 || it == 250) "milestone $it" else "Line $it" }
         val note: Note = application.mBuckets.notes.newObject(LONG_NOTE_KEY)
         note.content = text
         note.creationDate = Calendar.getInstance()

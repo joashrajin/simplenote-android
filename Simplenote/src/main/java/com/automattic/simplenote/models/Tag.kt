@@ -46,13 +46,9 @@ open class Tag : BucketObject {
         @Suppress("UNCHECKED_CAST")
         val tagsBucket = bucket as Bucket<Tag>
 
-        // Rename or replace the tag object outside the notes loop, so it changes even when no note has the tag.
+        // A new tag is created only once the notes are read, so that a failed read leaves nothing new behind.
+        var createNewTag: (() -> Unit)? = null
         val tagNewOnNotes = if (isOldIdEqualToNewHash) {
-            // Update this tag's name and save it.
-            if (name != tagNew) {
-                name = tagNew
-                save()
-            }
             tagNew
         } else {
             // Resolve canonical tag once; create new tag only if it doesn't already exist.
@@ -65,7 +61,10 @@ open class Tag : BucketObject {
             if (existingTag != null) {
                 existingTag.name
             } else {
-                TagUtils.createTag(tagsBucket, tagNew, index)
+                createNewTag = {
+                    TagUtils.createTag(tagsBucket, tagNew, index)
+                    createNewTag = null
+                }
                 tagNew
             }
         }
@@ -92,6 +91,9 @@ open class Tag : BucketObject {
                     tagsNew.add(tagNewOnNotes)
                 }
 
+                // Before the first note that names it.
+                createNewTag?.invoke()
+
                 // Add new tags to note and save it.
                 note.tags = tagsNew
                 note.save()
@@ -104,6 +106,16 @@ open class Tag : BucketObject {
         // library, so skip it for ASCII names, which LIKE already matches in every case.
         if (isFinished && tagOld.any { it.code > ASCII_MAX }) {
             isFinished = renameOnNotes(notesBucket.query())
+        }
+
+        // The tag changes outside the notes loop, so that it does even when no note has it. A change of case renames
+        // this tag last: if a note's change fails, the old name stays and saving again goes on with the rest.
+        if (isFinished) {
+            createNewTag?.invoke()
+            if (isOldIdEqualToNewHash && name != tagNew) {
+                name = tagNew
+                save()
+            }
         }
 
         val isReplaced = isFinished && !isOldIdEqualToNewHash

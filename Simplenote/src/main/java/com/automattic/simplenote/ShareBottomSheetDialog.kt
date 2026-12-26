@@ -4,10 +4,17 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.TextView
 import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.FragmentManager
-import com.automattic.simplenote.databinding.BottomSheetShareBinding
+import com.automattic.simplenote.compose.ShareSheet
+import com.automattic.simplenote.compose.ShareSheetActions
+import com.automattic.simplenote.compose.ShareSheetState
+import com.automattic.simplenote.compose.SimplenoteTheme
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.BrowserUtils
 import com.automattic.simplenote.utils.HapticFeedbackUtils
@@ -16,96 +23,40 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 
 class ShareBottomSheetDialog : BottomSheetDialogBase() {
-    private lateinit var publishButton: TextView
-    private lateinit var unpublishButton: TextView
-    private lateinit var wordPressButton: TextView
-    private lateinit var publishedLinkContainer: View
-    private lateinit var publishedUrlText: TextView
+    private var sheetState by mutableStateOf(ShareSheetState())
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
-        dialog?.let { dialog ->
-            dialog.setOnDismissListener { sendAction(ACTION_DISMISSED) }
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        dialog?.setOnDismissListener { sendAction(ACTION_DISMISSED) }
 
-            // Expand fully so the default peek height does not clip the action labels in landscape.
-            dialog.setOnShowListener { dialogInterface ->
-                val behavior = (dialogInterface as BottomSheetDialog).behavior
-                behavior.state = BottomSheetBehavior.STATE_EXPANDED
-                behavior.skipCollapsed = true
-            }
+        // Expand fully so the default peek height does not clip the rows in landscape.
+        dialog?.setOnShowListener { dialogInterface ->
+            val behavior = (dialogInterface as BottomSheetDialog).behavior
+            behavior.state = BottomSheetBehavior.STATE_EXPANDED
+            behavior.skipCollapsed = true
+        }
+        showPublishedState()
 
-            dialog.setContentView(R.layout.bottom_sheet_share)
-            val binding = BottomSheetShareBinding.bind(dialog.findViewById(R.id.share_sheet_root))
-            val collaborateButton = binding.shareCollaborateButton
-            val shareOtherButton = binding.shareOtherButton
-            val copyLinkButton = binding.shareCopyLinkButton
-            val openLinkButton = binding.shareOpenLinkButton
-            publishedLinkContainer = binding.sharePublishedLinkContainer
-            publishedUrlText = binding.sharePublishedUrl
-            publishButton = binding.sharePublishButton
-            unpublishButton = binding.shareUnpublishButton
-            wordPressButton = binding.shareWpPost
-
-            showPublishedState()
-
-            copyLinkButton.setOnClickListener { view ->
-                val context = context ?: return@setOnClickListener
-                val url = publishedUrl()
-                if (url.isEmpty()) {
-                    return@setOnClickListener
-                }
-
-                val copied = BrowserUtils.copyToClipboard(context, url)
-                if (copied) {
-                    HapticFeedbackUtils.performConfirm(view)
-                } else {
-                    HapticFeedbackUtils.performReject(view)
-                }
-                sendAction(ACTION_COPY_LINK, copied)
-                dismissAllowingStateLoss()
-            }
-
-            openLinkButton.setOnClickListener {
-                val context = context ?: return@setOnClickListener
-                val url = publishedUrl()
-                if (url.isEmpty()) {
-                    return@setOnClickListener
-                }
-
-                BrowserUtils.launchBrowserOrShowError(context, url)
-                dismissAllowingStateLoss()
-            }
-
-            collaborateButton.setOnClickListener { sendAction(ACTION_COLLABORATE) }
-
-            publishButton.setOnClickListener {
-                val context = context ?: return@setOnClickListener
-                if (!NetworkUtils.isNetworkAvailable(context)) {
-                    Toast.makeText(context, R.string.error_network_required, Toast.LENGTH_LONG).show()
-                    return@setOnClickListener
-                }
-
-                sendAction(ACTION_PUBLISH)
-            }
-
-            unpublishButton.setOnClickListener {
-                val context = context ?: return@setOnClickListener
-                if (!NetworkUtils.isNetworkAvailable(context)) {
-                    Toast.makeText(context, R.string.error_network_required, Toast.LENGTH_LONG).show()
-                    return@setOnClickListener
-                }
-
-                sendAction(ACTION_UNPUBLISH)
-            }
-
-            wordPressButton.setOnClickListener { sendAction(ACTION_WORDPRESS_POST) }
-
-            shareOtherButton.setOnClickListener {
+        val actions = ShareSheetActions(
+            onCopyLink = ::copyLink,
+            onOpenLink = ::openLink,
+            onCollaborate = { sendAction(ACTION_COLLABORATE) },
+            onPublish = { sendIfOnline(ACTION_PUBLISH) },
+            onUnpublish = { sendIfOnline(ACTION_UNPUBLISH) },
+            onWordPressPost = { sendAction(ACTION_WORDPRESS_POST) },
+            onShare = {
                 sendAction(ACTION_OTHER)
                 dismissAllowingStateLoss()
+            },
+        )
+        // The inflater's context carries the sheet's theme, which the fragment's own does not.
+        return ComposeView(inflater.context).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                SimplenoteTheme {
+                    ShareSheet(state = sheetState, actions = actions)
+                }
             }
         }
-
-        return super.onCreateView(inflater, container, savedInstanceState)
     }
 
     fun show(manager: FragmentManager, note: Note?) {
@@ -126,9 +77,7 @@ class ShareBottomSheetDialog : BottomSheetDialogBase() {
             putBoolean(ARG_IS_PUBLISHED, isPublished)
             putString(ARG_PUBLISHED_URL, publishedUrl)
         }
-        if (::unpublishButton.isInitialized) {
-            showPublishedState()
-        }
+        showPublishedState()
     }
 
     private fun isPublished(): Boolean = arguments?.getBoolean(ARG_IS_PUBLISHED, false) == true
@@ -137,11 +86,46 @@ class ShareBottomSheetDialog : BottomSheetDialogBase() {
         if (isPublished()) arguments?.getString(ARG_PUBLISHED_URL).orEmpty() else ""
 
     private fun showPublishedState() {
-        val isPublished = isPublished()
-        publishedUrlText.text = publishedUrl()
-        publishedLinkContainer.visibility = if (isPublished) View.VISIBLE else View.GONE
-        publishButton.visibility = if (isPublished) View.GONE else View.VISIBLE
-        unpublishButton.visibility = if (isPublished) View.VISIBLE else View.GONE
+        sheetState = ShareSheetState(isPublished = isPublished(), publishedUrl = publishedUrl())
+    }
+
+    private fun copyLink() {
+        val context = context ?: return
+        val view = view ?: return
+        val url = publishedUrl()
+        if (url.isEmpty()) {
+            return
+        }
+
+        val copied = BrowserUtils.copyToClipboard(context, url)
+        if (copied) {
+            HapticFeedbackUtils.performConfirm(view)
+        } else {
+            HapticFeedbackUtils.performReject(view)
+        }
+        sendAction(ACTION_COPY_LINK, copied)
+        dismissAllowingStateLoss()
+    }
+
+    private fun openLink() {
+        val context = context ?: return
+        val url = publishedUrl()
+        if (url.isEmpty()) {
+            return
+        }
+
+        BrowserUtils.launchBrowserOrShowError(context, url)
+        dismissAllowingStateLoss()
+    }
+
+    private fun sendIfOnline(action: String) {
+        val context = context ?: return
+        if (!NetworkUtils.isNetworkAvailable(context)) {
+            Toast.makeText(context, R.string.error_network_required, Toast.LENGTH_LONG).show()
+            return
+        }
+
+        sendAction(action)
     }
 
     private fun sendAction(action: String, copied: Boolean = false) {

@@ -36,6 +36,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.io.FileDescriptor
+import java.io.FileOutputStream
+import java.io.PrintStream
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
@@ -54,7 +57,7 @@ class LogoutDuringSyncTest {
     private val mainThread = Thread.currentThread()
     private val server = FakeSimperiumServer()
     private val backgroundWrites = BackgroundWrites()
-    private val crashes = CopyOnWriteArrayList<Throwable>()
+    private val crashes = CopyOnWriteArrayList<String>()
     private var defaultCrashHandler: Thread.UncaughtExceptionHandler? = null
     private lateinit var client: GuardedAndroidClient
     private lateinit var ghosts: PausingGhostStore
@@ -66,10 +69,13 @@ class LogoutDuringSyncTest {
     @Before
     fun logInAndDownload() {
         defaultCrashHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { _, crash ->
+        Thread.setDefaultUncaughtExceptionHandler { thread, crash ->
             // A thread left from an earlier test can find that test's pool stopped.
             if (crash !is RejectedExecutionException) {
-                crashes.add(crash)
+                val report = "on thread ${thread.name}: ${crash.stackTraceToString()}"
+                crashes.add(report)
+                // Printed too, as a wait that fails first would hide it.
+                PrintStream(FileOutputStream(FileDescriptor.err), true).print("Uncaught $report")
             }
         }
         client = GuardedAndroidClient(context, backgroundWrites::guardQueue) { backgroundWrites.guardSockets(server) }
@@ -121,7 +127,7 @@ class LogoutDuringSyncTest {
         ReflectionHelpers.getField<ExecutorService>(client, "mExecutor").shutdownNow()
         server.stop()
         Thread.setDefaultUncaughtExceptionHandler(defaultCrashHandler)
-        assertEquals(emptyList<Throwable>(), crashesInTest)
+        assertEquals("crashes", "", crashesInTest.joinToString("\n"))
     }
 
     @Test
@@ -139,7 +145,7 @@ class LogoutDuringSyncTest {
         logOut()
         awaitChangeThreads()
 
-        assertEquals("crashes", emptyList<Throwable>(), crashes)
+        assertEquals("crashes", "", crashes.joinToString("\n"))
         assertEmpty()
         assertNextLoginsDownloadEverything()
     }

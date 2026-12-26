@@ -19,7 +19,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
@@ -40,7 +42,7 @@ class FullStorageEditorTest {
         typeMoreThanFits()
 
         assertEquals(View.VISIBLE, banner().visibility)
-        assertEquals(app.screen.getString(R.string.not_saved_storage_full), banner().text.toString())
+        assertEquals(app.screen.getString(R.string.not_saved_this_note), banner().text.toString())
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, banner().accessibilityLiveRegion)
         assertEquals(View.GONE, chip().visibility)
         assertFalse(isNoteSynced())
@@ -99,6 +101,72 @@ class FullStorageEditorTest {
     }
 
     @Test
+    fun tappingTheListBannerOpensANewNoteThatIsNotInTheList() {
+        app.openList(NOTE)
+        database().fill()
+        createUnsaved()
+
+        assertEquals(app.screen.getString(R.string.not_saved_a_note), banner().text.toString())
+        banner().performClick()
+        app.idle()
+
+        assertEquals(NEW_KEY, shadowOf(app.screen).nextStartedActivity.getStringExtra(NoteEditorFragment.ARG_ITEM_ID))
+    }
+
+    @Test
+    fun overASavedNoteTheBannerSpeaksOfAnotherOneAndOpensIt() {
+        app.open(NOTE)
+        database().fill()
+        createUnsaved()
+
+        assertEquals(app.screen.getString(R.string.not_saved_a_note), banner().text.toString())
+        banner().performClick()
+        val intent = shadowOf(app.screen).nextStartedActivity
+        assertEquals(NEW_KEY, intent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID))
+
+        app.destroy()
+        app.controller = Robolectric.buildActivity(NoteEditorActivity::class.java, intent).setup()
+        app.waitUntil("the editor shows the note") { app.text() == TOO_MUCH_TEXT }
+        app.waitUntil("the banner is about this note") {
+            banner().text.toString() == app.screen.getString(R.string.not_saved_this_note)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp")
+    fun theBannerHasRoomForAllItsTextOnATallScreen() {
+        app.open(NOTE)
+
+        assertEquals(5, banner().maxLines)
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land")
+    fun theBannerTakesOneLineWhereTheScreenIsShort() {
+        app.open(NOTE)
+
+        assertEquals(1, banner().maxLines)
+    }
+
+    @Test
+    fun aNewTagWithNoRoomIsDroppedAndSaidSo() {
+        app.open(NOTE)
+        database().fillCompletely()
+
+        val tags = app.application.mBuckets.tags
+        repeat(20) { tags.newObject("tag$it").apply { setProperty("name", TOO_MUCH_TEXT) }.save() }
+        app.waitUntil("the user is told") {
+            ShadowToast.getTextOfLatestToast() == app.application.getString(R.string.not_saved_change)
+        }
+    }
+
+    private fun createUnsaved() {
+        app.notes.newObject(NEW_KEY).apply { content = TOO_MUCH_TEXT }.save()
+        app.waitUntil("the save fails") { NEW_KEY in app.notes.unsavedKeys.value }
+        app.idle()
+    }
+
+    @Test
     fun loggingOutIsStillWarnedAbout() {
         app.open(NOTE)
         database().fill()
@@ -107,39 +175,6 @@ class FullStorageEditorTest {
         app.waitUntil("the check is done") {
             runBlocking { repository().hasUnsyncedNotes() }
         }
-    }
-
-    @Test
-    fun aChangeFromAnotherDeviceIsKeptBesideTheFailedSaveOfAClosedNote() {
-        app.open(NOTE)
-        database().fill()
-        typeMoreThanFits()
-        app.destroy()
-        database().makeRoom()
-
-        app.changeElsewhere({ it.replace("First", "Changed") })
-        app.waitUntilReceived()
-        app.settle()
-
-        val expected = NOTE.replace("First", "Changed") + TOO_MUCH_TEXT
-        app.waitUntil("both are on the server") { app.serverContent() == expected }
-        assertEquals(expected, app.storedContent())
-    }
-
-    @Test
-    fun aChangeFromAnotherDeviceIsMergedInTheOpenEditor() {
-        app.open(NOTE)
-        database().fill()
-        typeMoreThanFits()
-        database().makeRoom()
-
-        app.changeElsewhere({ it.replace("First", "Changed") })
-        app.waitUntilReceived()
-        app.settle()
-
-        val expected = NOTE.replace("First", "Changed") + TOO_MUCH_TEXT
-        app.waitUntil("both are on the server") { app.serverContent() == expected }
-        assertEquals(expected, app.text())
     }
 
     private fun typeMoreThanFits() {
@@ -173,6 +208,7 @@ class FullStorageEditorTest {
 
     companion object {
         private const val NOTE = "Title\n\nFirst paragraph.\n\n"
+        private const val NEW_KEY = "new-note"
 
         @JvmStatic
         @BeforeClass

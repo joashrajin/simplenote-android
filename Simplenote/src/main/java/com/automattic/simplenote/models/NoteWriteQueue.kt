@@ -26,6 +26,9 @@ import java.util.concurrent.CancellationException
 
 /** Writes of the note bucket that Simperium's change thread makes itself, without the pool of Bucket.sync. */
 interface ChangeThreadWrites {
+    /** Keeps the connection to the server closed for as long as [isPaused]. */
+    fun pauseSync(isPaused: Boolean)
+
     /** Stores [note] before returning. Nothing is sent or reported. */
     fun store(bucket: Bucket<Note>, note: Note)
 
@@ -46,7 +49,7 @@ interface ChangeThreadWrites {
  * isn't stored yet. Thread-safe. The bucket is never called with the lock held.
  *
  * A save that finds no room in the store is kept, and handed over again on the note's next save, by
- * [retryFailedSaves] and by a timer, until it is stored: see [unsavedKeys].
+ * [retryFailedSaves] and by a timer, until it is stored: see [unsavedKeys]. There is no syncing meanwhile.
  *
  * It also merges a change from another device with the note's unsent text by line, as the editor does for an open note,
  * and with its unsent tags and system tags entry by entry.
@@ -104,11 +107,8 @@ class NoteWriteQueue private constructor(
     // Deleted before the bucket downloaded its index, which can store a note again without a report.
     private val keysBeforeIndex = HashSet<String>()
 
-    /** [failed] is the failed save of [note] when the change arrived, and [base] the server's copy before it. */
-    private class Merging(val note: Note, val base: Ghost?, val failed: Note?)
-
     // The note that a change from another device is being merged into, on the thread that merges it.
-    private val merging = ThreadLocal<Merging>()
+    private val merging = ThreadLocal<Note>()
 
     /** How often the bucket was emptied, which logging out does. */
     @Volatile
@@ -222,6 +222,7 @@ class NoteWriteQueue private constructor(
     // Call with the lock held, after a change to failedKeys.
     private fun publishFailures() {
         mutableUnsavedKeys.value = failedKeys.toSet()
+        changeThreadWrites?.pauseSync(failedKeys.isNotEmpty())
 
         if (failedKeys.isEmpty()) {
             isFailureAnnounced = false
@@ -314,8 +315,7 @@ class NoteWriteQueue private constructor(
     override fun onBeforeUpdateObject(bucket: Bucket<Note>?, note: Note?) {
         val key = note?.simperiumKey ?: return
         note.mergeBase = note.syncedGhost
-        val failed = synchronized(lock) { writes[key]?.newest.takeIf { key in failedKeys } }?.copy()
-        merging.set(Merging(note, note.syncedGhost, failed))
+        merging.set(note)
         val handedOver = synchronized(lock) {
             writes[key]?.newest.takeIf { it === writes[key]?.handedOver && key !in failedKeys }
         } ?: return
@@ -329,23 +329,16 @@ class NoteWriteQueue private constructor(
 
     override fun onNetworkChange(bucket: Bucket<Note>?, type: ChangeType?, key: String?) {
         if (type == ChangeType.MODIFY) {
-            val merged = merging.get()?.takeIf { it.note.simperiumKey == key }
-
             mergeIfTheBucketCouldNot(key)
-            merged?.let(::mergeIntoFailedSave)
+        }
+
+        if (type == ChangeType.MODIFY || type == ChangeType.REMOVE) {
+            key?.let(::keepApartFromChange)
         }
 
         synchronized(lock) {
             when (type) {
-                ChangeType.REMOVE -> key?.let { removed ->
-                    writes[removed]?.let {
-                        it.newest = null
-                        if (it.isWaitingForRetry && it.waitingDelete == null) {
-                            writes.remove(removed)
-                        }
-                    }
-                    forgetFailure(removed)
-                }
+                ChangeType.REMOVE -> writes[key]?.newest = null
                 // Another device brought the note back. A delete still on its way removes it again.
                 ChangeType.INSERT, ChangeType.MODIFY ->
                     if (writes[key]?.isDeletePending != true) {
@@ -399,7 +392,7 @@ class NoteWriteQueue private constructor(
 
     // A note the bucket can't merge is left as it was, and would be sent over the other device's text.
     private fun mergeIfTheBucketCouldNot(key: String?) {
-        val note = merging.get()?.note?.takeIf { it.simperiumKey == key } ?: return
+        val note = merging.get()?.takeIf { it.simperiumKey == key } ?: return
         merging.remove()
         val base = note.takeMergeBase()?.takeUnless { note.isTextFromEditor } ?: return
         val unstored = newest(note.simperiumKey)
@@ -416,33 +409,19 @@ class NoteWriteQueue private constructor(
         }
     }
 
-    // The bucket merged the change into the stored copy, which lacks a save that failed. Stored as it is, that save
-    // would undo the change. An open editor whose text went into the change saves on top of it itself.
-    private fun mergeIntoFailedSave(merged: Merging) {
-        val note = merged.note
-        val failed = merged.failed ?: return
-        val base = merged.base ?: return
+    // Sync is paused while a save has failed, so only a change that was being applied when it failed gets here. The
+    // failed text becomes a note of its own, which is kept like any other save.
+    private fun keepApartFromChange(key: String) {
+        val failed = synchronized(lock) { writes[key]?.newest.takeIf { key in failedKeys } } ?: return
 
-        if (!note.isMerged || note.isTextFromEditor || hasDeleted(note.simperiumKey)) {
-            return
+        // Created first, so that sync doesn't go on in between.
+        if (nullIfTooLong { isStored(key) && bucket.get(key).content == failed.content } != true) {
+            bucket.saveAsNewNote(failed, failed.content)
         }
 
-        // A newer save, or else the failed one, which may have been stored by now and then overwritten by the change.
-        val local = newest(note.simperiumKey) ?: failed
-        local.content = mergedContent(note, base, local.content)
-        mergeEntries(base, local, local.diffableValue, note.syncedGhost)
-        note.syncedGhost?.let { takeSettingsChangedElsewhere(base, it, local.diffableValue) }
-        local.save()
-    }
-
-    // What the other device changed and this one didn't, such as a pin.
-    private fun takeSettingsChangedElsewhere(base: Ghost, theirs: Ghost, ours: JSONObject) {
-        val merged = setOf(Note.CONTENT_PROPERTY, Note.TAGS_PROPERTY, Note.SYSTEM_TAGS_PROPERTY)
-
-        for (name in theirs.diffableValue.keys()) {
-            if (name !in merged && ours.opt(name)?.toString() == base.diffableValue.opt(name)?.toString()) {
-                ours.put(name, theirs.diffableValue.get(name))
-            }
+        synchronized(lock) {
+            writes.remove(key)
+            forgetFailure(key)
         }
     }
 

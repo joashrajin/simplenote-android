@@ -12,10 +12,15 @@ import com.simperium.android.WebSocketManager
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObject
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.BucketSchema
 import com.simperium.client.Change
 import com.simperium.client.Channel
 import com.simperium.client.ChannelProvider
 import com.simperium.client.ClientFactory
+import com.simperium.client.GhostStorageProvider
+import com.simperium.client.Syncable
+import com.simperium.storage.StorageProvider
+import com.simperium.storage.StorageProvider.BucketStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -36,6 +41,9 @@ class SyncedApp(
     isGuarded: Boolean = true,
     /** Goes between the guard of the queue of changes and the queue, to fail its writes. */
     queueFault: (Channel.Serializer) -> Channel.Serializer = { it },
+    /** Go between the guard and the stores, to fail their writes. */
+    storeFault: (BucketStore<*>) -> BucketStore<*> = { it },
+    ghostFault: (GhostStorageProvider) -> GhostStorageProvider = { it },
 ) {
     private val backgroundWrites = BackgroundWrites()
     private val client = if (isGuarded) {
@@ -47,6 +55,11 @@ class SyncedApp(
     }
     private lateinit var sockets: WebSocketManager
 
+    /** How often the user was told that there was no room for a change. */
+    @Volatile
+    var droppedWrites = 0
+        private set
+
     /** Where the buckets are stored. */
     val database: SQLiteDatabase get() = client.database
     private val repository: SimperiumAccountRepository
@@ -57,8 +70,18 @@ class SyncedApp(
         val factory = object : ClientFactory by client {
             override fun buildChannelProvider(appId: String?): ChannelProvider =
                 client.buildChannelProvider(appId).also { sockets = it }
+
+            override fun buildStorageProvider(): StorageProvider = faulty(client.buildStorageProvider(), storeFault)
+
+            override fun buildGhostStorageProvider(): GhostStorageProvider =
+                ghostFault(client.buildGhostStorageProvider())
         }
-        val simperium = Simperium.newClient("app", "key", if (isGuarded) backgroundWrites.guard(factory) else factory)
+        val guarded = if (isGuarded) {
+            backgroundWrites.guard(factory, client.database) { droppedWrites++ }
+        } else {
+            factory
+        }
+        val simperium = Simperium.newClient("app", "key", guarded)
         val writes = backgroundWrites.takeIf { isGuarded }
         val appBuckets = SimperiumBuckets(context, simperium, client::restoredKeys, writes)
         noteSyncTimes = appBuckets.noteSyncTimes
@@ -76,6 +99,13 @@ class SyncedApp(
             context,
         )
     }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun faulty(provider: StorageProvider, fault: (BucketStore<*>) -> BucketStore<*>) =
+        object : StorageProvider {
+            override fun <T : Syncable> createStore(name: String?, schema: BucketSchema<T>?): BucketStore<T> =
+                fault(provider.createStore(name, schema)) as BucketStore<T>
+        }
 
     fun logIn(account: String) {
         runBlocking { repository.loginWithToken(account, account) }

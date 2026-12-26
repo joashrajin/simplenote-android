@@ -1,9 +1,11 @@
 package com.automattic.simplenote
 
 import android.database.sqlite.SQLiteBlobTooBigException
+import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDiskIOException
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteFullException
+import android.os.SystemClock
 import com.automattic.simplenote.models.ChangeThreadWrites
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.models.isCausedByTooLongRow
@@ -11,13 +13,13 @@ import com.simperium.android.WebSocketManager.Connection
 import com.simperium.android.WebSocketManager.ConnectionListener
 import com.simperium.android.WebSocketManager.ConnectionProvider
 import com.simperium.client.Bucket
-import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketSchema
 import com.simperium.client.Change
 import com.simperium.client.Channel
 import com.simperium.client.ChannelProvider
 import com.simperium.client.ClientFactory
 import com.simperium.client.Ghost
+import com.simperium.client.GhostMissingException
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.RemoteChange
 import com.simperium.client.Syncable
@@ -56,8 +58,12 @@ import kotlin.concurrent.write
  *
  * The app's own threads only create notes, which they can do without a login. Those are written as before.
  *
- * A save of [NoteWriteQueue][com.automattic.simplenote.models.NoteWriteQueue] that finds no room in the store ends
- * there too: it is not sent or reported, and the queue keeps it and tries again.
+ * A write that finds no room in the store doesn't end the app:
+ * - A save of [NoteWriteQueue][com.automattic.simplenote.models.NoteWriteQueue] is not sent or reported, and the queue
+ *   keeps it and tries again. Until it is stored the connection stays closed, see [pauseSync].
+ * - A write of what the server sent stops the bucket's later ones, so that its change version doesn't move on. The
+ *   server sends it all again after the next connect.
+ * - Anything else is dropped.
  */
 @Singleton
 class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
@@ -66,7 +72,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     private class StoreFailedException : RuntimeException("Couldn't store a note")
 
     /** What a thread of the pool or the socket's thread is doing, and the login it does that for. */
-    private class Task(val login: Int, val isInPool: Boolean) {
+    private class Task(val login: Int, val isInPool: Boolean, val isFromServer: Boolean) {
         var isDownload = false
 
         // The note that the task stores for the write queue.
@@ -99,7 +105,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     private val changeLogins = ConcurrentHashMap<String, Int>()
     private val channels = ConcurrentHashMap<String, Bucket.Channel>()
 
-    // The guarded store of each bucket, by the bucket's name.
+    // The store of each bucket, by the bucket's name.
     private val stores = ConcurrentHashMap<String, BucketStore<*>>()
 
     // By the id of the change, the oldest first.
@@ -124,6 +130,30 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
     @Volatile
     private var changeQueue: Channel.Serializer? = null
+
+    // What a write that found no room needs.
+    private var database: SQLiteDatabase? = null
+    private var onWriteDropped: () -> Unit = {}
+    private lateinit var ghostStore: GhostStorageProvider
+
+    // The buckets that couldn't store something the server sent, until their channel starts again.
+    private val behind = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
+    // The synced copy that the last one from the server replaced, on the thread that stores it.
+    private val replacedGhost = ThreadLocal<Pair<String, Ghost?>>()
+
+    @Volatile
+    private var isSyncPaused = false
+
+    @Volatile
+    private var closedUntil = 0L
+
+    // The socket that is open now, if any.
+    @Volatile
+    private var connection: Connection? = null
+
+    private val isClosedForRoom: Boolean
+        get() = isSyncPaused || SystemClock.elapsedRealtime() < closedUntil
 
     /**
      * A download in a login after the one that the channel was first started in. Simperium waits for the end of a
@@ -214,13 +244,27 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             reset()
         } finally {
             login++
+            behind.clear()
+            closedUntil = 0
         }
     }
 
+    // Without room the note stays with the caller's own save, which follows.
     override fun store(bucket: Bucket<Note>, note: Note) {
         @Suppress("UNCHECKED_CAST")
-        val store = stores[bucket.name] as BucketStore<Note>?
-        store?.save(note, note.simperiumKey, note.diffableValue.toString(), bucket.schema.indexesFor(note))
+        val store = stores[bucket.name] as BucketStore<Note>? ?: return
+        writeUnlessLoggedOut({ endLocalChange(note) }) {
+            wroteWithRoom {
+                store.save(note, note.simperiumKey, note.diffableValue.toString(), bucket.schema.indexesFor(note))
+            }
+        }
+    }
+
+    // What the server sends would otherwise be merged into a stored copy that lacks the failed saves. Simperium tries
+    // to connect again every few seconds, and gets a socket once this is over.
+    override fun pauseSync(isPaused: Boolean) {
+        isSyncPaused = isPaused
+        if (isPaused) connection?.close()
     }
 
     override fun sendAgainIfUnanswered(bucket: Bucket<Note>, key: String) {
@@ -232,15 +276,28 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
     }
 
-    /** [client] with a pool, stores and channels that take part in this. Its sockets and queue have to be too. */
-    fun guard(client: ClientFactory): ClientFactory = object : ClientFactory by client {
-        override fun buildExecutor(): Executor = guard(client.buildExecutor())
+    /**
+     * [client] with a pool, stores and channels that take part in this. Its sockets and queue have to be too.
+     * [database] is where it stores, and [onWriteDropped] tells the user of a change that there was no room for.
+     */
+    fun guard(
+        client: ClientFactory,
+        database: SQLiteDatabase? = null,
+        onWriteDropped: () -> Unit = {},
+    ): ClientFactory {
+        this.database = database
+        this.onWriteDropped = onWriteDropped
 
-        override fun buildStorageProvider(): StorageProvider = guard(client.buildStorageProvider())
+        return object : ClientFactory by client {
+            override fun buildExecutor(): Executor = guard(client.buildExecutor())
 
-        override fun buildGhostStorageProvider(): GhostStorageProvider = guard(client.buildGhostStorageProvider())
+            override fun buildStorageProvider(): StorageProvider = guard(client.buildStorageProvider())
 
-        override fun buildChannelProvider(appId: String?): ChannelProvider = guard(client.buildChannelProvider(appId))
+            override fun buildGhostStorageProvider(): GhostStorageProvider = guard(client.buildGhostStorageProvider())
+
+            override fun buildChannelProvider(appId: String?): ChannelProvider =
+                guard(client.buildChannelProvider(appId))
+        }
     }
 
     /** [sockets] whose messages take part in this. */
@@ -248,7 +305,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         // They outlast a socket, and so does a marker in the queue of a channel.
         val firstLogins = ConcurrentHashMap<String, Int>()
         val answeredLogins = ConcurrentHashMap<String, Int>()
-        return ConnectionProvider { listener -> sockets.connect(SocketListener(listener, firstLogins, answeredLogins)) }
+        return ConnectionProvider { listener ->
+            if (isClosedForRoom) {
+                listener.onDisconnect(null)
+            } else {
+                sockets.connect(SocketListener(listener, firstLogins, answeredLogins))
+            }
+        }
     }
 
     /** [queue], which stores the changes made here, and is told about each. Simperium has its lock on them then. */
@@ -269,7 +332,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             }
 
             localChanges[change.changeId] = localChange
-            writeUnlessLoggedOut({ endTask(change) }) { queue.onQueueChange(change) }
+            writeUnlessLoggedOut({ endTask(change) }) { keepingGoing { queue.onQueueChange(change) } }
         }
 
         // Also when a newer change takes its place.
@@ -278,7 +341,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             // Not when the server refused it, which has nothing to do with the changes that wait.
             if (!change.isAcknowledged) noteTakenUp(change)
             forget(change)
-            queue.onDequeueChange(change)
+            keepingGoing { queue.onDequeueChange(change) }
             // Simperium found nothing to send. On a retry it then leaves the change in its list of sent ones for good.
             if (change.isComplete && !change.isAcknowledged) giveUpOn(change)
         }
@@ -291,7 +354,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 giveUpOn(change)
             } else {
                 localChanges[change.changeId]?.isSent = true
-                queue.onSendChange(change)
+                keepingGoing { queue.onSendChange(change) }
             }
         }
 
@@ -303,13 +366,14 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
             }
 
             forget(change)
-            queue.onAcknowledgeChange(change)
+            // A row that stays is sent again after a restart, and the server knows it has it.
+            keepingGoing { queue.onAcknowledgeChange(change) }
         }
     }.also { changeQueue = queue }
 
     internal fun guard(executor: Executor) = Executor { runnable ->
         // What a task hands over belongs to the task's login.
-        val task = Task(threadLogin() ?: login, isInPool = true)
+        val task = Task(threadLogin() ?: login, isInPool = true, isFromServer = isServerWrite())
 
         executor.execute {
             try {
@@ -323,56 +387,125 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
     }
 
-    internal fun <T : Syncable> guard(store: BucketStore<T>): BucketStore<T> = object : BucketStore<T> by store {
-        // Thrown as newer Android does, Bucket.get calls a note too long to read missing, which its callers and the
-        // indexer cope with.
-        override fun get(key: String?): T = try {
-            store.get(key)
-        } catch (exception: RuntimeException) {
-            if (exception is SQLiteBlobTooBigException || !exception.isCausedByTooLongRow()) throw exception
-            throw SQLiteBlobTooBigException(exception.message).apply { initCause(exception) }
-        }
-
-        override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) =
-            writeUnlessLoggedOut({ endLocalChange(note) }) {
-                if (note is Note && note.isFromWriteQueue) {
-                    currentTask.get()?.saving = note
-                    reportingFailure(note) { store.save(note, key, json, indexes) }
-
-                    // Simperium inserts a new row with a call that only logs a failure.
-                    if (!store.hasRow(note.simperiumKey) && note.onStoreFailed()) {
-                        throw StoreFailedException()
-                    }
-                } else {
-                    store.save(note, key, json, indexes)
-                }
+    internal fun <T : Syncable> guard(store: BucketStore<T>, name: String = ""): BucketStore<T> =
+        object : BucketStore<T> by store {
+            // Thrown as newer Android does, Bucket.get calls a note too long to read missing, which its callers and the
+            // indexer cope with.
+            override fun get(key: String?): T = try {
+                store.get(key)
+            } catch (exception: RuntimeException) {
+                if (exception is SQLiteBlobTooBigException || !exception.isCausedByTooLongRow()) throw exception
+                throw SQLiteBlobTooBigException(exception.message).apply { initCause(exception) }
             }
 
-        override fun delete(note: T) =
-            writeUnlessLoggedOut({ endLocalChange(note) }) { store.delete(note) }
+            override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) =
+                writeUnlessLoggedOut({ endLocalChange(note) }) {
+                    val save = { store.save(note, key, json, indexes) }
+
+                    when {
+                        note is Note && note.isFromWriteQueue -> saveQueued(name, note, save)
+                        isServerWrite() -> if (!storedFromServer(name, save)) restoreGhost(note.bucket, key)
+                        !wroteWithRoom(save) -> {
+                            onWriteDropped()
+                            // So that nothing is sent or reported.
+                            throw StoreFailedException()
+                        }
+                    }
+                }
+
+            override fun delete(note: T) = writeUnlessLoggedOut({ endLocalChange(note) }) {
+                val delete = { store.delete(note) }
+
+                if (isServerWrite()) {
+                    storedFromServer(name, delete)
+                } else if (!wroteWithRoom(delete)) {
+                    onWriteDropped()
+                }
+            }
+        }
+
+    private fun saveQueued(bucketName: String, note: Note, save: () -> Unit) {
+        currentTask.get()?.saving = note
+        // Simperium inserts a new row with a call that only logs a failure.
+        val isInsert = !hasRow(bucketName, note.simperiumKey)
+
+        reportingFailure(note) {
+            save()
+            if (isInsert) ensureGhost(note)
+        }
+
+        if (isInsert && !hasRow(bucketName, note.simperiumKey) && note.onStoreFailed()) {
+            throw StoreFailedException()
+        }
+    }
+
+    private fun hasRow(bucketName: String, key: String): Boolean {
+        val database = database ?: return true
+        val query = "SELECT 1 FROM objects WHERE bucket = ? AND key = ?"
+        return database.rawQuery(query, arrayOf(bucketName, key)).use { it.moveToFirst() }
+    }
+
+    // Without one, a change to the note is never sent. There is none if there was no room when the note was created.
+    private fun ensureGhost(note: Note) {
+        try {
+            ghostStore.getGhost(note.bucket, note.simperiumKey)
+        } catch (_: GhostMissingException) {
+            ghostStore.saveGhost(note.bucket, Ghost(note.simperiumKey, 0, JSONObject()))
+        }
+    }
+
+    // A synced copy that is ahead of its row would make the next send undo what the other device did.
+    private fun restoreGhost(bucket: Bucket<*>?, key: String?) {
+        val (replacedKey, ghost) = replacedGhost.get() ?: return
+        if (replacedKey != key) return
+
+        wroteWithRoom {
+            if (ghost == null) ghostStore.deleteGhost(bucket, key) else ghostStore.saveGhost(bucket, ghost)
+        }
     }
 
     internal fun guard(ghosts: GhostStorageProvider): GhostStorageProvider = object : GhostStorageProvider by ghosts {
+        init {
+            ghostStore = ghosts
+        }
+
         // A task that stores a ghost first has downloaded the note. The channel counts these tasks, and after the next
         // login waits for every one before it syncs, so it must end normally, also when the logout comes halfway.
         override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost?) {
             currentTask.get()?.isDownload = true
             if (ghost != null) noteApplied(ghost)
-            writeUnlessLoggedOut { ghosts.saveGhost(bucket, ghost) }
+            writeUnlessLoggedOut {
+                // Version 0 is that of a new entity, which is created here.
+                if (ghost != null && ghost.version > 0 && isServerWrite()) {
+                    val replaced = try {
+                        ghosts.getGhost(bucket, ghost.simperiumKey)
+                    } catch (_: GhostMissingException) {
+                        null
+                    }
+                    replacedGhost.set(ghost.simperiumKey to replaced)
+                    storedFromServer(bucket?.name) { ghosts.saveGhost(bucket, ghost) }
+                } else {
+                    wroteWithRoom { ghosts.saveGhost(bucket, ghost) }
+                }
+            }
         }
 
         override fun deleteGhost(bucket: Bucket<*>?, key: String?) {
             if (key != null) noteDropped(key)
-            writeUnlessLoggedOut { ghosts.deleteGhost(bucket, key) }
+            writeUnlessLoggedOut {
+                val delete = { ghosts.deleteGhost(bucket, key) }
+                if (isServerWrite()) storedFromServer(bucket?.name, delete) else wroteWithRoom(delete)
+            }
         }
 
         // The last of them stores the version it downloaded. The next login would then download only later changes.
         override fun setChangeVersion(bucket: Bucket<*>?, version: String?) {
             currentTask.get()?.isDownload = true
             writeUnlessLoggedOut {
-                ghosts.setChangeVersion(bucket, version)
-                // Outside the change threads this is the end of a download.
-                currentTask.get()?.finishedDownloadOf = CHANGE_THREAD_PREFIX + bucket?.name
+                if (storedFromServer(bucket?.name) { ghosts.setChangeVersion(bucket, version) }) {
+                    // Outside the change threads this is the end of a download.
+                    currentTask.get()?.finishedDownloadOf = CHANGE_THREAD_PREFIX + bucket?.name
+                }
             }
         }
 
@@ -392,7 +525,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
     private fun guard(stores: StorageProvider) = object : StorageProvider {
         override fun <T : Syncable> createStore(name: String?, schema: BucketSchema<T>?): BucketStore<T> =
-            guard(stores.createStore(name, schema)).also { if (name != null) this@BackgroundWrites.stores[name] = it }
+            stores.createStore(name, schema).let { store ->
+                if (name != null) this@BackgroundWrites.stores[name] = store
+                guard(store, name.orEmpty())
+            }
     }
 
     private fun guard(provider: ChannelProvider) = object : ChannelProvider by provider {
@@ -428,23 +564,58 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     private fun <R> reportingFailure(note: Note, write: () -> R): R = try {
         write()
     } catch (exception: SQLiteException) {
-        if (!exception.isFromLackOfRoom() || !note.onStoreFailed()) throw exception
+        if (!exception.isFromLackOfRoom()) throw exception
+        endTransactions()
+        if (!note.onStoreFailed()) throw exception
         throw StoreFailedException()
+    }
+
+    /** Returns false if there was no room for [write]. */
+    private fun wroteWithRoom(write: () -> Unit): Boolean = try {
+        write()
+        true
+    } catch (exception: SQLiteException) {
+        if (!exception.isFromLackOfRoom()) throw exception
+        endTransactions()
+        false
+    }
+
+    // A save of the write queue reports its failure; anything else goes on without the write.
+    private fun keepingGoing(write: () -> Unit) {
+        if (currentTask.get()?.saving != null) write() else wroteWithRoom(write)
+    }
+
+    /** Stores what the server sent, or nothing more of the bucket until it asks the server again. */
+    private fun storedFromServer(bucketName: String?, write: () -> Unit): Boolean {
+        val name = bucketName.orEmpty()
+        if (name in behind) return false
+        if (wroteWithRoom(write)) return true
+
+        behind.add(name)
+        closedUntil = SystemClock.elapsedRealtime() + CLOSED_FOR_ROOM_MILLIS
+        connection?.close()
+        return false
+    }
+
+    private fun isServerWrite(): Boolean =
+        currentTask.get()?.isFromServer ?: Thread.currentThread().name.startsWith(CHANGE_THREAD_PREFIX)
+
+    // Simperium's indexing begins a transaction and doesn't end it when a delete in it fails. Its thread would keep
+    // the database's only connection for good.
+    private fun endTransactions() {
+        val database = database ?: return
+        while (database.inTransaction()) {
+            try {
+                database.endTransaction()
+            } catch (_: SQLiteException) {
+                // SQLite had rolled it back by itself, and the transaction is over all the same.
+            }
+        }
     }
 
     // SQLite can roll a transaction back by itself when there is no room, and ending it then only reports that.
     private fun SQLiteException.isFromLackOfRoom() = this is SQLiteFullException || this is SQLiteDiskIOException ||
         message?.contains("no transaction is active") == true
-
-    private fun <T : Syncable> BucketStore<T>.hasRow(key: String) = try {
-        get(key)
-        true
-    } catch (_: BucketObjectMissingException) {
-        false
-    } catch (exception: RuntimeException) {
-        if (!exception.isCausedByTooLongRow()) throw exception
-        true
-    }
 
     private fun writeUnlessLoggedOut(onLocalChangeDiscarded: () -> Unit = {}, write: () -> Unit) {
         val task = currentTask.get()
@@ -689,7 +860,13 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         private val logins = ConcurrentHashMap<String, Int>()
         private val threads = ConcurrentHashMap<String, String>()
 
-        override fun onConnect(connection: Connection) = listener.onConnect(
+        override fun onConnect(connection: Connection) {
+            this@BackgroundWrites.connection = connection
+            // A save can have failed while this socket was on its way.
+            if (isClosedForRoom) connection.close() else listener.onConnect(guard(connection))
+        }
+
+        private fun guard(connection: Connection) =
             object : Connection by connection {
                 override fun send(message: String) {
                     val command = message.substringAfter(':')
@@ -706,7 +883,6 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                     }
                 }
             }
-        )
 
         // As in a first login, nothing is sent before the end of the download. Simperium sends it five seconds later.
         private fun isDownloading(channel: String, command: String): Boolean =
@@ -714,6 +890,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
         private fun noteStart(channel: String, start: JSONObject) {
             val thread = changeThreads.getValue(start.getString(Channel.FIELD_BUCKET_NAME))
+            behind.remove(thread.removePrefix(CHANGE_THREAD_PREFIX))
             val startLogin = login
 
             if (channel !in firstLogins) {
@@ -736,13 +913,16 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
 
         override fun onMessage(message: String) {
+            // The server sends it again after the next connect.
+            if (isClosedForRoom) return
+
             val channel = message.substringBefore(':')
             val channelLogin = logins[channel]
 
             if (channelLogin == null) {
                 listener.onMessage(message)
             } else if (channelLogin == login) {
-                val task = Task(channelLogin, isInPool = false)
+                val task = Task(channelLogin, isInPool = false, isFromServer = true)
                 runAs(task) { deliver(channel, message, channelLogin) }
                 endDownload(task)
             }
@@ -771,6 +951,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     companion object {
         private const val FIRST_LOGIN = 0
         private const val WAKE_AGAIN_MILLIS = 200L
+        private const val CLOSED_FOR_ROOM_MILLIS = 30_000L
         private const val CHANGE_THREAD_PREFIX = "simperium.processor."
         private const val MARKER_KEY_PREFIX = "login/"
         private const val START_COMMAND = "init:"

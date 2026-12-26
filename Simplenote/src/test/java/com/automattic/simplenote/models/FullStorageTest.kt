@@ -1,6 +1,7 @@
 package com.automattic.simplenote.models
 
 import android.app.Application
+import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDiskIOException
 import android.database.sqlite.SQLiteFullException
@@ -9,7 +10,9 @@ import com.automattic.simplenote.BackgroundWrites
 import com.automattic.simplenote.TOO_MUCH_TEXT
 import com.automattic.simplenote.fill
 import com.automattic.simplenote.makeRoom
+import com.simperium.client.BucketSchema
 import com.simperium.client.RemoteChange
+import com.simperium.storage.StorageProvider.BucketStore
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -28,6 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
+import kotlin.concurrent.thread
 
 /** Saves that find no room in Simperium's own SQLite store. */
 @RunWith(RobolectricTestRunner::class)
@@ -267,7 +271,7 @@ class FullStorageTest {
     }
 
     @Test
-    fun aDeleteForGoodElsewhereDropsTheFailedSave() {
+    fun aDeleteForGoodThatWasAlreadyBeingAppliedKeepsTheFailedTextAsANewNote() {
         addNote("synced")
         database.fill()
         save(TOO_MUCH_TEXT)
@@ -280,11 +284,11 @@ class FullStorageTest {
 
         assertNull(bucket.getUnstored(KEY))
         assertEquals(emptySet<String>(), bucket.unsavedKeys.value)
-        assertEquals("synced", storedContent())
+        assertTrue(TOO_MUCH_TEXT in allContents())
     }
 
     @Test
-    fun aChangeFromAnotherDeviceIsMergedIntoTheFailedSave() {
+    fun aChangeThatWasAlreadyBeingAppliedKeepsTheFailedTextAsANewNote() {
         addNote("one\ntwo\nthree\n")
         database.fill()
         save("one\ntwo\nthree\n$TOO_MUCH_TEXT")
@@ -292,73 +296,65 @@ class FullStorageTest {
 
         database.makeRoom()
         bucket.applyRemoteChange(
-            remoteChange(
-                JSONObject().put(Note.TAGS_PROPERTY, replace(JSONArray(listOf("remote"))))
-                    .put(Note.SYSTEM_TAGS_PROPERTY, replace(JSONArray(listOf("pinned"))))
-                    .put(Note.CONTENT_PROPERTY, JSONObject().put("o", "d").put("v", "-3\t+ONE\t=11"))
-                    .put(Note.DELETED_PROPERTY, replace(true))
-            )
+            remoteChange(JSONObject().put(Note.CONTENT_PROPERTY, JSONObject().put("o", "d").put("v", "-3\t+ONE\t=11")))
         )
         pool.runAll()
 
-        val stored = bucket.get(KEY)
-        assertEquals("ONE\ntwo\nthree\n$TOO_MUCH_TEXT", stored.content)
-        assertEquals(listOf("remote"), stored.tags)
-        assertTrue(stored.isPinned)
-        assertTrue(stored.isDeleted)
-        assertNull(bucket.getUnstored(KEY))
+        assertEquals("ONE\ntwo\nthree\n", storedContent())
+        assertEquals(listOf("ONE\ntwo\nthree\n", "one\ntwo\nthree\n$TOO_MUCH_TEXT").sorted(), allContents().sorted())
+        assertEquals(emptySet<String>(), bucket.unsavedKeys.value)
     }
 
     @Test
-    fun aChangeThatCannotBeAppliedDoesNotDropAFailedSaveWhoseRowWasWritten() {
-        val memory = NotesBucketFixture()
-        memory.addSyncedNote(KEY, "synced")
-        memory.store.beforeSave = { note ->
-            memory.store.rows[KEY] = note.diffableValue.toString()
-            throw SQLiteFullException("full")
-        }
-        memory.bucket.get(KEY).apply { content = "typed" }.save()
-        memory.pool.runAll()
-        memory.store.beforeSave = {}
+    fun aDeleteOfTheIndexThatFailsForRoomLeavesNoTransactionBehind() = assertNoTransactionLeft("indexes")
 
-        assertThrows(Exception::class.java) {
-            memory.bucket.applyRemoteChange(
-                remoteChange(
-                    JSONObject().put(Note.CONTENT_PROPERTY, JSONObject().put("o", "d").put("v", "=99"))
-                )
-            )
+    @Test
+    fun aDeleteOfTheFullTextThatFailsForRoomLeavesNoTransactionBehind() = assertNoTransactionLeft("note_ft_content")
+
+    @Test
+    fun aDeleteElsewhereDuringASaveIsNotTakenForAFullStore() {
+        val memory = fixtureWith { store ->
+            object : BucketStore<Note> by store {
+                override fun save(note: Note, key: String?, json: String?, indexes: List<BucketSchema.Index>?) {
+                    store.save(note, key, json, indexes)
+                    if (json.orEmpty().contains("typed")) database.delete("objects", "key = ?", arrayOf(key))
+                }
+            }
         }
-        memory.bucket.retryFailedSaves()
+        memory.addSyncedNote(KEY, "synced")
+
+        memory.bucket.get(KEY).apply { content = "typed" }.save()
         memory.pool.runAll()
 
         assertEquals(emptySet<String>(), memory.bucket.unsavedKeys.value)
-        verify(memory.channel).queueLocalChange(KEY)
     }
 
-    @Test
-    fun aRewriteElsewhereThatSimperiumCannotMergeKeepsBothOnceEach() {
-        val synced = "Title\nbuy milk today"
-        val rewrite = "Title\n" + "Something else altogether. ".repeat(40)
-        addNote(synced)
-        // An unsent edit that is stored, and a later one that finds no room.
-        save("Title\nbuy bread today")
-        pool.runAll()
-        database.fill()
-        save("Title\nbuy bread today\n$TOO_MUCH_TEXT")
-        pool.runAll()
-        database.makeRoom()
-
-        val delta = "-${synced.length}\t+" + rewrite.replace("\n", "%0A")
-        bucket.applyRemoteChange(
-            remoteChange(JSONObject().put(Note.CONTENT_PROPERTY, JSONObject().put("o", "d").put("v", delta)))
-        )
-        pool.runAll()
-
-        val contents = bucket.allObjects().use { cursor ->
-            buildList { while (cursor.moveToNext()) add(cursor.getObject().content) }
+    // Trigger messages can't make SQLite's own full-disk error, so this turns the trigger's into it.
+    private fun assertNoTransactionLeft(table: String) {
+        val memory = fixtureWith { store ->
+            object : BucketStore<Note> by store {
+                override fun save(note: Note, key: String?, json: String?, indexes: List<BucketSchema.Index>?) = try {
+                    store.save(note, key, json, indexes)
+                } catch (exception: SQLiteConstraintException) {
+                    throw SQLiteFullException(exception.message)
+                }
+            }
         }
-        assertEquals(listOf(rewrite, "Title\nbuy bread today\n$TOO_MUCH_TEXT").sorted(), contents.sorted())
+        memory.addSyncedNote(KEY, "synced")
+        database.execSQL("CREATE TRIGGER full BEFORE DELETE ON $table BEGIN SELECT RAISE(ABORT, 'full'); END")
+
+        memory.bucket.get(KEY).apply { content = "typed" }.save()
+        memory.pool.runAll()
+
+        assertEquals(setOf(KEY), memory.bucket.unsavedKeys.value)
+        val other = thread(isDaemon = true) { database.rawQuery("SELECT key FROM objects", null).use { it.count } }
+        other.join(5_000)
+        assertFalse("Another thread can't read", other.isAlive)
+        assertFalse(database.inTransaction())
     }
+
+    private fun fixtureWith(storeFault: (BucketStore<Note>) -> BucketStore<Note>) =
+        NotesBucketFixture(database, BackgroundWrites(), storeFault)
 
     @Test
     fun whoeverWaitsForTheSavesIsNotHeldUpByAFailedOne() {
@@ -406,6 +402,10 @@ class FullStorageTest {
 
     private fun save(content: String) {
         bucket.getNewest(KEY).apply { this.content = content }.save()
+    }
+
+    private fun allContents() = bucket.allObjects().use { cursor ->
+        buildList { while (cursor.moveToNext()) add(cursor.getObject().content) }
     }
 
     private fun storedContent(): String? = runCatching { bucket.get(KEY).content }.getOrNull()

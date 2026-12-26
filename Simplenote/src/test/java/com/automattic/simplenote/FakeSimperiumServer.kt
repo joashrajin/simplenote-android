@@ -48,6 +48,8 @@ class FakeSimperiumServer : ConnectionProvider {
 
         override fun close() {
             isClosed = true
+            // As the real socket does.
+            onThread { listener.onDisconnect(null) }
         }
 
         override fun send(message: String) = onThread {

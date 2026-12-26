@@ -171,7 +171,10 @@ class NoteEditorActivity : ThemedAppCompatActivity() {
         mNoteId = intent.getStringExtra(NoteEditorFragment.ARG_ITEM_ID)
 
         configureSyncStatusChip()
-        showWhileNotesAreNotSaved(findViewById(R.id.not_saved_banner), notesBucket)
+        showWhileNotesAreNotSaved(findViewById(R.id.not_saved_banner), notesBucket, { currentNoteId }) { note ->
+            val editNote = Intent(this, NoteEditorActivity::class.java)
+            startActivity(editNote.putExtra(NoteEditorFragment.ARG_ITEM_ID, note.simperiumKey))
+        }
 
         mNoteEditorStreams = NoteEditorStreams(notesRepository, lifecycleScope)
 

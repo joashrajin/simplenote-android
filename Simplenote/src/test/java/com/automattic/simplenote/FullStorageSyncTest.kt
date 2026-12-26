@@ -9,15 +9,23 @@ import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.hasUnstoredChanges
 import com.automattic.simplenote.models.retryFailedSaves
 import com.automattic.simplenote.models.unsavedKeys
+import com.simperium.android.WebSocketManager.Connection
+import com.simperium.android.WebSocketManager.ConnectionListener
 import com.simperium.client.Bucket
+import com.simperium.client.BucketSchema
 import com.simperium.client.Change
 import com.simperium.client.Channel
+import com.simperium.client.Ghost
+import com.simperium.client.GhostStorageProvider
+import com.simperium.client.Syncable
+import com.simperium.storage.StorageProvider.BucketStore
 import org.json.JSONObject
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +33,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CopyOnWriteArraySet
 
 /** A full store under Simperium's own client and channels. */
 @RunWith(RobolectricTestRunner::class)
@@ -32,10 +42,20 @@ import java.time.Duration
 class FullStorageSyncTest {
     private val server = FakeSimperiumServer()
     private var isQueueFull = false
+
+    // The writes that find no room, by name.
+    private val failing = CopyOnWriteArraySet<String>()
     private lateinit var app: SyncedApp
+
+    private val uncaught = CopyOnWriteArrayList<Throwable>()
+    private val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+
+    @Before
+    fun recordUncaught() = Thread.setDefaultUncaughtExceptionHandler { _, exception -> uncaught.add(exception) }
 
     @After
     fun stopThreads() {
+        Thread.setDefaultUncaughtExceptionHandler(defaultHandler)
         app.kill()
         server.stop()
     }
@@ -96,19 +116,333 @@ class FullStorageSyncTest {
         assertNull(app.content(notes(), KEY))
     }
 
-    private fun startWithSyncedNote() {
-        server.await {
-            server.change(server.account(ACCOUNT), "note", KEY, JSONObject().put("content", "synced"))
+    @Test
+    fun theConnectionStaysClosedWhileASaveHasFailed() {
+        startWithSyncedNote("one\ntwo\n")
+        app.database.fill()
+        save("one\ntwo\n$TOO_MUCH_TEXT")
+        app.waitUntil("the save fails") { KEY in notes().unsavedKeys.value }
+        val sockets = server.socketCount
+
+        changeElsewhere("ONE\ntwo\n")
+        // As Simplenote and SyncWorker do, and Simperium by itself.
+        app.start()
+        app.reconnect()
+        app.waitFor(Duration.ofSeconds(8))
+
+        assertEquals(sockets, server.socketCount)
+        assertEquals("one\ntwo\n", app.content(notes(), KEY))
+
+        app.database.makeRoom()
+        notes().retryFailedSaves()
+
+        app.waitUntil("both edits reach the server") { serverContent() == "ONE\ntwo\n$TOO_MUCH_TEXT" }
+        app.assertSyncedWith(ACCOUNT)
+        assertEquals(1, notes().count())
+    }
+
+    @Test
+    fun aClashWithAnotherDeviceAfterwardsMakesExactlyOneExtraNote() {
+        val synced = "Title\nbuy milk today"
+        val rewrite = "Title\n" + "Something else altogether. ".repeat(40)
+        startWithSyncedNote(synced)
+        app.database.fill()
+        save("Title\nbuy bread today\n$TOO_MUCH_TEXT")
+        app.waitUntil("the save fails") { KEY in notes().unsavedKeys.value }
+
+        changeElsewhere(rewrite)
+        app.database.makeRoom()
+        notes().retryFailedSaves()
+
+        app.waitUntil("the clash is kept as two notes") { serverContents().size == 2 }
+        app.assertSyncedWith(ACCOUNT)
+        assertEquals(listOf(rewrite, "Title\nbuy bread today\n$TOO_MUCH_TEXT").sorted(), serverContents().sorted())
+    }
+
+    // A download of the whole index can lose an unsent edit of a note that another device changed too, offline edits
+    // as well as these: Simperium's two ways of storing what it downloads run side by side. So the other device changes
+    // another note here.
+    @Test
+    fun theTextGoesOutAfterADownloadOfTheWholeIndex() {
+        startWithSyncedNote("one\n")
+        createAndSync(OTHER_KEY, "other")
+        app.database.fill()
+        save("one\n$TOO_MUCH_TEXT")
+        app.waitUntil("the save fails") { KEY in notes().unsavedKeys.value }
+
+        changeElsewhere("changed elsewhere", OTHER_KEY)
+        // The server no longer knows the version that the app is at.
+        server.await { server.account(ACCOUNT).changesOf("note").clear() }
+        server.requests.clear()
+        app.database.makeRoom()
+        notes().retryFailedSaves()
+
+        app.waitUntil("the text reaches the server") { serverContent() == "one\n$TOO_MUCH_TEXT" }
+        app.waitUntil("the other note arrives") { app.content(notes(), OTHER_KEY) == "changed elsewhere" }
+        app.assertSyncedWith(ACCOUNT)
+        assertTrue(server.requestsByBucket().getValue("note").any { it.startsWith("i:") })
+    }
+
+    @Test
+    fun aChangeThatWasNotAnsweredIsSentAgainAndAppliedOnce() {
+        startWithSyncedNote("one\n")
+        createAndSync(OTHER_KEY, "other")
+        server.holdsReplies = true
+        save("one\ntwo\n")
+        app.waitUntil("the server has the change") { serverContent() == "one\ntwo\n" }
+
+        app.database.fill()
+        notes().getNewest(OTHER_KEY).apply { content = TOO_MUCH_TEXT }.save()
+        app.waitUntil("the save fails") { OTHER_KEY in notes().unsavedKeys.value }
+        server.loseReplies()
+        server.holdsReplies = false
+        app.database.makeRoom()
+        notes().retryFailedSaves()
+
+        app.assertSyncedWith(ACCOUNT)
+        assertEquals("one\ntwo\n", serverContent())
+        assertEquals("one\ntwo\n", app.content(notes(), KEY))
+        assertEquals(1, changesOf(KEY) - 1)
+    }
+
+    @Test
+    fun aChangeFromTheServerWithNoRoomIsAskedForAgain() {
+        startWithSyncedNote("synced")
+        val version = notes().ghostVersion()
+        app.database.fill()
+
+        val change = changeElsewhere(TOO_MUCH_TEXT)
+        server.push(server.account(ACCOUNT), "note", change)
+        app.waitFor(Duration.ofSeconds(1))
+
+        assertEquals("synced", app.content(notes(), KEY))
+        assertEquals(version, notes().ghostVersion())
+
+        app.database.makeRoom()
+        app.waitFor(Duration.ofSeconds(31))
+
+        app.waitUntil("the change arrives") { app.content(notes(), KEY) == TOO_MUCH_TEXT }
+        app.assertSyncedWith(ACCOUNT)
+    }
+
+    @Test
+    fun theAnswerToAChangeWithNoRoomDoesNotApplyItTwice() {
+        startWithSyncedNote("one\n")
+        server.holdsReplies = true
+        val typed = "one\n$TOO_MUCH_TEXT\n"
+        save(typed)
+        app.waitUntil("the server has the change") { serverContent() == typed }
+
+        // The synced copy now needs as much room again as the text.
+        app.database.fill()
+        server.releaseReplies(100)
+        app.waitFor(Duration.ofSeconds(1))
+        app.database.makeRoom()
+        app.waitFor(Duration.ofSeconds(31))
+        save("${typed}more")
+
+        app.waitUntil("the text reaches the server") { serverContent() == "${typed}more" }
+        app.assertSyncedWith(ACCOUNT)
+        assertEquals("${typed}more", app.content(notes(), KEY))
+    }
+
+    @Test
+    fun aNewNoteCreatedWithNoRoomAtAllReachesTheServerLater() {
+        startWithSyncedNote("synced")
+        app.database.fillCompletely()
+
+        notes().newObject(OTHER_KEY).apply { content = TOO_MUCH_TEXT }.save()
+        app.waitUntil("the save fails") { OTHER_KEY in notes().unsavedKeys.value }
+        app.database.makeRoom()
+        notes().retryFailedSaves()
+
+        app.waitUntil("it reaches the server") { serverContent(OTHER_KEY) == TOO_MUCH_TEXT }
+        assertTrue(uncaught.isEmpty())
+    }
+
+    @Test
+    fun aNewTagAPreferenceAndADeleteWithNoRoomDoNotEndTheApp() {
+        startWithSyncedNote("synced")
+        app.database.fill()
+        save(TOO_MUCH_TEXT)
+        app.waitUntil("the save fails") { KEY in notes().unsavedKeys.value }
+        app.database.fillCompletely()
+
+        for (name in listOf("tag", "preferences")) {
+            val bucket = app.buckets.getValue(name)
+            repeat(20) { bucket.newObject("$name-$it").apply { setProperty("content", TOO_MUCH_TEXT) }.save() }
         }
-        app = SyncedApp(ApplicationProvider.getApplicationContext<Application>(), server, queueFault = ::failing)
+        app.waitFor(Duration.ofSeconds(1))
+        notes().getNewest(KEY).delete()
+        app.waitFor(Duration.ofSeconds(1))
+
+        assertEquals(emptyList<Throwable>(), uncaught)
+        assertTrue(app.droppedWrites > 0)
+    }
+
+    @Test
+    fun aChangeFromTheServerWhoseRowHasNoRoomLeavesTheSyncedCopyAsItWas() {
+        startWithSyncedNote("synced")
+        val version = notes().ghostVersion()
+        failing.add("row")
+
+        server.push(server.account(ACCOUNT), "note", changeElsewhere("changed elsewhere"))
+        app.waitFor(Duration.ofSeconds(1))
+
+        assertEquals("synced", app.content(notes(), KEY))
+        assertEquals(version, notes().ghostVersion())
+
+        failing.clear()
+        app.waitFor(Duration.ofSeconds(31))
+        app.waitUntil("the change arrives") { app.content(notes(), KEY) == "changed elsewhere" }
+        app.assertSyncedWith(ACCOUNT)
+    }
+
+    @Test
+    fun aNewNoteWhoseSyncedCopyHadNoRoomReachesTheServerLater() {
+        startWithSyncedNote("synced")
+        failing.addAll(listOf("ghost", "row"))
+
+        notes().newObject(OTHER_KEY).apply { content = "new" }.save()
+        app.waitUntil("the save fails") { OTHER_KEY in notes().unsavedKeys.value }
+        failing.clear()
+        notes().retryFailedSaves()
+
+        app.waitUntil("it reaches the server") { serverContent(OTHER_KEY) == "new" }
+    }
+
+    @Test
+    fun anAnswerThatCannotBeTakenOffTheQueueForRoomDoesNotEndTheApp() {
+        startWithSyncedNote("synced")
+        failing.add("answer")
+
+        save("typed")
+        app.waitUntil("the text reaches the server") { serverContent() == "typed" }
+        app.waitFor(Duration.ofSeconds(1))
+        save("typed more")
+        app.waitUntil("the next text reaches the server") { serverContent() == "typed more" }
+
+        assertEquals(emptyList<Throwable>(), uncaught)
+    }
+
+    @Test
+    fun aDeleteForGoodWithNoRoomDoesNotEndTheAppAndIsSaidSo() {
+        startWithSyncedNote("synced")
+        failing.add("delete")
+
+        notes().getNewest(KEY).delete()
+
+        app.waitUntil("the user is told") { app.droppedWrites > 0 }
+        assertEquals(emptyList<Throwable>(), uncaught)
+        // Simperium queues the deletion before it deletes the row, so the server deletes the note and the row is left.
+        app.waitUntil("the deletion reaches the server") { serverContent() == null }
+        assertTrue(rowExists(KEY))
+    }
+
+    @Test
+    fun whatHasAlreadyArrivedWhenSyncPausesIsNotApplied() {
+        val backgroundWrites = BackgroundWrites()
+        val received = mutableListOf<String>()
+        var socket: ConnectionListener? = null
+        backgroundWrites.guardSockets { socket = it }.connect(object : ConnectionListener {
+            override fun onConnect(connection: Connection) {}
+            override fun onError(exception: Exception?) {}
+            override fun onDisconnect(exception: Exception?) {}
+            override fun onMessage(message: String) {
+                received.add(message)
+            }
+        })
+        app = syncedApp()
+
+        backgroundWrites.pauseSync(true)
+        socket!!.onMessage("h:1")
+
+        assertEquals(emptyList<String>(), received)
+    }
+
+    private fun startWithSyncedNote(content: String = "synced") {
+        server.await {
+            server.change(server.account(ACCOUNT), "note", KEY, JSONObject().put("content", content))
+        }
+        app = syncedApp()
         app.logIn(ACCOUNT)
         app.assertSyncedWith(ACCOUNT)
     }
 
-    private fun failing(queue: Channel.Serializer) = object : Channel.Serializer by queue {
+    private fun createAndSync(key: String, content: String) {
+        notes().newObject(key).apply { this.content = content }.save()
+        app.waitUntil("$key reaches the server") { serverContent(key) == content }
+        app.assertSyncedWith(ACCOUNT)
+    }
+
+    private fun changeElsewhere(content: String, key: String = KEY) = server.await {
+        val account = server.account(ACCOUNT)
+        val data = JSONObject(account.entitiesOf("note").getValue(key).data.toString()).put("content", content)
+        server.change(account, "note", key, data)
+    }
+
+    private fun changesOf(key: String) = server.await {
+        server.account(ACCOUNT).changesOf("note").count { it.getString("id") == key }
+    }
+
+    private fun serverContents() = server.await {
+        server.account(ACCOUNT).entitiesOf("note").values.map { it.data.getString("content") }
+    }
+
+    private fun rowExists(key: String) = app.database
+        .rawQuery("SELECT 1 FROM objects WHERE bucket = ? AND key = ?", arrayOf(notes().name, key))
+        .use { it.moveToFirst() }
+
+    private fun Bucket<Note>.ghostVersion() = app.database
+        .rawQuery("SELECT version FROM ghosts WHERE bucketName = ? AND simperiumKey = ?", arrayOf(name, KEY))
+        .use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    private fun SyncedApp.waitFor(duration: Duration) {
+        shadowOf(Looper.getMainLooper()).idleFor(duration)
+        Thread.sleep(duration.toMillis().coerceAtMost(8_000))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun syncedApp() = SyncedApp(
+        ApplicationProvider.getApplicationContext<Application>(),
+        server,
+        queueFault = ::faultyQueue,
+        storeFault = { faultyStore(it) },
+        ghostFault = ::faultyGhosts,
+    )
+
+    private fun failIf(write: String) {
+        if (write in failing) throw SQLiteFullException("database or disk is full")
+    }
+
+    private fun faultyQueue(queue: Channel.Serializer) = object : Channel.Serializer by queue {
         override fun onDequeueChange(change: Change) {
             if (isQueueFull) throw SQLiteFullException("database or disk is full")
             queue.onDequeueChange(change)
+        }
+
+        override fun onAcknowledgeChange(change: Change) {
+            failIf("answer")
+            queue.onAcknowledgeChange(change)
+        }
+    }
+
+    private fun <T : Syncable> faultyStore(store: BucketStore<T>) = object : BucketStore<T> by store {
+        override fun save(note: T, key: String?, json: String?, indexes: List<BucketSchema.Index>?) {
+            failIf("row")
+            store.save(note, key, json, indexes)
+        }
+
+        override fun delete(note: T) {
+            failIf("delete")
+            store.delete(note)
+        }
+    }
+
+    private fun faultyGhosts(ghosts: GhostStorageProvider) = object : GhostStorageProvider by ghosts {
+        override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost?) {
+            failIf("ghost")
+            ghosts.saveGhost(bucket, ghost)
         }
     }
 
@@ -119,14 +453,15 @@ class FullStorageSyncTest {
         notes().getNewest(KEY).apply { this.content = content }.save()
     }
 
-    private fun serverContent(): String? = server.await {
-        server.account(ACCOUNT).entitiesOf("note")[KEY]?.data?.getString("content")
+    private fun serverContent(key: String = KEY): String? = server.await {
+        server.account(ACCOUNT).entitiesOf("note")[key]?.data?.getString("content")
     }
 
     companion object {
         private const val ACCOUNT = "me"
         private const val OTHER_ACCOUNT = "other"
         private const val KEY = "typed"
+        private const val OTHER_KEY = "other"
 
         @JvmStatic
         @BeforeClass

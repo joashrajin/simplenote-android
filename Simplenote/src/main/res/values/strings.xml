@@ -563,7 +563,9 @@
     <string name="sync_chip_syncing">Syncing</string>
     <string name="sync_chip_synced">Synced</string>
     <string name="sync_chip_content_description">%1$s. Tap to view note sync info</string>
-    <string name="not_saved_storage_full">Not saved: storage is full. Free up space before you close the app, or your latest changes will be lost.</string>
+    <string name="not_saved_this_note">Not saved. Storage may be full. Free up space before you close the app, or your latest changes will be lost.</string>
+    <string name="not_saved_a_note">A note isn\'t saved and may be lost. Storage may be full. Tap to open it.</string>
+    <string name="not_saved_change">Storage may be full. That change wasn\'t saved.</string>
     <string name="sync_status_pending">Pending sync</string>
     <string name="sync_status_offline_pending">Offline · Pending sync</string>
 

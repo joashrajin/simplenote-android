@@ -1,9 +1,14 @@
 package com.automattic.simplenote.compose
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -13,14 +18,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
@@ -30,6 +39,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import com.automattic.simplenote.R
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.SettingsPrefsStore
@@ -98,6 +108,7 @@ sealed interface SettingsAction {
 internal object SettingsScreenTags {
     const val LIST = "settings_list"
     const val COLUMN = "settings_column"
+    const val SNACKBAR = "settings_snackbar"
     const val CONDENSED_LIST = "pref_key_condensed_note_list"
     const val SORT_ORDER = "pref_key_sort_order"
     const val SORT_TAGS = "pref_key_sort_tags_alpha"
@@ -177,32 +188,62 @@ internal fun SettingsScreen(
         // Every app style pins colorSurface to the window background the preference list showed.
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = { SimplenoteTopAppBar(stringResource(R.string.settings), onNavigateUp) },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(snackbarHostState) { Snackbar(it, Modifier.testTag(SettingsScreenTags.SNACKBAR)) }
+        },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag(SettingsScreenTags.LIST)
-                .verticalScroll(rememberScrollState())
-                .padding(innerPadding),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        val layoutDirection = LocalLayoutDirection.current
+        val bottomPadding = innerPadding.calculateBottomPadding()
+        BringIntoViewAbove(bottomPadding) {
             Column(
                 modifier = Modifier
-                    .contentWidth(dimensionResource(R.dimen.content_width))
-                    .testTag(SettingsScreenTags.COLUMN),
+                    .fillMaxSize()
+                    // Outside the scroll, so that a focused row can't stop behind the top bar
+                    .padding(top = innerPadding.calculateTopPadding())
+                    .testTag(SettingsScreenTags.LIST)
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        start = innerPadding.calculateStartPadding(layoutDirection),
+                        end = innerPadding.calculateEndPadding(layoutDirection),
+                        bottom = bottomPadding,
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                NotesSettingsSection(uiState, onEvent, onAction)
-                TagsSettingsSection(uiState, onEvent)
-                AppearanceSettingsSection(uiState, appLanguage, onEvent, onAction)
-                EditorSettingsSection(uiState, onEvent, onAction)
-                PasscodeSettingsSection(uiState.passcode, onAction)
-                AccountSettingsSection(uiState, onAction)
-                PrivacySettingsSection(uiState, onEvent, onAction)
-                MoreSettingsSection(onAction)
+                Column(
+                    modifier = Modifier
+                        .contentWidth(dimensionResource(R.dimen.content_width))
+                        .testTag(SettingsScreenTags.COLUMN),
+                ) {
+                    NotesSettingsSection(uiState, onEvent, onAction)
+                    TagsSettingsSection(uiState, onEvent)
+                    AppearanceSettingsSection(uiState, appLanguage, onEvent, onAction)
+                    EditorSettingsSection(uiState, onEvent, onAction)
+                    PasscodeSettingsSection(uiState.passcode, onAction)
+                    AccountSettingsSection(uiState, onAction)
+                    PrivacySettingsSection(uiState, onEvent, onAction)
+                    MoreSettingsSection(onAction)
+                }
             }
         }
     }
+}
+
+/**
+ * Rows draw behind the navigation bar, and this keeps one that is brought into view, as a focused row is, above
+ * [bottom].
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BringIntoViewAbove(bottom: Dp, content: @Composable () -> Unit) {
+    val spec = LocalBringIntoViewSpec.current
+    val bottomPx = with(LocalDensity.current) { bottom.toPx() }
+    val above = remember(spec, bottomPx) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) =
+                spec.calculateScrollDistance(offset, size, containerSize - bottomPx)
+        }
+    }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides above, content = content)
 }
 
 @Composable

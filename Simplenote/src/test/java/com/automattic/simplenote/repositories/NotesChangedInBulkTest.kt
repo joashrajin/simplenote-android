@@ -24,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.argThat
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
@@ -164,7 +165,7 @@ class NotesChangedInBulkTest {
     }
 
     @Test
-    fun emptyingTheTrashDeletesANoteTooLongToReadAndNoNoteOutsideTheTrash() = runTest {
+    fun emptyingTheTrashLeavesANoteTooLongToReadAndDeletesTheOthers() = runTest {
         addLongNote("long") { isDeleted = true }
         addLongNote("longKept")
         fixture.addSyncedNote("trashed", "trashed") { isDeleted = true }
@@ -173,36 +174,50 @@ class NotesChangedInBulkTest {
 
         notesRepository().emptyTrash()
 
-        assertEquals(listOf("kept", "longKept"), storedKeys())
-        verify(fixture.channel).queueLocalDeletion(argThat<Syncable> { simperiumKey == "long" })
+        assertEquals(listOf("kept", "long", "longKept"), storedKeys())
+        verify(fixture.channel, never()).queueLocalDeletion(argThat<Syncable> { simperiumKey == "long" })
+        // What the menu item shows, and what the trash lists.
+        assertEquals(1, notesRepository().trashedNoteCount())
     }
 
     @Test
-    fun aSyncedNoteTooLongToReadIsDeletedAndCanStillBeSentAsDeleted() = runTest {
+    fun emptyingTheTrashLeavesANoteWhoseSyncedCopyIsTooLongToRead() = runTest {
         addLongNote("long") { isDeleted = true }
-        fixture.ghosts.tooLong = "long"
+        fixture.addSyncedNote("synced", "synced") { isDeleted = true }
+        fixture.ghosts.tooLong = "synced"
         fixture.addSyncedNote("trashed", "trashed") { isDeleted = true }
         fixture.pool.holds = false
 
         notesRepository().emptyTrash()
 
-        assertEquals(emptyList<String>(), storedKeys())
-        // What Simperium reads to send the delete.
-        assertEquals("long", fixture.bucket.getObjectOrBackup("long").simperiumKey)
-        assertEquals(0, fixture.bucket.getGhost("long").version)
+        assertEquals(listOf("long", "synced"), storedKeys())
     }
 
     @Test
-    fun aNoteTooLongToReadThatIsRestoredMeanwhileIsNotDeleted() = runTest {
+    fun emptyingTheTrashDeletesANoteWithoutASyncedCopyBesideOneTooLongToRead() = runTest {
         addLongNote("long") { isDeleted = true }
-        fixture.ghosts.beforeRead = {
-            fixture.database!!.execSQL("UPDATE indexes SET value = 0 WHERE key = 'long' AND name = 'deleted'")
-        }
+        fixture.addSyncedNote("unsynced", "unsynced") { isDeleted = true }
+        fixture.ghosts.deleteGhost(fixture.bucket, "unsynced")
         fixture.pool.holds = false
 
         notesRepository().emptyTrash()
 
         assertEquals(listOf("long"), storedKeys())
+    }
+
+    @Test
+    fun pastANoteTooLongToReadOnlyTheNotesOfTheQueryAreRead() = runTest {
+        addLongNote("long") { tags = listOf("caf\u00e9") }
+        fixture.addSyncedNote("tagged", "tagged") { tags = listOf("Caf\u00e9") }
+        repeat(20) { fixture.addSyncedNote("other$it", "other") { tags = listOf("home") } }
+        fixture.pool.holds = false
+        val read = HashSet<String>()
+        fixture.ghosts.onRead = { read.add(it) }
+
+        tagsRepository.deleteTag(tag("caf\u00e9"))
+
+        assertEquals(setOf("long", "tagged"), read)
+        assertEquals(emptyList<String>(), fixture.bucket.get("tagged").tags)
     }
 
     @Test

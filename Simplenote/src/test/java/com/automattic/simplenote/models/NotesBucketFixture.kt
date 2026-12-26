@@ -177,6 +177,9 @@ class NotesBucketFixture(val database: SQLiteDatabase? = null, backgroundWrites:
         /** Runs before each read of a ghost. A cursor reads one for each of its notes. */
         var beforeRead: () -> Unit = {}
 
+        /** Told the key of each ghost that is read. */
+        var onRead: (String) -> Unit = {}
+
         /** A note whose synced copy is longer than a cursor window, which the in-memory store has to pretend. */
         var tooLong: String? = null
 
@@ -195,6 +198,7 @@ class NotesBucketFixture(val database: SQLiteDatabase? = null, backgroundWrites:
         override fun hasGhost(bucket: Bucket<*>?, key: String) = key in ghosts
         override fun getGhost(bucket: Bucket<*>?, key: String): Ghost {
             beforeRead()
+            onRead(key)
             if (key == tooLong) throw SQLiteBlobTooBigException()
             return ghosts[key] ?: throw GhostMissingException()
         }

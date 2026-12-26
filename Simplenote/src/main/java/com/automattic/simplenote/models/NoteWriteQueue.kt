@@ -450,7 +450,7 @@ fun Bucket<Note>.getNewest(key: String): Note =
 fun Bucket<Note>.anyNote(query: Query<Note>, isWanted: (Note) -> Boolean): Boolean {
     // Before the query, so that a save stored in between is in one of the two.
     val unstored = (schema as? Note.Schema)?.writeQueue?.allNewest().orEmpty()
-    return unstored.any(isWanted) || readAll(query, isWanted).notes.isNotEmpty()
+    return unstored.any(isWanted) || readAll(query, isWanted).isNotEmpty()
 }
 
 /** How often the bucket was emptied, which logging out does. */
@@ -462,22 +462,20 @@ val Bucket<Note>.resetCount: Int
  * [includeUnstored] also of those that are only wanted since a save that isn't stored yet. The notes are all read
  * before the first change, which can take a note out of the query. A note deleted meanwhile is skipped, and so is one
  * that isn't [isStillWanted] just before its change. Returns false if the bucket was emptied meanwhile: the notes left
- * belong to the account that is gone. A note too long to read is left as it is, and its key goes to [onUnreadable].
+ * belong to the account that is gone. A note too long to read is left as it is.
  */
 fun Bucket<Note>.changeNotes(
     query: Query<Note>,
     includeUnstored: Boolean,
     isWanted: (Note) -> Boolean,
     isStillWanted: (Note) -> Boolean = isWanted,
-    onUnreadable: (String) -> Unit = {},
     change: (Note) -> Unit,
 ): Boolean {
     val queue = (schema as? Note.Schema)?.writeQueue
     val resetCount = queue?.resetCount
     // Before the query, so that a save stored in between is in one of the two.
     val unstored = if (includeUnstored) queue?.allNewest().orEmpty().filter(isWanted) else emptyList()
-    val read = readAll(query, isWanted)
-    val notes = (unstored + read.notes).distinctBy { it.simperiumKey }
+    val notes = (unstored + readAll(query, isWanted)).distinctBy { it.simperiumKey }
     // The bucket finds these in a query but can't get them, so they are no sign of a deleted note.
     val keysWithoutGhost = notes.filter { it.isNew && !containsKey(it.simperiumKey) }.map { it.simperiumKey }.toSet()
 
@@ -496,21 +494,11 @@ fun Bucket<Note>.changeNotes(
         newest?.takeIf(isStillWanted)?.let(change)
     }
 
-    for (key in read.unreadable) {
-        if (queue?.resetCount != resetCount) {
-            return false
-        }
-
-        onUnreadable(key)
-    }
-
     return queue?.resetCount == resetCount
 }
 
-private class ReadNotes(val notes: List<Note>, val unreadable: List<String>)
-
 /** The notes of every row that [isWanted]. */
-private fun Bucket<Note>.readAll(query: Query<Note>, isWanted: (Note) -> Boolean): ReadNotes {
+private fun Bucket<Note>.readAll(query: Query<Note>, isWanted: (Note) -> Boolean): List<Note> {
     val notes = LinkedHashMap<String, Note>()
     var database: SQLiteDatabase? = null
 
@@ -540,33 +528,56 @@ private fun Bucket<Note>.readAll(query: Query<Note>, isWanted: (Note) -> Boolean
             }
         }
     } catch (exception: SQLiteBlobTooBigException) {
-        return readOneByOne(database ?: throw exception, isWanted)
+        return readOneByOne(database ?: throw exception, query, isWanted)
     }
 
-    return ReadNotes(notes.values.toList(), emptyList())
+    return notes.values.toList()
 }
 
-/** [readAll] without the query, which fails as a whole on one note too long to read: every note by its key. */
-private fun Bucket<Note>.readOneByOne(database: SQLiteDatabase, isWanted: (Note) -> Boolean): ReadNotes {
-    val keys = database.rawQuery("SELECT key FROM objects WHERE bucket = ?", arrayOf(name)).use { cursor ->
-        buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+/** [readAll] without the query, which fails as a whole on one note too long to read: the rows' notes by their keys. */
+private fun Bucket<Note>.readOneByOne(
+    database: SQLiteDatabase,
+    query: Query<Note>,
+    isWanted: (Note) -> Boolean,
+): List<Note> = database.keysOfRows(name, query).mapNotNull { key ->
+    var isRead = false
+    val note = nullIfTooLong { getIfStored(database, key).also { isRead = true } }
+
+    if (!isRead) {
+        Log.w("NoteWriteQueue", "A note is too long to read")
     }
-    val notes = ArrayList<Note>()
-    val unreadable = ArrayList<String>()
 
-    for (key in keys) {
-        var isRead = false
-        val note = nullIfTooLong { getIfStored(database, key).also { isRead = true } }
+    note?.takeIf(isWanted)
+}
 
-        if (!isRead) {
-            Log.w("NoteWriteQueue", "A note is too long to read")
-            unreadable.add(key)
-        } else if (note != null && isWanted(note)) {
-            notes.add(note)
+/**
+ * The keys of the rows that [query] finds, without reading the notes. It asks the index table what Simperium's own
+ * statement asks it, so that SQLite compares the values the same way. Gives every key for a query it can't do that for.
+ */
+private fun SQLiteDatabase.keysOfRows(bucket: String, query: Query<Note>): List<String> {
+    val arguments = ArrayList<String>()
+    val selects = query.conditions.map { condition ->
+        val subject = condition.subject
+        val value = when {
+            condition.comparisonType == Query.ComparisonType.MATCH || condition.includesNull() -> null
+            // Written into the statement, as Simperium does: the index holds these as numbers.
+            subject is Boolean -> if (subject) "1" else "0"
+            subject is Int -> subject.toString()
+            subject is String -> "?"
+            else -> null
+        }
+        value?.let {
+            arguments += listOf(bucket, condition.key)
+            if (subject is String) arguments += subject
+            "SELECT key FROM indexes WHERE bucket = ? AND name = ? AND value ${condition.comparisonType} $value"
         }
     }
+    val isExact = selects.isNotEmpty() && null !in selects
+    val statement = if (isExact) selects.joinToString(" INTERSECT ") else "SELECT key FROM objects WHERE bucket = ?"
 
-    return ReadNotes(notes, unreadable)
+    return rawQuery(statement, if (isExact) arguments.toTypedArray() else arrayOf(bucket)).use { cursor ->
+        buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+    }
 }
 
 /** The stored note, or null if there is none. */
@@ -579,17 +590,12 @@ private fun Bucket<Note>.getIfStored(database: SQLiteDatabase, key: String): Not
             null
         } else {
             if (!it.moveToFirst()) throw SQLiteBlobTooBigException("A row the cursor can't move to")
-            schema.buildWithDefaults(key, JSONObject(it.getString(0))).also { note -> note.setBucket(this) }
+            val note = schema.buildWithDefaults(key, JSONObject(it.getString(0)))
+            // The row can be read, so a synced copy that there is can't be, and a delete couldn't be sent.
+            if (containsKey(key)) throw SQLiteBlobTooBigException("A synced copy too long to read")
+            note.apply { setWithoutSyncedCopy(this@getIfStored) }
         }
     }
-}
-
-/** Whether the stored note is in the trash, as the index that queries go by has it. Reads nothing of the note. */
-internal fun Bucket<Note>.isIndexedAsTrashed(key: String): Boolean = query().execute().use { cursor ->
-    cursor.database()?.rawQuery(
-        "SELECT 1 FROM indexes WHERE bucket = ? AND key = ? AND name = ? AND value = 1",
-        arrayOf(name, key, Note.DELETED_PROPERTY)
-    )?.use { it.count > 0 } == true
 }
 
 /** Calls [read], which must run its query itself, until no other write fails it: see [isCausedByChangedRows]. */

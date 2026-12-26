@@ -15,7 +15,6 @@ import com.automattic.simplenote.models.getUnstored
 import com.automattic.simplenote.models.getUnstoredKeys
 import com.automattic.simplenote.models.hasDeleted
 import com.automattic.simplenote.models.hasUnstoredChanges
-import com.automattic.simplenote.models.isIndexedAsTrashed
 import com.automattic.simplenote.models.nullIfTooLong
 import com.automattic.simplenote.models.readAgainWhileRowsChange
 import com.automattic.simplenote.models.resetCount
@@ -382,13 +381,6 @@ class SimperiumNotesRepository @Inject constructor(
             isWanted = { it.isDeleted && !isTrashedSinceStart(it) },
             // It was in the trash, whatever gave it a new date since.
             isStillWanted = { it.isDeleted },
-            // Only its key is known. A restore can still have happened since, which leaves it where it is.
-            onUnreadable = { key ->
-                val newest = notesBucket.getUnstored(key)
-                if (newest?.isDeleted ?: notesBucket.isIndexedAsTrashed(key)) {
-                    (newest ?: Note(key).also { it.setBucket(notesBucket) }).delete()
-                }
-            },
             change = { it.delete() },
         )
         Unit

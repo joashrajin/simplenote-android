@@ -8,7 +8,6 @@ import com.simperium.android.WebSocketManager.Connection
 import com.simperium.android.WebSocketManager.ConnectionListener
 import com.simperium.android.WebSocketManager.ConnectionProvider
 import com.simperium.client.Bucket
-import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.BucketSchema
 import com.simperium.client.Change
 import com.simperium.client.Channel
@@ -361,24 +360,8 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 noteDropped(key)
             }
 
-            return try {
-                ghosts.getGhost(bucket, key)
-            } catch (exception: RuntimeException) {
-                // Sending the delete of a note whose synced copy is too long reads it, and needs nothing from it.
-                if (key == null || !exception.isCausedByTooLongRow() || !isDeletedHere(bucket, key)) throw exception
-                Ghost(key, 0, JSONObject())
-            }
+            return ghosts.getGhost(bucket, key)
         }
-    }
-
-    private fun isDeletedHere(bucket: Bucket<*>?, key: String): Boolean = try {
-        stores[bucket?.name]?.get(key)
-        false
-    } catch (_: BucketObjectMissingException) {
-        true
-    } catch (exception: RuntimeException) {
-        if (!exception.isCausedByTooLongRow()) throw exception
-        false
     }
 
     private fun guard(stores: StorageProvider) = object : StorageProvider {

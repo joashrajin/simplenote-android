@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.UUID
 import java.util.concurrent.CancellationException
 
 /** Writes of the note bucket that Simperium's change thread makes itself, without the pool of Bucket.sync. */
@@ -106,6 +107,8 @@ class NoteWriteQueue private constructor(
 
     // Deleted before the bucket downloaded its index, which can store a note again without a report.
     private val keysBeforeIndex = HashSet<String>()
+
+    private val copySalt = UUID.randomUUID()
 
     // The note that a change from another device is being merged into, on the thread that merges it.
     private val merging = ThreadLocal<Note>()
@@ -457,9 +460,20 @@ class NoteWriteQueue private constructor(
     /** [ours] and the server's text put together, or the server's if they clash, with [ours] kept in a new note. */
     private fun mergedContent(note: Note, base: Ghost, ours: String): String {
         val theirs = note.syncedGhost.content
-        return carryEdits(base.content, ours, theirs) ?: theirs.also {
+        return carryEdits(base.content, ours, theirs) ?: theirs.also { keepAsNewNote(note, base.version, ours) }
+    }
+
+    // Once. Without room for what the server sent, it is asked for again and clashes again.
+    private fun keepAsNewNote(note: Note, baseVersion: Int, ours: String) {
+        val name = "$copySalt/${note.simperiumKey}/$baseVersion/$ours"
+        val key = UUID.nameUUIDFromBytes(name.toByteArray()).toString().replace("-", "")
+        val kept = bucket.getUnstored(key) ?: nullIfTooLong { if (isStored(key)) bucket.get(key) else null }
+
+        if (kept?.content != ours) {
+            // A copy changed or deleted since keeps its key.
+            val newKey = key.takeIf { kept == null && !hasDeleted(key) }
             // Stored before the bucket stores the note without this text, so that it isn't lost if the app dies.
-            bucket.saveAsNewNote(note, ours) { changeThreadWrites?.store(bucket, it) }
+            bucket.saveAsNewNote(note, ours, newKey) { changeThreadWrites?.store(bucket, it) }
         }
     }
 
@@ -598,8 +612,13 @@ internal val Ghost?.content: String
     get() = this?.diffableValue?.optString(Note.CONTENT_PROPERTY).orEmpty()
 
 /** Saves [content] as a new note with the tags and Markdown setting of [note], after [beforeSave] of it. */
-fun Bucket<Note>.saveAsNewNote(note: Note, content: String, beforeSave: (Note) -> Unit = {}): Note {
-    val newNote = newObject()
+fun Bucket<Note>.saveAsNewNote(
+    note: Note,
+    content: String,
+    key: String? = null,
+    beforeSave: (Note) -> Unit = {},
+): Note {
+    val newNote = if (key == null) newObject() else newObject(key)
     newNote.content = content
     newNote.creationDate = Calendar.getInstance()
     newNote.modificationDate = newNote.creationDate

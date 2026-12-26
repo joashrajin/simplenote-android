@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteFullException
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.models.Tag
 import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.hasUnstoredChanges
 import com.automattic.simplenote.models.retryFailedSaves
@@ -585,9 +586,13 @@ class FullStorageSyncTest {
     private fun faultyGhosts(ghosts: GhostStorageProvider) = object : GhostStorageProvider by ghosts {
         override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost?) {
             failIf("ghost")
+            if ((ghost?.version ?: 0) > 0) failIf("synced copy")
             ghosts.saveGhost(bucket, ghost)
         }
     }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun tags() = app.buckets.getValue("tag") as Bucket<Tag>
 
     @Suppress("UNCHECKED_CAST")
     private fun notes() = app.buckets.getValue("note") as Bucket<Note>

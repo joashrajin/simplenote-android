@@ -1,12 +1,9 @@
 package com.automattic.simplenote
 
 import android.app.Activity.RESULT_OK
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.text.SpannableString
 import android.text.Spanned
@@ -21,6 +18,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.app.ShareCompat
 import androidx.core.content.ContextCompat
 import androidx.core.text.HtmlCompat
+import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -31,10 +29,6 @@ import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreferenceCompat
 import com.automattic.simplenote.analytics.AnalyticsTracker
 import com.automattic.simplenote.authentication.SimplenoteAuthenticationActivity
-import com.automattic.simplenote.models.Preferences
-import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
-import com.automattic.simplenote.repositories.NotesRepository
-import com.automattic.simplenote.repositories.PreferencesRepository
 import com.automattic.simplenote.utils.AppLog
 import com.automattic.simplenote.utils.AuthUtils
 import com.automattic.simplenote.utils.BrowserUtils
@@ -44,40 +38,30 @@ import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.utils.locale.AppLanguage
 import com.automattic.simplenote.viewmodels.DeleteAccountUiState
 import com.automattic.simplenote.viewmodels.DeleteAccountViewModel
+import com.automattic.simplenote.viewmodels.SettingsEvent
+import com.automattic.simplenote.viewmodels.SettingsUiState
+import com.automattic.simplenote.viewmodels.SettingsViewModel
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.simperium.Simperium
-import com.simperium.client.Bucket
-import com.simperium.client.BucketObjectMissingException
-import com.simperium.client.User
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @AndroidEntryPoint
-class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListener, Simperium.OnUserCreatedListener {
-    @Inject
-    internal lateinit var mPreferencesBucket: Bucket<Preferences>
-
+class PreferencesFragment : PreferenceFragmentCompat() {
     @Inject
     internal lateinit var mSimperium: Simperium
 
     @Inject
-    internal lateinit var preferencesRepository: PreferencesRepository
-
-    @Inject
-    internal lateinit var notesRepository: NotesRepository
-
-    @Inject
     internal lateinit var transfers: SettingsTransfers
 
+    private val viewModel: SettingsViewModel by activityViewModels()
     private val deleteAccountViewModel: DeleteAccountViewModel by viewModels()
 
-    private lateinit var analyticsSwitch: SwitchPreferenceCompat
     private var deleteAccountDialog: AlertDialog? = null
     private var renderedDeleteAccountState: DeleteAccountUiState? = null
-    private var unsyncedNotesCheck: Job? = null
     private var importNotesJob: Job? = null
 
     // A transfer holds this only weakly, so it has to live as long as the fragment.
@@ -119,12 +103,6 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         super.onViewCreated(view, savedInstanceState)
 
         val authenticatePreference = requirePreference<Preference>("pref_key_authenticate")
-        mSimperium.setUserStatusChangeListener(this)
-        mSimperium.setOnUserCreatedListener(this)
-
-        authenticatePreference.summary = mSimperium.user.email
-        authenticatePreference.setTitle(if (mSimperium.needsAuthorization()) R.string.log_in else R.string.log_out)
-
         authenticatePreference.setOnPreferenceClickListener {
             if (!isAdded) {
                 return@setOnPreferenceClickListener false
@@ -132,21 +110,13 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
 
             if (mSimperium.needsAuthorization()) {
                 loginLauncher.launch(Intent(activity, SimplenoteAuthenticationActivity::class.java))
-            } else if (PreferencesStreams.isImportRunning) {
-                toast(R.string.import_in_progress_log_out)
             } else {
-                unsyncedNotesCheck = PreferencesStreams.hasUnsyncedNotes(
-                    viewLifecycleOwner.lifecycleScope,
-                    notesRepository,
-                    unsyncedNotesCheck,
-                    ::onUnsyncedNotesChecked
-                )
+                viewModel.requestLogOut()?.let(::toast)
             }
             true
         }
 
         val deleteAccountPreference = requirePreference<Preference>("pref_key_delete_account")
-        deleteAccountPreference.isVisible = !mSimperium.needsAuthorization()
         deleteAccountPreference.setOnPreferenceClickListener {
             deleteAccountViewModel.requestConfirmation(mSimperium.user.email.orEmpty())
             true
@@ -225,12 +195,8 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
             }
         }
 
-        requirePreference<ListPreference>(PrefUtils.PREF_THEME).setOnPreferenceChangeListener { _, _ ->
-            AnalyticsTracker.track(
-                AnalyticsTracker.Stat.SETTINGS_THEME_UPDATED,
-                AnalyticsTracker.CATEGORY_USER,
-                "theme_preference"
-            )
+        requirePreference<ListPreference>(PrefUtils.PREF_THEME).setOnPreferenceChangeListener { _, newValue ->
+            viewModel.onEvent(SettingsEvent.ThemeChanged(newValue.toString().toInt()))
             true
         }
 
@@ -243,40 +209,23 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
 
         AppLanguage.bind(requirePreference("pref_key_app_language"), requireActivity())
 
-        val sustainerIconPreference = requirePreference<SwitchPreferenceCompat>("pref_key_sustainer_icon")
-        try {
-            val wasSustainer = mPreferencesBucket.get(PREFERENCES_OBJECT_KEY).wasSustainer
-            if (wasSustainer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                sustainerIconPreference.isVisible = true
-                sustainerIconPreference.setOnPreferenceChangeListener { _, newValue ->
-                    toggleSustainerAppIcon(newValue as Boolean)
-                    true
-                }
+        requirePreference<SwitchPreferenceCompat>("pref_key_sustainer_icon")
+            .setOnPreferenceChangeListener { _, newValue ->
+                viewModel.onEvent(SettingsEvent.SustainerIconChanged(newValue as Boolean))
+                true
             }
-        } catch (e: BucketObjectMissingException) {
-            sustainerIconPreference.isVisible = false
-        }
 
         val sortPreference = requirePreference<ListPreference>(PrefUtils.PREF_SORT_ORDER)
         sortPreference.setOnPreferenceChangeListener { _, newValue ->
             val index = newValue.toString().toInt()
             sortPreference.summary = sortPreference.entries[index]
-
-            if (sortPreference.value != newValue) {
-                sortOrderLabel(index)?.let(::trackSortOrder)
-            }
+            viewModel.onEvent(SettingsEvent.SortOrderChanged(index))
             true
         }
 
         requirePreference<SwitchPreferenceCompat>("pref_key_condensed_note_list")
-            .setOnPreferenceChangeListener { preference, _ ->
-                if ((preference as SwitchPreferenceCompat).isChecked) {
-                    AnalyticsTracker.track(
-                        AnalyticsTracker.Stat.SETTINGS_LIST_CONDENSED_ENABLED,
-                        AnalyticsTracker.CATEGORY_USER,
-                        "condensed_list_preference"
-                    )
-                }
+            .setOnPreferenceChangeListener { _, newValue ->
+                viewModel.onEvent(SettingsEvent.CondensedListChanged(newValue as Boolean))
                 true
             }
 
@@ -289,13 +238,20 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         requirePreference<Preference>("pref_key_analytics_enabled_summary").summary =
             HtmlCompat.fromHtml(formattedSummary, HtmlCompat.FROM_HTML_MODE_LEGACY)
 
-        analyticsSwitch = requirePreference("pref_key_analytics_switch")
-        analyticsSwitch.setOnPreferenceChangeListener { _, newValue ->
-            preferencesRepository.setAnalyticsEnabled(newValue as Boolean)
-            true
-        }
+        requirePreference<SwitchPreferenceCompat>("pref_key_analytics_switch")
+            .setOnPreferenceChangeListener { _, newValue ->
+                viewModel.onEvent(SettingsEvent.AnalyticsChanged(newValue as Boolean))
+                true
+            }
 
-        updateAnalyticsSwitchState()
+        viewModel.onScreenCreated()
+        render(viewModel.uiState.value)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { viewModel.uiState.collect(::render) }
+                launch { viewModel.unsyncedNotesChecks.collect(::onUnsyncedNotesChecked) }
+            }
+        }
 
         requirePreference<Preference>("pref_key_logs").setOnPreferenceClickListener {
             startActivity(
@@ -308,6 +264,26 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.refresh()
+    }
+
+    override fun onStop() {
+        // An answer about unsynced notes is only good while this screen shows: the next tap asks again
+        viewModel.cancelLogOutCheck()
+        super.onStop()
+    }
+
+    private fun render(state: SettingsUiState) {
+        val authenticate = requirePreference<Preference>("pref_key_authenticate")
+        authenticate.summary = state.accountEmail
+        authenticate.setTitle(if (state.isSignedIn) R.string.log_out else R.string.log_in)
+        requirePreference<Preference>("pref_key_delete_account").isVisible = state.isSignedIn
+        requirePreference<Preference>("pref_key_sustainer_icon").isVisible = state.showSustainerIcon
+        requirePreference<SwitchPreferenceCompat>("pref_key_analytics_switch").isChecked = state.analyticsEnabled
+    }
+
     private fun <T : Preference> requirePreference(key: String): T = findPreference(key)!!
 
     private fun openInBrowser(url: String) {
@@ -316,26 +292,6 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         } catch (e: Exception) {
             toast(R.string.no_browser_available, Toast.LENGTH_LONG)
         }
-    }
-
-    private fun toggleSustainerAppIcon(enabled: Boolean) {
-        val packageManager = context?.packageManager ?: return
-        val componentPackage = if (BuildConfig.DEBUG) "com.automattic.simplenote.debug" else "com.automattic.simplenote"
-
-        val enabledState = PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        val disabledState = PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-
-        packageManager.setComponentEnabledSetting(
-            ComponentName(componentPackage, "com.automattic.simplenote.NotesActivity"),
-            if (enabled) disabledState else enabledState,
-            PackageManager.DONT_KILL_APP
-        )
-
-        packageManager.setComponentEnabledSetting(
-            ComponentName(componentPackage, "com.automattic.simplenote.NotesActivitySustainerAlias"),
-            if (enabled) enabledState else disabledState,
-            PackageManager.DONT_KILL_APP
-        )
     }
 
     override fun onDestroyView() {
@@ -548,53 +504,15 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
     }
 
     private fun logOut() {
-        // The import keeps saving notes after logout empties the store, so it has to finish first.
-        if (PreferencesStreams.isImportRunning) {
-            toast(R.string.import_in_progress_log_out)
+        val refusal = viewModel.confirmLogOut()
+        if (refusal != null) {
+            toast(refusal)
             return
         }
-        // Nor while an export is still reading the notes.
-        if (PreferencesStreams.isExportRunning) {
-            toast(R.string.export_in_progress_log_out)
-            return
-        }
-
-        AppLog.add(AppLog.Type.ACTION, "Tapped logout button (PreferencesFragment)")
-        AnalyticsTracker.track(
-            AnalyticsTracker.Stat.USER_SIGNED_OUT,
-            AnalyticsTracker.CATEGORY_USER,
-            "preferences_sign_out_button"
-        )
 
         AuthUtils.logOut(requireContext())
 
         requireActivity().finish()
-    }
-
-    override fun onUserStatusChange(status: User.Status) {
-        if (isAdded && status == User.Status.AUTHORIZED) {
-            // User signed in
-            requireActivity().runOnUiThread {
-                requirePreference<Preference>("pref_key_authenticate").setTitle(R.string.log_out)
-                requirePreference<Preference>("pref_key_delete_account").isVisible = true
-            }
-
-            AnalyticsTracker.refreshMetadata(mSimperium.user.email)
-
-            AnalyticsTracker.track(
-                AnalyticsTracker.Stat.USER_SIGNED_IN,
-                AnalyticsTracker.CATEGORY_USER,
-                "signed_in_from_preferences_activity"
-            )
-        }
-    }
-
-    override fun onUserCreated(user: User) {
-        AnalyticsTracker.track(
-            AnalyticsTracker.Stat.USER_ACCOUNT_CREATED,
-            AnalyticsTracker.CATEGORY_USER,
-            "account_created_from_preferences_activity"
-        )
     }
 
     private fun exportData(uri: Uri, unsyncedOnly: Boolean) {
@@ -627,28 +545,6 @@ class PreferencesFragment : PreferenceFragmentCompat(), User.StatusChangeListene
         SettingsTransfers.Retry.IMPORT -> launchImportPicker()
         SettingsTransfers.Retry.EXPORT -> launchExportPicker()
         SettingsTransfers.Retry.EXPORT_UNSYNCED -> launchExportUnsyncedPicker()
-    }
-
-    private fun sortOrderLabel(index: Int): String? = when (index) {
-        PrefUtils.ALPHABETICAL_ASCENDING -> PrefUtils.ALPHABETICAL_ASCENDING_LABEL
-        PrefUtils.ALPHABETICAL_DESCENDING -> PrefUtils.ALPHABETICAL_DESCENDING_LABEL
-        PrefUtils.DATE_CREATED_ASCENDING -> PrefUtils.DATE_CREATED_ASCENDING_LABEL
-        PrefUtils.DATE_CREATED_DESCENDING -> PrefUtils.DATE_CREATED_DESCENDING_LABEL
-        PrefUtils.DATE_MODIFIED_ASCENDING -> PrefUtils.DATE_MODIFIED_ASCENDING_LABEL
-        PrefUtils.DATE_MODIFIED_DESCENDING -> PrefUtils.DATE_MODIFIED_DESCENDING_LABEL
-        else -> null
-    }
-
-    private fun trackSortOrder(label: String) {
-        AnalyticsTracker.track(
-            AnalyticsTracker.Stat.SETTINGS_SEARCH_SORT_MODE,
-            AnalyticsTracker.CATEGORY_SETTING,
-            label
-        )
-    }
-
-    private fun updateAnalyticsSwitchState() {
-        analyticsSwitch.isChecked = preferencesRepository.openAnalyticsChoice()
     }
 
     private fun toast(

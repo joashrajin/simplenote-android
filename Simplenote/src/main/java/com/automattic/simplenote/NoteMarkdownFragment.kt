@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.os.Bundle
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -12,6 +13,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.Simplenote.Companion.SCROLL_POSITION_PREFERENCES
 import com.automattic.simplenote.databinding.FragmentNoteErrorBinding
 import com.automattic.simplenote.databinding.FragmentNoteMarkdownBinding
@@ -56,20 +58,35 @@ class NoteMarkdownFragment : Fragment(), NoteEditorStreams.ChangeListener, InNot
                     "<meta name=\"viewport\" content=\"width=device-width,minimum-scale=1,initial-scale=1\">\n" +
                     cssContent + "</head><body>"
 
-            val flavour = SimplenoteMarkdownFlavorDescriptor()
             val normalizedContent = sourceContent.replace("\r\n", "\n").replace('\r', '\n')
-            val parsedTree = MarkdownParser(flavour).buildMarkdownTreeFromString(normalizedContent)
-            var parsedMarkdown = HtmlGenerator(normalizedContent, parsedTree, flavour).generateHtml()
+            // The library can fail on text nested very deeply, or on one its own checks reject.
+            val html = try {
+                markdownToHtml(normalizedContent)
+            } catch (exception: Exception) {
+                asPlainText(normalizedContent, exception)
+            } catch (error: StackOverflowError) {
+                asPlainText(normalizedContent, error)
+            }
+
+            return header + "<div class=\"note-detail-markdown\">" + html + "</div></body></html>"
+        }
+
+        private fun markdownToHtml(content: String): String {
+            val flavour = SimplenoteMarkdownFlavorDescriptor()
+            val parsedTree = MarkdownParser(flavour).buildMarkdownTreeFromString(content)
 
             // Set auto alignment for lists, tables, and quotes based on language of start.
-            parsedMarkdown = parsedMarkdown
+            return HtmlGenerator(content, parsedTree, flavour).generateHtml()
                 .replace("<ol>", "<ol dir=\"auto\">")
                 .replace("<ul>", "<ul dir=\"auto\">")
                 .replace("<table>", "<table dir=\"auto\">")
                 .replace("<blockquote>", "<blockquote dir=\"auto\">")
+        }
 
-            return header + "<div class=\"note-detail-markdown\">" + parsedMarkdown +
-                    "</div></body></html>"
+        private fun asPlainText(content: String, failure: Throwable): String {
+            Log.e(Simplenote.TAG, "Unable to convert Markdown", failure)
+            val escaped = content.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            return "<p dir=\"auto\" style=\"white-space: pre-wrap; overflow-wrap: anywhere\">$escaped</p>"
         }
     }
 

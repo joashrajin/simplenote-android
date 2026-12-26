@@ -8,16 +8,19 @@ import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
 import com.automattic.simplenote.repositories.SimperiumPreferencesRepository
 import com.automattic.simplenote.screenshottest.AppStyle
+import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.simperium.Simperium
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.Ghost
 import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -34,6 +37,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /** What opening Settings does with the analytics choice, in the synced object and in the locally kept copy. */
 @HiltAndroidTest
@@ -55,7 +59,16 @@ class PreferencesAnalyticsConsentTest {
     @Before
     fun setUp() {
         ScreenshotHarness.applyStyle(AppStyle.DEFAULT, darkMode = false)
+        ScreenshotDataOverrides.simperium = simperium
+        ScreenshotDataOverrides.preferencesBucket = preferencesBucket
+        ScreenshotDataOverrides.notesRepository = mock()
+        ScreenshotDataOverrides.tagsRepository = mock()
         localPreferences.edit().remove(KEY).commit()
+    }
+
+    @After
+    fun tearDown() {
+        SettingsRobot.reset()
     }
 
     @Test
@@ -72,14 +85,14 @@ class PreferencesAnalyticsConsentTest {
     }
 
     @Test
-    fun missingObjectIsCreatedWithSharingOnWhenNothingWasChosen() {
+    fun missingObjectIsLeftMissingWhenNothingWasChosen() {
         objectIsMissing()
 
         val switch = open()
 
         assertEquals(true, switch.isChecked)
-        verify(preferences).analyticsEnabled = true
-        verify(preferences).save()
+        verify(preferencesBucket, never()).newObject(PREFERENCES_OBJECT_KEY)
+        verify(preferences, never()).save()
     }
 
     @Test
@@ -136,6 +149,8 @@ class PreferencesAnalyticsConsentTest {
     private fun keylessObject(): Preferences =
         Preferences.Schema().build(PREFERENCES_OBJECT_KEY, JSONObject()).also {
             it.bucket = preferencesBucket
+            // Downloaded, so the server has a version of it
+            ReflectionHelpers.setField(it, "mGhost", Ghost(PREFERENCES_OBJECT_KEY, 1, JSONObject()))
             doReturn(it).whenever(preferencesBucket).get(PREFERENCES_OBJECT_KEY)
         }
 
@@ -145,15 +160,12 @@ class PreferencesAnalyticsConsentTest {
     }
 
     private fun open(): SwitchPreferenceCompat {
+        repository = SimperiumPreferencesRepository(preferencesBucket, localPreferences, Dispatchers.Unconfined, Dispatchers.Unconfined)
+        ScreenshotDataOverrides.preferencesRepository = repository
         val controller = Robolectric.buildActivity(PreferencesActivity::class.java).create()
         val fragmentManager = controller.get().supportFragmentManager
         fragmentManager.executePendingTransactions()
         val fragment = fragmentManager.findFragmentByTag("tag_preferences") as PreferencesFragment
-        fragment.mSimperium = simperium
-        fragment.mPreferencesBucket = preferencesBucket
-        fragment.notesRepository = mock()
-        repository = SimperiumPreferencesRepository(preferencesBucket, localPreferences, Dispatchers.Unconfined)
-        fragment.preferencesRepository = repository
         controller.start().resume().visible()
         shadowOf(Looper.getMainLooper()).idle()
         return fragment.findPreference(KEY)!!

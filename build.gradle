@@ -77,6 +77,8 @@ ext {
     sentryVersion = '6.27.0'
 
     automatticTracksVersion = '6.0.4'
+    // The one that the Tracks version above asks for
+    sentryAndroidVersion = '8.17.0'
     androidxLifecycleVersion = '2.9.2'
 
     screengrabVersion = '2.1.1'

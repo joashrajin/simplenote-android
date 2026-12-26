@@ -297,11 +297,13 @@ class FullStorageTest {
         assertEquals(2, waitFor(1))
         assertEquals(2, waitFor(9))
         assertEquals(3, waitFor(1))
-        assertEquals(3, waitFor(19))
+        assertEquals(3, waitFor(14))
         assertEquals(4, waitFor(1))
 
+        // However long there was no room, the note is stored soon after there is.
+        repeat(40) { waitFor(15) }
         memory.store.beforeSave = {}
-        waitFor(40)
+        waitFor(15)
         assertEquals("typed", memory.storedContent(KEY))
 
         // The next failure starts from the short wait again.

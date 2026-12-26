@@ -640,7 +640,7 @@ class NoteWriteQueue private constructor(
     companion object {
         private const val TAG = "NoteWriteQueue"
         internal const val FIRST_RETRY_DELAY_MILLIS = 5_000L
-        private const val MAX_RETRY_DELAY_MILLIS = 5 * 60_000L
+        private const val MAX_RETRY_DELAY_MILLIS = 15_000L
 
         /** Sends every later save and delete of [bucket]'s notes through a queue. [schema] must be the bucket's. */
         fun attachTo(bucket: Bucket<Note>, schema: Note.Schema, changeThreadWrites: ChangeThreadWrites? = null) {

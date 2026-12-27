@@ -89,7 +89,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     private class StoreFailedException : RuntimeException("Couldn't store a note")
 
     /** What a thread of the pool or the socket's thread is doing, and the login it does that for. */
-    private class Task(val login: Int, val isInPool: Boolean, val isFromServer: Boolean) {
+    private class Task(val login: Int, val isInPool: Boolean, var isFromServer: Boolean) {
         var isDownload = false
 
         // The note that the task stores for the write queue.
@@ -636,7 +636,12 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
         }
 
     private fun saveQueued(bucketName: String, note: Note, save: () -> Unit) {
-        currentTask.get()?.saving = note
+        currentTask.get()?.apply {
+            saving = note
+            // The change thread saves some notes itself. A delete that waited for one is still the app's own, and
+            // must not be left out, as the server's writes are without room.
+            isFromServer = false
+        }
         // Simperium inserts a new row with a call that only logs a failure.
         val isInsert = !hasRow(bucketName, note.simperiumKey)
 

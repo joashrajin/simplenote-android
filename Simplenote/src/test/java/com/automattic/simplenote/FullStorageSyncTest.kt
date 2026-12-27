@@ -41,6 +41,8 @@ import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** A full store under Simperium's own client and channels. */
@@ -362,6 +364,18 @@ class FullStorageSyncTest {
     @Test
     fun aClashCopyDeletedForGoodIsMadeAgainOnce() =
         clashWithNoRoom("Title\nbuy bread today") { copy -> notes().getNewest(copy).delete() }
+
+    @Test
+    fun aClashCopyDeletedWhileItsFirstSaveRunsStaysDeleted() {
+        val save = CountDownLatch(1)
+        holdCopySave = save
+
+        clashWithNoRoom("Title\nbuy bread today") { copy ->
+            notes().getNewest(copy).delete()
+            save.countDown()
+            app.waitUntil("the deleted note has no row") { notes().count() == 1 }
+        }
+    }
 
     // [touchCopy] does something with the extra note before there is room for the server's text.
     private fun clashWithNoRoom(kept: String, touchCopy: (String) -> Unit) {
@@ -722,6 +736,10 @@ class FullStorageSyncTest {
             failIf("row")
             if (note is Note && note.simperiumKey == KEY && "altogether" in note.content) failIf("their row")
             store.save(note, key, json, indexes)
+            holdCopySave?.takeIf { note is Note && key != KEY }?.let { latch ->
+                holdCopySave = null
+                latch.await(10, TimeUnit.SECONDS)
+            }
             // As when the row fits and its indexes don't.
             failIf("index")
         }
@@ -731,6 +749,10 @@ class FullStorageSyncTest {
             store.delete(note)
         }
     }
+
+    // The first save of a note other than [KEY] waits for this once its row is written.
+    @Volatile
+    private var holdCopySave: CountDownLatch? = null
 
     private fun faultyGhosts(ghosts: GhostStorageProvider) = object : GhostStorageProvider by ghosts {
         override fun saveGhost(bucket: Bucket<*>?, ghost: Ghost?) {

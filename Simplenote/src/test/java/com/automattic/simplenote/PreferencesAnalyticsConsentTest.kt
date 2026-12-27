@@ -1,12 +1,12 @@
 package com.automattic.simplenote
 
-import android.os.Looper
 import androidx.preference.PreferenceManager
-import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Preferences
 import com.automattic.simplenote.models.Preferences.Companion.PREFERENCES_OBJECT_KEY
-import com.automattic.simplenote.repositories.SimperiumPreferencesRepository
+import com.automattic.simplenote.repositories.NotesRepository
+import com.automattic.simplenote.repositories.PreferencesRepository
+import com.automattic.simplenote.repositories.TagsRepository
 import com.automattic.simplenote.screenshottest.AppStyle
 import com.automattic.simplenote.screenshottest.ScreenshotDataOverrides
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
@@ -18,7 +18,6 @@ import com.simperium.client.User
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -33,9 +32,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
@@ -54,7 +51,7 @@ class PreferencesAnalyticsConsentTest {
     private val localPreferences =
         PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
 
-    private lateinit var repository: SimperiumPreferencesRepository
+    private lateinit var repository: PreferencesRepository
 
     @Before
     fun setUp() {
@@ -136,12 +133,12 @@ class PreferencesAnalyticsConsentTest {
         val synced = keylessObject().apply { analyticsEnabled = true }
         val switch = open()
 
-        switch.callChangeListener(false)
+        switch.choose(false)
 
         assertEquals(false, synced.analyticsEnabled)
         assertEquals(false, repository.analyticsEnabledSnapshot())
 
-        switch.callChangeListener(true)
+        switch.choose(true)
 
         assertEquals(true, repository.analyticsEnabledSnapshot())
     }
@@ -159,16 +156,19 @@ class PreferencesAnalyticsConsentTest {
         whenever(preferencesBucket.newObject(PREFERENCES_OBJECT_KEY)).thenReturn(preferences)
     }
 
-    private fun open(): SwitchPreferenceCompat {
-        repository = SimperiumPreferencesRepository(preferencesBucket, localPreferences, Dispatchers.Unconfined, Dispatchers.Unconfined)
-        ScreenshotDataOverrides.preferencesRepository = repository
-        val controller = Robolectric.buildActivity(PreferencesActivity::class.java).create()
-        val fragmentManager = controller.get().supportFragmentManager
-        fragmentManager.executePendingTransactions()
-        val fragment = fragmentManager.findFragmentByTag("tag_preferences") as PreferencesFragment
-        controller.start().resume().visible()
-        shadowOf(Looper.getMainLooper()).idle()
-        return fragment.findPreference(KEY)!!
+    private fun open(): AnalyticsSwitch {
+        val settings = SettingsRobot(simperium, preferencesBucket, mock<NotesRepository>(), mock<TagsRepository>())
+        settings.launch()
+        repository = ScreenshotDataOverrides.preferencesRepository!!
+        return AnalyticsSwitch(settings)
+    }
+
+    private class AnalyticsSwitch(private val settings: SettingsRobot) {
+        val isChecked: Boolean get() = settings.isChecked(KEY)
+
+        fun choose(checked: Boolean) {
+            settings.choose(KEY, checked)
+        }
     }
 
     private companion object {

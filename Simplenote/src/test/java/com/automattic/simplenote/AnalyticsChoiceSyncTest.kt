@@ -186,6 +186,7 @@ class AnalyticsChoiceSyncTest {
         }
         app.logIn(ACCOUNT)
         app.waitUntil("the preferences are downloaded") { preferences.containsKey(PREFERENCES_OBJECT_KEY) }
+        app.awaitChangeThread(Preferences.BUCKET_NAME)
 
         turnOffAndOnBeforeTheAnswer()
 
@@ -198,6 +199,7 @@ class AnalyticsChoiceSyncTest {
     fun onTappedBeforeTheOffIsAnsweredEndsUpOnForAnAccountWithoutAnObject() {
         app.logIn(ACCOUNT)
         app.waitUntil("the account is downloaded") { preferences.hasChangeVersion() }
+        app.awaitChangeThread(Preferences.BUCKET_NAME)
 
         turnOffAndOnBeforeTheAnswer()
 
@@ -223,7 +225,7 @@ class AnalyticsChoiceSyncTest {
         repository.setAnalyticsEnabled(true)
         app.waitUntil("the server has the on") { onServer(ACCOUNT) == true }
         repository.setAnalyticsEnabled(false)
-        app.waitUntil("the off waits its turn") { app.queuedChanges(Preferences.BUCKET_NAME).isNotEmpty() }
+        awaitWaitingItsTurn(false)
 
         server.holdsAnswers = false
         server.await { server.sendHeldAnswers() }
@@ -234,6 +236,75 @@ class AnalyticsChoiceSyncTest {
         assertFalse(kept.getBoolean(PrefUtils.PREF_ANALYTICS, true))
     }
 
+    // Simperium's retry, five seconds after the first try, then finds nothing to send.
+    @Test
+    fun onTappedDuringASlowAnswerToAnOffEndsUpOnEverywhere() {
+        offSentAndOnWaiting()
+        retryTheOff()
+
+        server.holdsAnswers = false
+        server.await { server.sendHeldAnswers() }
+
+        app.waitUntil("the server has on") { onServer(ACCOUNT) == true }
+        assertOnHere()
+    }
+
+    @Test
+    fun onTappedLongBeforeTheConnectionDropsEndsUpOnEverywhere() {
+        offSentAndOnWaiting()
+        retryTheOff()
+
+        app.disconnect()
+        server.holdsAnswers = false
+        app.reconnect()
+
+        app.waitUntil("the server has on") { onServer(ACCOUNT) == true }
+        assertOnHere()
+    }
+
+    @Test
+    fun onTappedBeforeASlowReconnectEndsUpOnEverywhere() {
+        offSentAndOnWaiting()
+        app.disconnect()
+        server.holdsAnswers = false
+        server.holdsReplies = true
+        app.reconnect()
+        app.waitUntil("the channels have started again") { server.socket.buckets.size == app.buckets.size }
+
+        retryTheOff()
+        server.releaseReplies(0)
+
+        app.waitUntil("the server has on") { onServer(ACCOUNT) == true }
+        assertOnHere()
+    }
+
+    private fun offSentAndOnWaiting() {
+        logInTo(ACCOUNT, true)
+        // The object is there before the copy of the server's, which a change made now would be compared with
+        app.waitUntil("the account is downloaded") { preferences.hasChangeVersion() }
+        server.holdsAnswers = true
+        repository.setAnalyticsEnabled(false)
+        app.waitUntil("the server has the off") { onServer(ACCOUNT) == false }
+        repository.setAnalyticsEnabled(true)
+        awaitWaitingItsTurn(true)
+    }
+
+    private fun awaitWaitingItsTurn(enabled: Boolean) {
+        // A queued change alone can be a second save of the choice before
+        app.waitUntil("the choice is stored and waits its turn") {
+            preferences.get(PREFERENCES_OBJECT_KEY).analyticsEnabled == enabled &&
+                app.queuedChanges(Preferences.BUCKET_NAME).isNotEmpty()
+        }
+        app.awaitChangeThread(Preferences.BUCKET_NAME)
+    }
+
+    // And what Simperium does with it, before anything else happens.
+    private fun retryTheOff() {
+        app.sentChanges(Preferences.BUCKET_NAME).getValue(PREFERENCES_OBJECT_KEY).timer.run()
+        app.waitUntil("the retry is dealt with") { app.receivedChanges(Preferences.BUCKET_NAME).isEmpty() }
+        app.awaitSleep(Preferences.BUCKET_NAME)
+    }
+
     @Test
     fun onTappedAfterAnOffWhoseAnswerIsLostEndsUpOnEverywhere() {
         logInTo(ACCOUNT, true)
@@ -241,7 +312,7 @@ class AnalyticsChoiceSyncTest {
         repository.setAnalyticsEnabled(false)
         app.waitUntil("the server has the off") { onServer(ACCOUNT) == false }
         repository.setAnalyticsEnabled(true)
-        app.waitUntil("the on waits its turn") { app.queuedChanges(Preferences.BUCKET_NAME).isNotEmpty() }
+        awaitWaitingItsTurn(true)
 
         app.disconnect()
         server.holdsAnswers = false
@@ -275,7 +346,7 @@ class AnalyticsChoiceSyncTest {
         repository.setAnalyticsEnabled(false)
         app.waitUntil("the server has the off") { onServer(ACCOUNT) == false }
         repository.setAnalyticsEnabled(true)
-        app.waitUntil("the on waits its turn") { app.queuedChanges(Preferences.BUCKET_NAME).isNotEmpty() }
+        awaitWaitingItsTurn(true)
         server.holdsAnswers = false
         server.await { server.sendHeldAnswers() }
     }
@@ -335,17 +406,19 @@ class AnalyticsChoiceSyncTest {
         onServer(account, enabled)
         app.logIn(account)
         app.waitUntil("the preferences are downloaded") { preferences.containsKey(PREFERENCES_OBJECT_KEY) }
+        app.awaitChangeThread(Preferences.BUCKET_NAME)
     }
 
     private fun onServer(account: String, enabled: Boolean) {
         server.await { change(account, enabled) }
     }
 
-    private fun changeElsewhere(account: String, enabled: Boolean) =
+    private fun changeElsewhere(account: String, enabled: Any) {
+        // This device's own saves first: Simperium's pool may not have run them yet.
+        RobolectricTestSync.awaitQuiet()
+        app.awaitChangeThread(Preferences.BUCKET_NAME)
         server.push(server.account(account), Preferences.BUCKET_NAME, server.await { change(account, enabled) })
-
-    private fun changeElsewhere(account: String, number: Int) =
-        server.push(server.account(account), Preferences.BUCKET_NAME, server.await { change(account, number) })
+    }
 
     private fun change(account: String, enabled: Any) = server.change(
         server.account(account),

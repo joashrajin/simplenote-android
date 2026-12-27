@@ -908,7 +908,7 @@ class NotesActivityTabletResumeSelectionTest {
         waitUntil("the pane has the third note") { paneKey() == THIRD_KEY }
         idle()
 
-        sheet.requireDialog().findViewById<View>(R.id.share_collaborate_button).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.COLLABORATE)
         idle()
 
         assertEquals(null, openSheet<ShareBottomSheetDialog>(ShareBottomSheetDialog.TAG))

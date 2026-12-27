@@ -29,7 +29,9 @@ class Importer(
         }
 
     private fun importPlaintext(content: String): Int {
-        addNote(notesRepository.noteForImport(content))
+        val note = notesRepository.noteForImport(content)
+        addNote(note)
+        requireStored(listOf(note))
         return 1
     }
 
@@ -37,7 +39,13 @@ class Importer(
         val note = notesRepository.noteForImport(content)
         note.enableMarkdown()
         addNote(note)
+        requireStored(listOf(note))
         return 1
+    }
+
+    // Saying they are imported while they are only in memory would lose them for whoever deletes the file.
+    private fun requireStored(notes: List<Note>) {
+        if (notesRepository.failedToStore(notes)) throw ImportException(FailureReason.FileError)
     }
 
     private fun addNote(note: Note) {
@@ -100,6 +108,7 @@ class Importer(
         for (note in notesList) {
             addNote(note)
         }
+        requireStored(notesList)
 
         return notesList.size
     }

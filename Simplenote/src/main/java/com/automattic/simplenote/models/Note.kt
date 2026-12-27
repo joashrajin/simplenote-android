@@ -48,6 +48,9 @@ class Note : BucketObject {
 
     // Set while a change from another device is merged into this instance: see NoteWriteQueue.mergeByLine.
     internal var mergeBase: Ghost? = null
+
+    // What that was merged against, for the editor, which can have to merge the two sides again.
+    internal var mergedAgainst: Ghost? = null
     internal var isTextFromEditor = false
 
     internal var mTitle: String? = null
@@ -357,6 +360,17 @@ class Note : BucketObject {
         val currentReset = getWriteQueue()?.resetCount ?: return false
         return loadedAtReset != currentReset
     }
+
+    /** The bucket found no room to delete the row, so the note is still here. */
+    internal fun onDeleteFailed() {
+        getWriteQueue()?.onDeleteFailed(simperiumKey)
+    }
+
+    internal val isFromWriteQueue: Boolean
+        get() = mIsQueued
+
+    /** The store had no room for this copy. Returns false if the write queue isn't waiting for it. */
+    internal fun onStoreFailed(): Boolean = getWriteQueue()?.onStoreFailed(this) == true
 
     private fun getWriteQueue(): NoteWriteQueue? = (bucket?.schema as? Schema)?.writeQueue
 

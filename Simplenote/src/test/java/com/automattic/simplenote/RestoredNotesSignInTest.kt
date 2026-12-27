@@ -271,11 +271,15 @@ class RestoredNotesSignInTest {
 
     private fun newApp() = SyncedApp(context, server).also { apps += it }
 
-    /** The owner's phone, with a note in every bucket that the server never got. */
+    /**
+     * The owner's phone, with a note in every bucket that the server never got. With nothing in the account,
+     * assertSyncedWith returns before the download ends.
+     */
     private fun writeUnsyncedNote() {
         val phone = SyncedApp(context, server)
         phone.logIn(OWNER)
         phone.assertSyncedWith(OWNER)
+        phone.awaitChangeThreads()
         phone.disconnect()
         phone.write(NOTE, NOT_SYNCED)
         phone.kill()
@@ -285,6 +289,7 @@ class RestoredNotesSignInTest {
         val phone = SyncedApp(context, server)
         phone.logIn(OWNER)
         phone.assertSyncedWith(OWNER)
+        phone.awaitChangeThreads()
         server.holdsChanges = true
         phone.write(NOTE, NOT_SYNCED)
         phone.waitUntil("sent") { phone.buckets.keys.all { phone.storedChanges(it).first.isNotEmpty() } }

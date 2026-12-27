@@ -483,6 +483,7 @@ class EditorRemoteChangeTest {
         app.server.holdsChanges = true
         app.notes.get(SyncedEditor.KEY).apply { content = TRIP.replace("tent", "tents") }.save()
         app.waitUntil("the other window's save is stored") { app.storedContent()!!.contains("tents") }
+        app.waitUntilSent()
         app.idle()
         assertEquals("the editor still shows the older text", TRIP, app.text())
     }
@@ -949,8 +950,8 @@ class EditorRemoteChangeTest {
     }
 
     private fun assertKeptElsewhere(text: String) {
-        val others = app.otherNotes()
-        assertTrue("\"$text\" is in another note: $others", others.any { text in it })
+        // The new note can still be on its way to the store.
+        app.waitUntil("\"$text\" is in another note") { app.otherNotes().any { text in it } }
     }
 
     private companion object {

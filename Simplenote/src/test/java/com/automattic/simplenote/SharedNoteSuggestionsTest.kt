@@ -181,6 +181,8 @@ class SharedNoteSuggestionsTest {
 
         SimplenoteLinkify.openNote(controller.get(), "other-note")
         SimplenoteLinkify.openNote(controller.get(), "other-note")
+        // Both notes are read before the unlock below, as they would be long before a passcode is typed.
+        RobolectricTestSync.awaitQuiet()
 
         assertEquals(
             listOf(NoteEditorActivity::class.java.name, PasscodeUnlockActivity::class.java.name),
@@ -367,7 +369,7 @@ class SharedNoteSuggestionsTest {
         idle()
         val shareSheet = controller.get().supportFragmentManager
             .findFragmentByTag(ShareBottomSheetDialog.TAG) as ShareBottomSheetDialog
-        shareSheet.dialog!!.findViewById<View>(R.id.share_wp_post).performClick()
+        ShareSheetRobot(shareSheet).tap(ShareRow.WORDPRESS)
         idle()
     }
 

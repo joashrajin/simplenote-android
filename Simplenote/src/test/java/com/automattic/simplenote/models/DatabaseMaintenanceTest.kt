@@ -1,7 +1,10 @@
 package com.automattic.simplenote.models
 
 import android.app.Application
+import android.app.backup.FullBackupDataOutput
+import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.BackgroundWrites
+import com.automattic.simplenote.SimplenoteBackupAgent
 import com.automattic.simplenote.utils.AppLog
 import com.simperium.android.DatabaseMaintenance
 import kotlinx.coroutines.CoroutineDispatcher
@@ -12,10 +15,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mock
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
@@ -106,6 +111,54 @@ class DatabaseMaintenanceTest {
         asPartStarts = {}
         hideAndRun()
         assertEquals(1, segments())
+    }
+
+    @Test
+    fun nothingRunsWhileABackupReadsTheFile() {
+        assertLeftAlone { whileABackupReads { hideAndRun() } }
+
+        hideAndRun()
+
+        assertEquals(1, segments())
+    }
+
+    @Test
+    fun aBackupWaitsForThePartThatRuns() {
+        pileUp()
+        var segmentsRead = 0
+        var backup: Thread? = null
+        var waited = false
+        asPartStarts = {
+            // Only the first part, which is the tidying.
+            asPartStarts = {}
+            backup = thread { DatabaseMaintenance.whileFileIsRead { segmentsRead = segments().toInt() } }
+            waited = backup.isWaitingWithin(SECONDS_TO_WAIT)
+        }
+
+        hideAndRun()
+
+        backup?.join()
+        assertTrue(waited)
+        assertEquals(1, segmentsRead)
+    }
+
+    @Test
+    fun theBackupAgentKeepsThePartsOutWhileTheFilesAreCopied() {
+        val application = ApplicationProvider.getApplicationContext<Application>()
+        val agent = object : SimplenoteBackupAgent() {
+            init {
+                attachBaseContext(application)
+            }
+        }
+        var backup: Thread? = null
+
+        whileABackupReads {
+            backup = thread { agent.onFullBackup(mock<FullBackupDataOutput>()) }
+            assertTrue(backup.isWaitingWithin(SECONDS_TO_WAIT))
+        }
+
+        backup?.join()
+        assertLeftIdle()
     }
 
     @Test
@@ -218,6 +271,41 @@ class DatabaseMaintenanceTest {
         assertEquals(segments, segments())
     }
 
+    // Something is only idle if it can be taken.
+    private fun assertLeftIdle() {
+        pileUp()
+        hideAndRun()
+        assertEquals(1, segments())
+    }
+
+    private fun Thread?.isWaitingWithin(seconds: Int): Boolean {
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds.toLong())
+        while (System.nanoTime() < end) {
+            val waitsHere = this?.stackTrace?.any { it.methodName == "whileFileIsRead" } == true
+            if (waitsHere && this?.state == Thread.State.WAITING) return true
+            Thread.sleep(1)
+        }
+        return false
+    }
+
+    private fun whileABackupReads(run: () -> Unit) {
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val backup = thread {
+            DatabaseMaintenance.whileFileIsRead {
+                started.countDown()
+                finish.await()
+            }
+        }
+        started.await()
+        try {
+            run()
+        } finally {
+            finish.countDown()
+            backup.join()
+        }
+    }
+
     private fun duringALogout(run: () -> Unit) {
         val started = CountDownLatch(1)
         val finish = CountDownLatch(1)
@@ -251,5 +339,6 @@ class DatabaseMaintenanceTest {
     private companion object {
         const val CANCELLED = "tidying the text index cancelled"
         const val CANCEL_AFTER_MILLIS = 10L
+        const val SECONDS_TO_WAIT = 20
     }
 }

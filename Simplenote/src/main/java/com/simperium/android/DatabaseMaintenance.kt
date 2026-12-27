@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -100,6 +101,10 @@ class DatabaseMaintenance internal constructor(
             if (!mayRun(hide)) {
                 return
             }
+            if (!fileUse.tryAcquire()) {
+                log("a backup is reading the database")
+                return
+            }
             try {
                 run(part, database(), hide)
             } catch (exception: OperationCanceledException) {
@@ -108,6 +113,8 @@ class DatabaseMaintenance internal constructor(
             } catch (exception: SQLiteException) {
                 log("${part.name} failed: ${exception.javaClass.simpleName}")
                 return
+            } finally {
+                fileUse.release()
             }
         }
     }
@@ -160,6 +167,22 @@ class DatabaseMaintenance internal constructor(
     }
 
     internal companion object {
+        // For the process, as the system creates the backup agent itself.
+        private val fileUse = Semaphore(1)
+
+        /**
+         * Runs [block], which reads the database's file, once the part that is running is done, and lets no other
+         * start before it returns. A file that is rewritten while it is copied gives a copy that can't be opened.
+         */
+        fun <T> whileFileIsRead(block: () -> T): T {
+            fileUse.acquireUninterruptibly()
+            return try {
+                block()
+            } finally {
+                fileUse.release()
+            }
+        }
+
         /**
          * On a database with no rows yet, so that not even the first download writes them. It holds up the start of
          * the app for as long as it takes to create two empty indexes.

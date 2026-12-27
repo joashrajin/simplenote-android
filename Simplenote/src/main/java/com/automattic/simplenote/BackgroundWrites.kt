@@ -810,7 +810,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
     }
 
     private fun <R> reportingFailure(note: Note, write: () -> R): R = try {
-        write()
+        endingOwnTransactions(write)
     } catch (exception: SQLiteException) {
         if (!exception.isFromLackOfRoom()) throw exception
         endTransactions()
@@ -820,7 +820,7 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
     /** Returns false if there was no room for [write]. */
     private fun wroteWithRoom(write: () -> Unit): Boolean = try {
-        write()
+        endingOwnTransactions(write)
         true
     } catch (exception: SQLiteException) {
         if (!exception.isFromLackOfRoom()) throw exception
@@ -847,6 +847,19 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
 
     private fun isServerWrite(): Boolean =
         currentTask.get()?.isFromServer ?: Thread.currentThread().name.startsWith(CHANGE_THREAD_PREFIX)
+
+    // Also when the failure isn't a lack of room: whoever catches it can go on, as Simperium does for what its
+    // listeners throw. A transaction that was open before [write] is left to whoever began it.
+    private fun <R> endingOwnTransactions(write: () -> R): R {
+        val wasInTransaction = database?.inTransaction() == true
+
+        return try {
+            write()
+        } catch (exception: SQLiteException) {
+            if (!wasInTransaction) endTransactions()
+            throw exception
+        }
+    }
 
     // Simperium's indexing begins a transaction and doesn't end it when a delete in it fails. Its thread would keep
     // the database's only connection for good.

@@ -1,5 +1,6 @@
 package com.automattic.simplenote
 
+import android.app.Activity
 import android.app.Application
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -11,6 +12,7 @@ import org.junit.Before
 import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -27,6 +29,8 @@ class NoteEditorWidgetRefreshTest {
 
     @Before
     fun setUp() {
+        // Another screen stays started, so the app never leaves the screen, which updates the widgets too.
+        Robolectric.buildActivity(Activity::class.java).create().start()
         val widgetManager = shadowOf(AppWidgetManager.getInstance(application))
         widgetManager.setAllowedToBindAppWidgets(true)
         AppWidgetManager.getInstance(application).bindAppWidgetIdIfAllowed(42, widget)

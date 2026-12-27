@@ -3,7 +3,6 @@ package com.automattic.simplenote
 import android.content.Intent
 import android.os.Looper
 import android.widget.EditText
-import android.widget.SeekBar
 import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -233,6 +232,74 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
         assertEquals(500, scroll.scrollY)
     }
 
+    @Test
+    fun savesAskedForWhileAnOlderVersionShowsStoreNothing() {
+        editorFragment().saveNoteNow()
+        assertEquals(SAVED, settledStoredContent())
+
+        controller.pause()
+        idle()
+
+        assertEquals(SAVED, settledStoredContent())
+    }
+
+    @Test
+    fun undoAfterCancelDoesNotBringTheRevisionBack() {
+        editorFragment().onHistoryCancelClicked()
+        idle()
+        assertEquals(SAVED, editor()!!.text.toString())
+
+        editorFragment().undo()
+        idle()
+
+        assertEquals(SAVED, editor()!!.text.toString())
+        assertEquals(SAVED, settledStoredContent())
+    }
+
+    @Test
+    fun cancelTappedWhileTheHostIsStoppedIsAppliedOnReturn() {
+        stopHost()
+
+        HistorySheetRobot(sheet).tapCancel()
+        idle()
+
+        assertEquals("nothing happens while away", REVISION, editor()!!.text.toString())
+        assertEquals(SAVED, settledStoredContent())
+        controller.restart().resume()
+        idle()
+        assertEquals(SAVED, editor()!!.text.toString())
+        assertEquals(SAVED, settledStoredContent())
+    }
+
+    @Test
+    fun restoreTappedWhileTheHostIsStoppedIsAppliedOnReturn() {
+        stopHost()
+
+        HistorySheetRobot(sheet).tapRestore()
+        idle()
+
+        assertEquals("nothing is stored while away", SAVED, settledStoredContent())
+        controller.restart().resume()
+        idle()
+        assertEquals(REVISION, editor()!!.text.toString())
+        waitUntil("the restored revision is saved") { storedContent() == REVISION }
+    }
+
+    @Test
+    fun editsKeptInAnotherNoteDoNotReplaceTheRevisionShown() {
+        ReflectionHelpers.setField(editorFragment(), "mKeptEditsKey", "history-kept-edits-note")
+        val notesBefore = noteCount()
+
+        val incoming = deliverRemoteUpdate()
+
+        assertEquals(REVISION, editor()!!.text.toString())
+        assertEquals(REMOTE, incoming.content)
+        assertEquals(REMOTE, settledStoredContent())
+        assertEquals(notesBefore, noteCount())
+    }
+
+    private fun noteCount(): Int = application.mBuckets.notes.allObjects().use { it.count }
+
     private fun openOlderRevision() {
         val fragment = editorFragment()
         sheet = HistoryBottomSheetDialog()
@@ -242,7 +309,7 @@ class NoteEditorFragmentHistoryRemoteUpdateTest {
             modificationDate = Calendar.getInstance()
         }
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
-        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        HistorySheetRobot(sheet).moveTo(0)
         idle()
     }
 

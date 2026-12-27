@@ -437,6 +437,7 @@ class EditorRemoteChangeTest {
         app.settle()
         typed?.let { app.type(it) }
         app.settle()
+        holdSheetAnimations()
         app.pane().showHistory()
         app.idle()
         app.pane().onHistoryUpdateNote("Title\n\nAn older paragraph.")

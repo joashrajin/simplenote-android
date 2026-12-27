@@ -52,10 +52,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -227,7 +228,9 @@ private fun VersionSlider(state: HistorySheetState, actions: HistorySheetActions
                 true
             }
             .semantics {
-                contentDescription = name
+                // Not a content description: Compose gives that a node of its own, since the thumb under this one has
+                // semantics, and TalkBack would stop on the name apart from the slider
+                text = AnnotatedString(name)
                 state.date?.let { stateDescription = it }
                 // TalkBack steps from the drawn value, which may not be a whole number or the current position
                 setProgress { target ->

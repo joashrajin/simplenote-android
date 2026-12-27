@@ -81,10 +81,6 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
     val restoreHaptic: Int
         get() = lastHaptic()
 
-    /** What TalkBack reads as the slider's name. */
-    val sliderName: String?
-        get() = slider.config.getOrNull(SemanticsProperties.ContentDescription)?.single()
-
     /** What TalkBack reads as the slider's value. */
     val sliderStateDescription: String?
         get() = slider.config.getOrNull(SemanticsProperties.StateDescription)
@@ -101,6 +97,29 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
 
     /** What TalkBack is told about the slider. */
     fun accessibilityNode(): AccessibilityNodeInfo = accessibility().createAccessibilityNodeInfo(slider.id)!!
+
+    /** Every node of the sheet's content as TalkBack is told about it, walked from the top. */
+    fun accessibilityTree(): List<AccessibilityNodeInfo> {
+        val provider = accessibility()
+
+        fun walk(id: Int): List<AccessibilityNodeInfo> {
+            val node = checkNotNull(provider.createAccessibilityNodeInfo(id)) { "No node $id" }
+            // Only a connected accessibility service is given the children themselves
+            val children = ReflectionHelpers.getField<Any?>(node, "mChildNodeIds") ?: return listOf(node)
+            val size = ReflectionHelpers.callInstanceMethod<Int>(children, "size")
+            return listOf(node) + (0 until size).flatMap { index ->
+                val childId = ReflectionHelpers.callInstanceMethod<Long>(
+                    children,
+                    "get",
+                    ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, index),
+                )
+                // The upper half of the id is the virtual view's
+                walk((childId shr Int.SIZE_BITS).toInt())
+            }
+        }
+
+        return walk(AccessibilityNodeProvider.HOST_VIEW_ID)
+    }
 
     /** TalkBack's gesture for one step up or down. */
     fun scroll(forward: Boolean) {

@@ -48,8 +48,13 @@ class HistorySliderAccessibilityTest {
             val node = robot.accessibilityNode()
 
             assertEquals(2, robot.position)
-            // Compose hands the name to TalkBack on a child of the slider's node
-            assertEquals(activity.getString(R.string.history), robot.sliderName)
+            // TalkBack stops at every node with something to read, so the name has to be on the slider's own
+            val name = activity.getString(R.string.history)
+            val named = robot.accessibilityTree().filter {
+                it.text?.toString() == name || it.contentDescription?.toString() == name
+            }
+            assertEquals(listOf(SeekBar::class.java.name), named.map { it.className.toString() })
+            assertEquals(dateOf(activity, revisions[2]), stateDescription(named.single()))
             assertEquals(SeekBar::class.java.name, node.className)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
                 assertNotNull(node.rangeInfo)

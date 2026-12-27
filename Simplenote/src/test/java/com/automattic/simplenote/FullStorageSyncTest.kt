@@ -12,6 +12,8 @@ import com.automattic.simplenote.models.getNewest
 import com.automattic.simplenote.models.hasUnstoredChanges
 import com.automattic.simplenote.models.retryFailedSaves
 import com.automattic.simplenote.models.unsavedKeys
+import com.automattic.simplenote.repositories.SimperiumNotesRepository
+import com.automattic.simplenote.search.SearchQueryBuilder
 import com.simperium.android.WebSocketManager.Connection
 import com.simperium.android.WebSocketManager.ConnectionListener
 import com.simperium.client.Bucket
@@ -22,6 +24,7 @@ import com.simperium.client.Ghost
 import com.simperium.client.GhostStorageProvider
 import com.simperium.client.Syncable
 import com.simperium.storage.StorageProvider.BucketStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -388,6 +391,134 @@ class FullStorageSyncTest {
         app.awaitSleep("note")
         app.waitFor(Duration.ofSeconds(1))
     }
+
+    @Test
+    fun aNoteRestoredAfterADeleteThatFoundNoRoomKeepsWhatIsTyped() {
+        deleteOfflineWithNoRoomThenRestoreAndType()
+        passTwoRetries()
+
+        app.reconnect()
+
+        assertRestoredAndTyped()
+    }
+
+    @Test
+    fun aNoteRestoredAfterADeleteThatFoundNoRoomKeepsWhatIsTypedOverARestart() {
+        deleteOfflineWithNoRoomThenRestoreAndType()
+        passTwoRetries()
+
+        restart()
+
+        assertRestoredAndTyped()
+    }
+
+    private fun deleteOfflineWithNoRoomThenRestoreAndType() {
+        startWithTrashedNote()
+        app.disconnect()
+        failing.add("delete")
+        deleteForGood()
+        app.waitUntil("the delete finds no room") { "delete" in found && !app.isWriting() }
+
+        notes().getNewest(KEY).apply {
+            isDeleted = false
+            content = "typed since"
+        }.save()
+        app.waitUntil("the edit is stored") { storedText() == "typed since" && !app.isWriting() }
+    }
+
+    // Past the times at which a failed write is tried again, with room for it.
+    private fun passTwoRetries() {
+        failing.clear()
+        repeat(2) { app.waitFor(Duration.ofSeconds(16)) }
+    }
+
+    private fun assertRestoredAndTyped() {
+        app.waitUntil("the server has the text") { serverContent() == "typed since" }
+        app.assertSyncedWith(ACCOUNT)
+        assertEquals("typed since", storedText())
+    }
+
+    @Test
+    fun aSecondDeleteGoesThroughAfterTheFirstFoundNoRoom() {
+        deleteWithNoRoomAndHearBack()
+        assertTrue(rowExists(KEY))
+
+        failing.clear()
+        deleteForGood()
+
+        app.waitUntil("the row is deleted") { !rowExists(KEY) && !app.isWriting() }
+        app.assertSyncedWith(ACCOUNT)
+        assertNull(serverContent())
+        assertEquals(emptyList<Throwable>(), uncaught)
+    }
+
+    @Test
+    fun aSaveAfterADeleteThatFoundNoRoomIsStored() {
+        startWithTrashedNote()
+        val held = notes().getNewest(KEY)
+        deleteWithNoRoomAndHearBack(isStarted = true)
+        failing.clear()
+
+        held.apply { content = "typed since" }.save()
+
+        app.waitUntil("the edit is stored") { storedText() == "typed since" && !app.isWriting() }
+
+        deleteForGood()
+
+        app.waitUntil("the row is deleted") { !rowExists(KEY) }
+    }
+
+    private fun deleteWithNoRoomAndHearBack(isStarted: Boolean = false) {
+        if (!isStarted) startWithTrashedNote()
+        failing.add("delete")
+        deleteForGood()
+        app.waitUntil("the server answers the deletion") {
+            serverContent() == null && app.allWaitingChanges().isEmpty() && !app.isWriting()
+        }
+        app.awaitSleep("note")
+    }
+
+    @Test
+    fun whatIsTypedInANoteThatComesBackAfterADeletionStaysOverRestarts() {
+        startWithSyncedNote("synced")
+        app.disconnect()
+        notes().getNewest(KEY).delete()
+        app.waitUntil("the row is deleted") { !rowExists(KEY) && !app.isWriting() }
+        changeElsewhere("changed elsewhere")
+
+        restart()
+        app.waitUntil("the note comes back") { storedText() == "changed elsewhere" && !app.isWriting() }
+        notes().getNewest(KEY).apply { content = "typed since" }.save()
+        app.waitUntil("the server has the text") {
+            serverContent() == "typed since" && app.allWaitingChanges().isEmpty() && !app.isWriting()
+        }
+        restart()
+        app.waitFor(Duration.ofSeconds(8))
+
+        assertEquals("typed since", storedText())
+    }
+
+    private fun startWithTrashedNote() {
+        startWithSyncedNote("synced")
+        notes().getNewest(KEY).apply { isDeleted = true }.save()
+        app.assertSyncedWith(ACCOUNT)
+        app.waitUntil("the trashed note is stored") { !app.isWriting() }
+    }
+
+    // As "Delete" in the trash does.
+    private fun deleteForGood() = runBlocking {
+        SimperiumNotesRepository(notes(), SearchQueryBuilder(), Dispatchers.Unconfined).permanentlyDelete(KEY)
+    }
+
+    private fun restart() {
+        app.kill()
+        app = syncedApp()
+        app.start()
+    }
+
+    private fun storedText(): String? = app.database
+        .rawQuery("SELECT data FROM objects WHERE bucket = ? AND key = ?", arrayOf(notes().name, KEY))
+        .use { if (it.moveToFirst()) JSONObject(it.getString(0)).getString("content") else null }
 
     @Test
     fun aClashThatArrivesWithNoRoomMakesOneExtraNote() =

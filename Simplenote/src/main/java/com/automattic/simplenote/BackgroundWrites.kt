@@ -634,7 +634,11 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                 val delete = { store.delete(note) }
 
                 // Without a message: Simperium has the deletion queued by now, so it can't be said to be undone.
-                if (isServerWrite()) storedFromServer(name, delete) else wroteWithRoom(delete)
+                if (isServerWrite()) {
+                    storedFromServer(name, delete)
+                } else if (!wroteWithRoom(delete)) {
+                    (note as? Note)?.onDeleteFailed()
+                }
             }
         }
 

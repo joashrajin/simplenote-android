@@ -353,6 +353,11 @@ class Note : BucketObject {
         getWriteQueue()?.onDiscarded(this)
     }
 
+    /** The bucket found no room to delete the row, so the note is still here. */
+    internal fun onDeleteFailed() {
+        getWriteQueue()?.onDeleteFailed(simperiumKey)
+    }
+
     internal val isFromWriteQueue: Boolean
         get() = mIsQueued
 

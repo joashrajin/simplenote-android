@@ -321,6 +321,16 @@ class NoteWriteQueue private constructor(
         synchronized(lock) { deletedKeys.remove(key) }
     }
 
+    // The row is still there, so that the person can delete it again, and what is saved to it until then is kept.
+    // Nothing deletes it by itself.
+    internal fun onDeleteFailed(key: String) {
+        synchronized(lock) {
+            if (writes[key]?.waitingDelete == null) {
+                deletedKeys.remove(key)
+            }
+        }
+    }
+
     override fun onSaveObject(bucket: Bucket<Note>?, note: Note?) = onReported(note, isDelete = false)
 
     override fun onDeleteObject(bucket: Bucket<Note>?, note: Note?) = onReported(note, isDelete = true)

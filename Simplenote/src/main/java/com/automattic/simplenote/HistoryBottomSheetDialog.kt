@@ -114,7 +114,6 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         vm.isNoteLoading.observe(viewLifecycleOwner) { updateRestoreButton() }
     }
 
-
     override fun onDestroy() {
         super.onDestroy()
         // Not when the activity is rebuilt. Closing the sheet from code skips the dialog's dismiss listener.

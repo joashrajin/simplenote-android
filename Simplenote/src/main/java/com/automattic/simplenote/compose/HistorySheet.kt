@@ -1,5 +1,7 @@
 package com.automattic.simplenote.compose
 
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -65,8 +67,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
 import com.automattic.simplenote.R
 import kotlin.math.abs
 import kotlin.math.roundToInt

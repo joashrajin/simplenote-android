@@ -617,7 +617,10 @@ class BackgroundWrites @Inject constructor() : ChangeThreadWrites {
                     val save = { store.save(note, key, json, indexes) }
 
                     when {
-                        note is Note && note.isFromWriteQueue -> saveQueued(name, note, save)
+                        // Without a task it is Simperium merging a server's change into the queue's copy of a note that
+                        // has no row, which it keeps.
+                        note is Note && note.isFromWriteQueue && (currentTask.get() != null || !isServerWrite()) ->
+                            saveQueued(name, note, save)
                         isServerWrite() -> if (!storedFromServer(name, save)) restoreGhost(note.bucket, key)
                         !wroteWithRoom(save) -> {
                             onWriteDropped()

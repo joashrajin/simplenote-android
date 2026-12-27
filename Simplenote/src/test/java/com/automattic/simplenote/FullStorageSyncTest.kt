@@ -55,6 +55,8 @@ class FullStorageSyncTest {
 
     // The writes that find no room, by name.
     private val failing = CopyOnWriteArraySet<String>()
+    // The writes that have found none.
+    private val found = CopyOnWriteArraySet<String>()
     private lateinit var app: SyncedApp
 
     private val uncaught = CopyOnWriteArrayList<Throwable>()
@@ -354,6 +356,37 @@ class FullStorageSyncTest {
         assertTrue(rowExists(KEY))
         // The note is gone from the server, so nothing says that the change wasn't saved.
         assertEquals(0, app.droppedWrites)
+    }
+
+    @Test
+    fun aChangeToANoteDeletedForGoodDoesNotEndTheAppWithoutRoom() {
+        deleteOfflineAndChangeElsewhereWithoutRoom("synced copy", "row")
+
+        assertEquals(emptyList<Throwable>(), uncaught)
+    }
+
+    @Test
+    fun aChangeToANoteDeletedForGoodIsNotStoredWhileItsSyncedCopyFindsNoRoom() {
+        deleteOfflineAndChangeElsewhereWithoutRoom("synced copy")
+
+        assertFalse(rowExists(KEY))
+    }
+
+    // Once saved, Simperium keeps the save's own copy of the note, and applies the change to that.
+    private fun deleteOfflineAndChangeElsewhereWithoutRoom(vararg writes: String) {
+        startWithSyncedNote("synced")
+        save("edited")
+        app.assertSyncedWith(ACCOUNT)
+        app.disconnect()
+        notes().getNewest(KEY).delete()
+        app.waitUntil("the row is deleted") { !rowExists(KEY) && !app.isWriting() }
+        changeElsewhere("changed elsewhere")
+        failing.addAll(writes)
+
+        app.reconnect()
+        app.waitUntil("the change arrives") { "synced copy" in found }
+        app.awaitSleep("note")
+        app.waitFor(Duration.ofSeconds(1))
     }
 
     @Test
@@ -764,7 +797,10 @@ class FullStorageSyncTest {
     )
 
     private fun failIf(write: String) {
-        if (write in failing) throw SQLiteFullException("database or disk is full")
+        if (write in failing) {
+            found.add(write)
+            throw SQLiteFullException("database or disk is full")
+        }
     }
 
     private fun faultyQueue(queue: Channel.Serializer) = object : Channel.Serializer by queue {

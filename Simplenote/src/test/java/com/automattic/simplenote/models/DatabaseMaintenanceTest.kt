@@ -140,7 +140,7 @@ class DatabaseMaintenanceTest {
     @Test
     fun aDatabaseOverTheLimitIsLeftAlone() {
         notes.database.execSQL("CREATE TABLE filler (data)")
-        notes.database.execSQL("INSERT INTO filler VALUES (zeroblob(${81 * 1024 * 1024}))")
+        notes.database.execSQL("INSERT INTO filler VALUES (zeroblob(${151 * 1024 * 1024}))")
         assertLeftAlone { hideAndRun() }
     }
 

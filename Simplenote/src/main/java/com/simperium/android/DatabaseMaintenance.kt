@@ -196,8 +196,9 @@ class DatabaseMaintenance internal constructor(
             }
         }
 
-        // Larger accounts stay over the 25 MB of a backup anyway, and would wait the longest for a part.
-        private const val MAX_FILE_BYTES = 80L * 1024 * 1024
+        // Emptying an index can't be stopped, and took 0.8 s for a file of 110 MB on the slow cores of a phone. Larger
+        // accounts would wait longer, and stay over the 25 MB of a backup anyway.
+        private const val MAX_FILE_BYTES = 150L * 1024 * 1024
         private const val FULL_TEXT_TABLE = "${Note.BUCKET_NAME}_ft"
         private const val FULL_TEXT_TABLE_SEGMENTS = "${FULL_TEXT_TABLE}_segdir"
     }

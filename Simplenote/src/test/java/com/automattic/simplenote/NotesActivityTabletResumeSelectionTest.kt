@@ -83,6 +83,7 @@ class NotesActivityTabletResumeSelectionTest {
     @Before
     fun storeNotes() {
         application = ApplicationProvider.getApplicationContext()
+        holdSheetAnimations()
         // The application cancels its sync worker when an activity resumes.
         WorkManagerTestInitHelper.initializeTestWorkManager(application)
         PreferenceManager.getDefaultSharedPreferences(application).edit()

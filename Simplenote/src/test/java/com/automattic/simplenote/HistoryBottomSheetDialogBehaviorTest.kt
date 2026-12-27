@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Looper
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import com.automattic.simplenote.models.Note
@@ -449,6 +450,28 @@ class HistoryBottomSheetDialogBehaviorTest {
         assertEquals(listOf("Version 0"), updatedContents)
     }
 
+    // Without this, dragging the thumb away from an end of the slider is the system's Back gesture.
+    @Test
+    fun theThumbIsKeptFromTheBackGesture() = assertTheThumbIsKeptFromBack(oldestAt = 0f)
+
+    @Test
+    @Config(qualifiers = "ar-ldrtl")
+    fun theThumbIsKeptFromTheBackGestureRightToLeft() = assertTheThumbIsKeptFromBack(oldestAt = 1f)
+
+    // The SeekBar took touches nearer to the sheet's edge than Material's slider does.
+    @Test
+    fun aDragFromTheSheetsEdgeMovesTheThumbThere() = assertADragFromTheEdgeMovesTheThumb(oldestIsLeft = true)
+
+    @Test
+    @Config(qualifiers = "ar-ldrtl")
+    fun aDragFromTheSheetsEdgeMovesTheThumbThereRightToLeft() =
+        assertADragFromTheEdgeMovesTheThumb(oldestIsLeft = false)
+
+    // Android 6 has no Back gesture, and no way to keep anything from one.
+    @Test
+    @Config(sdk = [23])
+    fun theSliderWorksWhereThereIsNoBackGesture() = assertADragFromTheEdgeMovesTheThumb(oldestIsLeft = true)
+
     @Test
     fun arrowDownLeavesTheSliderWhereItIs() {
         val robot = HistorySheetRobot(showLoadedSheet(older = 4))
@@ -460,6 +483,37 @@ class HistoryBottomSheetDialogBehaviorTest {
         assertEquals(2, robot.position)
         // Either the system moves the focus on, or the sheet did.
         assertFalse("the slider keeps the focus", isTaken && robot.isSliderFocused)
+    }
+
+    private fun assertTheThumbIsKeptFromBack(oldestAt: Float) {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 4))
+
+        listOf(0 to oldestAt, 4 to 1 - oldestAt, 2 to 0.5f).forEach { (position, fraction) ->
+            robot.moveTo(position)
+
+            val thumb = robot.thumbCenter(fraction)
+            val kept = robot.gestureExclusion().single()
+            assertTrue("$kept does not cover $thumb", kept.contains(thumb.x, thumb.y))
+            assertEquals(thumb.x.toFloat(), kept.exactCenterX(), 1f)
+            // Back still works beside the rest of the slider
+            assertEquals(robot.px(48.dp), kept.width().toFloat(), 1f)
+        }
+    }
+
+    private fun assertADragFromTheEdgeMovesTheThumb(oldestIsLeft: Boolean) {
+        val sheet = showLoadedSheet(older = 4)
+        val robot = HistorySheetRobot(sheet)
+
+        robot.moveTo(0)
+        updatedContents.clear()
+        robot.dragFromEdge(left = oldestIsLeft, distance = 11.dp)
+        assertEquals(2, robot.position)
+        assertEquals(listOf("Version 1", "Version 2"), updatedContents)
+
+        robot.moveTo(4)
+        robot.dragFromEdge(left = !oldestIsLeft, distance = 11.dp)
+        assertEquals(2, robot.position)
+        assertTrue(sheet.requireDialog().isShowing)
     }
 
     private fun showSheet(): HistoryBottomSheetDialog {

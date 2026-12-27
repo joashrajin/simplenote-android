@@ -2,6 +2,8 @@ package com.automattic.simplenote
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Point
+import android.graphics.Rect
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -16,6 +18,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.core.view.children
 import androidx.test.platform.app.InstrumentationRegistry
 import com.automattic.simplenote.compose.HistorySheetTags
@@ -182,11 +186,40 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
     fun drag(from: Float, to: Float) {
         // A finger reaches the slider inside its padding, which is not what Compose reports as its bounds
         val center = slider.boundsInWindow.center
-        val padding = RowHorizontalPadding.value * slider.layoutInfo.density.density
-        val halfWidth = slider.layoutInfo.width / 2f - padding - 1
-        val start = SystemClock.uptimeMillis()
-        val y = center.y
+        val halfWidth = slider.layoutInfo.width / 2f - px(RowHorizontalPadding) - 1
         fun x(fraction: Float) = center.x + halfWidth * (2 * fraction - 1)
+
+        swipe(x(from), x(to), center.y)
+    }
+
+    /** A finger starts at [distance] from the sheet's left or right edge, level with the slider, and drags inwards. */
+    fun dragFromEdge(left: Boolean, distance: Dp) {
+        val window = sheet.requireDialog().window!!.decorView
+        val from = if (left) px(distance) else window.width - px(distance)
+
+        swipe(from, window.width / 2f, slider.boundsInWindow.center.y)
+    }
+
+    /** What the sheet keeps the system's Back gesture away from, in the sheet's own pixels. */
+    fun gestureExclusion(): List<Rect> = composeView(sheet.requireView()).systemGestureExclusionRects
+
+    /**
+     * Where the thumb is drawn, in the sheet's own pixels. 0 is the left end of its way and 1 the right end. Its way
+     * ends half of its width inside the slider's padding.
+     */
+    fun thumbCenter(fraction: Float): Point {
+        val end = px(RowHorizontalPadding + 2.dp)
+        val view = composeView(sheet.requireView())
+        val location = IntArray(2)
+        view.getLocationInWindow(location)
+        val x = end + (view.width - 2 * end) * fraction
+        return Point(x.roundToInt(), (slider.boundsInWindow.center.y - location[1]).roundToInt())
+    }
+
+    fun px(dp: Dp): Float = dp.value * slider.layoutInfo.density.density
+
+    private fun swipe(from: Float, to: Float, y: Float) {
+        val start = SystemClock.uptimeMillis()
 
         fun send(action: Int, x: Float, step: Int) {
             val event = MotionEvent.obtain(start, start + step * 10L, action, x, y, 0)
@@ -195,11 +228,11 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10))
         }
 
-        send(MotionEvent.ACTION_DOWN, x(from), 0)
+        send(MotionEvent.ACTION_DOWN, from, 0)
         for (step in 1..DRAG_EVENTS) {
-            send(MotionEvent.ACTION_MOVE, x(from + (to - from) * step / DRAG_EVENTS), step)
+            send(MotionEvent.ACTION_MOVE, from + (to - from) * step / DRAG_EVENTS, step)
         }
-        send(MotionEvent.ACTION_UP, x(to), DRAG_EVENTS + 1)
+        send(MotionEvent.ACTION_UP, to, DRAG_EVENTS + 1)
         idle()
     }
 

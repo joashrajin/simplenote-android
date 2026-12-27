@@ -1,5 +1,6 @@
 package com.automattic.simplenote.compose
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +32,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -40,7 +43,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -87,6 +92,12 @@ private const val ONE_STEP_AT_MOST = 1.5f
 
 private val FocusRingSpace = 4.dp
 private val FocusRingWidth = 2.dp
+
+// The thumb's way ends half of Material's thumb inside the slider's padding
+private val ThumbWayEnd = RowHorizontalPadding + 2.dp
+
+// As much around the thumb as SeekBar keeps from the system's Back gesture
+private val ThumbGestureExclusion = 48.dp
 
 internal class HistorySheetActions(
     /** Where the slider is now, which can be ahead of what is drawn. */
@@ -146,7 +157,15 @@ private fun Versions(state: HistorySheetState, actions: HistorySheetActions, mod
                 style = MaterialTheme.typography.bodyLarge,
             )
         }
-        VersionSlider(state, actions)
+        // Material ignores a touch beside the slider, where SeekBar took one, so drags that start there are taken here.
+        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        Box(
+            modifier = Modifier
+                .dragFromSides(state.versions, isRtl, actions.onPositionChange)
+                .padding(horizontal = RowHorizontalPadding),
+        ) {
+            VersionSlider(state, actions)
+        }
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -178,12 +197,12 @@ private fun VersionSlider(state: HistorySheetState, actions: HistorySheetActions
     val interactionSource = remember { MutableInteractionSource() }
     var isFocused by remember { mutableStateOf(false) }
     val focusColor = MaterialTheme.colorScheme.primary
+    val exclusionRadius = with(LocalDensity.current) { ThumbGestureExclusion.toPx() / 2 }
     // A slider with a single older version has no steps, so keys and TalkBack move it by whole positions here.
     Slider(
         value = state.position.toFloat(),
         onValueChange = { actions.onPositionChange(it.roundToInt()) },
         modifier = Modifier
-            .padding(horizontal = RowHorizontalPadding)
             .testTag(HistorySheetTags.SLIDER)
             .onFocusChanged { isFocused = it.isFocused }
             .onPreviewKeyEvent { event ->
@@ -230,16 +249,31 @@ private fun VersionSlider(state: HistorySheetState, actions: HistorySheetActions
         thumb = {
             SliderDefaults.Thumb(
                 interactionSource = interactionSource,
-                modifier = Modifier.drawBehind {
-                    if (isFocused && inputModeManager.inputMode == InputMode.Keyboard) {
-                        drawFocusRing(focusColor)
+                // Without the exclusion, a drag away from an end of the slider is the system's Back gesture
+                modifier = Modifier
+                    .systemGestureExclusion {
+                        Rect(Offset(it.size.width / 2f, it.size.height / 2f), exclusionRadius)
                     }
-                },
+                    .drawBehind {
+                        if (isFocused && inputModeManager.inputMode == InputMode.Keyboard) {
+                            drawFocusRing(focusColor)
+                        }
+                    },
             )
         },
         track = { SliderDefaults.Track(sliderState = it, drawStopIndicator = null, drawTick = { _, _ -> }) },
     )
 }
+
+/** Moves the slider with a drag that the slider itself has not taken, which is one that starts beside it. */
+private fun Modifier.dragFromSides(versions: Int, isReversed: Boolean, onPositionChange: (Int) -> Unit): Modifier =
+    pointerInput(versions, isReversed, onPositionChange) {
+        detectHorizontalDragGestures { change, _ ->
+            val end = ThumbWayEnd.toPx()
+            val fraction = ((change.position.x - end) / (size.width - 2 * end)).coerceIn(0f, 1f)
+            onPositionChange(((if (isReversed) 1 - fraction else fraction) * versions).roundToInt())
+        }
+    }
 
 private fun DrawScope.drawFocusRing(color: Color) {
     val space = FocusRingSpace.toPx()

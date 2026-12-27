@@ -22,6 +22,7 @@ import com.automattic.simplenote.usecases.GetTagsUseCase
 import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.TagUtils
 import com.automattic.simplenote.utils.TagsAdapter
+import com.automattic.simplenote.viewmodels.NoteListViewModel
 import com.google.android.material.navigation.NavigationView
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
@@ -52,6 +53,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.concurrent.Executor
 
@@ -326,7 +328,20 @@ class NotesActivityRenamedTagSelectionTest {
         val position = (0 until menu().size()).map(menu()::getItem).first { it.title == name }.itemId
         assertTrue(menu().performIdentifierAction(position, 0))
         ScreenshotHarness.settle()
+        // A test that holds the reads back gets no rows.
+        if (gate == null) awaitRows(name)
         assertSelected(name)
+    }
+
+    // They are read off the main thread.
+    private fun awaitRows(tag: String) {
+        val viewModel = ReflectionHelpers.getField<NoteListViewModel>(activity.getNoteListFragment(), "mViewModel")
+        val deadline = System.currentTimeMillis() + 10_000
+        while (viewModel.noteList.value?.request?.filter != NoteFilter.InTag(tag)) {
+            assertTrue("Timed out waiting for the rows of $tag", System.currentTimeMillis() < deadline)
+            Thread.sleep(10)
+            ScreenshotHarness.settle()
+        }
     }
 
     private fun assertSelected(name: String) {

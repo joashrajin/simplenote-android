@@ -96,7 +96,8 @@ class SimperiumNotesRepository @Inject constructor(
     private fun Query<Note>.hasWords() = conditions.any { it.comparisonType == Query.ComparisonType.MATCH }
 
     override suspend fun openTextSearch(request: NoteSearchRequest): TextSearch? = try {
-        cancellingQuery { signal ->
+        // Without text there are no words to read in parts, and a trip to another thread would delay the first list.
+        if (request.rawSearch.isNullOrBlank()) null else cancellingQuery { signal ->
             val order = searchQueryBuilder.buildOrder(notesBucket, request)
             val statements = if (order.hasWords()) searchDatabase.statements() else null
             statements?.order(order, signal)?.use { cursor ->

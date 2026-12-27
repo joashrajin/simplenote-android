@@ -137,6 +137,42 @@ class SimperiumNotesRepositoryTest {
     }
 
     @Test
+    fun openTextSearchWithoutTextAnswersWithoutTheIoDispatcherOrAQuery() = runTest {
+        val ioDispatcher = QueueingDispatcher()
+        val queued = SimperiumNotesRepository(notesBucket, SearchQueryBuilder(), ioDispatcher)
+
+        for (rawSearch in listOf(null, "", "  ")) {
+            var answer: Result<TextSearch?>? = null
+            launch { answer = runCatching { queued.openTextSearch(searchRequest(rawSearch = rawSearch)) } }
+            runCurrent()
+            val immediate = answer
+            val wasDispatched = !ioDispatcher.isEmpty()
+            // So that a read that was dispatched after all ends the test rather than hanging it.
+            ioDispatcher.runAll()
+            runCurrent()
+
+            assertEquals("'$rawSearch'", Result.success<TextSearch?>(null), immediate)
+            assertFalse("'$rawSearch'", wasDispatched)
+        }
+        verify(notesBucket, never()).query()
+    }
+
+    @Test
+    fun openTextSearchWithTextReadsOnTheIoDispatcher() = runTest {
+        val ioDispatcher = QueueingDispatcher()
+        val queued = SimperiumNotesRepository(notesBucket, SearchQueryBuilder(), ioDispatcher)
+
+        val job = launch { queued.openTextSearch(searchRequest(rawSearch = "hello")) }
+        runCurrent()
+
+        assertFalse(job.isCompleted)
+        assertFalse(ioDispatcher.isEmpty())
+        ioDispatcher.runAll()
+        runCurrent()
+        assertTrue(job.isCompleted)
+    }
+
+    @Test
     fun searchExecutesTheSeamQueryShape() = runTest {
         repository.search(searchRequest(filter = NoteFilter.InTag("work"), rawSearch = "hello"))
 
@@ -448,6 +484,8 @@ class SimperiumNotesRepositoryTest {
         override fun dispatch(context: CoroutineContext, block: Runnable) {
             tasks.addLast(block)
         }
+
+        fun isEmpty() = tasks.isEmpty()
 
         fun runAll() {
             while (tasks.isNotEmpty()) {

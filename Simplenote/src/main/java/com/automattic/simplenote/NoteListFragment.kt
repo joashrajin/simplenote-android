@@ -1024,7 +1024,11 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
         // Another list starts at its top, so no row has a place to keep in it. Comparing two long lists takes long, and
         // longest when every row moved, as with a new sort order.
         val isShownAnew = update.isPartial || update.request?.let(::isAnotherList) == true
-        if (isShownAnew && (hasGivenWay || maxOf(mNotesAdapter.itemCount, currentItems.size) > LONG_LIST_ROWS)) {
+        // Notes on their way in would be faded in, so the first frame of a list view would be without them.
+        val isFirstRows = shownRequest == null && currentItems.isNotEmpty()
+        if (isFirstRows ||
+            isShownAnew && (hasGivenWay || maxOf(mNotesAdapter.itemCount, currentItems.size) > LONG_LIST_ROWS)
+        ) {
             swapOutRows()
         }
         // All of them: a place further down than the first rows of a list would be lost too.
@@ -1038,7 +1042,7 @@ class NoteListFragment : Fragment(), ActionMode.Callback, NoteListAdapter.Listen
     }
 
     // The next rows then go in without a comparison, within the same frame. The item animator would fade the old ones
-    // out first and leave the list blank, so it sits this layout out.
+    // out first, or the new ones in, and leave the list blank, so it sits this layout out.
     private fun swapOutRows() {
         list?.let { recyclerView ->
             val animator = recyclerView.itemAnimator ?: return@let

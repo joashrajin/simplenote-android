@@ -1,6 +1,7 @@
 package com.automattic.simplenote.repositories
 
 import android.content.SharedPreferences
+import android.database.sqlite.SQLiteFullException
 import com.automattic.simplenote.CoroutineTestRule
 import com.automattic.simplenote.Simplenote
 import com.automattic.simplenote.analytics.AnalyticsTracker
@@ -13,6 +14,8 @@ import com.automattic.simplenote.utils.crashlogging.SimplenoteCrashLoggingDataPr
 import com.automattic.simplenote.utils.locale.LocaleProvider
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.Ghost
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -25,6 +28,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.Answers
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeastOnce
@@ -35,6 +39,7 @@ import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import org.robolectric.util.ReflectionHelpers
 import javax.inject.Provider
 import javax.inject.Singleton
 
@@ -50,17 +55,23 @@ class SimperiumPreferencesRepositoryTest {
     fun setUp() {
         preferencesBucket = mock()
         sharedPreferences = mock()
+        whenever(sharedPreferences.getBoolean(eq(PrefUtils.PREF_ANALYTICS), any()))
+            .thenAnswer { invocation -> invocation.arguments[1] }
+        whenever(sharedPreferences.edit()).thenReturn(mock(defaultAnswer = Answers.RETURNS_SELF))
     }
 
     private fun repository() = SimperiumPreferencesRepository(
         preferencesBucket,
         sharedPreferences,
         coroutinesTestRule.testDispatcher,
+        Dispatchers.Unconfined,
     )
 
     private fun preferencesObject(): Preferences =
         Preferences.Schema().build(PREFERENCES_OBJECT_KEY, JSONObject()).also { preferences ->
             preferences.bucket = preferencesBucket
+            // One that the server has a version of, as a downloaded object does
+            ReflectionHelpers.setField(preferences, "mGhost", Ghost(PREFERENCES_OBJECT_KEY, 1, JSONObject()))
         }
 
     private fun storedPreferences(): Preferences = preferencesObject().also { preferences ->
@@ -145,14 +156,21 @@ class SimperiumPreferencesRepositoryTest {
     }
 
     @Test
-    fun recentSearchesCreatesTheMissingPreferencesObject() = runTest {
+    fun recentSearchesCreatesNothingWhileThePreferencesObjectIsMissing() = runTest {
         whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY)).thenThrow(BucketObjectMissingException())
-        val created = preferencesObject()
-        whenever(preferencesBucket.newObject(PREFERENCES_OBJECT_KEY)).thenReturn(created)
 
         assertEquals(emptyList<String>(), repository().recentSearches())
-        verify(preferencesBucket).newObject(PREFERENCES_OBJECT_KEY)
-        verify(preferencesBucket).sync(created)
+        assertEquals(-1, repository().removeRecentSearch("alpha"))
+        verify(preferencesBucket, never()).newObject(any())
+    }
+
+    @Test
+    fun addRecentSearchWithNoRoomForNewPreferencesDoesNothing() = runTest {
+        whenever(preferencesBucket.get(PREFERENCES_OBJECT_KEY)).thenAnswer { throw BucketObjectMissingException() }
+        whenever(preferencesBucket.newObject(PREFERENCES_OBJECT_KEY))
+            .thenAnswer { throw SQLiteFullException("database or disk is full") }
+
+        repository().addRecentSearch("alpha")
     }
 
     @Test
@@ -469,7 +487,7 @@ class SimperiumPreferencesRepositoryTest {
     }
 
     @Test
-    fun snapshotFallsBackToEnabledWhenNetworkRefreshFails() {
+    fun aMissingObjectEnablesByDefaultAndAFailedRefreshKeepsWhatWasKnown() {
         val preferences = storedPreferences()
         preferences.analyticsEnabled = false
         val repository = repository()
@@ -487,7 +505,7 @@ class SimperiumPreferencesRepositoryTest {
             .whenever(preferencesBucket)
             .get(PREFERENCES_OBJECT_KEY)
         listener.onNetworkChange(preferencesBucket, Bucket.ChangeType.INDEX, null)
-        assertTrue(repository.analyticsEnabledSnapshot())
+        assertFalse(repository.analyticsEnabledSnapshot())
     }
 
     @Test

@@ -131,7 +131,7 @@ class NoteEditorActivityRecreationTest {
         val recreatedSheet = controller.get().supportFragmentManager.findFragmentByTag(ShareBottomSheetDialog.TAG)
             as? ShareBottomSheetDialog
         assertNotNull(recreatedSheet)
-        recreatedSheet!!.dialog!!.findViewById<View>(R.id.share_collaborate_button).performClick()
+        ShareSheetRobot(recreatedSheet!!).tap(ShareRow.COLLABORATE)
         idle()
 
         val launched = shadowOf(controller.get()).nextStartedActivity
@@ -174,7 +174,7 @@ class NoteEditorActivityRecreationTest {
         val sheet = controller.get().supportFragmentManager.findFragmentByTag(HistoryBottomSheetDialog.TAG)
             as? HistoryBottomSheetDialog
         assertTrue(sheet != null && sheet.requireDialog().isShowing)
-        assertEquals(View.VISIBLE, sheet!!.requireDialog().findViewById<View>(R.id.history_empty_view).visibility)
+        assertTrue(HistorySheetRobot(sheet!!).isEmpty)
         assertEquals(null, ShadowToast.getTextOfLatestToast())
     }
 

@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.text.style.ForegroundColorSpan
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.text.HtmlCompat
 import com.automattic.simplenote.R
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -37,7 +38,10 @@ class BaseExtTest {
             val activity = controller.get()
             val email = "user@example.com"
             val colorLink = activity.getColorStr(R.color.text_link)
-            val text = HtmlCompat.fromHtml("<b><font color=\"#$colorLink\">$email</font></b>")
+            val text = HtmlCompat.fromHtml(
+                "<b><font color=\"#$colorLink\">$email</font></b>",
+                HtmlCompat.FROM_HTML_MODE_LEGACY
+            )
             val spans = text.getSpans(0, text.length, ForegroundColorSpan::class.java)
 
             assertEquals(1, spans.size)

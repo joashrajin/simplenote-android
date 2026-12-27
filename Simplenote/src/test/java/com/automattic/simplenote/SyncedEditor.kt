@@ -29,6 +29,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.lang.reflect.Proxy
 import java.time.Duration
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -49,6 +50,10 @@ class HoldableDispatcher : CoroutineDispatcher() {
     /** Runs what is held here, on the calling thread. */
     fun runHeld() {
         while (true) (held.poll() ?: return).run()
+    }
+
+    fun runNextHeld() {
+        held.poll()?.run()
     }
 
     fun release() {
@@ -97,6 +102,13 @@ class SyncedEditor {
         list.get().findViewById<NavigationView>(R.id.navigation_view)
             .menu.performIdentifierAction(TagsAdapter.TRASH_ID, 0)
         waitUntilShown()
+    }
+
+    /** The note list with the note first, and [others] below it. */
+    fun openList(content: String, vararg others: Pair<String, String>) {
+        download(content, others = others.toList())
+        controller = Robolectric.buildActivity(NotesActivity::class.java).setup()
+        waitUntilSynced()
     }
 
     private fun waitUntilShown() {
@@ -273,6 +285,22 @@ class SyncedEditor {
         server.socket.receive("note", "c:" + JSONArray(listOf(change)))
     }
 
+    /** Drops the connection until [reconnect]. Simperium itself would try again after three seconds. */
+    fun disconnect() = server.await {
+        server.socket.disconnect()
+        ReflectionHelpers.callInstanceMethod<Unit>(sockets, "cancelReconnect")
+    }
+
+    fun reconnect() = sockets.connect()
+
+    /** Another device changes the note; the app gets the change once it connects again. */
+    fun changeWhileDisconnected(change: (JSONObject) -> Unit) = server.await {
+        val account = server.account(ACCOUNT)
+        val data = JSONObject(account.entitiesOf("note")[KEY]!!.data.toString())
+        change(data)
+        server.change(account, "note", KEY, data)
+    }
+
     /** Until the client has merged every change that the server has. */
     fun waitUntilReceived() {
         // Asked without blocking: the server's thread may be waiting for the change thread, which waits for this one.
@@ -287,6 +315,12 @@ class SyncedEditor {
             if (!isReceived && version.isDone) version = askVersion()
             isReceived
         }
+    }
+
+    /** Until a change is sent and the change thread sleeps again: Simperium can miss what arrives as it does. */
+    fun waitUntilSent() = waitUntil("the change is sent") {
+        ReflectionHelpers.getField<Map<Any, Any>>(changeProcessor(), "mPendingChanges").isNotEmpty() &&
+            isChangeThreadAsleep()
     }
 
     /** Lets everything run: the editor hears of changes, autosaves and sends, and the server answers. */
@@ -312,6 +346,7 @@ class SyncedEditor {
         val isQueueEmpty = listOf("mRemoteQueue", "mLocalQueue").all {
             ReflectionHelpers.getField<Collection<Any>>(processor, it).isEmpty()
         }
+        wakeIfMissed(processor)
         return isQueueEmpty && ReflectionHelpers.getField<Map<Any, Any>>(processor, "mPendingChanges").isEmpty() &&
             notes.getAllUnstored().isEmpty() && isChangeThreadAsleep()
     }
@@ -323,11 +358,7 @@ class SyncedEditor {
 
     private fun changeThread(): Thread? = ReflectionHelpers.getField(changeProcessor(), "mThread")
 
-    private fun isChangeThreadAsleep(): Boolean {
-        val thread = changeThread() ?: return true
-        return thread.state == Thread.State.WAITING &&
-            thread.stackTrace.none { it.className == FutureTask::class.java.name }
-    }
+    private fun isChangeThreadAsleep(): Boolean = changeThread()?.isAsleepInChangeProcessor() ?: true
 
     /** Runs [action] once, right after the app next reads the note from its database. */
     fun afterNextRead(action: () -> Unit) {
@@ -336,13 +367,27 @@ class SyncedEditor {
         val interfaces = arrayOf<Class<*>>(BucketStore::class.java)
         val watched = Proxy.newProxyInstance(store.javaClass.classLoader, interfaces) { _, method, args ->
             val result = method.invoke(store, *args.orEmpty())
-            if (isArmed && method.name == "get") {
+            // The action is for the app's read. On one of Simperium's threads it would end that thread.
+            if (isArmed && method.name == "get" && !Thread.currentThread().name.startsWith("simperium.")) {
                 isArmed = false
                 action()
             }
             result
         }
         ReflectionHelpers.setField(notes, "mStorage", watched)
+    }
+
+    /** Keeps the bucket from storing a change from another device, until the returned function runs. */
+    fun holdStoresOfChanges(): () -> Unit {
+        val store = ReflectionHelpers.getField<Any>(notes, "mStorage")
+        val released = CountDownLatch(1)
+        val interfaces = arrayOf<Class<*>>(BucketStore::class.java)
+        val held = Proxy.newProxyInstance(store.javaClass.classLoader, interfaces) { _, method, args ->
+            if (method.name == "save" && Thread.currentThread() == changeThread()) released.await()
+            method.invoke(store, *args.orEmpty())
+        }
+        ReflectionHelpers.setField(notes, "mStorage", held)
+        return { released.countDown() }
     }
 
     fun idle() = shadowOf(Looper.getMainLooper()).idle()

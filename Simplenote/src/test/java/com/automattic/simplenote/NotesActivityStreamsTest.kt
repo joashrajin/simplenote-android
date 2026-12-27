@@ -405,6 +405,18 @@ class NotesActivityStreamsTest {
     }
 
     @Test
+    fun aFailedTrashedNoteCountDeliversNothing() = runTest {
+        repository.trashedCountFailure = IllegalStateException("database")
+        val streams = NotesActivityStreams(repository, this)
+        val counts = mutableListOf<Int>()
+
+        streams.trashedNoteCount { count -> counts.add(count) }
+        runCurrent()
+
+        assertEquals(emptyList<Int>(), counts)
+    }
+
+    @Test
     fun startCollectsOnlyWhileStarted() = runTest {
         val owner = TestLifecycleOwner(Lifecycle.State.CREATED, UnconfinedTestDispatcher(testScheduler))
         val streams = NotesActivityStreams(repository, backgroundScope)
@@ -476,6 +488,7 @@ class NotesActivityStreamsTest {
         var getNoteGate: CompletableDeferred<Unit>? = null
         var createNoteFailure: Exception? = null
         var trashedCount = 0
+        var trashedCountFailure: RuntimeException? = null
         var previewOperationStarted: CompletableDeferred<Unit>? = null
         var previewOperationGate: CompletableDeferred<Unit>? = null
         val previewOperationStarts = mutableListOf<String>()
@@ -510,7 +523,7 @@ class NotesActivityStreamsTest {
             record("emptyTrash")
         }
 
-        override suspend fun trashedNoteCount(): Int = trashedCount
+        override suspend fun trashedNoteCount(): Int = trashedCountFailure?.let { throw it } ?: trashedCount
 
         override suspend fun search(request: NoteSearchRequest): NoteQueryResult =
             error("unused in these tests")

@@ -87,7 +87,7 @@ class PasscodeScreensScreenshotTest {
 
     private fun managePasswordIntent(): Intent =
         Intent(ApplicationProvider.getApplicationContext(), PasscodeManagePasswordActivity::class.java)
-            .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodePreferenceFragmentCompat.CHANGE_PASSWORD)
+            .putExtra(PasscodeManagePasswordActivity.KEY_TYPE, PasscodeSettingsController.CHANGE_PASSWORD)
             .putExtra(
                 AbstractPasscodeKeyboardActivity.KEY_MESSAGE,
                 ApplicationProvider.getApplicationContext<Application>()

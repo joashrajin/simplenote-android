@@ -29,7 +29,7 @@ import java.lang.reflect.Proxy
 
 /**
  * A note that isn't open in any editor is edited here without a connection and on another device too. Both sides'
- * words have to stay when the app connects again.
+ * words, tags and settings have to stay when the app connects again.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -144,7 +144,7 @@ class ClosedNoteRemoteChangeTest {
         app.editOffline("Shopping\nbuy bread today")
         server.await { server.change(server.account(ACCOUNT), "note", KEY, null) }
         app.reconnect()
-        app.waitUntil("the removal is received") { app.content(app.notes, KEY) == null }
+        app.waitForNoteThread("the removal is received") { app.content(app.notes, KEY) == null }
         app.awaitSleep("note")
 
         // The merge has no part in a removal, and must not bring the note back.
@@ -153,7 +153,11 @@ class ClosedNoteRemoteChangeTest {
 
     @Test
     fun theNewNoteKeepsTheTagsAndMarkdownOfTheOldOne() {
-        val app = deviceWithNote("buy milk today", tags = listOf("home", "friend@example.com"), isMarkdown = true)
+        val app = deviceWithNote(
+            "buy milk today",
+            tags = listOf("home", "friend@example.com"),
+            systemTags = listOf("markdown"),
+        )
 
         app.editOffline("buy bread today")
         editElsewhere("buy eggs today")
@@ -245,6 +249,156 @@ class ClosedNoteRemoteChangeTest {
     }
 
     @Test
+    fun aTagAddedHereAndOneAddedElsewhereBothStay() = assertListsMerged(
+        tags = listOf("work"),
+        here = { tags = listOf("work", "home") },
+        elsewhere = { it.put("tags", JSONArray(listOf("work", "trip"))) },
+        expectedTags = listOf("work", "trip", "home"),
+    )
+
+    @Test
+    fun aTagRemovedHereStaysRemovedBesideOneAddedElsewhere() = assertListsMerged(
+        tags = listOf("work", "home"),
+        here = { tags = listOf("home") },
+        elsewhere = { it.put("tags", JSONArray(listOf("work", "home", "trip"))) },
+        expectedTags = listOf("home", "trip"),
+    )
+
+    @Test
+    fun theSameTagAddedOnBothIsThereOnceAndNothingIsSent() = assertListsMerged(
+        here = { tags = listOf("home") },
+        elsewhere = { it.put("tags", JSONArray(listOf("home"))) },
+        expectedTags = listOf("home"),
+        sent = 0,
+    )
+
+    @Test
+    fun theSameTagAddedInAnotherCaseIsThereOnce() = assertListsMerged(
+        here = { tags = listOf("Home") },
+        elsewhere = { it.put("tags", JSONArray(listOf("home"))) },
+        expectedTags = listOf("home"),
+        sent = 0,
+    )
+
+    @Test
+    fun aPinHereAndMarkdownElsewhereBothStay() = assertListsMerged(
+        here = { isPinned = true },
+        elsewhere = { it.put("systemTags", JSONArray(listOf("markdown"))) },
+        expectedSystemTags = listOf("markdown", "pinned"),
+    )
+
+    @Test
+    fun previewTurnedOnHereDoesNotUndoAPinMadeElsewhere() = assertListsMerged(
+        systemTags = listOf("markdown"),
+        here = { isPreviewEnabled = true },
+        elsewhere = { it.put("systemTags", JSONArray(listOf("markdown", "pinned"))) },
+        expectedSystemTags = listOf("markdown", "pinned", "preview"),
+    )
+
+    @Test
+    fun aTagAddedHereStaysWithTextChangedElsewhere() = assertListsMerged(
+        here = { tags = listOf("home") },
+        elsewhere = { it.put("content", "buy eggs today") },
+        expectedTags = listOf("home"),
+        expectedContent = "buy eggs today",
+    )
+
+    @Test
+    fun listsChangedOnlyElsewhereAreTakenAndNothingIsSent() = assertListsMerged(
+        tags = listOf("work", "home"),
+        systemTags = listOf("pinned"),
+        here = null,
+        elsewhere = { it.put("tags", JSONArray(listOf("home"))).put("systemTags", JSONArray()) },
+        expectedTags = listOf("home"),
+        expectedSystemTags = emptyList(),
+        sent = 0,
+    )
+
+    @Test
+    fun listsStayMergedWhenSimperiumCannotMergeTheText() {
+        val app = deviceWithNote("Title\nbuy milk today")
+        val rewrite = "Title\n" + "Something else altogether. ".repeat(40)
+
+        app.changeOffline {
+            content = "Title\nbuy bread today"
+            tags = listOf("home")
+        }
+        changeElsewhere { it.put("content", rewrite).put("systemTags", JSONArray(listOf("pinned"))) }
+        app.sync()
+
+        app.assertLists(listOf("home"), listOf("pinned"))
+        app.assertNotes(rewrite, "Title\nbuy bread today")
+    }
+
+    @Test
+    fun twoDevicesThatChangeTagsAndSettingsStopSending() {
+        val first = deviceWithNote("buy milk today", tags = listOf("work"))
+        first.disconnect()
+        val second = newApp(SecondDevice(context)).apply { logIn(ACCOUNT) }
+        second.waitForNote("buy milk today")
+        second.disconnect()
+
+        first.changeOffline {
+            tags = listOf("work", "home")
+            isPinned = true
+        }
+        second.changeOffline {
+            tags = listOf("trip")
+            isPreviewEnabled = true
+        }
+        first.sync()
+        first.disconnect()
+        second.sync()
+        second.disconnect()
+        first.sync()
+        first.disconnect()
+        val changes = changeCount()
+        second.sync()
+        second.disconnect()
+        first.sync()
+
+        assertEquals(changes, changeCount())
+        first.assertLists(listOf("home", "trip"), listOf("pinned", "preview"))
+        second.assertLists(listOf("home", "trip"), listOf("pinned", "preview"))
+    }
+
+    /** A change [here] without a connection, then one [elsewhere]; [sent] is how many changes this device sends. */
+    private fun assertListsMerged(
+        tags: List<String> = emptyList(),
+        systemTags: List<String> = emptyList(),
+        here: (Note.() -> Unit)?,
+        elsewhere: (JSONObject) -> Unit,
+        expectedTags: List<String> = tags,
+        expectedSystemTags: List<String> = systemTags,
+        expectedContent: String = "buy milk today",
+        sent: Int = 1,
+    ) {
+        val app = deviceWithNote("buy milk today", tags = tags, systemTags = systemTags)
+
+        if (here == null) app.disconnect() else app.changeOffline(here)
+        changeElsewhere(elsewhere)
+        val changes = changeCount()
+        app.sync()
+
+        app.assertLists(expectedTags, expectedSystemTags)
+        app.assertNotes(expectedContent)
+        assertEquals(changes + sent, changeCount())
+    }
+
+    /** The note has these lists, here and on the server. */
+    private fun SyncedApp.assertLists(tags: List<String>, systemTags: List<String>) {
+        val onServer = server.await {
+            server.account(ACCOUNT).entitiesOf("note").getValue(KEY).data.toString()
+        }
+        for (properties in listOf(JSONObject(onServer), note(KEY).diffableValue)) {
+            assertEquals(tags, properties.getJSONArray("tags").strings())
+            assertEquals(systemTags, properties.getJSONArray("systemTags").strings())
+        }
+    }
+
+    private fun JSONArray.strings() = List(length()) { getString(it) }
+
+    @Test
     fun aWordChangedOnBothAtOnceEndsTheSameOnBothDevices() =
         assertArrivingAtOnce(SHOPPING, BREAD, EGGS, BREAD, EGGS)
 
@@ -278,10 +432,14 @@ class ClosedNoteRemoteChangeTest {
 
         server.holdsChanges = true
         app.note(KEY).apply { content = "Shopping\nbuy bread today" }.save()
-        app.waitUntil("the change is sent") { KEY in app.sentChanges("note") }
+        app.waitForNoteThread("the change is sent") { KEY in app.sentChanges("note") }
         app.receiveEditElsewhere("Shopping\nbuy eggs today")
-        app.waitUntil("the clash is merged") { app.otherNotes().size == 1 }
+        app.waitForNoteThread("the clash is merged") { app.otherNotes().size == 1 }
         server.loseHeldChanges()
+        // Five seconds on, Simperium finds nothing to send and the app keeps the change. The app's own timer would
+        // look at it after five more, which is as long as the next wait lasts, so ask it now.
+        app.waitUntil("the app keeps the lost change") { app.keepsAChangeToSendAgain() }
+        app.resendUnanswered()
         app.awaitAgreement()
         app.note(KEY).apply { content = "Shopping\nbuy eggs today\nand jam" }.save()
         app.waitUntil("the next edit is stored") { app.content(app.notes, KEY)?.endsWith("jam") == true }
@@ -349,6 +507,58 @@ class ClosedNoteRemoteChangeTest {
         app.assertNotes("$rewrite\nand jam", "Title\nbuy bread today")
     }
 
+    @Test
+    fun tagsAddedOnBothAtOnceAllStayOnBothDevices() = assertListsArrivingAtOnce(
+        first = { tags = listOf("work", "home") },
+        second = { tags = listOf("work", "trip") },
+        tags = listOf("work", "home", "trip"),
+    )
+
+    @Test
+    fun aTagRemovedAndOneAddedAtOnceEndTheSameOnBothDevices() = assertListsArrivingAtOnce(
+        first = { tags = listOf("work", "home") },
+        second = { tags = emptyList() },
+        tags = listOf("home"),
+    )
+
+    @Test
+    fun aPinAndAPreviewMadeAtOnceBothStayOnBothDevices() = assertListsArrivingAtOnce(
+        first = { isPinned = true },
+        second = { isPreviewEnabled = true },
+        tags = listOf("work"),
+        systemTags = listOf("pinned", "preview"),
+    )
+
+    /**
+     * As [assertArrivingAtOnce], with a change of the lists on each device, that of [first] reaching the server first.
+     */
+    private fun assertListsArrivingAtOnce(
+        first: Note.() -> Unit,
+        second: Note.() -> Unit,
+        tags: List<String>,
+        systemTags: List<String> = emptyList(),
+    ) {
+        server.transformsOldChanges = true
+        server.pushesChanges = true
+        val devices = listOf(deviceWithNote("buy milk today", tags = listOf("work")))
+            .let { it + newApp(SecondDevice(context)).apply { logIn(ACCOUNT) } }
+        devices[1].waitForNote("buy milk today")
+
+        server.holdsChanges = true
+        devices.zip(listOf(first, second)).forEach { (device, change) ->
+            device.note(KEY).apply(change).save()
+            device.waitForNoteThread("the change is sent") { KEY in device.sentChanges("note") }
+        }
+        server.sendHeldChanges()
+        devices.forEach { it.awaitAgreement() }
+        devices[0].awaitAgreement()
+
+        devices.forEach { it.assertLists(tags, systemTags) }
+        val changes = changeCount()
+        devices.forEach { it.awaitSleep("note") }
+        assertEquals(changes, changeCount())
+    }
+
     /**
      * Two devices change the note and both changes are on their way at once, that of [earlier] reaching the server
      * first. Both devices and the server then have [content], and each of [others] in a note of its own.
@@ -383,9 +593,14 @@ class ClosedNoteRemoteChangeTest {
         assertEquals(changes, changeCount())
     }
 
+    private fun SyncedApp.keepsAChangeToSendAgain(): Boolean {
+        val writes = ReflectionHelpers.getField<Any>(this, "backgroundWrites")
+        return ReflectionHelpers.getField<Map<*, *>>(writes, "resends").isNotEmpty()
+    }
+
     private fun SyncedApp.saveAndSend(content: String) {
         note(KEY).apply { this.content = content }.save()
-        waitUntil("the change is sent") { KEY in sentChanges("note") }
+        waitForNoteThread("the change is sent") { KEY in sentChanges("note") }
     }
 
     private fun SyncedApp.receiveEditElsewhere(content: String) {
@@ -424,13 +639,13 @@ class ClosedNoteRemoteChangeTest {
     private fun deviceWithNote(
         content: String,
         tags: List<String> = emptyList(),
-        isMarkdown: Boolean = false,
+        systemTags: List<String> = emptyList(),
     ): SyncedApp {
         server.await {
             val data = JSONObject()
                 .put("content", content)
                 .put("tags", JSONArray(tags))
-                .put("systemTags", JSONArray(if (isMarkdown) listOf("markdown") else emptyList()))
+                .put("systemTags", JSONArray(systemTags))
                 .put("deleted", false)
                 .put("shareURL", "")
                 .put("publishURL", "")
@@ -464,11 +679,15 @@ class ClosedNoteRemoteChangeTest {
     }
 
     /** Disconnects, if need be, and saves [content] as the note list or a widget would. */
-    private fun SyncedApp.editOffline(content: String) {
+    private fun SyncedApp.editOffline(content: String) = changeOffline { this.content = content }
+
+    private fun SyncedApp.changeOffline(change: Note.() -> Unit) {
         disconnect()
-        note(KEY).apply { this.content = content }.save()
+        val edited = note(KEY).apply(change)
+        val expected = edited.diffableValue.toString()
+        edited.save()
         waitUntil("the edit is stored and queued") {
-            content(notes, KEY) == content && queuedChanges("note").any { it.key == KEY }
+            note(KEY).diffableValue.toString() == expected && queuedChanges("note").any { it.key == KEY }
         }
     }
 
@@ -490,7 +709,7 @@ class ClosedNoteRemoteChangeTest {
     }
 
     private fun SyncedApp.awaitAgreement() {
-        waitUntil("the app and the server agree") {
+        waitForNoteThread("the app and the server agree") {
             val latest = server.await { server.account(ACCOUNT).changeVersion("note") }
             val onServer = server.await {
                 server.account(ACCOUNT).entitiesOf("note").mapValues { it.value.data.getString("content") }
@@ -499,6 +718,11 @@ class ClosedNoteRemoteChangeTest {
                 receivedChanges("note").isEmpty() && onServer == onDevice()
         }
         awaitSleep("note")
+    }
+
+    private fun SyncedApp.waitForNoteThread(what: String, condition: () -> Boolean) = waitUntil(what) {
+        wakeIfMissed(ReflectionHelpers.getField(channel("note"), "mChangeProcessor"))
+        condition()
     }
 
     private fun SyncedApp.onDevice(): Map<String, String> = notes.allObjects().use { cursor ->

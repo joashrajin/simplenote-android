@@ -14,6 +14,7 @@ import com.automattic.simplenote.utils.PrefUtils
 import com.automattic.simplenote.utils.WordPressTokenStore
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -99,6 +100,17 @@ class SimplenoteBackupAgentTest {
         val errors = ShadowLog.getLogsForTag(TAG).filter { it.type == Log.ERROR }
         assertEquals(1, errors.size)
         assertEquals("Unable to clear the restored WordPress token", errors[0].msg)
+    }
+
+    @Test
+    fun onRestoreFinishedDropsAChoiceThatWaitedForTheServer() {
+        defaultPrefs.edit().putBoolean(PrefUtils.PREF_ANALYTICS, false)
+            .putBoolean(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED, true).commit()
+
+        TestBackupAgent(application).onRestoreFinished()
+
+        assertFalse(defaultPrefs.contains(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED))
+        assertTrue(defaultPrefs.contains(PrefUtils.PREF_ANALYTICS))
     }
 
     private fun failingTokenStore(): WordPressTokenStore {

@@ -1,5 +1,6 @@
 2.41
 -----
+* Redesigned the Settings screen with a new Material 3 look
 
 
 2.40

@@ -4,6 +4,7 @@ import android.content.Context
 import android.text.method.LinkMovementMethod
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.core.text.HtmlCompat
 import com.automattic.simplenote.R
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.util.Locale
@@ -48,7 +49,8 @@ object DialogUtils {
                         accentHex,
                         "\">",
                         "</span>"
-                    )
+                    ),
+                    HtmlCompat.FROM_HTML_MODE_LEGACY
                 )
             )
         if (onRetry != null) {

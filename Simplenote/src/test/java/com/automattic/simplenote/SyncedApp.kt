@@ -12,10 +12,15 @@ import com.simperium.android.WebSocketManager
 import com.simperium.client.Bucket
 import com.simperium.client.BucketObject
 import com.simperium.client.BucketObjectMissingException
+import com.simperium.client.BucketSchema
 import com.simperium.client.Change
 import com.simperium.client.Channel
 import com.simperium.client.ChannelProvider
 import com.simperium.client.ClientFactory
+import com.simperium.client.GhostStorageProvider
+import com.simperium.client.Syncable
+import com.simperium.storage.StorageProvider
+import com.simperium.storage.StorageProvider.BucketStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -25,6 +30,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.util.ReflectionHelpers
 import java.util.TimerTask
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.ThreadPoolExecutor
 
 /**
  * One process of the app, as far as syncing goes: its buckets and account repository over Simperium's client, with the
@@ -34,14 +40,29 @@ class SyncedApp(
     context: Context,
     private val server: FakeSimperiumServer,
     isGuarded: Boolean = true,
+    /** Goes between the guard of the queue of changes and the queue, to fail its writes. */
+    queueFault: (Channel.Serializer) -> Channel.Serializer = { it },
+    /** Go between the guard and the stores, to fail their writes. */
+    storeFault: (BucketStore<*>) -> BucketStore<*> = { it },
+    ghostFault: (GhostStorageProvider) -> GhostStorageProvider = { it },
 ) {
     private val backgroundWrites = BackgroundWrites()
     private val client = if (isGuarded) {
-        GuardedAndroidClient(context, backgroundWrites::guardQueue) { backgroundWrites.guardSockets(server) }
+        GuardedAndroidClient(context, { backgroundWrites.guardQueue(queueFault(it)) }) {
+            backgroundWrites.guardSockets(server)
+        }
     } else {
         GuardedAndroidClient(context, { it }) { server }
     }
     private lateinit var sockets: WebSocketManager
+
+    /** How often the user was told that there was no room for a change. */
+    @Volatile
+    var droppedWrites = 0
+        private set
+
+    /** Where the buckets are stored. */
+    val database: SQLiteDatabase get() = client.database
     private val repository: SimperiumAccountRepository
     val buckets: Map<String, Bucket<out BucketObject>>
     val noteSyncTimes: SyncTimes<Note>
@@ -50,8 +71,18 @@ class SyncedApp(
         val factory = object : ClientFactory by client {
             override fun buildChannelProvider(appId: String?): ChannelProvider =
                 client.buildChannelProvider(appId).also { sockets = it }
+
+            override fun buildStorageProvider(): StorageProvider = faulty(client.buildStorageProvider(), storeFault)
+
+            override fun buildGhostStorageProvider(): GhostStorageProvider =
+                ghostFault(client.buildGhostStorageProvider())
         }
-        val simperium = Simperium.newClient("app", "key", if (isGuarded) backgroundWrites.guard(factory) else factory)
+        val guarded = if (isGuarded) {
+            backgroundWrites.guard(factory, client.database) { droppedWrites++ }
+        } else {
+            factory
+        }
+        val simperium = Simperium.newClient("app", "key", guarded)
         val writes = backgroundWrites.takeIf { isGuarded }
         val appBuckets = SimperiumBuckets(context, simperium, client::restoredKeys, writes)
         noteSyncTimes = appBuckets.noteSyncTimes
@@ -70,6 +101,13 @@ class SyncedApp(
         )
     }
 
+    @Suppress("UNCHECKED_CAST")
+    private fun faulty(provider: StorageProvider, fault: (BucketStore<*>) -> BucketStore<*>) =
+        object : StorageProvider {
+            override fun <T : Syncable> createStore(name: String?, schema: BucketSchema<T>?): BucketStore<T> =
+                fault(provider.createStore(name, schema)) as BucketStore<T>
+        }
+
     fun logIn(account: String) {
         runBlocking { repository.loginWithToken(account, account) }
         start()
@@ -78,7 +116,32 @@ class SyncedApp(
     /** As Simplenote does when an activity resumes. */
     fun start() = buckets.values.forEach { it.start() }
 
-    fun logOut() = runBlocking { repository.logout() }
+    fun logOut() = runBlocking {
+        repository.rememberLogout()
+        repository.logout()
+    }
+
+    fun finishLogout() = runBlocking { repository.finishLogout() }
+
+    /** A sign-in without the sync that would follow. */
+    fun signIn(account: String): Boolean = runBlocking { repository.loginWithToken(account, account) }
+
+    fun rememberLogout() = runBlocking { repository.rememberLogout() }
+
+    fun changeVersions(): Int = client.database.rawQuery("SELECT COUNT(*) FROM changeVersions", null).use {
+        it.moveToFirst()
+        it.getInt(0)
+    }
+
+    fun execSql(sql: String) = client.database.execSQL(sql)
+
+    fun content(key: String): String? = content(buckets.getValue("note"), key)
+
+    /** Stores a note without waiting for a server, as with nobody signed in. */
+    fun create(key: String) {
+        create(buckets.getValue("note"), key, "text")
+        waitUntil("$key is stored") { content(key) != null }
+    }
 
     /** Drops the connection until [reconnect]. Simperium itself would try again after three seconds. */
     fun disconnect() = server.await {
@@ -87,6 +150,8 @@ class SyncedApp(
     }
 
     fun reconnect() = sockets.connect()
+
+    fun resendUnanswered() = backgroundWrites.resendUnanswered()
 
     /** Ends the threads. What they had stored stays. */
     fun kill() {
@@ -102,6 +167,9 @@ class SyncedApp(
 
     /** Creates or changes an entity in every bucket, while the server doesn't answer changes. */
     fun write(key: String, text: String) = inEveryBucket(key, text) { bucket -> write(bucket, key, text) }
+
+    private fun create(bucket: Bucket<out BucketObject>, key: String, text: String) =
+        bucket.newObject(key).apply { setProperty("content", text) }.save()
 
     private fun write(bucket: Bucket<out BucketObject>, key: String, text: String) {
         val entity = try {
@@ -165,6 +233,13 @@ class SyncedApp(
     /** The changes that the server sent to [bucket] and its thread hasn't handled. */
     fun receivedChanges(bucket: String): List<JSONObject> =
         copy(ReflectionHelpers.getField<List<JSONObject>>(processor(bucket), "mRemoteQueue")) { it.toList() }
+
+    /** Whether a store is being written, or is about to be with what has arrived. */
+    fun isWriting(): Boolean {
+        val pool = ReflectionHelpers.getField<ThreadPoolExecutor>(client, "mExecutor")
+        return pool.activeCount > 0 || pool.queue.isNotEmpty() ||
+            buckets.keys.any { whileNotProcessing(it) { receivedChanges(it).isNotEmpty() } }
+    }
 
     // Simperium's collections are synchronized ones, which their threads go on changing.
     private fun <T : Any, R> copy(collection: T, copy: (T) -> R): R = synchronized(collection) { copy(collection) }

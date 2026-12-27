@@ -29,6 +29,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 /**
  * The coroutine seam between the Java editor classes — NoteEditorFragment, NoteEditorActivity,
@@ -53,24 +54,35 @@ class NoteEditorStreams @JvmOverloads constructor(
     private var changeCollection: Job? = null
     private var linkifyJob: Job? = null
 
-    fun loadNote(key: String, onLoaded: Consumer<Note?>) {
-        scope.launch {
-            val note = notesRepository.getNote(key)
-            if (isActive) {
-                onLoaded.accept(note)
-            }
-        }
-    }
+    /** Returns the read, which a caller that asks for another note instead cancels. */
+    fun loadNote(key: String, onLoaded: Consumer<Note?>): Job =
+        launchLoad({ notesRepository.getNote(key) }) { onLoaded.accept(it) }
 
     /** As [loadNote], and also whether the note is gone, which one too long to read is not. */
     fun loadNoteOrWhetherGone(key: String, onLoaded: (note: Note?, isGone: Boolean) -> Unit) {
-        scope.launch {
+        launchLoad({
             val note = notesRepository.getNote(key)
-            val isGone = note == null && !notesRepository.isStored(key)
+            note to (note == null && !notesRepository.isStored(key))
+        }) { (note, isGone) -> onLoaded(note, isGone) }
+    }
+
+    /**
+     * Never delivers before the caller is done. A read that ends at once doesn't suspend, and an editor that got its
+     * note while it is being created would have its cursor moved by the views' restored focus.
+     */
+    private fun <T> launchLoad(load: suspend () -> T, onLoaded: (T) -> Unit): Job {
+        var isCallerWaiting = true
+        val job = scope.launch {
+            val loaded = load()
+            if (isCallerWaiting) {
+                yield()
+            }
             if (isActive) {
-                onLoaded(note, isGone)
+                onLoaded(loaded)
             }
         }
+        isCallerWaiting = false
+        return job
     }
 
     /**

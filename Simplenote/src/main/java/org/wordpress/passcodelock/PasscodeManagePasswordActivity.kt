@@ -14,7 +14,7 @@ class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
         if (savedInstanceState != null) {
             type = savedInstanceState.getInt(KEY_TYPE, type)
             // The intent's message can be for a step that is already done.
-            if (type == PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK) {
+            if (type == PasscodeSettingsController.ENABLE_PASSLOCK) {
                 topMessage.setText(
                     if (viewModel.unverifiedPasscode == null) {
                         R.string.passcodelock_prompt_message
@@ -34,7 +34,7 @@ class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
     override fun onResume() {
         super.onResume()
 
-        if (type == PasscodePreferenceFragmentCompat.DISABLE_PASSLOCK) {
+        if (type == PasscodeSettingsController.DISABLE_PASSLOCK) {
             configureAndMaybePromptBiometric(R.string.passcode_biometric_disable_title) {
                 if (getAppLock()?.setPassword(null) == true) {
                     authenticationSucceeded()
@@ -50,7 +50,7 @@ class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
         clearPinCodeField()
 
         when (type) {
-            PasscodePreferenceFragmentCompat.DISABLE_PASSLOCK -> {
+            PasscodeSettingsController.DISABLE_PASSLOCK -> {
                 val appLock = getAppLock()
                 if (appLock?.verifyPassword(passLock) == true && appLock.setPassword(null)) {
                     authenticationSucceeded()
@@ -58,7 +58,7 @@ class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
                     authenticationFailed()
                 }
             }
-            PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK -> {
+            PasscodeSettingsController.ENABLE_PASSLOCK -> {
                 val firstEntry = viewModel.unverifiedPasscode
                 if (firstEntry == null) {
                     topMessage.setText(R.string.passcode_re_enter_passcode)
@@ -77,10 +77,10 @@ class PasscodeManagePasswordActivity : AbstractPasscodeKeyboardActivity() {
                     authenticationFailed(R.string.passcode_mismatch)
                 }
             }
-            PasscodePreferenceFragmentCompat.CHANGE_PASSWORD -> {
+            PasscodeSettingsController.CHANGE_PASSWORD -> {
                 if (getAppLock()?.verifyPassword(passLock) == true) {
                     topMessage.setText(R.string.passcodelock_prompt_message)
-                    type = PasscodePreferenceFragmentCompat.ENABLE_PASSLOCK
+                    type = PasscodeSettingsController.ENABLE_PASSLOCK
                 } else {
                     authenticationFailed()
                 }

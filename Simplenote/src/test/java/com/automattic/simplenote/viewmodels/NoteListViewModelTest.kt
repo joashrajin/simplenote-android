@@ -1,5 +1,6 @@
 package com.automattic.simplenote.viewmodels
 
+import android.database.sqlite.SQLiteFullException
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -1130,6 +1131,15 @@ class NoteListViewModelTest {
     }
 
     @Test
+    fun aRecentSearchThatCannotBeStoredIsDropped() = runTest(coroutinesTestRule.testDispatcher) {
+        preferencesRepository.addRecentFailure = SQLiteFullException()
+        viewModel.addRecentSearch("hello", 0)
+        advanceUntilIdle()
+
+        assertEquals(emptyList<Pair<String, Int>>(), preferencesRepository.addedRecents)
+    }
+
+    @Test
     fun bulkPinPartitionsAreDelegatedBeforeTheCompletionCallback() {
         val completions = mutableListOf<String>()
         notesRepository.onMutation = { completions.add(it) }
@@ -1416,11 +1426,15 @@ class NoteListViewModelTest {
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
         override suspend fun isAnalyticsEnabled(): Boolean = true
-        override suspend fun setAnalyticsEnabled(enabled: Boolean) = Unit
+        override fun setAnalyticsEnabled(enabled: Boolean) = Unit
+        override fun openAnalyticsChoice(): Boolean = true
         override fun analyticsEnabledSnapshot(): Boolean = true
         override suspend fun recentSearches(): List<String> = recents
 
+        var addRecentFailure: RuntimeException? = null
+
         override suspend fun addRecentSearch(query: String, index: Int) {
+            addRecentFailure?.let { throw it }
             addedRecents.add(query to index)
         }
 

@@ -70,8 +70,13 @@ open class SimplenoteBackupAgent : BackupAgent() {
         super.onRestoreFile(data, size, target, type, mode, mtime)
     }
 
+    @SuppressLint("UseKtx")
     override fun onRestoreFinished() {
         super.onRestoreFinished()
+
+        // A choice that waited for the server belongs to the device that was backed up.
+        PreferenceManager.getDefaultSharedPreferences(this).edit()
+            .remove(PrefUtils.PREF_ANALYTICS_UNACKNOWLEDGED).commit()
 
         if (!WordPressTokenStore.from(this).clearTokenWithRetry()) {
             Log.e(TAG, "Unable to clear the restored WordPress token")

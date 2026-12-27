@@ -16,6 +16,7 @@
         android:layout_width="match_parent">
 
         <LinearLayout
+            android:id="@+id/editor_content"
             android:clipChildren="false"
             android:clipToPadding="false"
             android:layout_width="match_parent"
@@ -109,7 +110,10 @@
         <LinearLayout
             android:id="@+id/placeholder"
             android:background="?attr/colorSurface"
+            android:clickable="true"
+            android:focusable="true"
             android:gravity="center"
+            android:importantForAccessibility="no"
             android:layout_height="match_parent"
             android:layout_width="match_parent"
             android:visibility="gone">
@@ -118,11 +122,25 @@
                 android:contentDescription="@string/logo"
                 android:layout_height="@dimen/logo_empty"
                 android:layout_width="@dimen/logo_empty"
-                android:src="@drawable/logo_login"
+                android:src="@drawable/ic_simplenote_24dp"
                 app:tint="?attr/emptyImageColor">
             </ImageView>
 
         </LinearLayout>
+
+        <ViewStub
+            android:id="@+id/stub_error"
+            android:layout="@layout/fragment_note_error"
+            android:layout_height="match_parent"
+            android:layout_width="match_parent">
+        </ViewStub>
+
+        <ViewStub
+            android:id="@+id/stub_webview"
+            android:layout="@layout/fragment_note_webview"
+            android:layout_height="match_parent"
+            android:layout_width="match_parent">
+        </ViewStub>
 
     </FrameLayout>
 

@@ -12,6 +12,7 @@ import androidx.test.core.app.ActivityScenario
 import com.automattic.simplenote.HiltTestActivity
 import com.automattic.simplenote.R
 import com.automattic.simplenote.screenshottest.AppStyle
+import com.automattic.simplenote.screenshottest.ScreenshotAccountRepository
 import com.automattic.simplenote.screenshottest.ScreenshotHarness
 import com.automattic.simplenote.utils.SimplenoteProgressDialogFragment
 import com.automattic.simplenote.viewmodels.CompleteMagicLinkViewModel
@@ -182,6 +183,21 @@ class MagicLinkConfirmationFragmentTest {
             val visible = Rect()
             assertTrue(button.getGlobalVisibleRect(visible))
             assertEquals(button.height, visible.height())
+        }
+    }
+
+    @Test
+    fun aRefusedSignInShowsAnErrorAndKeepsTheScreen() {
+        ScreenshotAccountRepository.canSignIn = false
+        try {
+            setState(MagicLinkUiState.Success(EMAIL, "sync-token"))
+
+            scenario.onActivity { activity ->
+                assertFalse(activity.isFinishing)
+                assertEquals(activity.getString(R.string.magic_link_general_error), ShadowToast.getTextOfLatestToast())
+            }
+        } finally {
+            ScreenshotAccountRepository.canSignIn = true
         }
     }
 

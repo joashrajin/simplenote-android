@@ -13,7 +13,6 @@ import android.view.MenuItem
 import android.view.View
 import android.webkit.WebView
 import android.widget.EditText
-import android.widget.SeekBar
 import android.widget.TextView
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
@@ -75,6 +74,7 @@ class NoteEditorActivityPreviewSyncTest {
     @Before
     fun prepare() {
         application = ApplicationProvider.getApplicationContext()
+        holdSheetAnimations()
         // The application cancels its sync worker when an activity resumes.
         WorkManagerTestInitHelper.initializeTestWorkManager(application)
         // Publishing needs a network.
@@ -608,7 +608,7 @@ class NoteEditorActivityPreviewSyncTest {
 
         assertTrue(previewHtml(), previewHtml().contains(OLDER))
 
-        historySheet()!!.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        HistorySheetRobot(historySheet()!!).tapCancel()
         waitUntil("Preview shows the synced text") { previewHtml().contains(REMOTE) }
     }
 
@@ -901,7 +901,7 @@ class NoteEditorActivityPreviewSyncTest {
         val sheet = controller.get().supportFragmentManager.fragments
             .filterIsInstance<ShareBottomSheetDialog>()
             .single()
-        sheet.requireDialog().findViewById<View>(R.id.share_other_button).performClick()
+        ShareSheetRobot(sheet).tap(ShareRow.OTHER)
         idle()
         @Suppress("DEPRECATION")
         val sent = shadowOf(controller.get()).nextStartedActivity.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
@@ -921,7 +921,7 @@ class NoteEditorActivityPreviewSyncTest {
             modificationDate = Calendar.getInstance()
         }
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
-        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        HistorySheetRobot(sheet).moveTo(0)
         idle()
         assertEquals(OLDER, editor().text.toString())
         return olderRevision

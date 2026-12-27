@@ -437,6 +437,7 @@ class EditorRemoteChangeTest {
         app.settle()
         typed?.let { app.type(it) }
         app.settle()
+        holdSheetAnimations()
         app.pane().showHistory()
         app.idle()
         app.pane().onHistoryUpdateNote("Title\n\nAn older paragraph.")
@@ -483,6 +484,7 @@ class EditorRemoteChangeTest {
         app.server.holdsChanges = true
         app.notes.get(SyncedEditor.KEY).apply { content = TRIP.replace("tent", "tents") }.save()
         app.waitUntil("the other window's save is stored") { app.storedContent()!!.contains("tents") }
+        app.waitUntilSent()
         app.idle()
         assertEquals("the editor still shows the older text", TRIP, app.text())
     }
@@ -535,6 +537,24 @@ class EditorRemoteChangeTest {
 
         assertEverywhere("Big title\n\nFirst paragraph.\n\nMiddle paragraph.\n\nLast paragraph.")
         assertEquals(emptyList<String>(), app.serverTags())
+    }
+
+    @Test
+    fun aTagAddedInTheOpenEditorOfflineStaysBesideATagAndPinFromElsewhere() {
+        app.open(NOTE, tags = listOf("work"))
+        app.disconnect()
+        app.pane().onTagAdded("home")
+        app.waitUntil("the tag is stored") { app.notes.get(SyncedEditor.KEY).tags == listOf("work", "home") }
+
+        app.changeWhileDisconnected {
+            it.put("tags", JSONArray(listOf("work", "trip"))).put("systemTags", JSONArray(listOf("pinned")))
+        }
+        app.reconnect()
+        app.settle()
+
+        assertEquals(listOf("work", "trip", "home"), app.serverTags())
+        assertEquals(listOf("work", "trip", "home"), app.notes.get(SyncedEditor.KEY).tags)
+        assertTrue(app.notes.get(SyncedEditor.KEY).isPinned)
     }
 
     @Test
@@ -931,8 +951,8 @@ class EditorRemoteChangeTest {
     }
 
     private fun assertKeptElsewhere(text: String) {
-        val others = app.otherNotes()
-        assertTrue("\"$text\" is in another note: $others", others.any { text in it })
+        // The new note can still be on its way to the store.
+        app.waitUntil("\"$text\" is in another note") { app.otherNotes().any { text in it } }
     }
 
     private companion object {

@@ -1,7 +1,6 @@
 package com.automattic.simplenote
 
 import android.app.Application
-import android.view.View
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -15,6 +14,7 @@ import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.automattic.simplenote.viewmodels.HistoryUiState
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -124,9 +124,10 @@ class HistoryBottomSheetDialogTest {
         val vm = ViewModelProvider(activity)[HistoryBottomSheetViewModel::class.java]
         vm.onRevisionsResult(vm.beginRevisionsRequest(), RevisionsResult.Failure)
 
-        val dialog = sheet.requireDialog()
-        assertEquals(View.GONE, dialog.findViewById<View>(R.id.history_loading_view).visibility)
-        assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.history_error_view).visibility)
+        val robot = HistorySheetRobot(sheet)
+        assertFalse(robot.isLoading)
+        assertTrue(robot.isError)
+        assertEquals(activity.getString(R.string.history_error_title), robot.error)
     }
 
     @Test
@@ -140,9 +141,9 @@ class HistoryBottomSheetDialogTest {
         val vm = ViewModelProvider(activity)[HistoryBottomSheetViewModel::class.java]
         vm.onRevisionsResult(vm.beginRevisionsRequest(), RevisionsResult.Success(emptyList()))
 
-        val dialog = sheet.requireDialog()
-        assertEquals(View.GONE, dialog.findViewById<View>(R.id.history_loading_view).visibility)
-        assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.history_empty_view).visibility)
+        val robot = HistorySheetRobot(sheet)
+        assertFalse(robot.isLoading)
+        assertTrue(robot.isEmpty)
     }
 
     private fun revisionsResult(revision: Note): RevisionsResult = RevisionsResult.Success(listOf(revision))

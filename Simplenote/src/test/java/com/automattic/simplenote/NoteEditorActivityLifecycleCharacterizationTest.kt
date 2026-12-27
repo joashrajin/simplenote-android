@@ -10,7 +10,6 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.widget.ImageButton
-import android.widget.RelativeLayout
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentPagerAdapter
@@ -18,7 +17,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.utils.IntentUtils
 import com.automattic.simplenote.widgets.NoteEditorViewPager
-import com.automattic.simplenote.widgets.RobotoMediumTextView
 import com.google.android.material.tabs.TabLayout
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -34,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
@@ -180,8 +179,7 @@ class NoteEditorActivityLifecycleCharacterizationTest {
         val restored = controller(launchIntent).create(savedState).get()
 
         assertEquals(8, restored.getCurrentSearchMatchIndexLocation())
-        assertEquals("2", text(restored, R.id.text_position))
-        assertEquals("3", text(restored, R.id.text_total))
+        assertEquals("2 of 3", text(restored, R.id.find_match_count))
         assertTrue(restored.findViewById<ImageButton>(R.id.button_previous).isEnabled)
         assertTrue(restored.findViewById<ImageButton>(R.id.button_next).isEnabled)
     }
@@ -238,7 +236,6 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     }
 
     @Test
-    @Config(qualifiers = "xlarge-land")
     fun largeLandscapeConfigurationReturnsSelectedNoteToNotesActivity() {
         val activity = launch(
             intent()
@@ -247,7 +244,7 @@ class NoteEditorActivityLifecycleCharacterizationTest {
                 .putExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, true)
         )
 
-        activity.onConfigurationChanged(landscape(activity))
+        widen(activity)
 
         val shadow = shadowOf(activity)
         assertEquals(Activity.RESULT_OK, shadow.resultCode)
@@ -263,11 +260,10 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     // An editor opened by a link in another note, a link from outside the app or a widget has nobody waiting for it.
     // The editor the link was in can still be below it, so the whole task goes.
     @Test
-    @Config(qualifiers = "xlarge-land")
     fun largeLandscapeWithNobodyWaitingForTheResultOpensTheNoteFromTheNoteList() {
         val activity = launch(intent().putExtra(NoteEditorFragment.ARG_ITEM_ID, "linked-note"))
 
-        activity.onConfigurationChanged(landscape(activity))
+        widen(activity)
 
         val started = shadowOf(activity).nextStartedActivity
         assertNotNull(started)
@@ -278,12 +274,11 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     }
 
     @Test
-    @Config(qualifiers = "xlarge-land")
     fun largeLandscapeWithTheNoteListBelowGoesBackToIt() {
         val activity = launch(intent().putExtra(NoteEditorFragment.ARG_ITEM_ID, "linked-note"))
         setTaskRoot(activity, NotesActivity::class.java)
 
-        activity.onConfigurationChanged(landscape(activity))
+        widen(activity)
 
         val started = shadowOf(activity).nextStartedActivity
         assertEquals("linked-note", started.getStringExtra(NotesActivity.KEY_OPEN_NOTE_ID))
@@ -293,15 +288,31 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     }
 
     @Test
-    @Config(qualifiers = "xlarge-land")
     fun largeLandscapeInATaskWithoutANoteListReplacesTheTask() {
         val activity = launch(intent().putExtra(NoteEditorFragment.ARG_ITEM_ID, "linked-note"))
         setTaskRoot(activity, NoteEditorActivity::class.java)
 
-        activity.onConfigurationChanged(landscape(activity))
+        widen(activity)
 
         val started = shadowOf(activity).nextStartedActivity
         assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK, started.flags)
+    }
+
+    @Test
+    @Config(qualifiers = "xlarge-land")
+    fun turningAWindowThatAlreadyHadTwoPanesKeepsTheEditorOpen() {
+        val activity = launch(intent().putExtra(NoteEditorFragment.ARG_ITEM_ID, "note-key"))
+
+        RuntimeEnvironment.setQualifiers("+port")
+        activity.onConfigurationChanged(Configuration(activity.resources.configuration))
+
+        assertFalse(activity.isFinishing)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    private fun widen(activity: NoteEditorActivity) {
+        RuntimeEnvironment.setQualifiers("+xlarge-land")
+        activity.onConfigurationChanged(Configuration(activity.resources.configuration))
     }
 
     private fun setTaskRoot(activity: Activity, root: Class<out Activity>) {
@@ -317,13 +328,12 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     }
 
     @Test
-    @Config(qualifiers = "xlarge-land")
     fun largeLandscapeWithTheNoteListWaitingForTheResultStartsNothing() {
         val controller = controller(intent().putExtra(NoteEditorFragment.ARG_ITEM_ID, "note-key"))
         shadowOf(controller.get()).setCallingActivity(ComponentName(controller.get(), NotesActivity::class.java))
         val activity = controller.create().get()
 
-        activity.onConfigurationChanged(landscape(activity))
+        widen(activity)
 
         assertNull(shadowOf(activity).nextStartedActivity)
         assertEquals("note-key", shadowOf(activity).resultIntent.getStringExtra(Simplenote.SELECTED_NOTE_ID))
@@ -331,33 +341,30 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     }
 
     @Test
-    @Config(qualifiers = "xlarge-land")
     fun largeLandscapeConfigurationWithoutNoteIdKeepsEditorOpen() {
         val activity = launch(intent())
 
-        activity.onConfigurationChanged(landscape(activity))
+        widen(activity)
 
         assertFalse(activity.isFinishing)
     }
 
     @Test
-    @Config(qualifiers = "xlarge-land")
     fun largeLandscapeAfterRestoreReturnsThePreviewTabTheUserSelected() {
         val restored = restoredMarkdownActivity(launchedOnPreview = false)
         restored.findViewById<TabLayout>(R.id.tabs).getTabAt(1)!!.select()
 
-        restored.onConfigurationChanged(landscape(restored))
+        widen(restored)
 
         assertTrue(shadowOf(restored).resultIntent.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, false))
     }
 
     @Test
-    @Config(qualifiers = "xlarge-land")
     fun largeLandscapeAfterRestoreReturnsTheEditTabTheUserSelected() {
         val restored = restoredMarkdownActivity(launchedOnPreview = true)
         restored.findViewById<TabLayout>(R.id.tabs).getTabAt(0)!!.select()
 
-        restored.onConfigurationChanged(landscape(restored))
+        widen(restored)
 
         assertFalse(shadowOf(restored).resultIntent.getBooleanExtra(NoteEditorFragment.ARG_PREVIEW_ENABLED, true))
     }
@@ -384,7 +391,7 @@ class NoteEditorActivityLifecycleCharacterizationTest {
     @Test
     fun searchMatchBarCanBeHiddenAgain() {
         val activity = launch(intent().putExtra(NoteEditorFragment.ARG_MATCH_OFFSETS, "1 3 3 7"))
-        val bar = activity.findViewById<RelativeLayout>(R.id.search_match_bar)
+        val bar = activity.findViewById<View>(R.id.search_match_bar)
 
         activity.setSearchMatchBarVisible(false)
         assertEquals(View.GONE, bar.visibility)
@@ -398,18 +405,18 @@ class NoteEditorActivityLifecycleCharacterizationTest {
 
         activity.setSearchMatchBarVisible(true)
 
-        assertEquals(View.GONE, activity.findViewById<RelativeLayout>(R.id.search_match_bar).visibility)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.search_match_bar).visibility)
     }
 
     @Test
-    fun nextAtLastMatchDoesNothing() {
+    fun nextAtSingleMatchStaysOnFirstMatch() {
         val activity = launch(intent().putExtra(NoteEditorFragment.ARG_MATCH_OFFSETS, "1 3 3 7"))
 
         activity.findViewById<ImageButton>(R.id.button_next).performClick()
         shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
 
         assertEquals(3, activity.getCurrentSearchMatchIndexLocation())
-        assertEquals("1", text(activity, R.id.text_position))
+        assertEquals("1 of 1", text(activity, R.id.find_match_count))
     }
 
     @Test
@@ -523,5 +530,5 @@ class NoteEditorActivityLifecycleCharacterizationTest {
         KeyEvent(0L, 0L, KeyEvent.ACTION_UP, code, 0, metaState)
 
     private fun text(activity: NoteEditorActivity, id: Int): String =
-        activity.findViewById<RobotoMediumTextView>(id).text.toString()
+        activity.findViewById<android.widget.TextView>(id).text.toString()
 }

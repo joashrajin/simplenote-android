@@ -167,10 +167,6 @@
         <item name="android:textSize">16sp</item>
     </style>
 
-    <style name="Button.Flat" parent="Widget.Material3.Button.TextButton">
-        <item name="android:textColor">@color/accent_text_button_disabled_selector</item>
-    </style>
-
     <style name="Button.Flat.Icon" parent="Widget.Material3.Button.TextButton.Icon">
         <item name="android:textColor">?attr/colorAccent</item>
         <item name="iconTint">?attr/colorAccent</item>
@@ -209,30 +205,6 @@
 
     <style name="Widget.Simplenote.BottomSheet" parent="Widget.Material3.BottomSheet.Modal">
         <item name="android:maxWidth">@dimen/bottom_sheet_max_width</item>
-    </style>
-
-    <style name="Simplestyle.BottomSheetRow.Label" parent="">
-        <item name="android:ellipsize">end</item>
-        <item name="android:gravity">center_vertical|start</item>
-        <item name="android:maxLines">1</item>
-        <item name="android:minHeight">@dimen/bottom_sheet_row_height</item>
-        <item name="android:padding">@dimen/padding_large</item>
-        <item name="android:textColor">@color/text_title_light</item>
-        <item name="android:textSize">@dimen/text_bottom_sheet</item>
-    </style>
-
-    <style name="Simplestyle.BottomSheetRow.Value" parent="">
-        <item name="android:gravity">center_vertical|end</item>
-        <item name="android:minHeight">@dimen/bottom_sheet_row_height</item>
-        <item name="android:paddingBottom">@dimen/padding_large</item>
-        <item name="android:paddingEnd">@dimen/padding_large</item>
-        <item name="android:paddingTop">@dimen/padding_large</item>
-        <item name="android:textColor">@color/text_content_light</item>
-        <item name="android:textSize">@dimen/text_bottom_sheet</item>
-    </style>
-
-    <style name="Simplestyle.BottomSheetText" parent="">
-        <item name="android:textColor">@color/text_title_light</item>
     </style>
 
     <style name="ToolbarTheme" parent="@style/ThemeOverlay.Material3.Light">

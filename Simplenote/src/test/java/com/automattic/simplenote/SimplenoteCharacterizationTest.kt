@@ -22,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
@@ -165,9 +166,12 @@ class SimplenoteCharacterizationTest {
 
         app.mSimperium = simperium
 
-        Mockito.mockStatic(AccountStreams::class.java).use {
+        Mockito.mockStatic(AccountStreams::class.java).use { accountStreams ->
             Mockito.mockConstruction(AnalyticsTrackerNosara::class.java).use { constructions ->
                 app.onCreate()
+
+                // A logout that a step failed in is finished at this start.
+                accountStreams.verify { AccountStreams.finishLogout(anyOrNull()) }
 
                 // sInstance is assigned before the heartbeat listener is registered.
                 assertSame(app, sInstanceAtHeartbeat)

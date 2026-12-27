@@ -2,6 +2,7 @@ package com.automattic.simplenote
 
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.core.util.Consumer
 import androidx.lifecycle.LifecycleOwner
@@ -19,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.CancellationException
 
 /**
  * The coroutine seam between the Java widget stack — the four AppWidgetProviders,
@@ -45,6 +47,11 @@ object WidgetStreams {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 update.run()
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                // The widget stays as it was until its next update.
+                Log.e(Simplenote.TAG, "Unable to update a widget", exception)
             } finally {
                 // A PendingResult left unfinished on any path keeps the broadcast alive until
                 // the system times it out and ANRs the receiver.

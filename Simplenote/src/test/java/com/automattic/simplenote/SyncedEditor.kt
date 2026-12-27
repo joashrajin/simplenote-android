@@ -357,11 +357,7 @@ class SyncedEditor {
 
     private fun changeThread(): Thread? = ReflectionHelpers.getField(changeProcessor(), "mThread")
 
-    private fun isChangeThreadAsleep(): Boolean {
-        val thread = changeThread() ?: return true
-        return thread.state == Thread.State.WAITING &&
-            thread.stackTrace.none { it.className == FutureTask::class.java.name }
-    }
+    private fun isChangeThreadAsleep(): Boolean = changeThread()?.isAsleepInChangeProcessor() ?: true
 
     /** Runs [action] once, right after the app next reads the note from its database. */
     fun afterNextRead(action: () -> Unit) {

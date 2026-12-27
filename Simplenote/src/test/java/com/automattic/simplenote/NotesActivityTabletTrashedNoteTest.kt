@@ -48,6 +48,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowNetworkCapabilities
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.Calendar
@@ -160,6 +161,92 @@ class NotesActivityTabletTrashedNoteTest {
         assertEquals(SECOND_KEY, paneKey())
         assertEquals(SECOND_CONTENT, paneText())
         assertEquals(SECOND_KEY, activatedKey())
+    }
+
+    @Test
+    fun theListRefreshingBeforeATrashHereReportsBackLeavesTheNextNoteOpen() {
+        openNotes()
+        selectInList(FIRST_KEY)
+
+        trashHereWithTheListFirst(FIRST_KEY)
+
+        assertEquals(listOf(SECOND_KEY, THIRD_KEY), listKeys())
+        assertEquals(SECOND_KEY, paneKey())
+        assertEquals(SECOND_CONTENT, paneText())
+        assertEquals(SECOND_KEY, activatedKey())
+    }
+
+    @Test
+    fun theListRefreshingBeforeATrashOfTheLastNoteReportsBackLeavesTheNoteBeforeIt() {
+        openNotes()
+        selectInList(THIRD_KEY)
+
+        trashHereWithTheListFirst(THIRD_KEY)
+
+        assertEquals(SECOND_KEY, paneKey())
+        assertEquals(SECOND_CONTENT, paneText())
+        assertEquals(SECOND_KEY, activatedKey())
+    }
+
+    @Test
+    fun theListRefreshingBeforeATrashOfOneOfTwoNotesReportsBackShowsTheOtherNote() {
+        openNotes()
+        trashInBucket(THIRD_KEY)
+        controller.get().onNotesChanged()
+        waitUntil("the list drops the third note") { listKeys() == listOf(FIRST_KEY, SECOND_KEY) }
+        selectInList(FIRST_KEY)
+
+        trashHereWithTheListFirst(FIRST_KEY)
+
+        assertFalse(pane().isPlaceholderVisible())
+        assertEquals(SECOND_KEY, paneKey())
+        assertEquals(SECOND_CONTENT, paneText())
+        assertEquals(SECOND_KEY, activatedKey())
+    }
+
+    @Test
+    fun theListRefreshingBeforeATrashOfTheNoteBeingTypedInKeepsTheTypingInTheTrash() {
+        openNotes()
+        selectInList(SECOND_KEY)
+        typeInPane(TYPED_CONTENT)
+
+        trashHereWithTheListFirst(SECOND_KEY)
+
+        assertEquals(THIRD_KEY, paneKey())
+        assertEquals(THIRD_CONTENT, paneText())
+        assertEquals(TYPED_CONTENT, storedContent(SECOND_KEY))
+        assertTrue(application.mBuckets.notes.get(SECOND_KEY).isDeleted)
+        assertEquals(THIRD_CONTENT, storedContent(THIRD_KEY))
+        val elsewhere = application.getString(R.string.note_trashed_elsewhere_while_editing)
+        assertFalse(ShadowToast.shownToastCount() > 0 && ShadowToast.getTextOfLatestToast() == elsewhere)
+    }
+
+    @Test
+    fun theListRefreshingBeforeARestoreHereReportsBackLeavesTheNextTrashedNoteOpen() {
+        openNotes()
+        trashInBucket(FIRST_KEY)
+        trashInBucket(SECOND_KEY)
+        selectTrashInDrawer(trashedNotes = 2)
+        selectInList(FIRST_KEY)
+
+        trashHereWithTheListFirst(FIRST_KEY, trashed = false)
+
+        assertEquals(listOf(SECOND_KEY), listKeys())
+        assertEquals(SECOND_KEY, paneKey())
+        assertEquals(SECOND_CONTENT, paneText())
+        assertEquals(SECOND_KEY, activatedKey())
+    }
+
+    @Test
+    fun aNoteTappedBeforeATrashHereReportsBackStaysOpen() {
+        openNotes()
+        selectInList(FIRST_KEY)
+
+        trashHereWithTheListFirst(FIRST_KEY) { selectInList(THIRD_KEY) }
+
+        assertEquals(THIRD_KEY, paneKey())
+        assertEquals(THIRD_CONTENT, paneText())
+        assertEquals(THIRD_KEY, activatedKey())
     }
 
     @Test
@@ -641,6 +728,22 @@ class NotesActivityTabletTrashedNoteTest {
         waitUntil("the list activates the first note") { activatedKey() == firstKey }
     }
 
+    // Trashes or restores here, and brings the list without the note before the write reports back, as a slow read
+    // of the note that follows the write leaves them.
+    private fun trashHereWithTheListFirst(key: String, trashed: Boolean = true, meanwhile: () -> Unit = {}) {
+        val repository = holdActivityRepository()
+        controller.get().trashNote(key, trashed)
+        waitUntil("$key is stored") {
+            runCatching { application.mBuckets.notes.get(key).isDeleted == trashed }.getOrDefault(false)
+        }
+        controller.get().onNotesChanged()
+        waitUntil("the list drops $key") { key !in listKeys() }
+        settle()
+        meanwhile()
+        repository.trashReported.complete(Unit)
+        settle()
+    }
+
     private fun selectInList(key: String) {
         val rows = noteListFragment().mNotesAdapter.currentList
         val position = rows.indexOfFirst { it.item.simperiumKey == key }
@@ -924,6 +1027,13 @@ class NotesActivityTabletTrashedNoteTest {
     private class HeldRepository(private val real: NotesRepository) : NotesRepository by real {
         val emptyTrash = CompletableDeferred<Unit>()
         val publish = CompletableDeferred<Unit>()
+        val trashReported = CompletableDeferred<Unit>()
+
+        override suspend fun setTrashed(keys: List<String>, trashed: Boolean): List<Note> {
+            val notes = real.setTrashed(keys, trashed)
+            trashReported.await()
+            return notes
+        }
 
         override suspend fun emptyTrash() {
             emptyTrash.await()
@@ -938,6 +1048,7 @@ class NotesActivityTabletTrashedNoteTest {
         fun releaseAll() {
             emptyTrash.complete(Unit)
             publish.complete(Unit)
+            trashReported.complete(Unit)
         }
     }
 

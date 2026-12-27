@@ -2,14 +2,14 @@ package com.automattic.simplenote
 
 import android.app.Application
 import android.os.Looper
-import android.view.View
-import android.widget.SeekBar
-import android.widget.TextView
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.DateTimeUtils
+import java.time.Duration
 import java.util.Calendar
 import java.util.TimeZone
 import org.junit.After
@@ -17,6 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -68,22 +69,19 @@ class HistoryBottomSheetDialogBehaviorTest {
         sheet.onRevisionsResult(gen, RevisionsResult.Success(listOf(olderRevision)))
 
         assertTrue(sheet.isHistoryLoaded)
-        val dialog = sheet.requireDialog()
-        val seekBar = dialog.findViewById<SeekBar>(R.id.seek_bar)
-        val restoreButton = dialog.findViewById<View>(R.id.restore_history_button)
-        val dateView = dialog.findViewById<TextView>(R.id.history_date)
+        val robot = HistorySheetRobot(sheet)
 
-        assertEquals(1, seekBar.max)
-        assertEquals(1, seekBar.progress)
+        assertEquals(1, robot.versions)
+        assertEquals(1, robot.position)
 
-        seekBar.progress = 0
+        robot.moveTo(0)
         assertTrue(updatedContents.contains("Older body"))
-        assertTrue(restoreButton.isEnabled)
-        assertEquals(DateTimeUtils.getDateTextString(activity, olderRevision.modificationDate), dateView.text.toString())
+        assertTrue(robot.isRestoreEnabled)
+        assertEquals(DateTimeUtils.getDateTextString(activity, olderRevision.modificationDate), robot.date)
 
-        seekBar.progress = 1
+        robot.moveTo(1)
         assertTrue(updatedContents.contains("Current body"))
-        assertFalse(restoreButton.isEnabled)
+        assertFalse(robot.isRestoreEnabled)
         shadowOf(Looper.getMainLooper()).idle()
     }
 
@@ -95,21 +93,19 @@ class HistoryBottomSheetDialogBehaviorTest {
         val sheet = HistoryBottomSheetDialog()
         sheet.show(activity.supportFragmentManager, currentNote)
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
-        val dialog = sheet.requireDialog()
-        val seekBar = dialog.findViewById<SeekBar>(R.id.seek_bar)
-        val dateView = dialog.findViewById<TextView>(R.id.history_date)
-        seekBar.progress = 0
+        val robot = HistorySheetRobot(sheet)
+        robot.moveTo(0)
         updatedContents.clear()
 
         sheet.onNoteUpdated(syncedNote)
 
         assertFalse(updatedContents.contains("Synced body"))
         val olderDate = DateTimeUtils.getDateTextString(activity, olderRevision.modificationDate)
-        assertEquals(olderDate, dateView.text.toString())
+        assertEquals(olderDate, robot.date)
 
-        seekBar.progress = 1
+        robot.moveTo(1)
         assertEquals(listOf("Synced body"), updatedContents)
-        assertEquals(DateTimeUtils.getDateTextString(activity, syncedNote.modificationDate), dateView.text.toString())
+        assertEquals(DateTimeUtils.getDateTextString(activity, syncedNote.modificationDate), robot.date)
         shadowOf(Looper.getMainLooper()).idle()
     }
 
@@ -126,8 +122,8 @@ class HistoryBottomSheetDialogBehaviorTest {
         sheet.onNoteUpdated(syncedNote)
 
         assertEquals(listOf("Synced body"), updatedContents)
-        val dateView = sheet.requireDialog().findViewById<TextView>(R.id.history_date)
-        assertEquals(DateTimeUtils.getDateTextString(activity, syncedNote.modificationDate), dateView.text.toString())
+        val date = HistorySheetRobot(sheet).date
+        assertEquals(DateTimeUtils.getDateTextString(activity, syncedNote.modificationDate), date)
         shadowOf(Looper.getMainLooper()).idle()
     }
 
@@ -147,10 +143,10 @@ class HistoryBottomSheetDialogBehaviorTest {
         controller.restart().resume()
         assertEquals(listOf("Synced body"), updatedContents)
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
-        val seekBar = sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar)
-        seekBar.progress = 0
+        val robot = HistorySheetRobot(sheet)
+        robot.moveTo(0)
         updatedContents.clear()
-        seekBar.progress = 1
+        robot.moveTo(1)
         assertEquals(listOf("Synced body"), updatedContents)
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -158,12 +154,13 @@ class HistoryBottomSheetDialogBehaviorTest {
     @Test
     fun cancelRestoreAndDismissNotifyListener() {
         val currentNote = note("rev-current", "Body", 2024, Calendar.FEBRUARY, 2)
+        val olderRevision = note("rev-old", "Older body", 2024, Calendar.JANUARY, 15)
         val sheet = HistoryBottomSheetDialog()
         sheet.show(activity.supportFragmentManager, currentNote)
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
         actions.clear()
 
-        val dialog = sheet.requireDialog()
-        dialog.findViewById<View>(R.id.cancel_history_button).performClick()
+        HistorySheetRobot(sheet).tapCancel()
         assertTrue(sheet.didTapOnButton())
         assertEquals(listOf(HistoryBottomSheetDialog.ACTION_CANCEL), actions)
 
@@ -176,7 +173,13 @@ class HistoryBottomSheetDialogBehaviorTest {
         secondSheet.show(activity.supportFragmentManager, currentNote)
         assertFalse(secondSheet.didTapOnButton())
 
-        secondSheet.requireDialog().findViewById<View>(R.id.restore_history_button).performClick()
+        secondSheet.onRevisionsResult(
+            secondSheet.beginRevisionsRequest(),
+            RevisionsResult.Success(listOf(olderRevision)),
+        )
+        val secondRobot = HistorySheetRobot(secondSheet)
+        secondRobot.moveTo(0)
+        secondRobot.tapRestore()
         assertTrue(secondSheet.didTapOnButton())
         assertTrue(actions.contains(HistoryBottomSheetDialog.ACTION_RESTORE))
         shadowOf(Looper.getMainLooper()).idle()
@@ -189,7 +192,7 @@ class HistoryBottomSheetDialogBehaviorTest {
         val original = HistoryBottomSheetDialog()
         original.show(activity.supportFragmentManager, currentNote)
         original.onRevisionsResult(original.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
-        original.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        HistorySheetRobot(original).moveTo(0)
         actions.clear()
         updatedContents.clear()
 
@@ -204,13 +207,225 @@ class HistoryBottomSheetDialogBehaviorTest {
         assertNotNull(recreatedSheet)
         assertNotSame(original, recreatedSheet)
         assertTrue(recreatedSheet!!.isHistoryLoaded)
-        val recreatedDialog = recreatedSheet.requireDialog()
-        assertEquals(0, recreatedDialog.findViewById<SeekBar>(R.id.seek_bar).progress)
-        assertTrue(recreatedDialog.findViewById<View>(R.id.restore_history_button).isEnabled)
+        val robot = HistorySheetRobot(recreatedSheet)
+        assertEquals(0, robot.position)
+        assertTrue(robot.isRestoreEnabled)
 
-        recreatedDialog.findViewById<View>(R.id.restore_history_button).performClick()
+        robot.tapRestore()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf(HistoryBottomSheetDialog.ACTION_RESTORE), actions)
+    }
+
+    @Test
+    fun aLoadingSheetShowsTheSpinnerAndNoControls() {
+        val sheet = showSheet()
+        val robot = HistorySheetRobot(sheet)
+
+        assertTrue(robot.isLoading)
+        assertNull(robot.error)
+        assertNoControls(robot)
+        assertFalse(sheet.isHistoryLoaded)
+    }
+
+    @Test
+    fun aFailedLoadShowsTheErrorAndNoControls() {
+        val sheet = showSheet()
+
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Failure)
+
+        val robot = HistorySheetRobot(sheet)
+        assertEquals(activity.getString(R.string.error_history), robot.error)
+        assertFalse(robot.isLoading)
+        assertNoControls(robot)
+        assertFalse(sheet.isHistoryLoaded)
+    }
+
+    @Test
+    fun aLoadedSheetStartsAtTheNewestVersionWithItsDate() {
+        val sheet = showLoadedSheet(older = 4)
+        val robot = HistorySheetRobot(sheet)
+
+        assertEquals(4, robot.versions)
+        assertEquals(4, robot.position)
+        assertEquals(dateOfDay(5), robot.date)
+        assertFalse(robot.isLoading)
+        assertNull(robot.error)
+        assertTrue(robot.isCancelShown)
+        assertTrue(robot.isRestoreShown)
+        assertFalse(robot.isRestoreEnabled)
+        assertEquals("showing the newest version sends nothing", emptyList<String>(), updatedContents)
+    }
+
+    @Test
+    fun everyPositionHasItsOwnContentAndDate() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 4))
+
+        for (position in 3 downTo 0) {
+            updatedContents.clear()
+            robot.moveTo(position)
+
+            assertEquals(position, robot.position)
+            assertEquals(listOf("Version $position"), updatedContents)
+            assertEquals(dateOfDay(position + 1), robot.date)
+            assertTrue(robot.isRestoreEnabled)
+        }
+
+        updatedContents.clear()
+        robot.moveTo(4)
+        assertEquals(listOf("Current body"), updatedContents)
+        assertEquals(dateOfDay(5), robot.date)
+        assertFalse(robot.isRestoreEnabled)
+    }
+
+    @Test
+    fun pickingTheSelectedVersionAgainSendsNothing() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 4))
+        robot.moveTo(2)
+        updatedContents.clear()
+
+        robot.moveTo(2)
+
+        assertEquals(emptyList<String>(), updatedContents)
+    }
+
+    @Test
+    fun aDragSendsEachVersionItPassesOnce() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 4))
+
+        robot.drag(from = 1f, to = 0f)
+        assertEquals(listOf("Version 3", "Version 2", "Version 1", "Version 0"), updatedContents)
+        assertEquals(0, robot.position)
+
+        updatedContents.clear()
+        robot.drag(from = 0f, to = 1f)
+        assertEquals(listOf("Version 1", "Version 2", "Version 3", "Current body"), updatedContents)
+    }
+
+    @Test
+    fun aDragAcrossOnePositionSendsOneUpdate() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 1))
+
+        robot.drag(from = 1f, to = 0f)
+        assertEquals(listOf("Version 0"), updatedContents)
+
+        updatedContents.clear()
+        robot.drag(from = 0f, to = 1f)
+        assertEquals(listOf("Current body"), updatedContents)
+    }
+
+    @Test
+    fun theSliderTicksOnlyWhenTheUserMovesIt() {
+        val sheet = showLoadedSheet(older = 4)
+        val robot = HistorySheetRobot(sheet)
+        sheet.onNoteUpdated(note("rev-current", "Synced body", 2024, Calendar.MARCH, 3))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("nothing moved the slider", -1, robot.sliderHaptic)
+
+        robot.moveTo(2)
+
+        assertEquals(HapticFeedbackConstants.CLOCK_TICK, robot.sliderHaptic)
+    }
+
+    @Test
+    fun restoreConfirmsWithAHaptic() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 4))
+        robot.moveTo(2)
+
+        robot.tapRestore()
+
+        assertEquals(HapticFeedbackConstants.CONFIRM, robot.restoreHaptic)
+    }
+
+    @Test
+    fun arrowKeysMoveTheSlider() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 4))
+        robot.focusSlider()
+
+        robot.press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(3, robot.position)
+        assertEquals(listOf("Version 3"), updatedContents)
+        assertEquals(HapticFeedbackConstants.CLOCK_TICK, robot.sliderHaptic)
+
+        robot.press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(4, robot.position)
+        robot.press(KeyEvent.KEYCODE_MINUS)
+        assertEquals(3, robot.position)
+        robot.press(KeyEvent.KEYCODE_PLUS)
+        assertEquals(4, robot.position)
+    }
+
+    @Test
+    fun arrowKeysMoveASliderWithOneOlderVersion() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 1))
+        robot.focusSlider()
+
+        robot.press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(0, robot.position)
+        robot.press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(1, robot.position)
+    }
+
+    @Test
+    @Config(qualifiers = "ar-ldrtl")
+    fun arrowKeysAreMirroredRightToLeft() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 4))
+        robot.focusSlider()
+
+        robot.press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(3, robot.position)
+        robot.press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals(4, robot.position)
+    }
+
+    @Test
+    @Config(qualifiers = "ar-ldrtl")
+    fun aDragRunsTheOtherWayRightToLeft() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 1))
+
+        robot.drag(from = 0f, to = 1f)
+
+        assertEquals(listOf("Version 0"), updatedContents)
+    }
+
+    @Test
+    fun arrowDownLeavesTheSliderWhereItIs() {
+        val robot = HistorySheetRobot(showLoadedSheet(older = 4))
+        robot.moveTo(2)
+        robot.focusSlider()
+
+        val isTaken = robot.press(KeyEvent.KEYCODE_DPAD_DOWN)
+
+        assertEquals(2, robot.position)
+        // Either the system moves the focus on, or the sheet did.
+        assertFalse("the slider keeps the focus", isTaken && robot.isSliderFocused)
+    }
+
+    private fun showSheet(): HistoryBottomSheetDialog {
+        val sheet = HistoryBottomSheetDialog()
+        sheet.show(activity.supportFragmentManager, note("rev-current", "Current body", 2024, Calendar.JANUARY, 5))
+        shadowOf(Looper.getMainLooper()).idle()
+        return sheet
+    }
+
+    // Version 0 is the oldest, from 1 January; each next one is a day later, and the current note the newest.
+    private fun showLoadedSheet(older: Int): HistoryBottomSheetDialog {
+        val sheet = showSheet()
+        val revisions = (0 until older).map { note("rev-$it", "Version $it", 2024, Calendar.JANUARY, it + 1) }
+        sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(revisions))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        return sheet
+    }
+
+    // In a sheet with fewer than four older versions, the current note keeps this date.
+    private fun dateOfDay(day: Int): String = DateTimeUtils.getDateTextString(
+        activity,
+        note("date", "", 2024, Calendar.JANUARY, day).modificationDate,
+    )
+
+    private fun assertNoControls(robot: HistorySheetRobot) {
+        assertFalse(robot.isSliderShown)
+        assertFalse(robot.isCancelShown)
+        assertFalse(robot.isRestoreShown)
     }
 
     private fun registerListeners(targetActivity: FragmentActivity, owner: Fragment) {

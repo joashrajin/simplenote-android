@@ -13,7 +13,6 @@ import android.view.MenuItem
 import android.view.View
 import android.webkit.WebView
 import android.widget.EditText
-import android.widget.SeekBar
 import android.widget.TextView
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
@@ -604,7 +603,7 @@ class NoteEditorActivityPreviewSyncTest {
 
         assertTrue(previewHtml(), previewHtml().contains(OLDER))
 
-        historySheet()!!.requireDialog().findViewById<View>(R.id.cancel_history_button).performClick()
+        HistorySheetRobot(historySheet()!!).tapCancel()
         waitUntil("Preview shows the synced text") { previewHtml().contains(REMOTE) }
     }
 
@@ -917,7 +916,7 @@ class NoteEditorActivityPreviewSyncTest {
             modificationDate = Calendar.getInstance()
         }
         sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(listOf(olderRevision)))
-        sheet.requireDialog().findViewById<SeekBar>(R.id.seek_bar).progress = 0
+        HistorySheetRobot(sheet).moveTo(0)
         idle()
         assertEquals(OLDER, editor().text.toString())
         return olderRevision

@@ -1,13 +1,13 @@
 package com.automattic.simplenote
 
-import android.app.Activity
 import android.app.Application
 import android.os.Build
 import android.os.Looper
-import android.view.LayoutInflater
-import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.SeekBar
+import androidx.fragment.app.FragmentActivity
+import com.automattic.simplenote.models.Note
+import com.automattic.simplenote.repositories.RevisionsResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -23,23 +23,23 @@ import org.robolectric.annotation.Config
 class HistorySliderAccessibilityTest {
     @Test
     fun revisionSliderHasANameAndRetainsItsAdjustmentSemantics() {
-        val controller = Robolectric.buildActivity(Activity::class.java)
-        val activity = controller.get()
-        activity.setTheme(R.style.Theme_Simplestyle)
-        controller.setup()
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java)
+        controller.get().setTheme(R.style.Theme_Simplestyle)
+        val activity = controller.setup().get()
 
         try {
-            val root = LayoutInflater.from(activity).inflate(R.layout.bottom_sheet_history, null)
-            val slider = root.findViewById<SeekBar>(R.id.seek_bar)
-
-            activity.setContentView(root)
-            root.findViewById<View>(R.id.history_slider_view).visibility = View.VISIBLE
-            slider.max = 4
-            slider.progress = 2
+            val sheet = HistoryBottomSheetDialog()
+            sheet.show(activity.supportFragmentManager, Note("slider-note"))
+            val revisions = (0 until 4).map { Note("slider-note") }
+            sheet.onRevisionsResult(sheet.beginRevisionsRequest(), RevisionsResult.Success(revisions))
             shadowOf(Looper.getMainLooper()).idle()
+            val robot = HistorySheetRobot(sheet)
+            robot.scroll(forward = false)
+            robot.scroll(forward = false)
 
-            val node = slider.createAccessibilityNodeInfo()
+            val node = robot.accessibilityNode()
 
+            assertEquals(2, robot.position)
             assertEquals(activity.getString(R.string.history), node.contentDescription)
             assertEquals(SeekBar::class.java.name, node.className)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
@@ -56,6 +56,8 @@ class HistorySliderAccessibilityTest {
                     node.actionList.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
                 )
             }
+            robot.scroll(forward = true)
+            assertEquals(3, robot.position)
         } finally {
             controller.pause().stop().destroy()
         }

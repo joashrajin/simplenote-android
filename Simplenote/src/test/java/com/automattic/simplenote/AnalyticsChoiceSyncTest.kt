@@ -414,6 +414,8 @@ class AnalyticsChoiceSyncTest {
     }
 
     private fun changeElsewhere(account: String, enabled: Any) {
+        // This device's own saves first: Simperium's pool may not have run them yet.
+        RobolectricTestSync.awaitQuiet()
         app.awaitChangeThread(Preferences.BUCKET_NAME)
         server.push(server.account(account), Preferences.BUCKET_NAME, server.await { change(account, enabled) })
     }

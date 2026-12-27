@@ -30,6 +30,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.util.ReflectionHelpers
 import java.util.TimerTask
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.ThreadPoolExecutor
 
 /**
  * One process of the app, as far as syncing goes: its buckets and account repository over Simperium's client, with the
@@ -232,6 +233,13 @@ class SyncedApp(
     /** The changes that the server sent to [bucket] and its thread hasn't handled. */
     fun receivedChanges(bucket: String): List<JSONObject> =
         copy(ReflectionHelpers.getField<List<JSONObject>>(processor(bucket), "mRemoteQueue")) { it.toList() }
+
+    /** Whether a store is being written, or is about to be with what has arrived. */
+    fun isWriting(): Boolean {
+        val pool = ReflectionHelpers.getField<ThreadPoolExecutor>(client, "mExecutor")
+        return pool.activeCount > 0 || pool.queue.isNotEmpty() ||
+            buckets.keys.any { whileNotProcessing(it) { receivedChanges(it).isNotEmpty() } }
+    }
 
     // Simperium's collections are synchronized ones, which their threads go on changing.
     private fun <T : Any, R> copy(collection: T, copy: (T) -> R): R = synchronized(collection) { copy(collection) }

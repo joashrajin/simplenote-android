@@ -1,6 +1,7 @@
 package com.automattic.simplenote
 
 import android.app.Application
+import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteFullException
 import android.os.Looper
@@ -596,18 +597,66 @@ class FullStorageSyncTest {
     @Test
     fun aReindexThatRunsOutOfRoomLeavesNoTransactionBehind() {
         startWithSyncedNote("synced")
-        app.database.execSQL(
-            "CREATE TRIGGER no_room BEFORE DELETE ON indexes BEGIN SELECT RAISE(FAIL, 'full'); END"
-        )
+        // The download stores the note twice. One still running would be what the trigger fails.
+        app.waitUntil("nothing is being written") { !app.isWriting() }
+        assertAnotherThreadCan("add the trigger") {
+            app.execSql("CREATE TRIGGER no_room BEFORE DELETE ON indexes BEGIN SELECT RAISE(FAIL, 'full'); END")
+        }
 
         @Suppress("UNCHECKED_CAST")
         val store = ReflectionHelpers.getField<BucketStore<Note>>(notes(), "mStorage")
-        store.prepare(notes())
+        assertAnotherThreadCan("reindex") { store.prepare(notes()) }
         app.waitFor(Duration.ofSeconds(2))
 
-        val read = thread { app.database.rawQuery("SELECT 1 FROM objects", null).use { it.moveToFirst() } }
-        read.join(5_000)
-        assertFalse("Another thread can't read", read.isAlive)
+        assertAnotherThreadCan("read") { app.database.rawQuery("SELECT 1 FROM objects", null).use { it.moveToFirst() } }
+    }
+
+    @Test
+    fun aWriteThatFailsForAnotherReasonLeavesNoTransactionBehind() =
+        assertNoTransactionAfterAFailedWrite { store, note -> store.save(note, KEY, "{}", emptyList()) }
+
+    @Test
+    fun aQueuedSaveThatFailsForAnotherReasonLeavesNoTransactionBehind() =
+        assertNoTransactionAfterAFailedWrite { _, note -> storingAtOnce { note.save() } }
+
+    @Test
+    fun aFailedWriteInsideATransactionLeavesThatOneOpen() {
+        val (store, note) = startWithAnIndexedNoteThatCantBeWritten()
+        app.database.beginTransaction()
+
+        assertThrows(SQLiteConstraintException::class.java) { store.save(note, KEY, "{}", emptyList()) }
+
+        val isStillOpen = app.database.inTransaction()
+        while (app.database.inTransaction()) app.database.endTransaction()
+        assertTrue(isStillOpen)
+    }
+
+    private fun startWithAnIndexedNoteThatCantBeWritten(): Pair<BucketStore<Note>, Note> {
+        startWithSyncedNote("synced")
+        app.waitUntil("nothing is being written") { !app.isWriting() }
+        val note = notes().getNewest(KEY)
+        app.execSql("CREATE TRIGGER broken BEFORE DELETE ON indexes BEGIN SELECT RAISE(FAIL, 'broken'); END")
+
+        @Suppress("UNCHECKED_CAST")
+        val store = ReflectionHelpers.getField<BucketStore<Note>>(notes(), "mStorage")
+        return store to note
+    }
+
+    private fun assertNoTransactionAfterAFailedWrite(write: (BucketStore<Note>, Note) -> Unit) {
+        val (store, note) = startWithAnIndexedNoteThatCantBeWritten()
+
+        assertThrows(SQLiteConstraintException::class.java) { write(store, note) }
+
+        val isOpen = app.database.inTransaction()
+        while (app.database.inTransaction()) app.database.endTransaction()
+        assertFalse(isOpen)
+    }
+
+    // On a thread of its own, so that a connection that is never given back fails the test and doesn't block the run.
+    private fun assertAnotherThreadCan(what: String, action: () -> Unit) {
+        val thread = thread(isDaemon = true) { action() }
+        thread.join(5_000)
+        assertFalse("Another thread can't $what", thread.isAlive)
     }
 
     @Test

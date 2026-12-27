@@ -1,6 +1,7 @@
 package com.automattic.simplenote.repositories
 
 import android.content.SharedPreferences
+import android.database.sqlite.SQLiteException
 import android.util.Log
 import androidx.core.content.edit
 import com.automattic.simplenote.Simplenote
@@ -407,6 +408,9 @@ class SimperiumPreferencesRepository @Inject constructor(
         preferencesBucket.newObject(PREFERENCES_OBJECT_KEY)
     } catch (invalid: BucketObjectNameInvalid) {
         Log.e(Simplenote.TAG, "Could not create preferences entity", invalid)
+        null
+    } catch (full: SQLiteException) {
+        Log.e(Simplenote.TAG, "Could not create preferences entity", full)
         null
     }
 

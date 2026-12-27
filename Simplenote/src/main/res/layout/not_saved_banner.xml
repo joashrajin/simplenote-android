@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/not_saved_banner"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?attr/syncOfflineSurfaceColor"
+    android:ellipsize="end"
+    android:fontFamily="?attr/styleFontFamily"
+    android:maxLines="@integer/not_saved_max_lines"
+    android:paddingStart="16dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="16dp"
+    android:paddingBottom="8dp"
+    android:textColor="?attr/syncOfflineOnSurfaceColor"
+    android:textSize="14sp"
+    android:textStyle="bold"
+    android:visibility="gone" />

@@ -73,6 +73,9 @@ interface NotesRepository {
 
     fun saveImportedNote(note: Note)
 
+    /** Waits for the saves of [notes] to be tried, and returns whether there was no room for one. */
+    fun failedToStore(notes: List<Note>): Boolean = false
+
     // The four flag writes return the objects they saved. A read straight after one can still return the stored
     // copy from before it, because Bucket.sync writes in the background.
 

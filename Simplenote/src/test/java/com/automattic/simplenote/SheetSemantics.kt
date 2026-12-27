@@ -1,7 +1,9 @@
 package com.automattic.simplenote
 
+import android.content.Context
 import android.graphics.Rect
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.platform.ViewRootForTest
@@ -11,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.core.view.children
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.ViewAction
 import androidx.test.espresso.action.CoordinatesProvider
@@ -32,6 +35,19 @@ import java.time.Duration
 private const val FRAMES_MILLIS = 100L
 private const val DRAG_START = 0.1f
 private const val DRAG_END = 0.9f
+
+/**
+ * A History sheet that is still loading spins for as long as it is up, and Robolectric draws each next frame at once,
+ * so idling the main looper would never end. With the system's animations off the spinner holds still. Call this before
+ * the sheet is shown.
+ */
+internal fun holdSheetAnimations() {
+    Settings.Global.putFloat(
+        ApplicationProvider.getApplicationContext<Context>().contentResolver,
+        Settings.Global.ANIMATOR_DURATION_SCALE,
+        0f,
+    )
+}
 
 internal fun idleSheet() {
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(FRAMES_MILLIS))

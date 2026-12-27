@@ -9,9 +9,6 @@ import androidx.fragment.app.FragmentActivity
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.DateTimeUtils
-import java.time.Duration
-import java.util.Calendar
-import java.util.TimeZone
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +24,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import java.time.Duration
+import java.util.Calendar
+import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
@@ -40,6 +40,7 @@ class HistoryBottomSheetDialogBehaviorTest {
 
     @Before
     fun setUp() {
+        holdSheetAnimations()
         defaultTimeZone = TimeZone.getDefault()
         TimeZone.setDefault(TimeZone.getTimeZone("GMT"))
         controller = Robolectric.buildActivity(FragmentActivity::class.java)

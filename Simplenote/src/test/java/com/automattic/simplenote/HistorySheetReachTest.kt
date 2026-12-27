@@ -11,6 +11,7 @@ import dagger.hilt.android.testing.HiltTestApplication
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,6 +30,9 @@ import java.time.Duration
 class HistorySheetReachTest {
     @get:Rule
     val hiltRule = HiltAndroidRule(this)
+
+    @Before
+    fun holdSpinner() = holdSheetAnimations()
 
     @Test
     @Config(qualifiers = ScreenshotHarness.DEVICE)

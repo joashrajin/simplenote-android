@@ -1,15 +1,22 @@
 package com.automattic.simplenote
 
-import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.SeekBar
-import android.widget.TextView
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.ViewModelProvider
+import com.automattic.simplenote.compose.HistorySheet
+import com.automattic.simplenote.compose.HistorySheetActions
+import com.automattic.simplenote.compose.HistorySheetState
+import com.automattic.simplenote.compose.HistoryStatus
+import com.automattic.simplenote.compose.SimplenoteTheme
 import com.automattic.simplenote.models.Note
 import com.automattic.simplenote.repositories.RevisionsResult
 import com.automattic.simplenote.utils.DateTimeUtils
@@ -18,7 +25,6 @@ import com.automattic.simplenote.viewmodels.HistoryBottomSheetUiState
 import com.automattic.simplenote.viewmodels.HistoryBottomSheetViewModel
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
-import java.util.Calendar
 
 /**
  * Shows a note's earlier versions in its editor, which holds the preview and is never saved from it. The sheet comes
@@ -29,17 +35,11 @@ import java.util.Calendar
 class HistoryBottomSheetDialog : BottomSheetDialogBase() {
     private var viewModel: HistoryBottomSheetViewModel? = null
     private var pendingNote: Note? = null
-    private var historySeekBar: SeekBar? = null
-    private var historyDate: TextView? = null
-    private var buttonRestore: View? = null
-    private var errorText: View? = null
-    private var loadingView: View? = null
-    private var progressBar: View? = null
-    private var sliderView: View? = null
-    private var isBindingState: Boolean = false
+    private var sheetState by mutableStateOf(HistorySheetState())
 
+    // From the view model and not from what is drawn: the editor's timeout asks before the next frame.
     val isHistoryLoaded: Boolean
-        get() = dialog?.isShowing == true && sliderView?.visibility == View.VISIBLE
+        get() = dialog?.isShowing == true && viewModel?.isHistoryLoaded == true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,67 +56,18 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ): View {
-        @SuppressLint("InflateParams")
-        val history = inflater.inflate(R.layout.bottom_sheet_history, null, false)
-        historyDate = history.findViewById(R.id.history_date)
-        historySeekBar = history.findViewById(R.id.seek_bar)
-        progressBar = history.findViewById(R.id.history_progress_bar)
-        errorText = history.findViewById(R.id.history_error_text)
-        loadingView = history.findViewById(R.id.history_loading_view)
-        sliderView = history.findViewById(R.id.history_slider_view)
-
-        historySeekBar?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                if (isBindingState) {
-                    return
+        val actions = HistorySheetActions(
+            onPositionChange = ::showPosition,
+            onCancel = ::cancel,
+            onRestore = ::restore,
+        )
+        // The inflater's context carries the sheet's theme, which the fragment's own does not.
+        val history = ComposeView(inflater.context).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                SimplenoteTheme {
+                    HistorySheet(state = sheetState, actions = actions)
                 }
-                val vm = viewModel
-                val revisions = vm?.revisions
-                if (revisions == null || dialog?.isShowing == false) {
-                    return
-                }
-
-                if (fromUser) {
-                    HapticFeedbackUtils.performClockTick(seekBar)
-                }
-
-                vm.onSliderPositionChanged(progress)
-
-                var noteDate: Calendar? = null
-                val currentNote = vm.note
-                if (progress == revisions.size && currentNote != null) {
-                    sendNoteContentUpdate(currentNote.content)
-                    noteDate = currentNote.modificationDate
-                } else if (progress < revisions.size) {
-                    val revisedNote = revisions[progress]
-                    noteDate = revisedNote.modificationDate
-                    sendNoteContentUpdate(revisedNote.content)
-                }
-                updateRestoreButton()
-
-                if (noteDate != null) {
-                    historyDate?.text = DateTimeUtils.getDateTextString(requireContext(), noteDate)
-                    historyDate?.visibility = View.VISIBLE
-                } else {
-                    historyDate?.visibility = View.GONE
-                }
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
-
-            override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
-        })
-
-        history.findViewById<View>(R.id.cancel_history_button).setOnClickListener {
-            viewModel?.markButtonTapped()
-            sendAction(ACTION_CANCEL)
-        }
-
-        buttonRestore = history.findViewById<View>(R.id.restore_history_button).apply {
-            setOnClickListener { v ->
-                HapticFeedbackUtils.performConfirm(v)
-                viewModel?.markButtonTapped()
-                sendAction(ACTION_RESTORE)
             }
         }
 
@@ -156,18 +107,6 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
 
         vm.uiState.observe(viewLifecycleOwner, ::renderState)
         vm.isNoteLoading.observe(viewLifecycleOwner) { updateRestoreButton() }
-    }
-
-    override fun onDestroyView() {
-        historySeekBar?.setOnSeekBarChangeListener(null)
-        historySeekBar = null
-        historyDate = null
-        buttonRestore = null
-        errorText = null
-        loadingView = null
-        progressBar = null
-        sliderView = null
-        super.onDestroyView()
     }
 
     override fun onDestroy() {
@@ -212,63 +151,67 @@ class HistoryBottomSheetDialog : BottomSheetDialogBase() {
         viewModel?.onRevisionsResult(requestGeneration, result)
     }
 
+    private fun showPosition(position: Int) {
+        val vm = viewModel
+        // The editor takes every content it is sent as a new text, so each position is sent once.
+        if (vm?.revisions == null || dialog?.isShowing == false || position == vm.sliderPosition) {
+            return
+        }
+
+        HapticFeedbackUtils.performClockTick(view)
+        vm.onSliderPositionChanged(position)
+        vm.currentPreviewContent()?.let(::sendNoteContentUpdate)
+    }
+
+    private fun cancel() {
+        viewModel?.markButtonTapped()
+        sendAction(ACTION_CANCEL)
+    }
+
+    private fun restore() {
+        // The button can be a frame behind the view model.
+        if (viewModel?.canRestore != true) {
+            return
+        }
+
+        HapticFeedbackUtils.performConfirm(view)
+        viewModel?.markButtonTapped()
+        sendAction(ACTION_RESTORE)
+    }
+
     private fun renderState(state: HistoryBottomSheetUiState) {
-        when (state) {
+        sheetState = when (state) {
             HistoryBottomSheetUiState.Idle,
-            HistoryBottomSheetUiState.Loading -> {
-                progressBar?.visibility = View.VISIBLE
-                errorText?.visibility = View.GONE
-                loadingView?.visibility = View.VISIBLE
-                sliderView?.visibility = View.INVISIBLE
-            }
-
-            is HistoryBottomSheetUiState.Loaded -> {
-                val totalRevs = state.revisions.size
-                if (totalRevs > 0) {
-                    val position = state.sliderPosition.coerceIn(0, totalRevs)
-                    isBindingState = true
-                    try {
-                        historySeekBar?.max = totalRevs
-                        historySeekBar?.progress = position
-                    } finally {
-                        isBindingState = false
-                    }
-
-                    updateRestoreButton()
-                    val noteDate = if (position == totalRevs) {
-                        state.note.modificationDate
-                    } else {
-                        state.revisions[position].modificationDate
-                    }
-
-                    if (noteDate != null) {
-                        historyDate?.text = DateTimeUtils.getDateTextString(requireContext(), noteDate)
-                        historyDate?.visibility = View.VISIBLE
-                    } else {
-                        historyDate?.visibility = View.GONE
-                    }
-
-                    loadingView?.visibility = View.GONE
-                    sliderView?.visibility = View.VISIBLE
-                } else {
-                    progressBar?.visibility = View.VISIBLE
-                    errorText?.visibility = View.GONE
-                    loadingView?.visibility = View.VISIBLE
-                    sliderView?.visibility = View.INVISIBLE
-                }
-            }
-
-            HistoryBottomSheetUiState.Error -> {
-                loadingView?.visibility = View.VISIBLE
-                sliderView?.visibility = View.INVISIBLE
-                progressBar?.visibility = View.GONE
-                errorText?.visibility = View.VISIBLE
-            }
+            HistoryBottomSheetUiState.Loading -> sheetState.copy(status = HistoryStatus.LOADING)
+            is HistoryBottomSheetUiState.Loaded -> loaded(state)
+            HistoryBottomSheetUiState.Error -> sheetState.copy(status = HistoryStatus.ERROR)
         }
     }
 
+    private fun loaded(state: HistoryBottomSheetUiState.Loaded): HistorySheetState {
+        val versions = state.revisions.size
+        if (versions == 0) {
+            return sheetState.copy(status = HistoryStatus.LOADING)
+        }
+
+        val position = state.sliderPosition.coerceIn(0, versions)
+        val noteDate = if (position == versions) {
+            state.note.modificationDate
+        } else {
+            state.revisions[position].modificationDate
+        }
+
+        return HistorySheetState(
+            status = HistoryStatus.LOADED,
+            date = noteDate?.let { DateTimeUtils.getDateTextString(requireContext(), it) },
+            position = position,
+            versions = versions,
+            canRestore = viewModel?.canRestore == true,
+        )
+    }
+
     private fun updateRestoreButton() {
-        buttonRestore?.isEnabled = viewModel?.canRestore == true
+        sheetState = sheetState.copy(canRestore = viewModel?.canRestore == true)
     }
 
     private fun sendAction(action: String) {

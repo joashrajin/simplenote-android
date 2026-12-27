@@ -74,6 +74,7 @@ class NoteEditorActivityPreviewSyncTest {
     @Before
     fun prepare() {
         application = ApplicationProvider.getApplicationContext()
+        holdSheetAnimations()
         // The application cancels its sync worker when an activity resumes.
         WorkManagerTestInitHelper.initializeTestWorkManager(application)
         // Publishing needs a network.

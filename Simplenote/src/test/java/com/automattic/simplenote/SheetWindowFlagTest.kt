@@ -37,6 +37,7 @@ class SheetWindowFlagTest {
 
     @Before
     fun setUp() {
+        holdSheetAnimations()
         AndroidKeyStorePasscodeKeyProvider.resetRobolectricKeyForTesting()
         scenario = ScreenshotHarness.launchSettled(TagsActivity::class.java, AppStyle.DEFAULT, darkMode = false)
         setPasscode(false)

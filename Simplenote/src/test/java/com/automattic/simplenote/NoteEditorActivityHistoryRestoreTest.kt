@@ -66,6 +66,7 @@ class NoteEditorActivityHistoryRestoreTest {
     @Before
     fun openNoteAndPreviewAnOlderRevision() {
         application = ApplicationProvider.getApplicationContext()
+        holdSheetAnimations()
         // The application cancels its sync worker when an activity resumes.
         WorkManagerTestInitHelper.initializeTestWorkManager(application)
         val note: Note = application.mBuckets.notes.newObject(NOTE_KEY)

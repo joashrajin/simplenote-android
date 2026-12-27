@@ -1,20 +1,29 @@
 package com.automattic.simplenote
 
-import android.graphics.Rect
-import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.SeekBar
-import android.widget.TextView
+import android.view.accessibility.AccessibilityNodeProvider
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.core.view.children
 import androidx.test.platform.app.InstrumentationRegistry
+import com.automattic.simplenote.compose.HistorySheetTags
+import com.automattic.simplenote.compose.RowHorizontalPadding
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.robolectric.Shadows.shadowOf
 import java.time.Duration
+import kotlin.math.roundToInt
 
 private const val DRAG_EVENTS = 40
 
@@ -22,36 +31,36 @@ private const val DRAG_EVENTS = 40
 class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
     /** The slider's position: the older versions from 0, then the newest one at [versions]. */
     val position: Int
-        get() = slider.progress
+        get() = range.current.roundToInt()
 
     val versions: Int
-        get() = slider.max
+        get() = range.range.endInclusive.roundToInt()
 
     val isSliderShown: Boolean
-        get() = isShown(slider)
+        get() = nodeOrNull(HistorySheetTags.SLIDER) != null
 
     val isSliderFocused: Boolean
-        get() = slider.isFocused
+        get() = slider.config[SemanticsProperties.Focused]
 
     /** The date over the slider. Null when the sheet shows none. */
     val date: String?
-        get() = view<TextView>(R.id.history_date).takeIf(::isShown)?.text?.toString()
+        get() = nodeOrNull(HistorySheetTags.DATE)?.sheetTexts()?.single()
 
     val isLoading: Boolean
-        get() = isShown(view(R.id.history_progress_bar))
+        get() = nodeOrNull(HistorySheetTags.LOADING) != null
 
     /** Null when the sheet shows no error. */
     val error: String?
-        get() = view<TextView>(R.id.history_error_text).takeIf(::isShown)?.text?.toString()
+        get() = nodeOrNull(HistorySheetTags.ERROR)?.sheetTexts()?.single()
 
     val isCancelShown: Boolean
-        get() = isShown(cancel)
+        get() = nodeOrNull(HistorySheetTags.CANCEL) != null
 
     val isRestoreShown: Boolean
-        get() = isShown(restore)
+        get() = nodeOrNull(HistorySheetTags.RESTORE) != null
 
     val isRestoreEnabled: Boolean
-        get() = restore.isEnabled
+        get() = !node(HistorySheetTags.RESTORE).config.contains(SemanticsProperties.Disabled)
 
     /** The height of what the sheet draws. */
     val height: Int
@@ -59,26 +68,32 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
 
     /** The last haptic feedback of the slider, or -1. */
     val sliderHaptic: Int
-        get() = shadowOf(slider).lastHapticFeedbackPerformed()
+        get() = lastHaptic()
 
     /** The last haptic feedback of Restore, or -1. */
     val restoreHaptic: Int
-        get() = shadowOf(restore).lastHapticFeedbackPerformed()
+        get() = lastHaptic()
+
+    /** What TalkBack reads as the slider's name. */
+    val sliderName: String?
+        get() = slider.config.getOrNull(SemanticsProperties.ContentDescription)?.single()
+
+    /** What TalkBack reads as the slider's value. */
+    val sliderStateDescription: String?
+        get() = slider.config.getOrNull(SemanticsProperties.StateDescription)
 
     /** The user picks the version at [position], as TalkBack does. */
     fun moveTo(position: Int) {
-        val value = Bundle().apply {
-            putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, position.toFloat())
-        }
-        slider.performAccessibilityAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, value)
+        slider.config[SemanticsActions.SetProgress].action!!.invoke(position.toFloat())
+        idle()
     }
 
-    fun tapCancel() = tap(cancel)
+    fun tapCancel() = tap(HistorySheetTags.CANCEL)
 
-    fun tapRestore() = tap(restore)
+    fun tapRestore() = tap(HistorySheetTags.RESTORE)
 
     /** What TalkBack is told about the slider. */
-    fun accessibilityNode(): AccessibilityNodeInfo = slider.createAccessibilityNodeInfo()
+    fun accessibilityNode(): AccessibilityNodeInfo = accessibility().createAccessibilityNodeInfo(slider.id)!!
 
     /** TalkBack's gesture for one step up or down. */
     fun scroll(forward: Boolean) {
@@ -87,15 +102,16 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
         } else {
             AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
         }
-        slider.performAccessibilityAction(action, null)
+        accessibility().performAction(slider.id, action, null)
         idle()
     }
 
     /** Gives the slider the focus of a keyboard. */
     fun focusSlider() {
         InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
-        assertTrue("the slider did not take the focus", slider.requestFocus())
+        slider.config[SemanticsActions.RequestFocus].action!!.invoke()
         idle()
+        assertTrue("the slider did not take the focus", isSliderFocused)
     }
 
     /** Returns false if the sheet leaves the key to the system, which moves the focus on an arrow. */
@@ -109,10 +125,13 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
 
     /** A finger drags along the slider. 0 is its left end and 1 its right end. */
     fun drag(from: Float, to: Float) {
-        val bounds = windowBounds(slider)
+        // A finger reaches the slider inside its padding, which is not what Compose reports as its bounds
+        val center = slider.boundsInWindow.center
+        val padding = RowHorizontalPadding.value * slider.layoutInfo.density.density
+        val halfWidth = slider.layoutInfo.width / 2f - padding - 1
         val start = SystemClock.uptimeMillis()
-        val y = bounds.exactCenterY()
-        fun x(fraction: Float) = bounds.left + 1 + (bounds.width() - 2) * fraction
+        val y = center.y
+        fun x(fraction: Float) = center.x + halfWidth * (2 * fraction - 1)
 
         fun send(action: Int, x: Float, step: Int) {
             val event = MotionEvent.obtain(start, start + step * 10L, action, x, y, 0)
@@ -131,45 +150,40 @@ class HistorySheetRobot(private val sheet: HistoryBottomSheetDialog) {
 
     /** Checks that the date, the slider and both buttons are all on screen. */
     fun assertControlsOnScreen() {
-        listOf("date" to view<View>(R.id.history_date), "slider" to slider, "Cancel" to cancel, "Restore" to restore)
-            .forEach { (name, view) ->
-                val visible = Rect()
-                assertTrue("$name is not on screen", view.getGlobalVisibleRect(visible))
-                assertEquals("$name is cut off", view.height, visible.height())
-                assertTrue(
-                    "$name ends below the window",
-                    windowBounds(view).bottom <= sheet.requireDialog().window!!.decorView.height,
-                )
+        listOf(HistorySheetTags.DATE, HistorySheetTags.SLIDER, HistorySheetTags.CANCEL, HistorySheetTags.RESTORE)
+            .forEach { tag ->
+                val node = node(tag)
+                val visible = node.boundsInWindow
+                assertEquals("$tag is cut off", node.size.height, visible.height.roundToInt())
+                val window = sheet.requireDialog().window!!.decorView
+                assertTrue("$tag ends below the window", visible.bottom <= window.height)
             }
     }
 
-    private val slider: SeekBar
-        get() = view(R.id.seek_bar)
+    private val range: ProgressBarRangeInfo
+        get() = slider.config[SemanticsProperties.ProgressBarRangeInfo]
 
-    private val cancel: View
-        get() = view(R.id.cancel_history_button)
+    private val slider: SemanticsNode
+        get() = node(HistorySheetTags.SLIDER)
 
-    private val restore: View
-        get() = view(R.id.restore_history_button)
-
-    private fun <T : View> view(id: Int): T = sheet.requireDialog().findViewById(id)
-
-    private fun tap(button: View) {
-        assertTrue("the button is not on the sheet", isShown(button))
-        assertTrue("the button is disabled", button.isEnabled)
-        button.performClick()
+    private fun tap(tag: String) {
+        val button = node(tag)
+        assertFalse("the button is disabled", button.config.contains(SemanticsProperties.Disabled))
+        button.sheetClick()
     }
 
-    // Not View.isShown(), which is false for a sheet whose host is stopped.
-    private fun isShown(view: View): Boolean =
-        generateSequence(view) { it.parent as? View }
-            .takeWhile { it.id != R.id.history_view }
-            .all { it.visibility == View.VISIBLE }
+    private fun node(tag: String): SemanticsNode = checkNotNull(nodeOrNull(tag)) { "No $tag on the sheet" }
 
-    private fun windowBounds(view: View): Rect {
-        val location = IntArray(2).also(view::getLocationInWindow)
-        return Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
-    }
+    private fun nodeOrNull(tag: String): SemanticsNode? =
+        semanticsNodes(sheet.requireDialog().window!!.decorView).singleOrNull { it.sheetTag() == tag }
+
+    private fun lastHaptic(): Int = shadowOf(sheet.requireView()).lastHapticFeedbackPerformed()
+
+    private fun accessibility(): AccessibilityNodeProvider =
+        composeView(sheet.requireView()).accessibilityNodeProvider
+
+    private fun composeView(view: View): View =
+        if (view is ViewRootForTest) view else composeView((view as ViewGroup).children.first())
 
     private fun idle() {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))

@@ -57,7 +57,10 @@ class DatabaseMaintenance internal constructor(
 
     private val parts = listOf(
         Part("tidying the text index", ::isTextIndexPiledUp, ::tidyTextIndex),
-    )
+    ) + UNUSED_INDEXES.map { name ->
+        // The smaller one goes first, and frees room for the other's journal.
+        Part("emptying $name", { !it.isStub(name) }, { database, _ -> database.replaceByStub(name) })
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val isRunning = AtomicBoolean()
@@ -156,10 +159,46 @@ class DatabaseMaintenance internal constructor(
         isTextIndexTidied = true
     }
 
-    private companion object {
+    internal companion object {
+        /**
+         * On a database with no rows yet, so that not even the first download writes them. It holds up the start of
+         * the app for as long as it takes to create two empty indexes.
+         */
+        fun stubIndexesIfEmpty(database: SQLiteDatabase) {
+            try {
+                val isEmpty = database.rawQuery("SELECT 1 FROM indexes LIMIT 1", null).use { !it.moveToFirst() }
+                if (isEmpty) {
+                    UNUSED_INDEXES.filterNot { database.isStub(it) }.forEach { database.replaceByStub(it) }
+                }
+            } catch (exception: SQLiteException) {
+                AppLog.add(AppLog.Type.SYNC, "Database maintenance failed: ${exception.javaClass.simpleName}")
+            }
+        }
+
+        // Simperium creates these if their names are missing, and no query needs them: index_name starts with the same
+        // columns. An index of no rows under each name keeps them away.
+        private val UNUSED_INDEXES = listOf("index_key", "index_value")
+        private const val STUB_CONDITION = "WHERE 0"
+
+        private fun SQLiteDatabase.isStub(name: String): Boolean =
+            rawQuery("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?", arrayOf(name)).use {
+                it.moveToFirst() && it.getString(0).endsWith(STUB_CONDITION)
+            }
+
+        private fun SQLiteDatabase.replaceByStub(name: String) {
+            beginTransactionNonExclusive()
+            try {
+                execSQL("DROP INDEX IF EXISTS $name")
+                execSQL("CREATE INDEX $name ON indexes(bucket) $STUB_CONDITION")
+                setTransactionSuccessful()
+            } finally {
+                endTransaction()
+            }
+        }
+
         // Larger accounts stay over the 25 MB of a backup anyway, and would wait the longest for a part.
-        const val MAX_FILE_BYTES = 80L * 1024 * 1024
-        const val FULL_TEXT_TABLE = "${Note.BUCKET_NAME}_ft"
-        const val FULL_TEXT_TABLE_SEGMENTS = "${FULL_TEXT_TABLE}_segdir"
+        private const val MAX_FILE_BYTES = 80L * 1024 * 1024
+        private const val FULL_TEXT_TABLE = "${Note.BUCKET_NAME}_ft"
+        private const val FULL_TEXT_TABLE_SEGMENTS = "${FULL_TEXT_TABLE}_segdir"
     }
 }

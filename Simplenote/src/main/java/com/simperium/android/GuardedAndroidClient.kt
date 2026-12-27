@@ -24,6 +24,9 @@ class GuardedAndroidClient(
     /** The keys with changes that hadn't reached the server when the bucket [bucketName] was built. */
     fun restoredKeys(bucketName: String): Set<String> = restoredKeys[bucketName].orEmpty()
 
+    override fun buildStorageProvider(): PersistentStore =
+        super.buildStorageProvider().also { DatabaseMaintenance.stubIndexesIfEmpty(mDatabase) }
+
     // As in AndroidClient, apart from the guards.
     override fun buildChannelProvider(appId: String?) = WebSocketManager(
         mExecutor,

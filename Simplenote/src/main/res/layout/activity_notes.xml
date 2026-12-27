@@ -18,6 +18,8 @@
             layout="@layout/toolbar">
         </include>
 
+        <include layout="@layout/not_saved_banner" />
+
         <LinearLayout
             android:id="@+id/sync_status_banner"
             android:layout_width="match_parent"

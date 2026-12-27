@@ -4,6 +4,8 @@ import android.database.CursorIndexOutOfBoundsException
 import android.database.sqlite.SQLiteBlobTooBigException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.automattic.simplenote.utils.StrUtils
 import com.automattic.simplenote.utils.carryEdits
@@ -14,13 +16,21 @@ import com.simperium.client.Bucket.ChangeType
 import com.simperium.client.BucketObjectMissingException
 import com.simperium.client.Ghost
 import com.simperium.client.Query
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.UUID
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 
 /** Writes of the note bucket that Simperium's change thread makes itself, without the pool of Bucket.sync. */
 interface ChangeThreadWrites {
+    /** Keeps the connection to the server closed for as long as [isPaused]. */
+    fun pauseSync(isPaused: Boolean)
+
     /** Stores [note] before returning. Nothing is sent or reported. */
     fun store(bucket: Bucket<Note>, note: Note)
 
@@ -29,6 +39,12 @@ interface ChangeThreadWrites {
      * the server's doesn't, once that answer is in.
      */
     fun sendAgainIfUnanswered(bucket: Bucket<Note>, key: String)
+
+    /**
+     * The version that a change made here was made from, if the server's answer to it made [version] of [key] and the
+     * synced copy of that may not be stored. Null otherwise.
+     */
+    fun sourceOfOwnChange(bucket: Bucket<Note>, key: String, version: Int): Int?
 }
 
 /**
@@ -39,6 +55,9 @@ interface ChangeThreadWrites {
  * [Note.save] and [Note.delete] come here for every note of a bucket [attachTo] was called for. The bucket gets a
  * note's next write once it reports the last one; saves made meanwhile become one. [newest] is the saved copy that
  * isn't stored yet. Thread-safe. The bucket is never called with the lock held.
+ *
+ * A save that finds no room in the store is kept, and handed over again on the note's next save, by
+ * [retryFailedSaves] and by a timer, until it is stored: see [unsavedKeys]. There is no syncing meanwhile.
  *
  * It also merges a change from another device with the note's unsent text by line, as the editor does for an open note,
  * and with its unsent tags and system tags entry by entry.
@@ -59,6 +78,9 @@ class NoteWriteQueue private constructor(
         var newest: Note? = null
         var waitingDelete: Note? = null
 
+        // The store failed, so the bucket has nothing of this to report any more.
+        var isWaitingForRetry = false
+
         val isDeletePending: Boolean
             get() = isDelete || waitingDelete != null
     }
@@ -69,8 +91,33 @@ class NoteWriteQueue private constructor(
 
     private val storedActions = ArrayList<() -> Unit>()
 
+    // Those that ran while a save had failed, to run again once it is stored.
+    private val recoveredActions = ArrayList<() -> Unit>()
+
+    private val failedKeys = HashSet<String>()
+    private val mutableUnsavedKeys = MutableStateFlow(emptySet<String>())
+
+    /** The keys of the notes whose newest save found no room in the store, and isn't stored yet. */
+    internal val unsavedKeys: StateFlow<Set<String>> = mutableUnsavedKeys.asStateFlow()
+
+    private var isFailureAnnounced = false
+    private var retryDelayMillis = FIRST_RETRY_DELAY_MILLIS
+    private var isRetryScheduled = false
+    private var retryCount = 0
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val scheduledRetry = Runnable {
+        synchronized(lock) {
+            isRetryScheduled = false
+            retryDelayMillis = (retryDelayMillis * 2).coerceAtMost(MAX_RETRY_DELAY_MILLIS)
+        }
+        retryFailedSaves()
+    }
+
     // Deleted before the bucket downloaded its index, which can store a note again without a report.
     private val keysBeforeIndex = HashSet<String>()
+
+    // The key of the new note that each clash has, which the user can have edited or deleted since.
+    private val keptClashes = ConcurrentHashMap<UUID, String>()
 
     // The note that a change from another device is being merged into, on the thread that merges it.
     private val merging = ThreadLocal<Note>()
@@ -97,18 +144,114 @@ class NoteWriteQueue private constructor(
     }
 
     /**
-     * Runs [action] once no save is waiting to be stored: now, or on the bucket's thread that stores the last one.
-     * A logout drops it.
+     * Runs [action] once no save is on its way to the store: now, or on the bucket's thread that stores the last one.
+     * It doesn't wait for a save that failed, and runs [action] again once that one is stored. A logout drops it.
      */
     internal fun whenAllStored(action: () -> Unit) {
         synchronized(lock) {
-            if (writes.values.any { it.newest != null }) {
+            if (isStoring()) {
                 storedActions.add(action)
                 return
+            }
+
+            if (failedKeys.isNotEmpty()) {
+                recoveredActions.add(action)
             }
         }
 
         action()
+    }
+
+    /** True once for each time that saves start to fail, for the one screen that says so out loud. */
+    internal fun takeFailureAnnouncement(): Boolean = synchronized(lock) {
+        (failedKeys.isNotEmpty() && !isFailureAnnounced).also { if (it) isFailureAnnounced = true }
+    }
+
+    /**
+     * Hands a failed save to the bucket again, or with [isEvery] all of them, as once one is stored. Only for the
+     * main thread, where a logout runs too, so that none of them can reach the store after it.
+     */
+    internal fun retryFailedSaves(isEvery: Boolean = false) {
+        val due = synchronized(lock) {
+            val waiting = writes.entries.filter { it.value.isWaitingForRetry }
+            val (deletes, saves) = waiting.partition { it.value.waitingDelete != null }
+            // One save at a time while there is no room, a different one each time.
+            val tried = if (isEvery || saves.size < 2) waiting else deletes + saves[retryCount++ % saves.size]
+
+            tried.mapNotNull { entry ->
+                val pending = entry.value
+                val delete = pending.waitingDelete
+                val next = if (delete != null) {
+                    Writes(delete, isDelete = true).apply { newest = pending.newest }
+                } else {
+                    pending.newest?.let { save -> Writes(save, isDelete = false).apply { newest = save } }
+                }
+                next?.also { entry.setValue(it) }
+            }
+        }
+        due.forEach { handOver(it.handedOver, it.isDelete) }
+    }
+
+    /**
+     * [note] found no room in the store. Its newest save is kept and tried again. Returns false if [note] isn't the
+     * save that the bucket has.
+     */
+    internal fun onStoreFailed(note: Note): Boolean {
+        synchronized(lock) {
+            val key = note.simperiumKey
+            val pending = writes[key]
+
+            if (pending == null || pending.handedOver !== note || pending.isDelete) {
+                return false
+            }
+
+            if (pending.newest == null && pending.waitingDelete == null) {
+                // Removed or replaced by another device meanwhile.
+                writes.remove(key)
+            } else {
+                pending.isWaitingForRetry = true
+                if (pending.waitingDelete == null) {
+                    failedKeys.add(key)
+                }
+                scheduleRetry()
+                publishFailures()
+            }
+        }
+
+        takeStoredActions().takeIf { it.isNotEmpty() }?.let { actions ->
+            // Not on the bucket's thread, which holds off a logout here.
+            mainHandler.post { actions.forEach { it() } }
+        }
+        return true
+    }
+
+    // Call with the lock held.
+    private fun isStoring() = writes.any { (key, pending) -> pending.newest != null && key !in failedKeys }
+
+    // Call with the lock held.
+    private fun scheduleRetry() {
+        if (!isRetryScheduled) {
+            isRetryScheduled = true
+            mainHandler.postDelayed(scheduledRetry, retryDelayMillis)
+        }
+    }
+
+    // Call with the lock held, after a change to failedKeys.
+    private fun publishFailures() {
+        mutableUnsavedKeys.value = failedKeys.toSet()
+        changeThreadWrites?.pauseSync(failedKeys.isNotEmpty())
+
+        if (failedKeys.isEmpty()) {
+            isFailureAnnounced = false
+            retryDelayMillis = FIRST_RETRY_DELAY_MILLIS
+        }
+    }
+
+    // Call with the lock held.
+    private fun forgetFailure(key: String) {
+        if (failedKeys.remove(key)) {
+            publishFailures()
+        }
     }
 
     /** Whether [key] was deleted here and can't have come back. False when that isn't certain. */
@@ -133,13 +276,15 @@ class NoteWriteQueue private constructor(
 
             val pending = writes[key]
 
-            if (pending == null) {
+            val isIdle = pending == null || pending.isWaitingForRetry && pending.waitingDelete == null
+
+            if (isIdle) {
                 writes[key] = Writes(saved, isDelete = false).apply { newest = saved }
             } else {
-                pending.newest = saved
+                pending?.newest = saved
             }
 
-            pending == null
+            isIdle
         }
 
         if (isNext) {
@@ -153,15 +298,17 @@ class NoteWriteQueue private constructor(
             val pending = writes[key]
             deletedKeys.add(key)
             keysBeforeIndex.remove(key)
+            forgetFailure(key)
+            val isIdle = pending == null || pending.isWaitingForRetry
 
-            if (pending == null) {
+            if (isIdle) {
                 writes[key] = Writes(note, isDelete = true)
             } else {
-                pending.newest = null
-                pending.waitingDelete = note
+                pending?.newest = null
+                pending?.waitingDelete = note
             }
 
-            pending == null
+            isIdle
         }
 
         if (isNext) {
@@ -172,6 +319,16 @@ class NoteWriteQueue private constructor(
     /** A new note can have the key of a deleted one. Its saves wait for the delete. */
     internal fun onCreated(key: String) {
         synchronized(lock) { deletedKeys.remove(key) }
+    }
+
+    // The row is still there, so that the person can delete it again, and what is saved to it until then is kept.
+    // Nothing deletes it by itself.
+    internal fun onDeleteFailed(key: String) {
+        synchronized(lock) {
+            if (writes[key]?.waitingDelete == null) {
+                deletedKeys.remove(key)
+            }
+        }
     }
 
     override fun onSaveObject(bucket: Bucket<Note>?, note: Note?) = onReported(note, isDelete = false)
@@ -185,8 +342,11 @@ class NoteWriteQueue private constructor(
     override fun onBeforeUpdateObject(bucket: Bucket<Note>?, note: Note?) {
         val key = note?.simperiumKey ?: return
         note.mergeBase = note.syncedGhost
+        note.mergedAgainst = null
         merging.set(note)
-        val handedOver = synchronized(lock) { writes[key]?.newest.takeIf { it === writes[key]?.handedOver } } ?: return
+        val handedOver = synchronized(lock) {
+            writes[key]?.newest.takeIf { it === writes[key]?.handedOver && key !in failedKeys }
+        } ?: return
 
         if (handedOver.hasSameProperties(note)) {
             synchronized(lock) {
@@ -198,6 +358,10 @@ class NoteWriteQueue private constructor(
     override fun onNetworkChange(bucket: Bucket<Note>?, type: ChangeType?, key: String?) {
         if (type == ChangeType.MODIFY) {
             mergeIfTheBucketCouldNot(key)
+        }
+
+        if (type == ChangeType.MODIFY || type == ChangeType.REMOVE) {
+            key?.let(::keepApartFromChange)
         }
 
         synchronized(lock) {
@@ -214,8 +378,16 @@ class NoteWriteQueue private constructor(
                     // has, which BackgroundWrites discards.
                     writes.clear()
                     storedActions.clear()
+                    recoveredActions.clear()
+                    failedKeys.clear()
+                    publishFailures()
+                    if (isRetryScheduled) {
+                        isRetryScheduled = false
+                        mainHandler.removeCallbacks(scheduledRetry)
+                    }
                     deletedKeys.clear()
                     keysBeforeIndex.clear()
+                    keptClashes.clear()
                 }
                 ChangeType.INDEX -> keysBeforeIndex.addAll(deletedKeys)
                 else -> Unit
@@ -230,7 +402,9 @@ class NoteWriteQueue private constructor(
      * It also takes a list from one side whole, so the lists are merged again entry by entry.
      */
     internal fun mergeByLine(note: Note, properties: JSONObject) {
-        val base = note.takeMergeBase() ?: return
+        val taken = note.takeMergeBase() ?: return keepRowOfOwnAdd(note, properties)
+        val base = mergeBase(note, taken, note.content)
+        note.mergedAgainst = base
         val areListsEdited = mergeEntries(base, note, properties)
         var isTextEdited = false
 
@@ -247,13 +421,38 @@ class NoteWriteQueue private constructor(
         }
     }
 
+    // A new note's first answer found no room, and now arrives again as a note added elsewhere, which the bucket
+    // would store over the row. There is no synced copy from before to merge with.
+    private fun keepRowOfOwnAdd(note: Note, properties: JSONObject) {
+        val key = note.simperiumKey
+        val version = note.syncedGhost?.version ?: return
+        if (changeThreadWrites?.sourceOfOwnChange(bucket, key, version) == null) return
+        val row = bucket.getUnstored(key) ?: nullIfTooLong { if (isStored(key)) bucket.get(key) else null } ?: return
+        val kept = row.diffableValue
+        kept.keys().forEach { properties.put(it, kept.get(it)) }
+        changeThreadWrites.sendAgainIfUnanswered(bucket, key)
+    }
+
+    /**
+     * What to merge [ours] and the server's copy of [note] against, where [base] is the synced copy from before.
+     * Without room for the synced copy of an answer, our own change arrives again as if another device had made it.
+     * There is nothing to take from it, as [ours] has it or has changed it since.
+     */
+    private fun mergeBase(note: Note, base: Ghost, ours: String): Ghost {
+        val theirs = note.syncedGhost ?: return base
+        val source = changeThreadWrites?.sourceOfOwnChange(bucket, note.simperiumKey, theirs.version) ?: return base
+        // It can have another device's change under it, which [ours] then lost in a clash.
+        return if (source != base.version && ours == base.content) base else theirs
+    }
+
     // A note the bucket can't merge is left as it was, and would be sent over the other device's text.
     private fun mergeIfTheBucketCouldNot(key: String?) {
         val note = merging.get()?.takeIf { it.simperiumKey == key } ?: return
         merging.remove()
-        val base = note.takeMergeBase()?.takeUnless { note.isTextFromEditor } ?: return
+        val taken = note.takeMergeBase()?.takeUnless { note.isTextFromEditor } ?: return
         val unstored = newest(note.simperiumKey)
         val local = unstored ?: note
+        val base = mergeBase(note, taken, local.content)
         local.content = mergedContent(note, base, local.content)
         mergeEntries(base, local, local.diffableValue, note.syncedGhost)
 
@@ -263,6 +462,22 @@ class NoteWriteQueue private constructor(
             // A save's write on the pool could land after the next change of this batch, and undo it.
             changeThreadWrites.store(bucket, local)
             changeThreadWrites.sendAgainIfUnanswered(bucket, local.simperiumKey)
+        }
+    }
+
+    // Sync is paused while a save has failed, so only a change that was being applied when it failed gets here. The
+    // failed text becomes a note of its own, which is kept like any other save.
+    private fun keepApartFromChange(key: String) {
+        val failed = synchronized(lock) { writes[key]?.newest.takeIf { key in failedKeys } } ?: return
+
+        // Created first, so that sync doesn't go on in between.
+        if (nullIfTooLong { isStored(key) && bucket.get(key).content == failed.content } != true) {
+            bucket.saveAsNewNote(failed, failed.content)
+        }
+
+        synchronized(lock) {
+            writes.remove(key)
+            forgetFailure(key)
         }
     }
 
@@ -298,10 +513,21 @@ class NoteWriteQueue private constructor(
     /** [ours] and the server's text put together, or the server's if they clash, with [ours] kept in a new note. */
     private fun mergedContent(note: Note, base: Ghost, ours: String): String {
         val theirs = note.syncedGhost.content
-        return carryEdits(base.content, ours, theirs) ?: theirs.also {
-            // Stored before the bucket stores the note without this text, so that it isn't lost if the app dies.
-            bucket.saveAsNewNote(note, ours) { changeThreadWrites?.store(bucket, it) }
+        return carryEdits(base.content, ours, theirs) ?: theirs.also { keepAsNewNote(note, base.version, ours) }
+    }
+
+    // Once. Without room for what the server sent, it is asked for again and clashes again.
+    private fun keepAsNewNote(note: Note, baseVersion: Int, ours: String) {
+        val clash = UUID.nameUUIDFromBytes("${note.simperiumKey}/$baseVersion/$ours".toByteArray())
+        val copy = keptClashes[clash]
+        // Deleted for good, it would take this text with it.
+        if (copy != null) {
+            if (bucket.getUnstored(copy) != null) return
+            if (!hasDeleted(copy) && nullIfTooLong { isStored(copy) } != false) return
         }
+
+        // Stored before the bucket stores the note without this text, so that it isn't lost if the app dies.
+        keptClashes[clash] = bucket.saveAsNewNote(note, ours) { changeThreadWrites?.store(bucket, it) }.simperiumKey
     }
 
     /** [note] was saved or deleted while the bucket was being emptied, which can be after its [ChangeType.RESET]. */
@@ -309,8 +535,12 @@ class NoteWriteQueue private constructor(
         synchronized(lock) {
             if (writes[note.simperiumKey]?.handedOver === note) {
                 writes.remove(note.simperiumKey)
+                forgetFailure(note.simperiumKey)
             }
         }
+
+        // What waited for this one too. On the main thread, not the bucket's, which holds off a logout here.
+        takeStoredActions().takeIf { it.isNotEmpty() }?.let { actions -> mainHandler.post { actions.forEach { it() } } }
     }
 
     private fun onReported(note: Note?, isDelete: Boolean) {
@@ -322,6 +552,12 @@ class NoteWriteQueue private constructor(
                 return
             }
 
+            val hadFailed = key in failedKeys
+            forgetFailure(key)
+            // There is room again for the others.
+            if (hadFailed && failedKeys.isNotEmpty()) mainHandler.post { retryFailedSaves(isEvery = true) }
+            // A delete can have taken the one that was being tried, and the timer with it.
+            if (failedKeys.isNotEmpty()) scheduleRetry()
             takeNext(key, pending)
         }
 
@@ -333,10 +569,18 @@ class NoteWriteQueue private constructor(
     }
 
     private fun takeStoredActions(): List<() -> Unit> = synchronized(lock) {
-        if (writes.values.any { it.newest != null }) {
-            emptyList()
+        if (isStoring()) {
+            return emptyList()
+        }
+
+        val actions = storedActions.toList()
+        storedActions.clear()
+
+        if (failedKeys.isNotEmpty()) {
+            recoveredActions.addAll(actions)
+            actions
         } else {
-            storedActions.toList().also { storedActions.clear() }
+            (actions + recoveredActions).also { recoveredActions.clear() }
         }
     }
 
@@ -405,6 +649,8 @@ class NoteWriteQueue private constructor(
 
     companion object {
         private const val TAG = "NoteWriteQueue"
+        internal const val FIRST_RETRY_DELAY_MILLIS = 5_000L
+        private const val MAX_RETRY_DELAY_MILLIS = 15_000L
 
         /** Sends every later save and delete of [bucket]'s notes through a queue. [schema] must be the bucket's. */
         fun attachTo(bucket: Bucket<Note>, schema: Note.Schema, changeThreadWrites: ChangeThreadWrites? = null) {
@@ -657,6 +903,19 @@ internal fun Bucket<Note>.getUnstoredKeys(): List<String> =
 
 /** Whether a save or delete of a note isn't stored yet. */
 fun Bucket<Note>.hasUnstoredChanges(): Boolean = (schema as? Note.Schema)?.writeQueue?.hasUnstoredChanges() == true
+
+/** See [NoteWriteQueue.unsavedKeys]. */
+val Bucket<Note>.unsavedKeys: StateFlow<Set<String>>
+    get() = (schema as? Note.Schema)?.writeQueue?.unsavedKeys ?: MutableStateFlow(emptySet())
+
+/** See [NoteWriteQueue.retryFailedSaves]. */
+fun Bucket<Note>.retryFailedSaves() {
+    (schema as? Note.Schema)?.writeQueue?.retryFailedSaves()
+}
+
+/** See [NoteWriteQueue.takeFailureAnnouncement]. */
+fun Bucket<Note>.takeFailureAnnouncement(): Boolean =
+    (schema as? Note.Schema)?.writeQueue?.takeFailureAnnouncement() == true
 
 /** The note's newest save if the bucket hasn't stored it yet, or null. */
 fun Bucket<Note>.getUnstored(key: String?): Note? = key?.let { (schema as? Note.Schema)?.writeQueue?.newest(it) }

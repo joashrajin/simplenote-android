@@ -195,6 +195,22 @@ class LogoutDuringSyncTest {
         assertEquals("not the timer", failure.cause?.message)
     }
 
+    @Test
+    fun aPauseForAFullStoreWhileAHeartbeatReplyIsHandledDoesNotThrow() {
+        ShadowHeartbeatTask.beforeSchedule = {
+            // It closes the connection, which reports that on the main thread.
+            backgroundWrites.pauseSync(true)
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                it,
+                "onDisconnect",
+                ReflectionHelpers.ClassParameter.from(Exception::class.java, null),
+            )
+        }
+
+        server.await { server.socket.receive("h:1") }
+        backgroundWrites.pauseSync(false)
+    }
+
     /** Runs [deliver] on the socket's thread, with the disconnect that a logout does while the timer is new. */
     private fun disconnectBeforeTheHeartbeatIsScheduled(deliver: () -> Unit) {
         var disconnected: WebSocketManager? = null

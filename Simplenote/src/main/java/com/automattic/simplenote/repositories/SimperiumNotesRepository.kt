@@ -18,6 +18,8 @@ import com.automattic.simplenote.models.hasUnstoredChanges
 import com.automattic.simplenote.models.nullIfTooLong
 import com.automattic.simplenote.models.readAgainWhileRowsChange
 import com.automattic.simplenote.models.resetCount
+import com.automattic.simplenote.models.unsavedKeys
+import com.automattic.simplenote.models.whenAllStored
 import com.automattic.simplenote.search.NoteSearchRequest
 import com.automattic.simplenote.search.SearchQueryBuilder
 import com.automattic.simplenote.search.SortOrder
@@ -46,6 +48,8 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.text.ParseException
 import java.util.Calendar
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
@@ -368,6 +372,20 @@ class SimperiumNotesRepository @Inject constructor(
     override fun noteForImport(exportedJson: JSONObject): Note = Note.fromExportedJson(notesBucket, exportedJson)
 
     override fun saveImportedNote(note: Note) = note.save()
+
+    override fun failedToStore(notes: List<Note>): Boolean {
+        val resetCount = notesBucket.resetCount
+        val tried = CountDownLatch(1)
+        notesBucket.whenAllStored { tried.countDown() }
+
+        while (!tried.await(1, TimeUnit.SECONDS)) {
+            // A logout drops the action.
+            if (notesBucket.resetCount != resetCount) return false
+        }
+
+        val unsaved = notesBucket.unsavedKeys.value
+        return notes.any { it.simperiumKey in unsaved }
+    }
 
     override suspend fun setTrashed(keys: List<String>, trashed: Boolean) = withContext(ioDispatcher) {
         keys.mapNotNull { key ->

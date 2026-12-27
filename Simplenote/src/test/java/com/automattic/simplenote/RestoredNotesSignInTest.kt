@@ -285,6 +285,8 @@ class RestoredNotesSignInTest {
         val phone = SyncedApp(context, server)
         phone.logIn(OWNER)
         phone.assertSyncedWith(OWNER)
+        // With nothing in the account, that returns before the download ends.
+        phone.awaitChangeThreads()
         server.holdsChanges = true
         phone.write(NOTE, NOT_SYNCED)
         phone.waitUntil("sent") { phone.buckets.keys.all { phone.storedChanges(it).first.isNotEmpty() } }

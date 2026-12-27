@@ -597,8 +597,6 @@ class FullStorageSyncTest {
     @Test
     fun aReindexThatRunsOutOfRoomLeavesNoTransactionBehind() {
         startWithSyncedNote("synced")
-        // The download stores the note twice. One still running would be what the trigger fails.
-        app.waitUntil("nothing is being written") { !app.isWriting() }
         assertAnotherThreadCan("add the trigger") {
             app.execSql("CREATE TRIGGER no_room BEFORE DELETE ON indexes BEGIN SELECT RAISE(FAIL, 'full'); END")
         }
@@ -633,7 +631,6 @@ class FullStorageSyncTest {
 
     private fun startWithAnIndexedNoteThatCantBeWritten(): Pair<BucketStore<Note>, Note> {
         startWithSyncedNote("synced")
-        app.waitUntil("nothing is being written") { !app.isWriting() }
         val note = notes().getNewest(KEY)
         app.execSql("CREATE TRIGGER broken BEFORE DELETE ON indexes BEGIN SELECT RAISE(FAIL, 'broken'); END")
 
@@ -711,6 +708,8 @@ class FullStorageSyncTest {
         app = syncedApp()
         app.logIn(ACCOUNT)
         app.assertSyncedWith(ACCOUNT)
+        // The download stores the note twice, and the second one can still be on its way. It would undo an edit.
+        app.waitUntil("the download is stored") { !app.isWriting() }
     }
 
     private fun createAndSync(key: String, content: String) {

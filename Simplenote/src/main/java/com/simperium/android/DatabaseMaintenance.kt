@@ -171,8 +171,8 @@ class DatabaseMaintenance internal constructor(
         private val fileUse = Semaphore(1)
 
         /**
-         * Runs [block], which reads the database's file, once the part that is running is done, and lets no other
-         * start before it returns. A file that is rewritten while it is copied gives a copy that can't be opened.
+         * Runs [block], which reads the database's file, while no part runs. A part that is due may still go first. A
+         * file that is rewritten while it is copied gives a copy that can't be opened.
          */
         fun <T> whileFileIsRead(block: () -> T): T {
             fileUse.acquireUninterruptibly()
